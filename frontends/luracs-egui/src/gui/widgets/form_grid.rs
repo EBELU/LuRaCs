@@ -10,12 +10,6 @@ use crate::gui::layout::UiMetrics;
 /// Standard placeholder for missing/empty table and detail values.
 pub const MISSING_VALUE: &str = "—";
 
-fn hash_id(id: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// Standardized scrollable, striped data table built on `ScrollArea::both` and `egui::Grid`.
 pub fn data_table(
     ui: &mut egui::Ui,
@@ -37,6 +31,27 @@ pub fn data_table(
             .spacing([metrics.em(0.85), metrics.gap.y.max(metrics.em(0.4))])
             .show(ui, add_rows);
     });
+}
+
+/// Standardized multi-column form grid with font-relative spacing.
+pub fn form_grid(
+    ui: &mut egui::Ui,
+    id: impl Hash,
+    num_columns: usize,
+    add_rows: impl FnOnce(&mut egui::Ui),
+) {
+    let base_id = hash_id(id);
+    let metrics = UiMetrics::from_ui(ui);
+    egui::Grid::new(base_id)
+        .num_columns(num_columns)
+        .spacing([metrics.em(0.85), metrics.gap.y.max(metrics.em(0.55))])
+        .show(ui, add_rows);
+}
+
+fn hash_id(id: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Tri-state select-all header checkbox.
@@ -73,21 +88,6 @@ pub fn select_all_checkbox(
     }
 }
 
-/// Standardized multi-column form grid with font-relative spacing.
-pub fn form_grid(
-    ui: &mut egui::Ui,
-    id: impl Hash,
-    num_columns: usize,
-    add_rows: impl FnOnce(&mut egui::Ui),
-) {
-    let base_id = hash_id(id);
-    let metrics = UiMetrics::from_ui(ui);
-    egui::Grid::new(base_id)
-        .num_columns(num_columns)
-        .spacing([metrics.em(0.85), metrics.gap.y.max(metrics.em(0.55))])
-        .show(ui, add_rows);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,19 +109,6 @@ mod tests {
         harness.get_by_role(egui::accesskit::Role::CheckBox).click();
         harness.step();
         *harness.state()
-    }
-
-    #[test]
-    fn select_all_checkbox_toggles_between_all_and_none() {
-        assert_eq!(click_select_all(0, 0), None);
-        assert_eq!(click_select_all(0, 3), Some(true));
-        assert_eq!(click_select_all(3, 3), Some(false));
-        assert_eq!(click_select_all(1, 3), Some(true));
-    }
-
-    #[test]
-    fn missing_value_is_em_dash() {
-        assert_eq!(MISSING_VALUE, "—");
     }
 
     #[test]
@@ -152,5 +139,18 @@ mod tests {
         let (table_rendered, form_rendered) = *harness.state();
         assert!(table_rendered);
         assert!(form_rendered);
+    }
+
+    #[test]
+    fn missing_value_is_em_dash() {
+        assert_eq!(MISSING_VALUE, "—");
+    }
+
+    #[test]
+    fn select_all_checkbox_toggles_between_all_and_none() {
+        assert_eq!(click_select_all(0, 0), None);
+        assert_eq!(click_select_all(0, 3), Some(true));
+        assert_eq!(click_select_all(3, 3), Some(false));
+        assert_eq!(click_select_all(1, 3), Some(true));
     }
 }

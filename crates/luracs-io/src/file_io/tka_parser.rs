@@ -36,6 +36,23 @@ pub struct TkaParser {
 }
 
 impl TkaParser {
+    pub fn into_data(self) -> ParsedData {
+        let spec = self.spectrum;
+        ParsedData {
+            name: spec.name.clone(),
+            foreground: spec.foreground.clone(),
+            background: spec.background.clone(),
+            calibration: spec.calibration_coefficients.clone(),
+            peaks: spec.rois.values().cloned().collect(),
+            instrument: None,
+            remark: Some(spec.remark.clone()),
+            instrument_model: spec.instrument_model.clone(),
+            instrument_id: spec.instrument_id,
+            peak_data: Vec::new(),
+            instrument_class_code: None,
+        }
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, TkaParseError> {
         let path = path.as_ref();
         let name = path
@@ -118,23 +135,6 @@ impl TkaParser {
         spectrum.set_foreground(foreground, None);
 
         Ok(Self { spectrum })
-    }
-
-    pub fn into_data(self) -> ParsedData {
-        let spec = self.spectrum;
-        ParsedData {
-            name: spec.name.clone(),
-            foreground: spec.foreground.clone(),
-            background: spec.background.clone(),
-            calibration: spec.calibration_coefficients.clone(),
-            peaks: spec.rois.values().cloned().collect(),
-            instrument: None,
-            remark: Some(spec.remark.clone()),
-            instrument_model: spec.instrument_model.clone(),
-            instrument_id: spec.instrument_id,
-            peak_data: Vec::new(),
-            instrument_class_code: None,
-        }
     }
 }
 

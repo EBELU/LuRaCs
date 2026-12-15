@@ -39,74 +39,6 @@ use eframe::egui::ViewportId;
 use crate::gui::chrome::{ModalOutcome as ShellModalOutcome, ModalShell};
 
 // ===========================================================================
-// Modal
-// ===========================================================================
-
-pub struct Modal {
-    /// Which window renders this modal.
-    pub target: ViewportId,
-    pub kind: ModalKind,
-}
-
-impl Modal {
-    pub const fn new(target: ViewportId, kind: ModalKind) -> Self {
-        Self { target, kind }
-    }
-
-    /// Convenience for the main window.
-    pub const fn root(kind: ModalKind) -> Self {
-        Self {
-            target: ViewportId::ROOT,
-            kind,
-        }
-    }
-}
-
-// ===========================================================================
-// Kinds
-// ===========================================================================
-
-pub enum ModalKind {
-    Confirm(ConfirmModal),
-    Info(InfoModal),
-}
-
-pub struct ConfirmModal {
-    pub title: String,
-    pub message: String,
-    /// `None` after the user confirms (consumed once).
-    action: Option<ConfirmAction>,
-}
-
-impl ConfirmModal {
-    pub fn new(
-        title: impl Into<String>,
-        message: impl Into<String>,
-        action: ConfirmAction,
-    ) -> Self {
-        Self {
-            title: title.into(),
-            message: message.into(),
-            action: Some(action),
-        }
-    }
-}
-
-pub struct InfoModal {
-    pub title: String,
-    pub message: String,
-}
-
-impl InfoModal {
-    pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            title: title.into(),
-            message: message.into(),
-        }
-    }
-}
-
-// ===========================================================================
 // Confirm actions
 // ===========================================================================
 
@@ -139,24 +71,35 @@ pub enum ConfirmAction {
     MeasureClear,
 }
 
-impl ConfirmAction {
-    /// Returns `true` for irreversible or data-discarding confirmations where
-    /// accidental `Enter` confirmation must be blocked.
-    #[must_use]
-    pub const fn is_destructive(&self) -> bool {
-        match self {
-            Self::ResetAllSpectra
-            | Self::DisconnectAll
-            | Self::ClearAllRois
-            | Self::DiscardSettingsChanges
-            | Self::MeasureChangeDetector(_)
-            | Self::MeasureClear => true,
-            Self::EnterSiMode
-            | Self::ExitSiMode
-            | Self::MapOnlineSource { .. }
-            | Self::MeasureStartWithoutTimeLimit => false,
-        }
-    }
+pub struct ConfirmModal {
+    pub title: String,
+    pub message: String,
+    /// `None` after the user confirms (consumed once).
+    action: Option<ConfirmAction>,
+}
+
+pub struct InfoModal {
+    pub title: String,
+    pub message: String,
+}
+
+// ===========================================================================
+// Modal
+// ===========================================================================
+
+pub struct Modal {
+    /// Which window renders this modal.
+    pub target: ViewportId,
+    pub kind: ModalKind,
+}
+
+// ===========================================================================
+// Kinds
+// ===========================================================================
+
+pub enum ModalKind {
+    Confirm(ConfirmModal),
+    Info(InfoModal),
 }
 
 // ===========================================================================
@@ -169,13 +112,12 @@ enum ModalOutcome {
     Cancelled,
 }
 
-impl ModalKind {
-    fn render(&mut self, ui: &egui::Ui) -> ModalOutcome {
-        match self {
-            Self::Confirm(c) => render_confirm(c, ui),
-            Self::Info(i) => render_info(i, ui),
-        }
-    }
+// ===========================================================================
+// Per-viewport rendering
+// ===========================================================================
+
+pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
+    stack.iter().any(|m| m.target == viewport)
 }
 
 fn render_confirm(c: &mut ConfirmModal, ui: &egui::Ui) -> ModalOutcome {
@@ -206,14 +148,6 @@ fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
     }
 }
 
-// ===========================================================================
-// Per-viewport rendering
-// ===========================================================================
-
-pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
-    stack.iter().any(|m| m.target == viewport)
-}
-
 pub fn render_modals_in_stack(
     ui: &egui::Ui,
     stack: &mut Vec<Modal>,
@@ -231,6 +165,72 @@ pub fn render_modals_in_stack(
     }
 }
 
+impl ConfirmAction {
+    /// Returns `true` for irreversible or data-discarding confirmations where
+    /// accidental `Enter` confirmation must be blocked.
+    #[must_use]
+    pub const fn is_destructive(&self) -> bool {
+        match self {
+            Self::ResetAllSpectra
+            | Self::DisconnectAll
+            | Self::ClearAllRois
+            | Self::DiscardSettingsChanges
+            | Self::MeasureChangeDetector(_)
+            | Self::MeasureClear => true,
+            Self::EnterSiMode
+            | Self::ExitSiMode
+            | Self::MapOnlineSource { .. }
+            | Self::MeasureStartWithoutTimeLimit => false,
+        }
+    }
+}
+
+impl ConfirmModal {
+    pub fn new(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        action: ConfirmAction,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            action: Some(action),
+        }
+    }
+}
+
+impl InfoModal {
+    pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl Modal {
+    pub const fn new(target: ViewportId, kind: ModalKind) -> Self {
+        Self { target, kind }
+    }
+
+    /// Convenience for the main window.
+    pub const fn root(kind: ModalKind) -> Self {
+        Self {
+            target: ViewportId::ROOT,
+            kind,
+        }
+    }
+}
+
+impl ModalKind {
+    fn render(&mut self, ui: &egui::Ui) -> ModalOutcome {
+        match self {
+            Self::Confirm(c) => render_confirm(c, ui),
+            Self::Info(i) => render_info(i, ui),
+        }
+    }
+}
+
 // ===========================================================================
 // Tests
 // ===========================================================================
@@ -238,6 +238,92 @@ pub fn render_modals_in_stack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_confirm_modal_is_non_movable_and_blocks_enter() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        #[derive(Default)]
+        struct State {
+            stack: Vec<Modal>,
+            actions: Vec<ConfirmAction>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
+                        st.actions.push(act);
+                    }
+                },
+                State {
+                    stack: vec![Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                        "Confirm Reset",
+                        "Reset all spectra?",
+                        ConfirmAction::ResetAllSpectra,
+                    )))],
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.query_by_label("Reset all spectra?").is_some());
+
+        // Destructive ConfirmModal must ignore Enter.
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert_eq!(
+            harness.state().stack.len(),
+            1,
+            "destructive ConfirmModal must ignore Enter"
+        );
+        assert!(harness.state().actions.is_empty());
+
+        // Modal must be non-movable: dragging its title bar does not change its position.
+        let before_rect = harness.get_by_label("Confirm Reset").rect();
+        let drag_start = before_rect.center();
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(drag_start));
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: drag_start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let drag_end = drag_start + egui::vec2(100.0, 80.0);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(drag_end));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: drag_end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let after_rect = harness.get_by_label("Confirm Reset").rect();
+        assert!(
+            (after_rect.min - before_rect.min).length() <= 1.0,
+            "ConfirmModal must be non-movable: moved from {before_rect:?} to {after_rect:?}"
+        );
+
+        // Escape dismisses the modal without confirming the action.
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            harness.state().stack.is_empty(),
+            "ConfirmModal must dismiss on Escape"
+        );
+        assert!(harness.state().actions.is_empty());
+    }
 
     #[test]
     fn test_modal_viewport_targeting() {
@@ -325,91 +411,5 @@ mod tests {
             harness.state().stack[0].target,
             ViewportId::from_hash_of("other")
         );
-    }
-
-    #[test]
-    fn root_confirm_modal_is_non_movable_and_blocks_enter() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
-
-        #[derive(Default)]
-        struct State {
-            stack: Vec<Modal>,
-            actions: Vec<ConfirmAction>,
-        }
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(640.0, 480.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
-                        st.actions.push(act);
-                    }
-                },
-                State {
-                    stack: vec![Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "Confirm Reset",
-                        "Reset all spectra?",
-                        ConfirmAction::ResetAllSpectra,
-                    )))],
-                    actions: Vec::new(),
-                },
-            );
-
-        harness.run();
-        assert!(harness.query_by_label("Reset all spectra?").is_some());
-
-        // Destructive ConfirmModal must ignore Enter.
-        harness.key_press(egui::Key::Enter);
-        harness.step();
-        assert_eq!(
-            harness.state().stack.len(),
-            1,
-            "destructive ConfirmModal must ignore Enter"
-        );
-        assert!(harness.state().actions.is_empty());
-
-        // Modal must be non-movable: dragging its title bar does not change its position.
-        let before_rect = harness.get_by_label("Confirm Reset").rect();
-        let drag_start = before_rect.center();
-        harness
-            .input_mut()
-            .events
-            .push(egui::Event::PointerMoved(drag_start));
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: drag_start,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        let drag_end = drag_start + egui::vec2(100.0, 80.0);
-        harness
-            .input_mut()
-            .events
-            .push(egui::Event::PointerMoved(drag_end));
-        harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: drag_end,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        let after_rect = harness.get_by_label("Confirm Reset").rect();
-        assert!(
-            (after_rect.min - before_rect.min).length() <= 1.0,
-            "ConfirmModal must be non-movable: moved from {before_rect:?} to {after_rect:?}"
-        );
-
-        // Escape dismisses the modal without confirming the action.
-        harness.key_press(egui::Key::Escape);
-        harness.step();
-        assert!(
-            harness.state().stack.is_empty(),
-            "ConfirmModal must dismiss on Escape"
-        );
-        assert!(harness.state().actions.is_empty());
     }
 }

@@ -4,15 +4,6 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2}
 use luracs_ui_theme::Tokens;
 use serde::{Deserialize, Serialize};
 
-/// Orientation of a binary split inside [`super::DockNode::Split`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SplitAxis {
-    /// Side-by-side (`first` on left, `second` on right).
-    Horizontal,
-    /// Stacked (`first` on top, `second` on bottom).
-    Vertical,
-}
-
 /// 5-zone drop target within a dock leaf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DropZone {
@@ -26,6 +17,15 @@ pub enum DropZone {
     Top,
     /// Split target leaf vertically, placing dragged tab on bottom.
     Bottom,
+}
+
+/// Orientation of a binary split inside [`super::DockNode::Split`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SplitAxis {
+    /// Side-by-side (`first` on left, `second` on right).
+    Horizontal,
+    /// Stacked (`first` on top, `second` on bottom).
+    Vertical,
 }
 
 /// Compute the 5 compass cell rectangles (`Center`, `Left`, `Right`, `Top`, `Bottom`) centered in `rect`.
@@ -61,6 +61,20 @@ pub fn compass_cells(rect: Rect) -> Option<[(DropZone, Rect); 5]> {
             Rect::from_center_size(Pos2::new(c.x, c.y + step), size),
         ),
     ])
+}
+
+/// Compute the translucent preview [`Rect`] for a [`DropZone`] inside `rect`.
+#[must_use]
+pub fn drop_preview_rect(rect: Rect, zone: DropZone) -> Rect {
+    let mid_x = rect.center().x;
+    let mid_y = rect.center().y;
+    match zone {
+        DropZone::Center => rect.shrink(2.0),
+        DropZone::Left => Rect::from_min_max(rect.min, Pos2::new(mid_x, rect.bottom())),
+        DropZone::Right => Rect::from_min_max(Pos2::new(mid_x, rect.top()), rect.max),
+        DropZone::Top => Rect::from_min_max(rect.min, Pos2::new(rect.right(), mid_y)),
+        DropZone::Bottom => Rect::from_min_max(Pos2::new(rect.left(), mid_y), rect.max),
+    }
 }
 
 /// Determine which [`DropZone`] of `rect` contains `pos`, or `None` if outside `rect`.
@@ -100,20 +114,6 @@ pub fn drop_zone_for_point(rect: Rect, pos: Pos2) -> Option<DropZone> {
         Some(DropZone::Top)
     } else {
         Some(DropZone::Bottom)
-    }
-}
-
-/// Compute the translucent preview [`Rect`] for a [`DropZone`] inside `rect`.
-#[must_use]
-pub fn drop_preview_rect(rect: Rect, zone: DropZone) -> Rect {
-    let mid_x = rect.center().x;
-    let mid_y = rect.center().y;
-    match zone {
-        DropZone::Center => rect.shrink(2.0),
-        DropZone::Left => Rect::from_min_max(rect.min, Pos2::new(mid_x, rect.bottom())),
-        DropZone::Right => Rect::from_min_max(Pos2::new(mid_x, rect.top()), rect.max),
-        DropZone::Top => Rect::from_min_max(rect.min, Pos2::new(rect.right(), mid_y)),
-        DropZone::Bottom => Rect::from_min_max(Pos2::new(rect.left(), mid_y), rect.max),
     }
 }
 

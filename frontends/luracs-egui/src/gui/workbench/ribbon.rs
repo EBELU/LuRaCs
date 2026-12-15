@@ -26,16 +26,6 @@ pub enum RibbonAction {
     ToggleAcquisition,
 }
 
-/// Live instrument telemetry displayed on the left side of the options bar.
-#[derive(Debug, Clone, Default)]
-pub struct RibbonTelemetry {
-    pub connected_devices: Vec<String>,
-    pub cps: Option<f64>,
-    pub dose_rate_usv_h: Option<f64>,
-    pub gps_connected: bool,
-    pub acquiring: bool,
-}
-
 /// Persistent UI state for interactive controls inside the options bar (Save As, inline rename,
 /// and command palette highlight).
 #[derive(Debug, Clone)]
@@ -49,27 +39,14 @@ pub struct RibbonState {
     pub palette_shortcut_label: Option<String>,
 }
 
-impl Default for RibbonState {
-    fn default() -> Self {
-        Self {
-            save_as_name: String::new(),
-            renaming_preset_id: None,
-            rename_buffer: String::new(),
-            rename_focus_requested: false,
-            command_palette_open: false,
-            palette_shortcut_label: luracs_core::Keymap::new()
-                .effective_label("options.command_palette.open", cfg!(target_os = "macos")),
-        }
-    }
-}
-
-impl RibbonState {
-    fn clear_popup_drafts(&mut self) {
-        self.renaming_preset_id = None;
-        self.rename_buffer.clear();
-        self.rename_focus_requested = false;
-        self.save_as_name.clear();
-    }
+/// Live instrument telemetry displayed on the left side of the options bar.
+#[derive(Debug, Clone, Default)]
+pub struct RibbonTelemetry {
+    pub connected_devices: Vec<String>,
+    pub cps: Option<f64>,
+    pub dose_rate_usv_h: Option<f64>,
+    pub gps_connected: bool,
+    pub acquiring: bool,
 }
 
 /// Summary fields rendered in the slim bottom status strip.
@@ -108,64 +85,59 @@ fn apply_flat_menu_bar_style(
     w.open.bg_stroke = egui::Stroke::NONE;
 }
 
-/// Renders Row 1: the Craft desktop Menu Bar (`BarKind::Menu`):
-/// - Left: all 8 top-level menus (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
-///   `Tools`, `Options`, `Help`) directly visible with flat Craft styling (folding middle
-///   menus into `...` only on narrow/large-font viewports so `File`, `View`, `Options`,
-///   and `Help` never clip).
-pub fn render_menu_bar(
-    ui: &mut egui::Ui,
-    menu_state: &MenuBarViewState,
-) -> Vec<RibbonAction> {
-    let mut actions = Vec::new();
+fn draw_workspace_menu_item(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Response {
     let tokens = tokens_from_ctx(ui.ctx());
-    let total_width = ui.available_width();
-    let em = ui.text_style_height(&egui::TextStyle::Body);
-    let ultra_compact = total_width < (em * 42.0).max(580.0);
+    let font = egui::FontId::proportional(tokens.typography.body);
+    let fg = if selected {
+        tokens.colors.accent.accent
+    } else {
+        tokens.colors.text.primary
+    };
+    let pad_x = tokens.size.pad_sm;
+    let dot_room = 12.0;
+    let width = ui
+        .available_width()
+        .max(2.0f32.mul_add(pad_x, dot_room + 24.0));
+    let max_text_w = (width - 2.0f32.mul_add(pad_x, dot_room)).max(16.0);
+    let galley = layout_truncated_singleline(ui.painter(), name, font, fg, max_text_w);
+    let height = (galley.size().y + 6.0).max(24.0);
 
-    let bar = Bar::new("top_menu_bar", BarKind::Menu);
-
-    bar.show(ui, |ui| {
-        egui::MenuBar::new().ui(ui, |ui| {
-            apply_flat_menu_bar_style(ui, &tokens, ultra_compact);
-
-            let cmds = if ultra_compact {
-                draw_menu_items_compact(ui, menu_state)
-            } else {
-                draw_menu_items(ui, menu_state)
-            };
-            for cmd in cmds {
-                let action = match cmd {
-                    MenuAction::Command(id) => RibbonAction::Command(id),
-                    MenuAction::OpenRecentFile(path) => RibbonAction::OpenRecentFile(path),
-                    MenuAction::RetryBluetooth(name) => RibbonAction::RetryBluetooth(name),
-                };
-                actions.push(action);
-            }
-        });
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
     });
 
-    actions
-}
+    if ui.is_rect_visible(rect) {
+        let bg = if response.is_pointer_button_down_on() {
+            tokens.colors.state.pressed
+        } else if response.hovered() {
+            tokens.colors.state.hover
+        } else if selected {
+            tokens.colors.accent.selected
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            let cr = egui::CornerRadius::same(
+                tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+            );
+            ui.painter().rect_filled(rect, cr, bg);
+        }
+        if selected {
+            ui.painter().circle_filled(
+                egui::pos2(rect.left() + pad_x + 3.5, rect.center().y),
+                3.0,
+                tokens.colors.accent.accent,
+            );
+        }
+        let text_pos = egui::pos2(
+            rect.left() + pad_x + dot_room,
+            galley.size().y.mul_add(-0.5, rect.center().y),
+        );
+        ui.painter().galley(text_pos, galley, fg);
+    }
 
-fn layout_truncated_singleline(
-    painter: &egui::Painter,
-    text: &str,
-    font: egui::FontId,
-    color: egui::Color32,
-    max_width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(font, color),
-    );
-    job.wrap = egui::text::TextWrapping {
-        max_width: max_width.max(1.0),
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    painter.layout_job(job)
+    response
 }
 
 fn draw_workspace_switcher_button(
@@ -241,9 +213,8 @@ fn draw_workspace_switcher_button(
             )
         };
 
-        let cr = egui::CornerRadius::same(
-            tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
-        );
+        let cr =
+            egui::CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
         if bg != egui::Color32::TRANSPARENT {
             ui.painter().rect_filled(rect, cr, bg);
         }
@@ -257,7 +228,10 @@ fn draw_workspace_switcher_button(
         }
 
         let icon_box = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + pad_x, icon_side.mul_add(-0.5, rect.center().y)),
+            egui::pos2(
+                rect.left() + pad_x,
+                icon_side.mul_add(-0.5, rect.center().y),
+            ),
             egui::Vec2::splat(icon_side),
         );
         paint_icon(ui.painter(), icon_box, IconId::Layers, icon_fg);
@@ -267,8 +241,10 @@ fn draw_workspace_switcher_button(
             |g| {
                 let text_w = g.size().x;
                 let text_h = g.size().y;
-                let text_pos =
-                    egui::pos2(icon_box.right() + gap, text_h.mul_add(-0.5, rect.center().y));
+                let text_pos = egui::pos2(
+                    icon_box.right() + gap,
+                    text_h.mul_add(-0.5, rect.center().y),
+                );
                 let paint_galley = layout_truncated_singleline(
                     ui.painter(),
                     active_name,
@@ -297,57 +273,126 @@ fn draw_workspace_switcher_button(
     response
 }
 
-fn draw_workspace_menu_item(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Response {
-    let tokens = tokens_from_ctx(ui.ctx());
-    let font = egui::FontId::proportional(tokens.typography.body);
-    let fg = if selected {
-        tokens.colors.accent.accent
-    } else {
-        tokens.colors.text.primary
-    };
-    let pad_x = tokens.size.pad_sm;
-    let dot_room = 12.0;
-    let width = ui.available_width().max(2.0f32.mul_add(pad_x, dot_room + 24.0));
-    let max_text_w = (width - 2.0f32.mul_add(pad_x, dot_room)).max(16.0);
-    let galley = layout_truncated_singleline(ui.painter(), name, font, fg, max_text_w);
-    let height = (galley.size().y + 6.0).max(24.0);
+fn format_device_badge(devices: &[String], compact: bool) -> (String, String) {
+    match devices.len() {
+        0 => {
+            let label = if compact { "0 dev" } else { "No device" };
+            (
+                label.to_owned(),
+                "No detectors connected — click to open Connections".to_owned(),
+            )
+        }
+        1 => {
+            let name = &devices[0];
+            let label = if compact {
+                "1 dev".to_owned()
+            } else if name.chars().count() > 16 {
+                let truncated: String = name.chars().take(15).collect();
+                format!("{truncated}…")
+            } else {
+                name.clone()
+            };
+            (label, format!("Connected: {name}"))
+        }
+        n => {
+            let label = if compact {
+                format!("{n} dev")
+            } else {
+                format!("{n} devices")
+            };
+            (label, format!("Connected: {}", devices.join(", ")))
+        }
+    }
+}
 
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
+fn format_telemetry_readout(
+    telemetry: &RibbonTelemetry,
+    compact: bool,
+) -> Option<(String, String)> {
+    let cps = telemetry.cps.filter(|v| v.is_finite());
+    let dr = telemetry.dose_rate_usv_h.filter(|v| v.is_finite());
+    match (cps, dr) {
+        (Some(c), Some(d)) => {
+            let full = format!("{c:.1} CPS · {d:.2} μSv/h");
+            let display = if compact {
+                format!("{c:.0} CPS")
+            } else {
+                full.clone()
+            };
+            Some((display, full))
+        }
+        (Some(c), None) => {
+            let full = format!("{c:.1} CPS");
+            let display = if compact {
+                format!("{c:.0} CPS")
+            } else {
+                full.clone()
+            };
+            Some((display, full))
+        }
+        (None, Some(d)) => {
+            let full = format!("{d:.2} μSv/h");
+            Some((full.clone(), full))
+        }
+        (None, None) => None,
+    }
+}
+
+fn layout_truncated_singleline(
+    painter: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(font, color),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_width.max(1.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    painter.layout_job(job)
+}
+
+/// Renders Row 1: the Craft desktop Menu Bar (`BarKind::Menu`):
+/// - Left: all 8 top-level menus (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
+///   `Tools`, `Options`, `Help`) directly visible with flat Craft styling (folding middle
+///   menus into `...` only on narrow/large-font viewports so `File`, `View`, `Options`,
+///   and `Help` never clip).
+pub fn render_menu_bar(ui: &mut egui::Ui, menu_state: &MenuBarViewState) -> Vec<RibbonAction> {
+    let mut actions = Vec::new();
+    let tokens = tokens_from_ctx(ui.ctx());
+    let total_width = ui.available_width();
+    let em = ui.text_style_height(&egui::TextStyle::Body);
+    let ultra_compact = total_width < (em * 42.0).max(580.0);
+
+    let bar = Bar::new("top_menu_bar", BarKind::Menu);
+
+    bar.show(ui, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
+            apply_flat_menu_bar_style(ui, &tokens, ultra_compact);
+
+            let cmds = if ultra_compact {
+                draw_menu_items_compact(ui, menu_state)
+            } else {
+                draw_menu_items(ui, menu_state)
+            };
+            for cmd in cmds {
+                let action = match cmd {
+                    MenuAction::Command(id) => RibbonAction::Command(id),
+                    MenuAction::OpenRecentFile(path) => RibbonAction::OpenRecentFile(path),
+                    MenuAction::RetryBluetooth(name) => RibbonAction::RetryBluetooth(name),
+                };
+                actions.push(action);
+            }
+        });
     });
 
-    if ui.is_rect_visible(rect) {
-        let bg = if response.is_pointer_button_down_on() {
-            tokens.colors.state.pressed
-        } else if response.hovered() {
-            tokens.colors.state.hover
-        } else if selected {
-            tokens.colors.accent.selected
-        } else {
-            egui::Color32::TRANSPARENT
-        };
-        if bg != egui::Color32::TRANSPARENT {
-            let cr = egui::CornerRadius::same(
-                tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
-            );
-            ui.painter().rect_filled(rect, cr, bg);
-        }
-        if selected {
-            ui.painter().circle_filled(
-                egui::pos2(rect.left() + pad_x + 3.5, rect.center().y),
-                3.0,
-                tokens.colors.accent.accent,
-            );
-        }
-        let text_pos = egui::pos2(
-            rect.left() + pad_x + dot_room,
-            galley.size().y.mul_add(-0.5, rect.center().y),
-        );
-        ui.painter().galley(text_pos, galley, fg);
-    }
-
-    response
+    actions
 }
 
 /// Renders Row 2: the slim Craft Options & Instrument Telemetry Bar (`BarKind::Options`):
@@ -476,13 +521,8 @@ pub fn render_options_bar(
 
                 let popup_id = ui.make_persistent_id("workspace_switcher_menu");
                 let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-                let btn_resp = draw_workspace_switcher_button(
-                    ui,
-                    active_name,
-                    compact_ws,
-                    ctrl_h,
-                    is_open,
-                );
+                let btn_resp =
+                    draw_workspace_switcher_button(ui, active_name, compact_ws, ctrl_h, is_open);
 
                 egui::Popup::menu(&btn_resp)
                     .id(popup_id)
@@ -504,8 +544,10 @@ pub fn render_options_bar(
                         }
 
                         // 2. User presets (full-row clickable select + inline Rename / Delete)
-                        let user_presets: Vec<&WorkspacePreset> =
-                            presets.iter().filter(|p| !p.built_in && !p.locked).collect();
+                        let user_presets: Vec<&WorkspacePreset> = presets
+                            .iter()
+                            .filter(|p| !p.built_in && !p.locked)
+                            .collect();
                         if !user_presets.is_empty() {
                             Divider::horizontal().show(ui);
                             ui.label(egui::RichText::new("User Workspaces").small().weak());
@@ -533,7 +575,8 @@ pub fn render_options_bar(
                                             edit.request_focus();
                                             ribbon_state.rename_focus_requested = false;
                                         }
-                                        let escape_pressed = (edit.has_focus() || edit.lost_focus())
+                                        let escape_pressed = (edit.has_focus()
+                                            || edit.lost_focus())
                                             && ui.input_mut(|i| {
                                                 i.consume_key(
                                                     egui::Modifiers::NONE,
@@ -728,65 +771,26 @@ pub fn render_status_strip(ui: &mut egui::Ui, info: &StatusStripInfo) {
     });
 }
 
-fn format_device_badge(devices: &[String], compact: bool) -> (String, String) {
-    match devices.len() {
-        0 => {
-            let label = if compact { "0 dev" } else { "No device" };
-            (
-                label.to_owned(),
-                "No detectors connected — click to open Connections".to_owned(),
-            )
-        }
-        1 => {
-            let name = &devices[0];
-            let label = if compact {
-                "1 dev".to_owned()
-            } else if name.chars().count() > 16 {
-                let truncated: String = name.chars().take(15).collect();
-                format!("{truncated}…")
-            } else {
-                name.clone()
-            };
-            (label, format!("Connected: {name}"))
-        }
-        n => {
-            let label = if compact {
-                format!("{n} dev")
-            } else {
-                format!("{n} devices")
-            };
-            (label, format!("Connected: {}", devices.join(", ")))
-        }
+impl RibbonState {
+    fn clear_popup_drafts(&mut self) {
+        self.renaming_preset_id = None;
+        self.rename_buffer.clear();
+        self.rename_focus_requested = false;
+        self.save_as_name.clear();
     }
 }
 
-fn format_telemetry_readout(telemetry: &RibbonTelemetry, compact: bool) -> Option<(String, String)> {
-    let cps = telemetry.cps.filter(|v| v.is_finite());
-    let dr = telemetry.dose_rate_usv_h.filter(|v| v.is_finite());
-    match (cps, dr) {
-        (Some(c), Some(d)) => {
-            let full = format!("{c:.1} CPS · {d:.2} μSv/h");
-            let display = if compact {
-                format!("{c:.0} CPS")
-            } else {
-                full.clone()
-            };
-            Some((display, full))
+impl Default for RibbonState {
+    fn default() -> Self {
+        Self {
+            save_as_name: String::new(),
+            renaming_preset_id: None,
+            rename_buffer: String::new(),
+            rename_focus_requested: false,
+            command_palette_open: false,
+            palette_shortcut_label: luracs_core::Keymap::new()
+                .effective_label("options.command_palette.open", cfg!(target_os = "macos")),
         }
-        (Some(c), None) => {
-            let full = format!("{c:.1} CPS");
-            let display = if compact {
-                format!("{c:.0} CPS")
-            } else {
-                full.clone()
-            };
-            Some((display, full))
-        }
-        (None, Some(d)) => {
-            let full = format!("{d:.2} μSv/h");
-            Some((full.clone(), full))
-        }
-        (None, None) => None,
     }
 }
 
@@ -797,6 +801,274 @@ mod tests {
 
     use super::*;
     use crate::gui::workbench::LayoutStore;
+
+    #[test]
+    fn menu_bar_800x600_font24_overflows_middle_menus_cleanly() {
+        struct State {
+            store: LayoutStore,
+            menu_state: MenuBarViewState,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let size = egui::vec2(800.0, 600.0);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    egui::Panel::top("menu_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
+                        });
+                    egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let locked = st.store.active_preset().locked;
+                            let active_id = st.store.active_preset_id().to_owned();
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store: LayoutStore::default(),
+                    menu_state: MenuBarViewState::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry::default(),
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+
+        for label in [
+            "File",
+            "View",
+            "...",
+            "Options",
+            "Help",
+            "0 dev",
+            "Start",
+            "Search commands & panels (Ctrl+K)",
+            "Choose a Workspace",
+        ] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(
+                rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
+                "800x600@24pt control '{label}' ({rect:?}) must remain inside viewport"
+            );
+        }
+        let start_rect = harness.get_by_label("Start").rect();
+        let search_rect = harness
+            .get_by_label("Search commands & panels (Ctrl+K)")
+            .rect();
+        let ws_rect = harness.get_by_label("Choose a Workspace").rect();
+        assert!(
+            start_rect.max.x <= search_rect.min.x + 1.0,
+            "Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+        );
+        assert!(
+            search_rect.max.x <= ws_rect.min.x + 1.0,
+            "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
+        );
+
+        // Overflow '...' menu exposes all 4 folded instrument menus.
+        harness.get_by_label("...").click();
+        harness.run();
+        for menu_name in ["Detector", "Devices", "Gamma Tools", "Tools"] {
+            assert!(
+                harness.query_by_label(menu_name).is_some(),
+                "overflow '...' menu must expose {menu_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn options_bar_800x600_font24_with_live_telemetry_and_long_user_preset_no_overlap() {
+        struct State {
+            store: LayoutStore,
+            menu_state: MenuBarViewState,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let long_name = "Super Long Gamma Field Survey Configuration 2026";
+        let mut store = LayoutStore::default();
+        let long_id = store.save_current_as(long_name);
+        assert!(store.select_preset(&long_id));
+
+        let size = egui::vec2(800.0, 600.0);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    egui::Panel::top("menu_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
+                        });
+                    egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let locked = st.store.active_preset().locked;
+                            let active_id = st.store.active_preset_id().to_owned();
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store,
+                    menu_state: MenuBarViewState::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry {
+                        connected_devices: vec!["RadiaCode-102".into()],
+                        cps: Some(1234.5),
+                        dose_rate_usv_h: Some(0.42),
+                        gps_connected: true,
+                        acquiring: false,
+                    },
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+
+        for label in [
+            "1 dev",
+            "GPS",
+            "Start",
+            "Search commands & panels (Ctrl+K)",
+            "Choose a Workspace",
+        ] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(
+                rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
+                "800x600@24pt live telemetry control '{label}' ({rect:?}) must remain inside viewport"
+            );
+        }
+        let start_rect = harness.get_by_label("Start").rect();
+        let search_rect = harness
+            .get_by_label("Search commands & panels (Ctrl+K)")
+            .rect();
+        let ws_rect = harness.get_by_label("Choose a Workspace").rect();
+        assert!(
+            start_rect.max.x <= search_rect.min.x + 1.0,
+            "Start ({start_rect:?}) must not overlap Search ({search_rect:?}) with live telemetry"
+        );
+        assert!(
+            search_rect.max.x <= ws_rect.min.x + 1.0,
+            "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
+        );
+
+        // Open Workspace Switcher popup at 24 pt and verify long preset name does not collide with Rename/Delete.
+        harness.get_by_label("Choose a Workspace").click();
+        harness.run();
+        let preset_rect = harness.get_by_label(long_name).rect();
+        let rename_rect = harness.get_by_label("Rename").rect();
+        let delete_rect = harness.get_by_label("Delete").rect();
+        assert!(
+            preset_rect.max.x <= rename_rect.min.x + 1.0,
+            "long preset name ({preset_rect:?}) must not overlap Rename ({rename_rect:?}) at 24 pt"
+        );
+        assert!(
+            rename_rect.max.x <= delete_rect.min.x + 1.0,
+            "Rename ({rename_rect:?}) must not overlap Delete ({delete_rect:?}) at 24 pt"
+        );
+    }
+
+    #[test]
+    fn ribbon_locked_si_mode_hides_preset_pills_and_shows_exit_button() {
+        struct State {
+            store: LayoutStore,
+            menu_state: MenuBarViewState,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let mut store = LayoutStore::default();
+        assert!(store.select_preset("si_mode"));
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Panel::top("instrument_ribbon")
+                        .resizable(false)
+                        .show(ui, |ui| {
+                            let locked = st.store.active_preset().locked;
+                            let active_id = st.store.active_preset_id().to_owned();
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store,
+                    menu_state: MenuBarViewState {
+                        si_mode: true,
+                        ..Default::default()
+                    },
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry::default(),
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.query_by_label("Choose a Workspace").is_none());
+        assert!(harness.query_by_label("Analysis").is_none());
+        assert!(harness.query_by_label("Survey").is_none());
+        assert!(harness.query_by_label("SI Mode").is_some());
+
+        // Start button must be disabled when no detectors are connected.
+        assert!(
+            harness.get_by_label("Start").accesskit_node().is_disabled(),
+            "Start must be disabled when connected_devices is empty"
+        );
+
+        harness.get_by_label("Exit SI Mode…").click();
+        harness.run();
+        assert_eq!(
+            harness.state().actions.last(),
+            Some(&RibbonAction::Command("options.si_mode.toggle"))
+        );
+    }
 
     #[test]
     fn ribbon_preserves_all_menu_commands_switches_presets_and_shows_telemetry() {
@@ -815,22 +1087,23 @@ mod tests {
                 .with_accessibility_check(false)
                 .build_ui_state(
                     |ui, st: &mut State| {
-                        let resp = egui::Panel::top("instrument_ribbon")
-                            .resizable(false)
-                            .show(ui, |ui| {
-                                let locked = st.store.active_preset().locked;
-                                let active_id = st.store.active_preset_id().to_owned();
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                st.actions.extend(render_menu_bar(ui, &st.menu_state));
-                                st.actions.extend(render_options_bar(
-                                    ui,
-                                    st.store.presets(),
-                                    &active_id,
-                                    locked,
-                                    &st.telemetry,
-                                    &mut st.ribbon_state,
-                                ));
-                            });
+                        let resp =
+                            egui::Panel::top("instrument_ribbon")
+                                .resizable(false)
+                                .show(ui, |ui| {
+                                    let locked = st.store.active_preset().locked;
+                                    let active_id = st.store.active_preset_id().to_owned();
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    st.actions.extend(render_menu_bar(ui, &st.menu_state));
+                                    st.actions.extend(render_options_bar(
+                                        ui,
+                                        st.store.presets(),
+                                        &active_id,
+                                        locked,
+                                        &st.telemetry,
+                                        &mut st.ribbon_state,
+                                    ));
+                                });
                         st.last_ribbon_rect = resp.response.rect;
                         egui::CentralPanel::default().show(ui, |_| {});
                     },
@@ -948,74 +1221,6 @@ mod tests {
     }
 
     #[test]
-    fn ribbon_locked_si_mode_hides_preset_pills_and_shows_exit_button() {
-        struct State {
-            store: LayoutStore,
-            menu_state: MenuBarViewState,
-            ribbon_state: RibbonState,
-            telemetry: RibbonTelemetry,
-            actions: Vec<RibbonAction>,
-        }
-
-        let mut store = LayoutStore::default();
-        assert!(store.select_preset("si_mode"));
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    egui::Panel::top("instrument_ribbon")
-                        .resizable(false)
-                        .show(ui, |ui| {
-                            let locked = st.store.active_preset().locked;
-                            let active_id = st.store.active_preset_id().to_owned();
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
-                            st.actions.extend(render_options_bar(
-                                ui,
-                                st.store.presets(),
-                                &active_id,
-                                locked,
-                                &st.telemetry,
-                                &mut st.ribbon_state,
-                            ));
-                        });
-                    egui::CentralPanel::default().show(ui, |_| {});
-                },
-                State {
-                    store,
-                    menu_state: MenuBarViewState {
-                        si_mode: true,
-                        ..Default::default()
-                    },
-                    ribbon_state: RibbonState::default(),
-                    telemetry: RibbonTelemetry::default(),
-                    actions: Vec::new(),
-                },
-            );
-
-        harness.run();
-        assert!(harness.query_by_label("Choose a Workspace").is_none());
-        assert!(harness.query_by_label("Analysis").is_none());
-        assert!(harness.query_by_label("Survey").is_none());
-        assert!(harness.query_by_label("SI Mode").is_some());
-
-        // Start button must be disabled when no detectors are connected.
-        assert!(
-            harness.get_by_label("Start").accesskit_node().is_disabled(),
-            "Start must be disabled when connected_devices is empty"
-        );
-
-        harness.get_by_label("Exit SI Mode…").click();
-        harness.run();
-        assert_eq!(
-            harness.state().actions.last(),
-            Some(&RibbonAction::Command("options.si_mode.toggle"))
-        );
-    }
-
-    #[test]
     fn ribbon_workspace_switcher_select_save_rename_delete_and_reset() {
         struct State {
             store: LayoutStore,
@@ -1036,22 +1241,23 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let resp = egui::Panel::top("instrument_ribbon")
-                        .resizable(false)
-                        .show(ui, |ui| {
-                            let locked = st.store.active_preset().locked;
-                            let active_id = st.store.active_preset_id().to_owned();
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
-                            st.actions.extend(render_options_bar(
-                                ui,
-                                st.store.presets(),
-                                &active_id,
-                                locked,
-                                &st.telemetry,
-                                &mut st.ribbon_state,
-                            ));
-                        });
+                    let resp =
+                        egui::Panel::top("instrument_ribbon")
+                            .resizable(false)
+                            .show(ui, |ui| {
+                                let locked = st.store.active_preset().locked;
+                                let active_id = st.store.active_preset_id().to_owned();
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                st.actions.extend(render_menu_bar(ui, &st.menu_state));
+                                st.actions.extend(render_options_bar(
+                                    ui,
+                                    st.store.presets(),
+                                    &active_id,
+                                    locked,
+                                    &st.telemetry,
+                                    &mut st.ribbon_state,
+                                ));
+                            });
                     st.last_ribbon_rect = resp.response.rect;
                     egui::CentralPanel::default().show(ui, |_| {});
                 },
@@ -1192,112 +1398,6 @@ mod tests {
     }
 
     #[test]
-    fn options_bar_800x600_font24_with_live_telemetry_and_long_user_preset_no_overlap() {
-        struct State {
-            store: LayoutStore,
-            menu_state: MenuBarViewState,
-            ribbon_state: RibbonState,
-            telemetry: RibbonTelemetry,
-            actions: Vec<RibbonAction>,
-        }
-
-        let long_name = "Super Long Gamma Field Survey Configuration 2026";
-        let mut store = LayoutStore::default();
-        let long_id = store.save_current_as(long_name);
-        assert!(store.select_preset(&long_id));
-
-        let size = egui::vec2(800.0, 600.0);
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
-                    egui::Panel::top("menu_bar")
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
-                        });
-                    egui::Panel::top("options_bar")
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            let locked = st.store.active_preset().locked;
-                            let active_id = st.store.active_preset_id().to_owned();
-                            st.actions.extend(render_options_bar(
-                                ui,
-                                st.store.presets(),
-                                &active_id,
-                                locked,
-                                &st.telemetry,
-                                &mut st.ribbon_state,
-                            ));
-                        });
-                    egui::CentralPanel::default().show(ui, |_| {});
-                },
-                State {
-                    store,
-                    menu_state: MenuBarViewState::default(),
-                    ribbon_state: RibbonState::default(),
-                    telemetry: RibbonTelemetry {
-                        connected_devices: vec!["RadiaCode-102".into()],
-                        cps: Some(1234.5),
-                        dose_rate_usv_h: Some(0.42),
-                        gps_connected: true,
-                        acquiring: false,
-                    },
-                    actions: Vec::new(),
-                },
-            );
-
-        harness.run();
-
-        for label in [
-            "1 dev",
-            "GPS",
-            "Start",
-            "Search commands & panels (Ctrl+K)",
-            "Choose a Workspace",
-        ] {
-            let rect = harness.get_by_label(label).rect();
-            assert!(
-                rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
-                "800x600@24pt live telemetry control '{label}' ({rect:?}) must remain inside viewport"
-            );
-        }
-        let start_rect = harness.get_by_label("Start").rect();
-        let search_rect = harness
-            .get_by_label("Search commands & panels (Ctrl+K)")
-            .rect();
-        let ws_rect = harness.get_by_label("Choose a Workspace").rect();
-        assert!(
-            start_rect.max.x <= search_rect.min.x + 1.0,
-            "Start ({start_rect:?}) must not overlap Search ({search_rect:?}) with live telemetry"
-        );
-        assert!(
-            search_rect.max.x <= ws_rect.min.x + 1.0,
-            "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
-        );
-
-        // Open Workspace Switcher popup at 24 pt and verify long preset name does not collide with Rename/Delete.
-        harness.get_by_label("Choose a Workspace").click();
-        harness.run();
-        let preset_rect = harness.get_by_label(long_name).rect();
-        let rename_rect = harness.get_by_label("Rename").rect();
-        let delete_rect = harness.get_by_label("Delete").rect();
-        assert!(
-            preset_rect.max.x <= rename_rect.min.x + 1.0,
-            "long preset name ({preset_rect:?}) must not overlap Rename ({rename_rect:?}) at 24 pt"
-        );
-        assert!(
-            rename_rect.max.x <= delete_rect.min.x + 1.0,
-            "Rename ({rename_rect:?}) must not overlap Delete ({delete_rect:?}) at 24 pt"
-        );
-    }
-
-    #[test]
     fn status_strip_renders_locked_unlocked_and_multi_spectrum_summary() {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(800.0, 200.0))
@@ -1321,7 +1421,11 @@ mod tests {
             );
 
         harness.run();
-        assert!(harness.query_by_label("Cs137 (+2 more) · 12345 cts").is_some());
+        assert!(
+            harness
+                .query_by_label("Cs137 (+2 more) · 12345 cts")
+                .is_some()
+        );
         assert!(harness.query_by_label("Calibrated").is_some());
         assert!(harness.query_by_label("Layout: Analysis").is_some());
 
@@ -1329,99 +1433,5 @@ mod tests {
         harness.state_mut().locked = true;
         harness.run();
         assert!(harness.query_by_label("Layout: SI Mode (Locked)").is_some());
-    }
-
-    #[test]
-    fn menu_bar_800x600_font24_overflows_middle_menus_cleanly() {
-        struct State {
-            store: LayoutStore,
-            menu_state: MenuBarViewState,
-            ribbon_state: RibbonState,
-            telemetry: RibbonTelemetry,
-            actions: Vec<RibbonAction>,
-        }
-
-        let size = egui::vec2(800.0, 600.0);
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
-                    egui::Panel::top("menu_bar")
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
-                        });
-                    egui::Panel::top("options_bar")
-                        .resizable(false)
-                        .frame(egui::Frame::NONE)
-                        .show(ui, |ui| {
-                            let locked = st.store.active_preset().locked;
-                            let active_id = st.store.active_preset_id().to_owned();
-                            st.actions.extend(render_options_bar(
-                                ui,
-                                st.store.presets(),
-                                &active_id,
-                                locked,
-                                &st.telemetry,
-                                &mut st.ribbon_state,
-                            ));
-                        });
-                    egui::CentralPanel::default().show(ui, |_| {});
-                },
-                State {
-                    store: LayoutStore::default(),
-                    menu_state: MenuBarViewState::default(),
-                    ribbon_state: RibbonState::default(),
-                    telemetry: RibbonTelemetry::default(),
-                    actions: Vec::new(),
-                },
-            );
-
-        harness.run();
-
-        for label in [
-            "File",
-            "View",
-            "...",
-            "Options",
-            "Help",
-            "0 dev",
-            "Start",
-            "Search commands & panels (Ctrl+K)",
-            "Choose a Workspace",
-        ] {
-            let rect = harness.get_by_label(label).rect();
-            assert!(
-                rect.max.x <= size.x + 1.0 && rect.min.x >= -1.0,
-                "800x600@24pt control '{label}' ({rect:?}) must remain inside viewport"
-            );
-        }
-        let start_rect = harness.get_by_label("Start").rect();
-        let search_rect = harness
-            .get_by_label("Search commands & panels (Ctrl+K)")
-            .rect();
-        let ws_rect = harness.get_by_label("Choose a Workspace").rect();
-        assert!(
-            start_rect.max.x <= search_rect.min.x + 1.0,
-            "Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
-        );
-        assert!(
-            search_rect.max.x <= ws_rect.min.x + 1.0,
-            "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
-        );
-
-        // Overflow '...' menu exposes all 4 folded instrument menus.
-        harness.get_by_label("...").click();
-        harness.run();
-        for menu_name in ["Detector", "Devices", "Gamma Tools", "Tools"] {
-            assert!(
-                harness.query_by_label(menu_name).is_some(),
-                "overflow '...' menu must expose {menu_name}"
-            );
-        }
     }
 }

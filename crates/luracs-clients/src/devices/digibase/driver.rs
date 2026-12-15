@@ -34,6 +34,40 @@ pub struct DigiBaseDriver {
 }
 
 impl DigiBaseDriver {
+    async fn clear_counters_locked(&self) -> Result<(), DeviceError> {
+        let mut reg = self.ensure_status_locked().await?;
+        reg.set_bit(608, true);
+        self.sync_write_status(&reg).await?;
+        reg.set_bit(608, false);
+        self.sync_write_status(&reg).await
+    }
+
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+
+    /// Return the cached status register, reading it from hardware first if not yet initialized
+    /// so an all-zero register is never written to hardware.
+    async fn ensure_status_locked(&self) -> Result<StatusRegister, DeviceError> {
+        let cached = self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(reg) = cached {
+            return Ok(reg);
+        }
+        self.sync_read_status().await
+    }
+
+    #[must_use]
+    pub fn link(&self) -> &Arc<dyn DeviceLink> {
+        &self.link
+    }
+
     /// Construct a new digiBase driver wrapping an active `DeviceLink`.
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
@@ -46,16 +80,25 @@ impl DigiBaseDriver {
         }
     }
 
-    #[must_use]
-    pub fn link(&self) -> &Arc<dyn DeviceLink> {
-        &self.link
+    /// Trigger HV ADC readback (toggle bit 610) and read the updated status register.
+    async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
+        let mut reg = self.ensure_status_locked().await?;
+        reg.set_bit(610, false);
+        self.sync_write_status(&reg).await?;
+        reg.set_bit(610, true);
+        self.sync_write_status(&reg).await?;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        self.sync_read_status().await
     }
 
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
+    async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
+        self.clear_counters_locked().await?;
+        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
+        self.cps_estimator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+        Ok(())
     }
 
     async fn sync_read_status(&self) -> Result<StatusRegister, DeviceError> {
@@ -75,53 +118,14 @@ impl DigiBaseDriver {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reg.clone());
         Ok(())
     }
-
-    /// Return the cached status register, reading it from hardware first if not yet initialized
-    /// so an all-zero register is never written to hardware.
-    async fn ensure_status_locked(&self) -> Result<StatusRegister, DeviceError> {
-        let cached = self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(reg) = cached {
-            return Ok(reg);
-        }
-        self.sync_read_status().await
-    }
-
-    /// Trigger HV ADC readback (toggle bit 610) and read the updated status register.
-    async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
-        let mut reg = self.ensure_status_locked().await?;
-        reg.set_bit(610, false);
-        self.sync_write_status(&reg).await?;
-        reg.set_bit(610, true);
-        self.sync_write_status(&reg).await?;
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        self.sync_read_status().await
-    }
-
-    async fn clear_counters_locked(&self) -> Result<(), DeviceError> {
-        let mut reg = self.ensure_status_locked().await?;
-        reg.set_bit(608, true);
-        self.sync_write_status(&reg).await?;
-        reg.set_bit(608, false);
-        self.sync_write_status(&reg).await
-    }
-
-    async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
-        self.clear_counters_locked().await?;
-        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
-        self.cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-        Ok(())
-    }
 }
 
 #[async_trait]
 impl DeviceDriver for DigiBaseDriver {
+    fn hv_control(&self) -> Option<&dyn HvControl> {
+        Some(self)
+    }
+
     fn info(&self) -> DeviceInfo {
         DeviceInfo {
             name: self.device_name.clone(),
@@ -137,6 +141,31 @@ impl DeviceDriver for DigiBaseDriver {
                 NUM_CHANNELS - 1,
             ),
         }
+    }
+
+    async fn on_reconnect(&self) -> Result<(), DeviceError> {
+        let _io = self.io_lock.lock().await;
+        self.hv_ramping.store(false, Ordering::Release);
+        *self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+
+        let _ = self.sync_read_status().await?;
+        self.clear_counters_locked().await?;
+        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
+
+        let mut reg = self.ensure_status_locked().await?;
+        reg.set_acq_running(true);
+        self.sync_write_status(&reg).await?;
+        drop(_io);
+
+        self.cps_estimator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+
+        Ok(())
     }
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
@@ -189,86 +218,6 @@ impl DeviceDriver for DigiBaseDriver {
         })
     }
 
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let reg = self.read_hv_adc_locked().await?;
-        drop(_io);
-
-        Ok(WrappedStatusPackage {
-            voltage: reg.hv_readback(),
-            desired_voltage: reg.hv_target(),
-            lower_level_discriminator: f64::from(reg.lld()),
-            upper_level_discriminator: f64::from(reg.uld()),
-            fine_gain: reg.fine_gain(),
-            connection_type: Some(ConnectionType::Usb),
-            timestamp: Self::current_timestamp(),
-            ..Default::default()
-        })
-    }
-
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let counts = protocol::read_spectrum_counts(&*self.link, DEFAULT_TIMEOUT).await?;
-        let reg = self.sync_read_status().await?;
-        drop(_io);
-
-        Ok(WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(counts),
-            live_time: reg.livetime_secs(),
-            real_time: Some(reg.realtime_secs()),
-            calib_coeff: None,
-            timestamp: Self::current_timestamp(),
-        })
-    }
-
-    async fn on_reconnect(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        self.hv_ramping.store(false, Ordering::Release);
-        *self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-
-        let _ = self.sync_read_status().await?;
-        self.clear_counters_locked().await?;
-        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
-
-        let mut reg = self.ensure_status_locked().await?;
-        reg.set_acq_running(true);
-        self.sync_write_status(&reg).await?;
-        drop(_io);
-
-        self.cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-
-        Ok(())
-    }
-
-    async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_acq_running(true);
-        self.sync_write_status(&reg).await
-    }
-
-    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_acq_running(false);
-        self.sync_write_status(&reg).await
-    }
-
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        self.reset_spectrum_locked().await
-    }
-
-    fn hv_control(&self) -> Option<&dyn HvControl> {
-        Some(self)
-    }
-
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
         let _io = self.io_lock.lock().await;
         let reg = self.sync_read_status().await?;
@@ -286,20 +235,66 @@ impl DeviceDriver for DigiBaseDriver {
         out.insert("uld".to_string(), SettingValue::Int(i64::from(reg.uld())));
         Ok(out)
     }
+
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        let _io = self.io_lock.lock().await;
+        let counts = protocol::read_spectrum_counts(&*self.link, DEFAULT_TIMEOUT).await?;
+        let reg = self.sync_read_status().await?;
+        drop(_io);
+
+        Ok(WrappedSpectrumPackage {
+            y_axis: Array1::from_vec(counts),
+            live_time: reg.livetime_secs(),
+            real_time: Some(reg.realtime_secs()),
+            calib_coeff: None,
+            timestamp: Self::current_timestamp(),
+        })
+    }
+
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        let _io = self.io_lock.lock().await;
+        let reg = self.read_hv_adc_locked().await?;
+        drop(_io);
+
+        Ok(WrappedStatusPackage {
+            voltage: reg.hv_readback(),
+            desired_voltage: reg.hv_target(),
+            lower_level_discriminator: f64::from(reg.lld()),
+            upper_level_discriminator: f64::from(reg.uld()),
+            fine_gain: reg.fine_gain(),
+            connection_type: Some(ConnectionType::Usb),
+            timestamp: Self::current_timestamp(),
+            ..Default::default()
+        })
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        let _io = self.io_lock.lock().await;
+        self.reset_spectrum_locked().await
+    }
+
+    async fn start_acquisition(&self) -> Result<(), DeviceError> {
+        let _io = self.io_lock.lock().await;
+        let mut reg = self.sync_read_status().await?;
+        reg.set_acq_running(true);
+        self.sync_write_status(&reg).await
+    }
+
+    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
+        let _io = self.io_lock.lock().await;
+        let mut reg = self.sync_read_status().await?;
+        reg.set_acq_running(false);
+        self.sync_write_status(&reg).await
+    }
 }
 
 #[async_trait]
 impl HvControl for DigiBaseDriver {
-    async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
+    async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
         let _io = self.io_lock.lock().await;
-        let _ramping = HvRampingGuard::new(&self.hv_ramping);
         let mut reg = self.sync_read_status().await?;
-        if !enabled {
-            reg.set_hv_target(0.0)?;
-        }
-        reg.set_hv_enabled(enabled);
-        self.sync_write_status(&reg).await?;
-        self.reset_spectrum_locked().await
+        reg.set_fine_gain(gain)?;
+        self.sync_write_status(&reg).await
     }
 
     async fn set_hv(&self, volts: f64) -> Result<(), DeviceError> {
@@ -313,6 +308,18 @@ impl HvControl for DigiBaseDriver {
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
         let mut reg = self.sync_read_status().await?;
         reg.set_hv_target(volts)?;
+        self.sync_write_status(&reg).await?;
+        self.reset_spectrum_locked().await
+    }
+
+    async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
+        let _io = self.io_lock.lock().await;
+        let _ramping = HvRampingGuard::new(&self.hv_ramping);
+        let mut reg = self.sync_read_status().await?;
+        if !enabled {
+            reg.set_hv_target(0.0)?;
+        }
+        reg.set_hv_enabled(enabled);
         self.sync_write_status(&reg).await?;
         self.reset_spectrum_locked().await
     }
@@ -338,13 +345,6 @@ impl HvControl for DigiBaseDriver {
         let _io = self.io_lock.lock().await;
         let mut reg = self.sync_read_status().await?;
         reg.set_uld(uld.round() as u32);
-        self.sync_write_status(&reg).await
-    }
-
-    async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_fine_gain(gain)?;
         self.sync_write_status(&reg).await
     }
 }

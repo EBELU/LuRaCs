@@ -18,8 +18,9 @@ use crate::devices::DeviceKind;
 use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
 use crate::link::{DeviceLink, LinkError};
 
-const RX_TIMEOUT: Duration = Duration::from_secs(2);
 const PING_INTERVAL: Duration = Duration::from_secs(10);
+
+const RX_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// RaySID BLE gamma spectrometer driver.
 pub struct RaysidDriver {
@@ -36,13 +37,130 @@ pub struct RaysidDriver {
     ping_task: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl Drop for RaysidDriver {
-    fn drop(&mut self) {
-        self.stop_workers();
+/// Extract and dispatch all complete `[len][type][...]` packets from `buf`.
+pub fn process_rx_buffer(
+    buf: &mut Vec<u8>,
+    rt_cache: &Mutex<WrappedRealTimePackage>,
+    status_cache: &Mutex<WrappedStatusPackage>,
+    spec_acc: &Mutex<SpectrumAccumulator>,
+) {
+    while buf.len() >= 2 {
+        let pkt_type = buf[1];
+        if !matches!(pkt_type, 0x01 | 0x02 | 0x03 | 0x06 | 0x17 | 0x30..=0x32) {
+            // Unknown packet type — clear buffer immediately to resync
+            buf.clear();
+            break;
+        }
+
+        let expected_len = if buf[0] == 0 {
+            256
+        } else {
+            usize::from(buf[0])
+        };
+
+        // Full packet is `expected_len + 1` bytes (length byte + payload/checksum)
+        if buf.len() < expected_len + 1 {
+            break;
+        }
+
+        let packet: Vec<u8> = buf.drain(..=expected_len).collect();
+        let now = RaysidDriver::current_timestamp();
+
+        match pkt_type {
+            0x01 => {
+                if let Some(meta) = protocol::decode_meta_packet(&packet) {
+                    spec_acc
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .update_meta(&meta);
+                }
+            }
+            0x02 => {
+                if let Some(st) = protocol::decode_status_packet(&packet)
+                    && st.uart_errors == 0
+                {
+                    *status_cache.lock().unwrap_or_else(PoisonError::into_inner) =
+                        WrappedStatusPackage {
+                            battery: Some(st.battery.min(100)),
+                            temperature: st.temperature,
+                            charging: st.charging,
+                            connection_type: Some(ConnectionType::Ble),
+                            timestamp: now,
+                            ..Default::default()
+                        };
+                }
+            }
+            0x17 => {
+                if protocol::verify_cps_checksum(&packet)
+                    && let Some(cps) = protocol::decode_cps_packet(&packet)
+                    && cps.cps.is_finite()
+                    && cps.dose_rate.is_finite()
+                    && cps.cps >= 0.0
+                    && cps.dose_rate >= 0.0
+                {
+                    *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) =
+                        WrappedRealTimePackage {
+                            cps: cps.cps,
+                            dr: cps.dose_rate,
+                            timestamp: now,
+                            ..Default::default()
+                        };
+                }
+            }
+            0x30..=0x32 => {
+                if protocol::verify_spectrum_checksum(&packet)
+                    && let Some(chunk) = protocol::decode_spectrum_packet(&packet)
+                {
+                    spec_acc
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(&chunk);
+                }
+            }
+            0x03 | 0x06 => {
+                // Known keepalive/ack packets
+            }
+            _ => unreachable!("pkt_type already validated above"),
+        }
+    }
+}
+
+/// Record a worker link error only if `my_gen` still matches the active worker generation.
+pub(super) fn record_stream_error(
+    current_gen: &AtomicU64,
+    my_gen: u64,
+    stream_error: &Mutex<Option<LinkError>>,
+    err: LinkError,
+) {
+    let mut guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
+    if current_gen.load(Ordering::SeqCst) == my_gen {
+        *guard = Some(err);
     }
 }
 
 impl RaysidDriver {
+    fn check_stream_health(&self) -> Result<(), DeviceError> {
+        let err = self
+            .stream_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(err) = err {
+            return Err(DeviceError::Link(err));
+        }
+        Ok(())
+    }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+    #[must_use]
+    pub fn link(&self) -> &Arc<dyn DeviceLink> {
+        &self.link
+    }
+
     /// Construct a new RaySID driver wrapping a `DeviceLink` (typically `BleLink` or `MockLink`).
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
@@ -66,26 +184,17 @@ impl RaysidDriver {
             ping_task: Mutex::new(None),
         }
     }
-    #[must_use]
-    pub fn link(&self) -> &Arc<dyn DeviceLink> {
-        &self.link
-    }
-    fn check_stream_health(&self) -> Result<(), DeviceError> {
-        let err = self
-            .stream_error
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(err) = err {
-            return Err(DeviceError::Link(err));
-        }
-        Ok(())
-    }
     /// Send a raw RaySID command wrapped in TX2 framing.
     pub async fn send_command(&self, payload: &[u8]) -> Result<(), DeviceError> {
         let pkt = protocol::build_tx2_packet(payload)?;
         self.link.send(&pkt).await?;
         Ok(())
+    }
+    /// Notify the device of the active UI tab (affects streaming priority on RaySID).
+    pub async fn set_active_tab(&self, tab: u8) -> Result<(), DeviceError> {
+        self.active_tab.store(tab, Ordering::Relaxed);
+        let ping = protocol::build_ping_packet(tab, Self::unix_secs());
+        self.send_command(&ping).await
     }
     /// Switch RaySID energy range and reset the accumulated spectrum.
     pub async fn set_energy_range(&self, range: EnergyRange) -> Result<(), DeviceError> {
@@ -101,16 +210,13 @@ impl RaysidDriver {
             .reset();
         Ok(())
     }
-    /// Notify the device of the active UI tab (affects streaming priority on RaySID).
-    pub async fn set_active_tab(&self, tab: u8) -> Result<(), DeviceError> {
-        self.active_tab.store(tab, Ordering::Relaxed);
-        let ping = protocol::build_ping_packet(tab, Self::unix_secs());
-        self.send_command(&ping).await
-    }
     /// Spawn background RX frame decoder and keepalive ping workers.
     pub fn start_workers(&self) {
         self.stop_workers();
-        let my_gen = self.worker_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        let my_gen = self
+            .worker_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         *self
             .stream_error
             .lock()
@@ -167,10 +273,9 @@ impl RaysidDriver {
 
             loop {
                 let tab = active_tab.load(Ordering::Relaxed);
-                if let Ok(ping) = protocol::build_tx2_packet(&protocol::build_ping_packet(
-                    tab,
-                    Self::unix_secs(),
-                )) && let Err(err) = link_tx.send(&ping).await
+                if let Ok(ping) =
+                    protocol::build_tx2_packet(&protocol::build_ping_packet(tab, Self::unix_secs()))
+                    && let Err(err) = link_tx.send(&ping).await
                     && !matches!(err, LinkError::Timeout(_))
                 {
                     tracing::warn!(error = %err, "RaySID ping_task stopped due to link error");
@@ -206,12 +311,6 @@ impl RaysidDriver {
             h.abort();
         }
     }
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
     fn unix_secs() -> u32 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -220,110 +319,22 @@ impl RaysidDriver {
     }
 }
 
-/// Record a worker link error only if `my_gen` still matches the active worker generation.
-pub(super) fn record_stream_error(
-    current_gen: &AtomicU64,
-    my_gen: u64,
-    stream_error: &Mutex<Option<LinkError>>,
-    err: LinkError,
-) {
-    let mut guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
-    if current_gen.load(Ordering::SeqCst) == my_gen {
-        *guard = Some(err);
-    }
-}
-
-/// Extract and dispatch all complete `[len][type][...]` packets from `buf`.
-pub fn process_rx_buffer(
-    buf: &mut Vec<u8>,
-    rt_cache: &Mutex<WrappedRealTimePackage>,
-    status_cache: &Mutex<WrappedStatusPackage>,
-    spec_acc: &Mutex<SpectrumAccumulator>,
-) {
-    while buf.len() >= 2 {
-        let pkt_type = buf[1];
-        if !matches!(pkt_type, 0x01 | 0x02 | 0x03 | 0x06 | 0x17 | 0x30..=0x32) {
-            // Unknown packet type — clear buffer immediately to resync
-            buf.clear();
-            break;
-        }
-
-        let expected_len = if buf[0] == 0 {
-            256
-        } else {
-            usize::from(buf[0])
-        };
-
-        // Full packet is `expected_len + 1` bytes (length byte + payload/checksum)
-        if buf.len() < expected_len + 1 {
-            break;
-        }
-
-        let packet: Vec<u8> = buf.drain(..=expected_len).collect();
-        let now = RaysidDriver::current_timestamp();
-
-        match pkt_type {
-            0x01 => {
-                if let Some(meta) = protocol::decode_meta_packet(&packet) {
-                    spec_acc
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .update_meta(&meta);
-                }
-            }
-            0x02 => {
-                if let Some(st) = protocol::decode_status_packet(&packet)
-                    && st.uart_errors == 0
-                {
-                    *status_cache
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner) = WrappedStatusPackage {
-                        battery: Some(st.battery.min(100)),
-                        temperature: st.temperature,
-                        charging: st.charging,
-                        connection_type: Some(ConnectionType::Ble),
-                        timestamp: now,
-                        ..Default::default()
-                    };
-                }
-            }
-            0x17 => {
-                if protocol::verify_cps_checksum(&packet)
-                    && let Some(cps) = protocol::decode_cps_packet(&packet)
-                    && cps.cps.is_finite()
-                    && cps.dose_rate.is_finite()
-                    && cps.cps >= 0.0
-                    && cps.dose_rate >= 0.0
-                {
-                    *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) =
-                        WrappedRealTimePackage {
-                            cps: cps.cps,
-                            dr: cps.dose_rate,
-                            timestamp: now,
-                            ..Default::default()
-                        };
-                }
-            }
-            0x30..=0x32 => {
-                if protocol::verify_spectrum_checksum(&packet)
-                    && let Some(chunk) = protocol::decode_spectrum_packet(&packet)
-                {
-                    spec_acc
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(&chunk);
-                }
-            }
-            0x03 | 0x06 => {
-                // Known keepalive/ack packets
-            }
-            _ => unreachable!("pkt_type already validated above"),
-        }
-    }
-}
-
 #[async_trait]
 impl DeviceDriver for RaysidDriver {
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("energy_range", SettingValue::Choice(choice)) => {
+                let Some(range) = EnergyRange::from_setting_str(&choice) else {
+                    return Err(DeviceError::Protocol(format!(
+                        "unknown energy_range choice: {choice}"
+                    )));
+                };
+                self.set_energy_range(range).await
+            }
+            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
+        }
+    }
+
     fn info(&self) -> DeviceInfo {
         DeviceInfo {
             name: self.device_name.clone(),
@@ -346,68 +357,6 @@ impl DeviceDriver for RaysidDriver {
                 default_value: SettingValue::Choice("Mid (30-2000 keV)".to_string()),
             }],
         }
-    }
-
-    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        let range = *self
-            .energy_range
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut out = HashMap::new();
-        out.insert(
-            "energy_range".to_string(),
-            SettingValue::Choice(range.as_setting_str().to_string()),
-        );
-        Ok(out)
-    }
-
-    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
-        match (id, value) {
-            ("energy_range", SettingValue::Choice(choice)) => {
-                let Some(range) = EnergyRange::from_setting_str(&choice) else {
-                    return Err(DeviceError::Protocol(format!(
-                        "unknown energy_range choice: {choice}"
-                    )));
-                };
-                self.set_energy_range(range).await
-            }
-            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
-        }
-    }
-
-    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        self.check_stream_health()?;
-        Ok(self
-            .latest_realtime
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
-    }
-
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        self.check_stream_health()?;
-        Ok(self
-            .latest_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
-    }
-
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        self.check_stream_health()?;
-        let acc = self
-            .spectrum_acc
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let pkg = WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(acc.spectrum.clone()),
-            live_time: acc.uptime_secs,
-            real_time: Some(acc.uptime_secs),
-            calib_coeff: None,
-            timestamp: Self::current_timestamp(),
-        };
-        drop(acc);
-        Ok(pkg)
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
@@ -435,6 +384,62 @@ impl DeviceDriver for RaysidDriver {
         Ok(())
     }
 
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+        self.check_stream_health()?;
+        Ok(self
+            .latest_realtime
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        let range = *self
+            .energy_range
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut out = HashMap::new();
+        out.insert(
+            "energy_range".to_string(),
+            SettingValue::Choice(range.as_setting_str().to_string()),
+        );
+        Ok(out)
+    }
+
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        self.check_stream_health()?;
+        let acc = self
+            .spectrum_acc
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let pkg = WrappedSpectrumPackage {
+            y_axis: Array1::from_vec(acc.spectrum.clone()),
+            live_time: acc.uptime_secs,
+            real_time: Some(acc.uptime_secs),
+            calib_coeff: None,
+            timestamp: Self::current_timestamp(),
+        };
+        drop(acc);
+        Ok(pkg)
+    }
+
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        self.check_stream_health()?;
+        Ok(self
+            .latest_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        let range = *self
+            .energy_range
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.set_energy_range(range).await
+    }
+
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
         self.start_workers();
         Ok(())
@@ -444,12 +449,10 @@ impl DeviceDriver for RaysidDriver {
         self.stop_workers();
         Ok(())
     }
+}
 
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        let range = *self
-            .energy_range
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.set_energy_range(range).await
+impl Drop for RaysidDriver {
+    fn drop(&mut self) {
+        self.stop_workers();
     }
 }

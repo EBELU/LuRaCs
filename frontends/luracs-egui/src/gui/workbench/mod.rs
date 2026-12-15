@@ -23,13 +23,6 @@ pub use ribbon::{
 };
 pub use viewer::{DockModalState, WorkbenchTabViewer};
 
-/// Returns `true` if `panel` is currently the active tab of its leaf or floating group
-/// in `dock_state`.
-#[must_use]
-pub fn is_panel_active_in_dock(dock_state: &DockWorkspace<PanelId>, panel: PanelId) -> bool {
-    dock_state.is_panel_active(&panel)
-}
-
 /// Runtime workbench state owning the active [`LayoutStore`] and persistence lifecycle.
 #[derive(Debug, Clone)]
 pub struct WorkbenchState {
@@ -40,27 +33,14 @@ pub struct WorkbenchState {
     pub dirty: bool,
 }
 
+/// Returns `true` if `panel` is currently the active tab of its leaf or floating group
+/// in `dock_state`.
+#[must_use]
+pub fn is_panel_active_in_dock(dock_state: &DockWorkspace<PanelId>, panel: PanelId) -> bool {
+    dock_state.is_panel_active(&panel)
+}
+
 impl WorkbenchState {
-    /// Loads `layouts.json` from `layouts_path`, falling back to built-in defaults.
-    #[must_use]
-    pub fn load(layouts_path: PathBuf) -> Self {
-        let store = LayoutStore::load_or_default(&layouts_path);
-        Self {
-            store,
-            layouts_path,
-            pre_si_preset_id: None,
-            selection: SelectionContext::None,
-            dirty: false,
-        }
-    }
-
-    /// Derives `layouts.json` next to `persistence_file` and loads the store.
-    #[must_use]
-    pub fn from_persistence_file(persistence_file: &Path) -> Self {
-        let layouts_path = LayoutStore::layouts_path_from_persistence(persistence_file);
-        Self::load(layouts_path)
-    }
-
     #[must_use]
     pub fn active_preset(&self) -> &WorkspacePreset {
         self.store.active_preset()
@@ -70,38 +50,29 @@ impl WorkbenchState {
         self.store.active_preset_mut()
     }
 
-    #[must_use]
-    pub fn is_locked(&self) -> bool {
-        self.store.active_preset().locked
-    }
-
-    /// Switches to `id` and persists `layouts.json` immediately on success.
-    pub fn select_preset(&mut self, id: &str) -> bool {
-        if self.store.select_preset(id) {
+    /// Switches to the locked `si_mode` preset, remembering the previous preset ID.
+    pub fn enter_si_mode(&mut self) {
+        if self.store.active_preset_id() != "si_mode" {
+            self.pre_si_preset_id = Some(self.store.active_preset_id().to_owned());
+        }
+        if self.store.select_preset("si_mode") {
             self.dirty = true;
             self.save_if_dirty();
-            true
-        } else {
-            false
         }
     }
 
-    #[must_use]
-    pub fn is_panel_open(&self, panel: PanelId) -> bool {
-        self.store.active_preset().dock_state.is_panel_open(&panel)
-    }
-
-    #[must_use]
-    pub fn is_panel_active(&self, panel: PanelId) -> bool {
-        self.store
-            .active_preset()
-            .dock_state
-            .is_panel_active(&panel)
-    }
-
-    #[must_use]
-    pub fn focused_tab(&self) -> Option<PanelId> {
-        self.store.active_preset().dock_state.focused_tab().copied()
+    /// Restores the preset that was active before [`Self::enter_si_mode`], falling back to `analysis`.
+    pub fn exit_si_mode(&mut self) {
+        let target = self
+            .pre_si_preset_id
+            .take()
+            .filter(|id| id != "si_mode")
+            .unwrap_or_else(|| "analysis".to_owned());
+        if !self.store.select_preset(&target) {
+            self.store.select_preset("analysis");
+        }
+        self.dirty = true;
+        self.save_if_dirty();
     }
 
     #[must_use]
@@ -131,9 +102,59 @@ impl WorkbenchState {
         if !preset.dock_state.is_panel_open(&panel) && preset.locked {
             return;
         }
-        if preset.dock_state.focus_or_open_in_leaf(panel, preferred_leaf) {
+        if preset
+            .dock_state
+            .focus_or_open_in_leaf(panel, preferred_leaf)
+        {
             self.dirty = true;
         }
+    }
+
+    #[must_use]
+    pub fn focused_tab(&self) -> Option<PanelId> {
+        self.store.active_preset().dock_state.focused_tab().copied()
+    }
+
+    /// Derives `layouts.json` next to `persistence_file` and loads the store.
+    #[must_use]
+    pub fn from_persistence_file(persistence_file: &Path) -> Self {
+        let layouts_path = LayoutStore::layouts_path_from_persistence(persistence_file);
+        Self::load(layouts_path)
+    }
+
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.store.active_preset().locked
+    }
+
+    #[must_use]
+    pub fn is_panel_active(&self, panel: PanelId) -> bool {
+        self.store
+            .active_preset()
+            .dock_state
+            .is_panel_active(&panel)
+    }
+
+    #[must_use]
+    pub fn is_panel_open(&self, panel: PanelId) -> bool {
+        self.store.active_preset().dock_state.is_panel_open(&panel)
+    }
+
+    /// Loads `layouts.json` from `layouts_path`, falling back to built-in defaults.
+    #[must_use]
+    pub fn load(layouts_path: PathBuf) -> Self {
+        let store = LayoutStore::load_or_default(&layouts_path);
+        Self {
+            store,
+            layouts_path,
+            pre_si_preset_id: None,
+            selection: SelectionContext::None,
+            dirty: false,
+        }
+    }
+
+    pub const fn mark_dirty(&mut self) {
+        self.dirty = true;
     }
 
     /// Removes `panel` from whichever leaf owns it (no-op in locked presets).
@@ -147,47 +168,6 @@ impl WorkbenchState {
         } else {
             false
         }
-    }
-
-    /// Closes `panel` if open, or opens & focuses it if closed (no-op in locked presets).
-    pub fn toggle_panel(&mut self, panel: PanelId) {
-        if self.is_locked() {
-            return;
-        }
-        if self.is_panel_open(panel) {
-            let _ = self.remove_tab(panel);
-        } else {
-            self.focus_or_open(panel);
-        }
-    }
-
-    /// Switches to the locked `si_mode` preset, remembering the previous preset ID.
-    pub fn enter_si_mode(&mut self) {
-        if self.store.active_preset_id() != "si_mode" {
-            self.pre_si_preset_id = Some(self.store.active_preset_id().to_owned());
-        }
-        if self.store.select_preset("si_mode") {
-            self.dirty = true;
-            self.save_if_dirty();
-        }
-    }
-
-    /// Restores the preset that was active before [`Self::enter_si_mode`], falling back to `analysis`.
-    pub fn exit_si_mode(&mut self) {
-        let target = self
-            .pre_si_preset_id
-            .take()
-            .filter(|id| id != "si_mode")
-            .unwrap_or_else(|| "analysis".to_owned());
-        if !self.store.select_preset(&target) {
-            self.store.select_preset("analysis");
-        }
-        self.dirty = true;
-        self.save_if_dirty();
-    }
-
-    pub const fn mark_dirty(&mut self) {
-        self.dirty = true;
     }
 
     /// Saves `layouts.json` atomically if the workbench layout has unsaved changes.
@@ -209,6 +189,29 @@ impl WorkbenchState {
             }
         }
     }
+
+    /// Switches to `id` and persists `layouts.json` immediately on success.
+    pub fn select_preset(&mut self, id: &str) -> bool {
+        if self.store.select_preset(id) {
+            self.dirty = true;
+            self.save_if_dirty();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Closes `panel` if open, or opens & focuses it if closed (no-op in locked presets).
+    pub fn toggle_panel(&mut self, panel: PanelId) {
+        if self.is_locked() {
+            return;
+        }
+        if self.is_panel_open(panel) {
+            let _ = self.remove_tab(panel);
+        } else {
+            self.focus_or_open(panel);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -222,21 +225,30 @@ mod tests {
 
     struct TempDirGuard(PathBuf);
 
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_workbench_state_{label}_{}",
-                std::process::id()
-            ));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).expect("create temp test directory");
-            Self(dir)
-        }
-    }
+    #[test]
+    fn dock_shell_renders_all_presets_without_panic() {
+        let dir = TempDirGuard::new("all_presets");
+        let app = make_headless_app(&dir.0);
 
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        for preset_id in ["analysis", "survey", "calibration", "measure", "si_mode"] {
+            assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
+            harness.run();
+            assert!(
+                !harness.state().gui.last_panel_rects.is_empty(),
+                "preset {preset_id} must render at least one panel"
+            );
         }
     }
 
@@ -297,7 +309,10 @@ mod tests {
 
         assert!(wb.select_preset("survey"));
         assert_eq!(wb.store.active_preset_id(), "survey");
-        assert!(layouts_path.exists(), "preset switch should save layouts.json");
+        assert!(
+            layouts_path.exists(),
+            "preset switch should save layouts.json"
+        );
 
         wb.enter_si_mode();
         assert_eq!(wb.store.active_preset_id(), "si_mode");
@@ -314,30 +329,21 @@ mod tests {
         assert!(wb.pre_si_preset_id.is_none());
     }
 
-    #[test]
-    fn dock_shell_renders_all_presets_without_panic() {
-        let dir = TempDirGuard::new("all_presets");
-        let app = make_headless_app(&dir.0);
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_state_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+    }
 
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-
-        for preset_id in ["analysis", "survey", "calibration", "measure", "si_mode"] {
-            assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
-            harness.run();
-            assert!(
-                !harness.state().gui.last_panel_rects.is_empty(),
-                "preset {preset_id} must render at least one panel"
-            );
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 }

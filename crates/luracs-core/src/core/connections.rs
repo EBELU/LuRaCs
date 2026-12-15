@@ -13,102 +13,6 @@ pub enum BleDeviceKind {
     Raysid,
 }
 
-impl BleDeviceKind {
-    pub const ALL: [Self; 3] = [Self::Auto, Self::Radiacode, Self::Raysid];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Radiacode => "RadiaCode",
-            Self::Raysid => "RaySID",
-        }
-    }
-
-    /// Resolve `Auto` using the advertised BLE device name.
-    #[must_use]
-    pub fn resolve(self, device_name: &str) -> Option<Self> {
-        match self {
-            Self::Auto => match identify_ble_device(device_name)? {
-                DeviceKind::Radiacode => Some(Self::Radiacode),
-                DeviceKind::Raysid => Some(Self::Raysid),
-                _ => None,
-            },
-            other => Some(other),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UsbDeviceKind {
-    Auto,
-    Radiacode,
-    DigiBase,
-    DigiBaseRh,
-    DigiDart,
-}
-
-impl UsbDeviceKind {
-    pub const ALL: [Self; 5] = [
-        Self::Auto,
-        Self::Radiacode,
-        Self::DigiBase,
-        Self::DigiBaseRh,
-        Self::DigiDart,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Radiacode => "RadiaCode",
-            Self::DigiBase => "digiBase",
-            Self::DigiBaseRh => "digiBase-RH",
-            Self::DigiDart => "digiDART",
-        }
-    }
-
-    /// Resolve `Auto` using USB VID/PID first, then product name fallback.
-    #[must_use]
-    pub fn resolve(self, vendor_id: u16, product_id: u16, product_name: &str) -> Option<Self> {
-        match self {
-            Self::Auto => match identify_usb_device(vendor_id, product_id, product_name)? {
-                DeviceKind::Radiacode => Some(Self::Radiacode),
-                DeviceKind::DigiBase => {
-                    if vendor_id == luracs_clients::devices::digibase::VENDOR_ID
-                        && product_id == luracs_clients::devices::digibase::PRODUCT_ID_RH
-                    {
-                        Some(Self::DigiBaseRh)
-                    } else {
-                        Some(Self::DigiBase)
-                    }
-                }
-                DeviceKind::DigiDart => Some(Self::DigiDart),
-                _ => None,
-            },
-            other => Some(other),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NetworkDeviceKind {
-    DetectiveX,
-    Identifinder400,
-}
-
-impl NetworkDeviceKind {
-    pub const ALL: [Self; 2] = [Self::DetectiveX, Self::Identifinder400];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::DetectiveX => "Detective X",
-            Self::Identifinder400 => "IdentiFINDER R400",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionCommand {
     Ble {
@@ -134,6 +38,21 @@ pub enum ConnectionCommand {
     },
     MockGps,
     DisconnectGps,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkDeviceKind {
+    DetectiveX,
+    Identifinder400,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsbDeviceKind {
+    Auto,
+    Radiacode,
+    DigiBase,
+    DigiBaseRh,
+    DigiDart,
 }
 
 /// Resolve a frontend [`ConnectionCommand`] into an [`AppCommand`], persisting
@@ -251,6 +170,87 @@ pub fn resolve_connection_command(
     }))
 }
 
+impl BleDeviceKind {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Radiacode, Self::Raysid];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Radiacode => "RadiaCode",
+            Self::Raysid => "RaySID",
+        }
+    }
+
+    /// Resolve `Auto` using the advertised BLE device name.
+    #[must_use]
+    pub fn resolve(self, device_name: &str) -> Option<Self> {
+        match self {
+            Self::Auto => match identify_ble_device(device_name)? {
+                DeviceKind::Radiacode => Some(Self::Radiacode),
+                DeviceKind::Raysid => Some(Self::Raysid),
+                _ => None,
+            },
+            other => Some(other),
+        }
+    }
+}
+
+impl NetworkDeviceKind {
+    pub const ALL: [Self; 2] = [Self::DetectiveX, Self::Identifinder400];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::DetectiveX => "Detective X",
+            Self::Identifinder400 => "IdentiFINDER R400",
+        }
+    }
+}
+
+impl UsbDeviceKind {
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Radiacode,
+        Self::DigiBase,
+        Self::DigiBaseRh,
+        Self::DigiDart,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Radiacode => "RadiaCode",
+            Self::DigiBase => "digiBase",
+            Self::DigiBaseRh => "digiBase-RH",
+            Self::DigiDart => "digiDART",
+        }
+    }
+
+    /// Resolve `Auto` using USB VID/PID first, then product name fallback.
+    #[must_use]
+    pub fn resolve(self, vendor_id: u16, product_id: u16, product_name: &str) -> Option<Self> {
+        match self {
+            Self::Auto => match identify_usb_device(vendor_id, product_id, product_name)? {
+                DeviceKind::Radiacode => Some(Self::Radiacode),
+                DeviceKind::DigiBase => {
+                    if vendor_id == luracs_clients::devices::digibase::VENDOR_ID
+                        && product_id == luracs_clients::devices::digibase::PRODUCT_ID_RH
+                    {
+                        Some(Self::DigiBaseRh)
+                    } else {
+                        Some(Self::DigiBase)
+                    }
+                }
+                DeviceKind::DigiDart => Some(Self::DigiDart),
+                _ => None,
+            },
+            other => Some(other),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,51 +261,6 @@ mod tests {
     use luracs_clients::PollConfig;
     use std::path::PathBuf;
     use std::sync::{Arc, RwLock};
-
-    fn test_app_core(tag: &str) -> (AppCore, PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("luracs_test_conn_{tag}_{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let paths = Paths::with_overrides(
-            PathOverrides::new()
-                .base(dir.clone())
-                .config(dir.join("cfg.json"))
-                .appdata(dir.join("app"))
-                .last_opened_dir(dir.clone()),
-        )
-        .unwrap();
-        let settings = Arc::new(RwLock::new(
-            Settings::builder()
-                .headless(true)
-                .paths(paths)
-                .load_from_disk(false)
-                .build()
-                .unwrap(),
-        ));
-        let run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
-        let spec_mgr = SpectrumManager::new(
-            ColorScheme::default(),
-            dir.clone(),
-            std::path::Path::new(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../resources/nuclide_data"
-            )),
-        )
-        .unwrap();
-        let io_mgr = IoManager::from_settings(&settings.read_settings());
-        let core = AppCore::new(
-            settings,
-            run_mgr,
-            spec_mgr,
-            RoiManager::new(),
-            SpectrogramManager::new(),
-            io_mgr,
-            None,
-            Arc::new(LogBuffer::new(16)),
-        );
-        (core, dir)
-    }
 
     #[test]
     fn ble_device_kind_resolve_matches_known_names_and_rejects_unknown() {
@@ -322,36 +277,6 @@ mod tests {
             BleDeviceKind::Radiacode.resolve("AnyName"),
             Some(BleDeviceKind::Radiacode)
         );
-    }
-
-    #[test]
-    fn usb_device_kind_resolve_matches_vid_pid_and_name_fallback() {
-        assert_eq!(
-            UsbDeviceKind::Auto.resolve(0x0483, 0xF123, ""),
-            Some(UsbDeviceKind::Radiacode)
-        );
-        assert_eq!(
-            UsbDeviceKind::Auto.resolve(0x0A2D, 0x001F, ""),
-            Some(UsbDeviceKind::DigiBaseRh)
-        );
-        assert_eq!(
-            UsbDeviceKind::Auto.resolve(0x0A2D, 0x0005, ""),
-            Some(UsbDeviceKind::DigiDart)
-        );
-        assert_eq!(
-            UsbDeviceKind::Auto.resolve(0x0A2D, 0x9999, ""),
-            Some(UsbDeviceKind::DigiBase)
-        );
-        // Non-ORTEC VID with RH PID must not misclassify as DigiBaseRh
-        assert_eq!(
-            UsbDeviceKind::Auto.resolve(0x1234, 0x001F, "digiBase"),
-            Some(UsbDeviceKind::DigiBase)
-        );
-        assert_eq!(
-            UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "My digiDART"),
-            Some(UsbDeviceKind::DigiDart)
-        );
-        assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
     }
 
     #[test]
@@ -479,5 +404,80 @@ mod tests {
 
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    fn test_app_core(tag: &str) -> (AppCore, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("luracs_test_conn_{tag}_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Arc::new(RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+        let run_mgr = RunManager::new(8, PollConfig::default()).unwrap();
+        let spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let io_mgr = IoManager::from_settings(&settings.read_settings());
+        let core = AppCore::new(
+            settings,
+            run_mgr,
+            spec_mgr,
+            RoiManager::new(),
+            SpectrogramManager::new(),
+            io_mgr,
+            None,
+            Arc::new(LogBuffer::new(16)),
+        );
+        (core, dir)
+    }
+
+    #[test]
+    fn usb_device_kind_resolve_matches_vid_pid_and_name_fallback() {
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0483, 0xF123, ""),
+            Some(UsbDeviceKind::Radiacode)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x001F, ""),
+            Some(UsbDeviceKind::DigiBaseRh)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x0005, ""),
+            Some(UsbDeviceKind::DigiDart)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x9999, ""),
+            Some(UsbDeviceKind::DigiBase)
+        );
+        // Non-ORTEC VID with RH PID must not misclassify as DigiBaseRh
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x1234, 0x001F, "digiBase"),
+            Some(UsbDeviceKind::DigiBase)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "My digiDART"),
+            Some(UsbDeviceKind::DigiDart)
+        );
+        assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
     }
 }

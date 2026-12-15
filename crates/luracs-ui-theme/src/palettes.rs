@@ -7,40 +7,11 @@
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
-/// Visual scheme combining palette surface layering and corner radius scale.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scheme {
-    /// Separate flat chrome and panel surfaces with crisp 4 / 8 / 0 px radii.
-    #[default]
-    Flat,
-    /// Shared chrome surface, inset fields, and softer 8 / 14 / 0 px radii.
-    Quiet,
-}
+pub(crate) const STATUS_ERROR: u32 = 0xe34850;
 
-impl Scheme {
-    /// All supported schemes in display order.
-    pub const ALL: [Self; 2] = [Self::Flat, Self::Quiet];
-
-    /// Human-readable label for UI pickers.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Flat => "Flat",
-            Self::Quiet => "Quiet",
-        }
-    }
-
-    /// Corner radius tuple `(control_radius, floating_radius, panel_radius)`.
-    /// Docked panels are always square (`0.0`).
-    #[must_use]
-    pub const fn radii(self) -> (f32, f32, f32) {
-        match self {
-            Self::Flat => (4.0, 8.0, 0.0),
-            Self::Quiet => (8.0, 14.0, 0.0),
-        }
-    }
-}
+/// Shared Craft status color hex constants.
+pub(crate) const STATUS_SUCCESS: u32 = 0x45af63;
+pub(crate) const STATUS_WARNING: u32 = 0xf0a330;
 
 /// The four Craft brightness tones.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -55,28 +26,6 @@ pub enum Brightness {
     MediumLight,
     /// The lightest tone.
     Light,
-}
-
-impl Brightness {
-    /// All four brightness tones in dark-to-light order.
-    pub const ALL: [Self; 4] = [Self::Dark, Self::MediumDark, Self::MediumLight, Self::Light];
-
-    /// Whether this brightness tone is a dark UI mode.
-    #[must_use]
-    pub const fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::MediumDark)
-    }
-
-    /// Human-readable label for UI pickers.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Dark => "Dark",
-            Self::MediumDark => "Medium Dark",
-            Self::MediumLight => "Medium Light",
-            Self::Light => "Light",
-        }
-    }
 }
 
 /// Raw 24-bit RGB hex palette entry from Craft.
@@ -103,27 +52,15 @@ pub(crate) struct RawPalette {
     pub shade: u32,
 }
 
-/// Shared Craft status color hex constants.
-pub(crate) const STATUS_SUCCESS: u32 = 0x45af63;
-pub(crate) const STATUS_WARNING: u32 = 0xf0a330;
-pub(crate) const STATUS_ERROR: u32 = 0xe34850;
-
-/// Convert a 24-bit `0xRRGGBB` hex literal into an opaque `egui::Color32`.
-#[must_use]
-pub(crate) const fn rgb(hex: u32) -> Color32 {
-    Color32::from_rgb(
-        ((hex >> 16) & 0xff) as u8,
-        ((hex >> 8) & 0xff) as u8,
-        (hex & 0xff) as u8,
-    )
-}
-
-#[must_use]
-pub(crate) const fn raw_palette(scheme: Scheme, brightness: Brightness) -> RawPalette {
-    match scheme {
-        Scheme::Flat => flat(brightness),
-        Scheme::Quiet => quiet(brightness),
-    }
+/// Visual scheme combining palette surface layering and corner radius scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scheme {
+    /// Separate flat chrome and panel surfaces with crisp 4 / 8 / 0 px radii.
+    #[default]
+    Flat,
+    /// Shared chrome surface, inset fields, and softer 8 / 14 / 0 px radii.
+    Quiet,
 }
 
 const fn flat(brightness: Brightness) -> RawPalette {
@@ -294,5 +231,69 @@ const fn quiet(brightness: Brightness) -> RawPalette {
             strong: 0x3563cc,
             shade: 0xd9dbdf,
         },
+    }
+}
+
+#[must_use]
+pub(crate) const fn raw_palette(scheme: Scheme, brightness: Brightness) -> RawPalette {
+    match scheme {
+        Scheme::Flat => flat(brightness),
+        Scheme::Quiet => quiet(brightness),
+    }
+}
+
+/// Convert a 24-bit `0xRRGGBB` hex literal into an opaque `egui::Color32`.
+#[must_use]
+pub(crate) const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb(
+        ((hex >> 16) & 0xff) as u8,
+        ((hex >> 8) & 0xff) as u8,
+        (hex & 0xff) as u8,
+    )
+}
+
+impl Brightness {
+    /// All four brightness tones in dark-to-light order.
+    pub const ALL: [Self; 4] = [Self::Dark, Self::MediumDark, Self::MediumLight, Self::Light];
+
+    /// Whether this brightness tone is a dark UI mode.
+    #[must_use]
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::MediumDark)
+    }
+
+    /// Human-readable label for UI pickers.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::MediumDark => "Medium Dark",
+            Self::MediumLight => "Medium Light",
+            Self::Light => "Light",
+        }
+    }
+}
+
+impl Scheme {
+    /// All supported schemes in display order.
+    pub const ALL: [Self; 2] = [Self::Flat, Self::Quiet];
+
+    /// Human-readable label for UI pickers.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Flat => "Flat",
+            Self::Quiet => "Quiet",
+        }
+    }
+
+    /// Corner radius tuple `(control_radius, floating_radius, panel_radius)`.
+    /// Docked panels are always square (`0.0`).
+    #[must_use]
+    pub const fn radii(self) -> (f32, f32, f32) {
+        match self {
+            Self::Flat => (4.0, 8.0, 0.0),
+            Self::Quiet => (8.0, 14.0, 0.0),
+        }
     }
 }

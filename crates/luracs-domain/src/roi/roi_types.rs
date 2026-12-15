@@ -5,28 +5,6 @@ use crate::nuclide::Emission;
 use luracs_numerics::{BkgType, Fit, FitType, RoiWeighting};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Roi {
-    pub tag: String,
-    pub alias: String,
-    pub spectrum: String,
-    pub roi_bound: (f64, f64),
-    pub region_bound: (f64, f64),
-    pub fit_type: FitType,
-    pub bkg_type: BkgType,
-    pub bkg_est_channels: i32,
-    pub fit: Option<Fit>,
-    pub roi_counts: f64,
-    pub live_time: f64,
-    pub emission: Option<Emission>,
-    pub meta: serde_json::Map<String, serde_json::Value>,
-    pub merge: bool,
-    pub movable: bool,
-    #[serde(default)]
-    pub weighting: RoiWeighting,
-    pub owner_spectrum: Option<String>,
-}
-
 /// Fields `get_count_data` can address. Using an enum kills the runtime
 /// `ValueError("Invalid field")` branch at compile time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +36,28 @@ pub enum CountField {
     PValue,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Roi {
+    pub tag: String,
+    pub alias: String,
+    pub spectrum: String,
+    pub roi_bound: (f64, f64),
+    pub region_bound: (f64, f64),
+    pub fit_type: FitType,
+    pub bkg_type: BkgType,
+    pub bkg_est_channels: i32,
+    pub fit: Option<Fit>,
+    pub roi_counts: f64,
+    pub live_time: f64,
+    pub emission: Option<Emission>,
+    pub meta: serde_json::Map<String, serde_json::Value>,
+    pub merge: bool,
+    pub movable: bool,
+    #[serde(default)]
+    pub weighting: RoiWeighting,
+    pub owner_spectrum: Option<String>,
+}
+
 impl CountField {
     pub const fn is_count(self) -> bool {
         use CountField::*;
@@ -70,6 +70,7 @@ impl CountField {
 
 impl std::str::FromStr for CountField {
     type Err = String;
+
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         use CountField::*;
         Ok(match s {

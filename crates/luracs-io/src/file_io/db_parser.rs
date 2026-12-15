@@ -19,6 +19,36 @@ use std::io::Read;
 use std::path::Path;
 use thiserror::Error;
 
+#[derive(Debug, Clone)]
+pub struct DbDataColumns {
+    pub timestamps: Array1<f64>,
+    pub timestamps_datetime: Vec<ZonedDateTime>,
+    pub temperatures: Array1<f32>,
+    pub avg_cps: Array1<f32>,
+    pub avg_dr: Array1<f32>,
+    pub longitude: Array1<f64>,
+    pub latitude: Array1<f64>,
+    /// One row per timestamp, one column per channel.
+    pub spectra: Array2<i32>,
+    pub meta: Vec<JsonValue>,
+}
+
+// ---------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct DbHeader {
+    pub created: ZonedDateTime,
+    pub device_id: String,
+    pub channels: usize,
+    pub concat: i64,
+    pub save_interval: f64,
+    /// Polynomial coefficients (matches `Spectrum::apply_calibration`).
+    pub calibration: Vec<f64>,
+    pub meta: String,
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -57,23 +87,18 @@ pub enum DbParseError {
     Closed,
 }
 
-pub type DbResult<T> = std::result::Result<T, DbParseError>;
-
 // ---------------------------------------------------------------------------
-// DTOs
+// Parser
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub struct DbHeader {
-    pub created: ZonedDateTime,
-    pub device_id: String,
-    pub channels: usize,
-    pub concat: i64,
-    pub save_interval: f64,
-    /// Polynomial coefficients (matches `Spectrum::apply_calibration`).
-    pub calibration: Vec<f64>,
-    pub meta: String,
+pub struct DbParser {
+    /// `Option` so `close()` can drop the underlying handle. Read methods
+    /// return `Closed` if the parser was closed.
+    connection: Option<Connection>,
+    channels: usize,
 }
+
+pub type DbResult<T> = std::result::Result<T, DbParseError>;
 
 #[derive(Debug, Clone)]
 pub struct DbSummary {
@@ -81,20 +106,6 @@ pub struct DbSummary {
     pub total_dose: f64,
     pub last_update: ZonedDateTime,
     pub total_spectrum: Array1<f64>,
-}
-
-#[derive(Debug, Clone)]
-pub struct DbDataColumns {
-    pub timestamps: Array1<f64>,
-    pub timestamps_datetime: Vec<ZonedDateTime>,
-    pub temperatures: Array1<f32>,
-    pub avg_cps: Array1<f32>,
-    pub avg_dr: Array1<f32>,
-    pub longitude: Array1<f64>,
-    pub latitude: Array1<f64>,
-    /// One row per timestamp, one column per channel.
-    pub spectra: Array2<i32>,
-    pub meta: Vec<JsonValue>,
 }
 
 // ---------------------------------------------------------------------------
@@ -112,26 +123,25 @@ struct SpectrogramRow {
     meta_blob: Option<Vec<u8>>,
 }
 
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
-
-pub struct DbParser {
-    /// `Option` so `close()` can drop the underlying handle. Read methods
-    /// return `Closed` if the parser was closed.
-    connection: Option<Connection>,
-    channels: usize,
+fn row_to_spectrogram_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpectrogramRow> {
+    Ok(SpectrogramRow {
+        timestamp: row.get(0)?,
+        avg_cps: row.get(1)?,
+        avg_dr: row.get(2)?,
+        temperature: row.get(3)?,
+        latitude: row.get(4)?,
+        longitude: row.get(5)?,
+        spectrum_blob: row.get(6)?,
+        meta_blob: row.get(7)?,
+    })
 }
 
 impl DbParser {
-    /// Open a database from a file path. Immediately reads the header,
-    /// matching Python's `__init__`.
-    pub fn open(path: impl AsRef<Path>) -> DbResult<Self> {
-        let path = path.as_ref();
-        let conn = Connection::open(path)?;
-        let parser = Self::from_connection(conn)?;
-        tracing::debug!(path = %path.display(), channels = parser.channels, "Opened spectrogram database");
-        Ok(parser)
+    pub fn close(&mut self) {
+        self.connection = None; // Drop closes the underlying handle.
+    }
+    fn conn(&self) -> DbResult<&Connection> {
+        self.connection.as_ref().ok_or(DbParseError::Closed)
     }
     /// Wrap an existing `rusqlite::Connection`.
     pub fn from_connection(conn: Connection) -> DbResult<Self> {
@@ -142,9 +152,6 @@ impl DbParser {
         let header = parser.get_header()?;
         parser.channels = header.channels;
         Ok(parser)
-    }
-    pub fn close(&mut self) {
-        self.connection = None; // Drop closes the underlying handle.
     }
     pub fn get_header(&self) -> DbResult<DbHeader> {
         let mut stmt = self.conn()?.prepare(
@@ -180,38 +187,6 @@ impl DbParser {
             save_interval,
             calibration,
             meta,
-        })
-    }
-    pub fn get_summary(&self) -> DbResult<DbSummary> {
-        let mut stmt = self.conn()?.prepare(
-            "SELECT accumulated_spectrum, total_duration, total_dose, last_update
-             FROM summary WHERE id = 1",
-        )?;
-
-        let mut rows = stmt.query([])?;
-        let row = rows.next()?.ok_or(DbParseError::NoSummary)?;
-
-        let acc_blob: Option<Vec<u8>> = row.get(0)?;
-        let total_duration: f64 = row.get(1)?;
-        let total_dose: f64 = row.get(2)?;
-        let last_update_secs: f64 = row.get(3)?;
-
-        let total_spectrum = match acc_blob {
-            Some(blob) if !blob.is_empty() => {
-                let counts = decompress_spectrum(&blob, self.channels)?;
-                Array1::from_iter(counts.into_iter().map(|v| v as f64))
-            }
-            _ => Array1::zeros(self.channels),
-        };
-
-        let last_update = datetime::from_unix_secs(last_update_secs as i64)
-            .ok_or(DbParseError::InvalidTimestamp(last_update_secs as i64))?;
-
-        Ok(DbSummary {
-            total_duration,
-            total_dose,
-            last_update,
-            total_spectrum,
         })
     }
     /// All spectrogram rows whose timestamp falls within the range, ordered
@@ -277,8 +252,47 @@ impl DbParser {
         rows.reverse();
         self.rows_to_datacolumns(rows)
     }
-    fn conn(&self) -> DbResult<&Connection> {
-        self.connection.as_ref().ok_or(DbParseError::Closed)
+    pub fn get_summary(&self) -> DbResult<DbSummary> {
+        let mut stmt = self.conn()?.prepare(
+            "SELECT accumulated_spectrum, total_duration, total_dose, last_update
+             FROM summary WHERE id = 1",
+        )?;
+
+        let mut rows = stmt.query([])?;
+        let row = rows.next()?.ok_or(DbParseError::NoSummary)?;
+
+        let acc_blob: Option<Vec<u8>> = row.get(0)?;
+        let total_duration: f64 = row.get(1)?;
+        let total_dose: f64 = row.get(2)?;
+        let last_update_secs: f64 = row.get(3)?;
+
+        let total_spectrum = match acc_blob {
+            Some(blob) if !blob.is_empty() => {
+                let counts = decompress_spectrum(&blob, self.channels)?;
+                Array1::from_iter(counts.into_iter().map(|v| v as f64))
+            }
+            _ => Array1::zeros(self.channels),
+        };
+
+        let last_update = datetime::from_unix_secs(last_update_secs as i64)
+            .ok_or(DbParseError::InvalidTimestamp(last_update_secs as i64))?;
+
+        Ok(DbSummary {
+            total_duration,
+            total_dose,
+            last_update,
+            total_spectrum,
+        })
+    }
+
+    /// Open a database from a file path. Immediately reads the header,
+    /// matching Python's `__init__`.
+    pub fn open(path: impl AsRef<Path>) -> DbResult<Self> {
+        let path = path.as_ref();
+        let conn = Connection::open(path)?;
+        let parser = Self::from_connection(conn)?;
+        tracing::debug!(path = %path.display(), channels = parser.channels, "Opened spectrogram database");
+        Ok(parser)
     }
     fn rows_to_datacolumns(&self, rows: Vec<SpectrogramRow>) -> DbResult<DbDataColumns> {
         let n = rows.len();
@@ -350,19 +364,6 @@ impl DbParser {
             meta,
         })
     }
-}
-
-fn row_to_spectrogram_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpectrogramRow> {
-    Ok(SpectrogramRow {
-        timestamp: row.get(0)?,
-        avg_cps: row.get(1)?,
-        avg_dr: row.get(2)?,
-        temperature: row.get(3)?,
-        latitude: row.get(4)?,
-        longitude: row.get(5)?,
-        spectrum_blob: row.get(6)?,
-        meta_blob: row.get(7)?,
-    })
 }
 
 #[cfg(test)]

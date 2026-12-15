@@ -17,23 +17,11 @@ pub enum ExportFilter {
     Instrument,
 }
 
-impl ExportFilter {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Spectrum => "XML / CSV / Excel",
-            Self::Spectrogram => "Spectrogram DB / Excel",
-            Self::Rois => "XML / Excel",
-            Self::Instrument => "XML",
-        }
-    }
-    pub const fn extensions(self) -> &'static [&'static str] {
-        match self {
-            Self::Spectrum => &["xml", "csv", "xlsx"],
-            Self::Spectrogram => &["db", "xlsx"],
-            Self::Rois => &["xml", "xlsx"],
-            Self::Instrument => &["xml"],
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Xml,
+    Csv,
+    Xlsx,
 }
 
 /// What the app should do with the export target the user picked.
@@ -58,29 +46,42 @@ pub enum ExportOutcome {
     Library(PathBuf),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    Xml,
-    Csv,
-    Xlsx,
-}
-
 pub struct Exporter {
     pub last_opened_dir: PathBuf,
 }
 
+impl ExportFilter {
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Spectrum => &["xml", "csv", "xlsx"],
+            Self::Spectrogram => &["db", "xlsx"],
+            Self::Rois => &["xml", "xlsx"],
+            Self::Instrument => &["xml"],
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Spectrum => "XML / CSV / Excel",
+            Self::Spectrogram => "Spectrogram DB / Excel",
+            Self::Rois => "XML / Excel",
+            Self::Instrument => "XML",
+        }
+    }
+}
+
 impl Exporter {
+    /// Fulfil an `ExportOutcome::Library` by zipping the appdata directory.
+    pub fn do_export_library(&self, appdata: &Path, zip_path: &Path) -> Result<()> {
+        zip_library(appdata, zip_path)?;
+        Ok(())
+    }
+
     pub const fn new(last_opened_dir: PathBuf) -> Self {
         Self { last_opened_dir }
     }
 
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
-    }
-
-    /// Fulfil an `ExportOutcome::Library` by zipping the appdata directory.
-    pub fn do_export_library(&self, appdata: &Path, zip_path: &Path) -> Result<()> {
-        zip_library(appdata, zip_path)?;
-        Ok(())
     }
 }

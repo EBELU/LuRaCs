@@ -15,27 +15,70 @@ use super::discriminator::EvaluatedCandidate;
 use super::signal_utils::FWHM_PER_SIGMA;
 use crate::helpers::median;
 
+const ANCHOR_MAX_REDUCED_LOSS: f64 = 4.0;
+const ANCHOR_MAX_SE_SIGMA_REL: f64 = 0.16;
+
+// Stage-2 clean singlet anchor selection & Cauchy IRLS thresholds.
+const ANCHOR_MIN_DC: f64 = 80.0;
+const CAUCHY_NEG_THRESH: f64 = 0.18;
+const CAUCHY_POS_THRESH: f64 = 0.07;
+const EXTRAP_MARGIN_MAX: f64 = 0.35;
+
+// Extrapolation corridor widening cap and slope outside `[anchor_t_min, anchor_t_max]`.
+const EXTRAP_MARGIN_SLOPE: f64 = 0.80;
+const HUBER_NEG_THRESH: f64 = 0.25;
+
+// Stage-1 asymmetric Huber IRLS relative-residual thresholds.
+const HUBER_POS_THRESH: f64 = 0.15;
+
 /// Minimum mid-spectrum relative resolution `σ_x / (x_mid − x_0)` for sub-Sparrow splitting
 /// (scintillator regime). HPGe ≈ 0.07–0.1%, CsI/NaI ≈ 1.5–3%.
 const SUB_SPARROW_MIN_RELATIVE_RESOLUTION: f64 = 0.005;
 
-// Stage-1 asymmetric Huber IRLS relative-residual thresholds.
-const HUBER_POS_THRESH: f64 = 0.15;
-const HUBER_NEG_THRESH: f64 = 0.25;
-
-// Stage-2 clean singlet anchor selection & Cauchy IRLS thresholds.
-const ANCHOR_MIN_DC: f64 = 80.0;
-const ANCHOR_MAX_SE_SIGMA_REL: f64 = 0.16;
-const ANCHOR_MAX_REDUCED_LOSS: f64 = 4.0;
-const CAUCHY_POS_THRESH: f64 = 0.07;
-const CAUCHY_NEG_THRESH: f64 = 0.18;
-
 // 2-anchor doublet-contamination guard ratio.
 const TWO_ANCHOR_MAX_OUTLIER_RATIO: f64 = 1.60;
 
-// Extrapolation corridor widening cap and slope outside `[anchor_t_min, anchor_t_max]`.
-const EXTRAP_MARGIN_SLOPE: f64 = 0.80;
-const EXTRAP_MARGIN_MAX: f64 = 0.35;
+// ---------------------------------------------------------------------------
+// Stage 2: Refined physical quadrature Fano/scintillation resolution model
+// ---------------------------------------------------------------------------
+
+pub(super) struct PhysicalResolution {
+    x0: f64,
+    x_span: f64,
+    dx_med: f64,
+    /// Quadrature variance coefficients in `dx_med²` units: `σ_x² / dx_med² = a0 + a1*t + a2*t²`.
+    a0: f64,
+    a1: f64,
+    a2: f64,
+    anchor_count: usize,
+    anchor_t_min: f64,
+    anchor_t_max: f64,
+    is_two_anchor: bool,
+}
+
+/// Final channel-space detector resolution model used for look-elsewhere `N_eff`
+/// calculation and width-corridor gating.
+pub(super) enum ResolutionModel {
+    /// Full quadrature Fano/scintillation curve fitted across `>= 3` (or `2`) clean anchors.
+    Calibrated(PhysicalResolution),
+    /// Single-anchor Fano-like extrapolation when only `1` strong anchor exists.
+    SingleAnchor {
+        x0: f64,
+        x_span: f64,
+        dx_med: f64,
+        e_ref: f64,
+        sig_x_ref: f64,
+        max_sig_ch: f64,
+        anchor_t: f64,
+    },
+    /// Dimensionless channel-count prior when zero strong anchors exist.
+    Prior {
+        x0: f64,
+        x_span: f64,
+        dx_med: f64,
+        base_sig_ch: f64,
+    },
+}
 
 /// Classification of how the blind detector-resolution curve was calibrated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,135 +121,6 @@ pub struct SelfCalibratedResolution {
     anchor_t_range: Option<(f64, f64)>,
     /// Effective number of independent Gaussian resolution elements above the LLD.
     n_eff: f64,
-}
-
-impl SelfCalibratedResolution {
-    /// Calibration regime actually achieved for this spectrum.
-    #[must_use]
-    pub const fn kind(&self) -> ResolutionModelKind {
-        self.kind
-    }
-
-    /// Origin coordinate `x_0 = spectrum_x[i_lld]` used for normalized position `t`.
-    #[must_use]
-    pub const fn x0(&self) -> f64 {
-        self.x0
-    }
-
-    /// Total spectral span `|x_max - x_0|`.
-    #[must_use]
-    pub const fn x_span(&self) -> f64 {
-        self.x_span
-    }
-
-    /// Median channel spacing `dx_med`.
-    #[must_use]
-    pub const fn dx_med(&self) -> f64 {
-        self.dx_med
-    }
-
-    /// Quadrature variance coefficients `(a0, a1, a2)` in `dx_med²` units when calibrated
-    /// (`Calibrated` or `TwoAnchor`), or `None` for single-anchor / prior regimes.
-    #[must_use]
-    pub const fn quadrature_coeffs(&self) -> Option<(f64, f64, f64)> {
-        match self.kind {
-            ResolutionModelKind::Calibrated | ResolutionModelKind::TwoAnchor => {
-                Some((self.a0, self.a1, self.a2))
-            }
-            ResolutionModelKind::SingleAnchor | ResolutionModelKind::Prior => None,
-        }
-    }
-
-    /// Single-anchor reference `(e_ref, sig_x_ref)` when `kind() == SingleAnchor`.
-    #[must_use]
-    pub const fn single_anchor_ref(&self) -> Option<(f64, f64)> {
-        self.single_anchor_ref
-    }
-
-    /// Prior baseline `σ_ch` when `kind() == Prior`.
-    #[must_use]
-    pub const fn prior_base_sig_ch(&self) -> Option<f64> {
-        self.prior_base_sig_ch
-    }
-
-    /// Number of clean singlet anchors used to build the model.
-    #[must_use]
-    pub const fn anchor_count(&self) -> usize {
-        self.anchor_count
-    }
-
-    /// Normalized `[min_t, max_t]` span of the anchors (when `>= 1` anchor existed).
-    #[must_use]
-    pub const fn anchor_t_range(&self) -> Option<(f64, f64)> {
-        self.anchor_t_range
-    }
-
-    /// Effective number of independent Gaussian resolution elements above the LLD.
-    #[must_use]
-    pub const fn n_eff(&self) -> f64 {
-        self.n_eff
-    }
-
-    /// Predict Gaussian peak width `σ_x` in `spectrum_x` units at coordinate `x`.
-    #[must_use]
-    pub fn predict_sigma_x(&self, x: f64) -> f64 {
-        if !x.is_finite() {
-            return f64::NAN;
-        }
-        match self.kind {
-            ResolutionModelKind::Calibrated | ResolutionModelKind::TwoAnchor => {
-                let t = ((x - self.x0).max(0.0) / self.x_span.max(1e-12)).clamp(0.0, 1.0);
-                let v_norm = self
-                    .a2
-                    .mul_add(t * t, self.a1.mul_add(t, self.a0))
-                    .max(1e-12);
-                v_norm.sqrt() * self.dx_med
-            }
-            ResolutionModelKind::SingleAnchor => {
-                let (e_ref, sig_x_ref) = self.single_anchor_ref.unwrap_or((1.0, self.dx_med));
-                single_anchor_sigma_x(x, self.x0, self.dx_med, e_ref, sig_x_ref)
-            }
-            ResolutionModelKind::Prior => {
-                let base = self.prior_base_sig_ch.unwrap_or(5.5);
-                let ch = ((x - self.x0).max(0.0) / self.dx_med.max(1e-12)).round() as usize;
-                prior_sigma_ch(ch, base) * self.dx_med
-            }
-        }
-    }
-
-    /// Predict Gaussian FWHM in `spectrum_x` units at coordinate `x`.
-    #[must_use]
-    pub fn predict_fwhm_x(&self, x: f64) -> f64 {
-        FWHM_PER_SIGMA * self.predict_sigma_x(x)
-    }
-
-    /// Predict Gaussian peak width `σ_ch` in local channel units at coordinate `x` with spacing `dx`.
-    #[must_use]
-    pub fn predict_sigma_ch(&self, x: f64, dx: f64) -> f64 {
-        if !x.is_finite() || !dx.is_finite() || dx <= 0.0 {
-            return f64::NAN;
-        }
-        (self.predict_sigma_x(x) / dx.max(1e-12)).max(0.5)
-    }
-}
-
-/// Default channel-count prior baseline width (`σ_ch`) when zero strong anchors exist.
-#[inline]
-const fn prior_base_sigma_ch(n: usize) -> f64 {
-    if n >= 4000 { 1.8 } else { 5.5 }
-}
-
-/// Evaluate the dimensionless channel-count prior `σ_ch(i)` at channel `i`.
-#[inline]
-fn prior_sigma_ch(i: usize, base_sig_ch: f64) -> f64 {
-    (base_sig_ch * (i.max(30) as f64 / 200.0).sqrt()).clamp(0.80, 24.0)
-}
-
-/// Fano-like single-anchor extrapolation in `x`-units when only `1` anchor exists.
-#[inline]
-fn single_anchor_sigma_x(x_i: f64, x0: f64, dx_med: f64, e_ref: f64, sig_x_ref: f64) -> f64 {
-    let e_eff = (x_i - x0).max(20.0 * dx_med);
-    sig_x_ref * 0.65_f64.mul_add((e_eff / e_ref).sqrt(), 0.35)
 }
 
 // ---------------------------------------------------------------------------
@@ -368,25 +282,245 @@ pub(super) fn fit_resolution_profile(
     (0..n).map(|i| prior_sigma_ch(i, base)).collect()
 }
 
-// ---------------------------------------------------------------------------
-// Stage 2: Refined physical quadrature Fano/scintillation resolution model
-// ---------------------------------------------------------------------------
+/// Default channel-count prior baseline width (`σ_ch`) when zero strong anchors exist.
+#[inline]
+const fn prior_base_sigma_ch(n: usize) -> f64 {
+    if n >= 4000 { 1.8 } else { 5.5 }
+}
 
-pub(super) struct PhysicalResolution {
-    x0: f64,
-    x_span: f64,
-    dx_med: f64,
-    /// Quadrature variance coefficients in `dx_med²` units: `σ_x² / dx_med² = a0 + a1*t + a2*t²`.
-    a0: f64,
-    a1: f64,
-    a2: f64,
-    anchor_count: usize,
-    anchor_t_min: f64,
-    anchor_t_max: f64,
-    is_two_anchor: bool,
+/// Evaluate the dimensionless channel-count prior `σ_ch(i)` at channel `i`.
+#[inline]
+fn prior_sigma_ch(i: usize, base_sig_ch: f64) -> f64 {
+    (base_sig_ch * (i.max(30) as f64 / 200.0).sqrt()).clamp(0.80, 24.0)
+}
+
+/// Fano-like single-anchor extrapolation in `x`-units when only `1` anchor exists.
+#[inline]
+fn single_anchor_sigma_x(x_i: f64, x0: f64, dx_med: f64, e_ref: f64, sig_x_ref: f64) -> f64 {
+    let e_eff = (x_i - x0).max(20.0 * dx_med);
+    sig_x_ref * 0.65_f64.mul_add((e_eff / e_ref).sqrt(), 0.35)
 }
 
 impl PhysicalResolution {
+    /// Sub-Sparrow blend splitting is only physically justified in the broad scintillator
+    /// regime. On HPGe, width excess comes from Doppler-broadened escape/annihilation peaks
+    /// and resolvable pairs go through the Rayleigh doublet rescue instead.
+    pub(super) fn allows_sub_sparrow_split(&self) -> bool {
+        self.relative_resolution_mid() >= SUB_SPARROW_MIN_RELATIVE_RESOLUTION
+    }
+
+    fn collect_clean_anchors(
+        evals: &[EvaluatedCandidate],
+        x0: f64,
+        x_span: f64,
+        dx_med: f64,
+        i_lld: usize,
+        max_sig_ch: f64,
+    ) -> Vec<&EvaluatedCandidate> {
+        let mut raw_anchors: Vec<&EvaluatedCandidate> = evals
+            .iter()
+            .filter(|e| {
+                let dof = e.hi.saturating_sub(e.lo).saturating_sub(4).max(1) as f64;
+                let t_e = ((e.mu_x - x0).max(0.0) / x_span).clamp(0.0, 1.0);
+                let rel_fwhm_ok =
+                    t_e < 0.12 || (FWHM_PER_SIGMA * e.sig_x) <= 0.35 * (e.mu_x - x0).max(dx_med);
+                e.dc >= ANCHOR_MIN_DC
+                    && e.fit.se_sigma_rel <= ANCHOR_MAX_SE_SIGMA_REL
+                    && (e.fit.loss / dof) <= ANCHOR_MAX_REDUCED_LOSS
+                    && e.fit.sigma_u <= 0.70 * max_sig_ch
+                    && rel_fwhm_ok
+                    && e.apex > i_lld + (3.5 * e.fit.sigma_u).ceil() as usize
+            })
+            .collect();
+
+        raw_anchors.sort_by_key(|a| a.apex);
+        let mut anchors: Vec<&EvaluatedCandidate> = Vec::with_capacity(raw_anchors.len());
+        for cand in raw_anchors {
+            if let Some(last) = anchors.last_mut()
+                && cand.apex.abs_diff(last.apex) <= 3
+            {
+                if cand.fit.se_sigma_rel < last.fit.se_sigma_rel {
+                    *last = cand;
+                }
+                continue;
+            }
+            anchors.push(cand);
+        }
+        anchors
+    }
+
+    /// Smoothly widening corridor margin `m >= 0` when extrapolating outside the anchor span
+    /// `[anchor_t_min, anchor_t_max]`. Returns `0.0` inside the anchor span.
+    #[inline]
+    pub(super) fn extrapolation_margin(&self, mu_x: f64) -> f64 {
+        let t = ((mu_x - self.x0).max(0.0) / self.x_span).clamp(0.0, 1.0);
+        let dist = (self.anchor_t_min - t).max(t - self.anchor_t_max).max(0.0);
+        (EXTRAP_MARGIN_SLOPE * dist).min(EXTRAP_MARGIN_MAX)
+    }
+
+    fn fit_from_clean_anchors(
+        anchors: &[&EvaluatedCandidate],
+        x0: f64,
+        x_span: f64,
+        dx_med: f64,
+    ) -> Option<Self> {
+        if anchors.len() < 3 {
+            return None;
+        }
+
+        let t: Vec<f64> = anchors
+            .iter()
+            .map(|a| ((a.mu_x - x0).max(0.0) / x_span).clamp(0.0, 1.0))
+            .collect();
+        let min_t = t.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_t = t.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if max_t - min_t < 0.08 {
+            return None;
+        }
+
+        let y: Vec<f64> = anchors
+            .iter()
+            .map(|a| (a.sig_x / dx_med).max(1e-9))
+            .collect();
+        let v: Vec<f64> = y.iter().map(|&yi| yi * yi).collect();
+        let min_v = v.iter().copied().fold(f64::INFINITY, f64::min);
+        let wt_base: Vec<f64> = anchors
+            .iter()
+            .map(|a| 1.0 / a.fit.se_sigma_rel.powi(2).max(0.005))
+            .collect();
+
+        // Breakdown-proof pairwise Theil-Sen initialization in `(t, v = σ²)` so broadened
+        // doublets among small anchor sets cannot pull the initial curve onto themselves.
+        let mut slopes: Vec<f64> = Vec::new();
+        for i in 0..anchors.len() {
+            for j in (i + 1)..anchors.len() {
+                let dt = t[j] - t[i];
+                if dt >= 0.04 {
+                    slopes.push(((v[j] - v[i]) / dt).max(0.0));
+                }
+            }
+        }
+        slopes.sort_by(f64::total_cmp);
+        let a1_init = if slopes.is_empty() {
+            0.0
+        } else {
+            slopes[(slopes.len() * 2) / 5]
+        };
+        let mut intercepts: Vec<f64> = t
+            .iter()
+            .zip(v.iter())
+            .map(|(&ti, &vi)| a1_init.mul_add(-ti, vi))
+            .collect();
+        intercepts.sort_by(f64::total_cmp);
+        let a0_init = intercepts[intercepts.len() / 3].max((0.0225 * min_v).max(1e-9));
+
+        let mut coeffs = (a0_init, a1_init, 0.0_f64);
+        let mut wt = vec![0.0_f64; anchors.len()];
+        let allow_quad = anchors.len() >= 10;
+
+        // Asymmetric redescending Cauchy IRLS in variance space:
+        // weight by `1 / (4 * v_pred)` so variance residuals optimize relative `σ` error.
+        for iter in 0..15 {
+            for (((wi, &wb), &ti), &yi) in wt
+                .iter_mut()
+                .zip(wt_base.iter())
+                .zip(t.iter())
+                .zip(y.iter())
+            {
+                let v_pred = coeffs
+                    .2
+                    .mul_add(ti * ti, coeffs.1.mul_add(ti, coeffs.0))
+                    .max(1e-12);
+                let y_pred = v_pred.sqrt();
+                let rel = (yi - y_pred) / y_pred;
+                let w_rob = if rel > CAUCHY_POS_THRESH {
+                    (CAUCHY_POS_THRESH / rel).powi(2)
+                } else if rel < -CAUCHY_NEG_THRESH {
+                    (CAUCHY_NEG_THRESH / (-rel)).powi(2)
+                } else {
+                    1.0
+                };
+                *wi = (wb * w_rob) / (4.0 * v_pred);
+            }
+            coeffs = Self::fit_nnls_3(&t, &v, &wt, allow_quad && iter >= 4);
+        }
+
+        Some(Self {
+            x0,
+            x_span,
+            dx_med,
+            a0: coeffs.0,
+            a1: coeffs.1,
+            a2: coeffs.2,
+            anchor_count: anchors.len(),
+            anchor_t_min: min_t,
+            anchor_t_max: max_t,
+            is_two_anchor: false,
+        })
+    }
+
+    /// Fit a 2-parameter quadrature Fano curve `a0 + a1 * t` when exactly 2 well-separated
+    /// clean anchors exist, guarding against 1-singlet + 1-doublet contamination.
+    fn fit_from_two_anchors(
+        anchors: &[&EvaluatedCandidate],
+        x0: f64,
+        x_span: f64,
+        dx_med: f64,
+    ) -> Option<Self> {
+        if anchors.len() != 2 {
+            return None;
+        }
+        let mut pair = [anchors[0], anchors[1]];
+        let t_of = |a: &EvaluatedCandidate| ((a.mu_x - x0).max(0.0) / x_span).clamp(0.0, 1.0);
+        if t_of(pair[0]) > t_of(pair[1]) {
+            pair.swap(0, 1);
+        }
+        let t0 = t_of(pair[0]);
+        let t1 = t_of(pair[1]);
+        if t1 - t0 < 0.08 {
+            return None;
+        }
+
+        // Guard against one anchor being a broadened doublet: check mutual consistency
+        // against single-anchor Fano scaling from the narrower anchor.
+        let (narrow, other) = if pair[0].sig_x <= pair[1].sig_x {
+            pair.into()
+        } else {
+            (pair[1], pair[0])
+        };
+        let e_ref = (narrow.mu_x - x0).max(20.0 * dx_med);
+        let pred_other = single_anchor_sigma_x(other.mu_x, x0, dx_med, e_ref, narrow.sig_x);
+        if other.sig_x > TWO_ANCHOR_MAX_OUTLIER_RATIO * pred_other {
+            return None;
+        }
+
+        let y0 = (pair[0].sig_x / dx_med).max(1e-9);
+        let y1 = (pair[1].sig_x / dx_med).max(1e-9);
+        let v0 = y0 * y0;
+        let v1 = y1 * y1;
+        let floor_a0 = (0.04 * v0.min(v1)).max(1e-9);
+        let a1 = ((v1 - v0) / (t1 - t0)).max(0.0);
+        let a0 = a1.mul_add(-t0, v0).max(floor_a0);
+        let a1_proj = if a0 <= floor_a0 + 1e-12 && t1 > 1e-9 {
+            ((v1 - a0) / t1).max(0.0)
+        } else {
+            a1
+        };
+
+        Some(Self {
+            x0,
+            x_span,
+            dx_med,
+            a0,
+            a1: a1_proj,
+            a2: 0.0,
+            anchor_count: 2,
+            anchor_t_min: t0,
+            anchor_t_max: t1,
+            is_two_anchor: true,
+        })
+    }
+
     /// Non-negative weighted least squares on the quadrature basis `[1, t, t²]`
     /// with `a0 >= floor_a0`, `a1 >= 0`, and `a2 >= 0`.
     fn fit_nnls_3(t: &[f64], v: &[f64], w: &[f64], allow_quad_t: bool) -> (f64, f64, f64) {
@@ -515,207 +649,14 @@ impl PhysicalResolution {
         best
     }
 
-    fn collect_clean_anchors(
-        evals: &[EvaluatedCandidate],
-        x0: f64,
-        x_span: f64,
-        dx_med: f64,
-        i_lld: usize,
-        max_sig_ch: f64,
-    ) -> Vec<&EvaluatedCandidate> {
-        let mut raw_anchors: Vec<&EvaluatedCandidate> = evals
-            .iter()
-            .filter(|e| {
-                let dof = e.hi.saturating_sub(e.lo).saturating_sub(4).max(1) as f64;
-                let t_e = ((e.mu_x - x0).max(0.0) / x_span).clamp(0.0, 1.0);
-                let rel_fwhm_ok =
-                    t_e < 0.12 || (FWHM_PER_SIGMA * e.sig_x) <= 0.35 * (e.mu_x - x0).max(dx_med);
-                e.dc >= ANCHOR_MIN_DC
-                    && e.fit.se_sigma_rel <= ANCHOR_MAX_SE_SIGMA_REL
-                    && (e.fit.loss / dof) <= ANCHOR_MAX_REDUCED_LOSS
-                    && e.fit.sigma_u <= 0.70 * max_sig_ch
-                    && rel_fwhm_ok
-                    && e.apex > i_lld + (3.5 * e.fit.sigma_u).ceil() as usize
-            })
-            .collect();
-
-        raw_anchors.sort_by_key(|a| a.apex);
-        let mut anchors: Vec<&EvaluatedCandidate> = Vec::with_capacity(raw_anchors.len());
-        for cand in raw_anchors {
-            if let Some(last) = anchors.last_mut()
-                && cand.apex.abs_diff(last.apex) <= 3
-            {
-                if cand.fit.se_sigma_rel < last.fit.se_sigma_rel {
-                    *last = cand;
-                }
-                continue;
-            }
-            anchors.push(cand);
-        }
-        anchors
-    }
-
-    /// Fit a 2-parameter quadrature Fano curve `a0 + a1 * t` when exactly 2 well-separated
-    /// clean anchors exist, guarding against 1-singlet + 1-doublet contamination.
-    fn fit_from_two_anchors(
-        anchors: &[&EvaluatedCandidate],
-        x0: f64,
-        x_span: f64,
-        dx_med: f64,
-    ) -> Option<Self> {
-        if anchors.len() != 2 {
-            return None;
-        }
-        let mut pair = [anchors[0], anchors[1]];
-        let t_of = |a: &EvaluatedCandidate| ((a.mu_x - x0).max(0.0) / x_span).clamp(0.0, 1.0);
-        if t_of(pair[0]) > t_of(pair[1]) {
-            pair.swap(0, 1);
-        }
-        let t0 = t_of(pair[0]);
-        let t1 = t_of(pair[1]);
-        if t1 - t0 < 0.08 {
-            return None;
-        }
-
-        // Guard against one anchor being a broadened doublet: check mutual consistency
-        // against single-anchor Fano scaling from the narrower anchor.
-        let (narrow, other) = if pair[0].sig_x <= pair[1].sig_x {
-            pair.into()
-        } else {
-            (pair[1], pair[0])
-        };
-        let e_ref = (narrow.mu_x - x0).max(20.0 * dx_med);
-        let pred_other = single_anchor_sigma_x(other.mu_x, x0, dx_med, e_ref, narrow.sig_x);
-        if other.sig_x > TWO_ANCHOR_MAX_OUTLIER_RATIO * pred_other {
-            return None;
-        }
-
-        let y0 = (pair[0].sig_x / dx_med).max(1e-9);
-        let y1 = (pair[1].sig_x / dx_med).max(1e-9);
-        let v0 = y0 * y0;
-        let v1 = y1 * y1;
-        let floor_a0 = (0.04 * v0.min(v1)).max(1e-9);
-        let a1 = ((v1 - v0) / (t1 - t0)).max(0.0);
-        let a0 = a1.mul_add(-t0, v0).max(floor_a0);
-        let a1_proj = if a0 <= floor_a0 + 1e-12 && t1 > 1e-9 {
-            ((v1 - a0) / t1).max(0.0)
-        } else {
-            a1
-        };
-
-        Some(Self {
-            x0,
-            x_span,
-            dx_med,
-            a0,
-            a1: a1_proj,
-            a2: 0.0,
-            anchor_count: 2,
-            anchor_t_min: t0,
-            anchor_t_max: t1,
-            is_two_anchor: true,
-        })
-    }
-
-    fn fit_from_clean_anchors(
-        anchors: &[&EvaluatedCandidate],
-        x0: f64,
-        x_span: f64,
-        dx_med: f64,
-    ) -> Option<Self> {
-        if anchors.len() < 3 {
-            return None;
-        }
-
-        let t: Vec<f64> = anchors
-            .iter()
-            .map(|a| ((a.mu_x - x0).max(0.0) / x_span).clamp(0.0, 1.0))
-            .collect();
-        let min_t = t.iter().copied().fold(f64::INFINITY, f64::min);
-        let max_t = t.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        if max_t - min_t < 0.08 {
-            return None;
-        }
-
-        let y: Vec<f64> = anchors
-            .iter()
-            .map(|a| (a.sig_x / dx_med).max(1e-9))
-            .collect();
-        let v: Vec<f64> = y.iter().map(|&yi| yi * yi).collect();
-        let min_v = v.iter().copied().fold(f64::INFINITY, f64::min);
-        let wt_base: Vec<f64> = anchors
-            .iter()
-            .map(|a| 1.0 / a.fit.se_sigma_rel.powi(2).max(0.005))
-            .collect();
-
-        // Breakdown-proof pairwise Theil-Sen initialization in `(t, v = σ²)` so broadened
-        // doublets among small anchor sets cannot pull the initial curve onto themselves.
-        let mut slopes: Vec<f64> = Vec::new();
-        for i in 0..anchors.len() {
-            for j in (i + 1)..anchors.len() {
-                let dt = t[j] - t[i];
-                if dt >= 0.04 {
-                    slopes.push(((v[j] - v[i]) / dt).max(0.0));
-                }
-            }
-        }
-        slopes.sort_by(f64::total_cmp);
-        let a1_init = if slopes.is_empty() {
-            0.0
-        } else {
-            slopes[(slopes.len() * 2) / 5]
-        };
-        let mut intercepts: Vec<f64> = t
-            .iter()
-            .zip(v.iter())
-            .map(|(&ti, &vi)| a1_init.mul_add(-ti, vi))
-            .collect();
-        intercepts.sort_by(f64::total_cmp);
-        let a0_init = intercepts[intercepts.len() / 3].max((0.0225 * min_v).max(1e-9));
-
-        let mut coeffs = (a0_init, a1_init, 0.0_f64);
-        let mut wt = vec![0.0_f64; anchors.len()];
-        let allow_quad = anchors.len() >= 10;
-
-        // Asymmetric redescending Cauchy IRLS in variance space:
-        // weight by `1 / (4 * v_pred)` so variance residuals optimize relative `σ` error.
-        for iter in 0..15 {
-            for (((wi, &wb), &ti), &yi) in wt
-                .iter_mut()
-                .zip(wt_base.iter())
-                .zip(t.iter())
-                .zip(y.iter())
-            {
-                let v_pred = coeffs
-                    .2
-                    .mul_add(ti * ti, coeffs.1.mul_add(ti, coeffs.0))
-                    .max(1e-12);
-                let y_pred = v_pred.sqrt();
-                let rel = (yi - y_pred) / y_pred;
-                let w_rob = if rel > CAUCHY_POS_THRESH {
-                    (CAUCHY_POS_THRESH / rel).powi(2)
-                } else if rel < -CAUCHY_NEG_THRESH {
-                    (CAUCHY_NEG_THRESH / (-rel)).powi(2)
-                } else {
-                    1.0
-                };
-                *wi = (wb * w_rob) / (4.0 * v_pred);
-            }
-            coeffs = Self::fit_nnls_3(&t, &v, &wt, allow_quad && iter >= 4);
-        }
-
-        Some(Self {
-            x0,
-            x_span,
-            dx_med,
-            a0: coeffs.0,
-            a1: coeffs.1,
-            a2: coeffs.2,
-            anchor_count: anchors.len(),
-            anchor_t_min: min_t,
-            anchor_t_max: max_t,
-            is_two_anchor: false,
-        })
+    #[inline]
+    pub(super) fn predict_sigma_ch(&self, mu_x: f64, dx_c: f64) -> f64 {
+        let t = ((mu_x - self.x0).max(0.0) / self.x_span).clamp(0.0, 1.0);
+        let v_norm = self
+            .a2
+            .mul_add(t * t, self.a1.mul_add(t, self.a0))
+            .max(1e-12);
+        (v_norm.sqrt() * self.dx_med) / dx_c.max(1e-12)
     }
 
     /// Dimensionless relative resolution `sigma_x(x_mid) / (x_mid - x_0)` at mid-spectrum.
@@ -729,59 +670,37 @@ impl PhysicalResolution {
             .max(1e-12);
         (v_norm.sqrt() * self.dx_med) / (t_mid * self.x_span).max(1e-12)
     }
-
-    /// Sub-Sparrow blend splitting is only physically justified in the broad scintillator
-    /// regime. On HPGe, width excess comes from Doppler-broadened escape/annihilation peaks
-    /// and resolvable pairs go through the Rayleigh doublet rescue instead.
-    pub(super) fn allows_sub_sparrow_split(&self) -> bool {
-        self.relative_resolution_mid() >= SUB_SPARROW_MIN_RELATIVE_RESOLUTION
-    }
-
-    /// Smoothly widening corridor margin `m >= 0` when extrapolating outside the anchor span
-    /// `[anchor_t_min, anchor_t_max]`. Returns `0.0` inside the anchor span.
-    #[inline]
-    pub(super) fn extrapolation_margin(&self, mu_x: f64) -> f64 {
-        let t = ((mu_x - self.x0).max(0.0) / self.x_span).clamp(0.0, 1.0);
-        let dist = (self.anchor_t_min - t).max(t - self.anchor_t_max).max(0.0);
-        (EXTRAP_MARGIN_SLOPE * dist).min(EXTRAP_MARGIN_MAX)
-    }
-
-    #[inline]
-    pub(super) fn predict_sigma_ch(&self, mu_x: f64, dx_c: f64) -> f64 {
-        let t = ((mu_x - self.x0).max(0.0) / self.x_span).clamp(0.0, 1.0);
-        let v_norm = self
-            .a2
-            .mul_add(t * t, self.a1.mul_add(t, self.a0))
-            .max(1e-12);
-        (v_norm.sqrt() * self.dx_med) / dx_c.max(1e-12)
-    }
-}
-
-/// Final channel-space detector resolution model used for look-elsewhere `N_eff`
-/// calculation and width-corridor gating.
-pub(super) enum ResolutionModel {
-    /// Full quadrature Fano/scintillation curve fitted across `>= 3` (or `2`) clean anchors.
-    Calibrated(PhysicalResolution),
-    /// Single-anchor Fano-like extrapolation when only `1` strong anchor exists.
-    SingleAnchor {
-        x0: f64,
-        x_span: f64,
-        dx_med: f64,
-        e_ref: f64,
-        sig_x_ref: f64,
-        max_sig_ch: f64,
-        anchor_t: f64,
-    },
-    /// Dimensionless channel-count prior when zero strong anchors exist.
-    Prior {
-        x0: f64,
-        x_span: f64,
-        dx_med: f64,
-        base_sig_ch: f64,
-    },
 }
 
 impl ResolutionModel {
+    pub(super) const fn calibrated(&self) -> Option<&PhysicalResolution> {
+        match self {
+            Self::Calibrated(phys) => Some(phys),
+            Self::SingleAnchor { .. } | Self::Prior { .. } => None,
+        }
+    }
+
+    /// Effective number of independent Gaussian resolution elements above `i_lld`:
+    /// `N_eff = max(1.0, sum_{i = i_lld}^{n - 1} 1 / (sqrt(2 * pi) * sigma_ch(i)))`.
+    pub(super) fn effective_trials(&self, spectrum_x: &[f64], dx_all: &[f64], i_lld: usize) -> f64 {
+        let n = spectrum_x.len().min(dx_all.len());
+        if i_lld >= n {
+            return 1.0;
+        }
+        let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
+        let mut sum = 0.0_f64;
+        for (i, (&x_i, &dx_i)) in spectrum_x
+            .iter()
+            .zip(dx_all.iter())
+            .enumerate()
+            .take(n)
+            .skip(i_lld)
+        {
+            sum += inv_sqrt_2pi / self.sigma_ch_at(i, x_i, dx_i);
+        }
+        sum.max(1.0)
+    }
+
     pub(super) fn from_anchors(
         evals: &[EvaluatedCandidate],
         x0: f64,
@@ -826,13 +745,6 @@ impl ResolutionModel {
         }
     }
 
-    pub(super) const fn calibrated(&self) -> Option<&PhysicalResolution> {
-        match self {
-            Self::Calibrated(phys) => Some(phys),
-            Self::SingleAnchor { .. } | Self::Prior { .. } => None,
-        }
-    }
-
     #[inline]
     fn sigma_ch_at(&self, i: usize, x_i: f64, dx_i: f64) -> f64 {
         match self {
@@ -850,27 +762,6 @@ impl ResolutionModel {
             }
             Self::Prior { base_sig_ch, .. } => prior_sigma_ch(i, *base_sig_ch),
         }
-    }
-
-    /// Effective number of independent Gaussian resolution elements above `i_lld`:
-    /// `N_eff = max(1.0, sum_{i = i_lld}^{n - 1} 1 / (sqrt(2 * pi) * sigma_ch(i)))`.
-    pub(super) fn effective_trials(&self, spectrum_x: &[f64], dx_all: &[f64], i_lld: usize) -> f64 {
-        let n = spectrum_x.len().min(dx_all.len());
-        if i_lld >= n {
-            return 1.0;
-        }
-        let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
-        let mut sum = 0.0_f64;
-        for (i, (&x_i, &dx_i)) in spectrum_x
-            .iter()
-            .zip(dx_all.iter())
-            .enumerate()
-            .take(n)
-            .skip(i_lld)
-        {
-            sum += inv_sqrt_2pi / self.sigma_ch_at(i, x_i, dx_i);
-        }
-        sum.max(1.0)
     }
 
     /// Convert the internal model into the public [`SelfCalibratedResolution`] summary.
@@ -939,36 +830,120 @@ impl ResolutionModel {
     }
 }
 
+impl SelfCalibratedResolution {
+    /// Number of clean singlet anchors used to build the model.
+    #[must_use]
+    pub const fn anchor_count(&self) -> usize {
+        self.anchor_count
+    }
+
+    /// Normalized `[min_t, max_t]` span of the anchors (when `>= 1` anchor existed).
+    #[must_use]
+    pub const fn anchor_t_range(&self) -> Option<(f64, f64)> {
+        self.anchor_t_range
+    }
+
+    /// Median channel spacing `dx_med`.
+    #[must_use]
+    pub const fn dx_med(&self) -> f64 {
+        self.dx_med
+    }
+
+    /// Calibration regime actually achieved for this spectrum.
+    #[must_use]
+    pub const fn kind(&self) -> ResolutionModelKind {
+        self.kind
+    }
+
+    /// Effective number of independent Gaussian resolution elements above the LLD.
+    #[must_use]
+    pub const fn n_eff(&self) -> f64 {
+        self.n_eff
+    }
+
+    /// Predict Gaussian FWHM in `spectrum_x` units at coordinate `x`.
+    #[must_use]
+    pub fn predict_fwhm_x(&self, x: f64) -> f64 {
+        FWHM_PER_SIGMA * self.predict_sigma_x(x)
+    }
+
+    /// Predict Gaussian peak width `σ_ch` in local channel units at coordinate `x` with spacing `dx`.
+    #[must_use]
+    pub fn predict_sigma_ch(&self, x: f64, dx: f64) -> f64 {
+        if !x.is_finite() || !dx.is_finite() || dx <= 0.0 {
+            return f64::NAN;
+        }
+        (self.predict_sigma_x(x) / dx.max(1e-12)).max(0.5)
+    }
+
+    /// Predict Gaussian peak width `σ_x` in `spectrum_x` units at coordinate `x`.
+    #[must_use]
+    pub fn predict_sigma_x(&self, x: f64) -> f64 {
+        if !x.is_finite() {
+            return f64::NAN;
+        }
+        match self.kind {
+            ResolutionModelKind::Calibrated | ResolutionModelKind::TwoAnchor => {
+                let t = ((x - self.x0).max(0.0) / self.x_span.max(1e-12)).clamp(0.0, 1.0);
+                let v_norm = self
+                    .a2
+                    .mul_add(t * t, self.a1.mul_add(t, self.a0))
+                    .max(1e-12);
+                v_norm.sqrt() * self.dx_med
+            }
+            ResolutionModelKind::SingleAnchor => {
+                let (e_ref, sig_x_ref) = self.single_anchor_ref.unwrap_or((1.0, self.dx_med));
+                single_anchor_sigma_x(x, self.x0, self.dx_med, e_ref, sig_x_ref)
+            }
+            ResolutionModelKind::Prior => {
+                let base = self.prior_base_sig_ch.unwrap_or(5.5);
+                let ch = ((x - self.x0).max(0.0) / self.dx_med.max(1e-12)).round() as usize;
+                prior_sigma_ch(ch, base) * self.dx_med
+            }
+        }
+    }
+
+    /// Prior baseline `σ_ch` when `kind() == Prior`.
+    #[must_use]
+    pub const fn prior_base_sig_ch(&self) -> Option<f64> {
+        self.prior_base_sig_ch
+    }
+
+    /// Quadrature variance coefficients `(a0, a1, a2)` in `dx_med²` units when calibrated
+    /// (`Calibrated` or `TwoAnchor`), or `None` for single-anchor / prior regimes.
+    #[must_use]
+    pub const fn quadrature_coeffs(&self) -> Option<(f64, f64, f64)> {
+        match self.kind {
+            ResolutionModelKind::Calibrated | ResolutionModelKind::TwoAnchor => {
+                Some((self.a0, self.a1, self.a2))
+            }
+            ResolutionModelKind::SingleAnchor | ResolutionModelKind::Prior => None,
+        }
+    }
+
+    /// Single-anchor reference `(e_ref, sig_x_ref)` when `kind() == SingleAnchor`.
+    #[must_use]
+    pub const fn single_anchor_ref(&self) -> Option<(f64, f64)> {
+        self.single_anchor_ref
+    }
+
+    /// Total spectral span `|x_max - x_0|`.
+    #[must_use]
+    pub const fn x_span(&self) -> f64 {
+        self.x_span
+    }
+
+    /// Origin coordinate `x_0 = spectrum_x[i_lld]` used for normalized position `t`.
+    #[must_use]
+    pub const fn x0(&self) -> f64 {
+        self.x0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::peak_detection::cash_solver::SingleFit;
-
-    fn make_eval(mu_x: f64, sig_ch: f64, dx: f64, dc: f64) -> EvaluatedCandidate {
-        let apex = (mu_x / dx).round() as usize;
-        EvaluatedCandidate {
-            lo: apex.saturating_sub(15),
-            clipped_l: false,
-            apex,
-            hi: apex + 15,
-            dx_c: dx,
-            fit: SingleFit {
-                b0: 20.0,
-                b1: 0.0,
-                amp: 500.0,
-                mu_u: 0.0,
-                sigma_u: sig_ch,
-                loss: 20.0,
-                se_sigma_rel: 0.03,
-            },
-            c0: 20.0 + dc,
-            dc,
-            snr_currie: 25.0,
-            mu_x,
-            sig_x: sig_ch * dx,
-            sigma_pred: None,
-        }
-    }
 
     #[test]
     fn fit_resolution_profile_resists_broadened_doublet_and_handles_fallbacks() {
@@ -1015,6 +990,32 @@ mod tests {
         // Zero-anchor fallback should return finite, positive prior widths.
         let pred_0 = fit_resolution_profile(&x, &dx, 0, &[]);
         assert!(pred_0.iter().all(|&s| s.is_finite() && s >= 0.80));
+    }
+
+    fn make_eval(mu_x: f64, sig_ch: f64, dx: f64, dc: f64) -> EvaluatedCandidate {
+        let apex = (mu_x / dx).round() as usize;
+        EvaluatedCandidate {
+            lo: apex.saturating_sub(15),
+            clipped_l: false,
+            apex,
+            hi: apex + 15,
+            dx_c: dx,
+            fit: SingleFit {
+                b0: 20.0,
+                b1: 0.0,
+                amp: 500.0,
+                mu_u: 0.0,
+                sigma_u: sig_ch,
+                loss: 20.0,
+                se_sigma_rel: 0.03,
+            },
+            c0: 20.0 + dc,
+            dc,
+            snr_currie: 25.0,
+            mu_x,
+            sig_x: sig_ch * dx,
+            sigma_pred: None,
+        }
     }
 
     #[test]
@@ -1071,32 +1072,6 @@ mod tests {
     }
 
     #[test]
-    fn two_anchor_calibration_and_doublet_guard() {
-        // Clean 2-anchor spectrum (Cs-137 662 + K-40 1461 keV)
-        let clean_pair = vec![
-            make_eval(662.0, 8.0, 2.5, 600.0),
-            make_eval(1461.0, 11.8, 2.5, 500.0),
-        ];
-        let m_clean = ResolutionModel::from_anchors(&clean_pair, 0.0, 2560.0, 2.5, 0, 1024, 30.0);
-        let s_clean = m_clean.to_public_summary(30.0);
-        assert_eq!(s_clean.kind(), ResolutionModelKind::TwoAnchor);
-        assert!((s_clean.predict_sigma_ch(662.0, 2.5) - 8.0).abs() < 0.05);
-        assert!((s_clean.predict_sigma_ch(1461.0, 2.5) - 11.8).abs() < 0.05);
-
-        // Contaminated 2-anchor spectrum (1 singlet + 1 severely broadened 2.2x doublet)
-        // must fall back to SingleAnchor rather than corrupting the slope.
-        let bad_pair = vec![
-            make_eval(662.0, 8.0, 2.5, 600.0),
-            make_eval(1461.0, 11.8 * 2.2, 2.5, 500.0),
-        ];
-        let m_bad = ResolutionModel::from_anchors(&bad_pair, 0.0, 2560.0, 2.5, 0, 1024, 30.0);
-        assert_eq!(
-            m_bad.to_public_summary(30.0).kind(),
-            ResolutionModelKind::SingleAnchor
-        );
-    }
-
-    #[test]
     fn public_summary_non_finite_queries_return_nan_cleanly() {
         let evals = vec![
             make_eval(250.0, 5.0, 2.5, 400.0),
@@ -1120,5 +1095,31 @@ mod tests {
         assert_eq!(summary.anchor_count(), 3);
         assert!(summary.anchor_t_range().is_some());
         assert_eq!(summary.n_eff(), 40.0);
+    }
+
+    #[test]
+    fn two_anchor_calibration_and_doublet_guard() {
+        // Clean 2-anchor spectrum (Cs-137 662 + K-40 1461 keV)
+        let clean_pair = vec![
+            make_eval(662.0, 8.0, 2.5, 600.0),
+            make_eval(1461.0, 11.8, 2.5, 500.0),
+        ];
+        let m_clean = ResolutionModel::from_anchors(&clean_pair, 0.0, 2560.0, 2.5, 0, 1024, 30.0);
+        let s_clean = m_clean.to_public_summary(30.0);
+        assert_eq!(s_clean.kind(), ResolutionModelKind::TwoAnchor);
+        assert!((s_clean.predict_sigma_ch(662.0, 2.5) - 8.0).abs() < 0.05);
+        assert!((s_clean.predict_sigma_ch(1461.0, 2.5) - 11.8).abs() < 0.05);
+
+        // Contaminated 2-anchor spectrum (1 singlet + 1 severely broadened 2.2x doublet)
+        // must fall back to SingleAnchor rather than corrupting the slope.
+        let bad_pair = vec![
+            make_eval(662.0, 8.0, 2.5, 600.0),
+            make_eval(1461.0, 11.8 * 2.2, 2.5, 500.0),
+        ];
+        let m_bad = ResolutionModel::from_anchors(&bad_pair, 0.0, 2560.0, 2.5, 0, 1024, 30.0);
+        assert_eq!(
+            m_bad.to_public_summary(30.0).kind(),
+            ResolutionModelKind::SingleAnchor
+        );
     }
 }

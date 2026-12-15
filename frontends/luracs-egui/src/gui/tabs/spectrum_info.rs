@@ -26,10 +26,27 @@ pub struct SpectrumInfoTab {
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
-impl Default for SpectrumInfoTab {
-    fn default() -> Self {
-        Self::new()
+fn format_hms(secs: f64) -> String {
+    if !secs.is_finite() || secs < 0.0 {
+        return "00:00:00".to_string();
     }
+    let total = secs.round() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+fn format_large_u64(val: u64) -> String {
+    let s = val.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    out.chars().rev().collect()
 }
 
 impl SpectrumInfoTab {
@@ -272,27 +289,10 @@ impl SpectrumInfoTab {
     }
 }
 
-fn format_hms(secs: f64) -> String {
-    if !secs.is_finite() || secs < 0.0 {
-        return "00:00:00".to_string();
+impl Default for SpectrumInfoTab {
+    fn default() -> Self {
+        Self::new()
     }
-    let total = secs.round() as u64;
-    let h = total / 3600;
-    let m = (total % 3600) / 60;
-    let s = total % 60;
-    format!("{h:02}:{m:02}:{s:02}")
-}
-
-fn format_large_u64(val: u64) -> String {
-    let s = val.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 {
-            out.push(' ');
-        }
-        out.push(ch);
-    }
-    out.chars().rev().collect()
 }
 
 #[cfg(test)]

@@ -37,22 +37,7 @@ pub struct DetectorsTab {
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
-impl Default for DetectorsTab {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DetectorsTab {
-    pub fn new() -> Self {
-        Self {
-            rows: HashMap::new(),
-            sort: SortState::new(DetectorCol::Detector, SortDir::Asc),
-            selected_device: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
-        }
-    }
-
     #[must_use]
     pub fn device_telemetry(
         &self,
@@ -63,24 +48,13 @@ impl DetectorsTab {
             .map_or((None, None), |r| (r.state, r.status.as_ref()))
     }
 
-    pub fn set_selected_device(&mut self, name: Option<&str>) {
-        if self.selected_device.as_deref() != name {
-            self.selected_device = name.map(str::to_owned);
+    pub fn new() -> Self {
+        Self {
+            rows: HashMap::new(),
+            sort: SortState::new(DetectorCol::Detector, SortDir::Asc),
+            selected_device: None,
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn selected_device(&self) -> Option<&str> {
-        self.selected_device.as_deref()
-    }
-
-    pub fn on_device_wrapped(&mut self, name: &str) {
-        self.rows.entry(name.to_string()).or_default();
-    }
-
-    pub fn on_state_updated(&mut self, name: &str, state: DeviceState) {
-        self.rows.entry(name.to_string()).or_default().state = Some(state);
     }
 
     pub fn on_device_connected(&mut self, name: &str) {
@@ -92,6 +66,14 @@ impl DetectorsTab {
         if self.selected_device.as_deref() == Some(name) {
             self.selected_device = None;
         }
+    }
+
+    pub fn on_device_wrapped(&mut self, name: &str) {
+        self.rows.entry(name.to_string()).or_default();
+    }
+
+    pub fn on_state_updated(&mut self, name: &str, state: DeviceState) {
+        self.rows.entry(name.to_string()).or_default().state = Some(state);
     }
 
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
@@ -295,6 +277,24 @@ impl DetectorsTab {
                 remove_spectrum: false,
             });
         }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn selected_device(&self) -> Option<&str> {
+        self.selected_device.as_deref()
+    }
+
+    pub fn set_selected_device(&mut self, name: Option<&str>) {
+        if self.selected_device.as_deref() != name {
+            self.selected_device = name.map(str::to_owned);
+        }
+    }
+}
+
+impl Default for DetectorsTab {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

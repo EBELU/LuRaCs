@@ -23,6 +23,13 @@ mod tests {
     use ndarray::Array1;
 
     #[test]
+    #[should_panic(expected = "Given spectrum has no background.")]
+    fn test_convert_background_to_spectrum_panics_without_background() {
+        let s = Spectrum::new(4, "empty");
+        drop(convert_background_to_spectrum(s));
+    }
+
+    #[test]
     fn test_convert_background_to_spectrum_success() {
         let mut s = Spectrum::new(4, "fg");
         let bg = SpectrumData {
@@ -42,12 +49,5 @@ mod tests {
         let converted = convert_background_to_spectrum(s);
         assert!(converted.background.is_none());
         assert_eq!(converted.foreground.unwrap().total_counts, 10);
-    }
-
-    #[test]
-    #[should_panic(expected = "Given spectrum has no background.")]
-    fn test_convert_background_to_spectrum_panics_without_background() {
-        let s = Spectrum::new(4, "empty");
-        drop(convert_background_to_spectrum(s));
     }
 }

@@ -39,21 +39,6 @@ enum ActiveTiles {
     PmTiles(PmTiles),
 }
 
-impl ActiveTiles {
-    fn as_tiles_mut(&mut self) -> &mut dyn Tiles {
-        match self {
-            Self::Http(t) => t,
-            Self::PmTiles(t) => t,
-        }
-    }
-}
-
-enum PendingMapFileOp {
-    OfflineMap,
-    ImportTrack,
-    ExportGeoJson(Value),
-}
-
 pub struct MapScreen {
     map_state: MapMemory,
     tiles: Option<ActiveTiles>,
@@ -79,13 +64,149 @@ pub struct MapScreen {
     pending_file_op: Option<PendingMapFileOp>,
 }
 
-impl Default for MapScreen {
-    fn default() -> Self {
-        Self::new()
+enum PendingMapFileOp {
+    OfflineMap,
+    ImportTrack,
+    ExportGeoJson(Value),
+}
+
+fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
+    let metrics = UiMetrics::from_ui(ui);
+    let avail_w = ui.available_width().max(100.0);
+    let selected_label = screen
+        .lut_state
+        .gradient
+        .preset
+        .map_or("custom", GradientPreset::label);
+    luracs_ui_kit::CraftSelect::new("map_colormap_preset", selected_label)
+        .width(avail_w)
+        .show(ui, |ui| {
+            for preset in GradientPreset::ALL {
+                if luracs_ui_kit::CraftSelect::option(
+                    ui,
+                    screen.lut_state.gradient.preset == Some(preset),
+                    preset.label(),
+                )
+                .clicked()
+                {
+                    screen.lut_state.gradient.load_preset_with_stops(preset, 4);
+                    ui.close();
+                }
+            }
+        });
+
+    let footer_reserve = metrics.row_h.mul_add(3.5, metrics.gap.y * 4.0);
+    let lut_h = (ui.available_height() - footer_reserve).max(80.0);
+    let resp = HistogramLutWidget::new("map_lut_widget")
+        .orientation(Orientation::Vertical)
+        .size(egui::vec2(avail_w, lut_h))
+        .show(ui, &mut screen.lut_state);
+    if resp.levels_changed {
+        screen.auto_levels = false;
+    }
+
+    ui.horizontal(|ui| {
+        ui.label("Max:");
+        let field_w = ui.available_width().max(64.0);
+        if luracs_ui_kit::NumberField::new(&mut screen.lut_state.levels.1)
+            .id_salt("map_lut_max")
+            .speed(0.1)
+            .range((screen.lut_state.levels.0 + 0.001)..=1e6)
+            .width(field_w)
+            .show(ui)
+            .changed()
+        {
+            screen.auto_levels = false;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Min:");
+        let field_w = ui.available_width().max(64.0);
+        if luracs_ui_kit::NumberField::new(&mut screen.lut_state.levels.0)
+            .id_salt("map_lut_min")
+            .speed(0.1)
+            .range(0.0..=(screen.lut_state.levels.1 - 0.001).max(0.0))
+            .width(field_w)
+            .show(ui)
+            .changed()
+        {
+            screen.auto_levels = false;
+        }
+    });
+
+    if ui.checkbox(&mut screen.auto_levels, "Auto").changed() && screen.auto_levels {
+        screen.recompute_auto_levels();
+    }
+}
+
+impl ActiveTiles {
+    fn as_tiles_mut(&mut self) -> &mut dyn Tiles {
+        match self {
+            Self::Http(t) => t,
+            Self::PmTiles(t) => t,
+        }
     }
 }
 
 impl MapScreen {
+    #[must_use]
+    pub const fn gps_connected(&self) -> bool {
+        self.gps_connected
+    }
+    pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {
+        let track = MapTrack::import_from_file(path)?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported Track")
+            .to_string();
+        self.on_spectrogram_added(&name);
+        self.tracks.insert(name.clone(), track);
+        self.selected_track = name;
+        self.recompute_auto_levels();
+        Ok(())
+    }
+
+    #[must_use]
+    pub const fn latest_gps(&self) -> Option<&GpsData> {
+        self.latest_gps.as_ref()
+    }
+    #[must_use]
+    pub fn loaded_map_name(&self) -> &str {
+        &self.loaded_map_name
+    }
+
+    pub fn move_to_current(&mut self) {
+        if let Some(gps) = &self.latest_gps
+            && gps.valid
+            && let (Some(lat), Some(lon)) = (gps.latitude, gps.longitude)
+        {
+            self.map_state.center_at(lat_lon(lat, lon));
+        }
+    }
+    pub fn move_to_end(&mut self) {
+        let Some(track) = self.tracks.get(&self.selected_track) else {
+            return;
+        };
+        for (lon_opt, lat_opt) in track.longitudes.iter().zip(track.latitudes.iter()).rev() {
+            if let (Some(lon), Some(lat)) = (lon_opt, lat_opt) {
+                self.map_state.center_at(lat_lon(*lat, *lon));
+                return;
+            }
+        }
+    }
+    pub fn move_to_start(&mut self) {
+        let Some(track) = self.tracks.get(&self.selected_track) else {
+            return;
+        };
+        for (lon_opt, lat_opt) in track.longitudes.iter().zip(track.latitudes.iter()) {
+            if let (Some(lon), Some(lat)) = (lon_opt, lat_opt) {
+                self.map_state.center_at(lat_lon(*lat, *lon));
+                return;
+            }
+        }
+    }
+
     #[must_use]
     pub fn new() -> Self {
         let mut map_state = MapMemory::default();
@@ -121,49 +242,6 @@ impl MapScreen {
             pending_file_op: None,
         }
     }
-    pub fn on_spectrogram_added(&mut self, name: &str) {
-        if !self.track_names.iter().any(|n| n == name) {
-            self.track_names.push(name.to_string());
-        }
-        self.tracks.entry(name.to_string()).or_default();
-        if self.selected_track.is_empty() {
-            self.selected_track = name.to_string();
-        }
-    }
-    pub fn on_spectrogram_closed(&mut self, name: &str) {
-        self.track_names.retain(|n| n != name);
-        self.tracks.remove(name);
-        if self.selected_track == name {
-            self.selected_track = self.track_names.first().cloned().unwrap_or_default();
-        }
-    }
-    pub fn on_roi_added(&mut self, roi: &SpectrogramRoi) {
-        if !self.data_kinds.iter().any(|(_, k)| k == &roi.tag) {
-            self.data_kinds.push((roi.alias.clone(), roi.tag.clone()));
-        }
-    }
-    pub fn on_roi_updated(&mut self, roi: &SpectrogramRoi) {
-        if let Some((label, _)) = self.data_kinds.iter_mut().find(|(_, k)| k == &roi.tag) {
-            *label = roi.alias.clone();
-        }
-    }
-    pub fn on_roi_removed(&mut self, tag: &str) {
-        self.data_kinds.retain(|(_, k)| k != tag);
-        if self.selected_data_key == tag {
-            self.selected_data_key = "count_rate".into();
-        }
-        for track in self.tracks.values_mut() {
-            track.roi_counts.remove(tag);
-        }
-    }
-    pub fn on_map_buffer_updated(&mut self, logger_name: &str, buffer: &MappingBuffer) {
-        self.on_spectrogram_added(logger_name);
-        let track = MapTrack::from_mapping_buffer(buffer);
-        self.tracks.insert(logger_name.to_string(), track);
-        if logger_name == self.selected_track {
-            self.recompute_auto_levels();
-        }
-    }
     pub fn on_gps_connection(&mut self, connected: bool) {
         self.gps_connected = connected;
         if !connected {
@@ -185,109 +263,192 @@ impl MapScreen {
             }
         }
     }
-    #[must_use]
-    pub fn loaded_map_name(&self) -> &str {
-        &self.loaded_map_name
-    }
-
-    #[must_use]
-    pub const fn gps_connected(&self) -> bool {
-        self.gps_connected
-    }
-
-    #[must_use]
-    pub const fn latest_gps(&self) -> Option<&GpsData> {
-        self.latest_gps.as_ref()
-    }
-
-    #[must_use]
-    pub fn selected_track(&self) -> &str {
-        &self.selected_track
-    }
-
-    #[must_use]
-    pub const fn track_count(&self) -> usize {
-        self.track_names.len()
-    }
-
-    pub fn move_to_current(&mut self) {
-        if let Some(gps) = &self.latest_gps
-            && gps.valid
-            && let (Some(lat), Some(lon)) = (gps.latitude, gps.longitude)
-        {
-            self.map_state.center_at(lat_lon(lat, lon));
+    pub fn on_map_buffer_updated(&mut self, logger_name: &str, buffer: &MappingBuffer) {
+        self.on_spectrogram_added(logger_name);
+        let track = MapTrack::from_mapping_buffer(buffer);
+        self.tracks.insert(logger_name.to_string(), track);
+        if logger_name == self.selected_track {
+            self.recompute_auto_levels();
         }
     }
-    pub fn move_to_start(&mut self) {
-        let Some(track) = self.tracks.get(&self.selected_track) else {
+    pub fn on_roi_added(&mut self, roi: &SpectrogramRoi) {
+        if !self.data_kinds.iter().any(|(_, k)| k == &roi.tag) {
+            self.data_kinds.push((roi.alias.clone(), roi.tag.clone()));
+        }
+    }
+    pub fn on_roi_removed(&mut self, tag: &str) {
+        self.data_kinds.retain(|(_, k)| k != tag);
+        if self.selected_data_key == tag {
+            self.selected_data_key = "count_rate".into();
+        }
+        for track in self.tracks.values_mut() {
+            track.roi_counts.remove(tag);
+        }
+    }
+    pub fn on_roi_updated(&mut self, roi: &SpectrogramRoi) {
+        if let Some((label, _)) = self.data_kinds.iter_mut().find(|(_, k)| k == &roi.tag) {
+            *label = roi.alias.clone();
+        }
+    }
+    pub fn on_spectrogram_added(&mut self, name: &str) {
+        if !self.track_names.iter().any(|n| n == name) {
+            self.track_names.push(name.to_string());
+        }
+        self.tracks.entry(name.to_string()).or_default();
+        if self.selected_track.is_empty() {
+            self.selected_track = name.to_string();
+        }
+    }
+    pub fn on_spectrogram_closed(&mut self, name: &str) {
+        self.track_names.retain(|n| n != name);
+        self.tracks.remove(name);
+        if self.selected_track == name {
+            self.selected_track = self.track_names.first().cloned().unwrap_or_default();
+        }
+    }
+    fn poll_file_slot(&mut self, ctx: &egui::Context, modal_stack: &mut Vec<Modal>) {
+        let Some(Some(path)) = self.file_slot.take_ready() else {
             return;
         };
-        for (lon_opt, lat_opt) in track.longitudes.iter().zip(track.latitudes.iter()) {
-            if let (Some(lon), Some(lat)) = (lon_opt, lat_opt) {
-                self.map_state.center_at(lat_lon(*lat, *lon));
-                return;
+        let Some(op) = self.pending_file_op.take() else {
+            return;
+        };
+        match op {
+            PendingMapFileOp::OfflineMap => {
+                self.set_offline_pmtiles(&path, ctx);
+            }
+            PendingMapFileOp::ImportTrack => {
+                if let Err(e) = self.import_track_from_file(&path) {
+                    tracing::error!(path = %path.display(), error = %e, "Failed to import map track");
+                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                        "Import Track Failed",
+                        e,
+                    ))));
+                } else {
+                    tracing::info!(path = %path.display(), "Imported map track");
+                }
+            }
+            PendingMapFileOp::ExportGeoJson(geojson) => {
+                match serde_json::to_string_pretty(&geojson)
+                    .map_err(|e| e.to_string())
+                    .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => {
+                        tracing::info!(path = %path.display(), "Exported GeoJSON track");
+                        modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "GeoJSON Exported",
+                            format!("Saved track to {}", path.display()),
+                        ))));
+                    }
+                    Err(e) => {
+                        tracing::error!(path = %path.display(), error = %e, "Failed to export GeoJSON track");
+                        modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "Export Failed",
+                            e,
+                        ))));
+                    }
+                }
             }
         }
     }
-    pub fn move_to_end(&mut self) {
+    fn recompute_auto_levels(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {
             return;
         };
-        for (lon_opt, lat_opt) in track.longitudes.iter().zip(track.latitudes.iter()).rev() {
-            if let (Some(lon), Some(lat)) = (lon_opt, lat_opt) {
-                self.map_state.center_at(lat_lon(*lat, *lon));
-                return;
+        let Some(vals) = track.values_for(&self.selected_data_key) else {
+            return;
+        };
+        self.lut_state.set_data(vals, 48, false);
+        if !self.auto_levels {
+            return;
+        }
+        let mut valid: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
+        if valid.is_empty() {
+            return;
+        }
+        valid.sort_by(f64::total_cmp);
+        let lo_idx = ((valid.len() - 1) as f64 * 0.01).round() as usize;
+        let hi_idx = ((valid.len() - 1) as f64 * 0.99).round() as usize;
+        let lo = valid[lo_idx];
+        let hi = valid[hi_idx].max(lo + 0.01);
+        self.lut_state.set_levels(lo, hi);
+        self.lut_state.auto_range();
+    }
+    /// Render the map screen along with its online-map dialog and file dialogs.
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &SharedSettings,
+        modal_stack: &mut Vec<Modal>,
+    ) {
+        self.poll_file_slot(ui.ctx(), modal_stack);
+
+        let point_alpha = settings.read_settings().gps.point_alpha;
+        let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
+            self.render_screen(ui, point_alpha);
+
+        if action_load_online {
+            let last_url = settings.read_settings().session.last_map_url.clone();
+            self.online_dialog.open_with_url(&last_url);
+        }
+
+        if let Some((url, mut is_vector, save_url)) = self.online_dialog.render(ui) {
+            if save_url {
+                settings.write_settings().session.last_map_url = url.clone();
+            }
+            if is_vector
+                && (url.ends_with(".png") || url.ends_with(".jpg") || url.ends_with(".jpeg"))
+            {
+                is_vector = false;
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "Raster Detected",
+                    "The given URL was identified as raster but vector was chosen. The map will be loaded as raster.",
+                ))));
+            }
+            if !url.contains("{z}/{x}/{y}") {
+                modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                    "Invalid Tile Pattern",
+                    "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
+                    ConfirmAction::MapOnlineSource {
+                        url,
+                        is_vector,
+                        ctx: ui.ctx().clone(),
+                    },
+                ))));
+            } else {
+                self.set_online_source(&url, is_vector, ui.ctx());
             }
         }
-    }
-    pub fn set_online_source(&mut self, url: &str, is_vector: bool, ctx: &egui::Context) {
-        let source = CustomUrlSource {
-            template: url.to_string(),
-            is_vector,
-        };
-        self.tiles = Some(ActiveTiles::Http(HttpTiles::new(source, ctx.clone())));
-        self.loaded_map_name = url
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches("/{z}/{x}/{y}.png")
-            .trim_end_matches("/{z}/{x}/{y}.pbf")
-            .to_string();
-    }
-    pub fn set_offline_pmtiles(&mut self, path: &Path, ctx: &egui::Context) {
-        let style = if pmtiles_is_vector(path) {
-            offline_vector_style()
-        } else {
-            Style::default()
-        };
-        self.tiles = Some(ActiveTiles::PmTiles(PmTiles::with_style(
-            path,
-            style,
-            ctx.clone(),
-        )));
-        self.loaded_map_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("offline.pmtiles")
-            .to_string();
-    }
-    pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {
-        let track = MapTrack::import_from_file(path)?;
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Imported Track")
-            .to_string();
-        self.on_spectrogram_added(&name);
-        self.tracks.insert(name.clone(), track);
-        self.selected_track = name;
-        self.recompute_auto_levels();
-        Ok(())
-    }
-    pub fn selected_track_geojson(&self) -> Option<(String, serde_json::Value)> {
-        let track_name = self.selected_track.clone();
-        self.tracks
-            .get(&track_name)
-            .map(|track| (track_name, track.to_geojson()))
+
+        if action_load_offline {
+            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
+            self.pending_file_op = Some(PendingMapFileOp::OfflineMap);
+            self.file_slot.spawn(ui.ctx(), move || dlg.pick_file());
+        }
+
+        if action_import_track {
+            let last_dir = settings.read_settings().paths.last_opened_dir.clone();
+            let dialog = rfd::FileDialog::new()
+                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
+                .set_directory(luracs_core::initial_dialog_dir(&last_dir));
+            self.pending_file_op = Some(PendingMapFileOp::ImportTrack);
+            self.file_slot.spawn(ui.ctx(), move || dialog.pick_file());
+        }
+
+        if action_export_geojson {
+            if let Some((track_name, geojson)) = self.selected_track_geojson() {
+                let dlg = rfd::FileDialog::new()
+                    .add_filter("GeoJSON", &["geojson"])
+                    .set_file_name(format!("{track_name}.geojson"));
+                self.pending_file_op = Some(PendingMapFileOp::ExportGeoJson(geojson));
+                self.file_slot.spawn(ui.ctx(), move || dlg.save_file());
+            } else {
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "No Track",
+                    "No track selected to export.",
+                ))));
+            }
+        }
     }
     pub fn render_screen(
         &mut self,
@@ -484,217 +645,56 @@ impl MapScreen {
             action_export_geojson,
         )
     }
-    /// Render the map screen along with its online-map dialog and file dialogs.
-    pub fn render(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &SharedSettings,
-        modal_stack: &mut Vec<Modal>,
-    ) {
-        self.poll_file_slot(ui.ctx(), modal_stack);
 
-        let point_alpha = settings.read_settings().gps.point_alpha;
-        let (action_load_offline, action_load_online, action_import_track, action_export_geojson) =
-            self.render_screen(ui, point_alpha);
-
-        if action_load_online {
-            let last_url = settings.read_settings().session.last_map_url.clone();
-            self.online_dialog.open_with_url(&last_url);
-        }
-
-        if let Some((url, mut is_vector, save_url)) = self.online_dialog.render(ui) {
-            if save_url {
-                settings.write_settings().session.last_map_url = url.clone();
-            }
-            if is_vector
-                && (url.ends_with(".png") || url.ends_with(".jpg") || url.ends_with(".jpeg"))
-            {
-                is_vector = false;
-                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "Raster Detected",
-                    "The given URL was identified as raster but vector was chosen. The map will be loaded as raster.",
-                ))));
-            }
-            if !url.contains("{z}/{x}/{y}") {
-                modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                    "Invalid Tile Pattern",
-                    "The given URL does not contain '{z}/{x}/{y}'. Continue anyway?",
-                    ConfirmAction::MapOnlineSource {
-                        url,
-                        is_vector,
-                        ctx: ui.ctx().clone(),
-                    },
-                ))));
-            } else {
-                self.set_online_source(&url, is_vector, ui.ctx());
-            }
-        }
-
-        if action_load_offline {
-            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
-            self.pending_file_op = Some(PendingMapFileOp::OfflineMap);
-            self.file_slot.spawn(ui.ctx(), move || dlg.pick_file());
-        }
-
-        if action_import_track {
-            let last_dir = settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
-                .set_directory(luracs_core::initial_dialog_dir(&last_dir));
-            self.pending_file_op = Some(PendingMapFileOp::ImportTrack);
-            self.file_slot.spawn(ui.ctx(), move || dialog.pick_file());
-        }
-
-        if action_export_geojson {
-            if let Some((track_name, geojson)) = self.selected_track_geojson() {
-                let dlg = rfd::FileDialog::new()
-                    .add_filter("GeoJSON", &["geojson"])
-                    .set_file_name(format!("{track_name}.geojson"));
-                self.pending_file_op = Some(PendingMapFileOp::ExportGeoJson(geojson));
-                self.file_slot.spawn(ui.ctx(), move || dlg.save_file());
-            } else {
-                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "No Track",
-                    "No track selected to export.",
-                ))));
-            }
-        }
+    #[must_use]
+    pub fn selected_track(&self) -> &str {
+        &self.selected_track
     }
-    fn recompute_auto_levels(&mut self) {
-        let Some(track) = self.tracks.get(&self.selected_track) else {
-            return;
-        };
-        let Some(vals) = track.values_for(&self.selected_data_key) else {
-            return;
-        };
-        self.lut_state.set_data(vals, 48, false);
-        if !self.auto_levels {
-            return;
-        }
-        let mut valid: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
-        if valid.is_empty() {
-            return;
-        }
-        valid.sort_by(f64::total_cmp);
-        let lo_idx = ((valid.len() - 1) as f64 * 0.01).round() as usize;
-        let hi_idx = ((valid.len() - 1) as f64 * 0.99).round() as usize;
-        let lo = valid[lo_idx];
-        let hi = valid[hi_idx].max(lo + 0.01);
-        self.lut_state.set_levels(lo, hi);
-        self.lut_state.auto_range();
+    pub fn selected_track_geojson(&self) -> Option<(String, serde_json::Value)> {
+        let track_name = self.selected_track.clone();
+        self.tracks
+            .get(&track_name)
+            .map(|track| (track_name, track.to_geojson()))
     }
-    fn poll_file_slot(&mut self, ctx: &egui::Context, modal_stack: &mut Vec<Modal>) {
-        let Some(Some(path)) = self.file_slot.take_ready() else {
-            return;
+    pub fn set_offline_pmtiles(&mut self, path: &Path, ctx: &egui::Context) {
+        let style = if pmtiles_is_vector(path) {
+            offline_vector_style()
+        } else {
+            Style::default()
         };
-        let Some(op) = self.pending_file_op.take() else {
-            return;
+        self.tiles = Some(ActiveTiles::PmTiles(PmTiles::with_style(
+            path,
+            style,
+            ctx.clone(),
+        )));
+        self.loaded_map_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("offline.pmtiles")
+            .to_string();
+    }
+    pub fn set_online_source(&mut self, url: &str, is_vector: bool, ctx: &egui::Context) {
+        let source = CustomUrlSource {
+            template: url.to_string(),
+            is_vector,
         };
-        match op {
-            PendingMapFileOp::OfflineMap => {
-                self.set_offline_pmtiles(&path, ctx);
-            }
-            PendingMapFileOp::ImportTrack => {
-                if let Err(e) = self.import_track_from_file(&path) {
-                    tracing::error!(path = %path.display(), error = %e, "Failed to import map track");
-                    modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                        "Import Track Failed",
-                        e,
-                    ))));
-                } else {
-                    tracing::info!(path = %path.display(), "Imported map track");
-                }
-            }
-            PendingMapFileOp::ExportGeoJson(geojson) => {
-                match serde_json::to_string_pretty(&geojson)
-                    .map_err(|e| e.to_string())
-                    .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()))
-                {
-                    Ok(()) => {
-                        tracing::info!(path = %path.display(), "Exported GeoJSON track");
-                        modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                            "GeoJSON Exported",
-                            format!("Saved track to {}", path.display()),
-                        ))));
-                    }
-                    Err(e) => {
-                        tracing::error!(path = %path.display(), error = %e, "Failed to export GeoJSON track");
-                        modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                            "Export Failed",
-                            e,
-                        ))));
-                    }
-                }
-            }
-        }
+        self.tiles = Some(ActiveTiles::Http(HttpTiles::new(source, ctx.clone())));
+        self.loaded_map_name = url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches("/{z}/{x}/{y}.png")
+            .trim_end_matches("/{z}/{x}/{y}.pbf")
+            .to_string();
+    }
+
+    #[must_use]
+    pub const fn track_count(&self) -> usize {
+        self.track_names.len()
     }
 }
 
-fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
-    let metrics = UiMetrics::from_ui(ui);
-    let avail_w = ui.available_width().max(100.0);
-    let selected_label = screen
-        .lut_state
-        .gradient
-        .preset
-        .map_or("custom", GradientPreset::label);
-    luracs_ui_kit::CraftSelect::new("map_colormap_preset", selected_label)
-        .width(avail_w)
-        .show(ui, |ui| {
-            for preset in GradientPreset::ALL {
-                if luracs_ui_kit::CraftSelect::option(
-                    ui,
-                    screen.lut_state.gradient.preset == Some(preset),
-                    preset.label(),
-                )
-                .clicked()
-                {
-                    screen.lut_state.gradient.load_preset_with_stops(preset, 4);
-                    ui.close();
-                }
-            }
-        });
-
-    let footer_reserve = metrics.row_h.mul_add(3.5, metrics.gap.y * 4.0);
-    let lut_h = (ui.available_height() - footer_reserve).max(80.0);
-    let resp = HistogramLutWidget::new("map_lut_widget")
-        .orientation(Orientation::Vertical)
-        .size(egui::vec2(avail_w, lut_h))
-        .show(ui, &mut screen.lut_state);
-    if resp.levels_changed {
-        screen.auto_levels = false;
-    }
-
-    ui.horizontal(|ui| {
-        ui.label("Max:");
-        let field_w = ui.available_width().max(64.0);
-        if luracs_ui_kit::NumberField::new(&mut screen.lut_state.levels.1)
-            .id_salt("map_lut_max")
-            .speed(0.1)
-            .range((screen.lut_state.levels.0 + 0.001)..=1e6)
-            .width(field_w)
-            .show(ui)
-            .changed()
-        {
-            screen.auto_levels = false;
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label("Min:");
-        let field_w = ui.available_width().max(64.0);
-        if luracs_ui_kit::NumberField::new(&mut screen.lut_state.levels.0)
-            .id_salt("map_lut_min")
-            .speed(0.1)
-            .range(0.0..=(screen.lut_state.levels.1 - 0.001).max(0.0))
-            .width(field_w)
-            .show(ui)
-            .changed()
-        {
-            screen.auto_levels = false;
-        }
-    });
-
-    if ui.checkbox(&mut screen.auto_levels, "Auto").changed() && screen.auto_levels {
-        screen.recompute_auto_levels();
+impl Default for MapScreen {
+    fn default() -> Self {
+        Self::new()
     }
 }

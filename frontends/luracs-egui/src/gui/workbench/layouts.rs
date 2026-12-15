@@ -3,16 +3,25 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use luracs_io::atomic_write;
 use luracs_ui_kit::IconId;
 use luracs_ui_kit::dock::{DockWorkspace, DropZone};
-use luracs_io::atomic_write;
 use serde::{Deserialize, Serialize};
+
+const BUILT_IN_IDS: [&str; 5] = ["analysis", "survey", "calibration", "measure", "si_mode"];
 
 /// Current on-disk schema version for `layouts.json` (v2 = native Craft `DockWorkspace`).
 pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 const DEFAULT_PRESET_ID: &str = "analysis";
-const BUILT_IN_IDS: [&str; 5] = ["analysis", "survey", "calibration", "measure", "si_mode"];
+
+/// Manages built-in and user-saved [`WorkspacePreset`]s backed by `layouts.json`.
+#[derive(Debug, Clone)]
+pub struct LayoutStore {
+    schema_version: u32,
+    active_preset_id: String,
+    presets: Vec<WorkspacePreset>,
+}
 
 /// All 20 dockable panels in the LuRaCs workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -39,89 +48,11 @@ pub enum PanelId {
     Inspector,
 }
 
-impl PanelId {
-    /// Ordered list of every [`PanelId`] variant.
-    pub const ALL: [Self; 20] = [
-        Self::Spectrum,
-        Self::Spectrogram,
-        Self::Map,
-        Self::Measure,
-        Self::Isotopics,
-        Self::SpectrumDerivatives,
-        Self::SpectrumRois,
-        Self::SpectrogramRois,
-        Self::SpectrumInfo,
-        Self::DataLibrary,
-        Self::Calibration,
-        Self::Resolution,
-        Self::Efficiency,
-        Self::Deconvolution,
-        Self::PeakFeatures,
-        Self::RealTimeValues,
-        Self::Detectors,
-        Self::Console,
-        Self::SystemLog,
-        Self::Inspector,
-    ];
-
-    /// Human-readable tab title shown in the dock tab bar and menus.
-    #[must_use]
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Spectrum => "Spectrum",
-            Self::Spectrogram => "Spectrogram",
-            Self::Map => "Map",
-            Self::Measure => "Measure",
-            Self::Isotopics => "Isotopics",
-            Self::SpectrumDerivatives => "Spectrum Derivatives",
-            Self::SpectrumRois => "Spectrum ROIs",
-            Self::SpectrogramRois => "Spectrogram ROIs",
-            Self::SpectrumInfo => "Spectrum Info",
-            Self::DataLibrary => "Data Library",
-            Self::Calibration => "Calibration",
-            Self::Resolution => "Resolution",
-            Self::Efficiency => "Efficiency",
-            Self::Deconvolution => "Deconvolution",
-            Self::PeakFeatures => "Peak Features",
-            Self::RealTimeValues => "Real Time Values",
-            Self::Detectors => "Detectors",
-            Self::Console => "Console",
-            Self::SystemLog => "System Log",
-            Self::Inspector => "Inspector",
-        }
-    }
-
-    /// Whether this panel may be closed by the user in unlocked presets.
-    #[must_use]
-    pub const fn closable(self) -> bool {
-        true
-    }
-
-    /// Crisp Craft vector icon representing this panel in tab strips and menus.
-    #[must_use]
-    pub const fn icon(self) -> IconId {
-        match self {
-            Self::Spectrum => IconId::LineChart,
-            Self::Spectrogram => IconId::Grid,
-            Self::Map => IconId::Map,
-            Self::Measure => IconId::Measure,
-            Self::Isotopics => IconId::Atom,
-            Self::SpectrumDerivatives => IconId::Waveform,
-            Self::SpectrumRois | Self::SpectrogramRois => IconId::RangeBrackets,
-            Self::SpectrumInfo => IconId::Info,
-            Self::DataLibrary => IconId::Library,
-            Self::Calibration => IconId::Ruler,
-            Self::Resolution => IconId::BellCurve,
-            Self::Efficiency => IconId::Curve,
-            Self::Deconvolution => IconId::Waves,
-            Self::PeakFeatures => IconId::PeakMarker,
-            Self::RealTimeValues => IconId::Pulse,
-            Self::Detectors => IconId::Crosshair,
-            Self::Console => IconId::Console,
-            Self::SystemLog => IconId::Log,
-            Self::Inspector => IconId::Inspector,
-        }
-    }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedLayouts {
+    schema_version: u32,
+    active_preset_id: String,
+    presets: Vec<WorkspacePreset>,
 }
 
 /// A named dock layout preset persisted in `layouts.json`.
@@ -134,28 +65,122 @@ pub struct WorkspacePreset {
     pub dock_state: DockWorkspace<PanelId>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PersistedLayouts {
-    schema_version: u32,
-    active_preset_id: String,
-    presets: Vec<WorkspacePreset>,
+fn build_analysis_preset() -> WorkspacePreset {
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
+    let main_left = dock_state.first_leaf_id().expect("root leaf");
+    let _right = dock_state.split_leaf(main_left, DropZone::Right, 0.74, vec![PanelId::Inspector]);
+    let _bottom = dock_state.split_leaf(
+        main_left,
+        DropZone::Bottom,
+        0.62,
+        vec![
+            PanelId::SpectrumRois,
+            PanelId::SpectrumInfo,
+            PanelId::Isotopics,
+            PanelId::Console,
+            PanelId::SystemLog,
+        ],
+    );
+    dock_state.focused_leaf = Some(main_left);
+    WorkspacePreset {
+        id: "analysis".to_owned(),
+        name: "Analysis".to_owned(),
+        built_in: true,
+        locked: false,
+        dock_state,
+    }
 }
 
-/// Manages built-in and user-saved [`WorkspacePreset`]s backed by `layouts.json`.
-#[derive(Debug, Clone)]
-pub struct LayoutStore {
-    schema_version: u32,
-    active_preset_id: String,
-    presets: Vec<WorkspacePreset>,
+fn build_calibration_preset() -> WorkspacePreset {
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
+    let left = dock_state.first_leaf_id().expect("root leaf");
+    let _right = dock_state.split_leaf(
+        left,
+        DropZone::Right,
+        0.55,
+        vec![
+            PanelId::Calibration,
+            PanelId::Resolution,
+            PanelId::Efficiency,
+            PanelId::Deconvolution,
+            PanelId::PeakFeatures,
+        ],
+    );
+    let _bottom_left = dock_state.split_leaf(
+        left,
+        DropZone::Bottom,
+        0.65,
+        vec![
+            PanelId::DataLibrary,
+            PanelId::SpectrumInfo,
+            PanelId::SpectrumRois,
+        ],
+    );
+    dock_state.focused_leaf = Some(left);
+    WorkspacePreset {
+        id: "calibration".to_owned(),
+        name: "Calibration & QA".to_owned(),
+        built_in: true,
+        locked: false,
+        dock_state,
+    }
 }
 
-impl Default for LayoutStore {
-    fn default() -> Self {
-        Self {
-            schema_version: CURRENT_SCHEMA_VERSION,
-            active_preset_id: DEFAULT_PRESET_ID.to_owned(),
-            presets: Self::built_in_presets(),
-        }
+fn build_measure_preset() -> WorkspacePreset {
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Measure]);
+    let top = dock_state.first_leaf_id().expect("root leaf");
+    let _bottom = dock_state.split_leaf(
+        top,
+        DropZone::Bottom,
+        0.72,
+        vec![
+            PanelId::Detectors,
+            PanelId::RealTimeValues,
+            PanelId::SpectrumInfo,
+        ],
+    );
+    dock_state.focused_leaf = Some(top);
+    WorkspacePreset {
+        id: "measure".to_owned(),
+        name: "Measure".to_owned(),
+        built_in: true,
+        locked: false,
+        dock_state,
+    }
+}
+
+fn build_si_mode_preset() -> WorkspacePreset {
+    WorkspacePreset {
+        id: "si_mode".to_owned(),
+        name: "SI Mode".to_owned(),
+        built_in: true,
+        locked: true,
+        dock_state: DockWorkspace::new_leaf(vec![PanelId::Measure]),
+    }
+}
+
+fn build_survey_preset() -> WorkspacePreset {
+    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Map]);
+    let top = dock_state.first_leaf_id().expect("root leaf");
+    let _bottom = dock_state.split_leaf(
+        top,
+        DropZone::Bottom,
+        0.64,
+        vec![
+            PanelId::SpectrogramRois,
+            PanelId::RealTimeValues,
+            PanelId::Detectors,
+            PanelId::SystemLog,
+        ],
+    );
+    let _right = dock_state.split_leaf(top, DropZone::Right, 0.52, vec![PanelId::Spectrogram]);
+    dock_state.focused_leaf = Some(top);
+    WorkspacePreset {
+        id: "survey".to_owned(),
+        name: "Survey".to_owned(),
+        built_in: true,
+        locked: false,
+        dock_state,
     }
 }
 
@@ -177,7 +202,88 @@ pub fn preset_name_exists_case_insensitive(
     })
 }
 
+fn slugify(input: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "custom".to_owned()
+    } else {
+        out
+    }
+}
+
 impl LayoutStore {
+    /// Returns a reference to the currently active preset.
+    #[must_use]
+    pub fn active_preset(&self) -> &WorkspacePreset {
+        let idx = self.active_preset_index();
+        &self.presets[idx]
+    }
+
+    /// Returns the active preset ID.
+    #[must_use]
+    pub fn active_preset_id(&self) -> &str {
+        &self.active_preset_id
+    }
+
+    fn active_preset_index(&self) -> usize {
+        self.presets
+            .iter()
+            .position(|preset| preset.id == self.active_preset_id)
+            .unwrap_or(0)
+    }
+
+    /// Returns a mutable reference to the currently active preset.
+    pub fn active_preset_mut(&mut self) -> &mut WorkspacePreset {
+        let idx = self.active_preset_index();
+        &mut self.presets[idx]
+    }
+
+    /// Builds the 5 factory built-in presets.
+    #[must_use]
+    pub fn built_in_presets() -> Vec<WorkspacePreset> {
+        vec![
+            build_analysis_preset(),
+            build_survey_preset(),
+            build_calibration_preset(),
+            build_measure_preset(),
+            build_si_mode_preset(),
+        ]
+    }
+
+    /// Deletes a user-created preset. Built-in presets cannot be deleted.
+    pub fn delete_user_preset(&mut self, id: &str) -> bool {
+        let Some(pos) = self
+            .presets
+            .iter()
+            .position(|preset| preset.id == id && !preset.built_in)
+        else {
+            return false;
+        };
+        self.presets.remove(pos);
+        if self.active_preset_id == id {
+            self.active_preset_id = self
+                .presets
+                .iter()
+                .find(|preset| preset.id == DEFAULT_PRESET_ID)
+                .or_else(|| self.presets.first())
+                .map_or_else(|| DEFAULT_PRESET_ID.to_owned(), |preset| preset.id.clone());
+        }
+        true
+    }
+
     /// Derives the `layouts.json` sibling path from `settings.paths.persistence_file`.
     #[must_use]
     pub fn layouts_path_from_persistence(persistence_file: &Path) -> PathBuf {
@@ -260,190 +366,11 @@ impl LayoutStore {
         Ok(store)
     }
 
-    /// Persists the store atomically via [`luracs_io::atomic_write`].
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let payload = PersistedLayouts {
-            schema_version: self.schema_version,
-            active_preset_id: self.active_preset_id.clone(),
-            presets: self.presets.clone(),
-        };
-        let json = serde_json::to_string_pretty(&payload).map_err(std::io::Error::other)?;
-        atomic_write(path, json.as_bytes())
-    }
-
-    /// Returns all presets in display order.
-    #[must_use]
-    pub fn presets(&self) -> &[WorkspacePreset] {
-        &self.presets
-    }
-
-    /// Returns the active preset ID.
-    #[must_use]
-    pub fn active_preset_id(&self) -> &str {
-        &self.active_preset_id
-    }
-
-    /// Looks up a preset by ID.
-    #[must_use]
-    pub fn preset(&self, id: &str) -> Option<&WorkspacePreset> {
-        self.presets.iter().find(|preset| preset.id == id)
-    }
-
-    /// Returns a reference to the currently active preset.
-    #[must_use]
-    pub fn active_preset(&self) -> &WorkspacePreset {
-        let idx = self.active_preset_index();
-        &self.presets[idx]
-    }
-
-    /// Returns a mutable reference to the currently active preset.
-    pub fn active_preset_mut(&mut self) -> &mut WorkspacePreset {
-        let idx = self.active_preset_index();
-        &mut self.presets[idx]
-    }
-
-    /// Switches the active preset to `id`, returning `false` if `id` does not exist.
-    pub fn select_preset(&mut self, id: &str) -> bool {
-        if self.presets.iter().any(|preset| preset.id == id) {
-            self.active_preset_id = id.to_owned();
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Clones the active preset's dock tree into a new unlocked user preset,
-    /// selects it as active, and returns its generated ID.
-    pub fn save_current_as(&mut self, name: &str) -> String {
-        let trimmed = name.trim();
-        let display_name = if trimmed.is_empty() {
-            "Custom Layout".to_owned()
-        } else {
-            trimmed.to_owned()
-        };
-        let id = self.unique_user_id(&display_name);
-        let mut dock_state = self.active_preset().dock_state.clone();
-        dock_state.snapshot_default_fractions();
-        self.presets.push(WorkspacePreset {
-            id: id.clone(),
-            name: display_name,
-            built_in: false,
-            locked: false,
-            dock_state,
-        });
-        self.active_preset_id = id.clone();
-        id
-    }
-
     /// Returns `true` if any preset (built-in or user) already has `name` (trimmed,
     /// case-insensitive), optionally ignoring `exclude_id`.
     #[must_use]
     pub fn name_exists_case_insensitive(&self, name: &str, exclude_id: Option<&str>) -> bool {
         preset_name_exists_case_insensitive(&self.presets, name, exclude_id)
-    }
-
-    /// Renames a user-created preset. Returns `false` for built-ins, missing IDs, empty names,
-    /// or names that duplicate another preset (case-insensitive; case-only rename of the same
-    /// preset is allowed).
-    pub fn rename_user_preset(&mut self, id: &str, new_name: &str) -> bool {
-        let trimmed = new_name.trim();
-        if trimmed.is_empty() || self.name_exists_case_insensitive(trimmed, Some(id)) {
-            return false;
-        }
-        let Some(preset) = self
-            .presets
-            .iter_mut()
-            .find(|preset| preset.id == id && !preset.built_in)
-        else {
-            return false;
-        };
-        preset.name = trimmed.to_owned();
-        true
-    }
-
-    /// Deletes a user-created preset. Built-in presets cannot be deleted.
-    pub fn delete_user_preset(&mut self, id: &str) -> bool {
-        let Some(pos) = self
-            .presets
-            .iter()
-            .position(|preset| preset.id == id && !preset.built_in)
-        else {
-            return false;
-        };
-        self.presets.remove(pos);
-        if self.active_preset_id == id {
-            self.active_preset_id = self
-                .presets
-                .iter()
-                .find(|preset| preset.id == DEFAULT_PRESET_ID)
-                .or_else(|| self.presets.first())
-                .map_or_else(|| DEFAULT_PRESET_ID.to_owned(), |preset| preset.id.clone());
-        }
-        true
-    }
-
-    /// Restores a single built-in preset to its factory layout.
-    pub fn reset_built_in(&mut self, id: &str) -> bool {
-        let Some(factory) = Self::built_in_presets()
-            .into_iter()
-            .find(|preset| preset.id == id)
-        else {
-            return false;
-        };
-        if let Some(existing) = self.presets.iter_mut().find(|preset| preset.id == id) {
-            *existing = factory;
-        } else {
-            self.presets.push(factory);
-        }
-        true
-    }
-
-    /// Restores all 5 built-in presets to their factory layouts while keeping user presets.
-    pub fn reset_all_built_ins(&mut self) {
-        let user_presets: Vec<WorkspacePreset> = self
-            .presets
-            .drain(..)
-            .filter(|preset| !preset.built_in && !BUILT_IN_IDS.contains(&preset.id.as_str()))
-            .collect();
-        self.presets = Self::built_in_presets();
-        self.presets.extend(user_presets);
-        if !self
-            .presets
-            .iter()
-            .any(|preset| preset.id == self.active_preset_id)
-        {
-            self.active_preset_id = DEFAULT_PRESET_ID.to_owned();
-        }
-    }
-
-    /// Builds the 5 factory built-in presets.
-    #[must_use]
-    pub fn built_in_presets() -> Vec<WorkspacePreset> {
-        vec![
-            build_analysis_preset(),
-            build_survey_preset(),
-            build_calibration_preset(),
-            build_measure_preset(),
-            build_si_mode_preset(),
-        ]
-    }
-
-    fn active_preset_index(&self) -> usize {
-        self.presets
-            .iter()
-            .position(|preset| preset.id == self.active_preset_id)
-            .unwrap_or(0)
-    }
-
-    fn unique_user_id(&self, name: &str) -> String {
-        let base = slugify(name);
-        let mut candidate = base.clone();
-        let mut suffix = 2usize;
-        while self.presets.iter().any(|preset| preset.id == candidate) {
-            candidate = format!("{base}-{suffix}");
-            suffix += 1;
-        }
-        candidate
     }
 
     fn normalize_loaded(&mut self, path: &Path) {
@@ -492,146 +419,220 @@ impl LayoutStore {
             self.active_preset_id = DEFAULT_PRESET_ID.to_owned();
         }
     }
-}
 
-fn build_analysis_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
-    let main_left = dock_state.first_leaf_id().expect("root leaf");
-    let _right = dock_state.split_leaf(main_left, DropZone::Right, 0.74, vec![PanelId::Inspector]);
-    let _bottom = dock_state.split_leaf(
-        main_left,
-        DropZone::Bottom,
-        0.62,
-        vec![
-            PanelId::SpectrumRois,
-            PanelId::SpectrumInfo,
-            PanelId::Isotopics,
-            PanelId::Console,
-            PanelId::SystemLog,
-        ],
-    );
-    dock_state.focused_leaf = Some(main_left);
-    WorkspacePreset {
-        id: "analysis".to_owned(),
-        name: "Analysis".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state,
+    /// Looks up a preset by ID.
+    #[must_use]
+    pub fn preset(&self, id: &str) -> Option<&WorkspacePreset> {
+        self.presets.iter().find(|preset| preset.id == id)
     }
-}
 
-fn build_survey_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Map]);
-    let top = dock_state.first_leaf_id().expect("root leaf");
-    let _bottom = dock_state.split_leaf(
-        top,
-        DropZone::Bottom,
-        0.64,
-        vec![
-            PanelId::SpectrogramRois,
-            PanelId::RealTimeValues,
-            PanelId::Detectors,
-            PanelId::SystemLog,
-        ],
-    );
-    let _right = dock_state.split_leaf(top, DropZone::Right, 0.52, vec![PanelId::Spectrogram]);
-    dock_state.focused_leaf = Some(top);
-    WorkspacePreset {
-        id: "survey".to_owned(),
-        name: "Survey".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state,
+    /// Returns all presets in display order.
+    #[must_use]
+    pub fn presets(&self) -> &[WorkspacePreset] {
+        &self.presets
     }
-}
 
-fn build_calibration_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
-    let left = dock_state.first_leaf_id().expect("root leaf");
-    let _right = dock_state.split_leaf(
-        left,
-        DropZone::Right,
-        0.55,
-        vec![
-            PanelId::Calibration,
-            PanelId::Resolution,
-            PanelId::Efficiency,
-            PanelId::Deconvolution,
-            PanelId::PeakFeatures,
-        ],
-    );
-    let _bottom_left = dock_state.split_leaf(
-        left,
-        DropZone::Bottom,
-        0.65,
-        vec![
-            PanelId::DataLibrary,
-            PanelId::SpectrumInfo,
-            PanelId::SpectrumRois,
-        ],
-    );
-    dock_state.focused_leaf = Some(left);
-    WorkspacePreset {
-        id: "calibration".to_owned(),
-        name: "Calibration & QA".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state,
+    /// Renames a user-created preset. Returns `false` for built-ins, missing IDs, empty names,
+    /// or names that duplicate another preset (case-insensitive; case-only rename of the same
+    /// preset is allowed).
+    pub fn rename_user_preset(&mut self, id: &str, new_name: &str) -> bool {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || self.name_exists_case_insensitive(trimmed, Some(id)) {
+            return false;
+        }
+        let Some(preset) = self
+            .presets
+            .iter_mut()
+            .find(|preset| preset.id == id && !preset.built_in)
+        else {
+            return false;
+        };
+        preset.name = trimmed.to_owned();
+        true
     }
-}
 
-fn build_measure_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Measure]);
-    let top = dock_state.first_leaf_id().expect("root leaf");
-    let _bottom = dock_state.split_leaf(
-        top,
-        DropZone::Bottom,
-        0.72,
-        vec![
-            PanelId::Detectors,
-            PanelId::RealTimeValues,
-            PanelId::SpectrumInfo,
-        ],
-    );
-    dock_state.focused_leaf = Some(top);
-    WorkspacePreset {
-        id: "measure".to_owned(),
-        name: "Measure".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state,
-    }
-}
-
-fn build_si_mode_preset() -> WorkspacePreset {
-    WorkspacePreset {
-        id: "si_mode".to_owned(),
-        name: "SI Mode".to_owned(),
-        built_in: true,
-        locked: true,
-        dock_state: DockWorkspace::new_leaf(vec![PanelId::Measure]),
-    }
-}
-
-fn slugify(input: &str) -> String {
-    let mut out = String::new();
-    let mut prev_dash = false;
-    for ch in input.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !out.is_empty() {
-            out.push('-');
-            prev_dash = true;
+    /// Restores all 5 built-in presets to their factory layouts while keeping user presets.
+    pub fn reset_all_built_ins(&mut self) {
+        let user_presets: Vec<WorkspacePreset> = self
+            .presets
+            .drain(..)
+            .filter(|preset| !preset.built_in && !BUILT_IN_IDS.contains(&preset.id.as_str()))
+            .collect();
+        self.presets = Self::built_in_presets();
+        self.presets.extend(user_presets);
+        if !self
+            .presets
+            .iter()
+            .any(|preset| preset.id == self.active_preset_id)
+        {
+            self.active_preset_id = DEFAULT_PRESET_ID.to_owned();
         }
     }
-    while out.ends_with('-') {
-        out.pop();
+
+    /// Restores a single built-in preset to its factory layout.
+    pub fn reset_built_in(&mut self, id: &str) -> bool {
+        let Some(factory) = Self::built_in_presets()
+            .into_iter()
+            .find(|preset| preset.id == id)
+        else {
+            return false;
+        };
+        if let Some(existing) = self.presets.iter_mut().find(|preset| preset.id == id) {
+            *existing = factory;
+        } else {
+            self.presets.push(factory);
+        }
+        true
     }
-    if out.is_empty() {
-        "custom".to_owned()
-    } else {
-        out
+
+    /// Persists the store atomically via [`luracs_io::atomic_write`].
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let payload = PersistedLayouts {
+            schema_version: self.schema_version,
+            active_preset_id: self.active_preset_id.clone(),
+            presets: self.presets.clone(),
+        };
+        let json = serde_json::to_string_pretty(&payload).map_err(std::io::Error::other)?;
+        atomic_write(path, json.as_bytes())
+    }
+
+    /// Clones the active preset's dock tree into a new unlocked user preset,
+    /// selects it as active, and returns its generated ID.
+    pub fn save_current_as(&mut self, name: &str) -> String {
+        let trimmed = name.trim();
+        let display_name = if trimmed.is_empty() {
+            "Custom Layout".to_owned()
+        } else {
+            trimmed.to_owned()
+        };
+        let id = self.unique_user_id(&display_name);
+        let mut dock_state = self.active_preset().dock_state.clone();
+        dock_state.snapshot_default_fractions();
+        self.presets.push(WorkspacePreset {
+            id: id.clone(),
+            name: display_name,
+            built_in: false,
+            locked: false,
+            dock_state,
+        });
+        self.active_preset_id = id.clone();
+        id
+    }
+
+    /// Switches the active preset to `id`, returning `false` if `id` does not exist.
+    pub fn select_preset(&mut self, id: &str) -> bool {
+        if self.presets.iter().any(|preset| preset.id == id) {
+            self.active_preset_id = id.to_owned();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn unique_user_id(&self, name: &str) -> String {
+        let base = slugify(name);
+        let mut candidate = base.clone();
+        let mut suffix = 2usize;
+        while self.presets.iter().any(|preset| preset.id == candidate) {
+            candidate = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        candidate
+    }
+}
+
+impl Default for LayoutStore {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            active_preset_id: DEFAULT_PRESET_ID.to_owned(),
+            presets: Self::built_in_presets(),
+        }
+    }
+}
+
+impl PanelId {
+    /// Ordered list of every [`PanelId`] variant.
+    pub const ALL: [Self; 20] = [
+        Self::Spectrum,
+        Self::Spectrogram,
+        Self::Map,
+        Self::Measure,
+        Self::Isotopics,
+        Self::SpectrumDerivatives,
+        Self::SpectrumRois,
+        Self::SpectrogramRois,
+        Self::SpectrumInfo,
+        Self::DataLibrary,
+        Self::Calibration,
+        Self::Resolution,
+        Self::Efficiency,
+        Self::Deconvolution,
+        Self::PeakFeatures,
+        Self::RealTimeValues,
+        Self::Detectors,
+        Self::Console,
+        Self::SystemLog,
+        Self::Inspector,
+    ];
+
+    /// Whether this panel may be closed by the user in unlocked presets.
+    #[must_use]
+    pub const fn closable(self) -> bool {
+        true
+    }
+
+    /// Crisp Craft vector icon representing this panel in tab strips and menus.
+    #[must_use]
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Spectrum => IconId::LineChart,
+            Self::Spectrogram => IconId::Grid,
+            Self::Map => IconId::Map,
+            Self::Measure => IconId::Measure,
+            Self::Isotopics => IconId::Atom,
+            Self::SpectrumDerivatives => IconId::Waveform,
+            Self::SpectrumRois | Self::SpectrogramRois => IconId::RangeBrackets,
+            Self::SpectrumInfo => IconId::Info,
+            Self::DataLibrary => IconId::Library,
+            Self::Calibration => IconId::Ruler,
+            Self::Resolution => IconId::BellCurve,
+            Self::Efficiency => IconId::Curve,
+            Self::Deconvolution => IconId::Waves,
+            Self::PeakFeatures => IconId::PeakMarker,
+            Self::RealTimeValues => IconId::Pulse,
+            Self::Detectors => IconId::Crosshair,
+            Self::Console => IconId::Console,
+            Self::SystemLog => IconId::Log,
+            Self::Inspector => IconId::Inspector,
+        }
+    }
+
+    /// Human-readable tab title shown in the dock tab bar and menus.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Spectrum => "Spectrum",
+            Self::Spectrogram => "Spectrogram",
+            Self::Map => "Map",
+            Self::Measure => "Measure",
+            Self::Isotopics => "Isotopics",
+            Self::SpectrumDerivatives => "Spectrum Derivatives",
+            Self::SpectrumRois => "Spectrum ROIs",
+            Self::SpectrogramRois => "Spectrogram ROIs",
+            Self::SpectrumInfo => "Spectrum Info",
+            Self::DataLibrary => "Data Library",
+            Self::Calibration => "Calibration",
+            Self::Resolution => "Resolution",
+            Self::Efficiency => "Efficiency",
+            Self::Deconvolution => "Deconvolution",
+            Self::PeakFeatures => "Peak Features",
+            Self::RealTimeValues => "Real Time Values",
+            Self::Detectors => "Detectors",
+            Self::Console => "Console",
+            Self::SystemLog => "System Log",
+            Self::Inspector => "Inspector",
+        }
     }
 }
 
@@ -640,32 +641,6 @@ mod tests {
     use super::*;
 
     struct TempDirGuard(PathBuf);
-
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_workbench_layouts_{label}_{}",
-                std::process::id()
-            ));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).expect("create temp test directory");
-            Self(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
-    fn collect_panels(preset: &WorkspacePreset) -> Vec<PanelId> {
-        preset.dock_state.iter_tabs().into_iter().copied().collect()
-    }
 
     #[test]
     fn built_in_presets_contain_expected_panels_and_si_mode_uses_measure() {
@@ -701,47 +676,31 @@ mod tests {
         assert_eq!(collect_panels(si), vec![PanelId::Measure]);
     }
 
+    fn collect_panels(preset: &WorkspacePreset) -> Vec<PanelId> {
+        preset.dock_state.iter_tabs().into_iter().copied().collect()
+    }
+
     #[test]
-    fn layout_store_round_trip_json_and_user_presets() {
-        let dir = TempDirGuard::new("round_trip");
-        let persistence = dir.path().join("app.ron");
-        let layouts_path = LayoutStore::layouts_path_from_persistence(&persistence);
-        assert_eq!(layouts_path, dir.path().join("layouts.json"));
+    fn duplicate_name_check_is_case_insensitive_and_allows_self_case_rename() {
+        let mut store = LayoutStore::default();
+        let id_a = store.save_current_as("Field Run");
+        let id_b = store.save_current_as("Night Shift");
 
-        let mut store = LayoutStore::load_or_default(&layouts_path);
-        assert_eq!(store.active_preset().id, "analysis");
+        assert!(store.name_exists_case_insensitive("analysis", None));
+        assert!(store.name_exists_case_insensitive("  FIELD RUN  ", None));
+        assert!(!store.name_exists_case_insensitive("field run", Some(&id_a)));
+        assert!(store.name_exists_case_insensitive("field run", Some(&id_b)));
+        assert!(!store.name_exists_case_insensitive("Brand New", None));
 
-        let custom_id = store.save_current_as("Dual Lab");
-        assert_eq!(store.active_preset().id, custom_id);
-        let expected_tabs = collect_panels(store.active_preset());
-        assert!(!store.active_preset().built_in);
-        assert!(!store.active_preset().locked);
-
-        store.save(&layouts_path).expect("save layouts.json");
-        assert!(layouts_path.exists());
-        let leftover_tmps: Vec<_> = std::fs::read_dir(dir.path())
-            .expect("read temp dir")
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                let name = entry.file_name();
-                let s = name.to_string_lossy();
-                s.starts_with(".layouts.json") && s.ends_with(".tmp")
-            })
-            .collect();
-        assert!(
-            leftover_tmps.is_empty(),
-            "temp files must be renamed away, found: {leftover_tmps:?}"
+        // Duplicate against built-in or sibling user preset is rejected.
+        assert!(!store.rename_user_preset(&id_a, "Survey"));
+        assert!(!store.rename_user_preset(&id_a, "night shift"));
+        // Case-only rename of the same preset is allowed.
+        assert!(store.rename_user_preset(&id_a, "FIELD RUN"));
+        assert_eq!(
+            store.preset(&id_a).map(|p| p.name.as_str()),
+            Some("FIELD RUN")
         );
-
-        let mut reloaded = LayoutStore::load_or_default(&layouts_path);
-        assert_eq!(reloaded.active_preset().id, custom_id);
-        assert_eq!(reloaded.active_preset().name, "Dual Lab");
-        assert_eq!(collect_panels(reloaded.active_preset()), expected_tabs);
-
-        assert!(reloaded.rename_user_preset(&custom_id, "Dual Lab Renamed"));
-        assert_eq!(reloaded.active_preset().name, "Dual Lab Renamed");
-        assert!(reloaded.delete_user_preset(&custom_id));
-        assert_eq!(reloaded.active_preset().id, "analysis");
     }
 
     #[test]
@@ -795,39 +754,46 @@ mod tests {
     }
 
     #[test]
-    fn reset_built_in_restores_factory_dock_state_and_protects_built_ins_from_delete() {
-        let mut store = LayoutStore::default();
-        for id in ["analysis", "survey", "calibration", "measure", "si_mode"] {
-            assert!(
-                !store.delete_user_preset(id),
-                "built-in preset {id} must not be deletable"
-            );
-        }
+    fn layout_store_round_trip_json_and_user_presets() {
+        let dir = TempDirGuard::new("round_trip");
+        let persistence = dir.path().join("app.ron");
+        let layouts_path = LayoutStore::layouts_path_from_persistence(&persistence);
+        assert_eq!(layouts_path, dir.path().join("layouts.json"));
 
-        let default_analysis_tabs = collect_panels(store.preset("analysis").expect("analysis"));
-        assert!(store.select_preset("analysis"));
-        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::Console]);
-        assert_eq!(
-            collect_panels(store.preset("analysis").expect("analysis")),
-            vec![PanelId::Console]
+        let mut store = LayoutStore::load_or_default(&layouts_path);
+        assert_eq!(store.active_preset().id, "analysis");
+
+        let custom_id = store.save_current_as("Dual Lab");
+        assert_eq!(store.active_preset().id, custom_id);
+        let expected_tabs = collect_panels(store.active_preset());
+        assert!(!store.active_preset().built_in);
+        assert!(!store.active_preset().locked);
+
+        store.save(&layouts_path).expect("save layouts.json");
+        assert!(layouts_path.exists());
+        let leftover_tmps: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read temp dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                let name = entry.file_name();
+                let s = name.to_string_lossy();
+                s.starts_with(".layouts.json") && s.ends_with(".tmp")
+            })
+            .collect();
+        assert!(
+            leftover_tmps.is_empty(),
+            "temp files must be renamed away, found: {leftover_tmps:?}"
         );
 
-        assert!(store.reset_built_in("analysis"));
-        assert_eq!(
-            collect_panels(store.preset("analysis").expect("analysis")),
-            default_analysis_tabs
-        );
-        assert!(!store.reset_built_in("does_not_exist"));
+        let mut reloaded = LayoutStore::load_or_default(&layouts_path);
+        assert_eq!(reloaded.active_preset().id, custom_id);
+        assert_eq!(reloaded.active_preset().name, "Dual Lab");
+        assert_eq!(collect_panels(reloaded.active_preset()), expected_tabs);
 
-        let custom_id = store.save_current_as("Keep Me");
-        assert!(store.select_preset("survey"));
-        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::SystemLog]);
-        store.reset_all_built_ins();
-        assert!(store.preset(&custom_id).is_some());
-        assert_ne!(
-            collect_panels(store.preset("survey").expect("survey")),
-            vec![PanelId::SystemLog]
-        );
+        assert!(reloaded.rename_user_preset(&custom_id, "Dual Lab Renamed"));
+        assert_eq!(reloaded.active_preset().name, "Dual Lab Renamed");
+        assert!(reloaded.delete_user_preset(&custom_id));
+        assert_eq!(reloaded.active_preset().id, "analysis");
     }
 
     #[test]
@@ -887,26 +853,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_name_check_is_case_insensitive_and_allows_self_case_rename() {
-        let mut store = LayoutStore::default();
-        let id_a = store.save_current_as("Field Run");
-        let id_b = store.save_current_as("Night Shift");
-
-        assert!(store.name_exists_case_insensitive("analysis", None));
-        assert!(store.name_exists_case_insensitive("  FIELD RUN  ", None));
-        assert!(!store.name_exists_case_insensitive("field run", Some(&id_a)));
-        assert!(store.name_exists_case_insensitive("field run", Some(&id_b)));
-        assert!(!store.name_exists_case_insensitive("Brand New", None));
-
-        // Duplicate against built-in or sibling user preset is rejected.
-        assert!(!store.rename_user_preset(&id_a, "Survey"));
-        assert!(!store.rename_user_preset(&id_a, "night shift"));
-        // Case-only rename of the same preset is allowed.
-        assert!(store.rename_user_preset(&id_a, "FIELD RUN"));
-        assert_eq!(store.preset(&id_a).map(|p| p.name.as_str()), Some("FIELD RUN"));
-    }
-
-    #[test]
     fn loaded_legacy_built_in_without_default_fraction_backfills_factory_ratios() {
         let dir = TempDirGuard::new("legacy_default_fraction");
         let path = dir.path().join("layouts.json");
@@ -927,18 +873,31 @@ mod tests {
 
         let reloaded = LayoutStore::load_or_default(&path);
         let factory = LayoutStore::default();
-        let factory_root_fraction = match &factory.preset("analysis").expect("analysis").dock_state.root {
+        let factory_root_fraction = match &factory
+            .preset("analysis")
+            .expect("analysis")
+            .dock_state
+            .root
+        {
             luracs_ui_kit::DockNode::Split { fraction, .. } => *fraction,
             other => panic!("expected factory Split root, got {other:?}"),
         };
 
-        match &reloaded.preset("analysis").expect("analysis").dock_state.root {
+        match &reloaded
+            .preset("analysis")
+            .expect("analysis")
+            .dock_state
+            .root
+        {
             luracs_ui_kit::DockNode::Split {
                 fraction,
                 default_fraction,
                 ..
             } => {
-                assert!((*fraction - 0.42).abs() < 0.001, "user fraction should be preserved");
+                assert!(
+                    (*fraction - 0.42).abs() < 0.001,
+                    "user fraction should be preserved"
+                );
                 assert_eq!(
                     *default_fraction,
                     Some(factory_root_fraction),
@@ -946,6 +905,64 @@ mod tests {
                 );
             }
             other => panic!("expected reloaded Split root, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reset_built_in_restores_factory_dock_state_and_protects_built_ins_from_delete() {
+        let mut store = LayoutStore::default();
+        for id in ["analysis", "survey", "calibration", "measure", "si_mode"] {
+            assert!(
+                !store.delete_user_preset(id),
+                "built-in preset {id} must not be deletable"
+            );
+        }
+
+        let default_analysis_tabs = collect_panels(store.preset("analysis").expect("analysis"));
+        assert!(store.select_preset("analysis"));
+        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::Console]);
+        assert_eq!(
+            collect_panels(store.preset("analysis").expect("analysis")),
+            vec![PanelId::Console]
+        );
+
+        assert!(store.reset_built_in("analysis"));
+        assert_eq!(
+            collect_panels(store.preset("analysis").expect("analysis")),
+            default_analysis_tabs
+        );
+        assert!(!store.reset_built_in("does_not_exist"));
+
+        let custom_id = store.save_current_as("Keep Me");
+        assert!(store.select_preset("survey"));
+        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::SystemLog]);
+        store.reset_all_built_ins();
+        assert!(store.preset(&custom_id).is_some());
+        assert_ne!(
+            collect_panels(store.preset("survey").expect("survey")),
+            vec![PanelId::SystemLog]
+        );
+    }
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_layouts_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 }

@@ -14,8 +14,8 @@ use super::protocol::{
     self, BLE_NOTIFY_UUID, BLE_WRITE_UUID, Command, DecodedSpectrum, VirtualString,
 };
 use crate::device_wrapper_base::{
-    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage,
-    WrappedSpectrumPackage, WrappedStatusPackage,
+    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
+    WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
 use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, calibration_poly_schema};
@@ -35,28 +35,6 @@ pub struct RadiacodeDriver {
     latest_realtime: Mutex<WrappedRealTimePackage>,
     latest_status: Mutex<WrappedStatusPackage>,
     calib_coeff: Mutex<[f64; 3]>,
-}
-
-impl RadiacodeDriver {
-    /// Construct a new driver wrapping an active communication link.
-    pub fn new(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> Self {
-        Self {
-            link,
-            io_lock: tokio::sync::Mutex::new(Vec::new()),
-            seq: AtomicU8::new(0),
-            spec_format_version: AtomicU32::new(0),
-            device_name: name.into(),
-            channels: 1024,
-            latest_realtime: Mutex::new(WrappedRealTimePackage::default()),
-            latest_status: Mutex::new(WrappedStatusPackage::default()),
-            calib_coeff: Mutex::new([0.0, 1.0, 0.0]),
-        }
-    }
-    /// Link reference.
-    #[must_use]
-    pub fn link(&self) -> &Arc<dyn DeviceLink> {
-        &self.link
-    }
 }
 
 /// Connect to a RadiaCode detector over Bluetooth Low Energy with an optional BLE address
@@ -83,10 +61,45 @@ pub async fn connect_ble_with_address(
 }
 
 impl RadiacodeDriver {
-    async fn read_configuration_locked(
-        &self,
-        rx_buf: &mut Vec<u8>,
-    ) -> Result<String, DeviceError> {
+    /// Link reference.
+    #[must_use]
+    pub fn link(&self) -> &Arc<dyn DeviceLink> {
+        &self.link
+    }
+
+    /// Construct a new driver wrapping an active communication link.
+    pub fn new(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> Self {
+        Self {
+            link,
+            io_lock: tokio::sync::Mutex::new(Vec::new()),
+            seq: AtomicU8::new(0),
+            spec_format_version: AtomicU32::new(0),
+            device_name: name.into(),
+            channels: 1024,
+            latest_realtime: Mutex::new(WrappedRealTimePackage::default()),
+            latest_status: Mutex::new(WrappedStatusPackage::default()),
+            calib_coeff: Mutex::new([0.0, 1.0, 0.0]),
+        }
+    }
+}
+
+impl RadiacodeDriver {
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+    fn next_seq(&self) -> u8 {
+        self.seq.fetch_add(1, Ordering::SeqCst) % 32
+    }
+    /// Read raw string configuration (CP1251 / UTF-8) from instrument.
+    pub async fn read_configuration(&self) -> Result<String, DeviceError> {
+        let mut rx_buf = self.io_lock.lock().await;
+        self.read_configuration_locked(&mut rx_buf).await
+    }
+
+    async fn read_configuration_locked(&self, rx_buf: &mut Vec<u8>) -> Result<String, DeviceError> {
         let seq = self.next_seq();
         let bytes = protocol::read_virtual_string_buffered(
             &*self.link,
@@ -97,11 +110,6 @@ impl RadiacodeDriver {
         )
         .await?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
-    }
-    /// Read raw string configuration (CP1251 / UTF-8) from instrument.
-    pub async fn read_configuration(&self) -> Result<String, DeviceError> {
-        let mut rx_buf = self.io_lock.lock().await;
-        self.read_configuration_locked(&mut rx_buf).await
     }
     /// Read hardware serial number string.
     pub async fn read_serial_number(&self) -> Result<String, DeviceError> {
@@ -119,15 +127,6 @@ impl RadiacodeDriver {
         Ok(String::from_utf8_lossy(&bytes)
             .trim_end_matches('\0')
             .to_string())
-    }
-    fn next_seq(&self) -> u8 {
-        self.seq.fetch_add(1, Ordering::SeqCst) % 32
-    }
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
     }
 }
 
@@ -151,174 +150,6 @@ impl DeviceDriver for RadiacodeDriver {
             supported_settings: vec![SupportedSetting::Calibration],
             settings_schema: vec![calibration_poly_schema(2)],
         }
-    }
-
-    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        let coeffs = *self.calib_coeff.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut out = HashMap::new();
-        out.insert(
-            "calibration".to_string(),
-            SettingValue::CalibrationPoly(coeffs.to_vec()),
-        );
-        Ok(out)
-    }
-
-    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        let data = {
-            let mut rx_buf = self.io_lock.lock().await;
-            let seq = self.next_seq();
-            protocol::read_virtual_string_buffered(
-                &*self.link,
-                &mut rx_buf,
-                seq,
-                VirtualString::DataBuf as u32,
-                DEFAULT_TIMEOUT,
-            )
-            .await?
-        };
-
-        let now = Self::current_timestamp();
-        let (opt_rt, opt_status) = protocol::decode_data_buf(&data, now);
-
-        if let Some(status) = opt_status {
-            *self.latest_status.lock().unwrap_or_else(PoisonError::into_inner) = status;
-        }
-
-        opt_rt.map_or_else(
-            || {
-                Ok(self
-                    .latest_realtime
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone())
-            },
-            |rt| {
-                *self
-                    .latest_realtime
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = rt.clone();
-                Ok(rt)
-            },
-        )
-    }
-
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        Ok(self
-            .latest_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
-    }
-
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        let data = {
-            let mut rx_buf = self.io_lock.lock().await;
-            let seq = self.next_seq();
-            protocol::read_virtual_string_buffered(
-                &*self.link,
-                &mut rx_buf,
-                seq,
-                VirtualString::Spectrum as u32,
-                DEFAULT_TIMEOUT,
-            )
-            .await?
-        };
-
-        let format_ver = self.spec_format_version.load(Ordering::Relaxed);
-        let DecodedSpectrum {
-            duration_secs,
-            a0,
-            a1,
-            a2,
-            counts,
-        } = protocol::decode_spectrum(&data, format_ver)?;
-
-        if counts.len() != self.channels {
-            return Err(DeviceError::Protocol(format!(
-                "spectrum channel count mismatch: expected {}, got {}",
-                self.channels,
-                counts.len()
-            )));
-        }
-
-        // Update polynomial calibration coefficients in [a2, a1, a0] order
-        // (descending order used by SpectrumManager polynomial evaluation)
-        let calib = [f64::from(a2), f64::from(a1), f64::from(a0)];
-        *self.calib_coeff.lock().unwrap_or_else(PoisonError::into_inner) = calib;
-
-        let now = Self::current_timestamp();
-        let pkg = WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(counts.into_iter().map(f64::from).collect()),
-            live_time: f64::from(duration_secs),
-            real_time: Some(f64::from(duration_secs)),
-            calib_coeff: Some(calib.to_vec()),
-            timestamp: now,
-        };
-
-        Ok(pkg)
-    }
-
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        let mut rx_buf = self.io_lock.lock().await;
-        let seq = self.next_seq();
-        protocol::write_virtual_string_buffered(
-            &*self.link,
-            &mut rx_buf,
-            seq,
-            VirtualString::Spectrum as u32,
-            &[],
-            DEFAULT_TIMEOUT,
-        )
-        .await
-    }
-
-    async fn set_calibration(&self, coeffs: &[f64]) -> Result<(), DeviceError> {
-        if coeffs.len() != 3 {
-            return Err(DeviceError::Protocol(format!(
-                "expected 3 calibration coefficients, got {}",
-                coeffs.len()
-            )));
-        }
-        if !coeffs.iter().all(|c| c.is_finite()) {
-            return Err(DeviceError::Protocol(
-                "calibration coefficients must be finite".into(),
-            ));
-        }
-
-        // GUI / SpectrumManager supplies descending polynomial [a2, a1, a0].
-        // RadiaCode hardware registers expect ascending order [a0, a1, a2].
-        let a0 = coeffs[2] as f32;
-        let a1 = coeffs[1] as f32;
-        let a2 = coeffs[0] as f32;
-        if !(a0.is_finite() && a1.is_finite() && a2.is_finite()) {
-            return Err(DeviceError::Protocol(
-                "calibration coefficients exceed f32 finite range".into(),
-            ));
-        }
-
-        let mut data = Vec::with_capacity(12);
-        data.extend_from_slice(&a0.to_le_bytes());
-        data.extend_from_slice(&a1.to_le_bytes());
-        data.extend_from_slice(&a2.to_le_bytes());
-
-        {
-            let mut rx_buf = self.io_lock.lock().await;
-            let seq = self.next_seq();
-            protocol::write_virtual_string_buffered(
-                &*self.link,
-                &mut rx_buf,
-                seq,
-                VirtualString::EnergyCalib as u32,
-                &data,
-                DEFAULT_TIMEOUT,
-            )
-            .await?;
-        }
-
-        *self.calib_coeff.lock().unwrap_or_else(PoisonError::into_inner) =
-            [coeffs[0], coeffs[1], coeffs[2]];
-
-        Ok(())
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
@@ -401,6 +232,185 @@ impl DeviceDriver for RadiacodeDriver {
                 );
             }
         }
+
+        Ok(())
+    }
+
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+        let data = {
+            let mut rx_buf = self.io_lock.lock().await;
+            let seq = self.next_seq();
+            protocol::read_virtual_string_buffered(
+                &*self.link,
+                &mut rx_buf,
+                seq,
+                VirtualString::DataBuf as u32,
+                DEFAULT_TIMEOUT,
+            )
+            .await?
+        };
+
+        let now = Self::current_timestamp();
+        let (opt_rt, opt_status) = protocol::decode_data_buf(&data, now);
+
+        if let Some(status) = opt_status {
+            *self
+                .latest_status
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = status;
+        }
+
+        opt_rt.map_or_else(
+            || {
+                Ok(self
+                    .latest_realtime
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone())
+            },
+            |rt| {
+                *self
+                    .latest_realtime
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = rt.clone();
+                Ok(rt)
+            },
+        )
+    }
+
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        let coeffs = *self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut out = HashMap::new();
+        out.insert(
+            "calibration".to_string(),
+            SettingValue::CalibrationPoly(coeffs.to_vec()),
+        );
+        Ok(out)
+    }
+
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        let data = {
+            let mut rx_buf = self.io_lock.lock().await;
+            let seq = self.next_seq();
+            protocol::read_virtual_string_buffered(
+                &*self.link,
+                &mut rx_buf,
+                seq,
+                VirtualString::Spectrum as u32,
+                DEFAULT_TIMEOUT,
+            )
+            .await?
+        };
+
+        let format_ver = self.spec_format_version.load(Ordering::Relaxed);
+        let DecodedSpectrum {
+            duration_secs,
+            a0,
+            a1,
+            a2,
+            counts,
+        } = protocol::decode_spectrum(&data, format_ver)?;
+
+        if counts.len() != self.channels {
+            return Err(DeviceError::Protocol(format!(
+                "spectrum channel count mismatch: expected {}, got {}",
+                self.channels,
+                counts.len()
+            )));
+        }
+
+        // Update polynomial calibration coefficients in [a2, a1, a0] order
+        // (descending order used by SpectrumManager polynomial evaluation)
+        let calib = [f64::from(a2), f64::from(a1), f64::from(a0)];
+        *self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = calib;
+
+        let now = Self::current_timestamp();
+        let pkg = WrappedSpectrumPackage {
+            y_axis: Array1::from_vec(counts.into_iter().map(f64::from).collect()),
+            live_time: f64::from(duration_secs),
+            real_time: Some(f64::from(duration_secs)),
+            calib_coeff: Some(calib.to_vec()),
+            timestamp: now,
+        };
+
+        Ok(pkg)
+    }
+
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        Ok(self
+            .latest_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        let mut rx_buf = self.io_lock.lock().await;
+        let seq = self.next_seq();
+        protocol::write_virtual_string_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            VirtualString::Spectrum as u32,
+            &[],
+            DEFAULT_TIMEOUT,
+        )
+        .await
+    }
+
+    async fn set_calibration(&self, coeffs: &[f64]) -> Result<(), DeviceError> {
+        if coeffs.len() != 3 {
+            return Err(DeviceError::Protocol(format!(
+                "expected 3 calibration coefficients, got {}",
+                coeffs.len()
+            )));
+        }
+        if !coeffs.iter().all(|c| c.is_finite()) {
+            return Err(DeviceError::Protocol(
+                "calibration coefficients must be finite".into(),
+            ));
+        }
+
+        // GUI / SpectrumManager supplies descending polynomial [a2, a1, a0].
+        // RadiaCode hardware registers expect ascending order [a0, a1, a2].
+        let a0 = coeffs[2] as f32;
+        let a1 = coeffs[1] as f32;
+        let a2 = coeffs[0] as f32;
+        if !(a0.is_finite() && a1.is_finite() && a2.is_finite()) {
+            return Err(DeviceError::Protocol(
+                "calibration coefficients exceed f32 finite range".into(),
+            ));
+        }
+
+        let mut data = Vec::with_capacity(12);
+        data.extend_from_slice(&a0.to_le_bytes());
+        data.extend_from_slice(&a1.to_le_bytes());
+        data.extend_from_slice(&a2.to_le_bytes());
+
+        {
+            let mut rx_buf = self.io_lock.lock().await;
+            let seq = self.next_seq();
+            protocol::write_virtual_string_buffered(
+                &*self.link,
+                &mut rx_buf,
+                seq,
+                VirtualString::EnergyCalib as u32,
+                &data,
+                DEFAULT_TIMEOUT,
+            )
+            .await?;
+        }
+
+        *self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = [coeffs[0], coeffs[1], coeffs[2]];
 
         Ok(())
     }

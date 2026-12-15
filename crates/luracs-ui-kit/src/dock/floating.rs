@@ -12,54 +12,21 @@ use super::overlay::{ActiveDrag, DragKind, FloatingTarget, StripTarget, group_gh
 use crate::dock::workspace::{FloatingGroup, LeafId};
 use crate::tabs::{TabContextAction, TabItem, TabStrip};
 
-/// Minimum width of a floating dock window in logical points.
-const FLOATING_MIN_WIDTH: f32 = 200.0;
 /// Minimum height of a floating dock window in logical points.
 const FLOATING_MIN_HEIGHT: f32 = 140.0;
-/// Edge resize outward overhang beyond the floating window border in logical points.
-const RESIZE_OUTER_OVERHANG: f32 = 3.0;
-/// Edge resize inward intrusion on left/right/bottom borders in logical points.
-const RESIZE_EDGE_INSET: f32 = 4.0;
-/// Slim top-edge inward intrusion so the tab strip and grip band interior stay unobstructed.
-const RESIZE_TOP_INSET: f32 = 3.0;
+
+/// Minimum width of a floating dock window in logical points.
+const FLOATING_MIN_WIDTH: f32 = 200.0;
 /// Corner resize inward horizontal/bottom extent in logical points.
 const RESIZE_CORNER_INSET: f32 = 7.0;
+/// Edge resize inward intrusion on left/right/bottom borders in logical points.
+const RESIZE_EDGE_INSET: f32 = 4.0;
+/// Edge resize outward overhang beyond the floating window border in logical points.
+const RESIZE_OUTER_OVERHANG: f32 = 3.0;
 /// Top corner resize inward vertical extent so tabs and grip band remain unobstructed.
 const RESIZE_TOP_CORNER_V_INSET: f32 = 5.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum ResizeEdge {
-    Left,
-    Right,
-    Top,
-    Bottom,
-    Nw,
-    Ne,
-    Sw,
-    Se,
-}
-
-impl ResizeEdge {
-    const ALL: [Self; 8] = [
-        Self::Nw,
-        Self::Ne,
-        Self::Sw,
-        Self::Se,
-        Self::Left,
-        Self::Right,
-        Self::Top,
-        Self::Bottom,
-    ];
-
-    const fn cursor(self) -> CursorIcon {
-        match self {
-            Self::Left | Self::Right => CursorIcon::ResizeHorizontal,
-            Self::Top | Self::Bottom => CursorIcon::ResizeVertical,
-            Self::Nw | Self::Se => CursorIcon::ResizeNwSe,
-            Self::Ne | Self::Sw => CursorIcon::ResizeNeSw,
-        }
-    }
-}
+/// Slim top-edge inward intrusion so the tab strip and grip band interior stay unobstructed.
+const RESIZE_TOP_INSET: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ActiveResize {
@@ -75,6 +42,93 @@ pub(super) struct NativeInitGeom {
     pub(super) size: Vec2,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ResizeEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Nw,
+    Ne,
+    Sw,
+    Se,
+}
+
+pub(super) fn apply_floating_resize(
+    start: Rect,
+    edge: ResizeEdge,
+    delta: Vec2,
+    viewport: Rect,
+) -> Rect {
+    let mut left = start.left();
+    let mut right = start.right();
+    let mut top = start.top();
+    let mut bottom = start.bottom();
+
+    match edge {
+        ResizeEdge::Left | ResizeEdge::Nw | ResizeEdge::Sw => {
+            let max_left = right - FLOATING_MIN_WIDTH;
+            let min_left = viewport.left().min(max_left);
+            left = (start.left() + delta.x).clamp(min_left, max_left);
+        }
+        ResizeEdge::Right | ResizeEdge::Ne | ResizeEdge::Se => {
+            let min_right = left + FLOATING_MIN_WIDTH;
+            let max_right = viewport.right().max(min_right);
+            right = (start.right() + delta.x).clamp(min_right, max_right);
+        }
+        ResizeEdge::Top | ResizeEdge::Bottom => {}
+    }
+
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Nw | ResizeEdge::Ne => {
+            let max_top = bottom - FLOATING_MIN_HEIGHT;
+            let min_top = viewport.top().min(max_top);
+            top = (start.top() + delta.y).clamp(min_top, max_top);
+        }
+        ResizeEdge::Bottom | ResizeEdge::Sw | ResizeEdge::Se => {
+            let min_bottom = top + FLOATING_MIN_HEIGHT;
+            let max_bottom = viewport.bottom().max(min_bottom);
+            bottom = (start.bottom() + delta.y).clamp(min_bottom, max_bottom);
+        }
+        ResizeEdge::Left | ResizeEdge::Right => {}
+    }
+
+    Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom))
+}
+
+pub(super) fn clamp_floating_into_viewport<K>(group: &mut FloatingGroup<K>, viewport: Rect) {
+    let max_w = viewport.width().max(FLOATING_MIN_WIDTH);
+    let max_h = viewport.height().max(FLOATING_MIN_HEIGHT);
+    let clamped_w = if group.size[0].is_finite() {
+        group.size[0].clamp(FLOATING_MIN_WIDTH, max_w)
+    } else {
+        380.0_f32.clamp(FLOATING_MIN_WIDTH, max_w)
+    };
+    let clamped_h = if group.size[1].is_finite() {
+        group.size[1].clamp(FLOATING_MIN_HEIGHT, max_h)
+    } else {
+        280.0_f32.clamp(FLOATING_MIN_HEIGHT, max_h)
+    };
+    group.size = [clamped_w, clamped_h];
+
+    let max_x = (viewport.right() - clamped_w).max(viewport.left());
+    let max_y = (viewport.bottom() - clamped_h).max(viewport.top());
+    let raw_x = if group.pos[0].is_finite() {
+        group.pos[0]
+    } else {
+        viewport.left() + 24.0
+    };
+    let raw_y = if group.pos[1].is_finite() {
+        group.pos[1]
+    } else {
+        viewport.top() + 24.0
+    };
+    group.pos = [
+        raw_x.clamp(viewport.left(), max_x),
+        raw_y.clamp(viewport.top(), max_y),
+    ];
+}
+
 pub(super) fn render_floating<K, V>(
     ui: &Ui,
     floating: &mut [FloatingGroup<K>],
@@ -84,12 +138,7 @@ pub(super) fn render_floating<K, V>(
     K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
     V: DockTabViewer<Tab = K>,
 {
-    let floating_r = rcx
-        .tokens
-        .shape
-        .floating_radius
-        .round()
-        .clamp(0.0, 255.0) as u8;
+    let floating_r = rcx.tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8;
     let cr = CornerRadius::same(floating_r);
     let viewport = ui.ctx().content_rect();
     let min_x = viewport.left();
@@ -169,7 +218,12 @@ pub(super) fn render_floating<K, V>(
         {
             ui.ctx().set_cursor_icon(resize.edge.cursor());
             if let Some(ptr) = ui.ctx().pointer_latest_pos() {
-                let resized = apply_floating_resize(resize.start_rect, resize.edge, ptr - resize.start_pointer, viewport);
+                let resized = apply_floating_resize(
+                    resize.start_rect,
+                    resize.edge,
+                    ptr - resize.start_pointer,
+                    viewport,
+                );
                 group.pos = [resized.left(), resized.top()];
                 group.size = [resized.width(), resized.height()];
                 Some(resized.min)
@@ -377,55 +431,55 @@ pub(super) fn render_floating<K, V>(
                     drag.pointer = pos;
                 }
 
-                    let body_rect = ui.available_rect_before_wrap();
-                    if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
-                        if rcx.allow_interact
-                            && ui.ctx().input(|i| {
-                                i.pointer.primary_pressed()
-                                    && i.pointer
-                                        .interact_pos()
-                                        .is_some_and(|p| body_rect.contains(p))
-                            })
-                        {
-                            rcx.actions.push(DockAction::FocusLeaf(group.id));
-                        }
-                        if let Some(tab) = group.tabs.get_mut(group.active) {
-                            let mut body_ui = ui.new_child(
-                                UiBuilder::new()
-                                    .id_salt(("body", area_id, hash_tab(tab)))
-                                    .max_rect(body_rect)
-                                    .layout(Layout::top_down(Align::Min)),
-                            );
-                            body_ui.set_clip_rect(body_rect);
-                            viewer.ui(&mut body_ui, tab);
-                        }
+                let body_rect = ui.available_rect_before_wrap();
+                if body_rect.width() > 1.0 && body_rect.height() > 1.0 {
+                    if rcx.allow_interact
+                        && ui.ctx().input(|i| {
+                            i.pointer.primary_pressed()
+                                && i.pointer
+                                    .interact_pos()
+                                    .is_some_and(|p| body_rect.contains(p))
+                        })
+                    {
+                        rcx.actions.push(DockAction::FocusLeaf(group.id));
                     }
+                    if let Some(tab) = group.tabs.get_mut(group.active) {
+                        let mut body_ui = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(("body", area_id, hash_tab(tab)))
+                                .max_rect(body_rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        );
+                        body_ui.set_clip_rect(body_rect);
+                        viewer.ui(&mut body_ui, tab);
+                    }
+                }
 
-                    // 8-way edge/corner resize hit zones around the floating window perimeter.
-                    if rcx.allow_interact && rcx.active_drag.is_none() {
-                        for edge in ResizeEdge::ALL {
-                            let edge_rect = resize_edge_rect(win_rect, edge);
-                            let edge_resp =
-                                ui.interact(edge_rect, area_id.with(("resize", edge)), Sense::drag());
-                            if edge_resp.hovered() || edge_resp.dragged() {
-                                ui.ctx().set_cursor_icon(edge.cursor());
-                            }
-                            if edge_resp.drag_started() && rcx.active_resize.is_none() {
-                                let start_pointer = edge_resp
-                                    .interact_pointer_pos()
-                                    .or_else(|| ui.ctx().pointer_latest_pos())
-                                    .unwrap_or_else(|| edge_rect.center());
-                                *rcx.active_resize = Some(ActiveResize {
-                                    group_id: group.id,
-                                    edge,
-                                    start_pointer,
-                                    start_rect: win_rect,
-                                });
-                            }
+                // 8-way edge/corner resize hit zones around the floating window perimeter.
+                if rcx.allow_interact && rcx.active_drag.is_none() {
+                    for edge in ResizeEdge::ALL {
+                        let edge_rect = resize_edge_rect(win_rect, edge);
+                        let edge_resp =
+                            ui.interact(edge_rect, area_id.with(("resize", edge)), Sense::drag());
+                        if edge_resp.hovered() || edge_resp.dragged() {
+                            ui.ctx().set_cursor_icon(edge.cursor());
+                        }
+                        if edge_resp.drag_started() && rcx.active_resize.is_none() {
+                            let start_pointer = edge_resp
+                                .interact_pointer_pos()
+                                .or_else(|| ui.ctx().pointer_latest_pos())
+                                .unwrap_or_else(|| edge_rect.center());
+                            *rcx.active_resize = Some(ActiveResize {
+                                group_id: group.id,
+                                edge,
+                                start_pointer,
+                                start_rect: win_rect,
+                            });
                         }
                     }
-                });
+                }
             });
+        });
 
         if let Some(strip) = captured_strip {
             rcx.floating_targets.push(FloatingTarget {
@@ -440,39 +494,6 @@ pub(super) fn render_floating<K, V>(
             resp.response.rect.top().clamp(min_y, max_y),
         ];
     }
-}
-
-pub(super) fn clamp_floating_into_viewport<K>(group: &mut FloatingGroup<K>, viewport: Rect) {
-    let max_w = viewport.width().max(FLOATING_MIN_WIDTH);
-    let max_h = viewport.height().max(FLOATING_MIN_HEIGHT);
-    let clamped_w = if group.size[0].is_finite() {
-        group.size[0].clamp(FLOATING_MIN_WIDTH, max_w)
-    } else {
-        380.0_f32.clamp(FLOATING_MIN_WIDTH, max_w)
-    };
-    let clamped_h = if group.size[1].is_finite() {
-        group.size[1].clamp(FLOATING_MIN_HEIGHT, max_h)
-    } else {
-        280.0_f32.clamp(FLOATING_MIN_HEIGHT, max_h)
-    };
-    group.size = [clamped_w, clamped_h];
-
-    let max_x = (viewport.right() - clamped_w).max(viewport.left());
-    let max_y = (viewport.bottom() - clamped_h).max(viewport.top());
-    let raw_x = if group.pos[0].is_finite() {
-        group.pos[0]
-    } else {
-        viewport.left() + 24.0
-    };
-    let raw_y = if group.pos[1].is_finite() {
-        group.pos[1]
-    } else {
-        viewport.top() + 24.0
-    };
-    group.pos = [
-        raw_x.clamp(viewport.left(), max_x),
-        raw_y.clamp(viewport.top(), max_y),
-    ];
 }
 
 pub(super) fn render_native_floating_group<K, V>(
@@ -538,7 +559,9 @@ pub(super) fn render_native_floating_group<K, V>(
 
     ui.ctx()
         .show_viewport_immediate(viewport_id, builder, |vui, class| {
-            if class != ViewportClass::EmbeddedWindow && vui.input(|i| i.viewport().close_requested()) {
+            if class != ViewportClass::EmbeddedWindow
+                && vui.input(|i| i.viewport().close_requested())
+            {
                 actions.push(DockAction::RedockFloatingGroup(group.id));
                 root_ctx.request_repaint();
             }
@@ -727,56 +750,53 @@ pub(super) fn resize_edge_rect(win: Rect, edge: ResizeEdge) -> Rect {
         ),
         ResizeEdge::Top => Rect::from_min_max(
             Pos2::new(win.left() + c_in, win.top() - out),
-            Pos2::new((win.right() - c_in).max(win.left() + c_in), win.top() + top_in),
+            Pos2::new(
+                (win.right() - c_in).max(win.left() + c_in),
+                win.top() + top_in,
+            ),
         ),
         ResizeEdge::Bottom => Rect::from_min_max(
             Pos2::new(win.left() + c_in, win.bottom() - edge_in),
-            Pos2::new((win.right() - c_in).max(win.left() + c_in), win.bottom() + out),
+            Pos2::new(
+                (win.right() - c_in).max(win.left() + c_in),
+                win.bottom() + out,
+            ),
         ),
         ResizeEdge::Left => Rect::from_min_max(
             Pos2::new(win.left() - out, win.top() + top_c_v),
-            Pos2::new(win.left() + edge_in, (win.bottom() - c_in).max(win.top() + top_c_v)),
+            Pos2::new(
+                win.left() + edge_in,
+                (win.bottom() - c_in).max(win.top() + top_c_v),
+            ),
         ),
         ResizeEdge::Right => Rect::from_min_max(
             Pos2::new(win.right() - edge_in, win.top() + top_c_v),
-            Pos2::new(win.right() + out, (win.bottom() - c_in).max(win.top() + top_c_v)),
+            Pos2::new(
+                win.right() + out,
+                (win.bottom() - c_in).max(win.top() + top_c_v),
+            ),
         ),
     }
 }
 
-pub(super) fn apply_floating_resize(start: Rect, edge: ResizeEdge, delta: Vec2, viewport: Rect) -> Rect {
-    let mut left = start.left();
-    let mut right = start.right();
-    let mut top = start.top();
-    let mut bottom = start.bottom();
+impl ResizeEdge {
+    const ALL: [Self; 8] = [
+        Self::Nw,
+        Self::Ne,
+        Self::Sw,
+        Self::Se,
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Bottom,
+    ];
 
-    match edge {
-        ResizeEdge::Left | ResizeEdge::Nw | ResizeEdge::Sw => {
-            let max_left = right - FLOATING_MIN_WIDTH;
-            let min_left = viewport.left().min(max_left);
-            left = (start.left() + delta.x).clamp(min_left, max_left);
+    const fn cursor(self) -> CursorIcon {
+        match self {
+            Self::Left | Self::Right => CursorIcon::ResizeHorizontal,
+            Self::Top | Self::Bottom => CursorIcon::ResizeVertical,
+            Self::Nw | Self::Se => CursorIcon::ResizeNwSe,
+            Self::Ne | Self::Sw => CursorIcon::ResizeNeSw,
         }
-        ResizeEdge::Right | ResizeEdge::Ne | ResizeEdge::Se => {
-            let min_right = left + FLOATING_MIN_WIDTH;
-            let max_right = viewport.right().max(min_right);
-            right = (start.right() + delta.x).clamp(min_right, max_right);
-        }
-        ResizeEdge::Top | ResizeEdge::Bottom => {}
     }
-
-    match edge {
-        ResizeEdge::Top | ResizeEdge::Nw | ResizeEdge::Ne => {
-            let max_top = bottom - FLOATING_MIN_HEIGHT;
-            let min_top = viewport.top().min(max_top);
-            top = (start.top() + delta.y).clamp(min_top, max_top);
-        }
-        ResizeEdge::Bottom | ResizeEdge::Sw | ResizeEdge::Se => {
-            let min_bottom = top + FLOATING_MIN_HEIGHT;
-            let max_bottom = viewport.bottom().max(min_bottom);
-            bottom = (start.bottom() + delta.y).clamp(min_bottom, max_bottom);
-        }
-        ResizeEdge::Left | ResizeEdge::Right => {}
-    }
-
-    Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom))
 }

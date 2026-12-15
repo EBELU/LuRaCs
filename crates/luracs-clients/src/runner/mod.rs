@@ -35,7 +35,55 @@ pub struct DeviceHandle {
     join_handle: Option<JoinHandle<()>>,
 }
 
+/// The background supervisor engine for a single detector.
+pub struct DeviceRunner {
+    name: String,
+    driver: Box<dyn DeviceDriver>,
+    link: Box<dyn DeviceLink>,
+    events_tx: mpsc::UnboundedSender<DeviceEvent>,
+    command_rx: mpsc::Receiver<DeviceCommand>,
+    config: Arc<RwLock<PollConfig>>,
+    cancel: CancelToken,
+}
+
+enum ErrorOutcome {
+    Reconnected,
+    Cancelled,
+    Fatal,
+}
+
+enum PollStep<T> {
+    Value(T),
+    TransientSkip,
+    Reconnected,
+    Cancelled,
+    Fatal,
+}
+
+const fn is_transient_error(err: &DeviceError) -> bool {
+    matches!(
+        err,
+        DeviceError::Link(LinkError::Timeout(_)) | DeviceError::Protocol(_)
+    )
+}
+
 impl DeviceHandle {
+    /// Abort the runner task immediately.
+    pub fn abort(&self) {
+        self.cancel.cancel();
+        if let Some(handle) = &self.join_handle {
+            handle.abort();
+        }
+    }
+
+    /// Check if the background task has completed or exited.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.join_handle
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished)
+    }
+
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -49,28 +97,6 @@ impl DeviceHandle {
         self.command_tx.send(cmd).await
     }
 
-    /// Non-blocking command send for synchronous callers (UI, `RunManager`).
-    pub fn try_send_command(
-        &self,
-        cmd: DeviceCommand,
-    ) -> Result<(), mpsc::error::TrySendError<DeviceCommand>> {
-        self.command_tx.try_send(cmd)
-    }
-
-    /// Check if the background task has completed or exited.
-    #[must_use]
-    pub fn is_finished(&self) -> bool {
-        self.join_handle
-            .as_ref()
-            .is_none_or(JoinHandle::is_finished)
-    }
-
-    /// Gracefully request the runner to stop.
-    pub async fn stop(&self) {
-        drop(self.command_tx.send(DeviceCommand::Shutdown).await);
-        self.cancel.cancel();
-    }
-
     /// Request the runner to stop and wait for its task to exit (releasing the link).
     pub async fn shutdown(mut self) {
         drop(self.command_tx.send(DeviceCommand::Shutdown).await);
@@ -80,12 +106,18 @@ impl DeviceHandle {
         }
     }
 
-    /// Abort the runner task immediately.
-    pub fn abort(&self) {
+    /// Gracefully request the runner to stop.
+    pub async fn stop(&self) {
+        drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         self.cancel.cancel();
-        if let Some(handle) = &self.join_handle {
-            handle.abort();
-        }
+    }
+
+    /// Non-blocking command send for synchronous callers (UI, `RunManager`).
+    pub fn try_send_command(
+        &self,
+        cmd: DeviceCommand,
+    ) -> Result<(), mpsc::error::TrySendError<DeviceCommand>> {
+        self.command_tx.try_send(cmd)
     }
 }
 
@@ -95,120 +127,7 @@ impl Drop for DeviceHandle {
     }
 }
 
-enum PollStep<T> {
-    Value(T),
-    TransientSkip,
-    Reconnected,
-    Cancelled,
-    Fatal,
-}
-
-enum ErrorOutcome {
-    Reconnected,
-    Cancelled,
-    Fatal,
-}
-
-const fn is_transient_error(err: &DeviceError) -> bool {
-    matches!(
-        err,
-        DeviceError::Link(LinkError::Timeout(_)) | DeviceError::Protocol(_)
-    )
-}
-
-/// The background supervisor engine for a single detector.
-pub struct DeviceRunner {
-    name: String,
-    driver: Box<dyn DeviceDriver>,
-    link: Box<dyn DeviceLink>,
-    events_tx: mpsc::UnboundedSender<DeviceEvent>,
-    command_rx: mpsc::Receiver<DeviceCommand>,
-    config: Arc<RwLock<PollConfig>>,
-    cancel: CancelToken,
-}
-
 impl DeviceRunner {
-    /// Spawn an isolated detector runner task with a fresh [`CancelToken`].
-    ///
-    /// Even if the underlying driver panics, the panic is caught and isolated,
-    /// emitting `DeviceEvent::TaskPanicked` and marking only this detector as `Error`.
-    pub fn spawn(
-        driver: Box<dyn DeviceDriver>,
-        link: Box<dyn DeviceLink>,
-        events_tx: mpsc::UnboundedSender<DeviceEvent>,
-        config: Arc<RwLock<PollConfig>>,
-    ) -> DeviceHandle {
-        Self::spawn_with_cancel(driver, link, config, events_tx, CancelToken::new())
-    }
-
-    /// Spawn an isolated detector runner task observing `cancel`.
-    ///
-    /// Derives a child [`CancelToken`] so dropping the returned [`DeviceHandle`]
-    /// cancels only this runner without cancelling a shared parent token.
-    pub fn spawn_with_cancel(
-        driver: Box<dyn DeviceDriver>,
-        link: Box<dyn DeviceLink>,
-        poll_config: Arc<RwLock<PollConfig>>,
-        events_tx: mpsc::UnboundedSender<DeviceEvent>,
-        cancel: CancelToken,
-    ) -> DeviceHandle {
-        let (cmd_tx, cmd_rx) = mpsc::channel(32);
-        let name = driver.info().name;
-        let runner_cancel = cancel.child();
-        let handle_cancel = runner_cancel.clone();
-
-        let mut runner = Self {
-            name: name.clone(),
-            driver,
-            link,
-            events_tx: events_tx.clone(),
-            command_rx: cmd_rx,
-            config: poll_config,
-            cancel: runner_cancel,
-        };
-
-        let runner_name = name.clone();
-        let panic_events_tx = events_tx;
-        let panic_name = name;
-
-        let join_handle = tokio::spawn(async move {
-            // Panic isolation boundary
-            let run_result = std::panic::AssertUnwindSafe(runner.run())
-                .catch_unwind()
-                .await;
-
-            if let Err(panic_err) = run_result {
-                let reason = panic_err.downcast_ref::<&str>().map_or_else(
-                    || {
-                        panic_err
-                            .downcast_ref::<String>()
-                            .cloned()
-                            .unwrap_or_else(|| "unspecified panic in device runner".to_string())
-                    },
-                    |s| (*s).to_string(),
-                );
-
-                tracing::error!(device = %panic_name, "Detector crashed (isolated panic): {reason}");
-
-                drop(panic_events_tx.send(DeviceEvent::TaskPanicked {
-                    name: panic_name.clone(),
-                    reason,
-                }));
-                drop(panic_events_tx.send(DeviceEvent::DeviceStateUpdated {
-                    name: panic_name,
-                    state: DeviceState::Error,
-                }));
-            }
-        });
-
-        DeviceHandle {
-            name: runner_name,
-            command_tx: cmd_tx,
-            cancel: handle_cancel,
-            join_handle: Some(join_handle),
-        }
-    }
-
     async fn cleanup(&self, name: &str) {
         match tokio::time::timeout(STOP_ACQUISITION_TIMEOUT, self.driver.stop_acquisition()).await {
             Ok(Ok(())) => {}
@@ -225,6 +144,271 @@ impl DeviceRunner {
         }
         if let Err(e) = self.link.close().await {
             tracing::warn!(device = %name, "link close failed during cleanup: {e}");
+        }
+    }
+
+    async fn handle_command(&self, cmd: DeviceCommand, name: &str) -> bool {
+        let cmd_name = cmd.label();
+        let res = match cmd {
+            DeviceCommand::ResetSpectrum => self.driver.reset_spectrum().await,
+            DeviceCommand::StartAcquisition => self.driver.start_acquisition().await,
+            DeviceCommand::StopAcquisition => self.driver.stop_acquisition().await,
+            DeviceCommand::SetCalibration(coeffs) => self.driver.set_calibration(&coeffs).await,
+            DeviceCommand::SetHvEnabled(enabled) => match self.driver.hv_control() {
+                Some(hv) => hv.set_hv_enabled(enabled).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetHv(volts) => match self.driver.hv_control() {
+                Some(hv) => hv.set_hv(volts).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetLld(lld) => match self.driver.hv_control() {
+                Some(hv) => hv.set_lld(lld).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetUld(uld) => match self.driver.hv_control() {
+                Some(hv) => hv.set_uld(uld).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetFineGain(gain) => match self.driver.hv_control() {
+                Some(hv) => hv.set_fine_gain(gain).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            DeviceCommand::SetSetting { id, value } => {
+                let apply_res = self.driver.apply_setting(&id, value).await;
+                let event_res = match &apply_res {
+                    Ok(()) => Ok(()),
+                    Err(e) => Err(e.to_string()),
+                };
+                drop(self.events_tx.send(DeviceEvent::SettingApplyResult {
+                    name: name.to_string(),
+                    id: id.clone(),
+                    result: event_res,
+                }));
+                if apply_res.is_ok() {
+                    match self.driver.read_settings().await {
+                        Ok(values) if !values.is_empty() => {
+                            drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
+                                name: name.to_string(),
+                                values,
+                            }));
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            tracing::warn!(
+                                device = %name,
+                                setting_id = %id,
+                                "Failed to read settings back after SetSetting: {e}"
+                            );
+                        }
+                    }
+                }
+                apply_res
+            }
+            DeviceCommand::RefreshSettings => match self.driver.read_settings().await {
+                Ok(values) => {
+                    drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
+                        name: name.to_string(),
+                        values,
+                    }));
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            DeviceCommand::Shutdown => {
+                tracing::info!(device = %name, "Detector received stop command");
+                return false;
+            }
+        };
+        if let Err(e) = res {
+            tracing::warn!(device = %name, command = cmd_name, "Device command failed: {e}");
+            drop(self.events_tx.send(DeviceEvent::CommandFailed {
+                device: name.to_string(),
+                command: cmd_name.to_string(),
+                message: e.to_string(),
+            }));
+        }
+        true
+    }
+
+    /// Handles an error during polling. Returns whether reconnection succeeded,
+    /// cancellation interrupted recovery, or the runner must terminate fatally.
+    async fn handle_error(&self, err: DeviceError, name: &str) -> ErrorOutcome {
+        if self.cancel.is_cancelled() {
+            return ErrorOutcome::Cancelled;
+        }
+
+        let is_recoverable = match &err {
+            DeviceError::Link(link_err) => {
+                link_err.is_recoverable() && self.link.reconnect_policy().is_reconnectable()
+            }
+            DeviceError::Protocol(_) => self.link.reconnect_policy().is_reconnectable(),
+            _ => false,
+        };
+
+        if is_recoverable {
+            tracing::warn!(device = %name, "Recoverable link drop detected, entering reconnect loop: {err}");
+
+            drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                name: name.to_string(),
+                state: DeviceState::Connecting,
+            }));
+
+            let policy = self.link.reconnect_policy().clone();
+            let start_time = Instant::now();
+            let mut on_reconnect_attempts: u32 = 0;
+
+            loop {
+                match self.link.reconnect(&self.cancel).await {
+                    Ok(()) => {
+                        tracing::info!(
+                            device = %name,
+                            "Link reconnected successfully, restoring driver state"
+                        );
+                        let on_reconnect_res = tokio::select! {
+                            biased;
+                            () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
+                            res = self.driver.on_reconnect() => res,
+                        };
+                        match on_reconnect_res {
+                            Ok(()) => {
+                                drop(self.events_tx.send(DeviceEvent::Reconnected {
+                                    name: name.to_string(),
+                                }));
+                                drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                                    name: name.to_string(),
+                                    state: DeviceState::Connected,
+                                }));
+                                return ErrorOutcome::Reconnected;
+                            }
+                            Err(e) => {
+                                if self.cancel.is_cancelled() {
+                                    return ErrorOutcome::Cancelled;
+                                }
+                                let retryable = match &e {
+                                    DeviceError::Link(link_err) => link_err.is_recoverable(),
+                                    DeviceError::Protocol(_) => true,
+                                    _ => false,
+                                };
+                                tracing::warn!(
+                                    device = %name,
+                                    attempt = on_reconnect_attempts + 1,
+                                    "Driver on_reconnect failed: {e}"
+                                );
+                                let next_delay = if retryable {
+                                    policy.next_attempt(on_reconnect_attempts, start_time.elapsed())
+                                } else {
+                                    None
+                                };
+                                on_reconnect_attempts += 1;
+                                if let Some(delay) = next_delay {
+                                    tokio::select! {
+                                        biased;
+                                        () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
+                                        () = tokio::time::sleep(delay) => {}
+                                    }
+                                    continue;
+                                }
+                                let state = if retryable {
+                                    DeviceState::ConnectionLost
+                                } else {
+                                    DeviceState::Error
+                                };
+                                tracing::error!(
+                                    device = %name,
+                                    "Driver on_reconnect failed permanently: {e}"
+                                );
+                                drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                                    name: name.to_string(),
+                                    state,
+                                }));
+                                drop(self.events_tx.send(DeviceEvent::PollFailed {
+                                    name: name.to_string(),
+                                    state,
+                                    reason: format!("on_reconnect failed: {e}"),
+                                }));
+                                return ErrorOutcome::Fatal;
+                            }
+                        }
+                    }
+                    Err(reconnect_err) => {
+                        if self.cancel.is_cancelled() {
+                            return ErrorOutcome::Cancelled;
+                        }
+                        tracing::error!(
+                            device = %name,
+                            "Reconnection failed or limits exhausted: {reconnect_err}"
+                        );
+                        drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                            name: name.to_string(),
+                            state: DeviceState::ConnectionLost,
+                        }));
+                        drop(self.events_tx.send(DeviceEvent::PollFailed {
+                            name: name.to_string(),
+                            state: DeviceState::ConnectionLost,
+                            reason: reconnect_err.to_string(),
+                        }));
+                        return ErrorOutcome::Fatal;
+                    }
+                }
+            }
+        }
+
+        tracing::error!(device = %name, "Unrecoverable detector error: {err}");
+        drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+            name: name.to_string(),
+            state: DeviceState::Error,
+        }));
+        drop(self.events_tx.send(DeviceEvent::PollFailed {
+            name: name.to_string(),
+            state: DeviceState::Error,
+            reason: err.to_string(),
+        }));
+        ErrorOutcome::Fatal
+    }
+
+    async fn poll_step<T>(
+        &self,
+        result: Result<T, DeviceError>,
+        name: &str,
+        is_connected: &mut bool,
+        consecutive_transient_errors: &mut u32,
+    ) -> PollStep<T> {
+        match result {
+            Ok(val) => {
+                if !*is_connected {
+                    *is_connected = true;
+                    drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
+                        name: name.to_string(),
+                        state: DeviceState::Connected,
+                    }));
+                }
+                PollStep::Value(val)
+            }
+            Err(e) => {
+                if is_transient_error(&e) {
+                    *consecutive_transient_errors += 1;
+                    if *consecutive_transient_errors <= MAX_CONSECUTIVE_TRANSIENT_ERRORS {
+                        tracing::warn!(
+                            device = %name,
+                            consecutive = *consecutive_transient_errors,
+                            max = MAX_CONSECUTIVE_TRANSIENT_ERRORS,
+                            "Transient poll error tolerated: {e}"
+                        );
+                        return PollStep::TransientSkip;
+                    }
+                }
+                *consecutive_transient_errors = 0;
+                *is_connected = false;
+                match self.handle_error(e, name).await {
+                    ErrorOutcome::Reconnected => {
+                        *is_connected = true;
+                        PollStep::Reconnected
+                    }
+                    ErrorOutcome::Cancelled => PollStep::Cancelled,
+                    ErrorOutcome::Fatal => PollStep::Fatal,
+                }
+            }
         }
     }
 
@@ -471,269 +655,85 @@ impl DeviceRunner {
         }
     }
 
-    async fn poll_step<T>(
-        &self,
-        result: Result<T, DeviceError>,
-        name: &str,
-        is_connected: &mut bool,
-        consecutive_transient_errors: &mut u32,
-    ) -> PollStep<T> {
-        match result {
-            Ok(val) => {
-                if !*is_connected {
-                    *is_connected = true;
-                    drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
-                        name: name.to_string(),
-                        state: DeviceState::Connected,
-                    }));
-                }
-                PollStep::Value(val)
-            }
-            Err(e) => {
-                if is_transient_error(&e) {
-                    *consecutive_transient_errors += 1;
-                    if *consecutive_transient_errors <= MAX_CONSECUTIVE_TRANSIENT_ERRORS {
-                        tracing::warn!(
-                            device = %name,
-                            consecutive = *consecutive_transient_errors,
-                            max = MAX_CONSECUTIVE_TRANSIENT_ERRORS,
-                            "Transient poll error tolerated: {e}"
-                        );
-                        return PollStep::TransientSkip;
-                    }
-                }
-                *consecutive_transient_errors = 0;
-                *is_connected = false;
-                match self.handle_error(e, name).await {
-                    ErrorOutcome::Reconnected => {
-                        *is_connected = true;
-                        PollStep::Reconnected
-                    }
-                    ErrorOutcome::Cancelled => PollStep::Cancelled,
-                    ErrorOutcome::Fatal => PollStep::Fatal,
-                }
-            }
-        }
+    /// Spawn an isolated detector runner task with a fresh [`CancelToken`].
+    ///
+    /// Even if the underlying driver panics, the panic is caught and isolated,
+    /// emitting `DeviceEvent::TaskPanicked` and marking only this detector as `Error`.
+    pub fn spawn(
+        driver: Box<dyn DeviceDriver>,
+        link: Box<dyn DeviceLink>,
+        events_tx: mpsc::UnboundedSender<DeviceEvent>,
+        config: Arc<RwLock<PollConfig>>,
+    ) -> DeviceHandle {
+        Self::spawn_with_cancel(driver, link, config, events_tx, CancelToken::new())
     }
 
-    async fn handle_command(&self, cmd: DeviceCommand, name: &str) -> bool {
-        let cmd_name = cmd.label();
-        let res = match cmd {
-            DeviceCommand::ResetSpectrum => self.driver.reset_spectrum().await,
-            DeviceCommand::StartAcquisition => self.driver.start_acquisition().await,
-            DeviceCommand::StopAcquisition => self.driver.stop_acquisition().await,
-            DeviceCommand::SetCalibration(coeffs) => self.driver.set_calibration(&coeffs).await,
-            DeviceCommand::SetHvEnabled(enabled) => match self.driver.hv_control() {
-                Some(hv) => hv.set_hv_enabled(enabled).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            DeviceCommand::SetHv(volts) => match self.driver.hv_control() {
-                Some(hv) => hv.set_hv(volts).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            DeviceCommand::SetLld(lld) => match self.driver.hv_control() {
-                Some(hv) => hv.set_lld(lld).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            DeviceCommand::SetUld(uld) => match self.driver.hv_control() {
-                Some(hv) => hv.set_uld(uld).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            DeviceCommand::SetFineGain(gain) => match self.driver.hv_control() {
-                Some(hv) => hv.set_fine_gain(gain).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            DeviceCommand::SetSetting { id, value } => {
-                let apply_res = self.driver.apply_setting(&id, value).await;
-                let event_res = match &apply_res {
-                    Ok(()) => Ok(()),
-                    Err(e) => Err(e.to_string()),
-                };
-                drop(self.events_tx.send(DeviceEvent::SettingApplyResult {
-                    name: name.to_string(),
-                    id: id.clone(),
-                    result: event_res,
+    /// Spawn an isolated detector runner task observing `cancel`.
+    ///
+    /// Derives a child [`CancelToken`] so dropping the returned [`DeviceHandle`]
+    /// cancels only this runner without cancelling a shared parent token.
+    pub fn spawn_with_cancel(
+        driver: Box<dyn DeviceDriver>,
+        link: Box<dyn DeviceLink>,
+        poll_config: Arc<RwLock<PollConfig>>,
+        events_tx: mpsc::UnboundedSender<DeviceEvent>,
+        cancel: CancelToken,
+    ) -> DeviceHandle {
+        let (cmd_tx, cmd_rx) = mpsc::channel(32);
+        let name = driver.info().name;
+        let runner_cancel = cancel.child();
+        let handle_cancel = runner_cancel.clone();
+
+        let mut runner = Self {
+            name: name.clone(),
+            driver,
+            link,
+            events_tx: events_tx.clone(),
+            command_rx: cmd_rx,
+            config: poll_config,
+            cancel: runner_cancel,
+        };
+
+        let runner_name = name.clone();
+        let panic_events_tx = events_tx;
+        let panic_name = name;
+
+        let join_handle = tokio::spawn(async move {
+            // Panic isolation boundary
+            let run_result = std::panic::AssertUnwindSafe(runner.run())
+                .catch_unwind()
+                .await;
+
+            if let Err(panic_err) = run_result {
+                let reason = panic_err.downcast_ref::<&str>().map_or_else(
+                    || {
+                        panic_err
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .unwrap_or_else(|| "unspecified panic in device runner".to_string())
+                    },
+                    |s| (*s).to_string(),
+                );
+
+                tracing::error!(device = %panic_name, "Detector crashed (isolated panic): {reason}");
+
+                drop(panic_events_tx.send(DeviceEvent::TaskPanicked {
+                    name: panic_name.clone(),
+                    reason,
                 }));
-                if apply_res.is_ok() {
-                    match self.driver.read_settings().await {
-                        Ok(values) if !values.is_empty() => {
-                            drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
-                                name: name.to_string(),
-                                values,
-                            }));
-                        }
-                        Ok(_) => {}
-                        Err(e) => {
-                            tracing::warn!(
-                                device = %name,
-                                setting_id = %id,
-                                "Failed to read settings back after SetSetting: {e}"
-                            );
-                        }
-                    }
-                }
-                apply_res
+                drop(panic_events_tx.send(DeviceEvent::DeviceStateUpdated {
+                    name: panic_name,
+                    state: DeviceState::Error,
+                }));
             }
-            DeviceCommand::RefreshSettings => match self.driver.read_settings().await {
-                Ok(values) => {
-                    drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
-                        name: name.to_string(),
-                        values,
-                    }));
-                    Ok(())
-                }
-                Err(e) => Err(e),
-            },
-            DeviceCommand::Shutdown => {
-                tracing::info!(device = %name, "Detector received stop command");
-                return false;
-            }
-        };
-        if let Err(e) = res {
-            tracing::warn!(device = %name, command = cmd_name, "Device command failed: {e}");
-            drop(self.events_tx.send(DeviceEvent::CommandFailed {
-                device: name.to_string(),
-                command: cmd_name.to_string(),
-                message: e.to_string(),
-            }));
+        });
+
+        DeviceHandle {
+            name: runner_name,
+            command_tx: cmd_tx,
+            cancel: handle_cancel,
+            join_handle: Some(join_handle),
         }
-        true
-    }
-
-    /// Handles an error during polling. Returns whether reconnection succeeded,
-    /// cancellation interrupted recovery, or the runner must terminate fatally.
-    async fn handle_error(&self, err: DeviceError, name: &str) -> ErrorOutcome {
-        if self.cancel.is_cancelled() {
-            return ErrorOutcome::Cancelled;
-        }
-
-        let is_recoverable = match &err {
-            DeviceError::Link(link_err) => {
-                link_err.is_recoverable() && self.link.reconnect_policy().is_reconnectable()
-            }
-            DeviceError::Protocol(_) => self.link.reconnect_policy().is_reconnectable(),
-            _ => false,
-        };
-
-        if is_recoverable {
-            tracing::warn!(device = %name, "Recoverable link drop detected, entering reconnect loop: {err}");
-
-            drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
-                name: name.to_string(),
-                state: DeviceState::Connecting,
-            }));
-
-            let policy = self.link.reconnect_policy().clone();
-            let start_time = Instant::now();
-            let mut on_reconnect_attempts: u32 = 0;
-
-            loop {
-                match self.link.reconnect(&self.cancel).await {
-                    Ok(()) => {
-                        tracing::info!(
-                            device = %name,
-                            "Link reconnected successfully, restoring driver state"
-                        );
-                        let on_reconnect_res = tokio::select! {
-                            biased;
-                            () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
-                            res = self.driver.on_reconnect() => res,
-                        };
-                        match on_reconnect_res {
-                            Ok(()) => {
-                                drop(self.events_tx.send(DeviceEvent::Reconnected {
-                                    name: name.to_string(),
-                                }));
-                                drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
-                                    name: name.to_string(),
-                                    state: DeviceState::Connected,
-                                }));
-                                return ErrorOutcome::Reconnected;
-                            }
-                            Err(e) => {
-                                if self.cancel.is_cancelled() {
-                                    return ErrorOutcome::Cancelled;
-                                }
-                                let retryable = match &e {
-                                    DeviceError::Link(link_err) => link_err.is_recoverable(),
-                                    DeviceError::Protocol(_) => true,
-                                    _ => false,
-                                };
-                                tracing::warn!(
-                                    device = %name,
-                                    attempt = on_reconnect_attempts + 1,
-                                    "Driver on_reconnect failed: {e}"
-                                );
-                                let next_delay = if retryable {
-                                    policy.next_attempt(on_reconnect_attempts, start_time.elapsed())
-                                } else {
-                                    None
-                                };
-                                on_reconnect_attempts += 1;
-                                if let Some(delay) = next_delay {
-                                    tokio::select! {
-                                        biased;
-                                        () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
-                                        () = tokio::time::sleep(delay) => {}
-                                    }
-                                    continue;
-                                }
-                                let state = if retryable {
-                                    DeviceState::ConnectionLost
-                                } else {
-                                    DeviceState::Error
-                                };
-                                tracing::error!(
-                                    device = %name,
-                                    "Driver on_reconnect failed permanently: {e}"
-                                );
-                                drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
-                                    name: name.to_string(),
-                                    state,
-                                }));
-                                drop(self.events_tx.send(DeviceEvent::PollFailed {
-                                    name: name.to_string(),
-                                    state,
-                                    reason: format!("on_reconnect failed: {e}"),
-                                }));
-                                return ErrorOutcome::Fatal;
-                            }
-                        }
-                    }
-                    Err(reconnect_err) => {
-                        if self.cancel.is_cancelled() {
-                            return ErrorOutcome::Cancelled;
-                        }
-                        tracing::error!(
-                            device = %name,
-                            "Reconnection failed or limits exhausted: {reconnect_err}"
-                        );
-                        drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
-                            name: name.to_string(),
-                            state: DeviceState::ConnectionLost,
-                        }));
-                        drop(self.events_tx.send(DeviceEvent::PollFailed {
-                            name: name.to_string(),
-                            state: DeviceState::ConnectionLost,
-                            reason: reconnect_err.to_string(),
-                        }));
-                        return ErrorOutcome::Fatal;
-                    }
-                }
-            }
-        }
-
-        tracing::error!(device = %name, "Unrecoverable detector error: {err}");
-        drop(self.events_tx.send(DeviceEvent::DeviceStateUpdated {
-            name: name.to_string(),
-            state: DeviceState::Error,
-        }));
-        drop(self.events_tx.send(DeviceEvent::PollFailed {
-            name: name.to_string(),
-            state: DeviceState::Error,
-            reason: err.to_string(),
-        }));
-        ErrorOutcome::Fatal
     }
 }
 
@@ -752,147 +752,6 @@ mod tests {
     use async_trait::async_trait;
     use ndarray::Array1;
 
-    struct TestDriver {
-        name: String,
-        should_panic: bool,
-    }
-
-    #[async_trait]
-    impl DeviceDriver for TestDriver {
-        fn info(&self) -> DeviceInfo {
-            DeviceInfo {
-                name: self.name.clone(),
-                model: "TestModel".into(),
-                kind: crate::devices::DeviceKind::Mock,
-                channels: 1024,
-                connection_type: ConnectionType::Ble,
-                supported_settings: Vec::new(),
-                settings_schema: Vec::new(),
-            }
-        }
-
-        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-            if self.should_panic {
-                panic!("intentional driver panic for isolation test");
-            }
-            Ok(WrappedRealTimePackage {
-                cps: 42.0,
-                dr: 0.15,
-                timestamp: 100.0,
-                ..Default::default()
-            })
-        }
-
-        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-            Ok(WrappedStatusPackage {
-                battery: Some(85),
-                ..Default::default()
-            })
-        }
-
-        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-            Ok(WrappedSpectrumPackage {
-                y_axis: Array1::zeros(1024),
-                live_time: 1.0,
-                ..Default::default()
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn test_runner_fault_isolation_catches_panic() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let config = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        }));
-
-        let driver = Box::new(TestDriver {
-            name: "CrashingDetector".into(),
-            should_panic: true,
-        });
-        let link = Box::new(MockLink::ble_mock("BLE:CrashingDetector"));
-
-        let handle = DeviceRunner::spawn(driver, link, tx, config);
-
-        // Await runner completion
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        assert!(handle.is_finished());
-
-        let mut events = Vec::new();
-        while let Ok(ev) = rx.try_recv() {
-            events.push(ev);
-        }
-
-        // Verify that TaskPanicked was emitted and the device state is Error
-        let panicked = events
-            .iter()
-            .any(|ev| matches!(ev, DeviceEvent::TaskPanicked { .. }));
-        let state_err = events.iter().any(|ev| {
-            matches!(
-                ev,
-                DeviceEvent::DeviceStateUpdated {
-                    state: DeviceState::Error,
-                    ..
-                }
-            )
-        });
-
-        assert!(panicked, "TaskPanicked event must be emitted on crash");
-        assert!(state_err, "State must be updated to Error on crash");
-    }
-
-    #[tokio::test]
-    async fn test_runner_normal_telemetry() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let config = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        }));
-
-        let driver = Box::new(TestDriver {
-            name: "HealthyDetector".into(),
-            should_panic: false,
-        });
-        let link = Box::new(MockLink::ble_mock("BLE:HealthyDetector"));
-
-        let handle = DeviceRunner::spawn(driver, link, tx, config);
-
-        // Let it run for 120ms
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        handle.stop().await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
-
-        let mut events = Vec::new();
-        while let Ok(ev) = rx.try_recv() {
-            events.push(ev);
-        }
-
-        let has_realtime = events
-            .iter()
-            .any(|ev| matches!(ev, DeviceEvent::RealTimeUpdated { .. }));
-        let has_status = events
-            .iter()
-            .any(|ev| matches!(ev, DeviceEvent::StatusUpdated { .. }));
-        let has_spectrum = events
-            .iter()
-            .any(|ev| matches!(ev, DeviceEvent::SpectrumUpdated { .. }));
-
-        assert!(has_realtime);
-        assert!(has_status);
-        assert!(has_spectrum);
-        assert!(
-            !events.iter().any(|ev| matches!(
-                ev,
-                DeviceEvent::DeviceStateUpdated {
-                    state: DeviceState::Connecting,
-                    ..
-                }
-            )),
-            "healthy runner must not emit Connecting after startup"
-        );
-    }
-
     struct ConfigurableDriver {
         name: String,
         realtime_err: std::sync::Mutex<Option<DeviceError>>,
@@ -901,202 +760,9 @@ mod tests {
         gps_data: Option<crate::gps::GpsData>,
     }
 
-    #[async_trait]
-    impl DeviceDriver for ConfigurableDriver {
-        fn info(&self) -> DeviceInfo {
-            DeviceInfo {
-                name: self.name.clone(),
-                model: "ConfigModel".into(),
-                kind: crate::devices::DeviceKind::Mock,
-                channels: 512,
-                connection_type: ConnectionType::Ble,
-                supported_settings: Vec::new(),
-                settings_schema: Vec::new(),
-            }
-        }
-
-        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-            let err = self.realtime_err.lock().unwrap().take();
-            if let Some(err) = err {
-                return Err(err);
-            }
-            Ok(WrappedRealTimePackage::default())
-        }
-
-        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-            let err = self.status_err.lock().unwrap().take();
-            if let Some(err) = err {
-                return Err(err);
-            }
-            Ok(WrappedStatusPackage::default())
-        }
-
-        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-            let err = self.spectrum_err.lock().unwrap().take();
-            if let Some(err) = err {
-                return Err(err);
-            }
-            Ok(WrappedSpectrumPackage {
-                y_axis: Array1::zeros(512),
-                live_time: 1.0,
-                ..Default::default()
-            })
-        }
-
-        async fn read_gps(&self) -> Option<crate::gps::GpsData> {
-            self.gps_data.clone()
-        }
-    }
-
-    #[tokio::test]
-    async fn test_runner_commands_config_change_and_gps() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let config = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        }));
-
-        let driver = Box::new(ConfigurableDriver {
-            name: "CmdDetector".into(),
-            realtime_err: std::sync::Mutex::new(None),
-            status_err: std::sync::Mutex::new(None),
-            spectrum_err: std::sync::Mutex::new(None),
-            gps_data: Some(crate::gps::GpsData::default()),
-        });
-        let link = Box::new(MockLink::ble_mock("BLE:CmdDetector"));
-        let handle = DeviceRunner::spawn(driver, link, tx, config.clone());
-
-        drop(handle.command_tx.send(DeviceCommand::ResetSpectrum).await);
-        drop(
-            handle
-                .command_tx
-                .send(DeviceCommand::StartAcquisition)
-                .await,
-        );
-        drop(handle.command_tx.send(DeviceCommand::StopAcquisition).await);
-        drop(
-            handle
-                .command_tx
-                .send(DeviceCommand::SetCalibration(vec![0.0, 1.0]))
-                .await,
-        );
-        tokio::time::sleep(Duration::from_millis(80)).await;
-
-        config.write().unwrap().update_loop_delay = 0.06;
-        tokio::time::sleep(Duration::from_millis(80)).await;
-
-        drop(handle.command_tx.send(DeviceCommand::Shutdown).await);
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert!(handle.is_finished());
-
-        let mut events = Vec::new();
-        while let Ok(ev) = rx.try_recv() {
-            events.push(ev);
-        }
-        assert!(
-            events
-                .iter()
-                .any(|ev| matches!(ev, DeviceEvent::GpsUpdated { .. }))
-        );
-        assert!(events.iter().any(|ev| matches!(
-            ev,
-            DeviceEvent::DeviceStateUpdated {
-                state: DeviceState::Stopped,
-                ..
-            }
-        )));
-    }
-
-    #[tokio::test]
-    async fn test_runner_reconnect_success_failure_and_unrecoverable() {
-        // 1. Recoverable error -> reconnect succeeds
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let cfg1 = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        }));
-        let drv1 = Box::new(ConfigurableDriver {
-            name: "ReconnOk".into(),
-            realtime_err: std::sync::Mutex::new(Some(DeviceError::Link(
-                crate::link::LinkError::Disconnected("drop".into()),
-            ))),
-            status_err: std::sync::Mutex::new(None),
-            spectrum_err: std::sync::Mutex::new(None),
-            gps_data: None,
-        });
-        let link1 = Box::new(MockLink::ble_mock("BLE:ReconnOk"));
-        let h1 = DeviceRunner::spawn(drv1, link1, tx1, cfg1);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        h1.stop().await;
-        let mut ev1 = Vec::new();
-        while let Ok(ev) = rx1.try_recv() {
-            ev1.push(ev);
-        }
-        assert!(
-            ev1.iter()
-                .any(|ev| matches!(ev, DeviceEvent::Reconnected { .. }))
-        );
-
-        // 2. Recoverable error -> reconnect fails -> ConnectionLost
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
-        let cfg2 = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        }));
-        let drv2 = Box::new(ConfigurableDriver {
-            name: "ReconnFail".into(),
-            realtime_err: std::sync::Mutex::new(None),
-            status_err: std::sync::Mutex::new(Some(DeviceError::Link(
-                crate::link::LinkError::Disconnected("drop2".into()),
-            ))),
-            spectrum_err: std::sync::Mutex::new(None),
-            gps_data: None,
-        });
-        let link2 = MockLink::ble_mock("BLE:ReconnFail");
-        link2.set_fail_next_reconnect(Some(crate::link::LinkError::Disconnected("nope".into())));
-        let h2 = DeviceRunner::spawn(drv2, Box::new(link2), tx2, cfg2);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(h2.is_finished());
-        let mut ev2 = Vec::new();
-        while let Ok(ev) = rx2.try_recv() {
-            ev2.push(ev);
-        }
-        assert!(ev2.iter().any(|ev| matches!(
-            ev,
-            DeviceEvent::PollFailed {
-                state: DeviceState::ConnectionLost,
-                ..
-            }
-        )));
-
-        // 3. Unrecoverable error in spectrum -> DeviceState::Error + PollFailed
-        let (tx3, mut rx3) = mpsc::unbounded_channel();
-        let cfg3 = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        }));
-        let drv3 = Box::new(ConfigurableDriver {
-            name: "Unrecov".into(),
-            realtime_err: std::sync::Mutex::new(None),
-            status_err: std::sync::Mutex::new(None),
-            spectrum_err: std::sync::Mutex::new(Some(DeviceError::Hardware("sensor fault".into()))),
-            gps_data: None,
-        });
-        let link3 = Box::new(MockLink::ble_mock("BLE:Unrecov"));
-        let h3 = DeviceRunner::spawn(drv3, link3, tx3, cfg3);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(h3.is_finished());
-        let mut ev3 = Vec::new();
-        while let Ok(ev) = rx3.try_recv() {
-            ev3.push(ev);
-        }
-        assert!(ev3.iter().any(|ev| matches!(
-            ev,
-            DeviceEvent::PollFailed {
-                state: DeviceState::Error,
-                ..
-            }
-        )));
+    struct TestDriver {
+        name: String,
+        should_panic: bool,
     }
 
     #[tokio::test]
@@ -1217,9 +883,18 @@ mod tests {
             .await
             .expect("link.close() should run on cancel");
         tokio::time::sleep(Duration::from_millis(30)).await;
-        assert!(handle.is_finished(), "runner should exit promptly on cancel");
-        assert!(stopped.load(Ordering::Acquire), "stop_acquisition must run on cancel");
-        assert!(closed.load(Ordering::Acquire), "link.close must run on cancel");
+        assert!(
+            handle.is_finished(),
+            "runner should exit promptly on cancel"
+        );
+        assert!(
+            stopped.load(Ordering::Acquire),
+            "stop_acquisition must run on cancel"
+        );
+        assert!(
+            closed.load(Ordering::Acquire),
+            "link.close must run on cancel"
+        );
 
         let mut events = Vec::new();
         while let Ok(ev) = rx.try_recv() {
@@ -1252,13 +927,8 @@ mod tests {
             fail_realtime: false,
             stopped: Arc::clone(&stopped2),
         });
-        let handle2 = DeviceRunner::spawn_with_cancel(
-            driver2,
-            link2,
-            config2,
-            tx2,
-            CancelToken::new(),
-        );
+        let handle2 =
+            DeviceRunner::spawn_with_cancel(driver2, link2, config2, tx2, CancelToken::new());
 
         // Wait for at least one realtime event
         tokio::time::timeout(Duration::from_millis(500), async {
@@ -1275,8 +945,154 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(500), closed_notify2.notified())
             .await
             .expect("dropping DeviceHandle must close link");
-        assert!(stopped2.load(Ordering::Acquire), "stop_acquisition must run on handle drop");
-        assert!(closed2.load(Ordering::Acquire), "link.close must run on handle drop");
+        assert!(
+            stopped2.load(Ordering::Acquire),
+            "stop_acquisition must run on handle drop"
+        );
+        assert!(
+            closed2.load(Ordering::Acquire),
+            "link.close must run on handle drop"
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_does_not_emit_reconnected_when_on_reconnect_fails() {
+        struct FailOnReconnectDriver;
+
+        #[async_trait]
+        impl DeviceDriver for FailOnReconnectDriver {
+            fn info(&self) -> DeviceInfo {
+                DeviceInfo {
+                    name: "FailOnReconnect".into(),
+                    model: "Test".into(),
+                    kind: crate::devices::DeviceKind::Mock,
+                    channels: 16,
+                    connection_type: ConnectionType::Ble,
+                    supported_settings: Vec::new(),
+                    settings_schema: Vec::new(),
+                }
+            }
+            async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+                Err(DeviceError::Link(crate::link::LinkError::Disconnected(
+                    "drop".into(),
+                )))
+            }
+            async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+                Ok(WrappedStatusPackage::default())
+            }
+            async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+                Ok(WrappedSpectrumPackage {
+                    y_axis: Array1::zeros(16),
+                    live_time: 1.0,
+                    ..Default::default()
+                })
+            }
+            async fn on_reconnect(&self) -> Result<(), DeviceError> {
+                Err(DeviceError::Hardware("re-init handshake failed".into()))
+            }
+        }
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let config = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        }));
+        let link = Box::new(MockLink::ble_mock("BLE:FailOnReconnect"));
+        let handle = DeviceRunner::spawn(Box::new(FailOnReconnectDriver), link, tx, config);
+
+        let mut events = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(ev) = rx.recv().await {
+                let is_poll_failed = matches!(ev, DeviceEvent::PollFailed { .. });
+                events.push(ev);
+                if is_poll_failed {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for PollFailed when on_reconnect fails");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !handle.is_finished() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("runner should terminate when on_reconnect fails permanently");
+
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, DeviceEvent::Reconnected { .. })),
+            "must not emit Reconnected when on_reconnect fails"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|ev| matches!(ev, DeviceEvent::PollFailed { .. })),
+            "must emit PollFailed when on_reconnect fails"
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_emits_command_failed_on_driver_error_and_sanitizes_infinite_poll_config() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let config = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: f64::INFINITY,
+            spectrum_update_delay: f64::NAN,
+        }));
+        let driver = Box::new(TestDriver {
+            name: "CmdFailDetector".into(),
+            should_panic: false,
+        });
+        let link = Box::new(MockLink::ble_mock("BLE:CmdFailDetector"));
+        let handle = DeviceRunner::spawn(driver, link, tx, config);
+
+        handle
+            .send_command(DeviceCommand::SetCalibration(vec![0.0, 1.0]))
+            .await
+            .unwrap();
+
+        let mut saw_cmd_failed = false;
+        let mut saw_realtime = false;
+        let mut saw_panic = false;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    DeviceEvent::CommandFailed {
+                        device,
+                        command,
+                        message,
+                    } => {
+                        assert_eq!(device, "CmdFailDetector");
+                        assert_eq!(command, "set_calibration");
+                        assert!(!message.is_empty());
+                        saw_cmd_failed = true;
+                    }
+                    DeviceEvent::RealTimeUpdated { .. } => {
+                        saw_realtime = true;
+                    }
+                    DeviceEvent::TaskPanicked { .. } => {
+                        saw_panic = true;
+                    }
+                    _ => {}
+                }
+                if saw_cmd_failed && saw_realtime {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("should observe CommandFailed and RealTimeUpdated without panicking");
+
+        handle.shutdown().await;
+        assert!(!saw_panic, "infinite/NaN PollConfig must not panic runner");
+        assert!(saw_cmd_failed);
+        assert!(saw_realtime);
     }
 
     #[tokio::test]
@@ -1462,142 +1278,336 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runner_does_not_emit_reconnected_when_on_reconnect_fails() {
-        struct FailOnReconnectDriver;
-
-        #[async_trait]
-        impl DeviceDriver for FailOnReconnectDriver {
-            fn info(&self) -> DeviceInfo {
-                DeviceInfo {
-                    name: "FailOnReconnect".into(),
-                    model: "Test".into(),
-                    kind: crate::devices::DeviceKind::Mock,
-                    channels: 16,
-                    connection_type: ConnectionType::Ble,
-                    supported_settings: Vec::new(),
-                    settings_schema: Vec::new(),
-                }
-            }
-            async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-                Err(DeviceError::Link(crate::link::LinkError::Disconnected(
-                    "drop".into(),
-                )))
-            }
-            async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-                Ok(WrappedStatusPackage::default())
-            }
-            async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-                Ok(WrappedSpectrumPackage {
-                    y_axis: Array1::zeros(16),
-                    live_time: 1.0,
-                    ..Default::default()
-                })
-            }
-            async fn on_reconnect(&self) -> Result<(), DeviceError> {
-                Err(DeviceError::Hardware("re-init handshake failed".into()))
-            }
-        }
-
+    async fn test_runner_commands_config_change_and_gps() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let config = Arc::new(RwLock::new(PollConfig {
             update_loop_delay: 0.05,
             spectrum_update_delay: 0.05,
         }));
-        let link = Box::new(MockLink::ble_mock("BLE:FailOnReconnect"));
-        let handle = DeviceRunner::spawn(Box::new(FailOnReconnectDriver), link, tx, config);
+
+        let driver = Box::new(ConfigurableDriver {
+            name: "CmdDetector".into(),
+            realtime_err: std::sync::Mutex::new(None),
+            status_err: std::sync::Mutex::new(None),
+            spectrum_err: std::sync::Mutex::new(None),
+            gps_data: Some(crate::gps::GpsData::default()),
+        });
+        let link = Box::new(MockLink::ble_mock("BLE:CmdDetector"));
+        let handle = DeviceRunner::spawn(driver, link, tx, config.clone());
+
+        drop(handle.command_tx.send(DeviceCommand::ResetSpectrum).await);
+        drop(
+            handle
+                .command_tx
+                .send(DeviceCommand::StartAcquisition)
+                .await,
+        );
+        drop(handle.command_tx.send(DeviceCommand::StopAcquisition).await);
+        drop(
+            handle
+                .command_tx
+                .send(DeviceCommand::SetCalibration(vec![0.0, 1.0]))
+                .await,
+        );
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        config.write().unwrap().update_loop_delay = 0.06;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        drop(handle.command_tx.send(DeviceCommand::Shutdown).await);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(handle.is_finished());
 
         let mut events = Vec::new();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while let Some(ev) = rx.recv().await {
-                let is_poll_failed = matches!(ev, DeviceEvent::PollFailed { .. });
-                events.push(ev);
-                if is_poll_failed {
-                    break;
-                }
-            }
-        })
-        .await
-        .expect("timed out waiting for PollFailed when on_reconnect fails");
-
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while !handle.is_finished() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("runner should terminate when on_reconnect fails permanently");
-
         while let Ok(ev) = rx.try_recv() {
             events.push(ev);
         }
         assert!(
-            !events
-                .iter()
-                .any(|ev| matches!(ev, DeviceEvent::Reconnected { .. })),
-            "must not emit Reconnected when on_reconnect fails"
-        );
-        assert!(
             events
                 .iter()
-                .any(|ev| matches!(ev, DeviceEvent::PollFailed { .. })),
-            "must emit PollFailed when on_reconnect fails"
+                .any(|ev| matches!(ev, DeviceEvent::GpsUpdated { .. }))
+        );
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            DeviceEvent::DeviceStateUpdated {
+                state: DeviceState::Stopped,
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test]
+    async fn test_runner_fault_isolation_catches_panic() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let config = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        }));
+
+        let driver = Box::new(TestDriver {
+            name: "CrashingDetector".into(),
+            should_panic: true,
+        });
+        let link = Box::new(MockLink::ble_mock("BLE:CrashingDetector"));
+
+        let handle = DeviceRunner::spawn(driver, link, tx, config);
+
+        // Await runner completion
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(handle.is_finished());
+
+        let mut events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+
+        // Verify that TaskPanicked was emitted and the device state is Error
+        let panicked = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::TaskPanicked { .. }));
+        let state_err = events.iter().any(|ev| {
+            matches!(
+                ev,
+                DeviceEvent::DeviceStateUpdated {
+                    state: DeviceState::Error,
+                    ..
+                }
+            )
+        });
+
+        assert!(panicked, "TaskPanicked event must be emitted on crash");
+        assert!(state_err, "State must be updated to Error on crash");
+    }
+
+    #[tokio::test]
+    async fn test_runner_normal_telemetry() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let config = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        }));
+
+        let driver = Box::new(TestDriver {
+            name: "HealthyDetector".into(),
+            should_panic: false,
+        });
+        let link = Box::new(MockLink::ble_mock("BLE:HealthyDetector"));
+
+        let handle = DeviceRunner::spawn(driver, link, tx, config);
+
+        // Let it run for 120ms
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        handle.stop().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let mut events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+
+        let has_realtime = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::RealTimeUpdated { .. }));
+        let has_status = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::StatusUpdated { .. }));
+        let has_spectrum = events
+            .iter()
+            .any(|ev| matches!(ev, DeviceEvent::SpectrumUpdated { .. }));
+
+        assert!(has_realtime);
+        assert!(has_status);
+        assert!(has_spectrum);
+        assert!(
+            !events.iter().any(|ev| matches!(
+                ev,
+                DeviceEvent::DeviceStateUpdated {
+                    state: DeviceState::Connecting,
+                    ..
+                }
+            )),
+            "healthy runner must not emit Connecting after startup"
         );
     }
 
     #[tokio::test]
-    async fn runner_emits_command_failed_on_driver_error_and_sanitizes_infinite_poll_config() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let config = Arc::new(RwLock::new(PollConfig {
-            update_loop_delay: f64::INFINITY,
-            spectrum_update_delay: f64::NAN,
+    async fn test_runner_reconnect_success_failure_and_unrecoverable() {
+        // 1. Recoverable error -> reconnect succeeds
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        let cfg1 = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
         }));
-        let driver = Box::new(TestDriver {
-            name: "CmdFailDetector".into(),
-            should_panic: false,
+        let drv1 = Box::new(ConfigurableDriver {
+            name: "ReconnOk".into(),
+            realtime_err: std::sync::Mutex::new(Some(DeviceError::Link(
+                crate::link::LinkError::Disconnected("drop".into()),
+            ))),
+            status_err: std::sync::Mutex::new(None),
+            spectrum_err: std::sync::Mutex::new(None),
+            gps_data: None,
         });
-        let link = Box::new(MockLink::ble_mock("BLE:CmdFailDetector"));
-        let handle = DeviceRunner::spawn(driver, link, tx, config);
+        let link1 = Box::new(MockLink::ble_mock("BLE:ReconnOk"));
+        let h1 = DeviceRunner::spawn(drv1, link1, tx1, cfg1);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        h1.stop().await;
+        let mut ev1 = Vec::new();
+        while let Ok(ev) = rx1.try_recv() {
+            ev1.push(ev);
+        }
+        assert!(
+            ev1.iter()
+                .any(|ev| matches!(ev, DeviceEvent::Reconnected { .. }))
+        );
 
-        handle
-            .send_command(DeviceCommand::SetCalibration(vec![0.0, 1.0]))
-            .await
-            .unwrap();
-
-        let mut saw_cmd_failed = false;
-        let mut saw_realtime = false;
-        let mut saw_panic = false;
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while let Some(ev) = rx.recv().await {
-                match ev {
-                    DeviceEvent::CommandFailed {
-                        device,
-                        command,
-                        message,
-                    } => {
-                        assert_eq!(device, "CmdFailDetector");
-                        assert_eq!(command, "set_calibration");
-                        assert!(!message.is_empty());
-                        saw_cmd_failed = true;
-                    }
-                    DeviceEvent::RealTimeUpdated { .. } => {
-                        saw_realtime = true;
-                    }
-                    DeviceEvent::TaskPanicked { .. } => {
-                        saw_panic = true;
-                    }
-                    _ => {}
-                }
-                if saw_cmd_failed && saw_realtime {
-                    break;
-                }
+        // 2. Recoverable error -> reconnect fails -> ConnectionLost
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let cfg2 = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        }));
+        let drv2 = Box::new(ConfigurableDriver {
+            name: "ReconnFail".into(),
+            realtime_err: std::sync::Mutex::new(None),
+            status_err: std::sync::Mutex::new(Some(DeviceError::Link(
+                crate::link::LinkError::Disconnected("drop2".into()),
+            ))),
+            spectrum_err: std::sync::Mutex::new(None),
+            gps_data: None,
+        });
+        let link2 = MockLink::ble_mock("BLE:ReconnFail");
+        link2.set_fail_next_reconnect(Some(crate::link::LinkError::Disconnected("nope".into())));
+        let h2 = DeviceRunner::spawn(drv2, Box::new(link2), tx2, cfg2);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(h2.is_finished());
+        let mut ev2 = Vec::new();
+        while let Ok(ev) = rx2.try_recv() {
+            ev2.push(ev);
+        }
+        assert!(ev2.iter().any(|ev| matches!(
+            ev,
+            DeviceEvent::PollFailed {
+                state: DeviceState::ConnectionLost,
+                ..
             }
-        })
-        .await
-        .expect("should observe CommandFailed and RealTimeUpdated without panicking");
+        )));
 
-        handle.shutdown().await;
-        assert!(!saw_panic, "infinite/NaN PollConfig must not panic runner");
-        assert!(saw_cmd_failed);
-        assert!(saw_realtime);
+        // 3. Unrecoverable error in spectrum -> DeviceState::Error + PollFailed
+        let (tx3, mut rx3) = mpsc::unbounded_channel();
+        let cfg3 = Arc::new(RwLock::new(PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        }));
+        let drv3 = Box::new(ConfigurableDriver {
+            name: "Unrecov".into(),
+            realtime_err: std::sync::Mutex::new(None),
+            status_err: std::sync::Mutex::new(None),
+            spectrum_err: std::sync::Mutex::new(Some(DeviceError::Hardware("sensor fault".into()))),
+            gps_data: None,
+        });
+        let link3 = Box::new(MockLink::ble_mock("BLE:Unrecov"));
+        let h3 = DeviceRunner::spawn(drv3, link3, tx3, cfg3);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(h3.is_finished());
+        let mut ev3 = Vec::new();
+        while let Ok(ev) = rx3.try_recv() {
+            ev3.push(ev);
+        }
+        assert!(ev3.iter().any(|ev| matches!(
+            ev,
+            DeviceEvent::PollFailed {
+                state: DeviceState::Error,
+                ..
+            }
+        )));
+    }
+
+    #[async_trait]
+    impl DeviceDriver for ConfigurableDriver {
+        fn info(&self) -> DeviceInfo {
+            DeviceInfo {
+                name: self.name.clone(),
+                model: "ConfigModel".into(),
+                kind: crate::devices::DeviceKind::Mock,
+                channels: 512,
+                connection_type: ConnectionType::Ble,
+                supported_settings: Vec::new(),
+                settings_schema: Vec::new(),
+            }
+        }
+
+        async fn read_gps(&self) -> Option<crate::gps::GpsData> {
+            self.gps_data.clone()
+        }
+
+        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+            let err = self.realtime_err.lock().unwrap().take();
+            if let Some(err) = err {
+                return Err(err);
+            }
+            Ok(WrappedRealTimePackage::default())
+        }
+
+        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+            let err = self.spectrum_err.lock().unwrap().take();
+            if let Some(err) = err {
+                return Err(err);
+            }
+            Ok(WrappedSpectrumPackage {
+                y_axis: Array1::zeros(512),
+                live_time: 1.0,
+                ..Default::default()
+            })
+        }
+
+        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+            let err = self.status_err.lock().unwrap().take();
+            if let Some(err) = err {
+                return Err(err);
+            }
+            Ok(WrappedStatusPackage::default())
+        }
+    }
+
+    #[async_trait]
+    impl DeviceDriver for TestDriver {
+        fn info(&self) -> DeviceInfo {
+            DeviceInfo {
+                name: self.name.clone(),
+                model: "TestModel".into(),
+                kind: crate::devices::DeviceKind::Mock,
+                channels: 1024,
+                connection_type: ConnectionType::Ble,
+                supported_settings: Vec::new(),
+                settings_schema: Vec::new(),
+            }
+        }
+
+        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+            if self.should_panic {
+                panic!("intentional driver panic for isolation test");
+            }
+            Ok(WrappedRealTimePackage {
+                cps: 42.0,
+                dr: 0.15,
+                timestamp: 100.0,
+                ..Default::default()
+            })
+        }
+
+        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+            Ok(WrappedSpectrumPackage {
+                y_axis: Array1::zeros(1024),
+                live_time: 1.0,
+                ..Default::default()
+            })
+        }
+
+        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+            Ok(WrappedStatusPackage {
+                battery: Some(85),
+                ..Default::default()
+            })
+        }
     }
 }

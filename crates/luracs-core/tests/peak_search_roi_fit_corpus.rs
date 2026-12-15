@@ -6,43 +6,6 @@ use luracs_domain::Spectrum;
 use luracs_io::{SpeParser, SpectrumParser, TkaParser, XmlParser};
 use luracs_numerics::{PeakFinderConfig, find_peaks, find_peaks_with_config};
 
-fn spectrum_path(filename: &str) -> PathBuf {
-    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/data")
-        .join(filename);
-    if local.exists() {
-        return local;
-    }
-    if let Some(dir) = std::env::var_os("LURACS_TEST_DATA_DIR") {
-        let candidate = Path::new(&dir).join(filename);
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-    local
-}
-
-fn load_spectrum(path: &Path, filename: &str) -> Spectrum {
-    if filename.ends_with(".xml") {
-        XmlParser::open(path, false)
-            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
-            .get_spectrum()
-            .unwrap_or_else(|| panic!("{filename} had no spectrum"))
-    } else if filename.ends_with(".Spe") {
-        SpeParser::open(path)
-            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
-            .get_spectrum()
-            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
-    } else if filename.ends_with(".TKA") {
-        TkaParser::open(path)
-            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
-            .get_spectrum()
-            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
-    } else {
-        panic!("unsupported test spectrum extension: {filename}");
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 struct FittedRoiSummary {
     left: usize,
@@ -53,68 +16,6 @@ struct FittedRoiSummary {
     mu: f64,
     sigma: f64,
     area: f64,
-}
-
-fn assert_all_rois_fit_in_roi_manager(
-    file: &str,
-    mode_label: &str,
-    spec: &Spectrum,
-    peaks: &[(usize, usize, usize)],
-) -> Vec<FittedRoiSummary> {
-    let x_slice = spec.x_axis.as_slice().expect("contiguous x_axis");
-    let new_rois: Vec<NewRoi> = peaks
-        .iter()
-        .map(|&(l, _, r)| NewRoi::new(x_slice[l], x_slice[r]))
-        .collect();
-
-    let key = file.to_string();
-    let mut spectra = HashMap::from([(key.clone(), spec.clone())]);
-    let mut mgr = RoiManager::new();
-    let tags = mgr.add_and_fit_rois(new_rois, &mut spectra, true);
-    assert_eq!(tags.len(), peaks.len());
-
-    let fitted_spec = &spectra[&key];
-    let mut summary = Vec::with_capacity(tags.len());
-    for (tag, &(l, c, r)) in tags.iter().zip(peaks.iter()) {
-        let roi = fitted_spec
-            .rois
-            .get(tag)
-            .unwrap_or_else(|| panic!("{file} ({mode_label}): missing resolved ROI {tag}"));
-        let fit = roi.fit.as_ref().unwrap_or_else(|| {
-            panic!(
-                "{file} ({mode_label}): RoiManager failed to fit {tag} ch=({l},{c},{r}) bounds=[{:.2}, {:.2}]",
-                x_slice[l], x_slice[r]
-            )
-        });
-        assert!(
-            fit.a().is_finite() && fit.a() > 0.0,
-            "{file} ({mode_label}): non-positive amplitude {} on {tag}",
-            fit.a()
-        );
-        assert!(
-            fit.mu().is_finite() && fit.sigma().is_finite() && fit.sigma() > 0.0,
-            "{file} ({mode_label}): invalid mu/sigma ({}, {}) on {tag}",
-            fit.mu(),
-            fit.sigma()
-        );
-        assert!(
-            fit.peak_area.is_finite() && fit.peak_area > 0.0 && fit.peak_area_err.is_finite(),
-            "{file} ({mode_label}): invalid area {}±{} on {tag}",
-            fit.peak_area,
-            fit.peak_area_err
-        );
-        summary.push(FittedRoiSummary {
-            left: l,
-            centre: c,
-            right: r,
-            x_low: x_slice[l],
-            x_high: x_slice[r],
-            mu: fit.mu(),
-            sigma: fit.sigma(),
-            area: fit.peak_area,
-        });
-    }
-    summary
 }
 
 #[test]
@@ -241,4 +142,103 @@ fn all_corpus_peak_search_rois_converge_in_roi_manager() {
             );
         }
     }
+}
+
+fn assert_all_rois_fit_in_roi_manager(
+    file: &str,
+    mode_label: &str,
+    spec: &Spectrum,
+    peaks: &[(usize, usize, usize)],
+) -> Vec<FittedRoiSummary> {
+    let x_slice = spec.x_axis.as_slice().expect("contiguous x_axis");
+    let new_rois: Vec<NewRoi> = peaks
+        .iter()
+        .map(|&(l, _, r)| NewRoi::new(x_slice[l], x_slice[r]))
+        .collect();
+
+    let key = file.to_string();
+    let mut spectra = HashMap::from([(key.clone(), spec.clone())]);
+    let mut mgr = RoiManager::new();
+    let tags = mgr.add_and_fit_rois(new_rois, &mut spectra, true);
+    assert_eq!(tags.len(), peaks.len());
+
+    let fitted_spec = &spectra[&key];
+    let mut summary = Vec::with_capacity(tags.len());
+    for (tag, &(l, c, r)) in tags.iter().zip(peaks.iter()) {
+        let roi = fitted_spec
+            .rois
+            .get(tag)
+            .unwrap_or_else(|| panic!("{file} ({mode_label}): missing resolved ROI {tag}"));
+        let fit = roi.fit.as_ref().unwrap_or_else(|| {
+            panic!(
+                "{file} ({mode_label}): RoiManager failed to fit {tag} ch=({l},{c},{r}) bounds=[{:.2}, {:.2}]",
+                x_slice[l], x_slice[r]
+            )
+        });
+        assert!(
+            fit.a().is_finite() && fit.a() > 0.0,
+            "{file} ({mode_label}): non-positive amplitude {} on {tag}",
+            fit.a()
+        );
+        assert!(
+            fit.mu().is_finite() && fit.sigma().is_finite() && fit.sigma() > 0.0,
+            "{file} ({mode_label}): invalid mu/sigma ({}, {}) on {tag}",
+            fit.mu(),
+            fit.sigma()
+        );
+        assert!(
+            fit.peak_area.is_finite() && fit.peak_area > 0.0 && fit.peak_area_err.is_finite(),
+            "{file} ({mode_label}): invalid area {}±{} on {tag}",
+            fit.peak_area,
+            fit.peak_area_err
+        );
+        summary.push(FittedRoiSummary {
+            left: l,
+            centre: c,
+            right: r,
+            x_low: x_slice[l],
+            x_high: x_slice[r],
+            mu: fit.mu(),
+            sigma: fit.sigma(),
+            area: fit.peak_area,
+        });
+    }
+    summary
+}
+
+fn load_spectrum(path: &Path, filename: &str) -> Spectrum {
+    if filename.ends_with(".xml") {
+        XmlParser::open(path, false)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|| panic!("{filename} had no spectrum"))
+    } else if filename.ends_with(".Spe") {
+        SpeParser::open(path)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
+    } else if filename.ends_with(".TKA") {
+        TkaParser::open(path)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
+    } else {
+        panic!("unsupported test spectrum extension: {filename}");
+    }
+}
+
+fn spectrum_path(filename: &str) -> PathBuf {
+    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data")
+        .join(filename);
+    if local.exists() {
+        return local;
+    }
+    if let Some(dir) = std::env::var_os("LURACS_TEST_DATA_DIR") {
+        let candidate = Path::new(&dir).join(filename);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    local
 }

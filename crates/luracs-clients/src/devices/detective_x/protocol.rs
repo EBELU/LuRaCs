@@ -9,89 +9,6 @@ use crate::driver::{DeviceError, scale_dose_rate_to_micro_sv_per_hour};
 /// Default HTTP port for Detective X REST API.
 pub const DEFAULT_PORT: u16 = 80;
 
-/// REST API endpoint paths.
-pub mod endpoints {
-    pub const INSTRUMENT_STATUS: &str = "/remote/v1/instrumentStatus";
-    pub const SPECTRUM: &str = "/remote/v1/measurement/spectrum";
-    pub const DOSE_COUNT_RATE: &str = "/remote/v1/measurement/doseCountRate";
-    pub const CALIBRATION: &str = "/remote/v1/calibration";
-    pub const ACQ_START: &str = "/remote/v1/remote/acq/start";
-    pub const ACQ_STOP: &str = "/remote/v1/remote/acq/stop";
-    pub const ACQ_CLEAR: &str = "/remote/v1/remote/acq/clear";
-}
-
-// ---------------------------------------------------------------------------
-// JSON DTOs
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct InstrumentStatusResponse {
-    pub instrument_status: InstrumentStatusDto,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct InstrumentStatusDto {
-    pub battery: f64,
-    pub crystal_temperature: f64,
-    #[serde(default)]
-    pub coordinates: Vec<f64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct SpectrumResponse {
-    pub measurement: SpectrumMeasurementDto,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct SpectrumMeasurementDto {
-    pub spectrum: SpectrumDto,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct SpectrumDto {
-    pub channel_data: Vec<f64>,
-    pub live_time: String,
-    pub real_time: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct DoseCountRateResponse {
-    pub measurement: DoseCountMeasurementDto,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct DoseCountMeasurementDto {
-    pub count_dose_data: Vec<CountDoseItemDto>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct CountDoseItemDto {
-    pub detector_type: String,
-    pub remark: String,
-    pub dose_rate: Vec<DoseRateEntryDto>,
-    pub count_rate: CountRateEntryDto,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct DoseRateEntryDto {
-    pub unit: String,
-    pub value: f64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CountRateEntryDto {
-    pub unit: String,
-    pub value: f64,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct CalibrationResponse {
@@ -106,9 +23,124 @@ pub struct CalibrationTypeDto {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+pub struct CountDoseItemDto {
+    pub detector_type: String,
+    pub remark: String,
+    pub dose_rate: Vec<DoseRateEntryDto>,
+    pub count_rate: CountRateEntryDto,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CountRateEntryDto {
+    pub unit: String,
+    pub value: f64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DoseCountMeasurementDto {
+    pub count_dose_data: Vec<CountDoseItemDto>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DoseCountRateResponse {
+    pub measurement: DoseCountMeasurementDto,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DoseRateEntryDto {
+    pub unit: String,
+    pub value: f64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct EquationModelDto {
     pub model: String,
     pub coefficients: Vec<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct InstrumentStatusDto {
+    pub battery: f64,
+    pub crystal_temperature: f64,
+    #[serde(default)]
+    pub coordinates: Vec<f64>,
+}
+
+// ---------------------------------------------------------------------------
+// JSON DTOs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct InstrumentStatusResponse {
+    pub instrument_status: InstrumentStatusDto,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SpectrumDto {
+    pub channel_data: Vec<f64>,
+    pub live_time: String,
+    pub real_time: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SpectrumMeasurementDto {
+    pub spectrum: SpectrumDto,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SpectrumResponse {
+    pub measurement: SpectrumMeasurementDto,
+}
+
+/// Extract `(cps, dose_rate_uSv_h)` from a `DoseCountRateResponse`.
+pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64), DeviceError> {
+    let gamma_current = resp
+        .measurement
+        .count_dose_data
+        .iter()
+        .find(|item| item.detector_type == "Gamma" && item.remark == "Current")
+        .ok_or_else(|| {
+            DeviceError::Protocol("missing Gamma/Current entry in doseCountRate response".into())
+        })?;
+
+    if !gamma_current
+        .count_rate
+        .unit
+        .trim()
+        .eq_ignore_ascii_case("cps")
+    {
+        return Err(DeviceError::Protocol(format!(
+            "unexpected count rate unit: {:?}",
+            gamma_current.count_rate.unit
+        )));
+    }
+
+    let cps = gamma_current.count_rate.value;
+    if !cps.is_finite() {
+        return Err(DeviceError::Protocol(format!(
+            "non-finite count rate value: {cps}"
+        )));
+    }
+
+    let dose_rate_usv_h = gamma_current
+        .dose_rate
+        .iter()
+        .find_map(|entry| scale_dose_rate_to_micro_sv_per_hour(entry.value, &entry.unit))
+        .ok_or_else(|| {
+            DeviceError::Protocol(
+                "missing supported Sv/h dose rate entry in doseCountRate response".into(),
+            )
+        })?;
+
+    Ok((cps, dose_rate_usv_h))
 }
 
 // ---------------------------------------------------------------------------
@@ -134,9 +166,9 @@ pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
         return Err(invalid());
     }
 
-    let (date_part, time_part) = rest
-        .find(['T', 't'])
-        .map_or((rest, None), |t_idx| (&rest[..t_idx], Some(&rest[t_idx + 1..])));
+    let (date_part, time_part) = rest.find(['T', 't']).map_or((rest, None), |t_idx| {
+        (&rest[..t_idx], Some(&rest[t_idx + 1..]))
+    });
 
     if let Some(tp) = time_part
         && tp.is_empty()
@@ -211,45 +243,14 @@ pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
     Ok(total_secs)
 }
 
-/// Extract `(cps, dose_rate_uSv_h)` from a `DoseCountRateResponse`.
-pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64), DeviceError> {
-    let gamma_current = resp
-        .measurement
-        .count_dose_data
-        .iter()
-        .find(|item| item.detector_type == "Gamma" && item.remark == "Current")
-        .ok_or_else(|| {
-            DeviceError::Protocol("missing Gamma/Current entry in doseCountRate response".into())
-        })?;
+/// REST API endpoint paths.
+pub mod endpoints {
+    pub const ACQ_CLEAR: &str = "/remote/v1/remote/acq/clear";
+    pub const ACQ_START: &str = "/remote/v1/remote/acq/start";
+    pub const ACQ_STOP: &str = "/remote/v1/remote/acq/stop";
+    pub const CALIBRATION: &str = "/remote/v1/calibration";
+    pub const DOSE_COUNT_RATE: &str = "/remote/v1/measurement/doseCountRate";
 
-    if !gamma_current
-        .count_rate
-        .unit
-        .trim()
-        .eq_ignore_ascii_case("cps")
-    {
-        return Err(DeviceError::Protocol(format!(
-            "unexpected count rate unit: {:?}",
-            gamma_current.count_rate.unit
-        )));
-    }
-
-    let cps = gamma_current.count_rate.value;
-    if !cps.is_finite() {
-        return Err(DeviceError::Protocol(format!(
-            "non-finite count rate value: {cps}"
-        )));
-    }
-
-    let dose_rate_usv_h = gamma_current
-        .dose_rate
-        .iter()
-        .find_map(|entry| scale_dose_rate_to_micro_sv_per_hour(entry.value, &entry.unit))
-        .ok_or_else(|| {
-            DeviceError::Protocol(
-                "missing supported Sv/h dose rate entry in doseCountRate response".into(),
-            )
-        })?;
-
-    Ok((cps, dose_rate_usv_h))
+    pub const INSTRUMENT_STATUS: &str = "/remote/v1/instrumentStatus";
+    pub const SPECTRUM: &str = "/remote/v1/measurement/spectrum";
 }

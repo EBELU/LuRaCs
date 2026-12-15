@@ -20,8 +20,10 @@ use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, compute_dead_time_pct
 use crate::link::{LinkError, ReconnectPolicy};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_SSE_LINE_BUF_BYTES: usize = 1024 * 1024;
 const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_SSE_LINE_BUF_BYTES: usize = 1024 * 1024; // 1 MiB
+
+// 1 MiB
 
 /// IdentiFINDER R400 protocol driver.
 pub struct IdentifinderDriver {
@@ -37,77 +39,52 @@ pub struct IdentifinderDriver {
     stream_task: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl Drop for IdentifinderDriver {
-    fn drop(&mut self) {
-        self.stop_stream();
+fn apply_payload(
+    payload: &SignalRPayload,
+    rt_cache: &Mutex<WrappedRealTimePackage>,
+    status_cache: &Mutex<WrappedStatusPackage>,
+    spec_cache: &Mutex<Option<WrappedSpectrumPackage>>,
+) {
+    let now = IdentifinderDriver::current_timestamp();
+
+    {
+        let mut guard = status_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.connection_type = Some(ConnectionType::Network);
+        guard.timestamp = now;
+        drop(guard);
+    }
+
+    let misc = payload.misc.as_ref();
+    if let Some(m) = misc {
+        let live_time = protocol::parse_seconds(m.live_time.as_ref());
+        let real_time = protocol::parse_seconds(m.real_time.as_ref());
+        let dr = protocol::parse_leading_number(m.dose_rate.as_ref());
+        let cps = protocol::parse_leading_number(m.gamma_rate.as_ref());
+        let dead_time = compute_dead_time_pct(live_time, real_time);
+
+        *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage {
+            cps,
+            dr,
+            dead_time,
+            timestamp: now,
+            ..Default::default()
+        };
+    }
+
+    if let Some(counts) = payload.spectrum.as_ref() {
+        let live_time = protocol::parse_seconds(misc.and_then(|m| m.live_time.as_ref()));
+        let real_time = protocol::parse_seconds(misc.and_then(|m| m.real_time.as_ref()));
+        *spec_cache.lock().unwrap_or_else(PoisonError::into_inner) = Some(WrappedSpectrumPackage {
+            y_axis: Array1::from_vec(counts.clone()),
+            live_time,
+            real_time: Some(real_time),
+            calib_coeff: None,
+            timestamp: now,
+        });
     }
 }
 
 impl IdentifinderDriver {
-    /// Construct a new IdentiFINDER R400 driver targeting `base_url` (e.g. `"http://192.168.154.141"`).
-    pub fn new(
-        base_url: impl Into<String>,
-        device_name: impl Into<String>,
-    ) -> Result<Self, DeviceError> {
-        let base_url = base_url.into();
-        let link = Arc::new(HttpLink::new_with_probe(
-            &base_url,
-            endpoints::API,
-            ReconnectPolicy::network_default(),
-        )?);
-        Self::with_link(link, device_name)
-    }
-
-    /// Construct a new IdentiFINDER R400 driver backed by an existing shared [`HttpLink`].
-    pub fn with_link(
-        link: Arc<HttpLink>,
-        device_name: impl Into<String>,
-    ) -> Result<Self, DeviceError> {
-        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
-        let stream_client = reqwest::Client::builder()
-            .connect_timeout(COMMAND_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                DeviceError::Link(LinkError::Fatal(format!(
-                    "failed to build stream HTTP client: {e}"
-                )))
-            })?;
-
-        Ok(Self {
-            link,
-            stream_client,
-            device_name: device_name.into(),
-            sse_idle_timeout: SSE_IDLE_TIMEOUT,
-            latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
-                cps: 0.0,
-                dr: 0.0,
-                ..Default::default()
-            })),
-            latest_status: Arc::new(Mutex::new(WrappedStatusPackage {
-                connection_type: Some(ConnectionType::Network),
-                ..Default::default()
-            })),
-            latest_spectrum: Arc::new(Mutex::new(None)),
-            stream_error: Arc::new(Mutex::new(None)),
-            stream_gen: Arc::new(AtomicU64::new(0)),
-            stream_task: Mutex::new(None),
-        })
-    }
-
-    /// Override the SSE chunk idle timeout (primarily for tests).
-    #[cfg(test)]
-    #[must_use]
-    pub const fn with_sse_idle_timeout(mut self, timeout: Duration) -> Self {
-        self.sse_idle_timeout = timeout;
-        self
-    }
-
-    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
-    #[must_use]
-    pub const fn link(&self) -> &Arc<HttpLink> {
-        &self.link
-    }
-
     #[must_use]
     pub fn base_url(&self) -> &str {
         self.link.base_url()
@@ -154,8 +131,51 @@ impl IdentifinderDriver {
 
         Ok(json)
     }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
     pub async fn identify_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Identify").await
+    }
+
+    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
+    #[must_use]
+    pub const fn link(&self) -> &Arc<HttpLink> {
+        &self.link
+    }
+    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
+        if err.is_timeout() {
+            DeviceError::Link(LinkError::Timeout(COMMAND_TIMEOUT))
+        } else if err.is_connect() {
+            DeviceError::Link(LinkError::Disconnected(err.to_string()))
+        } else if let Some(status) = err.status() {
+            if matches!(status.as_u16(), 502..=504) {
+                DeviceError::Link(LinkError::Transient(format!("HTTP {status}: {err}")))
+            } else {
+                DeviceError::Hardware(format!("HTTP {status}: {err}"))
+            }
+        } else if err.is_decode() {
+            DeviceError::Protocol(format!("JSON decode error: {err}"))
+        } else {
+            DeviceError::Link(LinkError::Transient(err.to_string()))
+        }
+    }
+
+    /// Construct a new IdentiFINDER R400 driver targeting `base_url` (e.g. `"http://192.168.154.141"`).
+    pub fn new(
+        base_url: impl Into<String>,
+        device_name: impl Into<String>,
+    ) -> Result<Self, DeviceError> {
+        let base_url = base_url.into();
+        let link = Arc::new(HttpLink::new_with_probe(
+            &base_url,
+            endpoints::API,
+            ReconnectPolicy::network_default(),
+        )?);
+        Self::with_link(link, device_name)
     }
     pub async fn save_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Save").await
@@ -181,7 +201,10 @@ impl IdentifinderDriver {
             existing.abort();
         }
 
-        let my_gen = self.stream_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        let my_gen = self
+            .stream_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         *self
             .stream_error
             .lock()
@@ -304,73 +327,49 @@ impl IdentifinderDriver {
             handle.abort();
         }
     }
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
-        if err.is_timeout() {
-            DeviceError::Link(LinkError::Timeout(COMMAND_TIMEOUT))
-        } else if err.is_connect() {
-            DeviceError::Link(LinkError::Disconnected(err.to_string()))
-        } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 502..=504) {
-                DeviceError::Link(LinkError::Transient(format!("HTTP {status}: {err}")))
-            } else {
-                DeviceError::Hardware(format!("HTTP {status}: {err}"))
-            }
-        } else if err.is_decode() {
-            DeviceError::Protocol(format!("JSON decode error: {err}"))
-        } else {
-            DeviceError::Link(LinkError::Transient(err.to_string()))
-        }
-    }
-}
 
-fn apply_payload(
-    payload: &SignalRPayload,
-    rt_cache: &Mutex<WrappedRealTimePackage>,
-    status_cache: &Mutex<WrappedStatusPackage>,
-    spec_cache: &Mutex<Option<WrappedSpectrumPackage>>,
-) {
-    let now = IdentifinderDriver::current_timestamp();
+    /// Construct a new IdentiFINDER R400 driver backed by an existing shared [`HttpLink`].
+    pub fn with_link(
+        link: Arc<HttpLink>,
+        device_name: impl Into<String>,
+    ) -> Result<Self, DeviceError> {
+        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
+        let stream_client = reqwest::Client::builder()
+            .connect_timeout(COMMAND_TIMEOUT)
+            .build()
+            .map_err(|e| {
+                DeviceError::Link(LinkError::Fatal(format!(
+                    "failed to build stream HTTP client: {e}"
+                )))
+            })?;
 
-    {
-        let mut guard = status_cache.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.connection_type = Some(ConnectionType::Network);
-        guard.timestamp = now;
-        drop(guard);
+        Ok(Self {
+            link,
+            stream_client,
+            device_name: device_name.into(),
+            sse_idle_timeout: SSE_IDLE_TIMEOUT,
+            latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
+                cps: 0.0,
+                dr: 0.0,
+                ..Default::default()
+            })),
+            latest_status: Arc::new(Mutex::new(WrappedStatusPackage {
+                connection_type: Some(ConnectionType::Network),
+                ..Default::default()
+            })),
+            latest_spectrum: Arc::new(Mutex::new(None)),
+            stream_error: Arc::new(Mutex::new(None)),
+            stream_gen: Arc::new(AtomicU64::new(0)),
+            stream_task: Mutex::new(None),
+        })
     }
 
-    let misc = payload.misc.as_ref();
-    if let Some(m) = misc {
-        let live_time = protocol::parse_seconds(m.live_time.as_ref());
-        let real_time = protocol::parse_seconds(m.real_time.as_ref());
-        let dr = protocol::parse_leading_number(m.dose_rate.as_ref());
-        let cps = protocol::parse_leading_number(m.gamma_rate.as_ref());
-        let dead_time = compute_dead_time_pct(live_time, real_time);
-
-        *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage {
-            cps,
-            dr,
-            dead_time,
-            timestamp: now,
-            ..Default::default()
-        };
-    }
-
-    if let Some(counts) = payload.spectrum.as_ref() {
-        let live_time = protocol::parse_seconds(misc.and_then(|m| m.live_time.as_ref()));
-        let real_time = protocol::parse_seconds(misc.and_then(|m| m.real_time.as_ref()));
-        *spec_cache.lock().unwrap_or_else(PoisonError::into_inner) = Some(WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(counts.clone()),
-            live_time,
-            real_time: Some(real_time),
-            calib_coeff: None,
-            timestamp: now,
-        });
+    /// Override the SSE chunk idle timeout (primarily for tests).
+    #[cfg(test)]
+    #[must_use]
+    pub const fn with_sse_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.sse_idle_timeout = timeout;
+        self
     }
 }
 
@@ -388,19 +387,25 @@ impl DeviceDriver for IdentifinderDriver {
         }
     }
 
+    async fn on_reconnect(&self) -> Result<(), DeviceError> {
+        self.stop_stream();
+        *self
+            .latest_realtime
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage::default();
+        *self
+            .latest_spectrum
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        drop(self.command("Start").await?);
+        self.start_stream();
+        Ok(())
+    }
+
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
         self.check_stream_health()?;
         Ok(self
             .latest_realtime
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
-    }
-
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        self.check_stream_health()?;
-        Ok(self
-            .latest_status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone())
@@ -422,18 +427,21 @@ impl DeviceDriver for IdentifinderDriver {
             }))
     }
 
-    async fn on_reconnect(&self) -> Result<(), DeviceError> {
-        self.stop_stream();
-        *self
-            .latest_realtime
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        self.check_stream_health()?;
+        Ok(self
+            .latest_status
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage::default();
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        drop(self.command("Clear").await?);
         *self
             .latest_spectrum
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        drop(self.command("Start").await?);
-        self.start_stream();
         Ok(())
     }
 
@@ -449,13 +457,10 @@ impl DeviceDriver for IdentifinderDriver {
         drop(res?);
         Ok(())
     }
+}
 
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        drop(self.command("Clear").await?);
-        *self
-            .latest_spectrum
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-        Ok(())
+impl Drop for IdentifinderDriver {
+    fn drop(&mut self) {
+        self.stop_stream();
     }
 }

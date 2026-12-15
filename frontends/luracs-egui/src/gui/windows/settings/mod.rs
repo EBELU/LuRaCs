@@ -13,6 +13,12 @@
 //! Fields whose new value only takes effect on next launch
 //! (`logging.buffer_length` today) trigger a restart-required modal on Apply.
 
+mod draft;
+mod sections;
+mod shortcuts;
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -29,15 +35,9 @@ use luracs_core::theme::ThemeManager;
 
 use super::detector_settings::{DeviceSettingsDraft, render_detector_settings_pane};
 
-mod draft;
-mod sections;
-mod shortcuts;
-#[cfg(test)]
-mod tests;
-
-use draft::SettingsDraft;
 #[cfg(test)]
 use draft::DrawMode;
+use draft::SettingsDraft;
 #[cfg(test)]
 use sections::color_scheme_label;
 use sections::section;
@@ -58,6 +58,123 @@ pub enum AppSettingsSection {
     Spectrogram,
     Logging,
     Layouts,
+}
+
+pub(super) enum LayoutFileResult {
+    Export(Option<PathBuf>),
+    Import(Option<PathBuf>),
+}
+
+pub struct SettingsDialog {
+    /// Whether the window should be shown. The window's X button and the
+    /// Cancel button both flip this to `false`; the `open_with` constructor
+    /// flips it back to `true` after refreshing the draft.
+    pub open: bool,
+    draft: SettingsDraft,
+    committed_theme_name: String,
+    committed_appearance: crate::theme_egui::CraftAppearance,
+    committed_font_size: u32,
+    live_preview_dirty: bool,
+    shortcut_filter: String,
+    capturing_command: Option<&'static str>,
+    selected_nav: SettingsNavSelection,
+    device_drafts: HashMap<String, DeviceSettingsDraft>,
+    layout_file_slot: PendingFileSlot<LayoutFileResult>,
+    pub gui_actions: crate::gui::GuiActionQueue,
+    #[cfg(test)]
+    last_sidebar_rect: egui::Rect,
+    #[cfg(test)]
+    last_content_rect: egui::Rect,
+}
+
+/// Active item in the two-pane Settings window sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsNavSelection {
+    App(AppSettingsSection),
+    Detector(String),
+}
+
+// ===========================================================================
+// Helpers
+// ===========================================================================
+
+/// Render a full-width Craft sidebar navigation row with rounded hover/selection highlight,
+/// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
+/// truncation with hover tooltip.
+fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let enabled = ui.is_enabled();
+    let height = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(tokens.typography.body + 10.0);
+    let width = ui.available_width().max(1.0);
+    let (rect, mut response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+
+    let mut elided = false;
+    if ui.is_rect_visible(rect) {
+        let cr =
+            egui::CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
+        let bg = if selected {
+            tokens.colors.accent.selected
+        } else if enabled && response.is_pointer_button_down_on() {
+            tokens.colors.state.pressed
+        } else if enabled && response.hovered() {
+            tokens.colors.state.hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, cr, bg);
+        }
+        if selected {
+            let accent_bar = egui::Rect::from_min_max(
+                egui::pos2(rect.left(), rect.top() + 3.0),
+                egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0),
+            );
+            ui.painter().rect_filled(
+                accent_bar,
+                egui::CornerRadius::ZERO,
+                tokens.colors.accent.accent,
+            );
+        }
+        if enabled && response.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                cr,
+                egui::Stroke::new(1.5, tokens.colors.accent.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let fg = if !enabled {
+            tokens.colors.text.disabled
+        } else if selected || response.hovered() {
+            tokens.colors.text.primary
+        } else {
+            tokens.colors.text.muted
+        };
+        let text_left = rect.left() + 10.0;
+        let avail_w = (rect.right() - 6.0 - text_left).max(1.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(egui::FontId::proportional(tokens.typography.body), fg),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(avail_w);
+        let galley = ui.painter().layout_job(job);
+        elided = galley.elided;
+        let text_pos = egui::pos2(text_left, galley.size().y.mul_add(-0.5, rect.center().y));
+        ui.painter().galley(text_pos, galley, fg);
+    }
+
+    if elided {
+        response = response.on_hover_text(label);
+    }
+
+    response
 }
 
 impl AppSettingsSection {
@@ -92,547 +209,8 @@ impl AppSettingsSection {
     }
 }
 
-pub(super) enum LayoutFileResult {
-    Export(Option<PathBuf>),
-    Import(Option<PathBuf>),
-}
-
-/// Active item in the two-pane Settings window sidebar.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettingsNavSelection {
-    App(AppSettingsSection),
-    Detector(String),
-}
-
-pub struct SettingsDialog {
-    /// Whether the window should be shown. The window's X button and the
-    /// Cancel button both flip this to `false`; the `open_with` constructor
-    /// flips it back to `true` after refreshing the draft.
-    pub open: bool,
-    draft: SettingsDraft,
-    committed_theme_name: String,
-    committed_appearance: crate::theme_egui::CraftAppearance,
-    committed_font_size: u32,
-    live_preview_dirty: bool,
-    shortcut_filter: String,
-    capturing_command: Option<&'static str>,
-    selected_nav: SettingsNavSelection,
-    device_drafts: HashMap<String, DeviceSettingsDraft>,
-    layout_file_slot: PendingFileSlot<LayoutFileResult>,
-    pub gui_actions: crate::gui::GuiActionQueue,
-    #[cfg(test)]
-    last_sidebar_rect: egui::Rect,
-    #[cfg(test)]
-    last_content_rect: egui::Rect,
-}
-
 impl SettingsDialog {
     pub const VIEWPORT_ID: &'static str = VIEWPORT_ID;
-
-    pub fn new() -> Self {
-        // Populate with defaults so `render` is well-defined before the
-        // first `open_with` call. The draft is re-synced on every open.
-        Self {
-            open: false,
-            draft: SettingsDraft::default(),
-            committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
-            committed_appearance: crate::theme_egui::CraftAppearance::default(),
-            committed_font_size: luracs_core::settings::Theme::default().font_size,
-            live_preview_dirty: false,
-            shortcut_filter: String::new(),
-            capturing_command: None,
-            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
-            device_drafts: HashMap::new(),
-            layout_file_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
-            #[cfg(test)]
-            last_sidebar_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
-            last_content_rect: egui::Rect::NOTHING,
-        }
-    }
-
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(crate) fn new_with(settings: &Settings) -> Self {
-        let draft = SettingsDraft::from_settings(settings);
-        Self {
-            open: false,
-            committed_theme_name: draft.theme_name.clone(),
-            committed_appearance: draft.appearance,
-            committed_font_size: draft.font_size,
-            draft,
-            live_preview_dirty: false,
-            shortcut_filter: String::new(),
-            capturing_command: None,
-            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
-            device_drafts: HashMap::new(),
-            layout_file_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
-            #[cfg(test)]
-            last_sidebar_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
-            last_content_rect: egui::Rect::NOTHING,
-        }
-    }
-
-    /// Open the dialog, refreshing the draft from the current settings.
-    /// Call this from a menu-item handler.
-    pub fn open_with(&mut self, settings: &Settings) {
-        self.draft = SettingsDraft::from_settings(settings);
-        self.committed_theme_name = self.draft.theme_name.clone();
-        self.committed_appearance = self.draft.appearance;
-        self.committed_font_size = self.draft.font_size;
-        self.live_preview_dirty = false;
-        self.capturing_command = None;
-        self.open = true;
-    }
-
-    /// Open the dialog directly to a connected detector's subcategory.
-    pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
-        if !self.open {
-            self.draft = SettingsDraft::from_settings(settings);
-            self.committed_theme_name = self.draft.theme_name.clone();
-            self.committed_appearance = self.draft.appearance;
-            self.committed_font_size = self.draft.font_size;
-            self.live_preview_dirty = false;
-            self.capturing_command = None;
-        }
-        self.selected_nav = SettingsNavSelection::Detector(device_name);
-        self.open = true;
-    }
-
-    /// Returns `true` while the Shortcuts pane is actively capturing a keypress.
-    #[must_use]
-    pub const fn is_capturing_shortcut(&self) -> bool {
-        self.open && self.capturing_command.is_some()
-    }
-
-    fn is_dirty(&self, s: &Settings) -> bool {
-        self.draft != SettingsDraft::from_settings(s)
-    }
-
-    // -----------------------------------------------------------------------
-    // Render
-    // -----------------------------------------------------------------------
-
-    /// Render the window. No-ops when `open` is `false`.
-    pub fn render(
-        &mut self,
-        ui: &egui::Ui,
-        settings: &SharedSettings,
-        theme_manager: &ThemeManager,
-        run_manager: &RunManager,
-        modal_stack: &mut Vec<Modal>,
-    ) {
-        let mut effects = SettingsSideEffects::default();
-        self.poll_layout_file_dialog();
-        if !self.open {
-            return;
-        }
-
-        let layouts_path = {
-            let s = settings.read_settings();
-            LayoutStore::layouts_path_from_persistence(&s.paths.persistence_file)
-        };
-
-        let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-
-        let dirty = self.is_dirty(&settings.read_settings());
-        let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
-        let cancel_label = if dirty { "Cancel" } else { "Close" };
-
-        let mut apply_clicked = false;
-        let mut cancel_clicked = false;
-        let mut close_from_modal = false;
-
-        let outcome = ViewportShell::new(
-            VIEWPORT_ID,
-            "Settings",
-            WindowPolicy::Resizable {
-                default: [720.0, 560.0],
-                min: [600.0, 460.0],
-            },
-        )
-        .dirty(dirty)
-        .modal_open(modal_open)
-        .show(
-            ui,
-            |ui| {
-                if dirty && ui.input(|i| i.viewport().close_requested()) {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                }
-
-                self.render_two_pane_content(
-                    ui,
-                    theme_manager.registry(),
-                    run_manager,
-                    &layouts_path,
-                    modal_open,
-                );
-
-                if matches!(
-                    crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
-                    Some(ConfirmAction::DiscardSettingsChanges)
-                ) {
-                    close_from_modal = true;
-                }
-            },
-            |_| {},
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
-                    if ui.button(cancel_label).clicked() {
-                        cancel_clicked = true;
-                    }
-                    if ui.add_enabled(dirty, egui::Button::new("Apply")).clicked() {
-                        apply_clicked = true;
-                    }
-                });
-            },
-        );
-
-        if apply_clicked {
-            effects = self.apply(ui, settings, theme_manager.registry(), modal_stack);
-        }
-        if !modal_open
-            && (cancel_clicked || outcome.close_requested)
-            && self.request_cancel(settings, modal_stack)
-        {
-            self.discard_and_close(ui.ctx(), theme_manager.registry());
-        }
-        if close_from_modal {
-            self.discard_and_close(ui.ctx(), theme_manager.registry());
-        }
-        if effects.color_scheme.is_some()
-            || effects.spectrogram_history_len.is_some()
-            || effects.keybindings.is_some()
-        {
-            self.gui_actions
-                .push(crate::gui::GuiAction::SettingsApplied(effects));
-        }
-    }
-
-    /// Returns `true` when the Settings dialog is open and has an active
-    /// unapplied appearance live preview.
-    #[must_use]
-    pub const fn has_live_preview(&self) -> bool {
-        self.open && self.live_preview_dirty
-    }
-
-    /// Keep `committed_theme_name` in sync when an external theme change occurs
-    /// so canceling an active live preview reverts to the latest active theme.
-    pub fn sync_external_theme_change(&mut self, theme_name: &str) {
-        self.committed_theme_name = theme_name.to_owned();
-    }
-
-    /// Revert any active live preview, clear shortcut capture, and close the dialog.
-    pub(crate) fn discard_and_close(
-        &mut self,
-        ctx: &egui::Context,
-        registry: &luracs_core::theme::ThemeRegistry,
-    ) {
-        self.revert_live_preview(ctx, registry);
-        self.capturing_command = None;
-        self.open = false;
-    }
-
-    pub(crate) fn revert_live_preview(
-        &mut self,
-        ctx: &egui::Context,
-        registry: &luracs_core::theme::ThemeRegistry,
-    ) {
-        if self.live_preview_dirty {
-            if let Some(theme_def) = registry
-                .get(&self.committed_theme_name)
-                .or_else(|| registry.iter().next())
-            {
-                crate::theme_egui::apply_appearance(
-                    ctx,
-                    theme_def,
-                    self.committed_appearance,
-                    self.committed_font_size as f32,
-                );
-            }
-            self.live_preview_dirty = false;
-        }
-    }
-
-    pub fn poll_layout_file_dialog(&mut self) {
-        let Some(result) = self.layout_file_slot.take_ready() else {
-            return;
-        };
-        match result {
-            LayoutFileResult::Export(Some(path)) => {
-                self.gui_actions
-                    .push(crate::gui::GuiAction::ExportLayouts(path));
-            }
-            LayoutFileResult::Import(Some(path)) => {
-                self.gui_actions
-                    .push(crate::gui::GuiAction::ImportLayouts(path));
-            }
-            LayoutFileResult::Export(None) | LayoutFileResult::Import(None) => {}
-        }
-    }
-
-    fn render_two_pane_content(
-        &mut self,
-        ui: &mut egui::Ui,
-        registry: &luracs_core::theme::ThemeRegistry,
-        run_manager: &RunManager,
-        layouts_path: &Path,
-        modal_open: bool,
-    ) {
-        let mut connected = run_manager.list_devices();
-        connected.sort();
-
-        // Prune drafts for disconnected devices and fall back cleanly if the selected
-        // detector disconnected while the dialog was open.
-        self.device_drafts
-            .retain(|name, _| connected.iter().any(|c| c == name));
-        if let SettingsNavSelection::Detector(ref active_dev) = self.selected_nav
-            && !connected.iter().any(|c| c == active_dev)
-        {
-            self.selected_nav = SettingsNavSelection::App(AppSettingsSection::Theme);
-        }
-
-        let metrics = UiMetrics::from_ui(ui);
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-        let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
-        let active_nav = self.selected_nav.clone();
-        let mut next_nav: Option<SettingsNavSelection> = None;
-        #[cfg(test)]
-        let mut sidebar_rect = egui::Rect::NOTHING;
-        #[cfg(test)]
-        let mut content_rect = egui::Rect::NOTHING;
-
-        ui.add_enabled_ui(!modal_open, |ui| {
-            Split::horizontal("settings_two_pane")
-                .resizable(true)
-                .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                    let pane_rect = ui.max_rect();
-                    #[cfg(test)]
-                    {
-                        sidebar_rect = pane_rect;
-                    }
-                    ui.painter()
-                        .rect_filled(pane_rect, egui::CornerRadius::ZERO, tokens.colors.surface.chrome);
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(pane_rect.right(), pane_rect.top()),
-                            egui::pos2(pane_rect.right(), pane_rect.bottom()),
-                        ],
-                        egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider),
-                    );
-                    egui::Frame::NONE
-                        .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("APPLICATION")
-                                    .size(tokens.typography.small.max(10.5))
-                                    .strong()
-                                    .color(tokens.colors.text.muted),
-                            );
-                            ui.add_space(4.0);
-                            for sec in AppSettingsSection::ALL {
-                                let is_sel = active_nav == SettingsNavSelection::App(sec);
-                                if settings_nav_item(ui, is_sel, sec.label()).clicked() {
-                                    next_nav = Some(SettingsNavSelection::App(sec));
-                                }
-                            }
-
-                            ui.add_space(8.0);
-                            luracs_ui_kit::Divider::horizontal().show(ui);
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new("CONNECTED DETECTORS")
-                                    .size(tokens.typography.small.max(10.5))
-                                    .strong()
-                                    .color(tokens.colors.text.muted),
-                            );
-                            ui.add_space(4.0);
-                            if connected.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("None connected")
-                                        .color(tokens.colors.text.muted),
-                                );
-                            } else {
-                                for name in &connected {
-                                    let is_sel = matches!(
-                                        &active_nav,
-                                        SettingsNavSelection::Detector(sel) if sel == name
-                                    );
-                                    let model_suffix = run_manager
-                                        .get_device(name)
-                                        .map_or_else(String::new, |d| format!(" ({})", d.model));
-                                    let label = format!("{name}{model_suffix}");
-                                    if settings_nav_item(ui, is_sel, &label).clicked() {
-                                        next_nav =
-                                            Some(SettingsNavSelection::Detector(name.clone()));
-                                    }
-                                }
-                            }
-                        });
-                })
-                .pane(
-                    SizeSpec::Fill { min: 240.0 },
-                    ScrollMode::Vertical,
-                    |ui| {
-                        #[cfg(test)]
-                        {
-                            content_rect = ui.max_rect();
-                        }
-                        match &active_nav {
-                            SettingsNavSelection::App(sec) => {
-                                self.render_single_app_section(*sec, registry, layouts_path, ui);
-                            }
-                            SettingsNavSelection::Detector(name) => {
-                                if let Some(dev) = run_manager.get_device(name) {
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Detector settings commit live to the device.",
-                                        )
-                                        .small()
-                                        .color(tokens.colors.text.muted),
-                                    );
-                                    ui.add_space(metrics.gap.y);
-                                    let draft =
-                                        self.device_drafts.entry(name.clone()).or_default();
-                                    render_detector_settings_pane(
-                                        ui,
-                                        &dev,
-                                        draft,
-                                        run_manager,
-                                        &mut self.gui_actions,
-                                    );
-                                } else {
-                                    ui.label(
-                                        egui::RichText::new("Detector disconnected.")
-                                            .color(tokens.colors.text.muted),
-                                    );
-                                }
-                            }
-                        }
-                    },
-                )
-                .show(ui);
-        });
-
-        #[cfg(test)]
-        {
-            self.last_sidebar_rect = sidebar_rect;
-            self.last_content_rect = content_rect;
-        }
-
-        if let Some(nav) = next_nav {
-            if nav != self.selected_nav {
-                self.capturing_command = None;
-            }
-            self.selected_nav = nav;
-        }
-    }
-
-    fn render_single_app_section(
-        &mut self,
-        sec: AppSettingsSection,
-        registry: &luracs_core::theme::ThemeRegistry,
-        layouts_path: &Path,
-        ui: &mut egui::Ui,
-    ) {
-        section(ui, sec.label(), |ui| match sec {
-            AppSettingsSection::Theme => self.render_theme_with_registry(registry, ui),
-            AppSettingsSection::Shortcuts => self.render_shortcuts(ui),
-            AppSettingsSection::Plotting => self.render_plotting(ui),
-            AppSettingsSection::Importing => self.render_importing(ui),
-            AppSettingsSection::Scanning => self.render_scanning(ui),
-            AppSettingsSection::Gps => self.render_gps(ui),
-            AppSettingsSection::Optimizer => self.render_optimizer(ui),
-            AppSettingsSection::RealTime => self.render_real_time(ui),
-            AppSettingsSection::Spectrogram => self.render_spectrogram(ui),
-            AppSettingsSection::Logging => self.render_logging(ui),
-            AppSettingsSection::Layouts => self.render_layouts(layouts_path, ui),
-        });
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn render_sections_with_registry(
-        &mut self,
-        registry: &luracs_core::theme::ThemeRegistry,
-        ui: &mut egui::Ui,
-    ) {
-        // ---- Theme ----
-        section(ui, "Theme", |ui| {
-            self.render_theme_with_registry(registry, ui);
-        });
-
-        // ---- Plotting ----
-        section(ui, "Plotting", |ui| {
-            self.render_plotting(ui);
-        });
-
-        // ---- Importing ----
-        section(ui, "Importing", |ui| {
-            self.render_importing(ui);
-        });
-
-        // ---- Scanning ----
-        section(ui, "Scanning", |ui| {
-            self.render_scanning(ui);
-        });
-
-        // ---- GPS ----
-        section(ui, "GPS & map", |ui| {
-            self.render_gps(ui);
-        });
-
-        // ---- Optimizer ----
-        section(ui, "Optimizer", |ui| {
-            self.render_optimizer(ui);
-        });
-
-        // ---- Real-time ----
-        section(ui, "Real-time values", |ui| {
-            self.render_real_time(ui);
-        });
-
-        // ---- Spectrogram ----
-        section(ui, "Spectrogram", |ui| {
-            self.render_spectrogram(ui);
-        });
-
-        // ---- Logging ----
-        section(ui, "Logging", |ui| {
-            self.render_logging(ui);
-        });
-    }
-
-    pub fn request_cancel(
-        &mut self,
-        settings: &SharedSettings,
-        modal_stack: &mut Vec<Modal>,
-    ) -> bool {
-        self.capturing_command = None;
-        let settings_guard = settings.read_settings();
-        let dirty = self.is_dirty(&settings_guard);
-        drop(settings_guard);
-
-        if !dirty {
-            return true; // clean → close immediately
-        }
-
-        let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        if !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id) {
-            modal_stack.push(Modal::new(
-                viewport_id,
-                ModalKind::Confirm(ConfirmModal::new(
-                    "Discard changes?",
-                    "You have unapplied changes. Discard them and close the settings window?",
-                    ConfirmAction::DiscardSettingsChanges,
-                )),
-            ));
-        }
-        false // keep dialog open until the modal decides
-    }
 
     // -----------------------------------------------------------------------
     // Apply
@@ -704,8 +282,7 @@ impl SettingsDialog {
             }
             if appearance_changed {
                 let scheme_val = Some(
-                    crate::theme_egui::format_craft_scheme(self.draft.appearance.scheme)
-                        .to_owned(),
+                    crate::theme_egui::format_craft_scheme(self.draft.appearance.scheme).to_owned(),
                 );
                 if s.theme.craft_scheme != scheme_val {
                     put!(Category::Theme, "craft_scheme", scheme_val);
@@ -991,6 +568,509 @@ impl SettingsDialog {
         }
         effects
     }
+
+    /// Revert any active live preview, clear shortcut capture, and close the dialog.
+    pub(crate) fn discard_and_close(
+        &mut self,
+        ctx: &egui::Context,
+        registry: &luracs_core::theme::ThemeRegistry,
+    ) {
+        self.revert_live_preview(ctx, registry);
+        self.capturing_command = None;
+        self.open = false;
+    }
+
+    /// Returns `true` when the Settings dialog is open and has an active
+    /// unapplied appearance live preview.
+    #[must_use]
+    pub const fn has_live_preview(&self) -> bool {
+        self.open && self.live_preview_dirty
+    }
+
+    /// Returns `true` while the Shortcuts pane is actively capturing a keypress.
+    #[must_use]
+    pub const fn is_capturing_shortcut(&self) -> bool {
+        self.open && self.capturing_command.is_some()
+    }
+
+    fn is_dirty(&self, s: &Settings) -> bool {
+        self.draft != SettingsDraft::from_settings(s)
+    }
+
+    pub fn new() -> Self {
+        // Populate with defaults so `render` is well-defined before the
+        // first `open_with` call. The draft is re-synced on every open.
+        Self {
+            open: false,
+            draft: SettingsDraft::default(),
+            committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
+            committed_appearance: crate::theme_egui::CraftAppearance::default(),
+            committed_font_size: luracs_core::settings::Theme::default().font_size,
+            live_preview_dirty: false,
+            shortcut_filter: String::new(),
+            capturing_command: None,
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            device_drafts: HashMap::new(),
+            layout_file_slot: PendingFileSlot::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
+            #[cfg(test)]
+            last_sidebar_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_content_rect: egui::Rect::NOTHING,
+        }
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn new_with(settings: &Settings) -> Self {
+        let draft = SettingsDraft::from_settings(settings);
+        Self {
+            open: false,
+            committed_theme_name: draft.theme_name.clone(),
+            committed_appearance: draft.appearance,
+            committed_font_size: draft.font_size,
+            draft,
+            live_preview_dirty: false,
+            shortcut_filter: String::new(),
+            capturing_command: None,
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            device_drafts: HashMap::new(),
+            layout_file_slot: PendingFileSlot::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
+            #[cfg(test)]
+            last_sidebar_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_content_rect: egui::Rect::NOTHING,
+        }
+    }
+
+    /// Open the dialog directly to a connected detector's subcategory.
+    pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
+        if !self.open {
+            self.draft = SettingsDraft::from_settings(settings);
+            self.committed_theme_name = self.draft.theme_name.clone();
+            self.committed_appearance = self.draft.appearance;
+            self.committed_font_size = self.draft.font_size;
+            self.live_preview_dirty = false;
+            self.capturing_command = None;
+        }
+        self.selected_nav = SettingsNavSelection::Detector(device_name);
+        self.open = true;
+    }
+
+    /// Open the dialog, refreshing the draft from the current settings.
+    /// Call this from a menu-item handler.
+    pub fn open_with(&mut self, settings: &Settings) {
+        self.draft = SettingsDraft::from_settings(settings);
+        self.committed_theme_name = self.draft.theme_name.clone();
+        self.committed_appearance = self.draft.appearance;
+        self.committed_font_size = self.draft.font_size;
+        self.live_preview_dirty = false;
+        self.capturing_command = None;
+        self.open = true;
+    }
+
+    pub fn poll_layout_file_dialog(&mut self) {
+        let Some(result) = self.layout_file_slot.take_ready() else {
+            return;
+        };
+        match result {
+            LayoutFileResult::Export(Some(path)) => {
+                self.gui_actions
+                    .push(crate::gui::GuiAction::ExportLayouts(path));
+            }
+            LayoutFileResult::Import(Some(path)) => {
+                self.gui_actions
+                    .push(crate::gui::GuiAction::ImportLayouts(path));
+            }
+            LayoutFileResult::Export(None) | LayoutFileResult::Import(None) => {}
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Render
+    // -----------------------------------------------------------------------
+
+    /// Render the window. No-ops when `open` is `false`.
+    pub fn render(
+        &mut self,
+        ui: &egui::Ui,
+        settings: &SharedSettings,
+        theme_manager: &ThemeManager,
+        run_manager: &RunManager,
+        modal_stack: &mut Vec<Modal>,
+    ) {
+        let mut effects = SettingsSideEffects::default();
+        self.poll_layout_file_dialog();
+        if !self.open {
+            return;
+        }
+
+        let layouts_path = {
+            let s = settings.read_settings();
+            LayoutStore::layouts_path_from_persistence(&s.paths.persistence_file)
+        };
+
+        let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
+
+        let dirty = self.is_dirty(&settings.read_settings());
+        let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
+        let cancel_label = if dirty { "Cancel" } else { "Close" };
+
+        let mut apply_clicked = false;
+        let mut cancel_clicked = false;
+        let mut close_from_modal = false;
+
+        let outcome = ViewportShell::new(
+            VIEWPORT_ID,
+            "Settings",
+            WindowPolicy::Resizable {
+                default: [720.0, 560.0],
+                min: [600.0, 460.0],
+            },
+        )
+        .dirty(dirty)
+        .modal_open(modal_open)
+        .show(
+            ui,
+            |ui| {
+                if dirty && ui.input(|i| i.viewport().close_requested()) {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+
+                self.render_two_pane_content(
+                    ui,
+                    theme_manager.registry(),
+                    run_manager,
+                    &layouts_path,
+                    modal_open,
+                );
+
+                if matches!(
+                    crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
+                    Some(ConfirmAction::DiscardSettingsChanges)
+                ) {
+                    close_from_modal = true;
+                }
+            },
+            |_| {},
+            |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    if ui.button(cancel_label).clicked() {
+                        cancel_clicked = true;
+                    }
+                    if ui.add_enabled(dirty, egui::Button::new("Apply")).clicked() {
+                        apply_clicked = true;
+                    }
+                });
+            },
+        );
+
+        if apply_clicked {
+            effects = self.apply(ui, settings, theme_manager.registry(), modal_stack);
+        }
+        if !modal_open
+            && (cancel_clicked || outcome.close_requested)
+            && self.request_cancel(settings, modal_stack)
+        {
+            self.discard_and_close(ui.ctx(), theme_manager.registry());
+        }
+        if close_from_modal {
+            self.discard_and_close(ui.ctx(), theme_manager.registry());
+        }
+        if effects.color_scheme.is_some()
+            || effects.spectrogram_history_len.is_some()
+            || effects.keybindings.is_some()
+        {
+            self.gui_actions
+                .push(crate::gui::GuiAction::SettingsApplied(effects));
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn render_sections_with_registry(
+        &mut self,
+        registry: &luracs_core::theme::ThemeRegistry,
+        ui: &mut egui::Ui,
+    ) {
+        // ---- Theme ----
+        section(ui, "Theme", |ui| {
+            self.render_theme_with_registry(registry, ui);
+        });
+
+        // ---- Plotting ----
+        section(ui, "Plotting", |ui| {
+            self.render_plotting(ui);
+        });
+
+        // ---- Importing ----
+        section(ui, "Importing", |ui| {
+            self.render_importing(ui);
+        });
+
+        // ---- Scanning ----
+        section(ui, "Scanning", |ui| {
+            self.render_scanning(ui);
+        });
+
+        // ---- GPS ----
+        section(ui, "GPS & map", |ui| {
+            self.render_gps(ui);
+        });
+
+        // ---- Optimizer ----
+        section(ui, "Optimizer", |ui| {
+            self.render_optimizer(ui);
+        });
+
+        // ---- Real-time ----
+        section(ui, "Real-time values", |ui| {
+            self.render_real_time(ui);
+        });
+
+        // ---- Spectrogram ----
+        section(ui, "Spectrogram", |ui| {
+            self.render_spectrogram(ui);
+        });
+
+        // ---- Logging ----
+        section(ui, "Logging", |ui| {
+            self.render_logging(ui);
+        });
+    }
+
+    fn render_single_app_section(
+        &mut self,
+        sec: AppSettingsSection,
+        registry: &luracs_core::theme::ThemeRegistry,
+        layouts_path: &Path,
+        ui: &mut egui::Ui,
+    ) {
+        section(ui, sec.label(), |ui| match sec {
+            AppSettingsSection::Theme => self.render_theme_with_registry(registry, ui),
+            AppSettingsSection::Shortcuts => self.render_shortcuts(ui),
+            AppSettingsSection::Plotting => self.render_plotting(ui),
+            AppSettingsSection::Importing => self.render_importing(ui),
+            AppSettingsSection::Scanning => self.render_scanning(ui),
+            AppSettingsSection::Gps => self.render_gps(ui),
+            AppSettingsSection::Optimizer => self.render_optimizer(ui),
+            AppSettingsSection::RealTime => self.render_real_time(ui),
+            AppSettingsSection::Spectrogram => self.render_spectrogram(ui),
+            AppSettingsSection::Logging => self.render_logging(ui),
+            AppSettingsSection::Layouts => self.render_layouts(layouts_path, ui),
+        });
+    }
+
+    fn render_two_pane_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        registry: &luracs_core::theme::ThemeRegistry,
+        run_manager: &RunManager,
+        layouts_path: &Path,
+        modal_open: bool,
+    ) {
+        let mut connected = run_manager.list_devices();
+        connected.sort();
+
+        // Prune drafts for disconnected devices and fall back cleanly if the selected
+        // detector disconnected while the dialog was open.
+        self.device_drafts
+            .retain(|name, _| connected.iter().any(|c| c == name));
+        if let SettingsNavSelection::Detector(ref active_dev) = self.selected_nav
+            && !connected.iter().any(|c| c == active_dev)
+        {
+            self.selected_nav = SettingsNavSelection::App(AppSettingsSection::Theme);
+        }
+
+        let metrics = UiMetrics::from_ui(ui);
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
+        let active_nav = self.selected_nav.clone();
+        let mut next_nav: Option<SettingsNavSelection> = None;
+        #[cfg(test)]
+        let mut sidebar_rect = egui::Rect::NOTHING;
+        #[cfg(test)]
+        let mut content_rect = egui::Rect::NOTHING;
+
+        ui.add_enabled_ui(!modal_open, |ui| {
+            Split::horizontal("settings_two_pane")
+                .resizable(true)
+                .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
+                    let pane_rect = ui.max_rect();
+                    #[cfg(test)]
+                    {
+                        sidebar_rect = pane_rect;
+                    }
+                    ui.painter().rect_filled(
+                        pane_rect,
+                        egui::CornerRadius::ZERO,
+                        tokens.colors.surface.chrome,
+                    );
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(pane_rect.right(), pane_rect.top()),
+                            egui::pos2(pane_rect.right(), pane_rect.bottom()),
+                        ],
+                        egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider),
+                    );
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("APPLICATION")
+                                    .size(tokens.typography.small.max(10.5))
+                                    .strong()
+                                    .color(tokens.colors.text.muted),
+                            );
+                            ui.add_space(4.0);
+                            for sec in AppSettingsSection::ALL {
+                                let is_sel = active_nav == SettingsNavSelection::App(sec);
+                                if settings_nav_item(ui, is_sel, sec.label()).clicked() {
+                                    next_nav = Some(SettingsNavSelection::App(sec));
+                                }
+                            }
+
+                            ui.add_space(8.0);
+                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new("CONNECTED DETECTORS")
+                                    .size(tokens.typography.small.max(10.5))
+                                    .strong()
+                                    .color(tokens.colors.text.muted),
+                            );
+                            ui.add_space(4.0);
+                            if connected.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("None connected")
+                                        .color(tokens.colors.text.muted),
+                                );
+                            } else {
+                                for name in &connected {
+                                    let is_sel = matches!(
+                                        &active_nav,
+                                        SettingsNavSelection::Detector(sel) if sel == name
+                                    );
+                                    let model_suffix = run_manager
+                                        .get_device(name)
+                                        .map_or_else(String::new, |d| format!(" ({})", d.model));
+                                    let label = format!("{name}{model_suffix}");
+                                    if settings_nav_item(ui, is_sel, &label).clicked() {
+                                        next_nav =
+                                            Some(SettingsNavSelection::Detector(name.clone()));
+                                    }
+                                }
+                            }
+                        });
+                })
+                .pane(SizeSpec::Fill { min: 240.0 }, ScrollMode::Vertical, |ui| {
+                    #[cfg(test)]
+                    {
+                        content_rect = ui.max_rect();
+                    }
+                    match &active_nav {
+                        SettingsNavSelection::App(sec) => {
+                            self.render_single_app_section(*sec, registry, layouts_path, ui);
+                        }
+                        SettingsNavSelection::Detector(name) => {
+                            if let Some(dev) = run_manager.get_device(name) {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Detector settings commit live to the device.",
+                                    )
+                                    .small()
+                                    .color(tokens.colors.text.muted),
+                                );
+                                ui.add_space(metrics.gap.y);
+                                let draft = self.device_drafts.entry(name.clone()).or_default();
+                                render_detector_settings_pane(
+                                    ui,
+                                    &dev,
+                                    draft,
+                                    run_manager,
+                                    &mut self.gui_actions,
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("Detector disconnected.")
+                                        .color(tokens.colors.text.muted),
+                                );
+                            }
+                        }
+                    }
+                })
+                .show(ui);
+        });
+
+        #[cfg(test)]
+        {
+            self.last_sidebar_rect = sidebar_rect;
+            self.last_content_rect = content_rect;
+        }
+
+        if let Some(nav) = next_nav {
+            if nav != self.selected_nav {
+                self.capturing_command = None;
+            }
+            self.selected_nav = nav;
+        }
+    }
+
+    pub fn request_cancel(
+        &mut self,
+        settings: &SharedSettings,
+        modal_stack: &mut Vec<Modal>,
+    ) -> bool {
+        self.capturing_command = None;
+        let settings_guard = settings.read_settings();
+        let dirty = self.is_dirty(&settings_guard);
+        drop(settings_guard);
+
+        if !dirty {
+            return true; // clean → close immediately
+        }
+
+        let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
+        if !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id) {
+            modal_stack.push(Modal::new(
+                viewport_id,
+                ModalKind::Confirm(ConfirmModal::new(
+                    "Discard changes?",
+                    "You have unapplied changes. Discard them and close the settings window?",
+                    ConfirmAction::DiscardSettingsChanges,
+                )),
+            ));
+        }
+        false // keep dialog open until the modal decides
+    }
+
+    pub(crate) fn revert_live_preview(
+        &mut self,
+        ctx: &egui::Context,
+        registry: &luracs_core::theme::ThemeRegistry,
+    ) {
+        if self.live_preview_dirty {
+            if let Some(theme_def) = registry
+                .get(&self.committed_theme_name)
+                .or_else(|| registry.iter().next())
+            {
+                crate::theme_egui::apply_appearance(
+                    ctx,
+                    theme_def,
+                    self.committed_appearance,
+                    self.committed_font_size as f32,
+                );
+            }
+            self.live_preview_dirty = false;
+        }
+    }
+
+    /// Keep `committed_theme_name` in sync when an external theme change occurs
+    /// so canceling an active live preview reverts to the latest active theme.
+    pub fn sync_external_theme_change(&mut self, theme_name: &str) {
+        self.committed_theme_name = theme_name.to_owned();
+    }
 }
 
 impl Default for SettingsDialog {
@@ -998,92 +1078,3 @@ impl Default for SettingsDialog {
         Self::new()
     }
 }
-
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
-/// Render a full-width Craft sidebar navigation row with rounded hover/selection highlight,
-/// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
-/// truncation with hover tooltip.
-fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-    let enabled = ui.is_enabled();
-    let height = ui
-        .spacing()
-        .interact_size
-        .y
-        .max(tokens.typography.body + 10.0);
-    let width = ui.available_width().max(1.0);
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label)
-    });
-
-    let mut elided = false;
-    if ui.is_rect_visible(rect) {
-        let cr = egui::CornerRadius::same(
-            tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
-        );
-        let bg = if selected {
-            tokens.colors.accent.selected
-        } else if enabled && response.is_pointer_button_down_on() {
-            tokens.colors.state.pressed
-        } else if enabled && response.hovered() {
-            tokens.colors.state.hover
-        } else {
-            egui::Color32::TRANSPARENT
-        };
-        if bg != egui::Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, cr, bg);
-        }
-        if selected {
-            let accent_bar = egui::Rect::from_min_max(
-                egui::pos2(rect.left(), rect.top() + 3.0),
-                egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0),
-            );
-            ui.painter().rect_filled(
-                accent_bar,
-                egui::CornerRadius::ZERO,
-                tokens.colors.accent.accent,
-            );
-        }
-        if enabled && response.has_focus() {
-            ui.painter().rect_stroke(
-                rect,
-                cr,
-                egui::Stroke::new(1.5, tokens.colors.accent.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let fg = if !enabled {
-            tokens.colors.text.disabled
-        } else if selected || response.hovered() {
-            tokens.colors.text.primary
-        } else {
-            tokens.colors.text.muted
-        };
-        let text_left = rect.left() + 10.0;
-        let avail_w = (rect.right() - 6.0 - text_left).max(1.0);
-        let mut job = egui::text::LayoutJob::single_section(
-            label.to_owned(),
-            egui::TextFormat::simple(egui::FontId::proportional(tokens.typography.body), fg),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(avail_w);
-        let galley = ui.painter().layout_job(job);
-        elided = galley.elided;
-        let text_pos = egui::pos2(
-            text_left,
-            galley.size().y.mul_add(-0.5, rect.center().y),
-        );
-        ui.painter().galley(text_pos, galley, fg);
-    }
-
-    if elided {
-        response = response.on_hover_text(label);
-    }
-
-    response
-}
-

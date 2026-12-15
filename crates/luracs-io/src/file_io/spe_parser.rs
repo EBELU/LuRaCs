@@ -55,7 +55,219 @@ pub struct SpeParser {
     roi_bounds: Vec<(u32, u32)>,
 }
 
+fn build_spe_spectrum(
+    name: String,
+    data: Vec<u64>,
+    live_time: Option<f64>,
+    real_time: Option<f64>,
+    meas_date: Option<ZonedDateTime>,
+    calib: Option<Vec<f64>>,
+) -> Spectrum {
+    let channels = data.len();
+    let total_counts: u64 = data.iter().sum();
+    let y_axis: Array1<f64> = Array1::from_vec(data.iter().map(|&v| v as f64).collect());
+
+    let foreground = SpectrumData {
+        y_axis,
+        channels,
+        total_counts,
+        // Python would store None here; we use 0.0, which the cps path
+        // in Spectrum treats identically ("unavailable").
+        live_time: live_time.unwrap_or(0.0),
+        real_time,
+        avg_dose_rate: None,
+        avg_cps: None,
+        start_date: meas_date,
+        end_date: None,
+        spectrum_name: Some(name.clone()),
+        instrument: None,
+    };
+
+    let mut spectrum = Spectrum::new(channels, name);
+    spectrum.set_foreground(foreground, None);
+    if let Some(cal) = calib {
+        spectrum.apply_calibration(cal);
+    }
+    spectrum
+}
+
+fn parse_spe_data_section(
+    lines: &[&str],
+    i: &mut usize,
+    name: &str,
+) -> Result<Vec<u64>, SpeParseError> {
+    let range = lines
+        .get(*i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$DATA",
+            file: name.to_string(),
+        })?;
+    let parts: Vec<&str> = range.split_whitespace().collect();
+    if parts.len() != 2 {
+        return Err(SpeParseError::InvalidHeader {
+            section: "$DATA",
+            file: name.to_string(),
+            reason: format!("expected 2 integers, got {:?}", range),
+        });
+    }
+    let start: i64 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
+        section: "$DATA",
+        file: name.to_string(),
+        reason: format!("bad start: {:?}", parts[0]),
+    })?;
+    let end: i64 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
+        section: "$DATA",
+        file: name.to_string(),
+        reason: format!("bad end: {:?}", parts[1]),
+    })?;
+    let count = (end - start + 1).max(0) as usize;
+
+    let mut data = Vec::new();
+    *i += 2;
+    while data.len() < count && *i < lines.len() {
+        for token in lines[*i].split_whitespace() {
+            if let Ok(v) = token.parse::<u64>() {
+                data.push(v);
+            }
+        }
+        *i += 1;
+    }
+    Ok(data)
+}
+
+/// `$DATE_MEA` is a zone-less wall-clock time; interpret it in the system time zone.
+fn parse_spe_date(s: &str, file: &str) -> Result<ZonedDateTime, SpeParseError> {
+    let invalid = || SpeParseError::InvalidDate {
+        file: file.to_string(),
+        value: s.to_string(),
+    };
+    let civil = jiff::fmt::strtime::parse("%m/%d/%Y %H:%M:%S", s.trim())
+        .and_then(|b| b.to_datetime())
+        .map_err(|_| invalid())?;
+    TimeZone::system()
+        .to_ambiguous_zoned_datetime(civil)
+        .compatible()
+        .map_err(|_| invalid())
+}
+
+fn parse_spe_ener_fit(lines: &[&str], i: usize, name: &str) -> Result<Vec<f64>, SpeParseError> {
+    let raw = lines
+        .get(i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$ENER_FIT",
+            file: name.to_string(),
+        })?;
+    let mut coeffs: Vec<f64> = Vec::new();
+    for token in raw.split_whitespace() {
+        let v: f64 = token.parse().map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ENER_FIT",
+            file: name.to_string(),
+            reason: format!("bad coefficient: {:?}", token),
+        })?;
+        coeffs.push(v);
+    }
+    // Ortec writes [a0, a1, …] (constant first); reverse for
+    // the polyval convention [a_n, …, a0] used by Spectrum.
+    coeffs.reverse();
+    Ok(coeffs)
+}
+
+fn parse_spe_meas_time(
+    lines: &[&str],
+    i: usize,
+    name: &str,
+) -> Result<(Option<f64>, Option<f64>), SpeParseError> {
+    let raw = lines
+        .get(i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$MEAS_TIM",
+            file: name.to_string(),
+        })?;
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() == 2
+        && let (Ok(l), Ok(r)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>())
+    {
+        return Ok((Some(l), Some(r)));
+    }
+    Ok((None, None))
+}
+
+fn parse_spe_roi_section(
+    lines: &[&str],
+    i: &mut usize,
+    name: &str,
+) -> Result<Vec<(u32, u32)>, SpeParseError> {
+    let count_raw = lines
+        .get(*i + 1)
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$ROI",
+            file: name.to_string(),
+        })?;
+    let n: usize = count_raw
+        .trim()
+        .parse()
+        .map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ROI",
+            file: name.to_string(),
+            reason: format!("bad ROI count: {:?}", count_raw),
+        })?;
+
+    let mut roi_bounds = Vec::with_capacity(n);
+    for j in 0..n {
+        let roi_line =
+            lines
+                .get(*i + 2 + j)
+                .copied()
+                .ok_or_else(|| SpeParseError::MissingLine {
+                    section: "$ROI",
+                    file: name.to_string(),
+                })?;
+        let parts: Vec<&str> = roi_line.split_whitespace().collect();
+        if parts.len() < 2 {
+            return Err(SpeParseError::InvalidHeader {
+                section: "$ROI",
+                file: name.to_string(),
+                reason: format!("expected 2 ints, got {:?}", roi_line),
+            });
+        }
+        let lo: u32 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ROI",
+            file: name.to_string(),
+            reason: format!("bad lower bound: {:?}", parts[0]),
+        })?;
+        let hi: u32 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
+            section: "$ROI",
+            file: name.to_string(),
+            reason: format!("bad upper bound: {:?}", parts[1]),
+        })?;
+        roi_bounds.push((lo, hi));
+    }
+    *i += 2 + n;
+    Ok(roi_bounds)
+}
+
 impl SpeParser {
+    pub fn into_data(self) -> ParsedData {
+        let spec = self.spectrum;
+        ParsedData {
+            name: spec.name.clone(),
+            foreground: spec.foreground.clone(),
+            background: spec.background.clone(),
+            calibration: spec.calibration_coefficients.clone(),
+            peaks: spec.rois.values().cloned().collect(),
+            instrument: None,
+            remark: Some(spec.remark.clone()),
+            instrument_model: spec.instrument_model.clone(),
+            instrument_id: spec.instrument_id,
+            peak_data: Vec::new(),
+            instrument_class_code: None,
+        }
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SpeParseError> {
         let path = path.as_ref();
         let name = path
@@ -124,23 +336,6 @@ impl SpeParser {
         })
     }
 
-    pub fn into_data(self) -> ParsedData {
-        let spec = self.spectrum;
-        ParsedData {
-            name: spec.name.clone(),
-            foreground: spec.foreground.clone(),
-            background: spec.background.clone(),
-            calibration: spec.calibration_coefficients.clone(),
-            peaks: spec.rois.values().cloned().collect(),
-            instrument: None,
-            remark: Some(spec.remark.clone()),
-            instrument_model: spec.instrument_model.clone(),
-            instrument_id: spec.instrument_id,
-            peak_data: Vec::new(),
-            instrument_class_code: None,
-        }
-    }
-
     /// Raw channel-index bounds from `$ROI`. Empty if the section is absent.
     pub fn roi_bounds(&self) -> &[(u32, u32)] {
         &self.roi_bounds
@@ -153,204 +348,8 @@ impl SpectrumParser for SpeParser {
     fn get_spectrum(&self) -> Result<Spectrum, Self::Error> {
         Ok(self.spectrum.clone())
     }
-
     // Spe ROIs are bare channel bounds, not full `Roi` objects — expose
     // them via `roi_bounds()` and keep the trait default (empty) here.
-}
-
-/// `$DATE_MEA` is a zone-less wall-clock time; interpret it in the system time zone.
-fn parse_spe_date(s: &str, file: &str) -> Result<ZonedDateTime, SpeParseError> {
-    let invalid = || SpeParseError::InvalidDate {
-        file: file.to_string(),
-        value: s.to_string(),
-    };
-    let civil = jiff::fmt::strtime::parse("%m/%d/%Y %H:%M:%S", s.trim())
-        .and_then(|b| b.to_datetime())
-        .map_err(|_| invalid())?;
-    TimeZone::system()
-        .to_ambiguous_zoned_datetime(civil)
-        .compatible()
-        .map_err(|_| invalid())
-}
-
-fn parse_spe_meas_time(
-    lines: &[&str],
-    i: usize,
-    name: &str,
-) -> Result<(Option<f64>, Option<f64>), SpeParseError> {
-    let raw = lines
-        .get(i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$MEAS_TIM",
-            file: name.to_string(),
-        })?;
-    let parts: Vec<&str> = raw.split_whitespace().collect();
-    if parts.len() == 2
-        && let (Ok(l), Ok(r)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>())
-    {
-        return Ok((Some(l), Some(r)));
-    }
-    Ok((None, None))
-}
-
-fn parse_spe_data_section(
-    lines: &[&str],
-    i: &mut usize,
-    name: &str,
-) -> Result<Vec<u64>, SpeParseError> {
-    let range = lines
-        .get(*i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$DATA",
-            file: name.to_string(),
-        })?;
-    let parts: Vec<&str> = range.split_whitespace().collect();
-    if parts.len() != 2 {
-        return Err(SpeParseError::InvalidHeader {
-            section: "$DATA",
-            file: name.to_string(),
-            reason: format!("expected 2 integers, got {:?}", range),
-        });
-    }
-    let start: i64 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
-        section: "$DATA",
-        file: name.to_string(),
-        reason: format!("bad start: {:?}", parts[0]),
-    })?;
-    let end: i64 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
-        section: "$DATA",
-        file: name.to_string(),
-        reason: format!("bad end: {:?}", parts[1]),
-    })?;
-    let count = (end - start + 1).max(0) as usize;
-
-    let mut data = Vec::new();
-    *i += 2;
-    while data.len() < count && *i < lines.len() {
-        for token in lines[*i].split_whitespace() {
-            if let Ok(v) = token.parse::<u64>() {
-                data.push(v);
-            }
-        }
-        *i += 1;
-    }
-    Ok(data)
-}
-
-fn parse_spe_ener_fit(lines: &[&str], i: usize, name: &str) -> Result<Vec<f64>, SpeParseError> {
-    let raw = lines
-        .get(i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$ENER_FIT",
-            file: name.to_string(),
-        })?;
-    let mut coeffs: Vec<f64> = Vec::new();
-    for token in raw.split_whitespace() {
-        let v: f64 = token.parse().map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ENER_FIT",
-            file: name.to_string(),
-            reason: format!("bad coefficient: {:?}", token),
-        })?;
-        coeffs.push(v);
-    }
-    // Ortec writes [a0, a1, …] (constant first); reverse for
-    // the polyval convention [a_n, …, a0] used by Spectrum.
-    coeffs.reverse();
-    Ok(coeffs)
-}
-
-fn parse_spe_roi_section(
-    lines: &[&str],
-    i: &mut usize,
-    name: &str,
-) -> Result<Vec<(u32, u32)>, SpeParseError> {
-    let count_raw = lines
-        .get(*i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$ROI",
-            file: name.to_string(),
-        })?;
-    let n: usize = count_raw
-        .trim()
-        .parse()
-        .map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ROI",
-            file: name.to_string(),
-            reason: format!("bad ROI count: {:?}", count_raw),
-        })?;
-
-    let mut roi_bounds = Vec::with_capacity(n);
-    for j in 0..n {
-        let roi_line =
-            lines
-                .get(*i + 2 + j)
-                .copied()
-                .ok_or_else(|| SpeParseError::MissingLine {
-                    section: "$ROI",
-                    file: name.to_string(),
-                })?;
-        let parts: Vec<&str> = roi_line.split_whitespace().collect();
-        if parts.len() < 2 {
-            return Err(SpeParseError::InvalidHeader {
-                section: "$ROI",
-                file: name.to_string(),
-                reason: format!("expected 2 ints, got {:?}", roi_line),
-            });
-        }
-        let lo: u32 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ROI",
-            file: name.to_string(),
-            reason: format!("bad lower bound: {:?}", parts[0]),
-        })?;
-        let hi: u32 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ROI",
-            file: name.to_string(),
-            reason: format!("bad upper bound: {:?}", parts[1]),
-        })?;
-        roi_bounds.push((lo, hi));
-    }
-    *i += 2 + n;
-    Ok(roi_bounds)
-}
-
-fn build_spe_spectrum(
-    name: String,
-    data: Vec<u64>,
-    live_time: Option<f64>,
-    real_time: Option<f64>,
-    meas_date: Option<ZonedDateTime>,
-    calib: Option<Vec<f64>>,
-) -> Spectrum {
-    let channels = data.len();
-    let total_counts: u64 = data.iter().sum();
-    let y_axis: Array1<f64> = Array1::from_vec(data.iter().map(|&v| v as f64).collect());
-
-    let foreground = SpectrumData {
-        y_axis,
-        channels,
-        total_counts,
-        // Python would store None here; we use 0.0, which the cps path
-        // in Spectrum treats identically ("unavailable").
-        live_time: live_time.unwrap_or(0.0),
-        real_time,
-        avg_dose_rate: None,
-        avg_cps: None,
-        start_date: meas_date,
-        end_date: None,
-        spectrum_name: Some(name.clone()),
-        instrument: None,
-    };
-
-    let mut spectrum = Spectrum::new(channels, name);
-    spectrum.set_foreground(foreground, None);
-    if let Some(cal) = calib {
-        spectrum.apply_calibration(cal);
-    }
-    spectrum
 }
 
 #[cfg(test)]

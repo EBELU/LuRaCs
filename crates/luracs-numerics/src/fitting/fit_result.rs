@@ -7,25 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::helpers::polyval;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum FitType {
-    None,
-    Gaussian,
-    SkewedGaussian,
-}
-
-impl FromStr for FitType {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "None" => Ok(Self::None),
-            "Gaussian" => Ok(Self::Gaussian),
-            "SkewedGaussian" | "Bortel" => Ok(Self::SkewedGaussian),
-            _ => Err(format!("unknown FitType: {s}")),
-        }
-    }
-}
+const FWHM_PER_SIGMA: f64 = 2.354_820_045_030_949_3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BkgType {
@@ -33,63 +15,6 @@ pub enum BkgType {
     Linear,
     Quadratic,
     Stepped,
-}
-
-impl FromStr for BkgType {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "None" => Ok(Self::None),
-            "Linear" => Ok(Self::Linear),
-            "Quadratic" => Ok(Self::Quadratic),
-            "Stepped" | "ErfcStep" => Ok(Self::Stepped),
-            _ => Err(format!("unknown BkgType: {s}")),
-        }
-    }
-}
-
-/// Statistical weighting / objective mode for ROI peak fitting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum RoiWeighting {
-    #[default]
-    Unweighted,
-    /// Inverse-variance $\chi^2$ weighting ($\sigma_i = \sqrt{y_i}$ or foreground+background propagated $\sigma_i$).
-    PoissonSigma,
-    /// Exact Poisson Cash deviance ($C$-statistic via `PoissonFisher` with Kaastra 2017
-    /// low-count goodness-of-fit), or Arnaud PG-stat (`PoissonGaussianBg` via `Trf`) when a
-    /// background spectrum is subtracted. Unbiased down to 0-count bins; falls back to
-    /// [`Self::PoissonSigma`] only if model evaluation fails.
-    PoissonCash,
-}
-
-impl RoiWeighting {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unweighted => "Unweighted",
-            Self::PoissonSigma => "PoissonSigma",
-            Self::PoissonCash => "PoissonCash",
-        }
-    }
-}
-
-impl fmt::Display for RoiWeighting {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for RoiWeighting {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim() {
-            "Unweighted" | "unweighted" => Ok(Self::Unweighted),
-            "PoissonSigma" | "poisson_sigma" | "Poisson" | "poisson" => Ok(Self::PoissonSigma),
-            "PoissonCash" | "poisson_cash" | "Cash" | "cash" => Ok(Self::PoissonCash),
-            other => Err(format!("unknown RoiWeighting: {other}")),
-        }
-    }
 }
 
 /// Strategy for handling ROI continuum parameters during peak fitting.
@@ -102,6 +27,69 @@ pub enum ContinuumMode {
     /// Fit continuum strictly on `bkg_est_channels` flanks, lock it, and
     /// propagate flank covariance into the peak fit.
     FlankLocked,
+}
+
+/// Typed fitted ROI continuum model.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub enum ContinuumShape {
+    #[default]
+    None,
+    /// Descending polynomial coefficients `[c_n, ..., c_0]` (matches `polyval`).
+    Polynomial { coeffs: Vec<f64> },
+    /// Linear baseline `c_1 * x + c_0` plus `ErfcStep` tied to primary `(center, sigma)`.
+    Stepped {
+        linear_coeffs: [f64; 2],
+        step: f64,
+        center: f64,
+        sigma: f64,
+    },
+}
+
+/// Fitted peak parameters, continuum model, fit quality, and net-count accounting for an ROI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fit {
+    pub region_lower: Option<f64>,
+    pub region_upper: Option<f64>,
+    pub lower: f64,
+    pub upper: f64,
+
+    pub peak: PeakShape,
+    pub continuum: ContinuumShape,
+    #[serde(default)]
+    pub quality: FitQuality,
+    pub bkg_est_channels: i32,
+
+    // --- Peak & continuum counts ---
+    pub g: f64,
+    pub b: f64,
+    pub n: f64,
+    pub peak_area: f64,
+    pub g_err: f64,
+    pub b_err: f64,
+    pub n_err: f64,
+    pub peak_area_err: f64,
+}
+
+/// Goodness-of-fit diagnostics propagated from [`rslmfit::FitReport`].
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct FitQuality {
+    pub reduced_chisq: Option<f64>,
+    pub p_value: Option<f64>,
+    pub dof: usize,
+    /// Durbin–Watson residual autocorrelation statistic ($\approx 2$ for uncorrelated residuals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub durbin_watson: Option<f64>,
+    /// Two-sided Wald–Wolfowitz runs-test $p$-value on residual signs (low values flag
+    /// systematic structure such as an unresolved doublet or mis-specified continuum).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_p_value: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FitType {
+    None,
+    Gaussian,
+    SkewedGaussian,
 }
 
 /// Typed fitted peak parameters and $1\sigma$ uncertainties.
@@ -127,12 +115,220 @@ pub enum PeakShape {
     },
 }
 
-impl PeakShape {
-    pub const fn fit_type(self) -> FitType {
-        match self {
-            Self::Gaussian { .. } => FitType::Gaussian,
-            Self::SkewedGaussian { .. } => FitType::SkewedGaussian,
+/// Statistical weighting / objective mode for ROI peak fitting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RoiWeighting {
+    #[default]
+    Unweighted,
+    /// Inverse-variance $\chi^2$ weighting ($\sigma_i = \sqrt{y_i}$ or foreground+background propagated $\sigma_i$).
+    PoissonSigma,
+    /// Exact Poisson Cash deviance ($C$-statistic via `PoissonFisher` with Kaastra 2017
+    /// low-count goodness-of-fit), or Arnaud PG-stat (`PoissonGaussianBg` via `Trf`) when a
+    /// background spectrum is subtracted. Unbiased down to 0-count bins; falls back to
+    /// [`Self::PoissonSigma`] only if model evaluation fails.
+    PoissonCash,
+}
+
+impl FromStr for BkgType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "None" => Ok(Self::None),
+            "Linear" => Ok(Self::Linear),
+            "Quadratic" => Ok(Self::Quadratic),
+            "Stepped" | "ErfcStep" => Ok(Self::Stepped),
+            _ => Err(format!("unknown BkgType: {s}")),
         }
+    }
+}
+
+impl ContinuumShape {
+    pub const fn bkg_type(&self) -> BkgType {
+        match self {
+            Self::None => BkgType::None,
+            Self::Polynomial { coeffs } if coeffs.len() >= 3 => BkgType::Quadratic,
+            Self::Polynomial { .. } => BkgType::Linear,
+            Self::Stepped { .. } => BkgType::Stepped,
+        }
+    }
+
+    /// Evaluate the continuum curve at `x`.
+    pub fn eval(&self, x: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0_f64; x.len()];
+        self.eval_into(x, &mut out);
+        out
+    }
+
+    /// Evaluate the continuum curve at `x` into `out` (`out.len() == x.len()`).
+    pub fn eval_into(&self, x: &[f64], out: &mut [f64]) {
+        debug_assert_eq!(x.len(), out.len());
+        match self {
+            Self::None => out.fill(0.0),
+            Self::Polynomial { coeffs } => {
+                for (dst, &xi) in out.iter_mut().zip(x.iter()) {
+                    *dst = polyval(coeffs, xi);
+                }
+            }
+            Self::Stepped {
+                linear_coeffs,
+                step,
+                center,
+                sigma,
+            } => {
+                ErfcStep::new("st_").eval_into(x, &[*step, *center, *sigma], out);
+                for (dst, &xi) in out.iter_mut().zip(x.iter()) {
+                    *dst += polyval(linear_coeffs, xi);
+                }
+            }
+        }
+    }
+
+    /// Reconstruct from N42 XML `<BackgroundParameters>` + `BkgType`.
+    pub fn from_raw_params(
+        bkg_type: BkgType,
+        raw: Option<&[f64]>,
+        primary_center: f64,
+        primary_sigma: f64,
+    ) -> Self {
+        let Some(vals) = raw else {
+            return Self::None;
+        };
+        if vals.is_empty() {
+            return Self::None;
+        }
+        match bkg_type {
+            BkgType::None => Self::None,
+            BkgType::Stepped if vals.len() >= 2 => Self::Stepped {
+                linear_coeffs: [vals[0], vals[1]],
+                step: vals.get(2).copied().unwrap_or(0.0),
+                center: primary_center,
+                sigma: primary_sigma.max(1e-9),
+            },
+            BkgType::Linear | BkgType::Quadratic | BkgType::Stepped => Self::Polynomial {
+                coeffs: vals.to_vec(),
+            },
+        }
+    }
+
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// Convert to flat N42 XML `<BackgroundParameters>` coefficients.
+    ///
+    /// - `Polynomial`: `[c_n, ..., c_0]`
+    /// - `Stepped`: `[c_1, c_0, step]`
+    pub fn to_raw_params(&self) -> Option<Vec<f64>> {
+        match self {
+            Self::None => None,
+            Self::Polynomial { coeffs } => Some(coeffs.clone()),
+            Self::Stepped {
+                linear_coeffs,
+                step,
+                ..
+            } => Some(vec![linear_coeffs[0], linear_coeffs[1], *step]),
+        }
+    }
+}
+
+impl Fit {
+    /// Amplitude (for `Gaussian`) or area (for `SkewedGaussian`).
+    pub const fn a(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { amplitude, .. } => amplitude,
+            PeakShape::SkewedGaussian { area, .. } => area,
+        }
+    }
+
+    pub const fn a_err(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { amplitude_err, .. } => amplitude_err,
+            PeakShape::SkewedGaussian { area_err, .. } => area_err,
+        }
+    }
+
+    pub fn eval_continuum(&self, x: &[f64]) -> Vec<f64> {
+        self.continuum.eval(x)
+    }
+
+    pub fn eval_peak(&self, x: &[f64]) -> Vec<f64> {
+        self.peak.eval(x)
+    }
+
+    /// Gaussian FWHM ($2\sqrt{2\ln 2}\,\sigma$).
+    pub fn fwhm(&self) -> f64 {
+        FWHM_PER_SIGMA * self.sigma()
+    }
+
+    pub fn fwhm_err(&self) -> f64 {
+        FWHM_PER_SIGMA * self.sigma_err()
+    }
+
+    /// Peak center $\mu$.
+    pub const fn mu(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { center, .. } | PeakShape::SkewedGaussian { center, .. } => center,
+        }
+    }
+
+    pub const fn mu_err(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { center_err, .. }
+            | PeakShape::SkewedGaussian { center_err, .. } => center_err,
+        }
+    }
+
+    /// Gaussian standard deviation $\sigma$.
+    pub const fn sigma(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
+        }
+    }
+
+    pub const fn sigma_err(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { sigma_err, .. } | PeakShape::SkewedGaussian { sigma_err, .. } => {
+                sigma_err
+            }
+        }
+    }
+
+    /// Bortel low-energy tail parameter $\tau$ (present for `SkewedGaussian`).
+    pub const fn tau(&self) -> Option<f64> {
+        match self.peak {
+            PeakShape::Gaussian { .. } => None,
+            PeakShape::SkewedGaussian { tau, .. } => Some(tau),
+        }
+    }
+
+    pub const fn tau_err(&self) -> Option<f64> {
+        match self.peak {
+            PeakShape::Gaussian { .. } => None,
+            PeakShape::SkewedGaussian { tau_err, .. } => Some(tau_err),
+        }
+    }
+}
+
+impl FromStr for FitType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "None" => Ok(Self::None),
+            "Gaussian" => Ok(Self::Gaussian),
+            "SkewedGaussian" | "Bortel" => Ok(Self::SkewedGaussian),
+            _ => Err(format!("unknown FitType: {s}")),
+        }
+    }
+}
+
+impl PeakShape {
+    /// Evaluate this peak's curve at `x`.
+    pub fn eval(&self, x: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0_f64; x.len()];
+        self.eval_add_into(x, &mut out);
+        out
     }
 
     /// Add this peak's curve evaluated at `x` into `out` (must have `out.len() == x.len()`).
@@ -163,40 +359,10 @@ impl PeakShape {
         }
     }
 
-    /// Evaluate this peak's curve at `x`.
-    pub fn eval(&self, x: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; x.len()];
-        self.eval_add_into(x, &mut out);
-        out
-    }
-
-    /// Convert to flat N42 XML `(FitParameters, FitParametersErr)` vectors.
-    pub fn to_raw_params(&self) -> (Vec<f64>, Vec<f64>) {
-        match *self {
-            Self::Gaussian {
-                amplitude,
-                amplitude_err,
-                center,
-                center_err,
-                sigma,
-                sigma_err,
-            } => (
-                vec![amplitude, center, sigma],
-                vec![amplitude_err, center_err, sigma_err],
-            ),
-            Self::SkewedGaussian {
-                area,
-                area_err,
-                center,
-                center_err,
-                sigma,
-                sigma_err,
-                tau,
-                tau_err,
-            } => (
-                vec![area, center, sigma, tau],
-                vec![area_err, center_err, sigma_err, tau_err],
-            ),
+    pub const fn fit_type(self) -> FitType {
+        match self {
+            Self::Gaussian { .. } => FitType::Gaussian,
+            Self::SkewedGaussian { .. } => FitType::SkewedGaussian,
         }
     }
 
@@ -230,230 +396,64 @@ impl PeakShape {
             _ => None,
         }
     }
-}
 
-/// Typed fitted ROI continuum model.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub enum ContinuumShape {
-    #[default]
-    None,
-    /// Descending polynomial coefficients `[c_n, ..., c_0]` (matches `polyval`).
-    Polynomial { coeffs: Vec<f64> },
-    /// Linear baseline `c_1 * x + c_0` plus `ErfcStep` tied to primary `(center, sigma)`.
-    Stepped {
-        linear_coeffs: [f64; 2],
-        step: f64,
-        center: f64,
-        sigma: f64,
-    },
-}
-
-impl ContinuumShape {
-    pub const fn is_none(&self) -> bool {
-        matches!(self, Self::None)
-    }
-
-    pub const fn bkg_type(&self) -> BkgType {
-        match self {
-            Self::None => BkgType::None,
-            Self::Polynomial { coeffs } if coeffs.len() >= 3 => BkgType::Quadratic,
-            Self::Polynomial { .. } => BkgType::Linear,
-            Self::Stepped { .. } => BkgType::Stepped,
-        }
-    }
-
-    /// Evaluate the continuum curve at `x` into `out` (`out.len() == x.len()`).
-    pub fn eval_into(&self, x: &[f64], out: &mut [f64]) {
-        debug_assert_eq!(x.len(), out.len());
-        match self {
-            Self::None => out.fill(0.0),
-            Self::Polynomial { coeffs } => {
-                for (dst, &xi) in out.iter_mut().zip(x.iter()) {
-                    *dst = polyval(coeffs, xi);
-                }
-            }
-            Self::Stepped {
-                linear_coeffs,
-                step,
+    /// Convert to flat N42 XML `(FitParameters, FitParametersErr)` vectors.
+    pub fn to_raw_params(&self) -> (Vec<f64>, Vec<f64>) {
+        match *self {
+            Self::Gaussian {
+                amplitude,
+                amplitude_err,
                 center,
+                center_err,
                 sigma,
-            } => {
-                ErfcStep::new("st_").eval_into(x, &[*step, *center, *sigma], out);
-                for (dst, &xi) in out.iter_mut().zip(x.iter()) {
-                    *dst += polyval(linear_coeffs, xi);
-                }
-            }
+                sigma_err,
+            } => (
+                vec![amplitude, center, sigma],
+                vec![amplitude_err, center_err, sigma_err],
+            ),
+            Self::SkewedGaussian {
+                area,
+                area_err,
+                center,
+                center_err,
+                sigma,
+                sigma_err,
+                tau,
+                tau_err,
+            } => (
+                vec![area, center, sigma, tau],
+                vec![area_err, center_err, sigma_err, tau_err],
+            ),
         }
     }
+}
 
-    /// Evaluate the continuum curve at `x`.
-    pub fn eval(&self, x: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0_f64; x.len()];
-        self.eval_into(x, &mut out);
-        out
-    }
-
-    /// Convert to flat N42 XML `<BackgroundParameters>` coefficients.
-    ///
-    /// - `Polynomial`: `[c_n, ..., c_0]`
-    /// - `Stepped`: `[c_1, c_0, step]`
-    pub fn to_raw_params(&self) -> Option<Vec<f64>> {
+impl RoiWeighting {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::None => None,
-            Self::Polynomial { coeffs } => Some(coeffs.clone()),
-            Self::Stepped {
-                linear_coeffs,
-                step,
-                ..
-            } => Some(vec![linear_coeffs[0], linear_coeffs[1], *step]),
-        }
-    }
-
-    /// Reconstruct from N42 XML `<BackgroundParameters>` + `BkgType`.
-    pub fn from_raw_params(
-        bkg_type: BkgType,
-        raw: Option<&[f64]>,
-        primary_center: f64,
-        primary_sigma: f64,
-    ) -> Self {
-        let Some(vals) = raw else {
-            return Self::None;
-        };
-        if vals.is_empty() {
-            return Self::None;
-        }
-        match bkg_type {
-            BkgType::None => Self::None,
-            BkgType::Stepped if vals.len() >= 2 => Self::Stepped {
-                linear_coeffs: [vals[0], vals[1]],
-                step: vals.get(2).copied().unwrap_or(0.0),
-                center: primary_center,
-                sigma: primary_sigma.max(1e-9),
-            },
-            BkgType::Linear | BkgType::Quadratic | BkgType::Stepped => Self::Polynomial {
-                coeffs: vals.to_vec(),
-            },
+            Self::Unweighted => "Unweighted",
+            Self::PoissonSigma => "PoissonSigma",
+            Self::PoissonCash => "PoissonCash",
         }
     }
 }
 
-/// Goodness-of-fit diagnostics propagated from [`rslmfit::FitReport`].
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct FitQuality {
-    pub reduced_chisq: Option<f64>,
-    pub p_value: Option<f64>,
-    pub dof: usize,
-    /// Durbin–Watson residual autocorrelation statistic ($\approx 2$ for uncorrelated residuals).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub durbin_watson: Option<f64>,
-    /// Two-sided Wald–Wolfowitz runs-test $p$-value on residual signs (low values flag
-    /// systematic structure such as an unresolved doublet or mis-specified continuum).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runs_p_value: Option<f64>,
+impl FromStr for RoiWeighting {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "Unweighted" | "unweighted" => Ok(Self::Unweighted),
+            "PoissonSigma" | "poisson_sigma" | "Poisson" | "poisson" => Ok(Self::PoissonSigma),
+            "PoissonCash" | "poisson_cash" | "Cash" | "cash" => Ok(Self::PoissonCash),
+            other => Err(format!("unknown RoiWeighting: {other}")),
+        }
+    }
 }
 
-/// Fitted peak parameters, continuum model, fit quality, and net-count accounting for an ROI.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Fit {
-    pub region_lower: Option<f64>,
-    pub region_upper: Option<f64>,
-    pub lower: f64,
-    pub upper: f64,
-
-    pub peak: PeakShape,
-    pub continuum: ContinuumShape,
-    #[serde(default)]
-    pub quality: FitQuality,
-    pub bkg_est_channels: i32,
-
-    // --- Peak & continuum counts ---
-    pub g: f64,
-    pub b: f64,
-    pub n: f64,
-    pub peak_area: f64,
-    pub g_err: f64,
-    pub b_err: f64,
-    pub n_err: f64,
-    pub peak_area_err: f64,
-}
-
-const FWHM_PER_SIGMA: f64 = 2.354_820_045_030_949_3;
-
-impl Fit {
-    /// Amplitude (for `Gaussian`) or area (for `SkewedGaussian`).
-    pub const fn a(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { amplitude, .. } => amplitude,
-            PeakShape::SkewedGaussian { area, .. } => area,
-        }
-    }
-
-    /// Peak center $\mu$.
-    pub const fn mu(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { center, .. } | PeakShape::SkewedGaussian { center, .. } => center,
-        }
-    }
-
-    /// Gaussian standard deviation $\sigma$.
-    pub const fn sigma(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
-        }
-    }
-
-    /// Gaussian FWHM ($2\sqrt{2\ln 2}\,\sigma$).
-    pub fn fwhm(&self) -> f64 {
-        FWHM_PER_SIGMA * self.sigma()
-    }
-
-    /// Bortel low-energy tail parameter $\tau$ (present for `SkewedGaussian`).
-    pub const fn tau(&self) -> Option<f64> {
-        match self.peak {
-            PeakShape::Gaussian { .. } => None,
-            PeakShape::SkewedGaussian { tau, .. } => Some(tau),
-        }
-    }
-
-    pub const fn a_err(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { amplitude_err, .. } => amplitude_err,
-            PeakShape::SkewedGaussian { area_err, .. } => area_err,
-        }
-    }
-
-    pub const fn mu_err(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { center_err, .. }
-            | PeakShape::SkewedGaussian { center_err, .. } => center_err,
-        }
-    }
-
-    pub const fn sigma_err(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { sigma_err, .. } | PeakShape::SkewedGaussian { sigma_err, .. } => {
-                sigma_err
-            }
-        }
-    }
-
-    pub fn fwhm_err(&self) -> f64 {
-        FWHM_PER_SIGMA * self.sigma_err()
-    }
-
-    pub const fn tau_err(&self) -> Option<f64> {
-        match self.peak {
-            PeakShape::Gaussian { .. } => None,
-            PeakShape::SkewedGaussian { tau_err, .. } => Some(tau_err),
-        }
-    }
-
-    pub fn eval_peak(&self, x: &[f64]) -> Vec<f64> {
-        self.peak.eval(x)
-    }
-
-    pub fn eval_continuum(&self, x: &[f64]) -> Vec<f64> {
-        self.continuum.eval(x)
+impl fmt::Display for RoiWeighting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

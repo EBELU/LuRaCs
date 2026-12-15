@@ -29,6 +29,12 @@ struct MockLinkState {
 }
 
 impl MockLink {
+    /// Default mock link with BLE reconnect policy.
+    #[must_use]
+    pub fn ble_mock(name: impl Into<String>) -> Self {
+        Self::new(name, ReconnectPolicy::ble_default())
+    }
+
     #[must_use]
     pub fn new(name: impl Into<String>, policy: ReconnectPolicy) -> Self {
         Self {
@@ -46,18 +52,6 @@ impl MockLink {
         }
     }
 
-    /// Default mock link with `never` reconnect policy (like USB).
-    #[must_use]
-    pub fn usb_mock(name: impl Into<String>) -> Self {
-        Self::new(name, ReconnectPolicy::never())
-    }
-
-    /// Default mock link with BLE reconnect policy.
-    #[must_use]
-    pub fn ble_mock(name: impl Into<String>) -> Self {
-        Self::new(name, ReconnectPolicy::ble_default())
-    }
-
     /// Enqueue bytes to be returned by future `recv()` calls.
     pub fn push_incoming(&self, data: impl Into<Vec<u8>>) {
         self.state
@@ -67,20 +61,16 @@ impl MockLink {
             .push_back(data.into());
     }
 
+    /// How many times `reconnect()` has been successfully or unsuccessfully invoked.
+    #[must_use]
+    pub fn reconnect_count(&self) -> u32 {
+        self.state.lock().unwrap().reconnect_count
+    }
+
     /// Retrieve all packets sent through this link so far.
     #[must_use]
     pub fn sent_packets(&self) -> Vec<Vec<u8>> {
         self.state.lock().unwrap().sent_packets.clone()
-    }
-
-    /// Set an error to be returned by the next `send` call.
-    pub fn set_fail_next_send(&self, err: Option<LinkError>) {
-        self.state.lock().unwrap().fail_next_send = err;
-    }
-
-    /// Set an error to be returned by the next `recv` call.
-    pub fn set_fail_next_recv(&self, err: Option<LinkError>) {
-        self.state.lock().unwrap().fail_next_recv = err;
     }
 
     /// Set an error to be returned by the next `reconnect` call.
@@ -88,10 +78,20 @@ impl MockLink {
         self.state.lock().unwrap().fail_next_reconnect = err;
     }
 
-    /// How many times `reconnect()` has been successfully or unsuccessfully invoked.
+    /// Set an error to be returned by the next `recv` call.
+    pub fn set_fail_next_recv(&self, err: Option<LinkError>) {
+        self.state.lock().unwrap().fail_next_recv = err;
+    }
+
+    /// Set an error to be returned by the next `send` call.
+    pub fn set_fail_next_send(&self, err: Option<LinkError>) {
+        self.state.lock().unwrap().fail_next_send = err;
+    }
+
+    /// Default mock link with `never` reconnect policy (like USB).
     #[must_use]
-    pub fn reconnect_count(&self) -> u32 {
-        self.state.lock().unwrap().reconnect_count
+    pub fn usb_mock(name: impl Into<String>) -> Self {
+        Self::new(name, ReconnectPolicy::never())
     }
 }
 
@@ -101,28 +101,31 @@ impl DeviceLink for MockLink {
         &self.name
     }
 
-    fn status(&self) -> LinkStatus {
-        self.state.lock().unwrap().status.clone()
+    async fn close(&self) -> Result<(), LinkError> {
+        self.state.lock().unwrap().status = LinkStatus::Disconnected;
+        Ok(())
     }
 
-    fn reconnect_policy(&self) -> &ReconnectPolicy {
-        &self.policy
-    }
-
-    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
+        if cancel.is_cancelled() {
+            return Err(LinkError::Disconnected("mock reconnect cancelled".into()));
+        }
         let mut st = self.state.lock().unwrap();
-        if let Some(err) = st.fail_next_send.take() {
+        st.reconnect_count += 1;
+
+        if let Some(err) = st.fail_next_reconnect.take() {
             st.status = LinkStatus::Disconnected;
             drop(st);
             return Err(err);
         }
-        if st.status != LinkStatus::Connected {
-            drop(st);
-            return Err(LinkError::Disconnected("link is not connected".into()));
-        }
-        st.sent_packets.push(data.to_vec());
+
+        st.status = LinkStatus::Connected;
         drop(st);
         Ok(())
+    }
+
+    fn reconnect_policy(&self) -> &ReconnectPolicy {
+        &self.policy
     }
 
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
@@ -144,27 +147,24 @@ impl DeviceLink for MockLink {
         res
     }
 
-    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
-        if cancel.is_cancelled() {
-            return Err(LinkError::Disconnected("mock reconnect cancelled".into()));
-        }
+    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
         let mut st = self.state.lock().unwrap();
-        st.reconnect_count += 1;
-
-        if let Some(err) = st.fail_next_reconnect.take() {
+        if let Some(err) = st.fail_next_send.take() {
             st.status = LinkStatus::Disconnected;
             drop(st);
             return Err(err);
         }
-
-        st.status = LinkStatus::Connected;
+        if st.status != LinkStatus::Connected {
+            drop(st);
+            return Err(LinkError::Disconnected("link is not connected".into()));
+        }
+        st.sent_packets.push(data.to_vec());
         drop(st);
         Ok(())
     }
 
-    async fn close(&self) -> Result<(), LinkError> {
-        self.state.lock().unwrap().status = LinkStatus::Disconnected;
-        Ok(())
+    fn status(&self) -> LinkStatus {
+        self.state.lock().unwrap().status.clone()
     }
 }
 

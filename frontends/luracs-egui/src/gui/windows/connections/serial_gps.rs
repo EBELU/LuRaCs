@@ -10,12 +10,6 @@ use crate::gui::widgets::form_grid::form_grid;
 
 const BAUD_RATES: [u32; 8] = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
-#[derive(Debug, Clone)]
-pub struct SerialPortEntry {
-    pub port_name: String,
-    pub description: String,
-}
-
 pub struct SerialGpsWindow {
     pub port: String,
     pub baud_rate: u32,
@@ -23,13 +17,37 @@ pub struct SerialGpsWindow {
     error_message: Option<String>,
 }
 
-impl Default for SerialGpsWindow {
-    fn default() -> Self {
-        Self::new()
-    }
+#[derive(Debug, Clone)]
+pub struct SerialPortEntry {
+    pub port_name: String,
+    pub description: String,
 }
 
 impl SerialGpsWindow {
+    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
+        let trimmed = self.port.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(ConnectionCommand::SerialGps {
+                port: trimmed.to_string(),
+                baud_rate: self.baud_rate,
+            })
+        }
+    }
+
+    pub(crate) fn error_message(&self) -> Option<&str> {
+        self.error_message.as_deref()
+    }
+
+    pub(crate) const fn is_ports_empty(&self) -> bool {
+        self.ports.is_empty()
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.port.trim().is_empty()
+    }
+
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -68,30 +86,6 @@ impl SerialGpsWindow {
                 self.ports.clear();
                 self.error_message = Some(format!("Failed to list serial ports: {e}"));
             }
-        }
-    }
-
-    pub(crate) fn error_message(&self) -> Option<&str> {
-        self.error_message.as_deref()
-    }
-
-    pub(crate) const fn is_ports_empty(&self) -> bool {
-        self.ports.is_empty()
-    }
-
-    pub(crate) fn is_valid(&self) -> bool {
-        !self.port.trim().is_empty()
-    }
-
-    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
-        let trimmed = self.port.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(ConnectionCommand::SerialGps {
-                port: trimmed.to_string(),
-                baud_rate: self.baud_rate,
-            })
         }
     }
 
@@ -170,5 +164,11 @@ impl SerialGpsWindow {
             .add_enabled(self.is_valid(), egui::Button::new("Connect"))
             .clicked();
         (cancel, connect)
+    }
+}
+
+impl Default for SerialGpsWindow {
+    fn default() -> Self {
+        Self::new()
     }
 }

@@ -26,16 +26,6 @@ pub enum CalcOp {
     Div,
 }
 
-impl CalcOp {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Add => "+",
-            Self::Sub => "-",
-            Self::Div => "/",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct CalcRoi {
     pub label: String,
@@ -58,23 +48,39 @@ pub struct SpectrogramRoisTab {
     calc_roi_counter: usize,
 }
 
-impl SpectrogramRoisTab {
-    pub fn new(scheme: ColorScheme) -> Self {
-        Self {
-            plots: HashMap::new(),
-            next_plot_id: 0x5000,
-            roi_data: HashMap::new(),
-            colors: HashMap::new(),
-            color_rotator: ColorRotator::new(scheme),
-            plot_colors: None,
-            calc_rois: Vec::new(),
-            calc_roi_counter: 0,
+fn compute_plot_height(avail_h: f32, compact: bool) -> f32 {
+    if compact {
+        if avail_h >= 90.0 {
+            (avail_h * 0.48).clamp(90.0, 160.0)
+        } else {
+            avail_h.max(40.0)
+        }
+    } else {
+        (avail_h * 0.55).clamp(150.0, 260.0)
+    }
+}
+
+fn mean_std(vals: &[f64]) -> (f64, f64) {
+    if vals.is_empty() {
+        return (0.0, 0.0);
+    }
+    let n = vals.len() as f64;
+    let mean = vals.iter().sum::<f64>() / n;
+    let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
+    (mean, var.sqrt())
+}
+
+impl CalcOp {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Div => "/",
         }
     }
-    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
-        self.color_rotator = ColorRotator::new(scheme);
-        self.colors.clear();
-    }
+}
+
+impl SpectrogramRoisTab {
     pub fn add_calc_roi(&mut self) {
         let label = format!("CAL_{}", self.calc_roi_counter);
         self.calc_roi_counter += 1;
@@ -87,11 +93,48 @@ impl SpectrogramRoisTab {
             roi2: String::new(),
         });
     }
-    pub fn retheme(&mut self, colors: &ResolvedPlotColors) {
-        for plot in self.plots.values_mut() {
-            colors.apply_to(plot);
+    fn ensure_color(&mut self, spec_name: &str) -> Color32 {
+        if let Some(&c) = self.colors.get(spec_name) {
+            return c;
         }
-        self.plot_colors = Some(colors.clone());
+        let c = self.color_rotator.next_color().to_egui();
+        self.colors.insert(spec_name.to_string(), c);
+        c
+    }
+    fn ensure_plot<'a>(
+        &'a mut self,
+        roi_tag: &str,
+        alias: &str,
+        render_state: &RenderState,
+    ) -> &'a mut Plot1D {
+        if !self.plots.contains_key(roi_tag) {
+            let id = self.next_plot_id;
+            self.next_plot_id += 1;
+            let mut plot = Plot1D::new(render_state, id);
+            apply_default_y_margins(&mut plot);
+            plot.set_graph_x_label("Time [s]");
+            plot.set_graph_y_label(format!("CPS ({alias})"), YAxis::Left);
+            plot.plot_mut().x_inverted = true;
+            plot.set_x_min_pos(Some(0.0));
+            if let Some(colors) = &self.plot_colors {
+                colors.apply_to(&mut plot);
+            }
+            self.plots.insert(roi_tag.to_string(), plot);
+        }
+        self.plots.get_mut(roi_tag).unwrap()
+    }
+
+    pub fn new(scheme: ColorScheme) -> Self {
+        Self {
+            plots: HashMap::new(),
+            next_plot_id: 0x5000,
+            roi_data: HashMap::new(),
+            colors: HashMap::new(),
+            color_rotator: ColorRotator::new(scheme),
+            plot_colors: None,
+            calc_rois: Vec::new(),
+            calc_roi_counter: 0,
+        }
     }
     pub fn on_counts_updated(&mut self, spec_name: &str, counts: &Arc<HashMap<String, Vec<f64>>>) {
         self.ensure_color(spec_name);
@@ -218,11 +261,8 @@ impl SpectrogramRoisTab {
                                             .colors
                                             .accent
                                             .accent;
-                                        let col = self
-                                            .colors
-                                            .get(spec)
-                                            .copied()
-                                            .unwrap_or(fallback);
+                                        let col =
+                                            self.colors.get(spec).copied().unwrap_or(fallback);
                                         let dt = spectrogram_manager
                                             .get_spectrogram(spec)
                                             .map_or(1.0, |s| s.save_interval());
@@ -400,9 +440,8 @@ impl SpectrogramRoisTab {
                                             }
                                         })
                                         .collect();
-                                    let x: Vec<f64> = (0..len)
-                                        .map(|i| ((len - 1 - i) as f64) * dt)
-                                        .collect();
+                                    let x: Vec<f64> =
+                                        (0..len).map(|i| ((len - 1 - i) as f64) * dt).collect();
                                     let calc_color = luracs_ui_theme::tokens_from_ctx(ui.ctx())
                                         .colors
                                         .accent
@@ -433,63 +472,115 @@ impl SpectrogramRoisTab {
             })
             .show(ui);
     }
-    fn ensure_color(&mut self, spec_name: &str) -> Color32 {
-        if let Some(&c) = self.colors.get(spec_name) {
-            return c;
+    pub fn retheme(&mut self, colors: &ResolvedPlotColors) {
+        for plot in self.plots.values_mut() {
+            colors.apply_to(plot);
         }
-        let c = self.color_rotator.next_color().to_egui();
-        self.colors.insert(spec_name.to_string(), c);
-        c
+        self.plot_colors = Some(colors.clone());
     }
-    fn ensure_plot<'a>(
-        &'a mut self,
-        roi_tag: &str,
-        alias: &str,
-        render_state: &RenderState,
-    ) -> &'a mut Plot1D {
-        if !self.plots.contains_key(roi_tag) {
-            let id = self.next_plot_id;
-            self.next_plot_id += 1;
-            let mut plot = Plot1D::new(render_state, id);
-            apply_default_y_margins(&mut plot);
-            plot.set_graph_x_label("Time [s]");
-            plot.set_graph_y_label(format!("CPS ({alias})"), YAxis::Left);
-            plot.plot_mut().x_inverted = true;
-            plot.set_x_min_pos(Some(0.0));
-            if let Some(colors) = &self.plot_colors {
-                colors.apply_to(&mut plot);
-            }
-            self.plots.insert(roi_tag.to_string(), plot);
-        }
-        self.plots.get_mut(roi_tag).unwrap()
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.color_rotator = ColorRotator::new(scheme);
+        self.colors.clear();
     }
-}
-
-fn compute_plot_height(avail_h: f32, compact: bool) -> f32 {
-    if compact {
-        if avail_h >= 90.0 {
-            (avail_h * 0.48).clamp(90.0, 160.0)
-        } else {
-            avail_h.max(40.0)
-        }
-    } else {
-        (avail_h * 0.55).clamp(150.0, 260.0)
-    }
-}
-
-fn mean_std(vals: &[f64]) -> (f64, f64) {
-    if vals.is_empty() {
-        return (0.0, 0.0);
-    }
-    let n = vals.len() as f64;
-    let mean = vals.iter().sum::<f64>() / n;
-    let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
-    (mean, var.sqrt())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spectrogram_rois_plot_and_stats_fit_without_overflow() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use luracs_core::NewSpectrogramRoi;
+        use luracs_core::settings::{PathOverrides, Paths};
+
+        let dir = std::env::temp_dir().join("luracs_test_sg_rois_fit");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(std::path::PathBuf::from(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../.."
+                )))
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Settings::builder().paths(paths).build().unwrap();
+        let mut sg_mgr = SpectrogramManager::new();
+        let tag = sg_mgr.add_roi(NewSpectrogramRoi {
+            e_region: (600.0, 700.0),
+            alias: Some("Cs137_Long_ROI_Name".into()),
+            emission: None,
+        });
+        sg_mgr
+            .spectrogram_registry
+            .insert("Spectrogram_Alpha_Long".into());
+
+        let mut tab = SpectrogramRoisTab::new(ColorScheme::default());
+        let mut counts = HashMap::new();
+        counts.insert(tag, vec![10.0, 20.0, 30.0]);
+        tab.on_counts_updated("Spectrogram_Alpha_Long", &Arc::new(counts));
+        tab.add_calc_roi();
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 240.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sg_mgr, settings): &mut (
+                    SpectrogramRoisTab,
+                    SpectrogramManager,
+                    Settings,
+                )| {
+                    tab.render_impl(ui, sg_mgr, settings, None, true);
+                },
+                (tab, sg_mgr, settings),
+            );
+
+        harness.run();
+
+        // Stats pane should be present and within the 800px dock width.
+        let stats_node = harness
+            .query_all_by_role(egui::accesskit::Role::Label)
+            .find(|n| {
+                n.accesskit_node()
+                    .value()
+                    .is_some_and(|v| v.contains("Cs137_Long_ROI_Name"))
+            })
+            .expect("stats pane should render ROI alias");
+        let stats_rect = stats_node.rect();
+        assert!(
+            stats_rect.max.x <= 800.5,
+            "stats pane overflowed dock width: {stats_rect:?}"
+        );
+
+        // Calc ROI controls must wrap inside the left pane without overflowing into stats.
+        let remove_rect = harness.get_by_label("Remove").rect();
+        assert!(
+            remove_rect.max.x <= stats_rect.min.x + 1.0,
+            "Remove button overlapped stats pane: remove={remove_rect:?}, stats={stats_rect:?}"
+        );
+        for combo in harness.query_all_by_role(egui::accesskit::Role::ComboBox) {
+            let rect = combo.rect();
+            assert!(
+                rect.max.x <= stats_rect.min.x + 1.0,
+                "Calc ROI combo overflowed into stats pane: combo={rect:?}, stats={stats_rect:?}"
+            );
+        }
+
+        // Compact plot gets proportional height >= 90px when dock space allows.
+        let compact_h = compute_plot_height(240.0, true);
+        assert!(
+            compact_h >= 90.0,
+            "compact plot height should be >= 90px at 240px dock height, got {compact_h}"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
 
     #[test]
     fn test_spectrogram_rois_tab_calc_rois_and_state() {
@@ -594,100 +685,6 @@ mod tests {
         harness.get_by_label("Remove").click();
         harness.run();
         assert!(harness.state().0.calc_rois.is_empty());
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn spectrogram_rois_plot_and_stats_fit_without_overflow() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::{NodeT, Queryable};
-        use luracs_core::NewSpectrogramRoi;
-        use luracs_core::settings::{PathOverrides, Paths};
-
-        let dir = std::env::temp_dir().join("luracs_test_sg_rois_fit");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let paths = Paths::with_overrides(
-            PathOverrides::new()
-                .base(std::path::PathBuf::from(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../.."
-                )))
-                .config(dir.join("cfg"))
-                .appdata(dir.join("app"))
-                .last_opened_dir(dir.clone()),
-        )
-        .unwrap();
-        let settings = Settings::builder().paths(paths).build().unwrap();
-        let mut sg_mgr = SpectrogramManager::new();
-        let tag = sg_mgr.add_roi(NewSpectrogramRoi {
-            e_region: (600.0, 700.0),
-            alias: Some("Cs137_Long_ROI_Name".into()),
-            emission: None,
-        });
-        sg_mgr
-            .spectrogram_registry
-            .insert("Spectrogram_Alpha_Long".into());
-
-        let mut tab = SpectrogramRoisTab::new(ColorScheme::default());
-        let mut counts = HashMap::new();
-        counts.insert(tag, vec![10.0, 20.0, 30.0]);
-        tab.on_counts_updated("Spectrogram_Alpha_Long", &Arc::new(counts));
-        tab.add_calc_roi();
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(800.0, 240.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui,
-                 (tab, sg_mgr, settings): &mut (
-                    SpectrogramRoisTab,
-                    SpectrogramManager,
-                    Settings,
-                )| {
-                    tab.render_impl(ui, sg_mgr, settings, None, true);
-                },
-                (tab, sg_mgr, settings),
-            );
-
-        harness.run();
-
-        // Stats pane should be present and within the 800px dock width.
-        let stats_node = harness
-            .query_all_by_role(egui::accesskit::Role::Label)
-            .find(|n| {
-                n.accesskit_node()
-                    .value()
-                    .is_some_and(|v| v.contains("Cs137_Long_ROI_Name"))
-            })
-            .expect("stats pane should render ROI alias");
-        let stats_rect = stats_node.rect();
-        assert!(
-            stats_rect.max.x <= 800.5,
-            "stats pane overflowed dock width: {stats_rect:?}"
-        );
-
-        // Calc ROI controls must wrap inside the left pane without overflowing into stats.
-        let remove_rect = harness.get_by_label("Remove").rect();
-        assert!(
-            remove_rect.max.x <= stats_rect.min.x + 1.0,
-            "Remove button overlapped stats pane: remove={remove_rect:?}, stats={stats_rect:?}"
-        );
-        for combo in harness.query_all_by_role(egui::accesskit::Role::ComboBox) {
-            let rect = combo.rect();
-            assert!(
-                rect.max.x <= stats_rect.min.x + 1.0,
-                "Calc ROI combo overflowed into stats pane: combo={rect:?}, stats={stats_rect:?}"
-            );
-        }
-
-        // Compact plot gets proportional height >= 90px when dock space allows.
-        let compact_h = compute_plot_height(240.0, true);
-        assert!(
-            compact_h >= 90.0,
-            "compact plot height should be >= 90px at 240px dock height, got {compact_h}"
-        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

@@ -11,6 +11,9 @@ pub mod icons;
 pub mod rail;
 pub mod sections;
 pub mod tabs;
+
+#[cfg(test)]
+mod tests;
 pub mod widgets;
 
 pub use bars::{Bar, BarKind, StatusPill, StatusReadout};
@@ -29,6 +32,3 @@ pub use tabs::{
     compute_tab_insert_slot, paint_tab_insert_bar,
 };
 pub use widgets::{Badge, BadgeTone, Divider, DividerAxis, IconButton, Segmented};
-
-#[cfg(test)]
-mod tests;

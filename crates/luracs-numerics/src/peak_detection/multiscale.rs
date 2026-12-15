@@ -10,24 +10,37 @@ use super::signal_utils::{
 };
 use crate::helpers::median;
 
-/// Number of logarithmic scales in the static matched-filter bank.
-const NUM_SCALES: usize = 12;
-/// Narrowest Gaussian scale `σ` in channels (covers 2-ch FWHM HPGe peaks).
-const MIN_SCALE_CH: f64 = 0.75;
-/// Widest Gaussian scale `σ` in channels (covers ~60-ch FWHM high-E NaI peaks).
-const MAX_SCALE_CH: f64 = 26.0;
-/// L1-cache tile width for SIMD-vectorized symmetric correlation.
-const CONV_TILE: usize = 256;
 /// Minimum SNR for Pass-1 blind resolution anchors.
 const ANCHOR_MIN_SNR: f64 = 6.5;
-/// Minimum core-window gross counts for non-background-subtracted spectra.
-const CORE_MIN_COUNTS: f64 = 5.0;
-/// Pass-2 resolution corridor lower/upper scale factors relative to `σ_pred`.
-const CORRIDOR_MIN_FACTOR: f64 = 0.50;
-const CORRIDOR_MAX_FACTOR: f64 = 1.95;
 /// Non-maximum suppression separation multipliers (in units of `min(σ_a, σ_b)`).
 const ANCHOR_SEP_SIGMA: f64 = 2.5;
 const CANDIDATE_SEP_SIGMA: f64 = 1.6;
+/// L1-cache tile width for SIMD-vectorized symmetric correlation.
+const CONV_TILE: usize = 256;
+/// Minimum core-window gross counts for non-background-subtracted spectra.
+const CORE_MIN_COUNTS: f64 = 5.0;
+const CORRIDOR_MAX_FACTOR: f64 = 1.95;
+/// Pass-2 resolution corridor lower/upper scale factors relative to `σ_pred`.
+const CORRIDOR_MIN_FACTOR: f64 = 0.50;
+
+static FILTER_BANK: OnceLock<FilterBank> = OnceLock::new();
+/// Widest Gaussian scale `σ` in channels (covers ~60-ch FWHM high-E NaI peaks).
+const MAX_SCALE_CH: f64 = 26.0;
+/// Narrowest Gaussian scale `σ` in channels (covers 2-ch FWHM HPGe peaks).
+const MIN_SCALE_CH: f64 = 0.75;
+
+/// Number of logarithmic scales in the static matched-filter bank.
+const NUM_SCALES: usize = 12;
+
+/// Candidate peak region produced by the search stage.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CandidateRegion {
+    pub left: usize,
+    pub centre: usize,
+    pub right: usize,
+    pub sigma_est: Option<f64>,
+    pub sigma_pred: Option<f64>,
+}
 
 /// Extraction policy shared between Pass-1 anchor search and Pass-2 candidate search.
 #[derive(Clone, Copy)]
@@ -40,14 +53,9 @@ struct ExtractPolicy<'a> {
     active_corridor: Option<&'a [Vec<bool>; NUM_SCALES]>,
 }
 
-/// Candidate peak region produced by the search stage.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct CandidateRegion {
-    pub left: usize,
-    pub centre: usize,
-    pub right: usize,
-    pub sigma_est: Option<f64>,
-    pub sigma_pred: Option<f64>,
+struct FilterBank {
+    kernels: [ScaleKernel; NUM_SCALES],
+    max_radius: usize,
 }
 
 struct ScaleKernel {
@@ -61,59 +69,49 @@ struct ScaleKernel {
     inv_lindeberg: f64,
 }
 
-struct FilterBank {
-    kernels: [ScaleKernel; NUM_SCALES],
-    max_radius: usize,
-}
+/// Pre-smoothed decreasing-window LLS-SNIP with channel-adaptive half-width `M(i)`.
+fn adaptive_lls_snip(y: &[f64], first_nz: usize, sig_pred: &[f64]) -> Vec<f64> {
+    let n = y.len();
+    if first_nz >= n {
+        return vec![0.0; n];
+    }
+    let med_sig = median(&sig_pred[first_nz..]);
+    let smooth_passes = (0.6 * med_sig).round().clamp(1.0, 6.0) as usize;
+    let y_sm = smooth_binomial(&y[first_nz..], smooth_passes);
+    let n_sub = y_sm.len();
 
-static FILTER_BANK: OnceLock<FilterBank> = OnceLock::new();
+    let mut v: Vec<f64> = y_sm
+        .iter()
+        .map(|&yi| (yi.max(0.0) + 1.0).sqrt().ln_1p().ln_1p())
+        .collect();
+    let m_win: Vec<usize> = sig_pred[first_nz..]
+        .iter()
+        .map(|&s| (3.0 * s).ceil().clamp(4.0, 46.0) as usize)
+        .collect();
+    let p_max = m_win.iter().copied().max().unwrap_or(4);
 
-fn filter_bank() -> &'static FilterBank {
-    FILTER_BANK.get_or_init(|| {
-        let ratio = MAX_SCALE_CH / MIN_SCALE_CH;
-        let mut max_radius = 0usize;
-        let kernels = std::array::from_fn(|m| {
-            let frac = m as f64 / (NUM_SCALES - 1) as f64;
-            let sigma = MIN_SCALE_CH * ratio.powf(frac);
-            let radius = ((3.5 * sigma).ceil() as usize).max(3);
-            max_radius = max_radius.max(radius);
-
-            // Closed-form bin-integrated Mexican hat:
-            // ∫_{k-1/2}^{k+1/2} (1 - u^2/s^2) exp(-u^2/(2 s^2)) du = b exp(-b^2/2s^2) - a exp(-a^2/2s^2)
-            let full_len = 2 * radius + 1;
-            let inv_2s2 = 0.5 / (sigma * sigma);
-            let mut psi_half = Vec::with_capacity(radius + 1);
-            let mut sum_full = 0.0_f64;
-            for offset in 0..=radius {
-                let k = offset as f64;
-                let a = k - 0.5;
-                let b = k + 0.5;
-                let val = a.mul_add(-(-a * a * inv_2s2).exp(), b * (-b * b * inv_2s2).exp());
-                psi_half.push(val);
-                sum_full += if offset == 0 { val } else { 2.0 * val };
+    let mut nxt = v.clone();
+    for p in (1..=p_max).rev() {
+        for i in 0..n_sub {
+            if m_win[i] >= p {
+                let lo = i.saturating_sub(p);
+                let hi = (i + p).min(n_sub - 1);
+                let avg = 0.5 * (v[lo] + v[hi]);
+                nxt[i] = v[i].min(avg);
+            } else {
+                nxt[i] = v[i];
             }
-
-            // Discrete mean subtraction guarantees exact ∑ w_k = 0 and ∑ k w_k = 0.
-            let mean = sum_full / full_len as f64;
-            let w_half: Vec<f64> = psi_half.into_iter().map(|v| v - mean).collect();
-            let w2_half: Vec<f64> = w_half.iter().map(|&w| w * w).collect();
-            let norm_sq = 2.0f64.mul_add(w2_half[1..].iter().sum::<f64>(), w2_half[0]);
-            let inv_lindeberg = 1.0 / (norm_sq.sqrt() * sigma);
-
-            ScaleKernel {
-                sigma,
-                radius,
-                w_half,
-                w2_half,
-                inv_lindeberg,
-            }
-        });
-
-        FilterBank {
-            kernels,
-            max_radius,
         }
-    })
+        std::mem::swap(&mut v, &mut nxt);
+    }
+
+    let mut bkg = vec![0.0; n];
+    for (dst, &vi) in bkg[first_nz..].iter_mut().zip(v.iter()) {
+        let e1 = vi.exp_m1();
+        let e2 = e1.exp_m1();
+        *dst = e2.mul_add(e2, -1.0).max(0.0);
+    }
+    bkg
 }
 
 fn build_padded(src: &[f64], first_nz: usize, pad: usize) -> Vec<f64> {
@@ -133,6 +131,36 @@ fn build_padded(src: &[f64], first_nz: usize, pad: usize) -> Vec<f64> {
         *slot = right_val;
     }
     out
+}
+
+fn eval_bank(
+    u: &[f64],
+    v: &[f64],
+    first_nz: usize,
+    bank: &FilterBank,
+    active_per_scale: Option<&[Vec<bool>; NUM_SCALES]>,
+) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let n = u.len();
+    let u_pad = build_padded(u, first_nz, bank.max_radius);
+    let v_pad = build_padded(v, first_nz, bank.max_radius);
+
+    let mut snr = vec![vec![0.0; n]; NUM_SCALES];
+    let mut lind = vec![vec![0.0; n]; NUM_SCALES];
+
+    for m in 0..NUM_SCALES {
+        let act = active_per_scale.map(|a| a[m].as_slice());
+        eval_scale_row(
+            &u_pad,
+            &v_pad,
+            bank.max_radius,
+            n,
+            &bank.kernels[m],
+            act,
+            &mut snr[m],
+            &mut lind[m],
+        );
+    }
+    (snr, lind)
 }
 
 /// Evaluate one scale kernel across `n` channels using L1-cache tiling.
@@ -214,141 +242,6 @@ fn eval_scale_row(
 
         t0 = t1;
     }
-}
-
-fn eval_bank(
-    u: &[f64],
-    v: &[f64],
-    first_nz: usize,
-    bank: &FilterBank,
-    active_per_scale: Option<&[Vec<bool>; NUM_SCALES]>,
-) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
-    let n = u.len();
-    let u_pad = build_padded(u, first_nz, bank.max_radius);
-    let v_pad = build_padded(v, first_nz, bank.max_radius);
-
-    let mut snr = vec![vec![0.0; n]; NUM_SCALES];
-    let mut lind = vec![vec![0.0; n]; NUM_SCALES];
-
-    for m in 0..NUM_SCALES {
-        let act = active_per_scale.map(|a| a[m].as_slice());
-        eval_scale_row(
-            &u_pad,
-            &v_pad,
-            bank.max_radius,
-            n,
-            &bank.kernels[m],
-            act,
-            &mut snr[m],
-            &mut lind[m],
-        );
-    }
-    (snr, lind)
-}
-
-fn refine_scale_parabolic(
-    bank: &FilterBank,
-    lind: &[Vec<f64>],
-    best_m: usize,
-    i: usize,
-    sig_mask: &[bool; NUM_SCALES],
-) -> f64 {
-    let base_s = bank.kernels[best_m].sigma;
-    if best_m == 0 || best_m + 1 >= NUM_SCALES || !sig_mask[best_m - 1] || !sig_mask[best_m + 1] {
-        return base_s;
-    }
-    let l_prev = lind[best_m - 1][i];
-    let l_curr = lind[best_m][i];
-    let l_next = lind[best_m + 1][i];
-    let denom = 2.0f64.mul_add(-l_curr, l_prev) + l_next;
-    if denom >= -1e-12 {
-        return base_s;
-    }
-    let delta = (0.5 * (l_prev - l_next) / denom).clamp(-0.5, 0.5);
-    let log_step = (MAX_SCALE_CH / MIN_SCALE_CH).ln() / (NUM_SCALES - 1) as f64;
-    delta.mul_add(log_step, base_s.ln()).exp()
-}
-
-/// Pre-smoothed decreasing-window LLS-SNIP with channel-adaptive half-width `M(i)`.
-fn adaptive_lls_snip(y: &[f64], first_nz: usize, sig_pred: &[f64]) -> Vec<f64> {
-    let n = y.len();
-    if first_nz >= n {
-        return vec![0.0; n];
-    }
-    let med_sig = median(&sig_pred[first_nz..]);
-    let smooth_passes = (0.6 * med_sig).round().clamp(1.0, 6.0) as usize;
-    let y_sm = smooth_binomial(&y[first_nz..], smooth_passes);
-    let n_sub = y_sm.len();
-
-    let mut v: Vec<f64> = y_sm
-        .iter()
-        .map(|&yi| (yi.max(0.0) + 1.0).sqrt().ln_1p().ln_1p())
-        .collect();
-    let m_win: Vec<usize> = sig_pred[first_nz..]
-        .iter()
-        .map(|&s| (3.0 * s).ceil().clamp(4.0, 46.0) as usize)
-        .collect();
-    let p_max = m_win.iter().copied().max().unwrap_or(4);
-
-    let mut nxt = v.clone();
-    for p in (1..=p_max).rev() {
-        for i in 0..n_sub {
-            if m_win[i] >= p {
-                let lo = i.saturating_sub(p);
-                let hi = (i + p).min(n_sub - 1);
-                let avg = 0.5 * (v[lo] + v[hi]);
-                nxt[i] = v[i].min(avg);
-            } else {
-                nxt[i] = v[i];
-            }
-        }
-        std::mem::swap(&mut v, &mut nxt);
-    }
-
-    let mut bkg = vec![0.0; n];
-    for (dst, &vi) in bkg[first_nz..].iter_mut().zip(v.iter()) {
-        let e1 = vi.exp_m1();
-        let e2 = e1.exp_m1();
-        *dst = e2.mul_add(e2, -1.0).max(0.0);
-    }
-    bkg
-}
-
-fn passes_lld_and_counts_guard(
-    y: &[f64],
-    y_sm3: &[f64],
-    first_nz: usize,
-    i: usize,
-    s_est: f64,
-    is_net_or_var: bool,
-    flank_ratio: f64,
-) -> bool {
-    let n = y.len();
-    if !is_net_or_var {
-        let r_core = (s_est.ceil() as usize).max(1);
-        let lo_c = i.saturating_sub(r_core);
-        let hi_c = (i + r_core).min(n - 1);
-        let core_sum: f64 = y[lo_c..=hi_c].iter().sum();
-        if core_sum < CORE_MIN_COUNTS {
-            return false;
-        }
-
-        let guard_span = (4.0 * s_est).ceil() as usize;
-        if i.saturating_sub(first_nz) <= guard_span && !has_prior_left_valley(y_sm3, first_nz, i) {
-            let r_end = (i + (3.0 * s_est).ceil() as usize).min(n - 1);
-            if r_end <= i {
-                return false;
-            }
-            let right_min = y_sm3[i + 1..=r_end]
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, f64::min);
-            if right_min > flank_ratio * y_sm3[i] {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 fn extract_multiscale_peaks(
@@ -438,6 +331,114 @@ fn extract_multiscale_peaks(
     }
 
     (raw, max_snr)
+}
+
+fn filter_bank() -> &'static FilterBank {
+    FILTER_BANK.get_or_init(|| {
+        let ratio = MAX_SCALE_CH / MIN_SCALE_CH;
+        let mut max_radius = 0usize;
+        let kernels = std::array::from_fn(|m| {
+            let frac = m as f64 / (NUM_SCALES - 1) as f64;
+            let sigma = MIN_SCALE_CH * ratio.powf(frac);
+            let radius = ((3.5 * sigma).ceil() as usize).max(3);
+            max_radius = max_radius.max(radius);
+
+            // Closed-form bin-integrated Mexican hat:
+            // ∫_{k-1/2}^{k+1/2} (1 - u^2/s^2) exp(-u^2/(2 s^2)) du = b exp(-b^2/2s^2) - a exp(-a^2/2s^2)
+            let full_len = 2 * radius + 1;
+            let inv_2s2 = 0.5 / (sigma * sigma);
+            let mut psi_half = Vec::with_capacity(radius + 1);
+            let mut sum_full = 0.0_f64;
+            for offset in 0..=radius {
+                let k = offset as f64;
+                let a = k - 0.5;
+                let b = k + 0.5;
+                let val = a.mul_add(-(-a * a * inv_2s2).exp(), b * (-b * b * inv_2s2).exp());
+                psi_half.push(val);
+                sum_full += if offset == 0 { val } else { 2.0 * val };
+            }
+
+            // Discrete mean subtraction guarantees exact ∑ w_k = 0 and ∑ k w_k = 0.
+            let mean = sum_full / full_len as f64;
+            let w_half: Vec<f64> = psi_half.into_iter().map(|v| v - mean).collect();
+            let w2_half: Vec<f64> = w_half.iter().map(|&w| w * w).collect();
+            let norm_sq = 2.0f64.mul_add(w2_half[1..].iter().sum::<f64>(), w2_half[0]);
+            let inv_lindeberg = 1.0 / (norm_sq.sqrt() * sigma);
+
+            ScaleKernel {
+                sigma,
+                radius,
+                w_half,
+                w2_half,
+                inv_lindeberg,
+            }
+        });
+
+        FilterBank {
+            kernels,
+            max_radius,
+        }
+    })
+}
+
+fn passes_lld_and_counts_guard(
+    y: &[f64],
+    y_sm3: &[f64],
+    first_nz: usize,
+    i: usize,
+    s_est: f64,
+    is_net_or_var: bool,
+    flank_ratio: f64,
+) -> bool {
+    let n = y.len();
+    if !is_net_or_var {
+        let r_core = (s_est.ceil() as usize).max(1);
+        let lo_c = i.saturating_sub(r_core);
+        let hi_c = (i + r_core).min(n - 1);
+        let core_sum: f64 = y[lo_c..=hi_c].iter().sum();
+        if core_sum < CORE_MIN_COUNTS {
+            return false;
+        }
+
+        let guard_span = (4.0 * s_est).ceil() as usize;
+        if i.saturating_sub(first_nz) <= guard_span && !has_prior_left_valley(y_sm3, first_nz, i) {
+            let r_end = (i + (3.0 * s_est).ceil() as usize).min(n - 1);
+            if r_end <= i {
+                return false;
+            }
+            let right_min = y_sm3[i + 1..=r_end]
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+            if right_min > flank_ratio * y_sm3[i] {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn refine_scale_parabolic(
+    bank: &FilterBank,
+    lind: &[Vec<f64>],
+    best_m: usize,
+    i: usize,
+    sig_mask: &[bool; NUM_SCALES],
+) -> f64 {
+    let base_s = bank.kernels[best_m].sigma;
+    if best_m == 0 || best_m + 1 >= NUM_SCALES || !sig_mask[best_m - 1] || !sig_mask[best_m + 1] {
+        return base_s;
+    }
+    let l_prev = lind[best_m - 1][i];
+    let l_curr = lind[best_m][i];
+    let l_next = lind[best_m + 1][i];
+    let denom = 2.0f64.mul_add(-l_curr, l_prev) + l_next;
+    if denom >= -1e-12 {
+        return base_s;
+    }
+    let delta = (0.5 * (l_prev - l_next) / denom).clamp(-0.5, 0.5);
+    let log_step = (MAX_SCALE_CH / MIN_SCALE_CH).ln() / (NUM_SCALES - 1) as f64;
+    delta.mul_add(log_step, base_s.ln()).exp()
 }
 
 /// Run the 2-pass multi-scale search, returning `(candidates, continuum, neg_snr)`.

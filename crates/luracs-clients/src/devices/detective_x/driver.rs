@@ -22,7 +22,18 @@ use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
-const DETECTIVE_X_CHANNELS: usize = 1 << 14; // 16384 channels
+const DETECTIVE_X_CHANNELS: usize = 1 << 14;
+
+/// ORTEC Detective X protocol driver backed by a shared [`HttpLink`].
+pub struct DetectiveXDriver {
+    link: Arc<HttpLink>,
+    device_name: String,
+    use_gps: bool,
+    calib_coeff: Mutex<Option<Vec<f64>>>,
+    latest_gps: Mutex<Option<GpsData>>,
+    latest_dead_time: Mutex<f64>,
+}
+// 16384 channels
 
 /// `DeviceLink` adapter for `reqwest`-backed network devices supervised by `DeviceRunner`.
 pub struct HttpLink {
@@ -36,7 +47,301 @@ pub struct HttpLink {
     policy: ReconnectPolicy,
 }
 
+impl DetectiveXDriver {
+    /// Base URL of the instrument REST API.
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        self.link.base_url()
+    }
+    fn current_timestamp() -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    }
+    /// Query and cache polynomial energy calibration coefficients (reversed to descending order).
+    pub async fn fetch_calibration(&self) -> Result<Vec<f64>, DeviceError> {
+        let resp: CalibrationResponse = self.get_json(endpoints::CALIBRATION).await?;
+        let model = &resp.calibration_type.equation_model.model;
+        if model != "Polynomial" {
+            return Err(DeviceError::Protocol(format!(
+                "unsupported calibration model: {model:?}"
+            )));
+        }
+
+        let mut coeffs = resp.calibration_type.equation_model.coefficients;
+        // Reverse to descending polynomial order [a_n, ..., a1, a0] for SpectrumManager.
+        coeffs.reverse();
+
+        *self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(coeffs.clone());
+
+        Ok(coeffs)
+    }
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DeviceError> {
+        let url = format!("{}{}", self.link.base_url(), path);
+        let resp = self
+            .link
+            .client()
+            .get(&url)
+            .send()
+            .await
+            .map_err(Self::map_reqwest_err)?
+            .error_for_status()
+            .map_err(Self::map_reqwest_err)?;
+
+        resp.json::<T>().await.map_err(Self::map_reqwest_err)
+    }
+
+    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
+    #[must_use]
+    pub const fn link(&self) -> &Arc<HttpLink> {
+        &self.link
+    }
+    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
+        if err.is_timeout() {
+            DeviceError::Link(LinkError::Timeout(DEFAULT_TIMEOUT))
+        } else if err.is_connect() {
+            DeviceError::Link(LinkError::Disconnected(err.to_string()))
+        } else if let Some(status) = err.status() {
+            if matches!(status.as_u16(), 502..=504) {
+                DeviceError::Link(LinkError::Transient(format!("HTTP {status}: {err}")))
+            } else {
+                DeviceError::Hardware(format!("HTTP {status}: {err}"))
+            }
+        } else if err.is_decode() {
+            DeviceError::Protocol(format!("JSON decode error: {err}"))
+        } else {
+            DeviceError::Link(LinkError::Transient(err.to_string()))
+        }
+    }
+
+    /// Construct a new Detective X driver targeting `base_url` (e.g. `"http://192.168.1.50"`).
+    pub fn new(
+        base_url: impl Into<String>,
+        device_name: impl Into<String>,
+        use_gps: bool,
+    ) -> Result<Self, DeviceError> {
+        let base_url = base_url.into();
+        let link = Arc::new(HttpLink::new_with_probe(
+            &base_url,
+            endpoints::INSTRUMENT_STATUS,
+            ReconnectPolicy::network_default(),
+        )?);
+        Ok(Self::with_link(link, device_name, use_gps))
+    }
+    async fn put(&self, path: &str) -> Result<(), DeviceError> {
+        let url = format!("{}{}", self.link.base_url(), path);
+        let _resp = self
+            .link
+            .client()
+            .put(&url)
+            .send()
+            .await
+            .map_err(Self::map_reqwest_err)?
+            .error_for_status()
+            .map_err(Self::map_reqwest_err)?;
+        Ok(())
+    }
+
+    /// Construct a new Detective X driver backed by an existing shared [`HttpLink`].
+    #[must_use]
+    pub fn with_link(link: Arc<HttpLink>, device_name: impl Into<String>, use_gps: bool) -> Self {
+        Self {
+            link,
+            device_name: device_name.into(),
+            use_gps,
+            calib_coeff: Mutex::new(None),
+            latest_gps: Mutex::new(None),
+            latest_dead_time: Mutex::new(f64::NAN),
+        }
+    }
+}
+
+#[async_trait]
+impl DeviceDriver for DetectiveXDriver {
+    fn info(&self) -> DeviceInfo {
+        DeviceInfo {
+            name: self.device_name.clone(),
+            model: "DetectiveX".into(),
+            kind: crate::devices::DeviceKind::DetectiveX,
+            channels: DETECTIVE_X_CHANNELS,
+            connection_type: ConnectionType::Network,
+            supported_settings: Vec::new(),
+            settings_schema: Vec::new(),
+        }
+    }
+
+    async fn on_reconnect(&self) -> Result<(), DeviceError> {
+        *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
+        // Verify connectivity, fetch calibration, and start acquisition
+        let _ = self.read_status().await?;
+        drop(self.fetch_calibration().await?);
+        self.start_acquisition().await?;
+        Ok(())
+    }
+
+    async fn read_gps(&self) -> Option<GpsData> {
+        if !self.use_gps {
+            return None;
+        }
+        self.latest_gps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+        let resp: DoseCountRateResponse = self.get_json(endpoints::DOSE_COUNT_RATE).await?;
+        let (cps, dr) = protocol::extract_gamma_current(&resp)?;
+        let dead_time = *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        Ok(WrappedRealTimePackage {
+            cps,
+            dr,
+            dead_time,
+            timestamp: Self::current_timestamp(),
+            ..Default::default()
+        })
+    }
+
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        let resp: SpectrumResponse = self.get_json(endpoints::SPECTRUM).await?;
+        let spec = resp.measurement.spectrum;
+
+        let live_time = protocol::parse_iso_duration(&spec.live_time)?;
+        let real_time = protocol::parse_iso_duration(&spec.real_time)?;
+        *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = compute_dead_time_pct(live_time, real_time);
+        let calib_coeff = self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+
+        Ok(WrappedSpectrumPackage {
+            y_axis: Array1::from_vec(spec.channel_data),
+            live_time,
+            real_time: Some(real_time),
+            calib_coeff,
+            timestamp: Self::current_timestamp(),
+        })
+    }
+
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        let resp: InstrumentStatusResponse = self.get_json(endpoints::INSTRUMENT_STATUS).await?;
+        let status = resp.instrument_status;
+        let now = Self::current_timestamp();
+
+        if self.use_gps {
+            let coords = &status.coordinates;
+            let gps = if let (Some(&lat), Some(&lon)) = (coords.first(), coords.get(1))
+                && lat.is_finite()
+                && lon.is_finite()
+                && (-90.0..=90.0).contains(&lat)
+                && (-180.0..=180.0).contains(&lon)
+                && !(lat == 0.0 && lon == 0.0)
+            {
+                GpsData {
+                    source: "DetectiveX".into(),
+                    latitude: Some(lat),
+                    longitude: Some(lon),
+                    valid: true,
+                    timestamp: now as u64,
+                    ..Default::default()
+                }
+            } else {
+                GpsData {
+                    source: "DetectiveX".into(),
+                    latitude: Some(0.0),
+                    longitude: Some(0.0),
+                    valid: false,
+                    timestamp: now as u64,
+                    ..Default::default()
+                }
+            };
+
+            *self
+                .latest_gps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(gps);
+        }
+
+        let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
+        let temp_c = status.crystal_temperature - 273.15;
+
+        Ok(WrappedStatusPackage {
+            battery: Some(battery_pct),
+            temperature: temp_c,
+            connection_type: Some(ConnectionType::Network),
+            timestamp: now,
+            ..Default::default()
+        })
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        self.put(endpoints::ACQ_CLEAR).await?;
+        *self
+            .latest_dead_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
+        Ok(())
+    }
+
+    async fn start_acquisition(&self) -> Result<(), DeviceError> {
+        self.put(endpoints::ACQ_START).await
+    }
+
+    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
+        self.put(endpoints::ACQ_STOP).await
+    }
+}
+
 impl HttpLink {
+    /// Base URL configured on this HTTP link.
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// Underlying `reqwest::Client` shared by HTTP drivers.
+    #[must_use]
+    pub const fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
+    /// Cancellation token tripped when [`DeviceLink::close`] is called.
+    #[must_use]
+    pub(crate) const fn close_token(&self) -> &CancelToken {
+        &self.close_token
+    }
+
+    fn map_probe_error(url: &str, err: &reqwest::Error) -> LinkError {
+        if err.is_timeout() {
+            LinkError::Timeout(DEFAULT_TIMEOUT)
+        } else if err.is_connect() {
+            LinkError::Disconnected(format!("HTTP probe to {url} failed: {err}"))
+        } else if let Some(status) = err.status() {
+            if matches!(status.as_u16(), 502..=504) {
+                LinkError::Transient(format!("HTTP probe to {url} returned {status}"))
+            } else {
+                LinkError::Fatal(format!("HTTP probe to {url} returned {status}"))
+            }
+        } else {
+            LinkError::Transient(format!("HTTP probe to {url} failed: {err}"))
+        }
+    }
+
     /// Construct an `HttpLink` with the default network reconnection policy and root probe path.
     #[must_use]
     pub fn new(base_url: &str) -> Self {
@@ -78,28 +383,10 @@ impl HttpLink {
         })
     }
 
-    /// Base URL configured on this HTTP link.
-    #[must_use]
-    pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
-
     /// Full health probe URL used during [`DeviceLink::reconnect`].
     #[must_use]
     pub fn probe_url(&self) -> &str {
         &self.probe_url
-    }
-
-    /// Underlying `reqwest::Client` shared by HTTP drivers.
-    #[must_use]
-    pub const fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-
-    /// Cancellation token tripped when [`DeviceLink::close`] is called.
-    #[must_use]
-    pub(crate) const fn close_token(&self) -> &CancelToken {
-        &self.close_token
     }
 
     fn set_status(&self, new_status: LinkStatus) {
@@ -109,22 +396,6 @@ impl HttpLink {
         });
         *guard = new_status;
     }
-
-    fn map_probe_error(url: &str, err: &reqwest::Error) -> LinkError {
-        if err.is_timeout() {
-            LinkError::Timeout(DEFAULT_TIMEOUT)
-        } else if err.is_connect() {
-            LinkError::Disconnected(format!("HTTP probe to {url} failed: {err}"))
-        } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 502..=504) {
-                LinkError::Transient(format!("HTTP probe to {url} returned {status}"))
-            } else {
-                LinkError::Fatal(format!("HTTP probe to {url} returned {status}"))
-            }
-        } else {
-            LinkError::Transient(format!("HTTP probe to {url} failed: {err}"))
-        }
-    }
 }
 
 #[async_trait]
@@ -133,34 +404,12 @@ impl DeviceLink for HttpLink {
         &self.name
     }
 
-    fn status(&self) -> LinkStatus {
-        self.status
-            .read()
-            .unwrap_or_else(|e| {
-                tracing::error!(name = %self.name, "HTTP link status lock poisoned, recovering");
-                e.into_inner()
-            })
-            .clone()
-    }
-
-    fn reconnect_policy(&self) -> &ReconnectPolicy {
-        &self.policy
-    }
-
-    async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
-        if !self.closed.load(Ordering::Acquire) && self.status() == LinkStatus::Connected {
-            Ok(())
-        } else {
-            Err(LinkError::Disconnected("HTTP link closed".into()))
-        }
-    }
-
-    async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        if !self.closed.load(Ordering::Acquire) && self.status() == LinkStatus::Connected {
-            Ok(Vec::new())
-        } else {
-            Err(LinkError::Disconnected("HTTP link closed".into()))
-        }
+    async fn close(&self) -> Result<(), LinkError> {
+        self.closed.store(true, Ordering::Release);
+        self.close_token.cancel();
+        self.set_status(LinkStatus::Disconnected);
+        tracing::debug!(name = %self.name, "Closed HTTP link");
+        Ok(())
     }
 
     async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
@@ -251,285 +500,33 @@ impl DeviceLink for HttpLink {
         }
     }
 
-    async fn close(&self) -> Result<(), LinkError> {
-        self.closed.store(true, Ordering::Release);
-        self.close_token.cancel();
-        self.set_status(LinkStatus::Disconnected);
-        tracing::debug!(name = %self.name, "Closed HTTP link");
-        Ok(())
-    }
-}
-
-/// ORTEC Detective X protocol driver backed by a shared [`HttpLink`].
-pub struct DetectiveXDriver {
-    link: Arc<HttpLink>,
-    device_name: String,
-    use_gps: bool,
-    calib_coeff: Mutex<Option<Vec<f64>>>,
-    latest_gps: Mutex<Option<GpsData>>,
-    latest_dead_time: Mutex<f64>,
-}
-
-impl DetectiveXDriver {
-    /// Construct a new Detective X driver targeting `base_url` (e.g. `"http://192.168.1.50"`).
-    pub fn new(
-        base_url: impl Into<String>,
-        device_name: impl Into<String>,
-        use_gps: bool,
-    ) -> Result<Self, DeviceError> {
-        let base_url = base_url.into();
-        let link = Arc::new(HttpLink::new_with_probe(
-            &base_url,
-            endpoints::INSTRUMENT_STATUS,
-            ReconnectPolicy::network_default(),
-        )?);
-        Ok(Self::with_link(link, device_name, use_gps))
+    fn reconnect_policy(&self) -> &ReconnectPolicy {
+        &self.policy
     }
 
-    /// Construct a new Detective X driver backed by an existing shared [`HttpLink`].
-    #[must_use]
-    pub fn with_link(
-        link: Arc<HttpLink>,
-        device_name: impl Into<String>,
-        use_gps: bool,
-    ) -> Self {
-        Self {
-            link,
-            device_name: device_name.into(),
-            use_gps,
-            calib_coeff: Mutex::new(None),
-            latest_gps: Mutex::new(None),
-            latest_dead_time: Mutex::new(f64::NAN),
-        }
-    }
-
-    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
-    #[must_use]
-    pub const fn link(&self) -> &Arc<HttpLink> {
-        &self.link
-    }
-
-    /// Base URL of the instrument REST API.
-    #[must_use]
-    pub fn base_url(&self) -> &str {
-        self.link.base_url()
-    }
-    /// Query and cache polynomial energy calibration coefficients (reversed to descending order).
-    pub async fn fetch_calibration(&self) -> Result<Vec<f64>, DeviceError> {
-        let resp: CalibrationResponse = self.get_json(endpoints::CALIBRATION).await?;
-        let model = &resp.calibration_type.equation_model.model;
-        if model != "Polynomial" {
-            return Err(DeviceError::Protocol(format!(
-                "unsupported calibration model: {model:?}"
-            )));
-        }
-
-        let mut coeffs = resp.calibration_type.equation_model.coefficients;
-        // Reverse to descending polynomial order [a_n, ..., a1, a0] for SpectrumManager.
-        coeffs.reverse();
-
-        *self
-            .calib_coeff
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(coeffs.clone());
-
-        Ok(coeffs)
-    }
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
-        if err.is_timeout() {
-            DeviceError::Link(LinkError::Timeout(DEFAULT_TIMEOUT))
-        } else if err.is_connect() {
-            DeviceError::Link(LinkError::Disconnected(err.to_string()))
-        } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 502..=504) {
-                DeviceError::Link(LinkError::Transient(format!("HTTP {status}: {err}")))
-            } else {
-                DeviceError::Hardware(format!("HTTP {status}: {err}"))
-            }
-        } else if err.is_decode() {
-            DeviceError::Protocol(format!("JSON decode error: {err}"))
+    async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        if !self.closed.load(Ordering::Acquire) && self.status() == LinkStatus::Connected {
+            Ok(Vec::new())
         } else {
-            DeviceError::Link(LinkError::Transient(err.to_string()))
-        }
-    }
-    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DeviceError> {
-        let url = format!("{}{}", self.link.base_url(), path);
-        let resp = self
-            .link
-            .client()
-            .get(&url)
-            .send()
-            .await
-            .map_err(Self::map_reqwest_err)?
-            .error_for_status()
-            .map_err(Self::map_reqwest_err)?;
-
-        resp.json::<T>().await.map_err(Self::map_reqwest_err)
-    }
-    async fn put(&self, path: &str) -> Result<(), DeviceError> {
-        let url = format!("{}{}", self.link.base_url(), path);
-        let _resp = self
-            .link
-            .client()
-            .put(&url)
-            .send()
-            .await
-            .map_err(Self::map_reqwest_err)?
-            .error_for_status()
-            .map_err(Self::map_reqwest_err)?;
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl DeviceDriver for DetectiveXDriver {
-    fn info(&self) -> DeviceInfo {
-        DeviceInfo {
-            name: self.device_name.clone(),
-            model: "DetectiveX".into(),
-            kind: crate::devices::DeviceKind::DetectiveX,
-            channels: DETECTIVE_X_CHANNELS,
-            connection_type: ConnectionType::Network,
-            supported_settings: Vec::new(),
-            settings_schema: Vec::new(),
+            Err(LinkError::Disconnected("HTTP link closed".into()))
         }
     }
 
-    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        let resp: DoseCountRateResponse = self.get_json(endpoints::DOSE_COUNT_RATE).await?;
-        let (cps, dr) = protocol::extract_gamma_current(&resp)?;
-        let dead_time = *self
-            .latest_dead_time
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        Ok(WrappedRealTimePackage {
-            cps,
-            dr,
-            dead_time,
-            timestamp: Self::current_timestamp(),
-            ..Default::default()
-        })
-    }
-
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let resp: InstrumentStatusResponse = self.get_json(endpoints::INSTRUMENT_STATUS).await?;
-        let status = resp.instrument_status;
-        let now = Self::current_timestamp();
-
-        if self.use_gps {
-            let coords = &status.coordinates;
-            let gps = if let (Some(&lat), Some(&lon)) = (coords.first(), coords.get(1))
-                && lat.is_finite()
-                && lon.is_finite()
-                && (-90.0..=90.0).contains(&lat)
-                && (-180.0..=180.0).contains(&lon)
-                && !(lat == 0.0 && lon == 0.0)
-            {
-                GpsData {
-                    source: "DetectiveX".into(),
-                    latitude: Some(lat),
-                    longitude: Some(lon),
-                    valid: true,
-                    timestamp: now as u64,
-                    ..Default::default()
-                }
-            } else {
-                GpsData {
-                    source: "DetectiveX".into(),
-                    latitude: Some(0.0),
-                    longitude: Some(0.0),
-                    valid: false,
-                    timestamp: now as u64,
-                    ..Default::default()
-                }
-            };
-
-            *self
-                .latest_gps
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(gps);
+    async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
+        if !self.closed.load(Ordering::Acquire) && self.status() == LinkStatus::Connected {
+            Ok(())
+        } else {
+            Err(LinkError::Disconnected("HTTP link closed".into()))
         }
-
-        let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
-        let temp_c = status.crystal_temperature - 273.15;
-
-        Ok(WrappedStatusPackage {
-            battery: Some(battery_pct),
-            temperature: temp_c,
-            connection_type: Some(ConnectionType::Network),
-            timestamp: now,
-            ..Default::default()
-        })
     }
 
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        let resp: SpectrumResponse = self.get_json(endpoints::SPECTRUM).await?;
-        let spec = resp.measurement.spectrum;
-
-        let live_time = protocol::parse_iso_duration(&spec.live_time)?;
-        let real_time = protocol::parse_iso_duration(&spec.real_time)?;
-        *self
-            .latest_dead_time
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = compute_dead_time_pct(live_time, real_time);
-        let calib_coeff = self
-            .calib_coeff
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-
-        Ok(WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(spec.channel_data),
-            live_time,
-            real_time: Some(real_time),
-            calib_coeff,
-            timestamp: Self::current_timestamp(),
-        })
-    }
-
-    async fn read_gps(&self) -> Option<GpsData> {
-        if !self.use_gps {
-            return None;
-        }
-        self.latest_gps
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn status(&self) -> LinkStatus {
+        self.status
+            .read()
+            .unwrap_or_else(|e| {
+                tracing::error!(name = %self.name, "HTTP link status lock poisoned, recovering");
+                e.into_inner()
+            })
             .clone()
-    }
-
-    async fn on_reconnect(&self) -> Result<(), DeviceError> {
-        *self
-            .latest_dead_time
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
-        // Verify connectivity, fetch calibration, and start acquisition
-        let _ = self.read_status().await?;
-        drop(self.fetch_calibration().await?);
-        self.start_acquisition().await?;
-        Ok(())
-    }
-
-    async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        self.put(endpoints::ACQ_START).await
-    }
-
-    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        self.put(endpoints::ACQ_STOP).await
-    }
-
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        self.put(endpoints::ACQ_CLEAR).await?;
-        *self
-            .latest_dead_time
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
-        Ok(())
     }
 }

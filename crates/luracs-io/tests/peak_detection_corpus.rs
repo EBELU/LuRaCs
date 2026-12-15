@@ -5,48 +5,6 @@ use luracs_domain::Spectrum;
 use luracs_io::{SpeParser, SpectrumParser, TkaParser, XmlParser};
 use luracs_numerics::{PeakFinderConfig, find_peaks, find_peaks_with_config};
 
-/// Resolve a test spectrum path.
-///
-/// Looks in the workspace `tests/data/` first, then in `$LURACS_TEST_DATA_DIR` (for
-/// optional, untracked spectra such as `DetX_Th_Cyklotron.xml`). Callers skip optional
-/// files when the returned path does not exist.
-fn spectrum_path(filename: &str) -> PathBuf {
-    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/data")
-        .join(filename);
-    if local.exists() {
-        return local;
-    }
-    if let Some(dir) = std::env::var_os("LURACS_TEST_DATA_DIR") {
-        let candidate = Path::new(&dir).join(filename);
-        if candidate.exists() {
-            return candidate;
-        }
-    }
-    local
-}
-
-fn load_spectrum(path: &Path, filename: &str) -> Spectrum {
-    if filename.ends_with(".xml") {
-        XmlParser::open(path, false)
-            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
-            .get_spectrum()
-            .unwrap_or_else(|| panic!("{filename} had no spectrum"))
-    } else if filename.ends_with(".Spe") {
-        SpeParser::open(path)
-            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
-            .get_spectrum()
-            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
-    } else if filename.ends_with(".TKA") {
-        TkaParser::open(path)
-            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
-            .get_spectrum()
-            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
-    } else {
-        panic!("unsupported test spectrum extension: {filename}");
-    }
-}
-
 fn assert_roi_invariants(file: &str, label: &str, peaks: &[(usize, usize, usize)], n_ch: usize) {
     for &(l, c, r) in peaks {
         assert!(
@@ -71,41 +29,24 @@ fn assert_roi_invariants(file: &str, label: &str, peaks: &[(usize, usize, usize)
     }
 }
 
-#[test]
-fn peak_detection_across_all_test_spectra() {
-    // Legacy manual-window entry point (`find_peaks`) across all 6 test spectra.
-    let cases: &[(&str, bool, &[usize], usize, usize)] = &[
-        ("DetX_Th_Cyklotron.xml", true, &[5, 7, 11, 15], 30, 300),
-        ("HPGeEU152.TKA", false, &[5, 7, 11], 15, 150),
-        ("103-GRF-Eu152.xml", false, &[11, 15, 21], 5, 30),
-        ("Raysid-GRF-Eu152.xml", false, &[11, 15, 21, 31], 4, 30),
-        ("Raysid-GRF-bkg.xml", false, &[15, 21, 31], 0, 10),
-        ("fontan.Spe", false, &[15, 21, 31], 3, 20),
-    ];
-
-    for &(file, optional, windows, min_expected_best, max_expected_best) in cases {
-        let path = spectrum_path(file);
-        if optional && !path.exists() {
-            continue;
-        }
-        let spec = load_spectrum(&path, file);
-        let y = spec.get_foreground(false, false).unwrap();
-        let y_slice = y.as_slice().unwrap();
-        let x_slice = spec.x_axis.as_slice().unwrap();
-
-        let mut best_count = 0usize;
-
-        for &wl in windows {
-            let res = find_peaks(y_slice, x_slice, wl).unwrap();
-            assert!(!res.diagnostics.is_multiscale());
-            best_count = best_count.max(res.peaks.len());
-            assert_roi_invariants(file, &format!("wl={wl}"), &res.peaks, x_slice.len());
-        }
-
-        assert!(
-            best_count >= min_expected_best && best_count <= max_expected_best,
-            "{file}: expected {min_expected_best}..={max_expected_best} peaks in best window, got {best_count}"
-        );
+fn load_spectrum(path: &Path, filename: &str) -> Spectrum {
+    if filename.ends_with(".xml") {
+        XmlParser::open(path, false)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|| panic!("{filename} had no spectrum"))
+    } else if filename.ends_with(".Spe") {
+        SpeParser::open(path)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
+    } else if filename.ends_with(".TKA") {
+        TkaParser::open(path)
+            .unwrap_or_else(|e| panic!("failed to open {filename}: {e}"))
+            .get_spectrum()
+            .unwrap_or_else(|e| panic!("failed to parse {filename}: {e}"))
+    } else {
+        panic!("unsupported test spectrum extension: {filename}");
     }
 }
 
@@ -347,6 +288,44 @@ fn multiscale_default_config_across_all_test_spectra() {
 }
 
 #[test]
+fn peak_detection_across_all_test_spectra() {
+    // Legacy manual-window entry point (`find_peaks`) across all 6 test spectra.
+    let cases: &[(&str, bool, &[usize], usize, usize)] = &[
+        ("DetX_Th_Cyklotron.xml", true, &[5, 7, 11, 15], 30, 300),
+        ("HPGeEU152.TKA", false, &[5, 7, 11], 15, 150),
+        ("103-GRF-Eu152.xml", false, &[11, 15, 21], 5, 30),
+        ("Raysid-GRF-Eu152.xml", false, &[11, 15, 21, 31], 4, 30),
+        ("Raysid-GRF-bkg.xml", false, &[15, 21, 31], 0, 10),
+        ("fontan.Spe", false, &[15, 21, 31], 3, 20),
+    ];
+
+    for &(file, optional, windows, min_expected_best, max_expected_best) in cases {
+        let path = spectrum_path(file);
+        if optional && !path.exists() {
+            continue;
+        }
+        let spec = load_spectrum(&path, file);
+        let y = spec.get_foreground(false, false).unwrap();
+        let y_slice = y.as_slice().unwrap();
+        let x_slice = spec.x_axis.as_slice().unwrap();
+
+        let mut best_count = 0usize;
+
+        for &wl in windows {
+            let res = find_peaks(y_slice, x_slice, wl).unwrap();
+            assert!(!res.diagnostics.is_multiscale());
+            best_count = best_count.max(res.peaks.len());
+            assert_roi_invariants(file, &format!("wl={wl}"), &res.peaks, x_slice.len());
+        }
+
+        assert!(
+            best_count >= min_expected_best && best_count <= max_expected_best,
+            "{file}: expected {min_expected_best}..={max_expected_best} peaks in best window, got {best_count}"
+        );
+    }
+}
+
+#[test]
 fn scale_offset_invariance_and_bkg_sub_count_space_on_real_hpge() {
     let path = spectrum_path("DetX_Th_Cyklotron.xml");
     if !path.exists() {
@@ -425,4 +404,25 @@ fn scale_offset_invariance_and_bkg_sub_count_space_on_real_hpge() {
             r_bkg_sub.peaks.len()
         );
     }
+}
+
+/// Resolve a test spectrum path.
+///
+/// Looks in the workspace `tests/data/` first, then in `$LURACS_TEST_DATA_DIR` (for
+/// optional, untracked spectra such as `DetX_Th_Cyklotron.xml`). Callers skip optional
+/// files when the returned path does not exist.
+fn spectrum_path(filename: &str) -> PathBuf {
+    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data")
+        .join(filename);
+    if local.exists() {
+        return local;
+    }
+    if let Some(dir) = std::env::var_os("LURACS_TEST_DATA_DIR") {
+        let candidate = Path::new(&dir).join(filename);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    local
 }

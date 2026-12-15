@@ -2,9 +2,7 @@
 //!
 //! Ported from `luracs/gui/windows/calc_calibration_window.py`.
 
-use crate::gui::chrome::{
-    StatusLevel, StatusMessage, render_footer_bar, render_status_strip,
-};
+use crate::gui::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::layout::{UiMetrics, toolbar};
 use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
@@ -18,6 +16,15 @@ use luracs_core::{IoManager, SpectrumManager};
 use luracs_domain::CountField;
 use luracs_numerics::calibration::calibrate_x_axis_with_uncertainties;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CalRowCol {
+    Roi,
+    Nuclide,
+    Measured,
+    Reference,
+    Difference,
+}
+
 #[derive(Debug, Clone)]
 pub struct CalibrationRow {
     pub tag: Option<String>,
@@ -28,15 +35,6 @@ pub struct CalibrationRow {
     pub measured_err: Option<f64>,
     pub reference: f64,
     last_emission_ref: Option<f64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CalRowCol {
-    Roi,
-    Nuclide,
-    Measured,
-    Reference,
-    Difference,
 }
 
 pub struct CalibrationWindow {
@@ -55,102 +53,6 @@ pub struct CalibrationWindow {
 }
 
 impl CalibrationWindow {
-    #[must_use]
-    pub fn new(render_state: Option<&RenderState>) -> Self {
-        let plot = render_state.map(|rs| {
-            let mut plot = Plot1D::new(rs, 0x3002);
-            apply_default_y_margins(&mut plot);
-            plot.set_graph_x_label("Channels");
-            plot.set_graph_y_label("Energy [keV]", YAxis::Left);
-            plot
-        });
-        Self {
-            sort: SortState::new(CalRowCol::Measured, SortDir::Asc),
-            selected_spectrum: String::new(),
-            rows: Vec::new(),
-            poly_degree: 2,
-            poly_coeffs_asc: [0.0; 4],
-            ref_channels: Vec::new(),
-            ref_energies: Vec::new(),
-            status_level: StatusLevel::Info,
-            status_msg: String::new(),
-            plot,
-            gui_actions: crate::gui::GuiActionQueue::new(),
-        }
-    }
-    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
-        if let Some(plot) = &mut self.plot {
-            colors.apply_to(plot);
-        }
-    }
-    /// Return coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
-    #[must_use]
-    pub fn coeffs_high_first(&self) -> Vec<f64> {
-        self.poly_coeffs_asc[..=self.poly_degree]
-            .iter()
-            .copied()
-            .rev()
-            .collect()
-    }
-    fn prepare_frame(&mut self, spectrum_manager: &SpectrumManager) -> (Vec<String>, String) {
-        let mut spectra: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
-        spectra.sort();
-        if self.selected_spectrum.is_empty()
-            || !spectrum_manager
-                .spectrum_registry
-                .contains_key(&self.selected_spectrum)
-        {
-            self.selected_spectrum = spectra.first().cloned().unwrap_or_default();
-            self.populate_table(spectrum_manager);
-        } else {
-            self.sync_rows(spectrum_manager);
-        }
-
-        let instr_name = spectrum_manager
-            .spectrum_registry
-            .get(&self.selected_spectrum)
-            .and_then(|b| b.instrument.as_ref().map(|i| i.name.clone()))
-            .unwrap_or_else(|| MISSING_VALUE.to_string());
-
-        (spectra, instr_name)
-    }
-
-    fn render_body(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        spectra: &[String],
-        instr_name: &str,
-        do_get_instr: &mut bool,
-        do_calc: &mut bool,
-    ) {
-        self.render_spectrum_bar(ui, spectrum_manager, spectra);
-        luracs_ui_kit::Divider::horizontal().show(ui);
-        self.render_points_table(ui);
-        luracs_ui_kit::Divider::horizontal().show(ui);
-        self.render_coeff_controls(ui);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Instrument: {instr_name}"));
-            if ui.button("Get calibration from instrument").clicked() {
-                *do_get_instr = true;
-            }
-            if ui.button("Calculate").clicked() {
-                *do_calc = true;
-            }
-        });
-
-        let plot_h = ui.available_height().max(180.0);
-        let plot_w = ui.available_width().max(1.0);
-        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
-            if let Some(plot) = &mut self.plot {
-                plot.show(ui);
-            } else {
-                ui.allocate_space(egui::vec2(plot_w, plot_h));
-            }
-        });
-    }
-
     fn apply_actions(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -173,169 +75,82 @@ impl CalibrationWindow {
             self.assign_to_instrument(spectrum_manager, io_manager);
         }
     }
-
-    /// Renders the calibration panel inline inside a docked tab or container.
-    /// Returns `true` if the user clicked the Close button.
-    pub fn render_contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-        allow_close: bool,
-    ) -> bool {
-        let (spectra, instr_name) = self.prepare_frame(spectrum_manager);
-
-        let mut close_requested = false;
-        let mut do_calc = false;
-        let mut do_assign_spec = false;
-        let mut do_assign_instr = false;
-        let mut do_get_instr = false;
-
-        let status_text = self.status_msg.clone();
-        let status = (!status_text.is_empty()).then_some(StatusMessage {
-            level: self.status_level,
-            text: &status_text,
-        });
-
-        egui::Panel::bottom(ui.make_persistent_id("calibration_dock_footer"))
-            .resizable(false)
-            .show(ui, |ui| {
-                let metrics = UiMetrics::from_ui(ui);
-                if let Some(status) = status {
-                    render_status_strip(ui, status);
-                    if !status.text.is_empty() {
-                        ui.add_space(metrics.gap.y * 0.5);
-                    }
-                }
-                render_footer_bar(
-                    ui,
-                    |_| {},
-                    |ui| {
-                        if allow_close && ui.button("Close").clicked() {
-                            close_requested = true;
-                        }
-                        if ui.button("Assign to spectrum").clicked() {
-                            do_assign_spec = true;
-                        }
-                        if ui.button("Assign to instrument").clicked() {
-                            do_assign_instr = true;
-                        }
-                    },
-                );
-            });
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("calibration_dock_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.render_body(
-                            ui,
-                            spectrum_manager,
-                            &spectra,
-                            &instr_name,
-                            &mut do_get_instr,
-                            &mut do_calc,
-                        );
-                    });
-            });
-
-        self.apply_actions(
-            spectrum_manager,
-            io_manager,
-            do_get_instr,
-            do_calc,
-            do_assign_spec,
-            do_assign_instr,
-        );
-        close_requested
-    }
-
-    fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
-        self.rows.clear();
-        self.sync_rows(spectrum_manager);
-    }
-
-    fn sync_rows(&mut self, spectrum_manager: &SpectrumManager) {
-        let Some(rois) = spectrum_manager
+    fn assign_to_instrument(&mut self, spectrum_manager: &SpectrumManager, io_manager: &IoManager) {
+        let coeffs = self.coeffs_high_first();
+        if !coeffs.iter().any(|&c| c != 0.0) {
+            self.set_status(
+                StatusLevel::Warning,
+                "No calibration coefficients to assign.",
+            );
+            return;
+        }
+        let Some(bundle) = spectrum_manager
             .spectrum_registry
             .get(&self.selected_spectrum)
-            .map(|s| &s.rois)
         else {
-            self.rows.retain(|row| row.tag.is_none());
+            self.set_status(StatusLevel::Warning, "No spectrum selected.");
             return;
         };
-
-        self.rows
-            .retain(|row| row.tag.as_ref().is_none_or(|t| rois.contains_key(t)));
-
-        let mut sorted: Vec<_> = rois.values().collect();
-        sorted.sort_by(|a, b| {
-            a.roi_bound
-                .0
-                .total_cmp(&b.roi_bound.0)
-                .then_with(|| a.tag.cmp(&b.tag))
-        });
-
-        for roi in sorted {
-            let measured = roi
-                .get_count_data(CountField::Mu, false)
-                .filter(|v| v.is_finite())
-                .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
-            let measured_err = roi
-                .get_count_data(CountField::Mu, true)
-                .filter(|v| v.is_finite() && *v > 0.0);
-            let (nuclide, emission_ref) = roi.emission.as_ref().map_or_else(
-                || (MISSING_VALUE.to_string(), None),
-                |em| {
-                    let nuc = em
-                        .parent_nuclide
-                        .map_or_else(|| MISSING_VALUE.to_string(), |n| n.to_string());
-                    let e = em.energy_kev.as_ref().map(|q| q.value.mean());
-                    (nuc, e)
-                },
+        let Some(instr) = &bundle.instrument else {
+            self.set_status(StatusLevel::Warning, "No instrument attached to spectrum.");
+            return;
+        };
+        let instr_name = instr.name.clone();
+        if io_manager
+            .unique_instrument_library
+            .get_instrument_by_name(&instr_name)
+            .is_none()
+        {
+            self.set_status(
+                StatusLevel::Error,
+                format!("Instrument assign failed: '{instr_name}' not found."),
             );
-
-            if let Some(existing) = self
-                .rows
-                .iter_mut()
-                .find(|row| row.tag.as_deref() == Some(roi.tag.as_str()))
-            {
-                existing.roi_name.clone_from(&roi.alias);
-                existing.measured = measured;
-                existing.measured_err = measured_err;
-                existing.nuclide = nuclide;
-                if emission_ref != existing.last_emission_ref {
-                    if let Some(e) = emission_ref {
-                        existing.reference = e;
-                    }
-                    existing.last_emission_ref = emission_ref;
-                }
-            } else {
-                self.rows.push(CalibrationRow {
-                    tag: Some(roi.tag.clone()),
-                    checked: true,
-                    roi_name: roi.alias.clone(),
-                    nuclide,
-                    measured,
-                    measured_err,
-                    reference: emission_ref.unwrap_or(0.0),
-                    last_emission_ref: emission_ref,
-                });
-            }
+            return;
         }
+        self.gui_actions
+            .push_cmd(luracs_core::AppCommand::SetInstrumentCalibration {
+                instrument_name: instr_name.clone(),
+                degree: self.poly_degree as u32,
+                coefficients: coeffs,
+                ref_channels: self.ref_channels.clone(),
+                ref_energies: self.ref_energies.clone(),
+            });
+        self.set_status(
+            StatusLevel::Info,
+            format!("Assigned calibration to '{instr_name}'."),
+        );
     }
-    fn set_coeffs_from_high_first(&mut self, coeffs: &[f64]) {
-        self.poly_coeffs_asc = [0.0; 4];
-        for (i, &c) in coeffs.iter().rev().enumerate().take(4) {
-            self.poly_coeffs_asc[i] = c;
+    fn assign_to_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
+        let coeffs = self.coeffs_high_first();
+        if !coeffs.iter().any(|&c| c != 0.0) {
+            self.set_status(
+                StatusLevel::Warning,
+                "No calibration coefficients to assign.",
+            );
+            return;
         }
-    }
-    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
-        self.status_level = level;
-        self.status_msg = msg.into();
+        if !spectrum_manager
+            .spectrum_registry
+            .contains_key(&self.selected_spectrum)
+        {
+            self.set_status(
+                StatusLevel::Error,
+                format!(
+                    "Assign failed: unknown spectrum '{}'.",
+                    self.selected_spectrum
+                ),
+            );
+            return;
+        }
+        self.gui_actions
+            .push_cmd(luracs_core::AppCommand::CalibrateSpectrum {
+                name: self.selected_spectrum.clone(),
+                coefficients: coeffs,
+            });
+        self.set_status(
+            StatusLevel::Info,
+            format!("Calibrated spectrum '{}'.", self.selected_spectrum),
+        );
     }
     fn calculate(&mut self, spectrum_manager: &SpectrumManager) {
         let Some(bundle) = spectrum_manager
@@ -426,120 +241,220 @@ impl CalibrationWindow {
             }
         }
     }
-    fn assign_to_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
-        let coeffs = self.coeffs_high_first();
-        if !coeffs.iter().any(|&c| c != 0.0) {
-            self.set_status(
-                StatusLevel::Warning,
-                "No calibration coefficients to assign.",
-            );
-            return;
-        }
-        if !spectrum_manager
-            .spectrum_registry
-            .contains_key(&self.selected_spectrum)
-        {
-            self.set_status(
-                StatusLevel::Error,
-                format!(
-                    "Assign failed: unknown spectrum '{}'.",
-                    self.selected_spectrum
-                ),
-            );
-            return;
-        }
-        self.gui_actions
-            .push_cmd(luracs_core::AppCommand::CalibrateSpectrum {
-                name: self.selected_spectrum.clone(),
-                coefficients: coeffs,
-            });
-        self.set_status(
-            StatusLevel::Info,
-            format!("Calibrated spectrum '{}'.", self.selected_spectrum),
-        );
+    /// Return coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
+    #[must_use]
+    pub fn coeffs_high_first(&self) -> Vec<f64> {
+        self.poly_coeffs_asc[..=self.poly_degree]
+            .iter()
+            .copied()
+            .rev()
+            .collect()
     }
-    fn assign_to_instrument(&mut self, spectrum_manager: &SpectrumManager, io_manager: &IoManager) {
-        let coeffs = self.coeffs_high_first();
-        if !coeffs.iter().any(|&c| c != 0.0) {
-            self.set_status(
-                StatusLevel::Warning,
-                "No calibration coefficients to assign.",
-            );
-            return;
-        }
-        let Some(bundle) = spectrum_manager
+    fn load_instrument_calibration(&mut self, spectrum_manager: &SpectrumManager) {
+        if let Some(coeffs) = spectrum_manager
             .spectrum_registry
             .get(&self.selected_spectrum)
-        else {
-            self.set_status(StatusLevel::Warning, "No spectrum selected.");
-            return;
-        };
-        let Some(instr) = &bundle.instrument else {
-            self.set_status(StatusLevel::Warning, "No instrument attached to spectrum.");
-            return;
-        };
-        let instr_name = instr.name.clone();
-        if io_manager
-            .unique_instrument_library
-            .get_instrument_by_name(&instr_name)
-            .is_none()
+            .and_then(|b| {
+                b.instrument
+                    .as_ref()
+                    .and_then(|i| i.calibration_coefficients.clone())
+            })
+            && !coeffs.is_empty()
         {
-            self.set_status(
-                StatusLevel::Error,
-                format!("Instrument assign failed: '{instr_name}' not found."),
-            );
-            return;
+            self.poly_degree = (coeffs.len() - 1).min(3);
+            self.set_coeffs_from_high_first(&coeffs);
+            self.set_status(StatusLevel::Info, "Loaded calibration from instrument.");
+        } else {
+            self.set_status(StatusLevel::Warning, "No instrument calibration found.");
         }
-        self.gui_actions
-            .push_cmd(luracs_core::AppCommand::SetInstrumentCalibration {
-                instrument_name: instr_name.clone(),
-                degree: self.poly_degree as u32,
-                coefficients: coeffs,
-                ref_channels: self.ref_channels.clone(),
-                ref_energies: self.ref_energies.clone(),
-            });
-        self.set_status(
-            StatusLevel::Info,
-            format!("Assigned calibration to '{instr_name}'."),
-        );
     }
-    fn render_spectrum_bar(
+
+    #[must_use]
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let plot = render_state.map(|rs| {
+            let mut plot = Plot1D::new(rs, 0x3002);
+            apply_default_y_margins(&mut plot);
+            plot.set_graph_x_label("Channels");
+            plot.set_graph_y_label("Energy [keV]", YAxis::Left);
+            plot
+        });
+        Self {
+            sort: SortState::new(CalRowCol::Measured, SortDir::Asc),
+            selected_spectrum: String::new(),
+            rows: Vec::new(),
+            poly_degree: 2,
+            poly_coeffs_asc: [0.0; 4],
+            ref_channels: Vec::new(),
+            ref_energies: Vec::new(),
+            status_level: StatusLevel::Info,
+            status_msg: String::new(),
+            plot,
+            gui_actions: crate::gui::GuiActionQueue::new(),
+        }
+    }
+
+    fn populate_table(&mut self, spectrum_manager: &SpectrumManager) {
+        self.rows.clear();
+        self.sync_rows(spectrum_manager);
+    }
+    fn prepare_frame(&mut self, spectrum_manager: &SpectrumManager) -> (Vec<String>, String) {
+        let mut spectra: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
+        spectra.sort();
+        if self.selected_spectrum.is_empty()
+            || !spectrum_manager
+                .spectrum_registry
+                .contains_key(&self.selected_spectrum)
+        {
+            self.selected_spectrum = spectra.first().cloned().unwrap_or_default();
+            self.populate_table(spectrum_manager);
+        } else {
+            self.sync_rows(spectrum_manager);
+        }
+
+        let instr_name = spectrum_manager
+            .spectrum_registry
+            .get(&self.selected_spectrum)
+            .and_then(|b| b.instrument.as_ref().map(|i| i.name.clone()))
+            .unwrap_or_else(|| MISSING_VALUE.to_string());
+
+        (spectra, instr_name)
+    }
+
+    fn render_body(
         &mut self,
         ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         spectra: &[String],
+        instr_name: &str,
+        do_get_instr: &mut bool,
+        do_calc: &mut bool,
     ) {
-        toolbar(ui, |ui| {
-            ui.label("Spectrum:");
-            let prev = self.selected_spectrum.clone();
-            luracs_ui_kit::CraftSelect::new("cal_spec_combo", &self.selected_spectrum)
-                .width(180.0)
-                .show(ui, |ui| {
-                    for s in spectra {
-                        luracs_ui_kit::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_spectrum,
-                            s.clone(),
-                            s,
-                        );
-                    }
-                });
-            if self.selected_spectrum != prev {
-                self.populate_table(spectrum_manager);
+        self.render_spectrum_bar(ui, spectrum_manager, spectra);
+        luracs_ui_kit::Divider::horizontal().show(ui);
+        self.render_points_table(ui);
+        luracs_ui_kit::Divider::horizontal().show(ui);
+        self.render_coeff_controls(ui);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("Instrument: {instr_name}"));
+            if ui.button("Get calibration from instrument").clicked() {
+                *do_get_instr = true;
             }
-            if ui.button("Add New Point").clicked() {
-                self.rows.push(CalibrationRow {
-                    tag: None,
-                    checked: true,
-                    roi_name: MISSING_VALUE.into(),
-                    nuclide: MISSING_VALUE.into(),
-                    measured: 0.0,
-                    measured_err: None,
-                    reference: 0.0,
-                    last_emission_ref: None,
+            if ui.button("Calculate").clicked() {
+                *do_calc = true;
+            }
+        });
+
+        let plot_h = ui.available_height().max(180.0);
+        let plot_w = ui.available_width().max(1.0);
+        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            } else {
+                ui.allocate_space(egui::vec2(plot_w, plot_h));
+            }
+        });
+    }
+    fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Degree:");
+            luracs_ui_kit::NumberField::new(&mut self.poly_degree)
+                .id_salt("cal_poly_degree")
+                .range(0..=3)
+                .width(60.0 * em)
+                .show(ui);
+            for i in 0..4 {
+                ui.add_enabled_ui(i <= self.poly_degree, |ui| {
+                    luracs_ui_kit::NumberField::new(&mut self.poly_coeffs_asc[i])
+                        .id_salt(("cal_poly_coeff", i))
+                        .prefix(format!("a{i}"))
+                        .speed(0.01)
+                        .decimals(6)
+                        .width(132.0 * em)
+                        .show(ui);
                 });
             }
         });
+    }
+
+    /// Renders the calibration panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        allow_close: bool,
+    ) -> bool {
+        let (spectra, instr_name) = self.prepare_frame(spectrum_manager);
+
+        let mut close_requested = false;
+        let mut do_calc = false;
+        let mut do_assign_spec = false;
+        let mut do_assign_instr = false;
+        let mut do_get_instr = false;
+
+        let status_text = self.status_msg.clone();
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
+
+        egui::Panel::bottom(ui.make_persistent_id("calibration_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                if let Some(status) = status {
+                    render_status_strip(ui, status);
+                    if !status.text.is_empty() {
+                        ui.add_space(metrics.gap.y * 0.5);
+                    }
+                }
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if allow_close && ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if ui.button("Assign to spectrum").clicked() {
+                            do_assign_spec = true;
+                        }
+                        if ui.button("Assign to instrument").clicked() {
+                            do_assign_instr = true;
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("calibration_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_body(
+                            ui,
+                            spectrum_manager,
+                            &spectra,
+                            &instr_name,
+                            &mut do_get_instr,
+                            &mut do_calc,
+                        );
+                    });
+            });
+
+        self.apply_actions(
+            spectrum_manager,
+            io_manager,
+            do_get_instr,
+            do_calc,
+            do_assign_spec,
+            do_assign_instr,
+        );
+        close_requested
     }
     fn render_points_table(&mut self, ui: &mut egui::Ui) {
         let mut sort_changed = false;
@@ -616,44 +531,127 @@ impl CalibrationWindow {
             });
         }
     }
-    fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Degree:");
-            luracs_ui_kit::NumberField::new(&mut self.poly_degree)
-                .id_salt("cal_poly_degree")
-                .range(0..=3)
-                .width(60.0 * em)
-                .show(ui);
-            for i in 0..4 {
-                ui.add_enabled_ui(i <= self.poly_degree, |ui| {
-                    luracs_ui_kit::NumberField::new(&mut self.poly_coeffs_asc[i])
-                        .id_salt(("cal_poly_coeff", i))
-                        .prefix(format!("a{i}"))
-                        .speed(0.01)
-                        .decimals(6)
-                        .width(132.0 * em)
-                        .show(ui);
+    fn render_spectrum_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        spectra: &[String],
+    ) {
+        toolbar(ui, |ui| {
+            ui.label("Spectrum:");
+            let prev = self.selected_spectrum.clone();
+            luracs_ui_kit::CraftSelect::new("cal_spec_combo", &self.selected_spectrum)
+                .width(180.0)
+                .show(ui, |ui| {
+                    for s in spectra {
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_spectrum,
+                            s.clone(),
+                            s,
+                        );
+                    }
+                });
+            if self.selected_spectrum != prev {
+                self.populate_table(spectrum_manager);
+            }
+            if ui.button("Add New Point").clicked() {
+                self.rows.push(CalibrationRow {
+                    tag: None,
+                    checked: true,
+                    roi_name: MISSING_VALUE.into(),
+                    nuclide: MISSING_VALUE.into(),
+                    measured: 0.0,
+                    measured_err: None,
+                    reference: 0.0,
+                    last_emission_ref: None,
                 });
             }
         });
     }
-    fn load_instrument_calibration(&mut self, spectrum_manager: &SpectrumManager) {
-        if let Some(coeffs) = spectrum_manager
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.plot {
+            colors.apply_to(plot);
+        }
+    }
+    fn set_coeffs_from_high_first(&mut self, coeffs: &[f64]) {
+        self.poly_coeffs_asc = [0.0; 4];
+        for (i, &c) in coeffs.iter().rev().enumerate().take(4) {
+            self.poly_coeffs_asc[i] = c;
+        }
+    }
+    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
+        self.status_level = level;
+        self.status_msg = msg.into();
+    }
+
+    fn sync_rows(&mut self, spectrum_manager: &SpectrumManager) {
+        let Some(rois) = spectrum_manager
             .spectrum_registry
             .get(&self.selected_spectrum)
-            .and_then(|b| {
-                b.instrument
-                    .as_ref()
-                    .and_then(|i| i.calibration_coefficients.clone())
-            })
-            && !coeffs.is_empty()
-        {
-            self.poly_degree = (coeffs.len() - 1).min(3);
-            self.set_coeffs_from_high_first(&coeffs);
-            self.set_status(StatusLevel::Info, "Loaded calibration from instrument.");
-        } else {
-            self.set_status(StatusLevel::Warning, "No instrument calibration found.");
+            .map(|s| &s.rois)
+        else {
+            self.rows.retain(|row| row.tag.is_none());
+            return;
+        };
+
+        self.rows
+            .retain(|row| row.tag.as_ref().is_none_or(|t| rois.contains_key(t)));
+
+        let mut sorted: Vec<_> = rois.values().collect();
+        sorted.sort_by(|a, b| {
+            a.roi_bound
+                .0
+                .total_cmp(&b.roi_bound.0)
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
+
+        for roi in sorted {
+            let measured = roi
+                .get_count_data(CountField::Mu, false)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.5 * (roi.roi_bound.0 + roi.roi_bound.1));
+            let measured_err = roi
+                .get_count_data(CountField::Mu, true)
+                .filter(|v| v.is_finite() && *v > 0.0);
+            let (nuclide, emission_ref) = roi.emission.as_ref().map_or_else(
+                || (MISSING_VALUE.to_string(), None),
+                |em| {
+                    let nuc = em
+                        .parent_nuclide
+                        .map_or_else(|| MISSING_VALUE.to_string(), |n| n.to_string());
+                    let e = em.energy_kev.as_ref().map(|q| q.value.mean());
+                    (nuc, e)
+                },
+            );
+
+            if let Some(existing) = self
+                .rows
+                .iter_mut()
+                .find(|row| row.tag.as_deref() == Some(roi.tag.as_str()))
+            {
+                existing.roi_name.clone_from(&roi.alias);
+                existing.measured = measured;
+                existing.measured_err = measured_err;
+                existing.nuclide = nuclide;
+                if emission_ref != existing.last_emission_ref {
+                    if let Some(e) = emission_ref {
+                        existing.reference = e;
+                    }
+                    existing.last_emission_ref = emission_ref;
+                }
+            } else {
+                self.rows.push(CalibrationRow {
+                    tag: Some(roi.tag.clone()),
+                    checked: true,
+                    roi_name: roi.alias.clone(),
+                    nuclide,
+                    measured,
+                    measured_err,
+                    reference: emission_ref.unwrap_or(0.0),
+                    last_emission_ref: emission_ref,
+                });
+            }
         }
     }
 }
@@ -661,6 +659,87 @@ impl CalibrationWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calibration_manual_point_can_be_deleted_and_plot_expands() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use luracs_core::theme::ColorScheme;
+        use std::path::Path;
+
+        let make_state = |tag: &str| {
+            let dir = std::env::temp_dir().join(format!("luracs_test_cal_del_{tag}"));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut sm = SpectrumManager::new(
+                ColorScheme::default(),
+                dir.clone(),
+                Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../resources/nuclide_data"
+                )),
+            )
+            .unwrap();
+            sm.create_spectrum("CalSpec", 1024, None, false).unwrap();
+            let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+            let io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+            let win = CalibrationWindow::new(None);
+            (dir, win, sm, io)
+        };
+
+        let (dir1, win1, sm1, io1) = make_state("480");
+        let mut h_min = Harness::builder()
+            .with_size(egui::vec2(880.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
+                    let _ = w.render_contents(ui, sm, io, true);
+                },
+                (win1, sm1, io1),
+            );
+        h_min.run();
+
+        // Add a manual point and delete it via its delete button.
+        h_min.get_by_label("Add New Point").click();
+        h_min.run();
+        assert_eq!(h_min.state().0.rows.len(), 1);
+        assert!(h_min.state().0.rows[0].tag.is_none());
+
+        h_min.get_by_label("Delete").click();
+        h_min.run();
+        assert!(
+            h_min.state().0.rows.is_empty(),
+            "manual point should be removed after clicking Delete"
+        );
+
+        let calc_min = h_min.get_by_label("Calculate").rect();
+        let assign_min = h_min.get_by_label("Assign to spectrum").rect();
+        let plot_span_min = assign_min.min.y - calc_min.max.y;
+
+        let (dir2, win2, sm2, io2) = make_state("600");
+        let mut h_default = Harness::builder()
+            .with_size(egui::vec2(880.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
+                    let _ = w.render_contents(ui, sm, io, true);
+                },
+                (win2, sm2, io2),
+            );
+        h_default.run();
+
+        let calc_default = h_default.get_by_label("Calculate").rect();
+        let assign_default = h_default.get_by_label("Assign to spectrum").rect();
+        let plot_span_default = assign_default.min.y - calc_default.max.y;
+
+        assert!(
+            plot_span_min >= 180.0 && plot_span_default > plot_span_min + 60.0,
+            "plot area should expand dynamically with viewport height: min={plot_span_min}, default={plot_span_default}"
+        );
+
+        drop(std::fs::remove_dir_all(&dir1));
+        drop(std::fs::remove_dir_all(&dir2));
+    }
 
     #[test]
     fn test_calibration_coeffs_ordering() {
@@ -744,22 +823,29 @@ mod tests {
         let mut win = CalibrationWindow::new(None);
         win.poly_degree = 1;
 
-        let mut harness = Harness::builder()
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, sm, io, closed): &mut (CalibrationWindow, SpectrumManager, IoManager, bool)| {
-                    if !*closed && w.render_contents(ui, sm, io, true) {
-                        *closed = true;
-                    }
-                    for ev in w.gui_actions.drain() {
-                        if let crate::gui::GuiAction::Command(cmd) = ev {
-                            sm.handle_command(&cmd, false);
-                            io.handle_command(&cmd);
+        let mut harness =
+            Harness::builder()
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui,
+                     (w, sm, io, closed): &mut (
+                        CalibrationWindow,
+                        SpectrumManager,
+                        IoManager,
+                        bool,
+                    )| {
+                        if !*closed && w.render_contents(ui, sm, io, true) {
+                            *closed = true;
                         }
-                    }
-                },
-                (win, sm, io, false),
-            );
+                        for ev in w.gui_actions.drain() {
+                            if let crate::gui::GuiAction::Command(cmd) = ev {
+                                sm.handle_command(&cmd, false);
+                                io.handle_command(&cmd);
+                            }
+                        }
+                    },
+                    (win, sm, io, false),
+                );
 
         // Initial render populates selected_spectrum
         harness.run();
@@ -876,86 +962,5 @@ mod tests {
         );
 
         drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn calibration_manual_point_can_be_deleted_and_plot_expands() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
-        use luracs_core::theme::ColorScheme;
-        use std::path::Path;
-
-        let make_state = |tag: &str| {
-            let dir = std::env::temp_dir().join(format!("luracs_test_cal_del_{tag}"));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).unwrap();
-            let mut sm = SpectrumManager::new(
-                ColorScheme::default(),
-                dir.clone(),
-                Path::new(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../resources/nuclide_data"
-                )),
-            )
-            .unwrap();
-            sm.create_spectrum("CalSpec", 1024, None, false).unwrap();
-            let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-            let io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
-            let win = CalibrationWindow::new(None);
-            (dir, win, sm, io)
-        };
-
-        let (dir1, win1, sm1, io1) = make_state("480");
-        let mut h_min = Harness::builder()
-            .with_size(egui::vec2(880.0, 480.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    let _ = w.render_contents(ui, sm, io, true);
-                },
-                (win1, sm1, io1),
-            );
-        h_min.run();
-
-        // Add a manual point and delete it via its delete button.
-        h_min.get_by_label("Add New Point").click();
-        h_min.run();
-        assert_eq!(h_min.state().0.rows.len(), 1);
-        assert!(h_min.state().0.rows[0].tag.is_none());
-
-        h_min.get_by_label("Delete").click();
-        h_min.run();
-        assert!(
-            h_min.state().0.rows.is_empty(),
-            "manual point should be removed after clicking Delete"
-        );
-
-        let calc_min = h_min.get_by_label("Calculate").rect();
-        let assign_min = h_min.get_by_label("Assign to spectrum").rect();
-        let plot_span_min = assign_min.min.y - calc_min.max.y;
-
-        let (dir2, win2, sm2, io2) = make_state("600");
-        let mut h_default = Harness::builder()
-            .with_size(egui::vec2(880.0, 600.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, sm, io): &mut (CalibrationWindow, SpectrumManager, IoManager)| {
-                    let _ = w.render_contents(ui, sm, io, true);
-                },
-                (win2, sm2, io2),
-            );
-        h_default.run();
-
-        let calc_default = h_default.get_by_label("Calculate").rect();
-        let assign_default = h_default.get_by_label("Assign to spectrum").rect();
-        let plot_span_default = assign_default.min.y - calc_default.max.y;
-
-        assert!(
-            plot_span_min >= 180.0 && plot_span_default > plot_span_min + 60.0,
-            "plot area should expand dynamically with viewport height: min={plot_span_min}, default={plot_span_default}"
-        );
-
-        drop(std::fs::remove_dir_all(&dir1));
-        drop(std::fs::remove_dir_all(&dir2));
     }
 }

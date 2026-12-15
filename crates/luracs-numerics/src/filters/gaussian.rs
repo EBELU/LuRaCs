@@ -1,6 +1,20 @@
 use super::edge::EdgeMode;
 use super::simple::correlate1d;
 
+pub fn gaussian_filter_1d(
+    signal: &[f64],
+    window_size: usize,
+    sigma: f64,
+    edge_mode: EdgeMode,
+) -> Vec<f64> {
+    let Some(kernel) = gaussian_kernel(window_size, sigma) else {
+        return Vec::new();
+    };
+
+    // Symmetric kernel: correlate1d skips cloning and reversing `kernel`
+    correlate1d(signal, &kernel, edge_mode)
+}
+
 pub fn gaussian_kernel(window_size: usize, sigma: f64) -> Option<Vec<f64>> {
     if window_size == 0 || window_size.is_multiple_of(2) || sigma <= 0.0 || !sigma.is_finite() {
         return None;
@@ -28,20 +42,6 @@ pub fn gaussian_kernel(window_size: usize, sigma: f64) -> Option<Vec<f64>> {
     }
 
     Some(kernel)
-}
-
-pub fn gaussian_filter_1d(
-    signal: &[f64],
-    window_size: usize,
-    sigma: f64,
-    edge_mode: EdgeMode,
-) -> Vec<f64> {
-    let Some(kernel) = gaussian_kernel(window_size, sigma) else {
-        return Vec::new();
-    };
-
-    // Symmetric kernel: correlate1d skips cloning and reversing `kernel`
-    correlate1d(signal, &kernel, edge_mode)
 }
 
 #[cfg(test)]

@@ -7,6 +7,23 @@ use crate::device_wrapper_base::{
 };
 use crate::gps::GpsData;
 
+/// Commands sent from the application / UI to an isolated `DeviceRunner`.
+#[derive(Debug)]
+pub enum DeviceCommand {
+    ResetSpectrum,
+    StartAcquisition,
+    StopAcquisition,
+    SetCalibration(Vec<f64>),
+    SetHvEnabled(bool),
+    SetHv(f64),
+    SetLld(f64),
+    SetUld(f64),
+    SetFineGain(f64),
+    SetSetting { id: String, value: SettingValue },
+    RefreshSettings,
+    Shutdown,
+}
+
 /// Events emitted by an isolated `DeviceRunner` to `RunManager` or UI.
 #[derive(Debug, Clone)]
 pub enum DeviceEvent {
@@ -67,26 +84,6 @@ pub enum DeviceEvent {
         name: String,
         reason: String,
     },
-}
-
-/// Commands sent from the application / UI to an isolated `DeviceRunner`.
-#[derive(Debug)]
-pub enum DeviceCommand {
-    ResetSpectrum,
-    StartAcquisition,
-    StopAcquisition,
-    SetCalibration(Vec<f64>),
-    SetHvEnabled(bool),
-    SetHv(f64),
-    SetLld(f64),
-    SetUld(f64),
-    SetFineGain(f64),
-    SetSetting {
-        id: String,
-        value: SettingValue,
-    },
-    RefreshSettings,
-    Shutdown,
 }
 
 impl DeviceCommand {

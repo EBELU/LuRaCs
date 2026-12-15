@@ -39,250 +39,205 @@ pub struct SpectrumRoisTab {
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
-impl Default for SpectrumRoisTab {
-    fn default() -> Self {
-        Self::new()
+fn format_count(val: Option<f64>, cps: bool) -> String {
+    match val {
+        Some(v) if cps => format!("{v:.4} CPS"),
+        Some(v) => format_grouped_int(v.round() as i64),
+        None => MISSING_VALUE.to_string(),
     }
 }
 
-impl SpectrumRoisTab {
-    pub const fn new() -> Self {
-        Self {
-            cps: false,
-            sort: SortState::new(RoiTableCol::Lower, SortDir::Asc),
-            info_open: false,
-            info_selected_tag: String::new(),
-            export_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
+fn format_grouped_int(v: i64) -> String {
+    let neg = v < 0;
+    let s = v.unsigned_abs().to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3 + 1);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(' ');
         }
+        out.push(ch);
     }
-
-    #[must_use]
-    pub const fn is_modal_open(&self) -> bool {
-        self.info_open
+    if neg {
+        out.push('-');
     }
+    out.chars().rev().collect()
+}
 
-    pub fn render(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        roi_manager: &luracs_core::RoiManager,
-        modal_stack: &mut Vec<Modal>,
-        use_chi2_weight: bool,
-    ) {
-        let _ = use_chi2_weight;
-        self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
-        ui.add_enabled_ui(!self.info_open, |ui| {
-            self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
-            luracs_ui_kit::Divider::horizontal().show(ui);
-            self.render_roi_table(ui, spectrum_manager, roi_manager);
-        });
-
-        if self.info_open {
-            self.render_info_dialog(ui, spectrum_manager, roi_manager);
-        }
+fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String {
+    if tag.is_empty() {
+        return "No ROI selected.".to_string();
     }
+    let mut spec_names: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
+    spec_names.sort();
 
-    /// Write the ROI table to the CSV path chosen in the save dialog (if one has completed).
-    fn finish_csv_export(
-        &mut self,
-        spectrum_manager: &SpectrumManager,
-        roi_manager: &luracs_core::RoiManager,
-        modal_stack: &mut Vec<Modal>,
-    ) {
-        let Some(Some(path)) = self.export_slot.take_ready() else {
-            return;
+    let mut sections = Vec::new();
+    for spec_name in spec_names {
+        let Some(spec) = spectrum_manager.spectrum_registry.get(&spec_name) else {
+            continue;
         };
-        let mut rows = roi_rows(spectrum_manager, roi_manager);
-        sort_roi_rows(&mut rows, self.sort, self.cps);
-        let result = luracs_io::csv_export::rois_with_spectrum(
-            rows.iter().map(|(spec, _, roi)| (*spec, *roi)),
-            &path,
+        let Some(roi) = spec.rois.get(tag) else {
+            continue;
+        };
+        let header = format!("| {spec_name} |");
+        let sep = "=".repeat(header.len());
+        let mut lines = vec![
+            sep.clone(),
+            header,
+            sep,
+            format!("Tag: {}", roi.tag),
+            format!("Spectrum: {}", roi.spectrum),
+            format!("Alias: {}", roi.alias),
+            format!(
+                "ROI Bound: ({:.3}, {:.3})",
+                roi.roi_bound.0, roi.roi_bound.1
+            ),
+            format!(
+                "Region Bound: ({:.3}, {:.3})",
+                roi.region_bound.0, roi.region_bound.1
+            ),
+            format!("ROI Counts: {:.5}", roi.roi_counts),
+            format!("Live Time: {:.5}", roi.live_time),
+            format!("Background Type: {:?}", roi.bkg_type),
+            format!("Fit Type: {:?}", roi.fit_type),
+        ];
+        if let Some(f) = &roi.fit {
+            lines.extend([
+                String::new(),
+                "-- Fit Info --".to_string(),
+                format!(
+                    "Region: [{}, {}]",
+                    f.region_lower
+                        .map_or_else(|| MISSING_VALUE.into(), |v| format!("{v:.5}")),
+                    f.region_upper
+                        .map_or_else(|| MISSING_VALUE.into(), |v| format!("{v:.5}")),
+                ),
+                format!("Bounds: [{:.5}, {:.5}]", f.lower, f.upper),
+                format!("A = {:.5} ± {:.5}", f.a(), f.a_err()),
+                format!("mu = {:.5} ± {:.5}", f.mu(), f.mu_err()),
+                format!("sigma = {:.5} ± {:.5}", f.sigma(), f.sigma_err()),
+                format!("FWHM = {:.5} ± {:.5}", f.fwhm(), f.fwhm_err()),
+                format!("G = {:.5}", f.g),
+                format!("B = {:.5}", f.b),
+                format!("N = {:.5}", f.n),
+                format!("Peak Counts = {:.5}", f.peak_area),
+            ]);
+        } else {
+            lines.push("\n-- No Fit --".to_string());
+        }
+        sections.push(lines.join("\n"));
+    }
+
+    if sections.is_empty() {
+        "No spectrum data for this ROI.".to_string()
+    } else {
+        sections.join("\n\n")
+    }
+}
+
+fn format_val_err(val: Option<f64>, err: Option<f64>, cps: bool) -> String {
+    match (val, err) {
+        (Some(v), Some(e)) if cps => format!("{v:.4} ± {e:.4} CPS"),
+        (Some(v), Some(e)) => format!(
+            "{} ± {}",
+            format_grouped_int(v.round() as i64),
+            format_grouped_int(e.round() as i64)
+        ),
+        _ => MISSING_VALUE.to_string(),
+    }
+}
+
+fn render_roi_row(
+    ui: &mut egui::Ui,
+    spec_name: &str,
+    show_in_plot: bool,
+    roi: &luracs_domain::Roi,
+    cps: bool,
+    is_selected: bool,
+) -> bool {
+    if !show_in_plot {
+        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
+        ui.label(spec_name);
+        ui.label(format!("{:.0} keV", roi.roi_bound.0));
+        ui.label(format!("{:.0} keV", roi.roi_bound.1));
+        ui.label("Spectrum Hidden");
+        for _ in 0..8 {
+            ui.label(MISSING_VALUE);
+        }
+        ui.end_row();
+        return clicked;
+    }
+
+    let roi_counts = format_count(roi.get_count_data(CountField::RoiCounts, cps), cps);
+
+    let clicked = if let Some(fit) = &roi.fit {
+        let peak_area = format_val_err(
+            roi.get_count_data(CountField::PeakArea, cps),
+            roi.get_count_data(CountField::PeakAreaErr, cps),
+            cps,
         );
-        let path = path.with_extension("csv");
-        match result {
-            Ok(()) => modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                "ROIs Exported",
-                format!("Saved {} ROI rows to {}", rows.len(), path.display()),
-            )))),
-            Err(e) => {
-                tracing::error!(path = %path.display(), error = %e, "Failed to export ROI table");
-                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
-                    "ROI Export Failed",
-                    e.to_string(),
-                ))));
-            }
-        }
-    }
+        let n_str = format_val_err(
+            roi.get_count_data(CountField::N, cps),
+            roi.get_count_data(CountField::NErr, cps),
+            cps,
+        );
+        let b_str = format_val_err(
+            roi.get_count_data(CountField::B, cps),
+            roi.get_count_data(CountField::BErr, cps),
+            cps,
+        );
 
-    fn render_toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        roi_manager: &luracs_core::RoiManager,
-        modal_stack: &mut Vec<Modal>,
-    ) {
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(
-                tokens.size.pad_sm as i8,
-                tokens.size.gap_xs as i8,
-            ))
-            .show(ui, |ui| {
-                toolbar(ui, |ui| {
-                    if ui.button("Clear ROIs").clicked() {
-                        modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                            "Clear ROIs",
-                            "Clear all ROIs?",
-                            ConfirmAction::ClearAllRois,
-                        ))));
-                    }
-                    if ui.button("ROI Info").clicked() {
-                        self.info_open = true;
-                        if self.info_selected_tag.is_empty()
-                            && let Some(first) = roi_manager.registry().keys().min()
-                        {
-                            self.info_selected_tag = first.clone();
-                        }
-                    }
-                    if ui.checkbox(&mut self.cps, "CPS").changed() {
-                        self.gui_actions
-                            .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
-                    }
-                    let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
-                    if ui
-                        .add_enabled(has_rows, egui::Button::new("Export to CSV"))
-                        .clicked()
-                    {
-                        let dlg = rfd::FileDialog::new()
-                            .add_filter("CSV", &["csv"])
-                            .set_file_name("spectrum_rois.csv");
-                        self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
-                    }
-                });
-            });
-    }
-
-    fn render_roi_table(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        roi_manager: &luracs_core::RoiManager,
-    ) {
-        let mut rows = roi_rows(spectrum_manager, roi_manager);
-        if rows.is_empty() {
-            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-            ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No ROIs.").color(tokens.colors.text.muted));
-            });
-            return;
-        }
-        sort_roi_rows(&mut rows, self.sort, self.cps);
-
-        let selected_roi = roi_manager.selected_roi();
-        let mut clicked_roi: Option<(String, String)> = None;
-
-        data_table(ui, "spectrum_rois_table", None, |ui| {
-            for (col, label) in [
-                (RoiTableCol::Roi, "ROI"),
-                (RoiTableCol::Spectrum, "Spectrum"),
-                (RoiTableCol::Lower, "Lower"),
-                (RoiTableCol::Upper, "Upper"),
-                (RoiTableCol::PeakCenter, "Peak Center"),
-                (RoiTableCol::Fwhm, "FWHM"),
-                (RoiTableCol::PeakArea, "Peak Area"),
-                (RoiTableCol::RoiCounts, "ROI Counts"),
-                (RoiTableCol::NCounts, "N Counts"),
-                (RoiTableCol::BCounts, "B Counts"),
-                (RoiTableCol::Nuclide, "Nuclide"),
-                (RoiTableCol::PhotoPeak, "Photo Peak"),
-                (RoiTableCol::PeakDiff, "Peak Difference"),
-            ] {
-                self.sort.header(ui, col, label);
-            }
-            ui.end_row();
-
-            for (spec_name, show_in_plot, roi) in &rows {
-                let is_selected = selected_roi == Some(roi.tag.as_str());
-                if render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps, is_selected) {
-                    clicked_roi = Some(((*spec_name).to_owned(), roi.tag.clone()));
+        let (nuc_name, photo_peak, diff_str) = roi.emission.as_ref().map_or_else(
+            || {
+                (
+                    MISSING_VALUE.into(),
+                    MISSING_VALUE.into(),
+                    MISSING_VALUE.into(),
+                )
+            },
+            |em| {
+                let n = em
+                    .parent_nuclide
+                    .as_ref()
+                    .map_or_else(|| "Annihilation".into(), |id| id.to_name());
+                if let Some(ekev) = &em.energy_kev {
+                    let e = ekev.value.mean();
+                    (n, format!("{e:.2} keV"), format!("{:.3} keV", fit.mu() - e))
+                } else {
+                    (n, MISSING_VALUE.into(), MISSING_VALUE.into())
                 }
-            }
-        });
+            },
+        );
 
-        if let Some((spectrum, roi_tag)) = clicked_roi {
-            self.gui_actions
-                .push_cmd(luracs_core::AppCommand::SelectRoi(Some(roi_tag.clone())));
-            self.gui_actions.push(crate::gui::GuiAction::SetSelection(
-                crate::gui::workbench::SelectionContext::Roi { spectrum, roi_tag },
-            ));
+        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
+        ui.label(spec_name);
+        ui.label(format!("{:.0} keV", fit.lower));
+        ui.label(format!("{:.0} keV", fit.upper));
+        ui.label(format!("{:.2} ± {:.2} keV", fit.mu(), fit.mu_err()));
+        ui.label(format!("{:.2} ± {:.2} keV", fit.fwhm(), fit.fwhm_err()));
+        ui.label(peak_area);
+        ui.label(roi_counts);
+        ui.label(n_str);
+        ui.label(b_str);
+        ui.label(nuc_name);
+        ui.label(photo_peak);
+        ui.label(diff_str);
+        clicked
+    } else {
+        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
+        ui.label(spec_name);
+        ui.label(format!("{:.0} keV", roi.roi_bound.0));
+        ui.label(format!("{:.0} keV", roi.roi_bound.1));
+        ui.label("No Fit");
+        ui.label(MISSING_VALUE);
+        ui.label(MISSING_VALUE);
+        ui.label(roi_counts);
+        for _ in 0..5 {
+            ui.label(MISSING_VALUE);
         }
-    }
-
-    fn render_info_dialog(
-        &mut self,
-        ui: &egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        roi_manager: &luracs_core::RoiManager,
-    ) {
-        let mut tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
-        tags.sort();
-        if !tags.contains(&self.info_selected_tag) {
-            self.info_selected_tag = tags.first().cloned().unwrap_or_default();
-        }
-
-        let outcome = ModalShell::new("roi_info_viewer_modal", "ROI Info Viewer")
-            .max_width(560.0)
-            .primary_label("Close")
-            .cancel_label(None)
-            .show(ui, |ui| {
-                let selected_label = roi_manager
-                    .get_roi(&self.info_selected_tag)
-                    .map_or_else(|| MISSING_VALUE.to_string(), |r| r.alias.clone());
-
-                let mut copy_clicked = false;
-                toolbar(ui, |ui| {
-                    luracs_ui_kit::CraftSelect::new("roi_info_combo", selected_label)
-                        .width(180.0)
-                        .show(ui, |ui| {
-                            for tag in &tags {
-                                let label = roi_manager
-                                    .get_roi(tag)
-                                    .map_or_else(|| tag.clone(), |r| r.alias.clone());
-                                luracs_ui_kit::CraftSelect::option_value(
-                                    ui,
-                                    &mut self.info_selected_tag,
-                                    tag.clone(),
-                                    &label,
-                                );
-                            }
-                        });
-
-                    if ui.button("Copy").clicked() {
-                        copy_clicked = true;
-                    }
-                });
-
-                let text = format_roi_info_text(&self.info_selected_tag, spectrum_manager);
-                if copy_clicked {
-                    ui.ctx().copy_text(text.clone());
-                }
-
-                luracs_ui_kit::Divider::horizontal().show(ui);
-
-                egui::ScrollArea::both()
-                    .id_salt("roi_info_text_scroll")
-                    .auto_shrink([false, false])
-                    .max_height(280.0)
-                    .show(ui, |ui| {
-                        ui.monospace(&text);
-                    });
-            });
-
-        if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
-            self.info_open = false;
-        }
-    }
+        clicked
+    };
+    ui.end_row();
+    clicked
 }
 
 /// One `(spectrum name, shown in plot, ROI)` entry per table row, ordered by ROI tag then
@@ -394,205 +349,250 @@ fn sort_roi_rows(
     });
 }
 
-fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String {
-    if tag.is_empty() {
-        return "No ROI selected.".to_string();
-    }
-    let mut spec_names: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
-    spec_names.sort();
-
-    let mut sections = Vec::new();
-    for spec_name in spec_names {
-        let Some(spec) = spectrum_manager.spectrum_registry.get(&spec_name) else {
-            continue;
+impl SpectrumRoisTab {
+    /// Write the ROI table to the CSV path chosen in the save dialog (if one has completed).
+    fn finish_csv_export(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+        modal_stack: &mut Vec<Modal>,
+    ) {
+        let Some(Some(path)) = self.export_slot.take_ready() else {
+            return;
         };
-        let Some(roi) = spec.rois.get(tag) else {
-            continue;
-        };
-        let header = format!("| {spec_name} |");
-        let sep = "=".repeat(header.len());
-        let mut lines = vec![
-            sep.clone(),
-            header,
-            sep,
-            format!("Tag: {}", roi.tag),
-            format!("Spectrum: {}", roi.spectrum),
-            format!("Alias: {}", roi.alias),
-            format!(
-                "ROI Bound: ({:.3}, {:.3})",
-                roi.roi_bound.0, roi.roi_bound.1
-            ),
-            format!(
-                "Region Bound: ({:.3}, {:.3})",
-                roi.region_bound.0, roi.region_bound.1
-            ),
-            format!("ROI Counts: {:.5}", roi.roi_counts),
-            format!("Live Time: {:.5}", roi.live_time),
-            format!("Background Type: {:?}", roi.bkg_type),
-            format!("Fit Type: {:?}", roi.fit_type),
-        ];
-        if let Some(f) = &roi.fit {
-            lines.extend([
-                String::new(),
-                "-- Fit Info --".to_string(),
-                format!(
-                    "Region: [{}, {}]",
-                    f.region_lower
-                        .map_or_else(|| MISSING_VALUE.into(), |v| format!("{v:.5}")),
-                    f.region_upper
-                        .map_or_else(|| MISSING_VALUE.into(), |v| format!("{v:.5}")),
-                ),
-                format!("Bounds: [{:.5}, {:.5}]", f.lower, f.upper),
-                format!("A = {:.5} ± {:.5}", f.a(), f.a_err()),
-                format!("mu = {:.5} ± {:.5}", f.mu(), f.mu_err()),
-                format!("sigma = {:.5} ± {:.5}", f.sigma(), f.sigma_err()),
-                format!("FWHM = {:.5} ± {:.5}", f.fwhm(), f.fwhm_err()),
-                format!("G = {:.5}", f.g),
-                format!("B = {:.5}", f.b),
-                format!("N = {:.5}", f.n),
-                format!("Peak Counts = {:.5}", f.peak_area),
-            ]);
-        } else {
-            lines.push("\n-- No Fit --".to_string());
+        let mut rows = roi_rows(spectrum_manager, roi_manager);
+        sort_roi_rows(&mut rows, self.sort, self.cps);
+        let result = luracs_io::csv_export::rois_with_spectrum(
+            rows.iter().map(|(spec, _, roi)| (*spec, *roi)),
+            &path,
+        );
+        let path = path.with_extension("csv");
+        match result {
+            Ok(()) => modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                "ROIs Exported",
+                format!("Saved {} ROI rows to {}", rows.len(), path.display()),
+            )))),
+            Err(e) => {
+                tracing::error!(path = %path.display(), error = %e, "Failed to export ROI table");
+                modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
+                    "ROI Export Failed",
+                    e.to_string(),
+                ))));
+            }
         }
-        sections.push(lines.join("\n"));
     }
 
-    if sections.is_empty() {
-        "No spectrum data for this ROI.".to_string()
-    } else {
-        sections.join("\n\n")
+    #[must_use]
+    pub const fn is_modal_open(&self) -> bool {
+        self.info_open
     }
-}
 
-fn render_roi_row(
-    ui: &mut egui::Ui,
-    spec_name: &str,
-    show_in_plot: bool,
-    roi: &luracs_domain::Roi,
-    cps: bool,
-    is_selected: bool,
-) -> bool {
-    if !show_in_plot {
-        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
-        ui.label(spec_name);
-        ui.label(format!("{:.0} keV", roi.roi_bound.0));
-        ui.label(format!("{:.0} keV", roi.roi_bound.1));
-        ui.label("Spectrum Hidden");
-        for _ in 0..8 {
-            ui.label(MISSING_VALUE);
+    pub const fn new() -> Self {
+        Self {
+            cps: false,
+            sort: SortState::new(RoiTableCol::Lower, SortDir::Asc),
+            info_open: false,
+            info_selected_tag: String::new(),
+            export_slot: PendingFileSlot::new(),
+            gui_actions: crate::gui::GuiActionQueue::new(),
         }
-        ui.end_row();
-        return clicked;
     }
 
-    let roi_counts = format_count(roi.get_count_data(CountField::RoiCounts, cps), cps);
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+        modal_stack: &mut Vec<Modal>,
+        use_chi2_weight: bool,
+    ) {
+        let _ = use_chi2_weight;
+        self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
+        ui.add_enabled_ui(!self.info_open, |ui| {
+            self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
+            luracs_ui_kit::Divider::horizontal().show(ui);
+            self.render_roi_table(ui, spectrum_manager, roi_manager);
+        });
 
-    let clicked = if let Some(fit) = &roi.fit {
-        let peak_area = format_val_err(
-            roi.get_count_data(CountField::PeakArea, cps),
-            roi.get_count_data(CountField::PeakAreaErr, cps),
-            cps,
-        );
-        let n_str = format_val_err(
-            roi.get_count_data(CountField::N, cps),
-            roi.get_count_data(CountField::NErr, cps),
-            cps,
-        );
-        let b_str = format_val_err(
-            roi.get_count_data(CountField::B, cps),
-            roi.get_count_data(CountField::BErr, cps),
-            cps,
-        );
+        if self.info_open {
+            self.render_info_dialog(ui, spectrum_manager, roi_manager);
+        }
+    }
 
-        let (nuc_name, photo_peak, diff_str) = roi.emission.as_ref().map_or_else(
-            || {
-                (
-                    MISSING_VALUE.into(),
-                    MISSING_VALUE.into(),
-                    MISSING_VALUE.into(),
-                )
-            },
-            |em| {
-                let n = em
-                    .parent_nuclide
-                    .as_ref()
-                    .map_or_else(|| "Annihilation".into(), |id| id.to_name());
-                if let Some(ekev) = &em.energy_kev {
-                    let e = ekev.value.mean();
-                    (n, format!("{e:.2} keV"), format!("{:.3} keV", fit.mu() - e))
-                } else {
-                    (n, MISSING_VALUE.into(), MISSING_VALUE.into())
+    fn render_info_dialog(
+        &mut self,
+        ui: &egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+    ) {
+        let mut tags: Vec<String> = roi_manager.registry().keys().cloned().collect();
+        tags.sort();
+        if !tags.contains(&self.info_selected_tag) {
+            self.info_selected_tag = tags.first().cloned().unwrap_or_default();
+        }
+
+        let outcome = ModalShell::new("roi_info_viewer_modal", "ROI Info Viewer")
+            .max_width(560.0)
+            .primary_label("Close")
+            .cancel_label(None)
+            .show(ui, |ui| {
+                let selected_label = roi_manager
+                    .get_roi(&self.info_selected_tag)
+                    .map_or_else(|| MISSING_VALUE.to_string(), |r| r.alias.clone());
+
+                let mut copy_clicked = false;
+                toolbar(ui, |ui| {
+                    luracs_ui_kit::CraftSelect::new("roi_info_combo", selected_label)
+                        .width(180.0)
+                        .show(ui, |ui| {
+                            for tag in &tags {
+                                let label = roi_manager
+                                    .get_roi(tag)
+                                    .map_or_else(|| tag.clone(), |r| r.alias.clone());
+                                luracs_ui_kit::CraftSelect::option_value(
+                                    ui,
+                                    &mut self.info_selected_tag,
+                                    tag.clone(),
+                                    &label,
+                                );
+                            }
+                        });
+
+                    if ui.button("Copy").clicked() {
+                        copy_clicked = true;
+                    }
+                });
+
+                let text = format_roi_info_text(&self.info_selected_tag, spectrum_manager);
+                if copy_clicked {
+                    ui.ctx().copy_text(text.clone());
                 }
-            },
-        );
 
-        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
-        ui.label(spec_name);
-        ui.label(format!("{:.0} keV", fit.lower));
-        ui.label(format!("{:.0} keV", fit.upper));
-        ui.label(format!("{:.2} ± {:.2} keV", fit.mu(), fit.mu_err()));
-        ui.label(format!("{:.2} ± {:.2} keV", fit.fwhm(), fit.fwhm_err()));
-        ui.label(peak_area);
-        ui.label(roi_counts);
-        ui.label(n_str);
-        ui.label(b_str);
-        ui.label(nuc_name);
-        ui.label(photo_peak);
-        ui.label(diff_str);
-        clicked
-    } else {
-        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
-        ui.label(spec_name);
-        ui.label(format!("{:.0} keV", roi.roi_bound.0));
-        ui.label(format!("{:.0} keV", roi.roi_bound.1));
-        ui.label("No Fit");
-        ui.label(MISSING_VALUE);
-        ui.label(MISSING_VALUE);
-        ui.label(roi_counts);
-        for _ in 0..5 {
-            ui.label(MISSING_VALUE);
+                luracs_ui_kit::Divider::horizontal().show(ui);
+
+                egui::ScrollArea::both()
+                    .id_salt("roi_info_text_scroll")
+                    .auto_shrink([false, false])
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&text);
+                    });
+            });
+
+        if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
+            self.info_open = false;
         }
-        clicked
-    };
-    ui.end_row();
-    clicked
-}
-
-fn format_count(val: Option<f64>, cps: bool) -> String {
-    match val {
-        Some(v) if cps => format!("{v:.4} CPS"),
-        Some(v) => format_grouped_int(v.round() as i64),
-        None => MISSING_VALUE.to_string(),
     }
-}
 
-fn format_val_err(val: Option<f64>, err: Option<f64>, cps: bool) -> String {
-    match (val, err) {
-        (Some(v), Some(e)) if cps => format!("{v:.4} ± {e:.4} CPS"),
-        (Some(v), Some(e)) => format!(
-            "{} ± {}",
-            format_grouped_int(v.round() as i64),
-            format_grouped_int(e.round() as i64)
-        ),
-        _ => MISSING_VALUE.to_string(),
-    }
-}
-
-fn format_grouped_int(v: i64) -> String {
-    let neg = v < 0;
-    let s = v.unsigned_abs().to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3 + 1);
-    for (i, ch) in s.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 {
-            out.push(' ');
+    fn render_roi_table(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+    ) {
+        let mut rows = roi_rows(spectrum_manager, roi_manager);
+        if rows.is_empty() {
+            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new("No ROIs.").color(tokens.colors.text.muted));
+            });
+            return;
         }
-        out.push(ch);
+        sort_roi_rows(&mut rows, self.sort, self.cps);
+
+        let selected_roi = roi_manager.selected_roi();
+        let mut clicked_roi: Option<(String, String)> = None;
+
+        data_table(ui, "spectrum_rois_table", None, |ui| {
+            for (col, label) in [
+                (RoiTableCol::Roi, "ROI"),
+                (RoiTableCol::Spectrum, "Spectrum"),
+                (RoiTableCol::Lower, "Lower"),
+                (RoiTableCol::Upper, "Upper"),
+                (RoiTableCol::PeakCenter, "Peak Center"),
+                (RoiTableCol::Fwhm, "FWHM"),
+                (RoiTableCol::PeakArea, "Peak Area"),
+                (RoiTableCol::RoiCounts, "ROI Counts"),
+                (RoiTableCol::NCounts, "N Counts"),
+                (RoiTableCol::BCounts, "B Counts"),
+                (RoiTableCol::Nuclide, "Nuclide"),
+                (RoiTableCol::PhotoPeak, "Photo Peak"),
+                (RoiTableCol::PeakDiff, "Peak Difference"),
+            ] {
+                self.sort.header(ui, col, label);
+            }
+            ui.end_row();
+
+            for (spec_name, show_in_plot, roi) in &rows {
+                let is_selected = selected_roi == Some(roi.tag.as_str());
+                if render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps, is_selected) {
+                    clicked_roi = Some(((*spec_name).to_owned(), roi.tag.clone()));
+                }
+            }
+        });
+
+        if let Some((spectrum, roi_tag)) = clicked_roi {
+            self.gui_actions
+                .push_cmd(luracs_core::AppCommand::SelectRoi(Some(roi_tag.clone())));
+            self.gui_actions.push(crate::gui::GuiAction::SetSelection(
+                crate::gui::workbench::SelectionContext::Roi { spectrum, roi_tag },
+            ));
+        }
     }
-    if neg {
-        out.push('-');
+
+    fn render_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        roi_manager: &luracs_core::RoiManager,
+        modal_stack: &mut Vec<Modal>,
+    ) {
+        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(
+                tokens.size.pad_sm as i8,
+                tokens.size.gap_xs as i8,
+            ))
+            .show(ui, |ui| {
+                toolbar(ui, |ui| {
+                    if ui.button("Clear ROIs").clicked() {
+                        modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                            "Clear ROIs",
+                            "Clear all ROIs?",
+                            ConfirmAction::ClearAllRois,
+                        ))));
+                    }
+                    if ui.button("ROI Info").clicked() {
+                        self.info_open = true;
+                        if self.info_selected_tag.is_empty()
+                            && let Some(first) = roi_manager.registry().keys().min()
+                        {
+                            self.info_selected_tag = first.clone();
+                        }
+                    }
+                    if ui.checkbox(&mut self.cps, "CPS").changed() {
+                        self.gui_actions
+                            .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
+                    }
+                    let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
+                    if ui
+                        .add_enabled(has_rows, egui::Button::new("Export to CSV"))
+                        .clicked()
+                    {
+                        let dlg = rfd::FileDialog::new()
+                            .add_filter("CSV", &["csv"])
+                            .set_file_name("spectrum_rois.csv");
+                        self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
+                    }
+                });
+            });
     }
-    out.chars().rev().collect()
+}
+
+impl Default for SpectrumRoisTab {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -606,6 +606,92 @@ mod tests {
     use luracs_numerics::{BkgType, FitType};
     use ndarray::Array1;
     use std::path::Path;
+
+    #[test]
+    fn roi_info_viewer_has_copy_and_horizontal_scroll() {
+        let dir = std::env::temp_dir().join("luracs_test_roi_info_viewer_modal");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let mut rm = luracs_core::RoiManager::new();
+        let fg = SpectrumData {
+            y_axis: Array1::from_vec(vec![10.0; 100]),
+            channels: 100,
+            total_counts: 1000,
+            live_time: 10.0,
+            real_time: Some(10.0),
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        };
+        sm.create_spectrum(
+            "VeryLongSpectrumNameForHorizontalScrollCheck",
+            100,
+            None,
+            false,
+        )
+        .unwrap();
+        sm.set_foreground_spectrum(
+            "VeryLongSpectrumNameForHorizontalScrollCheck",
+            ForegroundInput::Raw(fg),
+        )
+        .unwrap();
+        let mut roi = NewRoi::new(40.0, 60.0);
+        roi.alias = Some("RoiInfoModalTest".into());
+        let tag = rm.add_roi(roi);
+        rm.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, modals): &mut (
+                    SpectrumRoisTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Vec<Modal>,
+                )| {
+                    tab.render(ui, sm, rm, modals, false);
+                },
+                (SpectrumRoisTab::default(), sm, rm, Vec::new()),
+            );
+
+        harness.run();
+        harness.get_by_label("ROI Info").click();
+        harness.run();
+
+        assert!(harness.state().0.info_open);
+        assert!(harness.query_by_label("ROI Info Viewer").is_some());
+        assert!(
+            harness.query_by_label("Copy").is_some(),
+            "ROI Info Viewer must have a Copy button"
+        );
+        harness.get_by_label("Copy").click();
+        harness.step();
+
+        // Escape dismisses ModalShell
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        assert!(
+            !harness.state().0.info_open,
+            "Escape must dismiss ROI Info Viewer"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
 
     #[test]
     fn test_spectrum_rois_tab_kittest_and_formatters() {
@@ -759,92 +845,6 @@ mod tests {
         assert!(body.iter().any(|l| l.starts_with("VisSpec,Gauss50,")));
         assert!(body.iter().any(|l| l.starts_with("HiddenSpec,Plain15,")));
         assert_eq!(harness.state().3.len(), 2, "success modal pushed");
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn roi_info_viewer_has_copy_and_horizontal_scroll() {
-        let dir = std::env::temp_dir().join("luracs_test_roi_info_viewer_modal");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let mut sm = SpectrumManager::new(
-            ColorScheme::default(),
-            dir.clone(),
-            Path::new(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../resources/nuclide_data"
-            )),
-        )
-        .unwrap();
-        let mut rm = luracs_core::RoiManager::new();
-        let fg = SpectrumData {
-            y_axis: Array1::from_vec(vec![10.0; 100]),
-            channels: 100,
-            total_counts: 1000,
-            live_time: 10.0,
-            real_time: Some(10.0),
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: None,
-            instrument: None,
-        };
-        sm.create_spectrum(
-            "VeryLongSpectrumNameForHorizontalScrollCheck",
-            100,
-            None,
-            false,
-        )
-        .unwrap();
-        sm.set_foreground_spectrum(
-            "VeryLongSpectrumNameForHorizontalScrollCheck",
-            ForegroundInput::Raw(fg),
-        )
-        .unwrap();
-        let mut roi = NewRoi::new(40.0, 60.0);
-        roi.alias = Some("RoiInfoModalTest".into());
-        let tag = rm.add_roi(roi);
-        rm.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(640.0, 480.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui,
-                 (tab, sm, rm, modals): &mut (
-                    SpectrumRoisTab,
-                    SpectrumManager,
-                    luracs_core::RoiManager,
-                    Vec<Modal>,
-                )| {
-                    tab.render(ui, sm, rm, modals, false);
-                },
-                (SpectrumRoisTab::default(), sm, rm, Vec::new()),
-            );
-
-        harness.run();
-        harness.get_by_label("ROI Info").click();
-        harness.run();
-
-        assert!(harness.state().0.info_open);
-        assert!(harness.query_by_label("ROI Info Viewer").is_some());
-        assert!(
-            harness.query_by_label("Copy").is_some(),
-            "ROI Info Viewer must have a Copy button"
-        );
-        harness.get_by_label("Copy").click();
-        harness.step();
-
-        // Escape dismisses ModalShell
-        harness.key_press(egui::Key::Escape);
-        harness.step();
-        assert!(
-            !harness.state().0.info_open,
-            "Escape must dismiss ROI Info Viewer"
-        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

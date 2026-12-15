@@ -8,6 +8,20 @@ use thiserror::Error;
 
 use super::physics_models::{EfficiencySignature, ResolutionSignature};
 
+/// Converged detector calibration curve parameters and goodness-of-fit diagnostics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalibrationCurveFit {
+    pub params: Vec<f64>,
+    pub param_errs: Vec<f64>,
+    pub chisq: f64,
+    pub r_squared: f64,
+    pub reduced_chisq: Option<f64>,
+    pub p_value: Option<f64>,
+    pub dof: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence_band: Option<ConfidenceBand>,
+}
+
 /// Error returned by detector calibration curve fitting.
 #[derive(Debug, Error)]
 pub enum CalibrationFitError {
@@ -29,18 +43,20 @@ pub struct ConfidenceBand {
     pub upper: Vec<f64>,
 }
 
-/// Converged detector calibration curve parameters and goodness-of-fit diagnostics.
+/// Penalized cubic B-spline (P-spline) efficiency curve fitted in log-log space
+/// ($\ln \varepsilon(\ln E) = \sum_k c_k B_{k,3}(\ln E)$) for detectors with a
+/// sharp low-energy attenuation knee.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CalibrationCurveFit {
-    pub params: Vec<f64>,
-    pub param_errs: Vec<f64>,
-    pub chisq: f64,
-    pub r_squared: f64,
-    pub reduced_chisq: Option<f64>,
-    pub p_value: Option<f64>,
-    pub dof: usize,
+pub struct PSplineEfficiencyFit {
+    pub knots_ln_e: Vec<f64>,
+    pub coeffs: Vec<f64>,
+    pub eval_energies: Vec<f64>,
+    pub eval_efficiencies: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence_band: Option<ConfidenceBand>,
+    pub chisq: f64,
+    pub r_squared: f64,
+    pub dof: usize,
 }
 
 fn compute_band(
@@ -195,111 +211,6 @@ pub fn fit_efficiency_curve_with_band(
     }
 }
 
-/// Fit an energy-resolution calibration curve for `signature`.
-pub fn fit_resolution_curve(
-    signature: ResolutionSignature,
-    energies_kev: &[f64],
-    resolutions: &[f64],
-    resolution_sigmas: Option<&[f64]>,
-) -> Result<CalibrationCurveFit, CalibrationFitError> {
-    fit_resolution_curve_with_band(
-        signature,
-        energies_kev,
-        resolutions,
-        resolution_sigmas,
-        None,
-        0.95,
-    )
-}
-
-/// Fit an energy-resolution calibration curve for `signature` and optionally
-/// evaluate a pointwise confidence band on `band_grid` at coverage `confidence` (e.g. `0.95`).
-pub fn fit_resolution_curve_with_band(
-    signature: ResolutionSignature,
-    energies_kev: &[f64],
-    resolutions: &[f64],
-    resolution_sigmas: Option<&[f64]>,
-    band_grid: Option<&[f64]>,
-    confidence: f64,
-) -> Result<CalibrationCurveFit, CalibrationFitError> {
-    let n = energies_kev.len();
-    if n != resolutions.len() {
-        return Err(CalibrationFitError::LengthMismatch {
-            xs: n,
-            ys: resolutions.len(),
-        });
-    }
-    if let Some(s) = resolution_sigmas
-        && s.len() != n
-    {
-        return Err(CalibrationFitError::LengthMismatch { xs: n, ys: s.len() });
-    }
-    let needed = signature.expected_params();
-    if n < needed {
-        return Err(CalibrationFitError::TooFewPoints { needed, got: n });
-    }
-    if energies_kev.iter().any(|v| !v.is_finite() || *v <= 0.0)
-        || resolutions.iter().any(|v| !v.is_finite() || *v <= 0.0)
-    {
-        return Err(CalibrationFitError::InvalidData);
-    }
-
-    let weights = resolution_sigmas.map_or(Weights::Unweighted, |sigmas| {
-        Weights::Sigma(sigmas.iter().map(|&s| s.abs().max(1e-12)).collect())
-    });
-
-    match signature {
-        ResolutionSignature::KOverSqrtE => {
-            let pw = PowerLaw::new("res_");
-            let model = Model::from(pw.clone());
-            let mut params = model.make_params()?;
-            let k_seed = energies_kev
-                .iter()
-                .zip(resolutions.iter())
-                .map(|(&e, &r)| r * e.sqrt())
-                .sum::<f64>()
-                / (n as f64);
-            params.set(pw.amplitude(), k_seed.max(1e-6))?;
-            params.fix(pw.exponent(), -0.5)?;
-
-            let rep = model
-                .fit(&params, energies_kev, resolutions)
-                .weights(weights)
-                .solver(TrustRegionLm::default().with_max_iter(200))
-                .run()?;
-
-            let confidence_band = compute_band(&rep, band_grid, confidence);
-
-            Ok(CalibrationCurveFit {
-                params: vec![rep.value(pw.amplitude()).unwrap_or(0.0)],
-                param_errs: vec![rep.stderr(pw.amplitude()).unwrap_or(0.0)],
-                chisq: rep.chisq,
-                r_squared: rep.r_squared,
-                reduced_chisq: rep.reduced_chisq,
-                p_value: rep.p_value,
-                dof: rep.dof,
-                confidence_band,
-            })
-        }
-    }
-}
-
-/// Penalized cubic B-spline (P-spline) efficiency curve fitted in log-log space
-/// ($\ln \varepsilon(\ln E) = \sum_k c_k B_{k,3}(\ln E)$) for detectors with a
-/// sharp low-energy attenuation knee.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PSplineEfficiencyFit {
-    pub knots_ln_e: Vec<f64>,
-    pub coeffs: Vec<f64>,
-    pub eval_energies: Vec<f64>,
-    pub eval_efficiencies: Vec<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confidence_band: Option<ConfidenceBand>,
-    pub chisq: f64,
-    pub r_squared: f64,
-    pub dof: usize,
-}
-
 /// Fit a penalized cubic B-spline (P-spline) intrinsic efficiency curve in log-log
 /// space using `rslmfit::models::BSpline` and `Prior::smoothness_l2`.
 ///
@@ -412,9 +323,166 @@ pub fn fit_efficiency_pspline(
     })
 }
 
+/// Fit an energy-resolution calibration curve for `signature`.
+pub fn fit_resolution_curve(
+    signature: ResolutionSignature,
+    energies_kev: &[f64],
+    resolutions: &[f64],
+    resolution_sigmas: Option<&[f64]>,
+) -> Result<CalibrationCurveFit, CalibrationFitError> {
+    fit_resolution_curve_with_band(
+        signature,
+        energies_kev,
+        resolutions,
+        resolution_sigmas,
+        None,
+        0.95,
+    )
+}
+
+/// Fit an energy-resolution calibration curve for `signature` and optionally
+/// evaluate a pointwise confidence band on `band_grid` at coverage `confidence` (e.g. `0.95`).
+pub fn fit_resolution_curve_with_band(
+    signature: ResolutionSignature,
+    energies_kev: &[f64],
+    resolutions: &[f64],
+    resolution_sigmas: Option<&[f64]>,
+    band_grid: Option<&[f64]>,
+    confidence: f64,
+) -> Result<CalibrationCurveFit, CalibrationFitError> {
+    let n = energies_kev.len();
+    if n != resolutions.len() {
+        return Err(CalibrationFitError::LengthMismatch {
+            xs: n,
+            ys: resolutions.len(),
+        });
+    }
+    if let Some(s) = resolution_sigmas
+        && s.len() != n
+    {
+        return Err(CalibrationFitError::LengthMismatch { xs: n, ys: s.len() });
+    }
+    let needed = signature.expected_params();
+    if n < needed {
+        return Err(CalibrationFitError::TooFewPoints { needed, got: n });
+    }
+    if energies_kev.iter().any(|v| !v.is_finite() || *v <= 0.0)
+        || resolutions.iter().any(|v| !v.is_finite() || *v <= 0.0)
+    {
+        return Err(CalibrationFitError::InvalidData);
+    }
+
+    let weights = resolution_sigmas.map_or(Weights::Unweighted, |sigmas| {
+        Weights::Sigma(sigmas.iter().map(|&s| s.abs().max(1e-12)).collect())
+    });
+
+    match signature {
+        ResolutionSignature::KOverSqrtE => {
+            let pw = PowerLaw::new("res_");
+            let model = Model::from(pw.clone());
+            let mut params = model.make_params()?;
+            let k_seed = energies_kev
+                .iter()
+                .zip(resolutions.iter())
+                .map(|(&e, &r)| r * e.sqrt())
+                .sum::<f64>()
+                / (n as f64);
+            params.set(pw.amplitude(), k_seed.max(1e-6))?;
+            params.fix(pw.exponent(), -0.5)?;
+
+            let rep = model
+                .fit(&params, energies_kev, resolutions)
+                .weights(weights)
+                .solver(TrustRegionLm::default().with_max_iter(200))
+                .run()?;
+
+            let confidence_band = compute_band(&rep, band_grid, confidence);
+
+            Ok(CalibrationCurveFit {
+                params: vec![rep.value(pw.amplitude()).unwrap_or(0.0)],
+                param_errs: vec![rep.stderr(pw.amplitude()).unwrap_or(0.0)],
+                chisq: rep.chisq,
+                r_squared: rep.r_squared,
+                reduced_chisq: rep.reduced_chisq,
+                p_value: rep.p_value,
+                dof: rep.dof,
+                confidence_band,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calibration_confidence_bands_and_pspline_efficiency_fit() {
+        let energies = [
+            45.0_f64, 60.0, 81.0, 122.0, 244.0, 344.0, 661.7, 1173.2, 1332.5,
+        ];
+        // Synthetic HPGe-like efficiency curve with a sharp low-energy knee around 100 keV.
+        let effs: Vec<f64> = energies
+            .iter()
+            .map(|&e| {
+                let atten = 1.0 - (-((e / 75.0).powi(2))).exp();
+                0.08 * atten * (e / 100.0).powf(-0.75)
+            })
+            .collect();
+        let grid = [60.0, 122.0, 661.7, 1332.5];
+
+        let poly = fit_efficiency_curve_with_band(
+            EfficiencySignature::ExpPoly,
+            &energies,
+            &effs,
+            None,
+            Some(&grid),
+            0.95,
+        )
+        .unwrap();
+        let band = poly.confidence_band.expect("95% band should be populated");
+        assert_eq!(band.x.len(), grid.len());
+        for (lo, hi) in band.lower.iter().zip(band.upper.iter()) {
+            assert!(lo <= hi);
+        }
+
+        let ps = fit_efficiency_pspline(&energies, &effs, None, &grid, 6, 1e-2, 0.95).unwrap();
+        assert_eq!(ps.eval_efficiencies.len(), grid.len());
+        assert!(ps.r_squared > 0.99, "r2={}", ps.r_squared);
+        for (&got, &want) in ps
+            .eval_efficiencies
+            .iter()
+            .zip([effs[1], effs[3], effs[6], effs[8]].iter())
+        {
+            assert!((got - want).abs() / want < 0.05, "got {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn calibration_curve_fitters_reject_invalid_inputs() {
+        assert!(matches!(
+            fit_efficiency_curve(
+                EfficiencySignature::ExpPoly,
+                &[100.0, 200.0],
+                &[0.1, 0.05],
+                None
+            ),
+            Err(CalibrationFitError::TooFewPoints { needed: 4, got: 2 })
+        ));
+        assert!(matches!(
+            fit_resolution_curve(ResolutionSignature::KOverSqrtE, &[100.0], &[0.1, 0.2], None),
+            Err(CalibrationFitError::LengthMismatch { xs: 1, ys: 2 })
+        ));
+        assert!(matches!(
+            fit_resolution_curve(
+                ResolutionSignature::KOverSqrtE,
+                &[0.0, 100.0],
+                &[0.1, 0.05],
+                None
+            ),
+            Err(CalibrationFitError::InvalidData)
+        ));
+    }
 
     #[test]
     fn fit_efficiency_exp_poly_and_exp_atten_recover_exact_parameters() {
@@ -464,73 +532,5 @@ mod tests {
         assert!((fit.params[0] - k_true).abs() < 1e-9);
         assert!((fit.r_squared - 1.0).abs() < 1e-9);
         assert_eq!(fit.dof, 3);
-    }
-
-    #[test]
-    fn calibration_curve_fitters_reject_invalid_inputs() {
-        assert!(matches!(
-            fit_efficiency_curve(
-                EfficiencySignature::ExpPoly,
-                &[100.0, 200.0],
-                &[0.1, 0.05],
-                None
-            ),
-            Err(CalibrationFitError::TooFewPoints { needed: 4, got: 2 })
-        ));
-        assert!(matches!(
-            fit_resolution_curve(ResolutionSignature::KOverSqrtE, &[100.0], &[0.1, 0.2], None),
-            Err(CalibrationFitError::LengthMismatch { xs: 1, ys: 2 })
-        ));
-        assert!(matches!(
-            fit_resolution_curve(
-                ResolutionSignature::KOverSqrtE,
-                &[0.0, 100.0],
-                &[0.1, 0.05],
-                None
-            ),
-            Err(CalibrationFitError::InvalidData)
-        ));
-    }
-
-    #[test]
-    fn calibration_confidence_bands_and_pspline_efficiency_fit() {
-        let energies = [
-            45.0_f64, 60.0, 81.0, 122.0, 244.0, 344.0, 661.7, 1173.2, 1332.5,
-        ];
-        // Synthetic HPGe-like efficiency curve with a sharp low-energy knee around 100 keV.
-        let effs: Vec<f64> = energies
-            .iter()
-            .map(|&e| {
-                let atten = 1.0 - (-((e / 75.0).powi(2))).exp();
-                0.08 * atten * (e / 100.0).powf(-0.75)
-            })
-            .collect();
-        let grid = [60.0, 122.0, 661.7, 1332.5];
-
-        let poly = fit_efficiency_curve_with_band(
-            EfficiencySignature::ExpPoly,
-            &energies,
-            &effs,
-            None,
-            Some(&grid),
-            0.95,
-        )
-        .unwrap();
-        let band = poly.confidence_band.expect("95% band should be populated");
-        assert_eq!(band.x.len(), grid.len());
-        for (lo, hi) in band.lower.iter().zip(band.upper.iter()) {
-            assert!(lo <= hi);
-        }
-
-        let ps = fit_efficiency_pspline(&energies, &effs, None, &grid, 6, 1e-2, 0.95).unwrap();
-        assert_eq!(ps.eval_efficiencies.len(), grid.len());
-        assert!(ps.r_squared > 0.99, "r2={}", ps.r_squared);
-        for (&got, &want) in ps
-            .eval_efficiencies
-            .iter()
-            .zip([effs[1], effs[3], effs[6], effs[8]].iter())
-        {
-            assert!((got - want).abs() / want < 0.05, "got {got} vs {want}");
-        }
     }
 }

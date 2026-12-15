@@ -4,13 +4,9 @@ use rayon::prelude::*;
 use super::csr::{CsrMatrix, PARALLEL_ROW_THRESHOLD};
 use super::ml_em::{FWHM_C, MlEmOptions, ml_em};
 
-// =============================================================================
-// Gaussian response
-// =============================================================================
-
-#[inline]
-fn get_sigma(k: f64, energy: f64) -> f64 {
-    k * energy.sqrt() * energy / FWHM_C
+/// Build a sparse Gaussian response matrix.
+fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatrix {
+    CsrMatrix::from_dense(&build_gaussian_response_dense(axis, sigma, nsigma))
 }
 
 /// Build a row-normalized Gaussian response matrix.
@@ -77,9 +73,13 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
     matrix
 }
 
-/// Build a sparse Gaussian response matrix.
-fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatrix {
-    CsrMatrix::from_dense(&build_gaussian_response_dense(axis, sigma, nsigma))
+// =============================================================================
+// Gaussian response
+// =============================================================================
+
+#[inline]
+fn get_sigma(k: f64, energy: f64) -> f64 {
+    k * energy.sqrt() * energy / FWHM_C
 }
 
 // =============================================================================

@@ -29,6 +29,36 @@ use luracs_core::{
 };
 use ndarray::Array1;
 
+// ---------------------------------------------------------------------------
+// 5. Bounded RunManager::shutdown() cancellation while mid-reconnect
+// ---------------------------------------------------------------------------
+
+struct BlockingReconnectLink {
+    in_reconnect: Arc<AtomicBool>,
+    policy: ReconnectPolicy,
+}
+
+struct DroppingDriver {
+    name: String,
+}
+
+// ---------------------------------------------------------------------------
+// 6. DeviceEvent::CommandFailed -> RunManagerEvent::DeviceError propagation
+// ---------------------------------------------------------------------------
+
+struct FailingResetDriver {
+    name: String,
+}
+
+// ---------------------------------------------------------------------------
+// 1. Zombie device replacement on reconnect after fatal PollFailed
+// ---------------------------------------------------------------------------
+
+struct ZombieDriver {
+    name: String,
+    fail_fatally: bool,
+}
+
 fn poll_until(
     rm: &mut RunManager,
     timeout: Duration,
@@ -47,66 +77,19 @@ fn poll_until(
     all
 }
 
-// ---------------------------------------------------------------------------
-// 1. Zombie device replacement on reconnect after fatal PollFailed
-// ---------------------------------------------------------------------------
-
-struct ZombieDriver {
-    name: String,
-    fail_fatally: bool,
-}
-
-#[async_trait]
-impl DeviceDriver for ZombieDriver {
-    fn info(&self) -> DeviceInfo {
-        DeviceInfo {
-            name: self.name.clone(),
-            model: "RegZombie".to_string(),
-            kind: DeviceKind::Custom("RegZombie".to_string()),
-            channels: 16,
-            connection_type: ConnectionType::Network,
-            supported_settings: Vec::new(),
-            settings_schema: Vec::new(),
-        }
-    }
-
-    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        if self.fail_fatally {
-            Err(DeviceError::Hardware("fatal hardware fault".to_string()))
-        } else {
-            Ok(WrappedRealTimePackage {
-                cps: 42.0,
-                dr: 0.42,
-                ..Default::default()
-            })
-        }
-    }
-
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        Ok(WrappedStatusPackage::default())
-    }
-
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        Ok(WrappedSpectrumPackage {
-            y_axis: Array1::zeros(16),
-            live_time: 1.0,
-            ..Default::default()
-        })
-    }
-}
-
 #[test]
-fn regression_zombie_device_replaced_on_reconnect_after_fatal_poll_failed() {
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let attempts_cb = Arc::clone(&attempts);
-    register_driver("RegZombie", move |addr, _conn| {
-        let attempt = attempts_cb.fetch_add(1, Ordering::SeqCst);
+fn regression_bounded_shutdown_cancels_mid_reconnect() {
+    let in_reconnect = Arc::new(AtomicBool::new(false));
+    let in_reconnect_cb = Arc::clone(&in_reconnect);
+    register_driver("RegMidReconnect", move |addr, _conn| {
         Ok(ConnectedDriver {
-            driver: Box::new(ZombieDriver {
+            driver: Box::new(DroppingDriver {
                 name: addr.display_name(),
-                fail_fatally: attempt == 0,
             }),
-            link: Box::new(MockLink::usb_mock("MOCK:RegZombie")),
+            link: Box::new(BlockingReconnectLink {
+                in_reconnect: Arc::clone(&in_reconnect_cb),
+                policy: ReconnectPolicy::network_default(),
+            }),
         })
     });
 
@@ -119,66 +102,77 @@ fn regression_zombie_device_replaced_on_reconnect_after_fatal_poll_failed() {
     )
     .unwrap();
 
-    let addr = DeviceAddress::Other("zombie-dev".into());
-    let h1 = rm.add_device(
-        addr.clone(),
-        DeviceKind::Custom("RegZombie".into()),
+    let h = rm.add_device(
+        DeviceAddress::Other("reconnecting-dev".into()),
+        DeviceKind::Custom("RegMidReconnect".into()),
         ConnectionType::Network,
     );
-    rm.runtime_handle().block_on(h1).unwrap();
+    rm.runtime_handle().block_on(h).unwrap();
 
-    // Wait for fatal PollFailed -> DeviceError and runner exit.
-    let evs1 = poll_until(&mut rm, Duration::from_secs(2), |evs| {
-        evs.iter()
-            .any(|e| matches!(e, RunManagerEvent::DeviceError { name, error } if name == "zombie-dev" && error.contains("fatal hardware fault")))
-    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !in_reconnect.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(
-        evs1.iter().any(|e| matches!(
-            e,
-            RunManagerEvent::DeviceError { name, error }
-                if name == "zombie-dev" && error.contains("fatal hardware fault")
-        )),
-        "expected fatal PollFailed error, got {evs1:?}"
+        in_reconnect.load(Ordering::SeqCst),
+        "device runner never entered link.reconnect()"
     );
 
-    // Re-adding the same address once runner teardown finishes must replace the zombie entry.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while attempts.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
-        let h2 = rm.add_device(
-            addr.clone(),
-            DeviceKind::Custom("RegZombie".into()),
-            ConnectionType::Network,
-        );
-        rm.runtime_handle().block_on(h2).unwrap();
-        if attempts.load(Ordering::SeqCst) < 2 {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let t0 = Instant::now();
+    rm.shutdown();
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "shutdown() took {elapsed:?} while device was mid-reconnect (expected < 2s)"
+    );
+}
 
-    let evs2 = poll_until(&mut rm, Duration::from_secs(2), |evs| {
+#[test]
+fn regression_command_failed_propagates_to_run_manager_device_error() {
+    register_driver("RegCmdFail", |addr, _conn| {
+        Ok(ConnectedDriver {
+            driver: Box::new(FailingResetDriver {
+                name: addr.display_name(),
+            }),
+            link: Box::new(MockLink::usb_mock("MOCK:RegCmdFail")),
+        })
+    });
+
+    let mut rm = RunManager::new(
+        8,
+        PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        },
+    )
+    .unwrap();
+
+    let h = rm.add_device(
+        DeviceAddress::Other("cmd-fail-dev".into()),
+        DeviceKind::Custom("RegCmdFail".into()),
+        ConnectionType::Usb,
+    );
+    rm.runtime_handle().block_on(h).unwrap();
+
+    rm.send_device_command("cmd-fail-dev", DeviceCommand::ResetSpectrum);
+
+    let evs = poll_until(&mut rm, Duration::from_secs(2), |evs| {
         evs.iter().any(|e| {
             matches!(
                 e,
-                RunManagerEvent::RealTimeUpdated { name, data }
-                    if name == "zombie-dev" && (data.cps - 42.0).abs() < 1e-6
+                RunManagerEvent::DeviceError { name, error }
+                    if name == "cmd-fail-dev" && error.contains("reset rejected by hardware")
             )
         })
     });
+
     assert!(
-        evs2.iter().any(|e| matches!(
+        evs.iter().any(|e| matches!(
             e,
-            RunManagerEvent::DeviceConnected { name } if name == "zombie-dev"
+            RunManagerEvent::DeviceError { name, error }
+                if name == "cmd-fail-dev" && error.contains("reset rejected by hardware")
         )),
-        "expected replacement DeviceConnected, got {evs2:?}"
-    );
-    assert!(
-        evs2.iter().any(|e| matches!(
-            e,
-            RunManagerEvent::RealTimeUpdated { name, data }
-                if name == "zombie-dev" && (data.cps - 42.0).abs() < 1e-6
-        )),
-        "expected healthy telemetry after zombie replacement, got {evs2:?}"
+        "expected DeviceError from CommandFailed, got {evs:?}"
     );
 
     rm.shutdown();
@@ -270,8 +264,9 @@ fn regression_device_connected_and_spectrum_requested_before_first_spectrum_upda
     rm.runtime_handle().block_on(h).unwrap();
 
     let evs = poll_until(&mut rm, Duration::from_secs(2), |evs| {
-        evs.iter()
-            .any(|e| matches!(e, RunManagerEvent::SpectrumUpdated { name, .. } if name == "OrderMock"))
+        evs.iter().any(
+            |e| matches!(e, RunManagerEvent::SpectrumUpdated { name, .. } if name == "OrderMock"),
+        )
     });
 
     let idx_connected = evs.iter().position(
@@ -311,10 +306,9 @@ fn regression_live_scanning_poll_config_propagation() {
         }
     }
 
-    let dir_guard = TempDirGuard(std::env::temp_dir().join(format!(
-        "luracs_reg_scan_cfg_{}",
-        std::process::id()
-    )));
+    let dir_guard = TempDirGuard(
+        std::env::temp_dir().join(format!("luracs_reg_scan_cfg_{}", std::process::id())),
+    );
     let dir = &dir_guard.0;
     drop(std::fs::remove_dir_all(dir));
     std::fs::create_dir_all(dir).unwrap();
@@ -384,13 +378,93 @@ fn regression_live_scanning_poll_config_propagation() {
     run_mgr.shutdown();
 }
 
-// ---------------------------------------------------------------------------
-// 5. Bounded RunManager::shutdown() cancellation while mid-reconnect
-// ---------------------------------------------------------------------------
+#[test]
+fn regression_zombie_device_replaced_on_reconnect_after_fatal_poll_failed() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts_cb = Arc::clone(&attempts);
+    register_driver("RegZombie", move |addr, _conn| {
+        let attempt = attempts_cb.fetch_add(1, Ordering::SeqCst);
+        Ok(ConnectedDriver {
+            driver: Box::new(ZombieDriver {
+                name: addr.display_name(),
+                fail_fatally: attempt == 0,
+            }),
+            link: Box::new(MockLink::usb_mock("MOCK:RegZombie")),
+        })
+    });
 
-struct BlockingReconnectLink {
-    in_reconnect: Arc<AtomicBool>,
-    policy: ReconnectPolicy,
+    let mut rm = RunManager::new(
+        8,
+        PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.05,
+        },
+    )
+    .unwrap();
+
+    let addr = DeviceAddress::Other("zombie-dev".into());
+    let h1 = rm.add_device(
+        addr.clone(),
+        DeviceKind::Custom("RegZombie".into()),
+        ConnectionType::Network,
+    );
+    rm.runtime_handle().block_on(h1).unwrap();
+
+    // Wait for fatal PollFailed -> DeviceError and runner exit.
+    let evs1 = poll_until(&mut rm, Duration::from_secs(2), |evs| {
+        evs.iter()
+            .any(|e| matches!(e, RunManagerEvent::DeviceError { name, error } if name == "zombie-dev" && error.contains("fatal hardware fault")))
+    });
+    assert!(
+        evs1.iter().any(|e| matches!(
+            e,
+            RunManagerEvent::DeviceError { name, error }
+                if name == "zombie-dev" && error.contains("fatal hardware fault")
+        )),
+        "expected fatal PollFailed error, got {evs1:?}"
+    );
+
+    // Re-adding the same address once runner teardown finishes must replace the zombie entry.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while attempts.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+        let h2 = rm.add_device(
+            addr.clone(),
+            DeviceKind::Custom("RegZombie".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(h2).unwrap();
+        if attempts.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+
+    let evs2 = poll_until(&mut rm, Duration::from_secs(2), |evs| {
+        evs.iter().any(|e| {
+            matches!(
+                e,
+                RunManagerEvent::RealTimeUpdated { name, data }
+                    if name == "zombie-dev" && (data.cps - 42.0).abs() < 1e-6
+            )
+        })
+    });
+    assert!(
+        evs2.iter().any(|e| matches!(
+            e,
+            RunManagerEvent::DeviceConnected { name } if name == "zombie-dev"
+        )),
+        "expected replacement DeviceConnected, got {evs2:?}"
+    );
+    assert!(
+        evs2.iter().any(|e| matches!(
+            e,
+            RunManagerEvent::RealTimeUpdated { name, data }
+                if name == "zombie-dev" && (data.cps - 42.0).abs() < 1e-6
+        )),
+        "expected healthy telemetry after zombie replacement, got {evs2:?}"
+    );
+
+    rm.shutdown();
 }
 
 #[async_trait]
@@ -399,20 +473,8 @@ impl DeviceLink for BlockingReconnectLink {
         "MOCK:BlockingReconnect"
     }
 
-    fn status(&self) -> LinkStatus {
-        LinkStatus::Disconnected
-    }
-
-    fn reconnect_policy(&self) -> &ReconnectPolicy {
-        &self.policy
-    }
-
-    async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
+    async fn close(&self) -> Result<(), LinkError> {
         Ok(())
-    }
-
-    async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        Ok(Vec::new())
     }
 
     async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
@@ -423,13 +485,21 @@ impl DeviceLink for BlockingReconnectLink {
         }
     }
 
-    async fn close(&self) -> Result<(), LinkError> {
+    fn reconnect_policy(&self) -> &ReconnectPolicy {
+        &self.policy
+    }
+
+    async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        Ok(Vec::new())
+    }
+
+    async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
         Ok(())
     }
-}
 
-struct DroppingDriver {
-    name: String,
+    fn status(&self) -> LinkStatus {
+        LinkStatus::Disconnected
+    }
 }
 
 #[async_trait]
@@ -452,71 +522,13 @@ impl DeviceDriver for DroppingDriver {
         )))
     }
 
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        Ok(WrappedStatusPackage::default())
-    }
-
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
         Ok(WrappedSpectrumPackage::default())
     }
-}
 
-#[test]
-fn regression_bounded_shutdown_cancels_mid_reconnect() {
-    let in_reconnect = Arc::new(AtomicBool::new(false));
-    let in_reconnect_cb = Arc::clone(&in_reconnect);
-    register_driver("RegMidReconnect", move |addr, _conn| {
-        Ok(ConnectedDriver {
-            driver: Box::new(DroppingDriver {
-                name: addr.display_name(),
-            }),
-            link: Box::new(BlockingReconnectLink {
-                in_reconnect: Arc::clone(&in_reconnect_cb),
-                policy: ReconnectPolicy::network_default(),
-            }),
-        })
-    });
-
-    let mut rm = RunManager::new(
-        8,
-        PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        },
-    )
-    .unwrap();
-
-    let h = rm.add_device(
-        DeviceAddress::Other("reconnecting-dev".into()),
-        DeviceKind::Custom("RegMidReconnect".into()),
-        ConnectionType::Network,
-    );
-    rm.runtime_handle().block_on(h).unwrap();
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !in_reconnect.load(Ordering::SeqCst) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        Ok(WrappedStatusPackage::default())
     }
-    assert!(
-        in_reconnect.load(Ordering::SeqCst),
-        "device runner never entered link.reconnect()"
-    );
-
-    let t0 = Instant::now();
-    rm.shutdown();
-    let elapsed = t0.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "shutdown() took {elapsed:?} while device was mid-reconnect (expected < 2s)"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// 6. DeviceEvent::CommandFailed -> RunManagerEvent::DeviceError propagation
-// ---------------------------------------------------------------------------
-
-struct FailingResetDriver {
-    name: String,
 }
 
 #[async_trait]
@@ -537,8 +549,49 @@ impl DeviceDriver for FailingResetDriver {
         Ok(WrappedRealTimePackage::default())
     }
 
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        Ok(WrappedSpectrumPackage {
+            y_axis: Array1::zeros(16),
+            live_time: 1.0,
+            ..Default::default()
+        })
+    }
+
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
         Ok(WrappedStatusPackage::default())
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        Err(DeviceError::Hardware(
+            "reset rejected by hardware".to_string(),
+        ))
+    }
+}
+
+#[async_trait]
+impl DeviceDriver for ZombieDriver {
+    fn info(&self) -> DeviceInfo {
+        DeviceInfo {
+            name: self.name.clone(),
+            model: "RegZombie".to_string(),
+            kind: DeviceKind::Custom("RegZombie".to_string()),
+            channels: 16,
+            connection_type: ConnectionType::Network,
+            supported_settings: Vec::new(),
+            settings_schema: Vec::new(),
+        }
+    }
+
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+        if self.fail_fatally {
+            Err(DeviceError::Hardware("fatal hardware fault".to_string()))
+        } else {
+            Ok(WrappedRealTimePackage {
+                cps: 42.0,
+                dr: 0.42,
+                ..Default::default()
+            })
+        }
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
@@ -549,58 +602,7 @@ impl DeviceDriver for FailingResetDriver {
         })
     }
 
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        Err(DeviceError::Hardware("reset rejected by hardware".to_string()))
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        Ok(WrappedStatusPackage::default())
     }
-}
-
-#[test]
-fn regression_command_failed_propagates_to_run_manager_device_error() {
-    register_driver("RegCmdFail", |addr, _conn| {
-        Ok(ConnectedDriver {
-            driver: Box::new(FailingResetDriver {
-                name: addr.display_name(),
-            }),
-            link: Box::new(MockLink::usb_mock("MOCK:RegCmdFail")),
-        })
-    });
-
-    let mut rm = RunManager::new(
-        8,
-        PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.05,
-        },
-    )
-    .unwrap();
-
-    let h = rm.add_device(
-        DeviceAddress::Other("cmd-fail-dev".into()),
-        DeviceKind::Custom("RegCmdFail".into()),
-        ConnectionType::Usb,
-    );
-    rm.runtime_handle().block_on(h).unwrap();
-
-    rm.send_device_command("cmd-fail-dev", DeviceCommand::ResetSpectrum);
-
-    let evs = poll_until(&mut rm, Duration::from_secs(2), |evs| {
-        evs.iter().any(|e| {
-            matches!(
-                e,
-                RunManagerEvent::DeviceError { name, error }
-                    if name == "cmd-fail-dev" && error.contains("reset rejected by hardware")
-            )
-        })
-    });
-
-    assert!(
-        evs.iter().any(|e| matches!(
-            e,
-            RunManagerEvent::DeviceError { name, error }
-                if name == "cmd-fail-dev" && error.contains("reset rejected by hardware")
-        )),
-        "expected DeviceError from CommandFailed, got {evs:?}"
-    );
-
-    rm.shutdown();
 }

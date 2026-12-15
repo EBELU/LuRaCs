@@ -13,6 +13,30 @@ pub enum ConnectionType {
     Network,
 }
 
+// ---------------------------------------------------------------------------
+// Address (per-connection-type payload)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub enum DeviceAddress {
+    Usb {
+        vendor_id: u16,
+        product_id: u16,
+        serial: Option<String>,
+    },
+    Ble {
+        name: String,
+        address: Option<String>,
+    },
+    Network {
+        host: String,
+        port: u16,
+    },
+    /// Free-form address for devices that auto-discover or take a
+    /// non-standard locator (e.g. a file path, a COM number).
+    Other(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum DeviceState {
@@ -26,25 +50,24 @@ pub enum DeviceState {
     Error,
 }
 
-impl DeviceState {
-    pub const fn from_u8(v: u8) -> Self {
-        match v {
-            1 => Self::Connecting,
-            2 => Self::Connected,
-            3 => Self::ConnectionFailed,
-            4 => Self::ConnectionLost,
-            5 => Self::Stopping,
-            6 => Self::Stopped,
-            7 => Self::Error,
-            _ => Self::Uninitialized,
-        }
-    }
+// ---------------------------------------------------------------------------
+// Poll config (was Settings.Advanced)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub struct PollConfig {
+    pub update_loop_delay: f64,
+    pub spectrum_update_delay: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SupportedSetting {
-    Calibration,
-    HvAndAmp,
+/// Metadata describing one adjustable hardware parameter for a detector type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingDescriptor {
+    pub id: &'static str,
+    pub group: &'static str,
+    pub label: &'static str,
+    pub kind: SettingKind,
+    pub default_value: SettingValue,
 }
 
 /// UI-agnostic descriptor for a single hardware setting exposed by a [`DeviceDriver`](crate::driver::DeviceDriver).
@@ -80,14 +103,10 @@ pub enum SettingValue {
     CalibrationPoly(Vec<f64>),
 }
 
-/// Metadata describing one adjustable hardware parameter for a detector type.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SettingDescriptor {
-    pub id: &'static str,
-    pub group: &'static str,
-    pub label: &'static str,
-    pub kind: SettingKind,
-    pub default_value: SettingValue,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupportedSetting {
+    Calibration,
+    HvAndAmp,
 }
 
 // ---------------------------------------------------------------------------
@@ -104,17 +123,13 @@ pub struct WrappedRealTimePackage {
     pub timestamp: f64,
 }
 
-impl Default for WrappedRealTimePackage {
-    fn default() -> Self {
-        Self {
-            cps: 0.0,
-            dr: 0.0,
-            dead_time: f64::NAN,
-            cps_error: f64::NAN,
-            dr_error: f64::NAN,
-            timestamp: 0.0,
-        }
-    }
+#[derive(Debug, Clone)]
+pub struct WrappedSpectrumPackage {
+    pub y_axis: Array1<f64>,
+    pub live_time: f64,
+    pub real_time: Option<f64>,
+    pub calib_coeff: Option<Vec<f64>>,
+    pub timestamp: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -134,71 +149,6 @@ pub struct WrappedStatusPackage {
     pub device_state: Option<DeviceState>,
     pub connection_type: Option<ConnectionType>,
     pub timestamp: f64,
-}
-
-impl Default for WrappedStatusPackage {
-    fn default() -> Self {
-        Self {
-            battery: None,
-            temperature: f64::NAN,
-            charging: false,
-            total_dose: f64::NAN,
-            total_uptime: f64::NAN,
-            voltage: f64::NAN,
-            desired_voltage: f64::NAN,
-            lower_level_discriminator: f64::NAN,
-            upper_level_discriminator: f64::NAN,
-            fine_gain: f64::NAN,
-            device_state: None,
-            connection_type: None,
-            timestamp: 0.0,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct WrappedSpectrumPackage {
-    pub y_axis: Array1<f64>,
-    pub live_time: f64,
-    pub real_time: Option<f64>,
-    pub calib_coeff: Option<Vec<f64>>,
-    pub timestamp: f64,
-}
-
-impl Default for WrappedSpectrumPackage {
-    fn default() -> Self {
-        Self {
-            y_axis: Array1::zeros(0),
-            live_time: 1.0,
-            real_time: None,
-            calib_coeff: None,
-            timestamp: 0.0,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Address (per-connection-type payload)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub enum DeviceAddress {
-    Usb {
-        vendor_id: u16,
-        product_id: u16,
-        serial: Option<String>,
-    },
-    Ble {
-        name: String,
-        address: Option<String>,
-    },
-    Network {
-        host: String,
-        port: u16,
-    },
-    /// Free-form address for devices that auto-discover or take a
-    /// non-standard locator (e.g. a file path, a COM number).
-    Other(String),
 }
 
 impl DeviceAddress {
@@ -266,29 +216,26 @@ impl DeviceAddress {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Poll config (was Settings.Advanced)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub struct PollConfig {
-    pub update_loop_delay: f64,
-    pub spectrum_update_delay: f64,
-}
-
-impl Default for PollConfig {
-    fn default() -> Self {
-        Self {
-            update_loop_delay: Self::DEFAULT_DELAY_SECS,
-            spectrum_update_delay: Self::DEFAULT_DELAY_SECS,
+impl DeviceState {
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Connecting,
+            2 => Self::Connected,
+            3 => Self::ConnectionFailed,
+            4 => Self::ConnectionLost,
+            5 => Self::Stopping,
+            6 => Self::Stopped,
+            7 => Self::Error,
+            _ => Self::Uninitialized,
         }
     }
 }
 
 impl PollConfig {
-    pub const MIN_DELAY_SECS: f64 = 0.05;
-    pub const MAX_DELAY_SECS: f64 = 3600.0;
     pub const DEFAULT_DELAY_SECS: f64 = 1.0;
+    pub const MAX_DELAY_SECS: f64 = 3600.0;
+
+    pub const MIN_DELAY_SECS: f64 = 0.05;
 
     /// Clamp a poll delay in seconds into `0.05..=3600.0`, falling back to `1.0` for NaN/infinite.
     #[must_use]
@@ -306,6 +253,60 @@ impl PollConfig {
         Self {
             update_loop_delay: Self::sanitize_delay(self.update_loop_delay),
             spectrum_update_delay: Self::sanitize_delay(self.spectrum_update_delay),
+        }
+    }
+}
+
+impl Default for PollConfig {
+    fn default() -> Self {
+        Self {
+            update_loop_delay: Self::DEFAULT_DELAY_SECS,
+            spectrum_update_delay: Self::DEFAULT_DELAY_SECS,
+        }
+    }
+}
+
+impl Default for WrappedRealTimePackage {
+    fn default() -> Self {
+        Self {
+            cps: 0.0,
+            dr: 0.0,
+            dead_time: f64::NAN,
+            cps_error: f64::NAN,
+            dr_error: f64::NAN,
+            timestamp: 0.0,
+        }
+    }
+}
+
+impl Default for WrappedSpectrumPackage {
+    fn default() -> Self {
+        Self {
+            y_axis: Array1::zeros(0),
+            live_time: 1.0,
+            real_time: None,
+            calib_coeff: None,
+            timestamp: 0.0,
+        }
+    }
+}
+
+impl Default for WrappedStatusPackage {
+    fn default() -> Self {
+        Self {
+            battery: None,
+            temperature: f64::NAN,
+            charging: false,
+            total_dose: f64::NAN,
+            total_uptime: f64::NAN,
+            voltage: f64::NAN,
+            desired_voltage: f64::NAN,
+            lower_level_discriminator: f64::NAN,
+            upper_level_discriminator: f64::NAN,
+            fine_gain: f64::NAN,
+            device_state: None,
+            connection_type: None,
+            timestamp: 0.0,
         }
     }
 }
@@ -340,7 +341,10 @@ mod tests {
             name: "RadiaCode-102".to_string(),
             address: Some("AA:BB:CC:DD:EE:FF".to_string()),
         };
-        assert_eq!(ble_addr.display_name(), "BLE:RadiaCode-102:AA:BB:CC:DD:EE:FF");
+        assert_eq!(
+            ble_addr.display_name(),
+            "BLE:RadiaCode-102:AA:BB:CC:DD:EE:FF"
+        );
 
         let ble_empty_name = DeviceAddress::Ble {
             name: String::new(),

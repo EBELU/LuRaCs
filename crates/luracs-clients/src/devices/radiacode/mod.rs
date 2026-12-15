@@ -20,6 +20,37 @@ pub use protocol::{
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{BleLink, DeviceLink, UsbLink};
 
+/// Connect to a RadiaCode detector over Bluetooth Low Energy.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub async fn connect_ble(target_name: impl Into<String>) -> Result<RadiacodeDriver, DeviceError> {
+    let name_str = target_name.into();
+    let link = Arc::new(BleLink::with_default_policy(
+        &name_str,
+        BLE_WRITE_UUID,
+        BLE_NOTIFY_UUID,
+    ));
+    link.connect().await?;
+    let driver = RadiacodeDriver::new(link, name_str);
+    driver.on_reconnect().await?;
+    Ok(driver)
+}
+
+/// Construct a `RadiacodeDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+#[must_use]
+pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> RadiacodeDriver {
+    RadiacodeDriver::new(link, name)
+}
+
+/// Create a RadiaCode driver for Bluetooth Low Energy (BLE) communication.
+///
+/// Connection and reconnection backoff are managed automatically by the underlying `BleLink`.
+#[must_use]
+pub fn open_ble(target_name: impl Into<String>) -> RadiacodeDriver {
+    let name_str = target_name.into();
+    let link = BleLink::with_default_policy(&name_str, BLE_WRITE_UUID, BLE_NOTIFY_UUID);
+    RadiacodeDriver::new(Arc::new(link), name_str)
+}
+
 /// Connect to a RadiaCode device over native async USB.
 // Todo: small name change to `open_usb` to match `open_ble` and `connect_ble`.
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -41,37 +72,6 @@ pub async fn open_usb(serial: Option<&str>) -> Result<RadiacodeDriver, DeviceErr
     let driver = RadiacodeDriver::new(Arc::new(link), name);
     driver.on_reconnect().await?;
     Ok(driver)
-}
-
-/// Create a RadiaCode driver for Bluetooth Low Energy (BLE) communication.
-///
-/// Connection and reconnection backoff are managed automatically by the underlying `BleLink`.
-#[must_use]
-pub fn open_ble(target_name: impl Into<String>) -> RadiacodeDriver {
-    let name_str = target_name.into();
-    let link = BleLink::with_default_policy(&name_str, BLE_WRITE_UUID, BLE_NOTIFY_UUID);
-    RadiacodeDriver::new(Arc::new(link), name_str)
-}
-
-/// Connect to a RadiaCode detector over Bluetooth Low Energy.
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub async fn connect_ble(target_name: impl Into<String>) -> Result<RadiacodeDriver, DeviceError> {
-    let name_str = target_name.into();
-    let link = Arc::new(BleLink::with_default_policy(
-        &name_str,
-        BLE_WRITE_UUID,
-        BLE_NOTIFY_UUID,
-    ));
-    link.connect().await?;
-    let driver = RadiacodeDriver::new(link, name_str);
-    driver.on_reconnect().await?;
-    Ok(driver)
-}
-
-/// Construct a `RadiacodeDriver` from any existing `DeviceLink` (e.g. `MockLink`).
-#[must_use]
-pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> RadiacodeDriver {
-    RadiacodeDriver::new(link, name)
 }
 
 #[cfg(test)]

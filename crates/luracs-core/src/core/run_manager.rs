@@ -47,19 +47,10 @@ use luracs_clients::{Gps, GpsError};
 /// Maximum time to wait for a device runner to exit gracefully before aborting it.
 const DEVICE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Error)]
-pub enum RunManagerError {
-    #[error("runtime initialization failed: {0}")]
-    Runtime(String),
-    #[error("GPS error: {0}")]
-    Gps(#[from] GpsError),
+struct BleScanGuard {
+    shared: Arc<RunManagerShared>,
+    id: u64,
 }
-
-pub type Result<T> = std::result::Result<T, RunManagerError>;
 
 // ---------------------------------------------------------------------------
 // Shared state (async + sync)
@@ -77,6 +68,43 @@ struct DeviceEntry {
     settings_values: HashMap<String, luracs_clients::SettingValue>,
     settings_version: u64,
     last_setting_feedback: Option<(String, std::result::Result<(), String>)>,
+}
+
+struct PendingAddGuard {
+    shared: Arc<RunManagerShared>,
+    addr_key: Option<String>,
+}
+
+pub type Result<T> = std::result::Result<T, RunManagerError>;
+
+// ---------------------------------------------------------------------------
+// RunManager
+// ---------------------------------------------------------------------------
+
+pub struct RunManager {
+    _runtime: tokio::runtime::Runtime,
+    shared: Arc<RunManagerShared>,
+
+    // ---- Sync-only state ------------------------------------------------
+    device_event_rx: mpsc::UnboundedReceiver<DeviceEvent>,
+    event_rx: mpsc::UnboundedReceiver<RunManagerEvent>,
+    poll_start_time: Instant,
+
+    has_gps: bool,
+    gps: Option<Gps>,
+    gps_port: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Error)]
+pub enum RunManagerError {
+    #[error("runtime initialization failed: {0}")]
+    Runtime(String),
+    #[error("GPS error: {0}")]
+    Gps(#[from] GpsError),
 }
 
 pub struct RunManagerShared {
@@ -97,101 +125,132 @@ pub struct RunManagerShared {
     queue_len: usize,
 }
 
-impl RunManagerShared {
-    fn emit(&self, ev: RunManagerEvent) {
-        drop(self.event_tx.send(ev));
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "devices and pending_adds must stay locked together to prevent TOCTOU races and preserve lock ordering"
+)]
+async fn add_device_async(
+    shared: Arc<RunManagerShared>,
+    address: DeviceAddress,
+    kind: DeviceKind,
+    conn_type: ConnectionType,
+    options: ConnectOptions,
+) {
+    if shared.cancel.is_cancelled() {
+        return;
     }
 
-    fn lock_devices(&self) -> std::sync::MutexGuard<'_, HashMap<String, DeviceEntry>> {
-        self.devices.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("RunManager devices lock poisoned; recovering");
-            poisoned.into_inner()
-        })
-    }
-
-    fn lock_pending_adds(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.pending_adds.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("RunManager pending_adds lock poisoned; recovering");
-            poisoned.into_inner()
-        })
-    }
-
-    fn lock_ble_scan_cancels(&self) -> std::sync::MutexGuard<'_, HashMap<u64, watch::Sender<bool>>> {
-        self.ble_scan_cancels.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("RunManager ble_scan_cancels lock poisoned; recovering");
-            poisoned.into_inner()
-        })
-    }
-
-    fn read_poll_config(&self) -> std::sync::RwLockReadGuard<'_, PollConfig> {
-        self.poll_config.read().unwrap_or_else(|poisoned| {
-            tracing::error!("RunManager poll_config read lock poisoned; recovering");
-            poisoned.into_inner()
-        })
-    }
-
-    fn write_poll_config(&self) -> std::sync::RwLockWriteGuard<'_, PollConfig> {
-        self.poll_config.write().unwrap_or_else(|poisoned| {
-            tracing::error!("RunManager poll_config write lock poisoned; recovering");
-            poisoned.into_inner()
-        })
-    }
-
-    fn register_ble_scan(self: &Arc<Self>) -> (BleScanGuard, watch::Receiver<bool>) {
-        let id = self.next_scan_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = watch::channel(false);
-        {
-            let mut cancels = self.lock_ble_scan_cancels();
-            if self.cancel.is_cancelled() {
-                let _ = tx.send(true);
+    let addr_key = address.display_name();
+    let zombie_entry = {
+        let mut devices = shared.lock_devices();
+        let mut pending = shared.lock_pending_adds();
+        if pending.contains(&addr_key) {
+            return;
+        }
+        let existing_key = devices
+            .iter()
+            .find(|(k, e)| k.as_str() == addr_key || e.addr_key == addr_key)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = existing_key {
+            if devices.get(&key).is_some_and(|e| e.handle.is_finished()) {
+                let old = devices.remove(&key);
+                pending.insert(addr_key.clone());
+                old
             } else {
-                cancels.insert(id, tx);
+                return;
             }
+        } else {
+            pending.insert(addr_key.clone());
+            None
         }
-        (
-            BleScanGuard {
-                shared: Arc::clone(self),
-                id,
-            },
-            rx,
-        )
+    };
+    let mut pending_guard = PendingAddGuard::new(Arc::clone(&shared), addr_key.clone());
+
+    if let Some(old) = zombie_entry {
+        let _ = shutdown_device_entry(old).await;
     }
-}
 
-struct BleScanGuard {
-    shared: Arc<RunManagerShared>,
-    id: u64,
-}
+    let connect_res = tokio::select! {
+        biased;
+        () = shared.cancel.cancelled() => return,
+        res = connect_device_with_options(kind, conn_type, address, options) => res,
+    };
 
-impl Drop for BleScanGuard {
-    fn drop(&mut self) {
-        self.shared.lock_ble_scan_cancels().remove(&self.id);
-    }
-}
-
-struct PendingAddGuard {
-    shared: Arc<RunManagerShared>,
-    addr_key: Option<String>,
-}
-
-impl PendingAddGuard {
-    const fn new(shared: Arc<RunManagerShared>, addr_key: String) -> Self {
-        Self {
-            shared,
-            addr_key: Some(addr_key),
+    let connected = match connect_res {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(address = %addr_key, ?conn_type, error = %e, "Device connection failed");
+            shared.emit(RunManagerEvent::DeviceStateUpdated {
+                name: addr_key.clone(),
+                state: DeviceState::ConnectionFailed,
+            });
+            shared.emit(RunManagerEvent::DeviceError {
+                name: addr_key,
+                error: e.to_string(),
+            });
+            return;
         }
-    }
+    };
 
-    fn disarm(&mut self) {
-        self.addr_key = None;
-    }
-}
+    let info = connected.driver.info();
+    let name = info.name.clone();
+    let channels = info.channels;
 
-impl Drop for PendingAddGuard {
-    fn drop(&mut self) {
-        if let Some(key) = self.addr_key.take() {
-            self.shared.lock_pending_adds().remove(&key);
+    let (dup_link, displaced_zombie) = {
+        let mut devices = shared.lock_devices();
+        if shared.cancel.is_cancelled() {
+            (Some(connected.link), None)
+        } else if devices.get(&name).is_some_and(|e| !e.handle.is_finished()) {
+            tracing::warn!(device = %name, "Duplicate device connection ignored");
+            (Some(connected.link), None)
+        } else {
+            let displaced = devices.remove(&name);
+
+            tracing::info!(device = %name, channels, ?conn_type, "Device connected");
+            shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
+            shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
+            shared.emit(RunManagerEvent::DeviceSpectrumRequested {
+                device_name: name.clone(),
+                channels,
+                connection: name.clone(),
+            });
+
+            let device_cancel = shared.cancel.child();
+            let handle = DeviceRunner::spawn_with_cancel(
+                connected.driver,
+                connected.link,
+                Arc::clone(&shared.poll_config),
+                shared.device_event_tx.clone(),
+                device_cancel.clone(),
+            );
+
+            devices.insert(
+                name,
+                DeviceEntry {
+                    info,
+                    addr_key: addr_key.clone(),
+                    handle,
+                    cancel: device_cancel,
+                    cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
+                    dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
+                    latest_status: None,
+                    latest_state: Some(DeviceState::Connected),
+                    settings_values: HashMap::new(),
+                    settings_version: 0,
+                    last_setting_feedback: None,
+                },
+            );
+            shared.lock_pending_adds().remove(&addr_key);
+            pending_guard.disarm();
+            (None, displaced)
         }
+    };
+
+    if let Some(old) = displaced_zombie {
+        let _ = shutdown_device_entry(old).await;
+    }
+    if let Some(link) = dup_link {
+        drop(link.close().await);
     }
 }
 
@@ -205,73 +264,110 @@ const fn is_terminal_device_state(state: DeviceState) -> bool {
     )
 }
 
+async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove_spectrum: bool) {
+    let entry = shared.lock_devices().remove(&name);
+    let Some(entry) = entry else {
+        return;
+    };
+
+    tracing::info!(device = %name, remove_spectrum, "Disconnecting device");
+    shared.emit(RunManagerEvent::DeviceStateUpdated {
+        name: name.clone(),
+        state: DeviceState::Stopping,
+    });
+
+    let aborted = shutdown_device_entry(entry).await;
+    if aborted {
+        shared.emit(RunManagerEvent::DeviceStateUpdated {
+            name: name.clone(),
+            state: DeviceState::Stopped,
+        });
+    }
+
+    shared.emit(RunManagerEvent::DeviceRemoved { name: name.clone() });
+
+    if remove_spectrum {
+        shared.emit(RunManagerEvent::DeviceSpectrumRemovalRequested { name });
+    }
+}
+
 // ---------------------------------------------------------------------------
-// RunManager
+// Async device helpers
+// ---------------------------------------------------------------------------
+// Async device connection & polling
 // ---------------------------------------------------------------------------
 
-pub struct RunManager {
-    _runtime: tokio::runtime::Runtime,
-    shared: Arc<RunManagerShared>,
+async fn shutdown_device_entry(entry: DeviceEntry) -> bool {
+    entry.cancel.cancel();
+    drop(entry.handle.try_send_command(DeviceCommand::Shutdown));
 
-    // ---- Sync-only state ------------------------------------------------
-    device_event_rx: mpsc::UnboundedReceiver<DeviceEvent>,
-    event_rx: mpsc::UnboundedReceiver<RunManagerEvent>,
-    poll_start_time: Instant,
+    let deadline = tokio::time::Instant::now() + DEVICE_SHUTDOWN_TIMEOUT;
+    while !entry.handle.is_finished() {
+        if tokio::time::Instant::now() >= deadline {
+            tracing::warn!(
+                device = %entry.handle.name(),
+                timeout = ?DEVICE_SHUTDOWN_TIMEOUT,
+                "Device runner did not exit within shutdown timeout; aborting"
+            );
+            entry.handle.abort();
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    entry.handle.shutdown().await;
+    false
+}
 
-    has_gps: bool,
-    gps: Option<Gps>,
-    gps_port: Option<String>,
+impl Drop for BleScanGuard {
+    fn drop(&mut self) {
+        self.shared.lock_ble_scan_cancels().remove(&self.id);
+    }
+}
+
+impl PendingAddGuard {
+    fn disarm(&mut self) {
+        self.addr_key = None;
+    }
+
+    const fn new(shared: Arc<RunManagerShared>, addr_key: String) -> Self {
+        Self {
+            shared,
+            addr_key: Some(addr_key),
+        }
+    }
+}
+
+impl Drop for PendingAddGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.addr_key.take() {
+            self.shared.lock_pending_adds().remove(&key);
+        }
+    }
 }
 
 impl RunManager {
-    /// Construct a [`RunManager`] from application [`Settings`].
-    pub fn from_settings(settings: &Settings) -> Result<Self> {
-        let poll_config = PollConfig {
-            update_loop_delay: settings.scanning.update_loop_delay_s,
-            spectrum_update_delay: settings.scanning.spectrum_update_delay_s,
-        };
-        Self::new(settings.real_time.values_buffer_length, poll_config)
+    /// Fire-and-forget device addition with default [`ConnectOptions`].
+    /// Returns the JoinHandle the caller may ignore.
+    pub fn add_device(
+        &mut self,
+        address: DeviceAddress,
+        kind: DeviceKind,
+        conn_type: ConnectionType,
+    ) -> tokio::task::JoinHandle<()> {
+        self.add_device_with_options(address, kind, conn_type, ConnectOptions::default())
     }
-
-    pub fn new(queue_len: usize, poll_config: PollConfig) -> Result<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| RunManagerError::Runtime(e.to_string()))?;
-
-        let (device_tx, device_rx) = mpsc::unbounded_channel();
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-
-        let shared = Arc::new(RunManagerShared {
-            handle: runtime.handle().clone(),
-            device_event_tx: device_tx,
-            event_tx,
-            cancel: CancelToken::new(),
-            devices: Mutex::new(HashMap::new()),
-            pending_adds: Mutex::new(HashSet::new()),
-            ble_scan_cancels: Mutex::new(HashMap::new()),
-            next_scan_id: AtomicU64::new(0),
-            poll_config: Arc::new(RwLock::new(poll_config)),
-            queue_len,
-        });
-
-        Ok(Self {
-            _runtime: runtime,
-            shared,
-            device_event_rx: device_rx,
-            event_rx,
-            poll_start_time: Instant::now(),
-            has_gps: false,
-            gps: None,
-            gps_port: None,
+    /// Fire-and-forget device addition with explicit [`ConnectOptions`].
+    pub fn add_device_with_options(
+        &mut self,
+        address: DeviceAddress,
+        kind: DeviceKind,
+        conn_type: ConnectionType,
+        options: ConnectOptions,
+    ) -> tokio::task::JoinHandle<()> {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            add_device_async(shared, address, kind, conn_type, options).await;
         })
-    }
-    pub const fn shared(&self) -> &Arc<RunManagerShared> {
-        &self.shared
-    }
-    pub fn runtime_handle(&self) -> &tokio::runtime::Handle {
-        &self.shared.handle
     }
     /// Add the built-in mock BLE device (used by `--debug`).
     pub fn add_mock_device(&mut self) {
@@ -286,29 +382,87 @@ impl RunManager {
         let addr = DeviceAddress::from_network_str(ip);
         drop(self.add_device(addr, DeviceKind::DetectiveX, ConnectionType::Network));
     }
-    pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
-        self.shared.lock_devices().get(name).map(|e| e.info.clone())
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub fn connect_bluetooth_list(&mut self, targets: &[String], timeout: Duration) -> Result<()> {
+        let shared = Arc::clone(&self.shared);
+        let targets = targets.to_vec();
+        self.shared.handle.spawn(async move {
+            if shared.cancel.is_cancelled() {
+                return;
+            }
+            let (_guard, cancel_rx) = shared.register_ble_scan();
+            match scan_ble_peripherals(timeout, cancel_rx).await {
+                Ok(devices) => {
+                    for target in targets {
+                        if shared.cancel.is_cancelled() {
+                            break;
+                        }
+                        let lower_target = target.to_ascii_lowercase();
+                        let matched = devices.iter().find(|d| {
+                            d.address.eq_ignore_ascii_case(&target)
+                                || d.name
+                                    .as_deref()
+                                    .is_some_and(|n| n.to_ascii_lowercase().contains(&lower_target))
+                        });
+                        let Some(dev) = matched else {
+                            shared.emit(RunManagerEvent::BluetoothError(format!(
+                                "Bluetooth device {target:?} not found"
+                            )));
+                            continue;
+                        };
+                        let dev_name = dev.name.as_deref().unwrap_or(&dev.address);
+                        let kind = DeviceKind::from_name(dev_name);
+                        add_device_async(
+                            Arc::clone(&shared),
+                            DeviceAddress::Ble {
+                                name: dev_name.to_string(),
+                                address: (!dev.address.is_empty()).then(|| dev.address.clone()),
+                            },
+                            kind,
+                            ConnectionType::Ble,
+                            ConnectOptions::default(),
+                        )
+                        .await;
+                    }
+                }
+                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
+            }
+        });
+        Ok(())
     }
-    pub fn device_status(&self, name: &str) -> Option<luracs_clients::WrappedStatusPackage> {
-        self.shared
-            .lock_devices()
-            .get(name)
-            .and_then(|e| e.latest_status.clone())
+    pub fn connect_mock_gps(&mut self) -> Result<()> {
+        self.connect_serial_gps("Mock", 9600)
     }
-    pub fn device_state(&self, name: &str) -> Option<DeviceState> {
-        self.shared
-            .lock_devices()
-            .get(name)
-            .and_then(|e| e.latest_state)
-    }
-    pub fn device_settings(
-        &self,
-        name: &str,
-    ) -> Option<(u64, HashMap<String, luracs_clients::SettingValue>)> {
-        self.shared
-            .lock_devices()
-            .get(name)
-            .map(|e| (e.settings_version, e.settings_values.clone()))
+    pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
+        let is_same_port = self.gps.is_some() && self.gps_port.as_deref() == Some(port);
+        if is_same_port {
+            if let Some(mut old_gps) = self.gps.take() {
+                old_gps.close();
+            }
+            self.gps_port = None;
+        }
+
+        let mut new_gps = Gps::new();
+        if let Err(err) = new_gps.open(port, baud_rate) {
+            if is_same_port {
+                self.has_gps = false;
+                self.shared.emit(RunManagerEvent::GpsConnection(false));
+            }
+            return Err(err.into());
+        }
+
+        if let Some(mut old_gps) = self.gps.replace(new_gps) {
+            old_gps.close();
+        }
+        self.gps_port = Some(port.to_string());
+        self.has_gps = true;
+        tracing::info!(port = %port, baud_rate, "Connected GPS");
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::GpsConnection(true)),
+        );
+        Ok(())
     }
     pub fn device_setting_feedback(
         &self,
@@ -319,113 +473,79 @@ impl RunManager {
             .get(name)
             .and_then(|e| e.last_setting_feedback.clone())
     }
-    pub fn send_device_command(&mut self, name: &str, cmd: DeviceCommand) {
-        let send_err = {
-            let devices = self.shared.lock_devices();
-            match devices.get(name) {
-                Some(entry) => entry
-                    .handle
-                    .try_send_command(cmd)
-                    .err()
-                    .map(|e| format!("Failed to send device command: {e}")),
-                None => {
-                    tracing::warn!(
-                        device = %name,
-                        ?cmd,
-                        "Cannot send command: device not connected"
-                    );
-                    Some(format!("Device {name:?} is not connected"))
-                }
-            }
-        };
-        if let Some(error) = send_err {
-            tracing::warn!(device = %name, %error, "Device command delivery failed");
-            self.shared.emit(RunManagerEvent::DeviceError {
-                name: name.to_string(),
-                error,
-            });
+    pub fn device_settings(
+        &self,
+        name: &str,
+    ) -> Option<(u64, HashMap<String, luracs_clients::SettingValue>)> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .map(|e| (e.settings_version, e.settings_values.clone()))
+    }
+    pub fn device_state(&self, name: &str) -> Option<DeviceState> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .and_then(|e| e.latest_state)
+    }
+    pub fn device_status(&self, name: &str) -> Option<luracs_clients::WrappedStatusPackage> {
+        self.shared
+            .lock_devices()
+            .get(name)
+            .and_then(|e| e.latest_status.clone())
+    }
+    pub fn disconnect_gps(&mut self) {
+        if let Some(mut gps) = self.gps.take() {
+            gps.close();
         }
+        self.gps_port = None;
+        self.has_gps = false;
+        drop(
+            self.shared
+                .event_tx
+                .send(RunManagerEvent::GpsConnection(false)),
+        );
     }
-    pub fn list_devices(&self) -> Vec<String> {
-        self.shared.lock_devices().keys().cloned().collect()
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub fn find_bluetooth(&mut self, timeout: Duration) -> Result<()> {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            if shared.cancel.is_cancelled() {
+                return;
+            }
+            let (_guard, cancel_rx) = shared.register_ble_scan();
+            match scan_ble_peripherals(timeout, cancel_rx).await {
+                Ok(devices) => shared.emit(RunManagerEvent::BluetoothFound(devices)),
+                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
+            }
+        });
+        Ok(())
     }
-    pub fn set_poll_config(&mut self, cfg: PollConfig) {
-        *self.shared.write_poll_config() = cfg;
-    }
-    pub fn poll_config_get(&self) -> PollConfig {
-        *self.shared.read_poll_config()
-    }
-    /// Drain device and GPS events, update buffers, and return
-    /// accumulated UI events. Call once per frame.
-    pub fn poll(&mut self) -> Vec<RunManagerEvent> {
-        // 1. GPS
-        let mut gps_fatal_err: Option<String> = None;
-        if let Some(gps) = self.gps.as_mut() {
-            match gps.poll_checked() {
-                Ok(Some(data)) => {
-                    drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
-                }
-                Ok(None) => {}
+    /// Scan connected USB devices on a blocking worker thread and emit
+    /// [`RunManagerEvent::UsbFound`].
+    pub fn find_usb(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            match tokio::task::spawn_blocking(luracs_clients::scan_usb_devices).await {
+                Ok(devices) => shared.emit(RunManagerEvent::UsbFound(devices)),
                 Err(err) => {
-                    gps_fatal_err = Some(err);
+                    tracing::warn!(error = %err, "USB scan task failed");
+                    shared.emit(RunManagerEvent::UsbFound(Vec::new()));
                 }
             }
-        }
-        if let Some(err) = gps_fatal_err {
-            tracing::error!(error = %err, "Serial GPS disconnected with fatal I/O error");
-            if let Some(mut gps) = self.gps.take() {
-                gps.close();
-            }
-            self.gps_port = None;
-            self.has_gps = false;
-            self.shared.emit(RunManagerEvent::GpsConnection(false));
-            self.shared.emit(RunManagerEvent::GpsError {
-                title: "Serial GPS Disconnected".into(),
-                message: err,
-            });
-        }
+        });
+    }
 
-        // 2. Device events: coalesce backlog SpectrumUpdated / StatusUpdated per device
-        let mut raw_events = Vec::new();
-        while let Ok(ev) = self.device_event_rx.try_recv() {
-            raw_events.push(ev);
-        }
-        let mut last_spectrum_idx: HashMap<String, usize> = HashMap::new();
-        let mut last_status_idx: HashMap<String, usize> = HashMap::new();
-        for (idx, ev) in raw_events.iter().enumerate() {
-            match ev {
-                DeviceEvent::SpectrumUpdated { name, .. } => {
-                    last_spectrum_idx.insert(name.clone(), idx);
-                }
-                DeviceEvent::StatusUpdated { name, .. } => {
-                    last_status_idx.insert(name.clone(), idx);
-                }
-                _ => {}
-            }
-        }
-        for (idx, ev) in raw_events.into_iter().enumerate() {
-            match &ev {
-                DeviceEvent::SpectrumUpdated { name, .. }
-                    if last_spectrum_idx.get(name) != Some(&idx) =>
-                {
-                    continue;
-                }
-                DeviceEvent::StatusUpdated { name, .. }
-                    if last_status_idx.get(name) != Some(&idx) =>
-                {
-                    continue;
-                }
-                _ => {}
-            }
-            self.handle_device_event(ev);
-        }
-
-        // 3. Drain the outbound queue
-        let mut out = Vec::new();
-        while let Ok(ev) = self.event_rx.try_recv() {
-            out.push(ev);
-        }
-        out
+    /// Construct a [`RunManager`] from application [`Settings`].
+    pub fn from_settings(settings: &Settings) -> Result<Self> {
+        let poll_config = PollConfig {
+            update_loop_delay: settings.scanning.update_loop_delay_s,
+            spectrum_update_delay: settings.scanning.spectrum_update_delay_s,
+        };
+        Self::new(settings.real_time.values_buffer_length, poll_config)
+    }
+    pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
+        self.shared.lock_devices().get(name).map(|e| e.info.clone())
     }
     /// Execute an [`AppCommand`](crate::core::AppCommand) targeting device orchestration.
     pub fn handle_command(&mut self, cmd: &crate::core::AppCommand) {
@@ -489,251 +609,6 @@ impl RunManager {
             }
             _ => {}
         }
-    }
-    /// Fire-and-forget device addition with default [`ConnectOptions`].
-    /// Returns the JoinHandle the caller may ignore.
-    pub fn add_device(
-        &mut self,
-        address: DeviceAddress,
-        kind: DeviceKind,
-        conn_type: ConnectionType,
-    ) -> tokio::task::JoinHandle<()> {
-        self.add_device_with_options(address, kind, conn_type, ConnectOptions::default())
-    }
-    /// Fire-and-forget device addition with explicit [`ConnectOptions`].
-    pub fn add_device_with_options(
-        &mut self,
-        address: DeviceAddress,
-        kind: DeviceKind,
-        conn_type: ConnectionType,
-        options: ConnectOptions,
-    ) -> tokio::task::JoinHandle<()> {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            add_device_async(shared, address, kind, conn_type, options).await;
-        })
-    }
-    /// Fire-and-forget device removal.
-    pub fn remove_device(&mut self, name: String, remove_spectrum: bool) {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            remove_device_async(shared, name, remove_spectrum).await;
-        });
-    }
-    pub fn remove_all_devices(&mut self) {
-        for name in self.list_devices() {
-            self.remove_device(name, false);
-        }
-    }
-    #[expect(
-        clippy::needless_pass_by_ref_mut,
-        reason = "matches &mut self convention of RunManager command dispatchers"
-    )]
-    fn send_command_to_all(&mut self, cmd_fn: impl Fn() -> DeviceCommand, label: &str) {
-        let failures: Vec<(String, String)> = {
-            let devices = self.shared.lock_devices();
-            devices
-                .iter()
-                .filter_map(|(name, entry)| {
-                    entry
-                        .handle
-                        .try_send_command(cmd_fn())
-                        .err()
-                        .map(|e| (name.clone(), format!("Failed to send {label}: {e}")))
-                })
-                .collect()
-        };
-        for (name, error) in failures {
-            tracing::warn!(device = %name, %error, "Bulk device command delivery failed");
-            self.shared.emit(RunManagerEvent::DeviceError { name, error });
-        }
-    }
-    pub fn reset_all_spectra(&mut self) {
-        self.send_command_to_all(|| DeviceCommand::ResetSpectrum, "ResetSpectrum");
-    }
-    pub fn start_acquisition_all(&mut self) {
-        self.send_command_to_all(|| DeviceCommand::StartAcquisition, "StartAcquisition");
-    }
-    pub fn stop_acquisition_all(&mut self) {
-        self.send_command_to_all(|| DeviceCommand::StopAcquisition, "StopAcquisition");
-    }
-    pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
-        let is_same_port = self.gps.is_some() && self.gps_port.as_deref() == Some(port);
-        if is_same_port {
-            if let Some(mut old_gps) = self.gps.take() {
-                old_gps.close();
-            }
-            self.gps_port = None;
-        }
-
-        let mut new_gps = Gps::new();
-        if let Err(err) = new_gps.open(port, baud_rate) {
-            if is_same_port {
-                self.has_gps = false;
-                self.shared.emit(RunManagerEvent::GpsConnection(false));
-            }
-            return Err(err.into());
-        }
-
-        if let Some(mut old_gps) = self.gps.replace(new_gps) {
-            old_gps.close();
-        }
-        self.gps_port = Some(port.to_string());
-        self.has_gps = true;
-        tracing::info!(port = %port, baud_rate, "Connected GPS");
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::GpsConnection(true)),
-        );
-        Ok(())
-    }
-    pub fn connect_mock_gps(&mut self) -> Result<()> {
-        self.connect_serial_gps("Mock", 9600)
-    }
-    pub const fn has_gps(&self) -> bool {
-        self.has_gps
-    }
-    pub fn disconnect_gps(&mut self) {
-        if let Some(mut gps) = self.gps.take() {
-            gps.close();
-        }
-        self.gps_port = None;
-        self.has_gps = false;
-        drop(
-            self.shared
-                .event_tx
-                .send(RunManagerEvent::GpsConnection(false)),
-        );
-    }
-    /// Inject a GPS fix obtained from an external platform source (e.g. Android
-    /// `LocationManager`), emitting `GpsConnection(true)` on first fix and
-    /// `GpsUpdated(data)` into the standard `RunManager` event stream.
-    pub fn push_external_gps_data(&mut self, data: luracs_clients::GpsData) {
-        if !self.has_gps {
-            self.has_gps = true;
-            drop(
-                self.shared
-                    .event_tx
-                    .send(RunManagerEvent::GpsConnection(true)),
-            );
-        }
-        drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
-    }
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn find_bluetooth(&mut self, timeout: Duration) -> Result<()> {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            if shared.cancel.is_cancelled() {
-                return;
-            }
-            let (_guard, cancel_rx) = shared.register_ble_scan();
-            match scan_ble_peripherals(timeout, cancel_rx).await {
-                Ok(devices) => shared.emit(RunManagerEvent::BluetoothFound(devices)),
-                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
-            }
-        });
-        Ok(())
-    }
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    pub fn connect_bluetooth_list(&mut self, targets: &[String], timeout: Duration) -> Result<()> {
-        let shared = Arc::clone(&self.shared);
-        let targets = targets.to_vec();
-        self.shared.handle.spawn(async move {
-            if shared.cancel.is_cancelled() {
-                return;
-            }
-            let (_guard, cancel_rx) = shared.register_ble_scan();
-            match scan_ble_peripherals(timeout, cancel_rx).await {
-                Ok(devices) => {
-                    for target in targets {
-                        if shared.cancel.is_cancelled() {
-                            break;
-                        }
-                        let lower_target = target.to_ascii_lowercase();
-                        let matched = devices.iter().find(|d| {
-                            d.address.eq_ignore_ascii_case(&target)
-                                || d.name
-                                    .as_deref()
-                                    .is_some_and(|n| n.to_ascii_lowercase().contains(&lower_target))
-                        });
-                        let Some(dev) = matched else {
-                            shared.emit(RunManagerEvent::BluetoothError(format!(
-                                "Bluetooth device {target:?} not found"
-                            )));
-                            continue;
-                        };
-                        let dev_name = dev.name.as_deref().unwrap_or(&dev.address);
-                        let kind = DeviceKind::from_name(dev_name);
-                        add_device_async(
-                            Arc::clone(&shared),
-                            DeviceAddress::Ble {
-                                name: dev_name.to_string(),
-                                address: (!dev.address.is_empty()).then(|| dev.address.clone()),
-                            },
-                            kind,
-                            ConnectionType::Ble,
-                            ConnectOptions::default(),
-                        )
-                        .await;
-                    }
-                }
-                Err(err) => shared.emit(RunManagerEvent::BluetoothError(err)),
-            }
-        });
-        Ok(())
-    }
-    /// Scan connected USB devices on a blocking worker thread and emit
-    /// [`RunManagerEvent::UsbFound`].
-    pub fn find_usb(&mut self) {
-        let shared = Arc::clone(&self.shared);
-        self.shared.handle.spawn(async move {
-            match tokio::task::spawn_blocking(luracs_clients::scan_usb_devices).await {
-                Ok(devices) => shared.emit(RunManagerEvent::UsbFound(devices)),
-                Err(err) => {
-                    tracing::warn!(error = %err, "USB scan task failed");
-                    shared.emit(RunManagerEvent::UsbFound(Vec::new()));
-                }
-            }
-        });
-    }
-    pub fn shutdown(&mut self) {
-        drop(self.shared.event_tx.send(RunManagerEvent::ShutdownStarted));
-
-        // Cancel root token and all tracked BLE scans immediately.
-        self.shared.cancel.cancel();
-        {
-            let mut scans = self.shared.lock_ble_scan_cancels();
-            for (_, tx) in scans.drain() {
-                let _ = tx.send(true);
-            }
-        }
-
-        // Remove all devices gracefully with bounded timeout + abort fallback.
-        let shared = Arc::clone(&self.shared);
-        self._runtime.block_on(async move {
-            let device_names: Vec<String> = shared.lock_devices().keys().cloned().collect();
-            let mut tasks = Vec::new();
-            for name in device_names {
-                let s = Arc::clone(&shared);
-                tasks.push(tokio::spawn(async move {
-                    remove_device_async(s, name, false).await;
-                }));
-            }
-            for t in tasks {
-                drop(t.await);
-            }
-        });
-
-        if let Some(mut gps) = self.gps.take() {
-            gps.close();
-        }
-        self.gps_port = None;
-
-        drop(self.shared.event_tx.send(RunManagerEvent::ShutdownFinished));
-    }
-    pub const fn poll_start_time(&self) -> Instant {
-        self.poll_start_time
     }
     fn handle_device_event(&self, ev: DeviceEvent) {
         match ev {
@@ -924,188 +799,317 @@ impl RunManager {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Async device helpers
-// ---------------------------------------------------------------------------
-// Async device connection & polling
-// ---------------------------------------------------------------------------
-
-async fn shutdown_device_entry(entry: DeviceEntry) -> bool {
-    entry.cancel.cancel();
-    drop(entry.handle.try_send_command(DeviceCommand::Shutdown));
-
-    let deadline = tokio::time::Instant::now() + DEVICE_SHUTDOWN_TIMEOUT;
-    while !entry.handle.is_finished() {
-        if tokio::time::Instant::now() >= deadline {
-            tracing::warn!(
-                device = %entry.handle.name(),
-                timeout = ?DEVICE_SHUTDOWN_TIMEOUT,
-                "Device runner did not exit within shutdown timeout; aborting"
-            );
-            entry.handle.abort();
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    pub const fn has_gps(&self) -> bool {
+        self.has_gps
     }
-    entry.handle.shutdown().await;
-    false
-}
-
-#[expect(
-    clippy::significant_drop_tightening,
-    reason = "devices and pending_adds must stay locked together to prevent TOCTOU races and preserve lock ordering"
-)]
-async fn add_device_async(
-    shared: Arc<RunManagerShared>,
-    address: DeviceAddress,
-    kind: DeviceKind,
-    conn_type: ConnectionType,
-    options: ConnectOptions,
-) {
-    if shared.cancel.is_cancelled() {
-        return;
+    pub fn list_devices(&self) -> Vec<String> {
+        self.shared.lock_devices().keys().cloned().collect()
     }
 
-    let addr_key = address.display_name();
-    let zombie_entry = {
-        let mut devices = shared.lock_devices();
-        let mut pending = shared.lock_pending_adds();
-        if pending.contains(&addr_key) {
-            return;
-        }
-        let existing_key = devices
-            .iter()
-            .find(|(k, e)| k.as_str() == addr_key || e.addr_key == addr_key)
-            .map(|(k, _)| k.clone());
-        if let Some(key) = existing_key {
-            if devices.get(&key).is_some_and(|e| e.handle.is_finished()) {
-                let old = devices.remove(&key);
-                pending.insert(addr_key.clone());
-                old
-            } else {
-                return;
+    pub fn new(queue_len: usize, poll_config: PollConfig) -> Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| RunManagerError::Runtime(e.to_string()))?;
+
+        let (device_tx, device_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+
+        let shared = Arc::new(RunManagerShared {
+            handle: runtime.handle().clone(),
+            device_event_tx: device_tx,
+            event_tx,
+            cancel: CancelToken::new(),
+            devices: Mutex::new(HashMap::new()),
+            pending_adds: Mutex::new(HashSet::new()),
+            ble_scan_cancels: Mutex::new(HashMap::new()),
+            next_scan_id: AtomicU64::new(0),
+            poll_config: Arc::new(RwLock::new(poll_config)),
+            queue_len,
+        });
+
+        Ok(Self {
+            _runtime: runtime,
+            shared,
+            device_event_rx: device_rx,
+            event_rx,
+            poll_start_time: Instant::now(),
+            has_gps: false,
+            gps: None,
+            gps_port: None,
+        })
+    }
+    /// Drain device and GPS events, update buffers, and return
+    /// accumulated UI events. Call once per frame.
+    pub fn poll(&mut self) -> Vec<RunManagerEvent> {
+        // 1. GPS
+        let mut gps_fatal_err: Option<String> = None;
+        if let Some(gps) = self.gps.as_mut() {
+            match gps.poll_checked() {
+                Ok(Some(data)) => {
+                    drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    gps_fatal_err = Some(err);
+                }
             }
-        } else {
-            pending.insert(addr_key.clone());
-            None
         }
-    };
-    let mut pending_guard = PendingAddGuard::new(Arc::clone(&shared), addr_key.clone());
+        if let Some(err) = gps_fatal_err {
+            tracing::error!(error = %err, "Serial GPS disconnected with fatal I/O error");
+            if let Some(mut gps) = self.gps.take() {
+                gps.close();
+            }
+            self.gps_port = None;
+            self.has_gps = false;
+            self.shared.emit(RunManagerEvent::GpsConnection(false));
+            self.shared.emit(RunManagerEvent::GpsError {
+                title: "Serial GPS Disconnected".into(),
+                message: err,
+            });
+        }
 
-    if let Some(old) = zombie_entry {
-        let _ = shutdown_device_entry(old).await;
+        // 2. Device events: coalesce backlog SpectrumUpdated / StatusUpdated per device
+        let mut raw_events = Vec::new();
+        while let Ok(ev) = self.device_event_rx.try_recv() {
+            raw_events.push(ev);
+        }
+        let mut last_spectrum_idx: HashMap<String, usize> = HashMap::new();
+        let mut last_status_idx: HashMap<String, usize> = HashMap::new();
+        for (idx, ev) in raw_events.iter().enumerate() {
+            match ev {
+                DeviceEvent::SpectrumUpdated { name, .. } => {
+                    last_spectrum_idx.insert(name.clone(), idx);
+                }
+                DeviceEvent::StatusUpdated { name, .. } => {
+                    last_status_idx.insert(name.clone(), idx);
+                }
+                _ => {}
+            }
+        }
+        for (idx, ev) in raw_events.into_iter().enumerate() {
+            match &ev {
+                DeviceEvent::SpectrumUpdated { name, .. }
+                    if last_spectrum_idx.get(name) != Some(&idx) =>
+                {
+                    continue;
+                }
+                DeviceEvent::StatusUpdated { name, .. }
+                    if last_status_idx.get(name) != Some(&idx) =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
+            self.handle_device_event(ev);
+        }
+
+        // 3. Drain the outbound queue
+        let mut out = Vec::new();
+        while let Ok(ev) = self.event_rx.try_recv() {
+            out.push(ev);
+        }
+        out
     }
-
-    let connect_res = tokio::select! {
-        biased;
-        () = shared.cancel.cancelled() => return,
-        res = connect_device_with_options(kind, conn_type, address, options) => res,
-    };
-
-    let connected = match connect_res {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!(address = %addr_key, ?conn_type, error = %e, "Device connection failed");
-            shared.emit(RunManagerEvent::DeviceStateUpdated {
-                name: addr_key.clone(),
-                state: DeviceState::ConnectionFailed,
-            });
-            shared.emit(RunManagerEvent::DeviceError {
-                name: addr_key,
-                error: e.to_string(),
-            });
-            return;
-        }
-    };
-
-    let info = connected.driver.info();
-    let name = info.name.clone();
-    let channels = info.channels;
-
-    let (dup_link, displaced_zombie) = {
-        let mut devices = shared.lock_devices();
-        if shared.cancel.is_cancelled() {
-            (Some(connected.link), None)
-        } else if devices.get(&name).is_some_and(|e| !e.handle.is_finished()) {
-            tracing::warn!(device = %name, "Duplicate device connection ignored");
-            (Some(connected.link), None)
-        } else {
-            let displaced = devices.remove(&name);
-
-            tracing::info!(device = %name, channels, ?conn_type, "Device connected");
-            shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
-            shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
-            shared.emit(RunManagerEvent::DeviceSpectrumRequested {
-                device_name: name.clone(),
-                channels,
-                connection: name.clone(),
-            });
-
-            let device_cancel = shared.cancel.child();
-            let handle = DeviceRunner::spawn_with_cancel(
-                connected.driver,
-                connected.link,
-                Arc::clone(&shared.poll_config),
-                shared.device_event_tx.clone(),
-                device_cancel.clone(),
+    pub fn poll_config_get(&self) -> PollConfig {
+        *self.shared.read_poll_config()
+    }
+    pub const fn poll_start_time(&self) -> Instant {
+        self.poll_start_time
+    }
+    /// Inject a GPS fix obtained from an external platform source (e.g. Android
+    /// `LocationManager`), emitting `GpsConnection(true)` on first fix and
+    /// `GpsUpdated(data)` into the standard `RunManager` event stream.
+    pub fn push_external_gps_data(&mut self, data: luracs_clients::GpsData) {
+        if !self.has_gps {
+            self.has_gps = true;
+            drop(
+                self.shared
+                    .event_tx
+                    .send(RunManagerEvent::GpsConnection(true)),
             );
-
-            devices.insert(
-                name,
-                DeviceEntry {
-                    info,
-                    addr_key: addr_key.clone(),
-                    handle,
-                    cancel: device_cancel,
-                    cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
-                    dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
-                    latest_status: None,
-                    latest_state: Some(DeviceState::Connected),
-                    settings_values: HashMap::new(),
-                    settings_version: 0,
-                    last_setting_feedback: None,
-                },
-            );
-            shared.lock_pending_adds().remove(&addr_key);
-            pending_guard.disarm();
-            (None, displaced)
         }
-    };
-
-    if let Some(old) = displaced_zombie {
-        let _ = shutdown_device_entry(old).await;
+        drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
     }
-    if let Some(link) = dup_link {
-        drop(link.close().await);
+    pub fn remove_all_devices(&mut self) {
+        for name in self.list_devices() {
+            self.remove_device(name, false);
+        }
     }
-}
-
-async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove_spectrum: bool) {
-    let entry = shared.lock_devices().remove(&name);
-    let Some(entry) = entry else {
-        return;
-    };
-
-    tracing::info!(device = %name, remove_spectrum, "Disconnecting device");
-    shared.emit(RunManagerEvent::DeviceStateUpdated {
-        name: name.clone(),
-        state: DeviceState::Stopping,
-    });
-
-    let aborted = shutdown_device_entry(entry).await;
-    if aborted {
-        shared.emit(RunManagerEvent::DeviceStateUpdated {
-            name: name.clone(),
-            state: DeviceState::Stopped,
+    /// Fire-and-forget device removal.
+    pub fn remove_device(&mut self, name: String, remove_spectrum: bool) {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            remove_device_async(shared, name, remove_spectrum).await;
         });
     }
+    pub fn reset_all_spectra(&mut self) {
+        self.send_command_to_all(|| DeviceCommand::ResetSpectrum, "ResetSpectrum");
+    }
+    pub fn runtime_handle(&self) -> &tokio::runtime::Handle {
+        &self.shared.handle
+    }
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "matches &mut self convention of RunManager command dispatchers"
+    )]
+    fn send_command_to_all(&mut self, cmd_fn: impl Fn() -> DeviceCommand, label: &str) {
+        let failures: Vec<(String, String)> = {
+            let devices = self.shared.lock_devices();
+            devices
+                .iter()
+                .filter_map(|(name, entry)| {
+                    entry
+                        .handle
+                        .try_send_command(cmd_fn())
+                        .err()
+                        .map(|e| (name.clone(), format!("Failed to send {label}: {e}")))
+                })
+                .collect()
+        };
+        for (name, error) in failures {
+            tracing::warn!(device = %name, %error, "Bulk device command delivery failed");
+            self.shared
+                .emit(RunManagerEvent::DeviceError { name, error });
+        }
+    }
+    pub fn send_device_command(&mut self, name: &str, cmd: DeviceCommand) {
+        let send_err = {
+            let devices = self.shared.lock_devices();
+            match devices.get(name) {
+                Some(entry) => entry
+                    .handle
+                    .try_send_command(cmd)
+                    .err()
+                    .map(|e| format!("Failed to send device command: {e}")),
+                None => {
+                    tracing::warn!(
+                        device = %name,
+                        ?cmd,
+                        "Cannot send command: device not connected"
+                    );
+                    Some(format!("Device {name:?} is not connected"))
+                }
+            }
+        };
+        if let Some(error) = send_err {
+            tracing::warn!(device = %name, %error, "Device command delivery failed");
+            self.shared.emit(RunManagerEvent::DeviceError {
+                name: name.to_string(),
+                error,
+            });
+        }
+    }
+    pub fn set_poll_config(&mut self, cfg: PollConfig) {
+        *self.shared.write_poll_config() = cfg;
+    }
+    pub const fn shared(&self) -> &Arc<RunManagerShared> {
+        &self.shared
+    }
+    pub fn shutdown(&mut self) {
+        drop(self.shared.event_tx.send(RunManagerEvent::ShutdownStarted));
 
-    shared.emit(RunManagerEvent::DeviceRemoved { name: name.clone() });
+        // Cancel root token and all tracked BLE scans immediately.
+        self.shared.cancel.cancel();
+        {
+            let mut scans = self.shared.lock_ble_scan_cancels();
+            for (_, tx) in scans.drain() {
+                let _ = tx.send(true);
+            }
+        }
 
-    if remove_spectrum {
-        shared.emit(RunManagerEvent::DeviceSpectrumRemovalRequested { name });
+        // Remove all devices gracefully with bounded timeout + abort fallback.
+        let shared = Arc::clone(&self.shared);
+        self._runtime.block_on(async move {
+            let device_names: Vec<String> = shared.lock_devices().keys().cloned().collect();
+            let mut tasks = Vec::new();
+            for name in device_names {
+                let s = Arc::clone(&shared);
+                tasks.push(tokio::spawn(async move {
+                    remove_device_async(s, name, false).await;
+                }));
+            }
+            for t in tasks {
+                drop(t.await);
+            }
+        });
+
+        if let Some(mut gps) = self.gps.take() {
+            gps.close();
+        }
+        self.gps_port = None;
+
+        drop(self.shared.event_tx.send(RunManagerEvent::ShutdownFinished));
+    }
+    pub fn start_acquisition_all(&mut self) {
+        self.send_command_to_all(|| DeviceCommand::StartAcquisition, "StartAcquisition");
+    }
+    pub fn stop_acquisition_all(&mut self) {
+        self.send_command_to_all(|| DeviceCommand::StopAcquisition, "StopAcquisition");
+    }
+}
+
+impl RunManagerShared {
+    fn emit(&self, ev: RunManagerEvent) {
+        drop(self.event_tx.send(ev));
+    }
+
+    fn lock_ble_scan_cancels(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, watch::Sender<bool>>> {
+        self.ble_scan_cancels.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("RunManager ble_scan_cancels lock poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
+    fn lock_devices(&self) -> std::sync::MutexGuard<'_, HashMap<String, DeviceEntry>> {
+        self.devices.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("RunManager devices lock poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
+    fn lock_pending_adds(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.pending_adds.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("RunManager pending_adds lock poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
+    fn read_poll_config(&self) -> std::sync::RwLockReadGuard<'_, PollConfig> {
+        self.poll_config.read().unwrap_or_else(|poisoned| {
+            tracing::error!("RunManager poll_config read lock poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
+    fn register_ble_scan(self: &Arc<Self>) -> (BleScanGuard, watch::Receiver<bool>) {
+        let id = self.next_scan_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = watch::channel(false);
+        {
+            let mut cancels = self.lock_ble_scan_cancels();
+            if self.cancel.is_cancelled() {
+                let _ = tx.send(true);
+            } else {
+                cancels.insert(id, tx);
+            }
+        }
+        (
+            BleScanGuard {
+                shared: Arc::clone(self),
+                id,
+            },
+            rx,
+        )
+    }
+
+    fn write_poll_config(&self) -> std::sync::RwLockWriteGuard<'_, PollConfig> {
+        self.poll_config.write().unwrap_or_else(|poisoned| {
+            tracing::error!("RunManager poll_config write lock poisoned; recovering");
+            poisoned.into_inner()
+        })
     }
 }
 
@@ -1122,202 +1126,29 @@ mod tests {
         info: DeviceInfo,
     }
 
-    impl TestDriver {
-        fn new(addr: DeviceAddress, conn: ConnectionType, model: &str) -> Self {
-            let name = match addr {
-                DeviceAddress::Other(s) | DeviceAddress::Ble { name: s, .. } => s,
-                DeviceAddress::Network { host, .. } => host,
-                DeviceAddress::Usb { serial, .. } => serial.unwrap_or_else(|| model.to_string()),
-            };
-            Self {
-                info: DeviceInfo {
-                    name,
-                    model: model.to_string(),
-                    kind: DeviceKind::Mock,
-                    channels: 16,
-                    connection_type: conn,
-                    supported_settings: Vec::new(),
-                    settings_schema: Vec::new(),
-                },
-            }
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl DeviceDriver for TestDriver {
-        fn info(&self) -> DeviceInfo {
-            self.info.clone()
-        }
-        async fn read_realtime(&self) -> std::result::Result<WrappedRealTimePackage, DeviceError> {
-            Ok(WrappedRealTimePackage {
-                cps: 10.0,
-                dr: 0.1,
-                ..Default::default()
-            })
-        }
-        async fn read_status(&self) -> std::result::Result<WrappedStatusPackage, DeviceError> {
-            Ok(WrappedStatusPackage::default())
-        }
-        async fn read_spectrum(&self) -> std::result::Result<WrappedSpectrumPackage, DeviceError> {
-            Ok(WrappedSpectrumPackage {
-                y_axis: ndarray::Array1::zeros(self.info.channels),
-                live_time: 1.0,
-                ..Default::default()
-            })
-        }
-    }
-
     #[test]
-    fn test_run_manager_devices_gps_and_poll() {
-        register_driver("RunMgrDummy", |addr, conn| {
-            Ok(ConnectedDriver {
-                driver: Box::new(TestDriver::new(addr, conn, "RunMgrDummy")),
-                link: Box::new(MockLink::usb_mock("MOCK:RunMgrDummy")),
-            })
-        });
-
-        let mut rm = RunManager::new(16, PollConfig::default()).unwrap();
-        let _ = rm.shared();
-        let _ = rm.runtime_handle();
-        let _ = rm.poll_start_time();
-
-        let cfg = PollConfig {
-            update_loop_delay: 0.05,
-            spectrum_update_delay: 0.1,
-        };
-        rm.set_poll_config(cfg);
-        assert!((rm.poll_config_get().update_loop_delay - 0.05).abs() < 1e-12);
-
-        // Mock GPS lifecycle
-        rm.connect_mock_gps().unwrap();
-        assert!(rm.has_gps());
-        drop(rm.poll());
-        rm.disconnect_gps();
-        assert!(!rm.has_gps());
-
-        // Add & manage a TestDriver via the internal runtime
-        let jh = rm.add_device(
-            DeviceAddress::Other("rm_dummy".into()),
-            DeviceKind::Custom("RunMgrDummy".into()),
-            ConnectionType::Network,
-        );
-        rm.runtime_handle().block_on(jh).unwrap();
-        assert_eq!(rm.list_devices(), vec!["rm_dummy".to_string()]);
-        assert!(rm.get_device("rm_dummy").is_some());
-
-        rm.reset_all_spectra();
-        rm.start_acquisition_all();
-        rm.stop_acquisition_all();
-
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        let evs = rm.poll();
-        assert!(!evs.is_empty());
-
-        rm.remove_device("rm_dummy".into(), true);
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        drop(rm.poll());
-        rm.remove_all_devices();
-        rm.shutdown();
-    }
-
-    #[test]
-    fn test_run_manager_error_paths_runner_events_and_gps_forwarding() {
-        register_driver("RunMgrFactoryErr", |_, _| {
-            Err(DeviceError::Protocol("factory boom".into()))
-        });
-
+    fn find_usb_emits_usb_found_event() {
         let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
+        rm.find_usb();
 
-        // Unknown type and factory error
-        let h1 = rm.add_device(
-            DeviceAddress::Other("u1".into()),
-            DeviceKind::Custom("NoSuchRunMgrDevice".into()),
-            ConnectionType::Network,
-        );
-        let h2 = rm.add_device(
-            DeviceAddress::Other("u2".into()),
-            DeviceKind::Custom("RunMgrFactoryErr".into()),
-            ConnectionType::Network,
-        );
-        rm.runtime_handle().block_on(async {
-            drop(h1.await);
-            drop(h2.await);
-        });
-        let evs = rm.poll();
-        assert!(
-            evs.iter()
-                .any(|e| matches!(e, RunManagerEvent::DeviceError { .. }))
-        );
-        assert!(evs.iter().any(|e| matches!(
-            e,
-            RunManagerEvent::DeviceStateUpdated {
-                state: DeviceState::ConnectionFailed,
-                ..
-            }
-        )));
-
-        // Reconnect GPS while already connected closes prior GPS
-        rm.connect_mock_gps().unwrap();
-        rm.connect_mock_gps().unwrap();
-
-        // Register a live device so non-terminal events (SpectrumUpdated) are accepted
-        register_driver("RunMgrExtraDummy", |addr, conn| {
-            Ok(ConnectedDriver {
-                driver: Box::new(TestDriver::new(addr, conn, "RunMgrExtraDummy")),
-                link: Box::new(MockLink::usb_mock("MOCK:Extra")),
-            })
-        });
-        let h_extra = rm.add_device(
-            DeviceAddress::Other("u_extra".into()),
-            DeviceKind::Custom("RunMgrExtraDummy".into()),
-            ConnectionType::Network,
-        );
-        rm.runtime_handle().block_on(h_extra).unwrap();
-
-        // Inject synthetic DeviceEvents to cover poll() forwarding arms
-        let tx = rm.shared().device_event_tx.clone();
-        tx.send(DeviceEvent::DeviceStateUpdated {
-            name: "u_extra".into(),
-            state: DeviceState::Connected,
-        })
-        .unwrap();
-        tx.send(DeviceEvent::Reconnected {
-            name: "u_extra".into(),
-        })
-        .unwrap();
-        tx.send(DeviceEvent::PollFailed {
-            name: "u_extra".into(),
-            state: DeviceState::ConnectionFailed,
-            reason: "panic".into(),
-        })
-        .unwrap();
-        let pkg = luracs_clients::WrappedSpectrumPackage {
-            y_axis: vec![1.0, 2.0, 3.0, 4.0].into(),
-            live_time: 1.0,
-            real_time: Some(1.0),
-            calib_coeff: None,
-            timestamp: 1.0,
-        };
-        tx.send(DeviceEvent::SpectrumUpdated {
-            name: "u_extra".into(),
-            data: pkg,
-        })
-        .unwrap();
-
-        std::thread::sleep(std::time::Duration::from_millis(25));
-        let polled = rm.poll();
-        assert!(
-            polled
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_usb_found = false;
+        while Instant::now() < deadline {
+            if rm
+                .poll()
                 .iter()
-                .any(|e| matches!(e, RunManagerEvent::DeviceError { .. }))
+                .any(|e| matches!(e, RunManagerEvent::UsbFound(_)))
+            {
+                saw_usb_found = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            saw_usb_found,
+            "find_usb must emit RunManagerEvent::UsbFound"
         );
-        assert!(polled.iter().any(|e| matches!(
-            e,
-            RunManagerEvent::SpectrumUpdated { name, .. } if name == "u_extra"
-        )));
 
-        // remove_device with delete = false
-        rm.remove_device("u_extra".into(), false);
         rm.shutdown();
     }
 
@@ -1370,24 +1201,223 @@ mod tests {
     }
 
     #[test]
-    fn find_usb_emits_usb_found_event() {
-        let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
-        rm.find_usb();
+    fn run_manager_coalesces_backlog_spectra_and_drops_post_removal_events() {
+        register_driver("RunMgrCoalesceDriver", |addr, conn| {
+            Ok(ConnectedDriver {
+                driver: Box::new(TestDriver::new(addr, conn, "RunMgrCoalesceDriver")),
+                link: Box::new(MockLink::usb_mock("MOCK:Coalesce")),
+            })
+        });
 
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut saw_usb_found = false;
+        let mut rm = RunManager::new(
+            8,
+            PollConfig {
+                update_loop_delay: 10.0,
+                spectrum_update_delay: 10.0,
+            },
+        )
+        .unwrap();
+
+        let jh = rm.add_device(
+            DeviceAddress::Other("coalesce_dev".into()),
+            DeviceKind::Custom("RunMgrCoalesceDriver".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(jh).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        drop(rm.poll());
+
+        let tx = rm.shared().device_event_tx.clone();
+        for i in 1..=5 {
+            tx.send(DeviceEvent::SpectrumUpdated {
+                name: "coalesce_dev".into(),
+                data: WrappedSpectrumPackage {
+                    y_axis: ndarray::Array1::from_vec(vec![i as f64; 4]),
+                    live_time: i as f64,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        }
+        for t in [10.0, 20.0, 30.0, 40.0] {
+            tx.send(DeviceEvent::StatusUpdated {
+                name: "coalesce_dev".into(),
+                data: WrappedStatusPackage {
+                    temperature: t,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        }
+
+        let evs = rm.poll();
+        let spectra: Vec<f64> = evs
+            .iter()
+            .filter_map(|e| match e {
+                RunManagerEvent::SpectrumUpdated { name, data } if name == "coalesce_dev" => {
+                    Some(data.live_time)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            spectra,
+            vec![5.0],
+            "backlog SpectrumUpdated events must coalesce to the latest frame"
+        );
+
+        let statuses: Vec<f64> = evs
+            .iter()
+            .filter_map(|e| match e {
+                RunManagerEvent::StatusUpdated { name, data } if name == "coalesce_dev" => {
+                    Some(data.temperature)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            statuses,
+            vec![40.0],
+            "backlog StatusUpdated events must coalesce to the latest frame"
+        );
+
+        // Removing an unknown device must NOT emit DeviceRemoved.
+        rm.remove_device("never_existed".into(), true);
+        std::thread::sleep(Duration::from_millis(40));
+        let evs = rm.poll();
+        assert!(
+            !evs.iter().any(
+                |e| matches!(e, RunManagerEvent::DeviceRemoved { name } if name == "never_existed")
+            ),
+            "removing a non-existent device must not emit DeviceRemoved"
+        );
+
+        // Remove the real device, then inject stale non-terminal events for it.
+        rm.remove_device("coalesce_dev".into(), false);
+        let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            if rm
-                .poll()
-                .iter()
-                .any(|e| matches!(e, RunManagerEvent::UsbFound(_)))
-            {
-                saw_usb_found = true;
+            if rm.list_devices().is_empty() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(saw_usb_found, "find_usb must emit RunManagerEvent::UsbFound");
+        std::thread::sleep(Duration::from_millis(40));
+        drop(rm.poll());
+
+        tx.send(DeviceEvent::RealTimeUpdated {
+            name: "coalesce_dev".into(),
+            data: WrappedRealTimePackage {
+                cps: 99.0,
+                dr: 1.0,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        tx.send(DeviceEvent::SpectrumUpdated {
+            name: "coalesce_dev".into(),
+            data: WrappedSpectrumPackage {
+                y_axis: ndarray::Array1::from_vec(vec![9.0; 4]),
+                live_time: 9.0,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+
+        let post_evs = rm.poll();
+        assert!(
+            !post_evs.iter().any(|e| matches!(
+                e,
+                RunManagerEvent::RealTimeUpdated { name, .. }
+                    | RunManagerEvent::RealTimeBuffersUpdated { name, .. }
+                    | RunManagerEvent::SpectrumUpdated { name, .. }
+                if name == "coalesce_dev"
+            )),
+            "non-terminal events for removed devices must be dropped"
+        );
+
+        rm.shutdown();
+    }
+
+    #[test]
+    fn run_manager_emits_connected_and_spectrum_requested_before_frames() {
+        register_driver("RunMgrOrderDriver", |addr, conn| {
+            Ok(ConnectedDriver {
+                driver: Box::new(TestDriver::new(addr, conn, "RunMgrOrderDriver")),
+                link: Box::new(MockLink::usb_mock("MOCK:Order")),
+            })
+        });
+
+        let mut rm = RunManager::new(
+            8,
+            PollConfig {
+                update_loop_delay: 0.05,
+                spectrum_update_delay: 0.05,
+            },
+        )
+        .unwrap();
+
+        let jh = rm.add_device(
+            DeviceAddress::Other("order_dev".into()),
+            DeviceKind::Custom("RunMgrOrderDriver".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(jh).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        let evs = rm.poll();
+
+        let connected_idx = evs
+            .iter()
+            .position(
+                |e| matches!(e, RunManagerEvent::DeviceConnected { name } if name == "order_dev"),
+            )
+            .expect("must emit DeviceConnected");
+        let spec_req_idx = evs
+            .iter()
+            .position(|e| matches!(e, RunManagerEvent::DeviceSpectrumRequested { device_name, .. } if device_name == "order_dev"))
+            .expect("must emit DeviceSpectrumRequested");
+        let first_frame_idx = evs
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    RunManagerEvent::RealTimeUpdated { name, .. }
+                        | RunManagerEvent::StatusUpdated { name, .. }
+                        | RunManagerEvent::SpectrumUpdated { name, .. }
+                    if name == "order_dev"
+                )
+            })
+            .expect("must emit at least one data frame");
+
+        assert!(
+            connected_idx < first_frame_idx,
+            "DeviceConnected ({connected_idx}) must precede first data frame ({first_frame_idx})"
+        );
+        assert!(
+            spec_req_idx < first_frame_idx,
+            "DeviceSpectrumRequested ({spec_req_idx}) must precede first data frame ({first_frame_idx})"
+        );
+
+        let connecting_count = evs
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    RunManagerEvent::DeviceStateUpdated {
+                        name,
+                        state: DeviceState::Connecting
+                    } if name == "order_dev"
+                )
+            })
+            .count();
+        assert_eq!(
+            connecting_count, 0,
+            "Healthy device must not flicker back to Connecting after DeviceConnected"
+        );
+        assert_eq!(
+            rm.device_state("order_dev"),
+            Some(DeviceState::Connected),
+            "Device state must be Connected immediately after add_device"
+        );
 
         rm.shutdown();
     }
@@ -1554,225 +1584,6 @@ mod tests {
     }
 
     #[test]
-    fn run_manager_emits_connected_and_spectrum_requested_before_frames() {
-        register_driver("RunMgrOrderDriver", |addr, conn| {
-            Ok(ConnectedDriver {
-                driver: Box::new(TestDriver::new(addr, conn, "RunMgrOrderDriver")),
-                link: Box::new(MockLink::usb_mock("MOCK:Order")),
-            })
-        });
-
-        let mut rm = RunManager::new(
-            8,
-            PollConfig {
-                update_loop_delay: 0.05,
-                spectrum_update_delay: 0.05,
-            },
-        )
-        .unwrap();
-
-        let jh = rm.add_device(
-            DeviceAddress::Other("order_dev".into()),
-            DeviceKind::Custom("RunMgrOrderDriver".into()),
-            ConnectionType::Network,
-        );
-        rm.runtime_handle().block_on(jh).unwrap();
-        std::thread::sleep(Duration::from_millis(80));
-        let evs = rm.poll();
-
-        let connected_idx = evs
-            .iter()
-            .position(|e| matches!(e, RunManagerEvent::DeviceConnected { name } if name == "order_dev"))
-            .expect("must emit DeviceConnected");
-        let spec_req_idx = evs
-            .iter()
-            .position(|e| matches!(e, RunManagerEvent::DeviceSpectrumRequested { device_name, .. } if device_name == "order_dev"))
-            .expect("must emit DeviceSpectrumRequested");
-        let first_frame_idx = evs
-            .iter()
-            .position(|e| {
-                matches!(
-                    e,
-                    RunManagerEvent::RealTimeUpdated { name, .. }
-                        | RunManagerEvent::StatusUpdated { name, .. }
-                        | RunManagerEvent::SpectrumUpdated { name, .. }
-                    if name == "order_dev"
-                )
-            })
-            .expect("must emit at least one data frame");
-
-        assert!(
-            connected_idx < first_frame_idx,
-            "DeviceConnected ({connected_idx}) must precede first data frame ({first_frame_idx})"
-        );
-        assert!(
-            spec_req_idx < first_frame_idx,
-            "DeviceSpectrumRequested ({spec_req_idx}) must precede first data frame ({first_frame_idx})"
-        );
-
-        let connecting_count = evs
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e,
-                    RunManagerEvent::DeviceStateUpdated {
-                        name,
-                        state: DeviceState::Connecting
-                    } if name == "order_dev"
-                )
-            })
-            .count();
-        assert_eq!(
-            connecting_count, 0,
-            "Healthy device must not flicker back to Connecting after DeviceConnected"
-        );
-        assert_eq!(
-            rm.device_state("order_dev"),
-            Some(DeviceState::Connected),
-            "Device state must be Connected immediately after add_device"
-        );
-
-        rm.shutdown();
-    }
-
-    #[test]
-    fn run_manager_coalesces_backlog_spectra_and_drops_post_removal_events() {
-        register_driver("RunMgrCoalesceDriver", |addr, conn| {
-            Ok(ConnectedDriver {
-                driver: Box::new(TestDriver::new(addr, conn, "RunMgrCoalesceDriver")),
-                link: Box::new(MockLink::usb_mock("MOCK:Coalesce")),
-            })
-        });
-
-        let mut rm = RunManager::new(
-            8,
-            PollConfig {
-                update_loop_delay: 10.0,
-                spectrum_update_delay: 10.0,
-            },
-        )
-        .unwrap();
-
-        let jh = rm.add_device(
-            DeviceAddress::Other("coalesce_dev".into()),
-            DeviceKind::Custom("RunMgrCoalesceDriver".into()),
-            ConnectionType::Network,
-        );
-        rm.runtime_handle().block_on(jh).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
-        drop(rm.poll());
-
-        let tx = rm.shared().device_event_tx.clone();
-        for i in 1..=5 {
-            tx.send(DeviceEvent::SpectrumUpdated {
-                name: "coalesce_dev".into(),
-                data: WrappedSpectrumPackage {
-                    y_axis: ndarray::Array1::from_vec(vec![i as f64; 4]),
-                    live_time: i as f64,
-                    ..Default::default()
-                },
-            })
-            .unwrap();
-        }
-        for t in [10.0, 20.0, 30.0, 40.0] {
-            tx.send(DeviceEvent::StatusUpdated {
-                name: "coalesce_dev".into(),
-                data: WrappedStatusPackage {
-                    temperature: t,
-                    ..Default::default()
-                },
-            })
-            .unwrap();
-        }
-
-        let evs = rm.poll();
-        let spectra: Vec<f64> = evs
-            .iter()
-            .filter_map(|e| match e {
-                RunManagerEvent::SpectrumUpdated { name, data } if name == "coalesce_dev" => {
-                    Some(data.live_time)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            spectra,
-            vec![5.0],
-            "backlog SpectrumUpdated events must coalesce to the latest frame"
-        );
-
-        let statuses: Vec<f64> = evs
-            .iter()
-            .filter_map(|e| match e {
-                RunManagerEvent::StatusUpdated { name, data } if name == "coalesce_dev" => {
-                    Some(data.temperature)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            statuses,
-            vec![40.0],
-            "backlog StatusUpdated events must coalesce to the latest frame"
-        );
-
-        // Removing an unknown device must NOT emit DeviceRemoved.
-        rm.remove_device("never_existed".into(), true);
-        std::thread::sleep(Duration::from_millis(40));
-        let evs = rm.poll();
-        assert!(
-            !evs.iter()
-                .any(|e| matches!(e, RunManagerEvent::DeviceRemoved { name } if name == "never_existed")),
-            "removing a non-existent device must not emit DeviceRemoved"
-        );
-
-        // Remove the real device, then inject stale non-terminal events for it.
-        rm.remove_device("coalesce_dev".into(), false);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if rm.list_devices().is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(Duration::from_millis(40));
-        drop(rm.poll());
-
-        tx.send(DeviceEvent::RealTimeUpdated {
-            name: "coalesce_dev".into(),
-            data: WrappedRealTimePackage {
-                cps: 99.0,
-                dr: 1.0,
-                ..Default::default()
-            },
-        })
-        .unwrap();
-        tx.send(DeviceEvent::SpectrumUpdated {
-            name: "coalesce_dev".into(),
-            data: WrappedSpectrumPackage {
-                y_axis: ndarray::Array1::from_vec(vec![9.0; 4]),
-                live_time: 9.0,
-                ..Default::default()
-            },
-        })
-        .unwrap();
-
-        let post_evs = rm.poll();
-        assert!(
-            !post_evs.iter().any(|e| matches!(
-                e,
-                RunManagerEvent::RealTimeUpdated { name, .. }
-                    | RunManagerEvent::RealTimeBuffersUpdated { name, .. }
-                    | RunManagerEvent::SpectrumUpdated { name, .. }
-                if name == "coalesce_dev"
-            )),
-            "non-terminal events for removed devices must be dropped"
-        );
-
-        rm.shutdown();
-    }
-
-    #[test]
     fn run_manager_shutdown_cancels_in_flight_tasks_with_bounded_timeout() {
         use luracs_clients::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 
@@ -1856,12 +1667,211 @@ mod tests {
                 } if name == "hang_dev"
             )
         });
-        let removed_idx = evs
-            .iter()
-            .position(|e| matches!(e, RunManagerEvent::DeviceRemoved { name } if name == "hang_dev"));
+        let removed_idx = evs.iter().position(
+            |e| matches!(e, RunManagerEvent::DeviceRemoved { name } if name == "hang_dev"),
+        );
         assert!(
             matches!((stopped_idx, removed_idx), (Some(s), Some(r)) if s < r),
             "force-aborted runner must emit DeviceState::Stopped before DeviceRemoved, got {evs:?}"
         );
+    }
+
+    #[test]
+    fn test_run_manager_devices_gps_and_poll() {
+        register_driver("RunMgrDummy", |addr, conn| {
+            Ok(ConnectedDriver {
+                driver: Box::new(TestDriver::new(addr, conn, "RunMgrDummy")),
+                link: Box::new(MockLink::usb_mock("MOCK:RunMgrDummy")),
+            })
+        });
+
+        let mut rm = RunManager::new(16, PollConfig::default()).unwrap();
+        let _ = rm.shared();
+        let _ = rm.runtime_handle();
+        let _ = rm.poll_start_time();
+
+        let cfg = PollConfig {
+            update_loop_delay: 0.05,
+            spectrum_update_delay: 0.1,
+        };
+        rm.set_poll_config(cfg);
+        assert!((rm.poll_config_get().update_loop_delay - 0.05).abs() < 1e-12);
+
+        // Mock GPS lifecycle
+        rm.connect_mock_gps().unwrap();
+        assert!(rm.has_gps());
+        drop(rm.poll());
+        rm.disconnect_gps();
+        assert!(!rm.has_gps());
+
+        // Add & manage a TestDriver via the internal runtime
+        let jh = rm.add_device(
+            DeviceAddress::Other("rm_dummy".into()),
+            DeviceKind::Custom("RunMgrDummy".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(jh).unwrap();
+        assert_eq!(rm.list_devices(), vec!["rm_dummy".to_string()]);
+        assert!(rm.get_device("rm_dummy").is_some());
+
+        rm.reset_all_spectra();
+        rm.start_acquisition_all();
+        rm.stop_acquisition_all();
+
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let evs = rm.poll();
+        assert!(!evs.is_empty());
+
+        rm.remove_device("rm_dummy".into(), true);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        drop(rm.poll());
+        rm.remove_all_devices();
+        rm.shutdown();
+    }
+
+    #[test]
+    fn test_run_manager_error_paths_runner_events_and_gps_forwarding() {
+        register_driver("RunMgrFactoryErr", |_, _| {
+            Err(DeviceError::Protocol("factory boom".into()))
+        });
+
+        let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
+
+        // Unknown type and factory error
+        let h1 = rm.add_device(
+            DeviceAddress::Other("u1".into()),
+            DeviceKind::Custom("NoSuchRunMgrDevice".into()),
+            ConnectionType::Network,
+        );
+        let h2 = rm.add_device(
+            DeviceAddress::Other("u2".into()),
+            DeviceKind::Custom("RunMgrFactoryErr".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(async {
+            drop(h1.await);
+            drop(h2.await);
+        });
+        let evs = rm.poll();
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceError { .. }))
+        );
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            RunManagerEvent::DeviceStateUpdated {
+                state: DeviceState::ConnectionFailed,
+                ..
+            }
+        )));
+
+        // Reconnect GPS while already connected closes prior GPS
+        rm.connect_mock_gps().unwrap();
+        rm.connect_mock_gps().unwrap();
+
+        // Register a live device so non-terminal events (SpectrumUpdated) are accepted
+        register_driver("RunMgrExtraDummy", |addr, conn| {
+            Ok(ConnectedDriver {
+                driver: Box::new(TestDriver::new(addr, conn, "RunMgrExtraDummy")),
+                link: Box::new(MockLink::usb_mock("MOCK:Extra")),
+            })
+        });
+        let h_extra = rm.add_device(
+            DeviceAddress::Other("u_extra".into()),
+            DeviceKind::Custom("RunMgrExtraDummy".into()),
+            ConnectionType::Network,
+        );
+        rm.runtime_handle().block_on(h_extra).unwrap();
+
+        // Inject synthetic DeviceEvents to cover poll() forwarding arms
+        let tx = rm.shared().device_event_tx.clone();
+        tx.send(DeviceEvent::DeviceStateUpdated {
+            name: "u_extra".into(),
+            state: DeviceState::Connected,
+        })
+        .unwrap();
+        tx.send(DeviceEvent::Reconnected {
+            name: "u_extra".into(),
+        })
+        .unwrap();
+        tx.send(DeviceEvent::PollFailed {
+            name: "u_extra".into(),
+            state: DeviceState::ConnectionFailed,
+            reason: "panic".into(),
+        })
+        .unwrap();
+        let pkg = luracs_clients::WrappedSpectrumPackage {
+            y_axis: vec![1.0, 2.0, 3.0, 4.0].into(),
+            live_time: 1.0,
+            real_time: Some(1.0),
+            calib_coeff: None,
+            timestamp: 1.0,
+        };
+        tx.send(DeviceEvent::SpectrumUpdated {
+            name: "u_extra".into(),
+            data: pkg,
+        })
+        .unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let polled = rm.poll();
+        assert!(
+            polled
+                .iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceError { .. }))
+        );
+        assert!(polled.iter().any(|e| matches!(
+            e,
+            RunManagerEvent::SpectrumUpdated { name, .. } if name == "u_extra"
+        )));
+
+        // remove_device with delete = false
+        rm.remove_device("u_extra".into(), false);
+        rm.shutdown();
+    }
+
+    impl TestDriver {
+        fn new(addr: DeviceAddress, conn: ConnectionType, model: &str) -> Self {
+            let name = match addr {
+                DeviceAddress::Other(s) | DeviceAddress::Ble { name: s, .. } => s,
+                DeviceAddress::Network { host, .. } => host,
+                DeviceAddress::Usb { serial, .. } => serial.unwrap_or_else(|| model.to_string()),
+            };
+            Self {
+                info: DeviceInfo {
+                    name,
+                    model: model.to_string(),
+                    kind: DeviceKind::Mock,
+                    channels: 16,
+                    connection_type: conn,
+                    supported_settings: Vec::new(),
+                    settings_schema: Vec::new(),
+                },
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DeviceDriver for TestDriver {
+        fn info(&self) -> DeviceInfo {
+            self.info.clone()
+        }
+        async fn read_realtime(&self) -> std::result::Result<WrappedRealTimePackage, DeviceError> {
+            Ok(WrappedRealTimePackage {
+                cps: 10.0,
+                dr: 0.1,
+                ..Default::default()
+            })
+        }
+        async fn read_spectrum(&self) -> std::result::Result<WrappedSpectrumPackage, DeviceError> {
+            Ok(WrappedSpectrumPackage {
+                y_axis: ndarray::Array1::zeros(self.info.channels),
+                live_time: 1.0,
+                ..Default::default()
+            })
+        }
+        async fn read_status(&self) -> std::result::Result<WrappedStatusPackage, DeviceError> {
+            Ok(WrappedStatusPackage::default())
+        }
     }
 }

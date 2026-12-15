@@ -33,126 +33,24 @@ const CS137_RAW: [u32; 128] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
-fn cs137_template() -> &'static [f64; 128] {
-    static TEMPLATE: OnceLock<[f64; 128]> = OnceLock::new();
-    TEMPLATE.get_or_init(|| {
-        let mut out = [0.0f64; 128];
-        for (i, &v) in CS137_RAW.iter().enumerate() {
-            out[i] = (v + 1) as f64;
-        }
-        out
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn now_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
-struct SimpleRng(u64);
-
-impl SimpleRng {
-    const fn new(seed: u64) -> Self {
-        Self(if seed == 0 {
-            0x9E37_79B9_7F4A_7C15
-        } else {
-            seed
-        })
-    }
-
-    const fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    fn next_f64(&mut self) -> f64 {
-        // Uniform in (0, 1]
-        ((self.next_u64() >> 11) + 1) as f64 / ((1u64 << 53) as f64)
-    }
-
-    const fn range_usize(&mut self, lo: usize, hi_inclusive: usize) -> usize {
-        let span = (hi_inclusive - lo + 1) as u64;
-        lo + (self.next_u64() % span) as usize
-    }
-
-    fn normal(&mut self, mean: f64, std_dev: f64) -> f64 {
-        let u1 = self.next_f64();
-        let u2 = self.next_f64();
-        let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
-        std_dev.mul_add(z, mean)
-    }
-}
-
-/// Generate `count` sparse spectrum samples over 1024 channels.
-///
-/// Each sample lands in one of 8 channels under a Cs-137 template bin,
-/// chosen with probability proportional to that bin's template value.
-/// Accumulated per call, so the total spectrum gradually fills in.
-fn sample_sparse_spectrum(rng: &mut SimpleRng, count: usize) -> Array1<f64> {
-    let template = cs137_template();
-    let total: f64 = template.iter().sum();
-
-    let mut spectrum = Array1::<f64>::zeros(1024);
-    for _ in 0..count {
-        let mut target = rng.next_f64() * total;
-        let mut bin = 127usize;
-        for (i, &w) in template.iter().enumerate() {
-            target -= w;
-            if target <= 0.0 {
-                bin = i;
-                break;
-            }
-        }
-        let offset = rng.range_usize(0, 7);
-        spectrum[bin * 8 + offset] += 1.0;
-    }
-    spectrum
-}
-
 const DEFAULT_CALIB_COEFF: [f64; 3] = [0.000_370_5, 2.369_497_5, 4.258_308_9];
+const MOCK_MAX_COUNTS_PER_SAMPLE: usize = 10_000;
+const MOCK_MAX_FINE_GAIN: f64 = 2.0;
 const MOCK_MAX_HV_VOLTS: f64 = 1200.0;
 const MOCK_MIN_FINE_GAIN: f64 = 0.5;
-const MOCK_MAX_FINE_GAIN: f64 = 2.0;
-const MOCK_MAX_COUNTS_PER_SAMPLE: usize = 10_000;
 
-fn derive_mock_name(address: &DeviceAddress) -> String {
-    let candidate = match address {
-        DeviceAddress::Other(s) => s.trim().to_string(),
-        DeviceAddress::Ble { name, address } => {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() {
-                trimmed.to_string()
-            } else {
-                address.as_deref().map(str::trim).unwrap_or("").to_string()
-            }
-        }
-        DeviceAddress::Usb { serial, .. } => {
-            serial.as_deref().map(str::trim).unwrap_or("").to_string()
-        }
-        DeviceAddress::Network { host, port } => {
-            let trimmed = host.trim();
-            if trimmed.is_empty() {
-                String::new()
-            } else {
-                format!("{trimmed}:{port}")
-            }
-        }
-    };
-    if candidate.is_empty() || candidate.eq_ignore_ascii_case("none") {
-        "MockClient".to_string()
-    } else {
-        candidate
-    }
+// ---------------------------------------------------------------------------
+// MockDevice
+// ---------------------------------------------------------------------------
+
+const MOCK_SUPPORTED: [SupportedSetting; 2] =
+    [SupportedSetting::Calibration, SupportedSetting::HvAndAmp];
+
+pub struct MockDevice {
+    name: String,
+    connection: ConnectionType,
+    channels: usize,
+    mock: Mutex<MockState>,
 }
 
 // ---------------------------------------------------------------------------
@@ -186,50 +84,94 @@ struct MockState {
     calib_coeff: Vec<f64>,
 }
 
-impl MockState {
-    fn new(channels: usize) -> Self {
-        let now = Instant::now();
-        Self {
-            running: true,
-            stopped: false,
-            spect_buf: Array1::zeros(channels),
-            accumulated_live_time: 0.0,
-            segment_start: Some(now),
-            last_sample_at: Some(now),
-            pending_counts: 0.0,
-            rng: SimpleRng::new(0x1234_5678_9ABC_DEF0),
-            hv_enabled: false,
-            hv_volts: 0.0,
-            fine_gain: 1.0,
-            lld: 0.0,
-            uld: channels as f64,
-            calib_coeff: DEFAULT_CALIB_COEFF.to_vec(),
-        }
-    }
+struct SimpleRng(u64);
 
-    fn live_time(&self) -> f64 {
-        let active = self
-            .segment_start
-            .map_or(0.0, |ts| ts.elapsed().as_secs_f64());
-        self.accumulated_live_time + active
+fn cs137_template() -> &'static [f64; 128] {
+    static TEMPLATE: OnceLock<[f64; 128]> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let mut out = [0.0f64; 128];
+        for (i, &v) in CS137_RAW.iter().enumerate() {
+            out[i] = (v + 1) as f64;
+        }
+        out
+    })
+}
+
+fn derive_mock_name(address: &DeviceAddress) -> String {
+    let candidate = match address {
+        DeviceAddress::Other(s) => s.trim().to_string(),
+        DeviceAddress::Ble { name, address } => {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                trimmed.to_string()
+            } else {
+                address.as_deref().map(str::trim).unwrap_or("").to_string()
+            }
+        }
+        DeviceAddress::Usb { serial, .. } => {
+            serial.as_deref().map(str::trim).unwrap_or("").to_string()
+        }
+        DeviceAddress::Network { host, port } => {
+            let trimmed = host.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed}:{port}")
+            }
+        }
+    };
+    if candidate.is_empty() || candidate.eq_ignore_ascii_case("none") {
+        "MockClient".to_string()
+    } else {
+        candidate
     }
 }
 
 // ---------------------------------------------------------------------------
-// MockDevice
+// Helpers
 // ---------------------------------------------------------------------------
 
-const MOCK_SUPPORTED: [SupportedSetting; 2] =
-    [SupportedSetting::Calibration, SupportedSetting::HvAndAmp];
+fn now_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
 
-pub struct MockDevice {
-    name: String,
-    connection: ConnectionType,
-    channels: usize,
-    mock: Mutex<MockState>,
+/// Generate `count` sparse spectrum samples over 1024 channels.
+///
+/// Each sample lands in one of 8 channels under a Cs-137 template bin,
+/// chosen with probability proportional to that bin's template value.
+/// Accumulated per call, so the total spectrum gradually fills in.
+fn sample_sparse_spectrum(rng: &mut SimpleRng, count: usize) -> Array1<f64> {
+    let template = cs137_template();
+    let total: f64 = template.iter().sum();
+
+    let mut spectrum = Array1::<f64>::zeros(1024);
+    for _ in 0..count {
+        let mut target = rng.next_f64() * total;
+        let mut bin = 127usize;
+        for (i, &w) in template.iter().enumerate() {
+            target -= w;
+            if target <= 0.0 {
+                bin = i;
+                break;
+            }
+        }
+        let offset = rng.range_usize(0, 7);
+        spectrum[bin * 8 + offset] += 1.0;
+    }
+    spectrum
 }
 
 impl MockDevice {
+    fn lock_state(&self) -> MutexGuard<'_, MockState> {
+        self.mock.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("MockDevice state mutex poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
         let channels = 1024;
         Self {
@@ -238,13 +180,6 @@ impl MockDevice {
             channels,
             mock: Mutex::new(MockState::new(channels)),
         }
-    }
-
-    fn lock_state(&self) -> MutexGuard<'_, MockState> {
-        self.mock.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("MockDevice state mutex poisoned; recovering");
-            poisoned.into_inner()
-        })
     }
 
     // ---- Sync snapshot helpers -----------------------------------------
@@ -264,6 +199,33 @@ impl MockDevice {
             dr,
             timestamp: now_secs(),
             ..Default::default()
+        }
+    }
+
+    fn snapshot_spectrum(&self) -> WrappedSpectrumPackage {
+        let mut state = self.lock_state();
+        if state.running {
+            let now = Instant::now();
+            let dt = state.last_sample_at.replace(now).map_or(0.0, |prev| {
+                now.saturating_duration_since(prev).as_secs_f64()
+            });
+            let rate = state.rng.normal(25.0, 5.0).max(1.0);
+            state.pending_counts = rate.mul_add(dt, state.pending_counts);
+            let count = (state.pending_counts.floor() as usize).min(MOCK_MAX_COUNTS_PER_SAMPLE);
+            state.pending_counts = (state.pending_counts - count as f64).max(0.0);
+            if count > 0 {
+                let sample = sample_sparse_spectrum(&mut state.rng, count);
+                state.spect_buf += &sample;
+            }
+        }
+        let live_time = state.live_time();
+        let calib_coeff = state.calib_coeff.clone();
+        WrappedSpectrumPackage {
+            y_axis: state.spect_buf.clone(),
+            live_time,
+            real_time: None,
+            calib_coeff: Some(calib_coeff),
+            timestamp: now_secs(),
         }
     }
 
@@ -292,41 +254,135 @@ impl MockDevice {
             ..Default::default()
         }
     }
+}
 
-    fn snapshot_spectrum(&self) -> WrappedSpectrumPackage {
+#[async_trait]
+impl DeviceDriver for MockDevice {
+    fn hv_control(&self) -> Option<&dyn HvControl> {
+        Some(self)
+    }
+
+    fn info(&self) -> DeviceInfo {
+        let mut schema = crate::driver::hv_and_amp_schema(
+            MOCK_MAX_HV_VOLTS,
+            MOCK_MIN_FINE_GAIN,
+            MOCK_MAX_FINE_GAIN,
+            self.channels,
+        );
+        schema.push(crate::driver::calibration_poly_schema(2));
+        DeviceInfo {
+            name: self.name.clone(),
+            model: "mock".to_string(),
+            kind: crate::devices::DeviceKind::Mock,
+            channels: self.channels,
+            connection_type: self.connection,
+            supported_settings: MOCK_SUPPORTED.to_vec(),
+            settings_schema: schema,
+        }
+    }
+
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+        Ok(self.snapshot_realtime())
+    }
+
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        let state = self.lock_state();
+        let mut out = HashMap::with_capacity(6);
+        out.insert(
+            "hv_enabled".to_string(),
+            SettingValue::Bool(state.hv_enabled),
+        );
+        out.insert("hv_volts".to_string(), SettingValue::Float(state.hv_volts));
+        out.insert(
+            "fine_gain".to_string(),
+            SettingValue::Float(state.fine_gain),
+        );
+        out.insert(
+            "lld".to_string(),
+            SettingValue::Int(state.lld.round() as i64),
+        );
+        out.insert(
+            "uld".to_string(),
+            SettingValue::Int(state.uld.round() as i64),
+        );
+        out.insert(
+            "calibration".to_string(),
+            SettingValue::CalibrationPoly(state.calib_coeff.clone()),
+        );
+        drop(state);
+        Ok(out)
+    }
+
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        Ok(self.snapshot_spectrum())
+    }
+
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        Ok(self.snapshot_status())
+    }
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        let mut state = self.lock_state();
+        state.spect_buf.fill(0.0);
+        state.accumulated_live_time = 0.0;
+        state.pending_counts = 0.0;
+        let now = state.running.then(Instant::now);
+        state.segment_start = now;
+        state.last_sample_at = now;
+        drop(state);
+        Ok(())
+    }
+
+    async fn set_calibration(&self, coeffs: &[f64]) -> Result<(), DeviceError> {
+        if coeffs.is_empty() || !coeffs.iter().all(|c| c.is_finite()) {
+            return Err(DeviceError::Protocol(
+                "MockDevice calibration coefficients must be non-empty and finite".to_string(),
+            ));
+        }
+        let mut state = self.lock_state();
+        state.calib_coeff = coeffs.to_vec();
+        drop(state);
+        Ok(())
+    }
+
+    async fn start_acquisition(&self) -> Result<(), DeviceError> {
+        let mut state = self.lock_state();
+        if !state.running {
+            let now = Instant::now();
+            state.running = true;
+            state.stopped = false;
+            state.segment_start = Some(now);
+            state.last_sample_at = Some(now);
+        }
+        drop(state);
+        Ok(())
+    }
+
+    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
         let mut state = self.lock_state();
         if state.running {
-            let now = Instant::now();
-            let dt = state
-                .last_sample_at
-                .replace(now)
-                .map_or(0.0, |prev| now.saturating_duration_since(prev).as_secs_f64());
-            let rate = state.rng.normal(25.0, 5.0).max(1.0);
-            state.pending_counts = rate.mul_add(dt, state.pending_counts);
-            let count = (state.pending_counts.floor() as usize).min(MOCK_MAX_COUNTS_PER_SAMPLE);
-            state.pending_counts = (state.pending_counts - count as f64).max(0.0);
-            if count > 0 {
-                let sample = sample_sparse_spectrum(&mut state.rng, count);
-                state.spect_buf += &sample;
+            if let Some(ts) = state.segment_start.take() {
+                state.accumulated_live_time += ts.elapsed().as_secs_f64();
             }
+            state.last_sample_at = None;
+            state.running = false;
         }
-        let live_time = state.live_time();
-        let calib_coeff = state.calib_coeff.clone();
-        WrappedSpectrumPackage {
-            y_axis: state.spect_buf.clone(),
-            live_time,
-            real_time: None,
-            calib_coeff: Some(calib_coeff),
-            timestamp: now_secs(),
-        }
+        state.stopped = true;
+        drop(state);
+        Ok(())
     }
 }
 
 #[async_trait]
 impl HvControl for MockDevice {
-    async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
+    async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
+        if !gain.is_finite() || !(MOCK_MIN_FINE_GAIN..=MOCK_MAX_FINE_GAIN).contains(&gain) {
+            return Err(DeviceError::Protocol(format!(
+                "MockDevice fine gain {gain} out of range [{MOCK_MIN_FINE_GAIN}, {MOCK_MAX_FINE_GAIN}]"
+            )));
+        }
         let mut state = self.lock_state();
-        state.hv_enabled = enabled;
+        state.fine_gain = gain;
         drop(state);
         Ok(())
     }
@@ -339,6 +395,13 @@ impl HvControl for MockDevice {
         }
         let mut state = self.lock_state();
         state.hv_volts = volts;
+        drop(state);
+        Ok(())
+    }
+
+    async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
+        let mut state = self.lock_state();
+        state.hv_enabled = enabled;
         drop(state);
         Ok(())
     }
@@ -368,122 +431,70 @@ impl HvControl for MockDevice {
         drop(state);
         Ok(())
     }
+}
 
-    async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
-        if !gain.is_finite() || !(MOCK_MIN_FINE_GAIN..=MOCK_MAX_FINE_GAIN).contains(&gain) {
-            return Err(DeviceError::Protocol(format!(
-                "MockDevice fine gain {gain} out of range [{MOCK_MIN_FINE_GAIN}, {MOCK_MAX_FINE_GAIN}]"
-            )));
+impl MockState {
+    fn live_time(&self) -> f64 {
+        let active = self
+            .segment_start
+            .map_or(0.0, |ts| ts.elapsed().as_secs_f64());
+        self.accumulated_live_time + active
+    }
+
+    fn new(channels: usize) -> Self {
+        let now = Instant::now();
+        Self {
+            running: true,
+            stopped: false,
+            spect_buf: Array1::zeros(channels),
+            accumulated_live_time: 0.0,
+            segment_start: Some(now),
+            last_sample_at: Some(now),
+            pending_counts: 0.0,
+            rng: SimpleRng::new(0x1234_5678_9ABC_DEF0),
+            hv_enabled: false,
+            hv_volts: 0.0,
+            fine_gain: 1.0,
+            lld: 0.0,
+            uld: channels as f64,
+            calib_coeff: DEFAULT_CALIB_COEFF.to_vec(),
         }
-        let mut state = self.lock_state();
-        state.fine_gain = gain;
-        drop(state);
-        Ok(())
     }
 }
 
-#[async_trait]
-impl DeviceDriver for MockDevice {
-    fn info(&self) -> DeviceInfo {
-        let mut schema = crate::driver::hv_and_amp_schema(
-            MOCK_MAX_HV_VOLTS,
-            MOCK_MIN_FINE_GAIN,
-            MOCK_MAX_FINE_GAIN,
-            self.channels,
-        );
-        schema.push(crate::driver::calibration_poly_schema(2));
-        DeviceInfo {
-            name: self.name.clone(),
-            model: "mock".to_string(),
-            kind: crate::devices::DeviceKind::Mock,
-            channels: self.channels,
-            connection_type: self.connection,
-            supported_settings: MOCK_SUPPORTED.to_vec(),
-            settings_schema: schema,
-        }
+impl SimpleRng {
+    const fn new(seed: u64) -> Self {
+        Self(if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        })
     }
 
-    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-        Ok(self.snapshot_realtime())
+    fn next_f64(&mut self) -> f64 {
+        // Uniform in (0, 1]
+        ((self.next_u64() >> 11) + 1) as f64 / ((1u64 << 53) as f64)
     }
 
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        Ok(self.snapshot_status())
+    const fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
     }
 
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        Ok(self.snapshot_spectrum())
+    fn normal(&mut self, mean: f64, std_dev: f64) -> f64 {
+        let u1 = self.next_f64();
+        let u2 = self.next_f64();
+        let z = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+        std_dev.mul_add(z, mean)
     }
 
-    async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        let mut state = self.lock_state();
-        if !state.running {
-            let now = Instant::now();
-            state.running = true;
-            state.stopped = false;
-            state.segment_start = Some(now);
-            state.last_sample_at = Some(now);
-        }
-        drop(state);
-        Ok(())
-    }
-
-    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        let mut state = self.lock_state();
-        if state.running {
-            if let Some(ts) = state.segment_start.take() {
-                state.accumulated_live_time += ts.elapsed().as_secs_f64();
-            }
-            state.last_sample_at = None;
-            state.running = false;
-        }
-        state.stopped = true;
-        drop(state);
-        Ok(())
-    }
-
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        let mut state = self.lock_state();
-        state.spect_buf.fill(0.0);
-        state.accumulated_live_time = 0.0;
-        state.pending_counts = 0.0;
-        let now = state.running.then(Instant::now);
-        state.segment_start = now;
-        state.last_sample_at = now;
-        drop(state);
-        Ok(())
-    }
-
-    async fn set_calibration(&self, coeffs: &[f64]) -> Result<(), DeviceError> {
-        if coeffs.is_empty() || !coeffs.iter().all(|c| c.is_finite()) {
-            return Err(DeviceError::Protocol(
-                "MockDevice calibration coefficients must be non-empty and finite".to_string(),
-            ));
-        }
-        let mut state = self.lock_state();
-        state.calib_coeff = coeffs.to_vec();
-        drop(state);
-        Ok(())
-    }
-
-    fn hv_control(&self) -> Option<&dyn HvControl> {
-        Some(self)
-    }
-
-    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        let state = self.lock_state();
-        let mut out = HashMap::with_capacity(6);
-        out.insert("hv_enabled".to_string(), SettingValue::Bool(state.hv_enabled));
-        out.insert("hv_volts".to_string(), SettingValue::Float(state.hv_volts));
-        out.insert("fine_gain".to_string(), SettingValue::Float(state.fine_gain));
-        out.insert("lld".to_string(), SettingValue::Int(state.lld.round() as i64));
-        out.insert("uld".to_string(), SettingValue::Int(state.uld.round() as i64));
-        out.insert(
-            "calibration".to_string(),
-            SettingValue::CalibrationPoly(state.calib_coeff.clone()),
-        );
-        drop(state);
-        Ok(out)
+    const fn range_usize(&mut self, lo: usize, hi_inclusive: usize) -> usize {
+        let span = (hi_inclusive - lo + 1) as u64;
+        lo + (self.next_u64() % span) as usize
     }
 }
 
@@ -491,6 +502,76 @@ impl DeviceDriver for MockDevice {
 mod tests {
     use super::*;
     use crate::devices::{DeviceKind, connect_device};
+
+    #[tokio::test]
+    async fn test_mock_device_hv_control_calibration_and_read_settings() {
+        let dev = MockDevice::new(
+            DeviceAddress::Other("MockSettings".into()),
+            ConnectionType::Usb,
+        );
+
+        let hv = dev
+            .hv_control()
+            .expect("MockDevice must implement HvControl");
+        hv.set_hv_enabled(true).await.unwrap();
+        hv.set_hv(750.0).await.unwrap();
+        hv.set_fine_gain(1.25).await.unwrap();
+        hv.set_lld(12.0).await.unwrap();
+        hv.set_uld(900.0).await.unwrap();
+
+        // Out-of-range / non-finite values must be rejected.
+        assert!(hv.set_hv(1500.0).await.is_err());
+        assert!(hv.set_hv(f64::NAN).await.is_err());
+        assert!(hv.set_fine_gain(0.1).await.is_err());
+        assert!(hv.set_lld(-1.0).await.is_err());
+        assert!(hv.set_uld(5000.0).await.is_err());
+
+        let new_calib = vec![1.0, 2.5, 0.001];
+        dev.set_calibration(&new_calib).await.unwrap();
+        assert!(dev.set_calibration(&[]).await.is_err());
+        assert!(dev.set_calibration(&[1.0, f64::INFINITY]).await.is_err());
+
+        let settings = dev.read_settings().await.unwrap();
+        assert_eq!(
+            settings.get("hv_enabled"),
+            Some(&crate::SettingValue::Bool(true))
+        );
+        assert_eq!(
+            settings.get("hv_volts"),
+            Some(&crate::SettingValue::Float(750.0))
+        );
+        assert_eq!(
+            settings.get("fine_gain"),
+            Some(&crate::SettingValue::Float(1.25))
+        );
+        assert_eq!(settings.get("lld"), Some(&crate::SettingValue::Int(12)));
+        assert_eq!(settings.get("uld"), Some(&crate::SettingValue::Int(900)));
+        assert_eq!(
+            settings.get("calibration"),
+            Some(&crate::SettingValue::CalibrationPoly(new_calib.clone()))
+        );
+
+        let status = dev.read_status().await.unwrap();
+        assert!((status.voltage - 750.0).abs() < 1e-9);
+        assert!((status.desired_voltage - 750.0).abs() < 1e-9);
+        assert!((status.fine_gain - 1.25).abs() < 1e-9);
+        assert!((status.lower_level_discriminator - 12.0).abs() < 1e-9);
+        assert!((status.upper_level_discriminator - 900.0).abs() < 1e-9);
+
+        let spec = dev.read_spectrum().await.unwrap();
+        assert_eq!(spec.calib_coeff, Some(new_calib));
+
+        // apply_setting delegates cleanly to HvControl & set_calibration.
+        dev.apply_setting("hv_volts", crate::SettingValue::Float(600.0))
+            .await
+            .unwrap();
+        dev.apply_setting("hv_enabled", crate::SettingValue::Bool(false))
+            .await
+            .unwrap();
+        let status_off = dev.read_status().await.unwrap();
+        assert!((status_off.voltage - 0.0).abs() < 1e-9);
+        assert!((status_off.desired_voltage - 600.0).abs() < 1e-9);
+    }
 
     #[tokio::test]
     async fn test_mock_device_lifecycle_and_telemetry() {
@@ -548,62 +629,6 @@ mod tests {
         assert!((after_reset.live_time - 0.0).abs() < f64::EPSILON);
     }
 
-    #[tokio::test]
-    async fn test_mock_device_hv_control_calibration_and_read_settings() {
-        let dev = MockDevice::new(DeviceAddress::Other("MockSettings".into()), ConnectionType::Usb);
-
-        let hv = dev.hv_control().expect("MockDevice must implement HvControl");
-        hv.set_hv_enabled(true).await.unwrap();
-        hv.set_hv(750.0).await.unwrap();
-        hv.set_fine_gain(1.25).await.unwrap();
-        hv.set_lld(12.0).await.unwrap();
-        hv.set_uld(900.0).await.unwrap();
-
-        // Out-of-range / non-finite values must be rejected.
-        assert!(hv.set_hv(1500.0).await.is_err());
-        assert!(hv.set_hv(f64::NAN).await.is_err());
-        assert!(hv.set_fine_gain(0.1).await.is_err());
-        assert!(hv.set_lld(-1.0).await.is_err());
-        assert!(hv.set_uld(5000.0).await.is_err());
-
-        let new_calib = vec![1.0, 2.5, 0.001];
-        dev.set_calibration(&new_calib).await.unwrap();
-        assert!(dev.set_calibration(&[]).await.is_err());
-        assert!(dev.set_calibration(&[1.0, f64::INFINITY]).await.is_err());
-
-        let settings = dev.read_settings().await.unwrap();
-        assert_eq!(settings.get("hv_enabled"), Some(&crate::SettingValue::Bool(true)));
-        assert_eq!(settings.get("hv_volts"), Some(&crate::SettingValue::Float(750.0)));
-        assert_eq!(settings.get("fine_gain"), Some(&crate::SettingValue::Float(1.25)));
-        assert_eq!(settings.get("lld"), Some(&crate::SettingValue::Int(12)));
-        assert_eq!(settings.get("uld"), Some(&crate::SettingValue::Int(900)));
-        assert_eq!(
-            settings.get("calibration"),
-            Some(&crate::SettingValue::CalibrationPoly(new_calib.clone()))
-        );
-
-        let status = dev.read_status().await.unwrap();
-        assert!((status.voltage - 750.0).abs() < 1e-9);
-        assert!((status.desired_voltage - 750.0).abs() < 1e-9);
-        assert!((status.fine_gain - 1.25).abs() < 1e-9);
-        assert!((status.lower_level_discriminator - 12.0).abs() < 1e-9);
-        assert!((status.upper_level_discriminator - 900.0).abs() < 1e-9);
-
-        let spec = dev.read_spectrum().await.unwrap();
-        assert_eq!(spec.calib_coeff, Some(new_calib));
-
-        // apply_setting delegates cleanly to HvControl & set_calibration.
-        dev.apply_setting("hv_volts", crate::SettingValue::Float(600.0))
-            .await
-            .unwrap();
-        dev.apply_setting("hv_enabled", crate::SettingValue::Bool(false))
-            .await
-            .unwrap();
-        let status_off = dev.read_status().await.unwrap();
-        assert!((status_off.voltage - 0.0).abs() < 1e-9);
-        assert!((status_off.desired_voltage - 600.0).abs() < 1e-9);
-    }
-
     #[test]
     fn test_mock_device_multi_instance_naming_and_fallback() {
         let a = MockDevice::new(DeviceAddress::Other("Mock-A".into()), ConnectionType::Ble);
@@ -641,6 +666,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_mock_device_recovers_from_poisoned_mutex() {
+        let dev = std::sync::Arc::new(MockDevice::new(
+            DeviceAddress::Other("MockPoison".into()),
+            ConnectionType::Usb,
+        ));
+        let dev_clone = std::sync::Arc::clone(&dev);
+        drop(
+            std::thread::spawn(move || {
+                let _guard = dev_clone.mock.lock().unwrap();
+                panic!("intentional poison");
+            })
+            .join(),
+        );
+        assert!(dev.mock.is_poisoned());
+        assert!(dev.read_realtime().await.is_ok());
+        assert!(dev.read_status().await.is_ok());
+        assert!(dev.read_spectrum().await.is_ok());
+        assert!(dev.read_settings().await.is_ok());
+    }
+
+    #[tokio::test]
     async fn test_mock_device_time_scaled_spectrum_counts() {
         let dev = MockDevice::new(
             DeviceAddress::Other("MockTimeScale".into()),
@@ -665,26 +711,5 @@ mod tests {
             after_wait_sum > rapid_sum,
             "expected counts to grow after 250ms wait ({rapid_sum} -> {after_wait_sum})"
         );
-    }
-
-    #[tokio::test]
-    async fn test_mock_device_recovers_from_poisoned_mutex() {
-        let dev = std::sync::Arc::new(MockDevice::new(
-            DeviceAddress::Other("MockPoison".into()),
-            ConnectionType::Usb,
-        ));
-        let dev_clone = std::sync::Arc::clone(&dev);
-        drop(
-            std::thread::spawn(move || {
-                let _guard = dev_clone.mock.lock().unwrap();
-                panic!("intentional poison");
-            })
-            .join(),
-        );
-        assert!(dev.mock.is_poisoned());
-        assert!(dev.read_realtime().await.is_ok());
-        assert!(dev.read_status().await.is_ok());
-        assert!(dev.read_spectrum().await.is_ok());
-        assert!(dev.read_settings().await.is_ok());
     }
 }

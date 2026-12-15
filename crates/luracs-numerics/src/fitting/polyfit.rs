@@ -31,24 +31,6 @@ pub struct PolyfitResult {
     pub covariance: DMatrix<f64>,
 }
 
-/// Exact binomial matrix mapping ascending pivoted coefficients `[c_0, …, c_d]`
-/// around `x0` to descending un-pivoted coefficients `[a_d, …, a_0]`.
-fn unpivot_matrix(degree: usize, x0: f64) -> DMatrix<f64> {
-    let p = degree + 1;
-    let mut t = DMatrix::<f64>::zeros(p, p);
-    for k in 0..p {
-        let mut binom = 1.0_f64;
-        for j in 0..=k {
-            if j > 0 {
-                binom = binom * ((k - j + 1) as f64) / (j as f64);
-            }
-            let row = degree - j;
-            t[(row, k)] = binom * (-x0).powi((k - j) as i32);
-        }
-    }
-    t
-}
-
 pub fn polyfit_weighted(
     x: &[f64],
     y: &[f64],
@@ -112,6 +94,24 @@ pub fn polyfit_weighted(
     })
 }
 
+/// Exact binomial matrix mapping ascending pivoted coefficients `[c_0, …, c_d]`
+/// around `x0` to descending un-pivoted coefficients `[a_d, …, a_0]`.
+fn unpivot_matrix(degree: usize, x0: f64) -> DMatrix<f64> {
+    let p = degree + 1;
+    let mut t = DMatrix::<f64>::zeros(p, p);
+    for k in 0..p {
+        let mut binom = 1.0_f64;
+        for j in 0..=k {
+            if j > 0 {
+                binom = binom * ((k - j + 1) as f64) / (j as f64);
+            }
+            let row = degree - j;
+            t[(row, k)] = binom * (-x0).powi((k - j) as i32);
+        }
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,19 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn polyfit_weighted_downweights_outlier_and_scales_covariance() {
-        let x = [0.0, 1.0, 2.0, 3.0];
-        let y = [1.0, 3.0, 5.0, 100.0];
-        let w = [1000.0, 1000.0, 1000.0, 0.001];
-
-        let res = polyfit_weighted(&x, &y, Some(&w), 1, true).unwrap();
-
-        assert!((res.coefficients[0] - 2.0).abs() < 1e-3);
-        assert!((res.coefficients[1] - 1.0).abs() < 1e-3);
-        assert_eq!(res.covariance.nrows(), 2);
-    }
-
-    #[test]
     fn polyfit_rejects_mismatched_lengths_and_too_few_points() {
         let x = [0.0, 1.0, 2.0, 3.0];
         let y = [1.0, 3.0, 5.0, 7.0];
@@ -178,5 +165,18 @@ mod tests {
             polyfit_weighted(&x, &y, Some(&[1.0]), 1, false),
             Err(PolyfitError::SizeMismatch { nx: 4, ny: 1 })
         ));
+    }
+
+    #[test]
+    fn polyfit_weighted_downweights_outlier_and_scales_covariance() {
+        let x = [0.0, 1.0, 2.0, 3.0];
+        let y = [1.0, 3.0, 5.0, 100.0];
+        let w = [1000.0, 1000.0, 1000.0, 0.001];
+
+        let res = polyfit_weighted(&x, &y, Some(&w), 1, true).unwrap();
+
+        assert!((res.coefficients[0] - 2.0).abs() < 1e-3);
+        assert!((res.coefficients[1] - 1.0).abs() < 1e-3);
+        assert_eq!(res.covariance.nrows(), 2);
     }
 }

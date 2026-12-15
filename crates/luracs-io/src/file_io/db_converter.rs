@@ -19,6 +19,24 @@ use luracs_domain::{Spectrum, SpectrumData};
 use super::db_parser::{DbDataColumns, DbHeader, DbParseError, DbParser, DbSummary};
 
 // ---------------------------------------------------------------------------
+// Cell / Sheet — the write primitive
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum Cell {
+    Str(String),
+    Int(i64),
+    Float(f64),
+    Empty,
+}
+
+// ---------------------------------------------------------------------------
+// db_writer
+// ---------------------------------------------------------------------------
+
+pub struct DbWriter;
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -33,105 +51,9 @@ pub enum DbWriterError {
 
 pub type DbWriterResult<T> = std::result::Result<T, DbWriterError>;
 
-// ---------------------------------------------------------------------------
-// Cell / Sheet — the write primitive
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-enum Cell {
-    Str(String),
-    Int(i64),
-    Float(f64),
-    Empty,
-}
-
-impl Cell {
-    fn write(&self, ws: &mut Worksheet, row: u32, col: u16) -> std::result::Result<(), XlsxError> {
-        match self {
-            Self::Str(s) => {
-                ws.write_string(row, col, s)?;
-            }
-            Self::Int(i) => {
-                ws.write_number(row, col, *i as f64)?;
-            }
-            Self::Float(f) => {
-                ws.write_number(row, col, *f)?;
-            }
-            Self::Empty => {} // leave the cell blank
-        }
-        Ok(())
-    }
-}
-
 struct Sheet {
     headers: Vec<String>,
     columns: Vec<Vec<Cell>>,
-}
-
-impl Sheet {
-    const fn new() -> Self {
-        Self {
-            headers: Vec::new(),
-            columns: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, header: impl Into<String>, cells: Vec<Cell>) {
-        self.headers.push(header.into());
-        self.columns.push(cells);
-    }
-
-    fn scalar(&mut self, header: impl Into<String>, cell: Cell) {
-        self.push(header, vec![cell]);
-    }
-
-    fn write(self, ws: &mut Worksheet) -> std::result::Result<(), XlsxError> {
-        for (col, h) in self.headers.iter().enumerate() {
-            ws.write_string(0, col as u16, h)?;
-        }
-        let n_rows = self.columns.iter().map(Vec::len).max().unwrap_or(0);
-        for r in 0..n_rows {
-            for (c, col) in self.columns.iter().enumerate() {
-                let cell = col.get(r).unwrap_or(&Cell::Empty);
-                cell.write(ws, (r + 1) as u32, c as u16)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Per-struct sheet builders
-// ---------------------------------------------------------------------------
-
-fn header_to_sheet(h: &DbHeader) -> Sheet {
-    let mut s = Sheet::new();
-    s.scalar("created", Cell::Str(datetime::to_rfc3339(&h.created)));
-    s.scalar("device_id", Cell::Str(h.device_id.clone()));
-    s.scalar("channels", Cell::Int(h.channels as i64));
-    s.scalar("concat", Cell::Int(h.concat));
-    s.scalar("save_interval", Cell::Float(h.save_interval));
-    s.push(
-        "calibration",
-        h.calibration.iter().map(|c| Cell::Float(*c)).collect(),
-    );
-    s.scalar("meta", Cell::Str(h.meta.clone()));
-    s
-}
-
-fn summary_to_sheet(sum: &DbSummary) -> Sheet {
-    let mut s = Sheet::new();
-    s.scalar("total_duration", Cell::Float(sum.total_duration));
-    s.scalar("total_dose", Cell::Float(sum.total_dose));
-    s.scalar(
-        "last_update",
-        Cell::Str(datetime::to_rfc3339(&sum.last_update)),
-    );
-    s.push(
-        "total_spectrum",
-        sum.total_spectrum.iter().map(|v| Cell::Float(*v)).collect(),
-    );
-    s
 }
 
 fn data_to_sheet(d: &DbDataColumns, include_spectra: bool) -> Sheet {
@@ -190,55 +112,58 @@ fn data_to_sheet(d: &DbDataColumns, include_spectra: bool) -> Sheet {
 }
 
 // ---------------------------------------------------------------------------
-// db_writer
+// Per-struct sheet builders
 // ---------------------------------------------------------------------------
 
-pub struct DbWriter;
+fn header_to_sheet(h: &DbHeader) -> Sheet {
+    let mut s = Sheet::new();
+    s.scalar("created", Cell::Str(datetime::to_rfc3339(&h.created)));
+    s.scalar("device_id", Cell::Str(h.device_id.clone()));
+    s.scalar("channels", Cell::Int(h.channels as i64));
+    s.scalar("concat", Cell::Int(h.concat));
+    s.scalar("save_interval", Cell::Float(h.save_interval));
+    s.push(
+        "calibration",
+        h.calibration.iter().map(|c| Cell::Float(*c)).collect(),
+    );
+    s.scalar("meta", Cell::Str(h.meta.clone()));
+    s
+}
 
-impl DbWriter {
-    /// Export the full database to a workbook with three sheets: `Header`,
-    /// `Summary`, `Spectrogram`.
-    ///
-    /// `include_spectrogram_data = false` omits the per-channel `Ch0..ChN`
-    /// columns; all other spectrogram columns are still written.
-    pub fn export_full_xlsx(
-        parser: &DbParser,
-        new_name: impl AsRef<Path>,
-        include_spectrogram_data: bool,
-    ) -> DbWriterResult<()> {
-        let mut workbook = Workbook::new();
+fn summary_to_sheet(sum: &DbSummary) -> Sheet {
+    let mut s = Sheet::new();
+    s.scalar("total_duration", Cell::Float(sum.total_duration));
+    s.scalar("total_dose", Cell::Float(sum.total_dose));
+    s.scalar(
+        "last_update",
+        Cell::Str(datetime::to_rfc3339(&sum.last_update)),
+    );
+    s.push(
+        "total_spectrum",
+        sum.total_spectrum.iter().map(|v| Cell::Float(*v)).collect(),
+    );
+    s
+}
 
-        {
-            let header = parser.get_header()?;
-            let ws = workbook.add_worksheet();
-            ws.set_name("Header")?;
-            header_to_sheet(&header).write(ws)?;
+impl Cell {
+    fn write(&self, ws: &mut Worksheet, row: u32, col: u16) -> std::result::Result<(), XlsxError> {
+        match self {
+            Self::Str(s) => {
+                ws.write_string(row, col, s)?;
+            }
+            Self::Int(i) => {
+                ws.write_number(row, col, *i as f64)?;
+            }
+            Self::Float(f) => {
+                ws.write_number(row, col, *f)?;
+            }
+            Self::Empty => {} // leave the cell blank
         }
-
-        {
-            let summary = parser.get_summary()?;
-            let ws = workbook.add_worksheet();
-            ws.set_name("Summary")?;
-            summary_to_sheet(&summary).write(ws)?;
-        }
-
-        {
-            let data = parser.get_spectrogram_by_date(None, None)?;
-            let ws = workbook.add_worksheet();
-            ws.set_name("Spectrogram")?;
-            data_to_sheet(&data, include_spectrogram_data).write(ws)?;
-        }
-
-        let out_path = new_name.as_ref();
-        workbook.save(out_path)?;
-        tracing::info!(
-            path = %out_path.display(),
-            include_spectrogram_data,
-            "Exported spectrogram database to XLSX"
-        );
         Ok(())
     }
+}
 
+impl DbWriter {
     /// Build a `Spectrum` from either the accumulated summary (when both
     /// date limits are `None`) or a summed slice of the spectrogram rows.
     pub fn build_spectrum_from_db(
@@ -321,6 +246,81 @@ impl DbWriter {
         }
 
         Ok(new_spectrum)
+    }
+
+    /// Export the full database to a workbook with three sheets: `Header`,
+    /// `Summary`, `Spectrogram`.
+    ///
+    /// `include_spectrogram_data = false` omits the per-channel `Ch0..ChN`
+    /// columns; all other spectrogram columns are still written.
+    pub fn export_full_xlsx(
+        parser: &DbParser,
+        new_name: impl AsRef<Path>,
+        include_spectrogram_data: bool,
+    ) -> DbWriterResult<()> {
+        let mut workbook = Workbook::new();
+
+        {
+            let header = parser.get_header()?;
+            let ws = workbook.add_worksheet();
+            ws.set_name("Header")?;
+            header_to_sheet(&header).write(ws)?;
+        }
+
+        {
+            let summary = parser.get_summary()?;
+            let ws = workbook.add_worksheet();
+            ws.set_name("Summary")?;
+            summary_to_sheet(&summary).write(ws)?;
+        }
+
+        {
+            let data = parser.get_spectrogram_by_date(None, None)?;
+            let ws = workbook.add_worksheet();
+            ws.set_name("Spectrogram")?;
+            data_to_sheet(&data, include_spectrogram_data).write(ws)?;
+        }
+
+        let out_path = new_name.as_ref();
+        workbook.save(out_path)?;
+        tracing::info!(
+            path = %out_path.display(),
+            include_spectrogram_data,
+            "Exported spectrogram database to XLSX"
+        );
+        Ok(())
+    }
+}
+
+impl Sheet {
+    const fn new() -> Self {
+        Self {
+            headers: Vec::new(),
+            columns: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, header: impl Into<String>, cells: Vec<Cell>) {
+        self.headers.push(header.into());
+        self.columns.push(cells);
+    }
+
+    fn scalar(&mut self, header: impl Into<String>, cell: Cell) {
+        self.push(header, vec![cell]);
+    }
+
+    fn write(self, ws: &mut Worksheet) -> std::result::Result<(), XlsxError> {
+        for (col, h) in self.headers.iter().enumerate() {
+            ws.write_string(0, col as u16, h)?;
+        }
+        let n_rows = self.columns.iter().map(Vec::len).max().unwrap_or(0);
+        for r in 0..n_rows {
+            for (c, col) in self.columns.iter().enumerate() {
+                let cell = col.get(r).unwrap_or(&Cell::Empty);
+                cell.write(ws, (r + 1) as u32, c as u16)?;
+            }
+        }
+        Ok(())
     }
 }
 

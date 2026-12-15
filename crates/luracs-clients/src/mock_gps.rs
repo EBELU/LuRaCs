@@ -32,13 +32,50 @@ pub struct MockGps {
     is_open: bool,
 }
 
-impl Default for MockGps {
-    fn default() -> Self {
-        Self::new()
+fn format_nmea_coord(decimal_deg: f64, is_lat: bool) -> (String, &'static str) {
+    let hemi = if is_lat {
+        if decimal_deg >= 0.0 { "N" } else { "S" }
+    } else if decimal_deg >= 0.0 {
+        "E"
+    } else {
+        "W"
+    };
+    let abs = decimal_deg.abs();
+    let mut deg = abs.floor() as u32;
+    let mut min = (abs - f64::from(deg)) * 60.0;
+    if min >= 59.999_95 {
+        deg += 1;
+        min = 0.0;
     }
+    let formatted = if is_lat {
+        format!("{deg:02}{min:07.4}")
+    } else {
+        format!("{deg:03}{min:07.4}")
+    };
+    (formatted, hemi)
+}
+
+fn with_nmea_checksum(body: &str) -> String {
+    let checksum = body.bytes().fold(0u8, |acc, b| acc ^ b);
+    format!("${body}*{checksum:02X}\r\n")
 }
 
 impl MockGps {
+    /// Stop the GPS simulation. Matches Python's `close()`.
+    pub const fn close(&mut self) {
+        self.is_open = false;
+        self.start_time = None;
+        self.last_update = None;
+    }
+
+    pub const fn data(&self) -> &GpsData {
+        &self.data
+    }
+
+    pub const fn is_open(&self) -> bool {
+        self.is_open
+    }
+
     /// Create a simulated GPS client with default Lund University coordinates.
     pub fn new() -> Self {
         Self::with_params(
@@ -48,52 +85,6 @@ impl MockGps {
             DEFAULT_SPEED_MPS,
             DEFAULT_UPDATE_INTERVAL,
         )
-    }
-
-    /// Create a simulated GPS client with custom circular orbit parameters.
-    pub fn with_params(
-        center_lat: f64,
-        center_lon: f64,
-        radius: f64,
-        speed: f64,
-        update_interval: Duration,
-    ) -> Self {
-        let now_ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        let initial_data = GpsData {
-            latitude: Some(center_lat),
-            longitude: Some(center_lon),
-            altitude: Some(35.0),
-            speed: Some(0.0),
-            course: Some(0.0),
-            satellites: 12,
-            satellites_in_view: 16,
-            hdop: Some(0.8),
-            vdop: Some(1.2),
-            pdop: Some(1.5),
-            fix_type: 3,
-            valid: true,
-            update_rate: 1.0,
-            source: "Mock GPS".to_string(),
-            timestamp: now_ts,
-        };
-
-        Self {
-            center_lat,
-            center_lon,
-            radius,
-            speed,
-            update_interval,
-            start_time: None,
-            last_update: None,
-            angle: 0.0,
-            packets_received: 0,
-            data: initial_data,
-            is_open: false,
-        }
     }
 
     /// Start the GPS simulation. Matches Python's `open()`.
@@ -111,21 +102,6 @@ impl MockGps {
 
         self.update_position(now);
         true
-    }
-
-    /// Stop the GPS simulation. Matches Python's `close()`.
-    pub const fn close(&mut self) {
-        self.is_open = false;
-        self.start_time = None;
-        self.last_update = None;
-    }
-
-    pub const fn is_open(&self) -> bool {
-        self.is_open
-    }
-
-    pub const fn data(&self) -> &GpsData {
-        &self.data
     }
 
     pub const fn packets_received(&self) -> u64 {
@@ -152,6 +128,67 @@ impl MockGps {
         } else {
             false
         }
+    }
+
+    /// Round-trip the current simulated fix through the real NMEA parser, XOR
+    /// checksum verifier, and `GpsState::merge` via `Gps::feed_nmea_bytes`.
+    #[must_use]
+    pub fn round_trip_through_nmea(&self) -> GpsData {
+        let mut gps = crate::gps::Gps::new();
+        let sentences = self.to_nmea_sentences();
+        let _ = gps.feed_nmea_bytes(sentences.as_bytes());
+        gps.data().clone()
+    }
+
+    /// Render the current simulated fix as checksummed NMEA-0183 sentences
+    /// (`$GPGGA`, `$GPRMC`, `$GPGSA`, `$GPGSV`) suitable for feeding into
+    /// [`crate::gps::Gps::feed_nmea_bytes`].
+    #[must_use]
+    pub fn to_nmea_sentences(&self) -> String {
+        let d = &self.data;
+        let (lat_str, lat_hemi) = d
+            .latitude
+            .map_or_else(|| (String::new(), "N"), |lat| format_nmea_coord(lat, true));
+        let (lon_str, lon_hemi) = d
+            .longitude
+            .map_or_else(|| (String::new(), "E"), |lon| format_nmea_coord(lon, false));
+        let fix_q = u8::from(d.valid);
+        let status = if d.valid { "A" } else { "V" };
+        let hdop = d.hdop.unwrap_or(1.0);
+        let vdop = d.vdop.unwrap_or(1.2);
+        let pdop = d.pdop.unwrap_or(1.5);
+        let alt = d.altitude.unwrap_or(0.0);
+        let speed_knots = d.speed.unwrap_or(0.0) / 0.514_444;
+        let course = d.course.unwrap_or(0.0);
+
+        let gga = with_nmea_checksum(&format!(
+            "GPGGA,120000,{lat_str},{lat_hemi},{lon_str},{lon_hemi},{fix_q},{:02},{hdop:.1},{alt:.1},M,0.0,M,,",
+            d.satellites
+        ));
+        let rmc = with_nmea_checksum(&format!(
+            "GPRMC,120000,{status},{lat_str},{lat_hemi},{lon_str},{lon_hemi},{speed_knots:.2},{course:.1},010126,0.0,E"
+        ));
+
+        let sat_slots: Vec<String> = (1..=12u32)
+            .map(|i| {
+                if i <= d.satellites.min(12) {
+                    format!("{i:02}")
+                } else {
+                    String::new()
+                }
+            })
+            .collect();
+        let gsa = with_nmea_checksum(&format!(
+            "GPGSA,A,{},{},{pdop:.1},{hdop:.1},{vdop:.1}",
+            d.fix_type,
+            sat_slots.join(",")
+        ));
+        let gsv = with_nmea_checksum(&format!(
+            "GPGSV,1,1,{:02},01,40,083,46",
+            d.satellites_in_view
+        ));
+
+        format!("{gga}{rmc}{gsa}{gsv}")
     }
 
     fn update_position(&mut self, now: Instant) {
@@ -219,96 +256,57 @@ impl MockGps {
         };
     }
 
-    /// Render the current simulated fix as checksummed NMEA-0183 sentences
-    /// (`$GPGGA`, `$GPRMC`, `$GPGSA`, `$GPGSV`) suitable for feeding into
-    /// [`crate::gps::Gps::feed_nmea_bytes`].
-    #[must_use]
-    pub fn to_nmea_sentences(&self) -> String {
-        let d = &self.data;
-        let (lat_str, lat_hemi) = d.latitude.map_or_else(
-            || (String::new(), "N"),
-            |lat| format_nmea_coord(lat, true),
-        );
-        let (lon_str, lon_hemi) = d.longitude.map_or_else(
-            || (String::new(), "E"),
-            |lon| format_nmea_coord(lon, false),
-        );
-        let fix_q = u8::from(d.valid);
-        let status = if d.valid { "A" } else { "V" };
-        let hdop = d.hdop.unwrap_or(1.0);
-        let vdop = d.vdop.unwrap_or(1.2);
-        let pdop = d.pdop.unwrap_or(1.5);
-        let alt = d.altitude.unwrap_or(0.0);
-        let speed_knots = d.speed.unwrap_or(0.0) / 0.514_444;
-        let course = d.course.unwrap_or(0.0);
+    /// Create a simulated GPS client with custom circular orbit parameters.
+    pub fn with_params(
+        center_lat: f64,
+        center_lon: f64,
+        radius: f64,
+        speed: f64,
+        update_interval: Duration,
+    ) -> Self {
+        let now_ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
 
-        let gga = with_nmea_checksum(&format!(
-            "GPGGA,120000,{lat_str},{lat_hemi},{lon_str},{lon_hemi},{fix_q},{:02},{hdop:.1},{alt:.1},M,0.0,M,,",
-            d.satellites
-        ));
-        let rmc = with_nmea_checksum(&format!(
-            "GPRMC,120000,{status},{lat_str},{lat_hemi},{lon_str},{lon_hemi},{speed_knots:.2},{course:.1},010126,0.0,E"
-        ));
+        let initial_data = GpsData {
+            latitude: Some(center_lat),
+            longitude: Some(center_lon),
+            altitude: Some(35.0),
+            speed: Some(0.0),
+            course: Some(0.0),
+            satellites: 12,
+            satellites_in_view: 16,
+            hdop: Some(0.8),
+            vdop: Some(1.2),
+            pdop: Some(1.5),
+            fix_type: 3,
+            valid: true,
+            update_rate: 1.0,
+            source: "Mock GPS".to_string(),
+            timestamp: now_ts,
+        };
 
-        let sat_slots: Vec<String> = (1..=12u32)
-            .map(|i| {
-                if i <= d.satellites.min(12) {
-                    format!("{i:02}")
-                } else {
-                    String::new()
-                }
-            })
-            .collect();
-        let gsa = with_nmea_checksum(&format!(
-            "GPGSA,A,{},{},{pdop:.1},{hdop:.1},{vdop:.1}",
-            d.fix_type,
-            sat_slots.join(",")
-        ));
-        let gsv = with_nmea_checksum(&format!(
-            "GPGSV,1,1,{:02},01,40,083,46",
-            d.satellites_in_view
-        ));
-
-        format!("{gga}{rmc}{gsa}{gsv}")
-    }
-
-    /// Round-trip the current simulated fix through the real NMEA parser, XOR
-    /// checksum verifier, and `GpsState::merge` via `Gps::feed_nmea_bytes`.
-    #[must_use]
-    pub fn round_trip_through_nmea(&self) -> GpsData {
-        let mut gps = crate::gps::Gps::new();
-        let sentences = self.to_nmea_sentences();
-        let _ = gps.feed_nmea_bytes(sentences.as_bytes());
-        gps.data().clone()
+        Self {
+            center_lat,
+            center_lon,
+            radius,
+            speed,
+            update_interval,
+            start_time: None,
+            last_update: None,
+            angle: 0.0,
+            packets_received: 0,
+            data: initial_data,
+            is_open: false,
+        }
     }
 }
 
-fn with_nmea_checksum(body: &str) -> String {
-    let checksum = body.bytes().fold(0u8, |acc, b| acc ^ b);
-    format!("${body}*{checksum:02X}\r\n")
-}
-
-fn format_nmea_coord(decimal_deg: f64, is_lat: bool) -> (String, &'static str) {
-    let hemi = if is_lat {
-        if decimal_deg >= 0.0 { "N" } else { "S" }
-    } else if decimal_deg >= 0.0 {
-        "E"
-    } else {
-        "W"
-    };
-    let abs = decimal_deg.abs();
-    let mut deg = abs.floor() as u32;
-    let mut min = (abs - f64::from(deg)) * 60.0;
-    if min >= 59.999_95 {
-        deg += 1;
-        min = 0.0;
+impl Default for MockGps {
+    fn default() -> Self {
+        Self::new()
     }
-    let formatted = if is_lat {
-        format!("{deg:02}{min:07.4}")
-    } else {
-        format!("{deg:03}{min:07.4}")
-    };
-    (formatted, hemi)
 }
 
 // ---------------------------------------------------------------------------
@@ -318,6 +316,21 @@ fn format_nmea_coord(decimal_deg: f64, is_lat: bool) -> (String, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_mock_gps_circular_motion() {
+        let mut mock = MockGps::with_params(55.0, 13.0, 25.0, 1.0, Duration::from_millis(10));
+        mock.open();
+
+        let lat0 = mock.data().latitude.unwrap();
+        let lon0 = mock.data().longitude.unwrap();
+
+        // At angle 0 (start): east = radius, north = 0
+        // lat should equal center_lat
+        assert!((lat0 - 55.0).abs() < 1e-6);
+        // lon should be greater than center_lon
+        assert!(lon0 > 13.0);
+    }
 
     #[test]
     fn test_mock_gps_lifecycle() {
@@ -340,21 +353,6 @@ mod tests {
         mock.close();
         assert!(!mock.is_open());
         assert!(!mock.poll());
-    }
-
-    #[test]
-    fn test_mock_gps_circular_motion() {
-        let mut mock = MockGps::with_params(55.0, 13.0, 25.0, 1.0, Duration::from_millis(10));
-        mock.open();
-
-        let lat0 = mock.data().latitude.unwrap();
-        let lon0 = mock.data().longitude.unwrap();
-
-        // At angle 0 (start): east = radius, north = 0
-        // lat should equal center_lat
-        assert!((lat0 - 55.0).abs() < 1e-6);
-        // lon should be greater than center_lon
-        assert!(lon0 > 13.0);
     }
 
     #[test]

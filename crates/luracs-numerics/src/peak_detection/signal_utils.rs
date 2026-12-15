@@ -6,60 +6,58 @@
 use super::peak_search::PeakFinderError;
 use crate::helpers::median;
 
+/// Number of channels averaged at each ROI edge for linear baseline estimation.
+#[cfg(test)]
+const BASELINE_EDGE_POINTS: usize = 3;
+
 /// Conversion factor from Gaussian standard deviation `σ` to FWHM: `2 * sqrt(2 * ln 2)`.
 pub(super) const FWHM_PER_SIGMA: f64 = 2.354_820_045_030_949_3;
 
 /// Consistency factor converting MAD to a Gaussian standard deviation (`Φ⁻¹(3/4)`).
 const MAD_NORMAL_SCALE: f64 = 0.6745;
 
-/// Number of channels averaged at each ROI edge for linear baseline estimation.
-#[cfg(test)]
-const BASELINE_EDGE_POINTS: usize = 3;
+/// Local channel spacing `dx[i] > 0` for arbitrary monotonic `spectrum_x`.
+pub(super) fn compute_local_dx(x: &[f64]) -> Vec<f64> {
+    let n = x.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![1.0];
+    }
+    let mut dx = vec![1.0; n];
+    dx[0] = (x[1] - x[0]).abs().max(1e-12);
+    for i in 1..(n - 1) {
+        dx[i] = (0.5 * (x[i + 1] - x[i - 1])).abs().max(1e-12);
+    }
+    dx[n - 1] = (x[n - 1] - x[n - 2]).abs().max(1e-12);
+    dx
+}
 
-/// Validate spectrum inputs at the public peak-finder boundary.
-pub(super) fn validate_spectrum_inputs(
-    spectrum_y: &[f64],
-    spectrum_x: &[f64],
-    variance: Option<&[f64]>,
-) -> Result<(), PeakFinderError> {
-    if spectrum_y.len() != spectrum_x.len() {
-        return Err(PeakFinderError::LengthMismatch {
-            y_len: spectrum_y.len(),
-            x_len: spectrum_x.len(),
-        });
+/// Estimate a linear baseline `slope * x + intercept` anchored to the mean of
+/// the first and last `BASELINE_EDGE_POINTS` channels of the ROI.
+#[cfg(test)]
+pub(super) fn estimate_linear_baseline(x: &[f64], y: &[f64]) -> (f64, f64) {
+    let n = x.len();
+    let edge = if n >= 2 * BASELINE_EDGE_POINTS {
+        BASELINE_EDGE_POINTS
+    } else {
+        1
+    };
+    let edge_f = edge as f64;
+    let x_lo = x[..edge].iter().sum::<f64>() / edge_f;
+    let y_lo = y[..edge].iter().sum::<f64>() / edge_f;
+    let x_hi = x[n - edge..].iter().sum::<f64>() / edge_f;
+    let y_hi = y[n - edge..].iter().sum::<f64>() / edge_f;
+
+    let dx = x_hi - x_lo;
+    if dx.abs() < 1e-12 {
+        (0.0, 0.5 * (y_lo + y_hi))
+    } else {
+        let slope = (y_hi - y_lo) / dx;
+        let intercept = slope.mul_add(-x_lo, y_lo);
+        (slope, intercept)
     }
-    if let Some(v) = variance
-        && v.len() != spectrum_y.len()
-    {
-        return Err(PeakFinderError::VarianceLengthMismatch {
-            variance_len: v.len(),
-            spectrum_len: spectrum_y.len(),
-        });
-    }
-    if spectrum_y.iter().any(|v| !v.is_finite()) {
-        return Err(PeakFinderError::NonFiniteInput {
-            field: "spectrum_y",
-        });
-    }
-    if spectrum_x.iter().any(|v| !v.is_finite()) {
-        return Err(PeakFinderError::NonFiniteInput {
-            field: "spectrum_x",
-        });
-    }
-    if let Some(v) = variance
-        && v.iter().any(|val| !val.is_finite())
-    {
-        return Err(PeakFinderError::NonFiniteInput { field: "variance" });
-    }
-    if let Some(v) = variance
-        && v.iter().any(|&val| val < 0.0)
-    {
-        return Err(PeakFinderError::NegativeVariance);
-    }
-    if spectrum_x.windows(2).any(|w| w[1] <= w[0]) {
-        return Err(PeakFinderError::NonMonotonicX);
-    }
-    Ok(())
 }
 
 /// Robust per-channel variance fallback for background-subtracted (Skellam) spectra
@@ -78,46 +76,17 @@ pub(super) fn estimate_skellam_fallback_variance(y: &[f64], y_sm3: &[f64]) -> Ve
         .collect()
 }
 
-/// Apply `passes` iterations of the 3-point `[0.25, 0.5, 0.25]` binomial smoother
-/// with Neumann (replicated) boundary conditions.
-#[expect(
-    clippy::suboptimal_flops,
-    reason = "avoid scalar libm::fma calls inside multi-pass 16k-channel smoothing loop"
-)]
-pub(super) fn smooth_binomial(y: &[f64], passes: usize) -> Vec<f64> {
-    let n = y.len();
-    if n < 2 || passes == 0 {
-        return y.to_vec();
+/// Index of the first channel above the lower-level discriminator (LLD) cutoff
+/// for raw Poisson spectra (`y[i] > 1.0`), or `0` for background-subtracted/WLS spectra.
+pub(super) fn find_lld_end(y: &[f64], is_poisson: bool) -> usize {
+    if !is_poisson {
+        return 0;
     }
-    let mut cur = y.to_vec();
-    let mut nxt = vec![0.0; n];
-    for _ in 0..passes {
-        nxt[0] = 0.75 * cur[0] + 0.25 * cur[1];
-        for i in 1..(n - 1) {
-            nxt[i] = 0.25 * (cur[i - 1] + cur[i + 1]) + 0.5 * cur[i];
-        }
-        nxt[n - 1] = 0.25 * cur[n - 2] + 0.75 * cur[n - 1];
-        std::mem::swap(&mut cur, &mut nxt);
+    let mut idx = 0usize;
+    while idx < y.len() && y[idx] <= 1.0 {
+        idx += 1;
     }
-    cur
-}
-
-/// Local channel spacing `dx[i] > 0` for arbitrary monotonic `spectrum_x`.
-pub(super) fn compute_local_dx(x: &[f64]) -> Vec<f64> {
-    let n = x.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    if n == 1 {
-        return vec![1.0];
-    }
-    let mut dx = vec![1.0; n];
-    dx[0] = (x[1] - x[0]).abs().max(1e-12);
-    for i in 1..(n - 1) {
-        dx[i] = (0.5 * (x[i + 1] - x[i - 1])).abs().max(1e-12);
-    }
-    dx[n - 1] = (x[n - 1] - x[n - 2]).abs().max(1e-12);
-    dx
+    idx
 }
 
 /// Returns `true` when `y_sm[start..apex]` contains a genuine post-LLD spike and
@@ -166,41 +135,72 @@ pub(super) fn has_prior_left_valley(y_sm: &[f64], start: usize, apex: usize) -> 
     y_ap - val >= rise_req && max_since_val <= 1.05 * y_ap
 }
 
-/// Index of the first channel above the lower-level discriminator (LLD) cutoff
-/// for raw Poisson spectra (`y[i] > 1.0`), or `0` for background-subtracted/WLS spectra.
-pub(super) fn find_lld_end(y: &[f64], is_poisson: bool) -> usize {
-    if !is_poisson {
-        return 0;
+/// Apply `passes` iterations of the 3-point `[0.25, 0.5, 0.25]` binomial smoother
+/// with Neumann (replicated) boundary conditions.
+#[expect(
+    clippy::suboptimal_flops,
+    reason = "avoid scalar libm::fma calls inside multi-pass 16k-channel smoothing loop"
+)]
+pub(super) fn smooth_binomial(y: &[f64], passes: usize) -> Vec<f64> {
+    let n = y.len();
+    if n < 2 || passes == 0 {
+        return y.to_vec();
     }
-    let mut idx = 0usize;
-    while idx < y.len() && y[idx] <= 1.0 {
-        idx += 1;
+    let mut cur = y.to_vec();
+    let mut nxt = vec![0.0; n];
+    for _ in 0..passes {
+        nxt[0] = 0.75 * cur[0] + 0.25 * cur[1];
+        for i in 1..(n - 1) {
+            nxt[i] = 0.25 * (cur[i - 1] + cur[i + 1]) + 0.5 * cur[i];
+        }
+        nxt[n - 1] = 0.25 * cur[n - 2] + 0.75 * cur[n - 1];
+        std::mem::swap(&mut cur, &mut nxt);
     }
-    idx
+    cur
 }
 
-/// Estimate a linear baseline `slope * x + intercept` anchored to the mean of
-/// the first and last `BASELINE_EDGE_POINTS` channels of the ROI.
-#[cfg(test)]
-pub(super) fn estimate_linear_baseline(x: &[f64], y: &[f64]) -> (f64, f64) {
-    let n = x.len();
-    let edge = if n >= 2 * BASELINE_EDGE_POINTS {
-        BASELINE_EDGE_POINTS
-    } else {
-        1
-    };
-    let edge_f = edge as f64;
-    let x_lo = x[..edge].iter().sum::<f64>() / edge_f;
-    let y_lo = y[..edge].iter().sum::<f64>() / edge_f;
-    let x_hi = x[n - edge..].iter().sum::<f64>() / edge_f;
-    let y_hi = y[n - edge..].iter().sum::<f64>() / edge_f;
-
-    let dx = x_hi - x_lo;
-    if dx.abs() < 1e-12 {
-        (0.0, 0.5 * (y_lo + y_hi))
-    } else {
-        let slope = (y_hi - y_lo) / dx;
-        let intercept = slope.mul_add(-x_lo, y_lo);
-        (slope, intercept)
+/// Validate spectrum inputs at the public peak-finder boundary.
+pub(super) fn validate_spectrum_inputs(
+    spectrum_y: &[f64],
+    spectrum_x: &[f64],
+    variance: Option<&[f64]>,
+) -> Result<(), PeakFinderError> {
+    if spectrum_y.len() != spectrum_x.len() {
+        return Err(PeakFinderError::LengthMismatch {
+            y_len: spectrum_y.len(),
+            x_len: spectrum_x.len(),
+        });
     }
+    if let Some(v) = variance
+        && v.len() != spectrum_y.len()
+    {
+        return Err(PeakFinderError::VarianceLengthMismatch {
+            variance_len: v.len(),
+            spectrum_len: spectrum_y.len(),
+        });
+    }
+    if spectrum_y.iter().any(|v| !v.is_finite()) {
+        return Err(PeakFinderError::NonFiniteInput {
+            field: "spectrum_y",
+        });
+    }
+    if spectrum_x.iter().any(|v| !v.is_finite()) {
+        return Err(PeakFinderError::NonFiniteInput {
+            field: "spectrum_x",
+        });
+    }
+    if let Some(v) = variance
+        && v.iter().any(|val| !val.is_finite())
+    {
+        return Err(PeakFinderError::NonFiniteInput { field: "variance" });
+    }
+    if let Some(v) = variance
+        && v.iter().any(|&val| val < 0.0)
+    {
+        return Err(PeakFinderError::NegativeVariance);
+    }
+    if spectrum_x.windows(2).any(|w| w[1] <= w[0]) {
+        return Err(PeakFinderError::NonMonotonicX);
+    }
+    Ok(())
 }

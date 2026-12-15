@@ -21,42 +21,17 @@ use crate::runner::CancelToken;
 
 const DEFAULT_USB_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-fn check_usb_write_len(actual_len: usize, expected_len: usize) -> Result<(), LinkError> {
-    if actual_len != expected_len {
-        tracing::warn!(
-            actual_len,
-            expected_len,
-            "USB bulk OUT short write detected"
-        );
-        return Err(LinkError::Disconnected(format!(
-            "USB short write: wrote {actual_len} of {expected_len} bytes"
-        )));
-    }
-    Ok(())
-}
+#[cfg(unix)]
+static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
 
-#[cfg(not(target_os = "android"))]
-fn map_usb_open_error_kind(kind: nusb::ErrorKind, name: &str, detail: &str) -> LinkError {
-    match kind {
-        nusb::ErrorKind::PermissionDenied => {
-            LinkError::PermissionDenied(format!("permission denied opening USB device {name}: {detail}"))
-        }
-        nusb::ErrorKind::NotFound => {
-            LinkError::NotFound(format!("USB device {name} not found: {detail}"))
-        }
-        _ => LinkError::Fatal(format!("failed to open USB device {name}: {detail}")),
-    }
-}
+struct NusbBackend;
 
-#[async_trait]
-trait UsbInterfaceHandle: Send + Sync {
-    async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError>;
-    async fn bulk_in(
-        &self,
-        endpoint: u8,
-        max_len: usize,
-        timeout: Duration,
-    ) -> Result<Vec<u8>, LinkError>;
+struct NusbInterfaceHandle {
+    // Field order matters: release `interface`, then close `_device` (`OwnedFd`),
+    // then run `_close_guard` to release any platform-owned USB connection.
+    interface: Interface,
+    _device: Device,
+    _close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 #[async_trait]
@@ -81,95 +56,79 @@ pub struct UsbFdHandle {
     pub close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
-#[cfg(unix)]
-impl std::fmt::Debug for UsbFdHandle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UsbFdHandle")
-            .field("fd", &self.fd)
-            .field("has_close_guard", &self.close_guard.is_some())
-            .finish()
-    }
-}
-
 /// Callback invoked on platforms that supply USB devices via an externally opened file descriptor.
 #[cfg(unix)]
 pub type UsbFdOpener =
     Arc<dyn Fn(u16, u16, Option<&str>) -> Result<UsbFdHandle, LinkError> + Send + Sync>;
 
-#[cfg(unix)]
-static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
+#[async_trait]
+trait UsbInterfaceHandle: Send + Sync {
+    async fn bulk_in(
+        &self,
+        endpoint: u8,
+        max_len: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError>;
+
+    async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError>;
+}
+
+/// Native async USB transport link.
+pub struct UsbLink {
+    name: String,
+    in_endpoint: u8,
+    out_endpoint: u8,
+    policy: ReconnectPolicy,
+    inner: Arc<Mutex<Option<Arc<dyn UsbInterfaceHandle>>>>,
+}
+
+fn check_usb_write_len(actual_len: usize, expected_len: usize) -> Result<(), LinkError> {
+    if actual_len != expected_len {
+        tracing::warn!(
+            actual_len,
+            expected_len,
+            "USB bulk OUT short write detected"
+        );
+        return Err(LinkError::Disconnected(format!(
+            "USB short write: wrote {actual_len} of {expected_len} bytes"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn map_usb_open_error_kind(kind: nusb::ErrorKind, name: &str, detail: &str) -> LinkError {
+    match kind {
+        nusb::ErrorKind::PermissionDenied => LinkError::PermissionDenied(format!(
+            "permission denied opening USB device {name}: {detail}"
+        )),
+        nusb::ErrorKind::NotFound => {
+            LinkError::NotFound(format!("USB device {name} not found: {detail}"))
+        }
+        _ => LinkError::Fatal(format!("failed to open USB device {name}: {detail}")),
+    }
+}
+
+#[must_use]
+fn matches_usb_device(
+    dev_vendor_id: u16,
+    dev_product_id: u16,
+    dev_serial: Option<&str>,
+    vendor_id: u16,
+    product_id: u16,
+    serial: Option<&str>,
+) -> bool {
+    if dev_vendor_id != vendor_id || dev_product_id != product_id {
+        return false;
+    }
+    serial.is_none_or(|expected| dev_serial == Some(expected))
+}
 
 /// Register a platform USB FD opener used by `UsbLink::open` (e.g. for sandboxed or mobile hosts).
 #[cfg(unix)]
 pub fn register_usb_fd_opener(opener: UsbFdOpener) {
     drop(USB_FD_OPENER.set(opener));
 }
-
-struct NusbInterfaceHandle {
-    // Field order matters: release `interface`, then close `_device` (`OwnedFd`),
-    // then run `_close_guard` to release any platform-owned USB connection.
-    interface: Interface,
-    _device: Device,
-    _close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
-}
-
-#[cfg_attr(coverage_nightly, coverage(off))]
-#[async_trait]
-impl UsbInterfaceHandle for NusbInterfaceHandle {
-    async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError> {
-        let mut ep = self
-            .interface
-            .endpoint::<Bulk, Out>(endpoint)
-            .map_err(|e| LinkError::Fatal(format!("failed to open bulk OUT endpoint: {e}")))?;
-
-        let mut buf = ep.allocate(data.len());
-        buf.extend_from_slice(data);
-        ep.submit(buf);
-
-        let completion = tokio::time::timeout(DEFAULT_USB_WRITE_TIMEOUT, ep.next_complete())
-            .await
-            .map_err(|_| {
-                tracing::warn!(
-                    endpoint = format_args!("{endpoint:#04x}"),
-                    timeout_ms = DEFAULT_USB_WRITE_TIMEOUT.as_millis() as u64,
-                    "USB bulk OUT write timed out"
-                );
-                LinkError::Timeout(DEFAULT_USB_WRITE_TIMEOUT)
-            })?;
-        completion
-            .status
-            .map_err(|e| LinkError::Disconnected(format!("USB write transfer failed: {e}")))?;
-
-        check_usb_write_len(completion.actual_len, data.len())
-    }
-
-    async fn bulk_in(
-        &self,
-        endpoint: u8,
-        max_len: usize,
-        timeout: Duration,
-    ) -> Result<Vec<u8>, LinkError> {
-        let mut ep = self
-            .interface
-            .endpoint::<Bulk, In>(endpoint)
-            .map_err(|e| LinkError::Fatal(format!("failed to open bulk IN endpoint: {e}")))?;
-
-        let buf = ep.allocate(max_len);
-        ep.submit(buf);
-
-        let completion = tokio::time::timeout(timeout, ep.next_complete())
-            .await
-            .map_err(|_| LinkError::Timeout(timeout))?;
-
-        completion
-            .status
-            .map_err(|e| LinkError::Disconnected(format!("USB read transfer failed: {e}")))?;
-
-        Ok(completion.buffer[..completion.actual_len].to_vec())
-    }
-}
-
-struct NusbBackend;
 
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[async_trait]
@@ -245,31 +204,108 @@ impl UsbBackend for NusbBackend {
     }
 }
 
-#[must_use]
-fn matches_usb_device(
-    dev_vendor_id: u16,
-    dev_product_id: u16,
-    dev_serial: Option<&str>,
-    vendor_id: u16,
-    product_id: u16,
-    serial: Option<&str>,
-) -> bool {
-    if dev_vendor_id != vendor_id || dev_product_id != product_id {
-        return false;
+#[cfg_attr(coverage_nightly, coverage(off))]
+#[async_trait]
+impl UsbInterfaceHandle for NusbInterfaceHandle {
+    async fn bulk_in(
+        &self,
+        endpoint: u8,
+        max_len: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, LinkError> {
+        let mut ep = self
+            .interface
+            .endpoint::<Bulk, In>(endpoint)
+            .map_err(|e| LinkError::Fatal(format!("failed to open bulk IN endpoint: {e}")))?;
+
+        let buf = ep.allocate(max_len);
+        ep.submit(buf);
+
+        let completion = tokio::time::timeout(timeout, ep.next_complete())
+            .await
+            .map_err(|_| LinkError::Timeout(timeout))?;
+
+        completion
+            .status
+            .map_err(|e| LinkError::Disconnected(format!("USB read transfer failed: {e}")))?;
+
+        Ok(completion.buffer[..completion.actual_len].to_vec())
     }
-    serial.is_none_or(|expected| dev_serial == Some(expected))
+
+    async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError> {
+        let mut ep = self
+            .interface
+            .endpoint::<Bulk, Out>(endpoint)
+            .map_err(|e| LinkError::Fatal(format!("failed to open bulk OUT endpoint: {e}")))?;
+
+        let mut buf = ep.allocate(data.len());
+        buf.extend_from_slice(data);
+        ep.submit(buf);
+
+        let completion = tokio::time::timeout(DEFAULT_USB_WRITE_TIMEOUT, ep.next_complete())
+            .await
+            .map_err(|_| {
+                tracing::warn!(
+                    endpoint = format_args!("{endpoint:#04x}"),
+                    timeout_ms = DEFAULT_USB_WRITE_TIMEOUT.as_millis() as u64,
+                    "USB bulk OUT write timed out"
+                );
+                LinkError::Timeout(DEFAULT_USB_WRITE_TIMEOUT)
+            })?;
+        completion
+            .status
+            .map_err(|e| LinkError::Disconnected(format!("USB write transfer failed: {e}")))?;
+
+        check_usb_write_len(completion.actual_len, data.len())
+    }
 }
 
-/// Native async USB transport link.
-pub struct UsbLink {
-    name: String,
-    in_endpoint: u8,
-    out_endpoint: u8,
-    policy: ReconnectPolicy,
-    inner: Arc<Mutex<Option<Arc<dyn UsbInterfaceHandle>>>>,
+#[cfg(unix)]
+impl std::fmt::Debug for UsbFdHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UsbFdHandle")
+            .field("fd", &self.fd)
+            .field("has_close_guard", &self.close_guard.is_some())
+            .finish()
+    }
 }
 
 impl UsbLink {
+    #[cfg(not(target_os = "android"))]
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    async fn find_device(
+        vendor_id: u16,
+        product_id: u16,
+        serial: Option<&str>,
+    ) -> Result<DeviceInfo, LinkError> {
+        let list = nusb::list_devices()
+            .await
+            .map_err(|e| LinkError::Fatal(format!("failed to enumerate USB devices: {e}")))?;
+
+        for dev in list {
+            if matches_usb_device(
+                dev.vendor_id(),
+                dev.product_id(),
+                dev.serial_number(),
+                vendor_id,
+                product_id,
+                serial,
+            ) {
+                return Ok(dev);
+            }
+        }
+
+        Err(LinkError::NotFound(format!(
+            "USB device {vendor_id:04x}:{product_id:04x} not found"
+        )))
+    }
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn UsbInterfaceHandle>>> {
+        self.inner.lock().unwrap_or_else(|e| {
+            tracing::error!(device = %self.name, "USB link mutex poisoned, recovering");
+            e.into_inner()
+        })
+    }
+
     /// Open a connection to a matching USB device asynchronously.
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub async fn open(
@@ -326,41 +362,6 @@ impl UsbLink {
             inner: Arc::new(Mutex::new(Some(interface))),
         })
     }
-
-    #[cfg(not(target_os = "android"))]
-    #[cfg_attr(coverage_nightly, coverage(off))]
-    async fn find_device(
-        vendor_id: u16,
-        product_id: u16,
-        serial: Option<&str>,
-    ) -> Result<DeviceInfo, LinkError> {
-        let list = nusb::list_devices()
-            .await
-            .map_err(|e| LinkError::Fatal(format!("failed to enumerate USB devices: {e}")))?;
-
-        for dev in list {
-            if matches_usb_device(
-                dev.vendor_id(),
-                dev.product_id(),
-                dev.serial_number(),
-                vendor_id,
-                product_id,
-                serial,
-            ) {
-                return Ok(dev);
-            }
-        }
-
-        Err(LinkError::NotFound(format!(
-            "USB device {vendor_id:04x}:{product_id:04x} not found"
-        )))
-    }
-    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn UsbInterfaceHandle>>> {
-        self.inner.lock().unwrap_or_else(|e| {
-            tracing::error!(device = %self.name, "USB link mutex poisoned, recovering");
-            e.into_inner()
-        })
-    }
 }
 
 #[async_trait]
@@ -369,26 +370,22 @@ impl DeviceLink for UsbLink {
         &self.name
     }
 
-    fn status(&self) -> LinkStatus {
-        if self.lock_inner().is_some() {
-            LinkStatus::Connected
-        } else {
-            LinkStatus::Disconnected
-        }
+    async fn close(&self) -> Result<(), LinkError> {
+        *self.lock_inner() = None;
+        tracing::debug!(device = %self.name, "Closed USB link");
+        Ok(())
+    }
+
+    async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
+        // USB is fail-fast by design (reconnection policy is for BT/wireless)
+        tracing::debug!(device = %self.name, "Rejecting reconnect on fail-fast USB link");
+        Err(LinkError::Fatal(
+            "USB link does not support auto-reconnection".into(),
+        ))
     }
 
     fn reconnect_policy(&self) -> &ReconnectPolicy {
         &self.policy
-    }
-
-    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-        let interface = self
-            .lock_inner()
-            .as_ref()
-            .map(Arc::clone)
-            .ok_or_else(|| LinkError::Disconnected("USB device not connected".into()))?;
-
-        interface.bulk_out(self.out_endpoint, data).await
     }
 
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
@@ -401,18 +398,22 @@ impl DeviceLink for UsbLink {
         interface.bulk_in(self.in_endpoint, 4096, timeout).await
     }
 
-    async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
-        // USB is fail-fast by design (reconnection policy is for BT/wireless)
-        tracing::debug!(device = %self.name, "Rejecting reconnect on fail-fast USB link");
-        Err(LinkError::Fatal(
-            "USB link does not support auto-reconnection".into(),
-        ))
+    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+        let interface = self
+            .lock_inner()
+            .as_ref()
+            .map(Arc::clone)
+            .ok_or_else(|| LinkError::Disconnected("USB device not connected".into()))?;
+
+        interface.bulk_out(self.out_endpoint, data).await
     }
 
-    async fn close(&self) -> Result<(), LinkError> {
-        *self.lock_inner() = None;
-        tracing::debug!(device = %self.name, "Closed USB link");
-        Ok(())
+    fn status(&self) -> LinkStatus {
+        if self.lock_inner().is_some() {
+            LinkStatus::Connected
+        } else {
+            LinkStatus::Disconnected
+        }
     }
 }
 
@@ -422,71 +423,17 @@ mod tests {
 
     use super::*;
 
-    #[derive(Default)]
-    struct MockUsbInterface {
-        sent: Mutex<Vec<(u8, Vec<u8>)>>,
-        rx_queue: Mutex<VecDeque<Result<Vec<u8>, LinkError>>>,
-        out_error: Mutex<Option<LinkError>>,
-    }
-
-    #[async_trait]
-    impl UsbInterfaceHandle for MockUsbInterface {
-        async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError> {
-            let err = self.out_error.lock().unwrap().clone();
-            if let Some(err) = err {
-                return Err(err);
-            }
-            self.sent.lock().unwrap().push((endpoint, data.to_vec()));
-            Ok(())
-        }
-
-        async fn bulk_in(
-            &self,
-            _endpoint: u8,
-            max_len: usize,
-            timeout: Duration,
-        ) -> Result<Vec<u8>, LinkError> {
-            let Some(next) = self.rx_queue.lock().unwrap().pop_front() else {
-                return Err(LinkError::Timeout(timeout));
-            };
-            next.map(|mut data| {
-                data.truncate(max_len);
-                data
-            })
-        }
-    }
-
     struct MockUsbBackend {
         devices: Vec<(u16, u16, Option<String>)>,
         interface: Arc<MockUsbInterface>,
         open_error: Option<LinkError>,
     }
 
-    #[async_trait]
-    impl UsbBackend for MockUsbBackend {
-        async fn open_interface(
-            &self,
-            vendor_id: u16,
-            product_id: u16,
-            serial: Option<&str>,
-            _interface_number: u8,
-            _name: &str,
-        ) -> Result<Arc<dyn UsbInterfaceHandle>, LinkError> {
-            if let Some(err) = &self.open_error {
-                return Err(err.clone());
-            }
-            let found = self.devices.iter().any(|(vid, pid, ser)| {
-                matches_usb_device(*vid, *pid, ser.as_deref(), vendor_id, product_id, serial)
-            });
-            if !found {
-                return Err(LinkError::NotFound(format!(
-                    "USB device {vendor_id:04x}:{product_id:04x} not found"
-                )));
-            }
-            let cloned = Arc::clone(&self.interface);
-            let iface: Arc<dyn UsbInterfaceHandle> = cloned;
-            Ok(iface)
-        }
+    #[derive(Default)]
+    struct MockUsbInterface {
+        sent: Mutex<Vec<(u8, Vec<u8>)>>,
+        rx_queue: Mutex<VecDeque<Result<Vec<u8>, LinkError>>>,
+        out_error: Mutex<Option<LinkError>>,
     }
 
     #[test]
@@ -645,19 +592,66 @@ mod tests {
             );
             assert!(matches!(perm, LinkError::PermissionDenied(_)));
 
-            let not_found = map_usb_open_error_kind(
-                nusb::ErrorKind::NotFound,
-                "USB:0483:f123",
-                "ENODEV",
-            );
+            let not_found =
+                map_usb_open_error_kind(nusb::ErrorKind::NotFound, "USB:0483:f123", "ENODEV");
             assert!(matches!(not_found, LinkError::NotFound(_)));
 
-            let fatal = map_usb_open_error_kind(
-                nusb::ErrorKind::Other,
-                "USB:0483:f123",
-                "EIO",
-            );
+            let fatal = map_usb_open_error_kind(nusb::ErrorKind::Other, "USB:0483:f123", "EIO");
             assert!(matches!(fatal, LinkError::Fatal(_)));
+        }
+    }
+
+    #[async_trait]
+    impl UsbBackend for MockUsbBackend {
+        async fn open_interface(
+            &self,
+            vendor_id: u16,
+            product_id: u16,
+            serial: Option<&str>,
+            _interface_number: u8,
+            _name: &str,
+        ) -> Result<Arc<dyn UsbInterfaceHandle>, LinkError> {
+            if let Some(err) = &self.open_error {
+                return Err(err.clone());
+            }
+            let found = self.devices.iter().any(|(vid, pid, ser)| {
+                matches_usb_device(*vid, *pid, ser.as_deref(), vendor_id, product_id, serial)
+            });
+            if !found {
+                return Err(LinkError::NotFound(format!(
+                    "USB device {vendor_id:04x}:{product_id:04x} not found"
+                )));
+            }
+            let cloned = Arc::clone(&self.interface);
+            let iface: Arc<dyn UsbInterfaceHandle> = cloned;
+            Ok(iface)
+        }
+    }
+
+    #[async_trait]
+    impl UsbInterfaceHandle for MockUsbInterface {
+        async fn bulk_in(
+            &self,
+            _endpoint: u8,
+            max_len: usize,
+            timeout: Duration,
+        ) -> Result<Vec<u8>, LinkError> {
+            let Some(next) = self.rx_queue.lock().unwrap().pop_front() else {
+                return Err(LinkError::Timeout(timeout));
+            };
+            next.map(|mut data| {
+                data.truncate(max_len);
+                data
+            })
+        }
+
+        async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError> {
+            let err = self.out_error.lock().unwrap().clone();
+            if let Some(err) = err {
+                return Err(err);
+            }
+            self.sent.lock().unwrap().push((endpoint, data.to_vec()));
+            Ok(())
         }
     }
 }

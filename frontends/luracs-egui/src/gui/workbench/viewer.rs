@@ -27,21 +27,6 @@ pub struct DockModalState {
     pub active_modal_panel: Option<PanelId>,
 }
 
-impl DockModalState {
-    #[must_use]
-    pub const fn any_open(self) -> bool {
-        self.root_modal_open || self.active_modal_panel.is_some()
-    }
-
-    #[must_use]
-    pub fn is_panel_blocked(self, panel: PanelId) -> bool {
-        self.root_modal_open
-            || self
-                .active_modal_panel
-                .is_some_and(|active| active != panel)
-    }
-}
-
 /// [`DockTabViewer`] rendering all LuRaCs workbench panels.
 pub struct WorkbenchTabViewer<'a> {
     pub core: &'a AppCore,
@@ -81,28 +66,34 @@ pub struct WorkbenchTabViewer<'a> {
     pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
 }
 
-impl std::fmt::Debug for WorkbenchTabViewer<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WorkbenchTabViewer")
-            .field("locked", &self.locked)
-            .field("modals", &self.modals)
-            .finish_non_exhaustive()
+impl DockModalState {
+    #[must_use]
+    pub const fn any_open(self) -> bool {
+        self.root_modal_open || self.active_modal_panel.is_some()
+    }
+
+    #[must_use]
+    pub fn is_panel_blocked(self, panel: PanelId) -> bool {
+        self.root_modal_open
+            || self
+                .active_modal_panel
+                .is_some_and(|active| active != panel)
     }
 }
 
 impl DockTabViewer for WorkbenchTabViewer<'_> {
     type Tab = PanelId;
 
-    fn title(&mut self, tab: &Self::Tab) -> String {
-        tab.title().to_owned()
+    fn closable(&self, tab: &Self::Tab) -> bool {
+        !self.locked && tab.closable()
     }
 
     fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
         Some(tab.icon())
     }
 
-    fn closable(&self, tab: &Self::Tab) -> bool {
-        !self.locked && tab.closable()
+    fn title(&mut self, tab: &Self::Tab) -> String {
+        tab.title().to_owned()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
@@ -341,6 +332,15 @@ impl DockTabViewer for WorkbenchTabViewer<'_> {
     }
 }
 
+impl std::fmt::Debug for WorkbenchTabViewer<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkbenchTabViewer")
+            .field("locked", &self.locked)
+            .field("modals", &self.modals)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -353,322 +353,6 @@ mod tests {
     use crate::app::tests::make_headless_app;
 
     struct TempDirGuard(PathBuf);
-
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_workbench_viewer_{label}_{}",
-                std::process::id()
-            ));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).expect("create temp test directory");
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
-    }
-
-    #[test]
-    fn dock_modal_state_tracks_root_and_panel_blocking() {
-        let idle = DockModalState::default();
-        assert!(!idle.any_open());
-        assert!(!idle.is_panel_blocked(PanelId::Spectrum));
-        assert!(!idle.is_panel_blocked(PanelId::DataLibrary));
-
-        let panel_only = DockModalState {
-            root_modal_open: false,
-            active_modal_panel: Some(PanelId::DataLibrary),
-        };
-        assert!(panel_only.any_open());
-        assert!(!panel_only.is_panel_blocked(PanelId::DataLibrary));
-        assert!(panel_only.is_panel_blocked(PanelId::Spectrum));
-        assert!(panel_only.is_panel_blocked(PanelId::Deconvolution));
-
-        let root_only = DockModalState {
-            root_modal_open: true,
-            active_modal_panel: None,
-        };
-        assert!(root_only.any_open());
-        assert!(root_only.is_panel_blocked(PanelId::Spectrum));
-        assert!(root_only.is_panel_blocked(PanelId::DataLibrary));
-
-        let root_and_panel = DockModalState {
-            root_modal_open: true,
-            active_modal_panel: Some(PanelId::DataLibrary),
-        };
-        assert!(root_and_panel.any_open());
-        assert!(root_and_panel.is_panel_blocked(PanelId::DataLibrary));
-        assert!(root_and_panel.is_panel_blocked(PanelId::Spectrum));
-    }
-
-    #[test]
-    fn promoted_analytical_and_library_panels_render_docked() {
-        let promoted: [(PanelId, &str); 6] = [
-            (PanelId::DataLibrary, "Spectrum Library"),
-            (PanelId::Calibration, "Assign to spectrum"),
-            (PanelId::Resolution, "Assign to Instrument Model"),
-            (PanelId::Efficiency, "Assign to Selected Instrument"),
-            (PanelId::Deconvolution, "Algorithm"),
-            (PanelId::PeakFeatures, "Backscatter"),
-        ];
-
-        for (size_label, size) in [
-            ("1280x800", egui::vec2(1280.0, 800.0)),
-            ("800x600", egui::vec2(800.0, 600.0)),
-        ] {
-            let dir = TempDirGuard::new(&format!("promoted_{size_label}"));
-            let app = make_headless_app(&dir.0);
-
-            let mut harness = Harness::builder()
-                .with_size(size)
-                .with_accessibility_check(false)
-                .build_ui_state(
-                    |ui, app: &mut EguiApp| {
-                        ui.ctx()
-                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                        app.render_ui(ui);
-                    },
-                    app,
-                );
-
-            for (panel, expected_label) in promoted {
-                harness.state_mut().gui.workbench.focus_or_open(panel);
-                harness.run();
-
-                let rect = harness
-                    .state()
-                    .gui
-                    .last_panel_rects
-                    .get(&panel)
-                    .copied()
-                    .unwrap_or(egui::Rect::NOTHING);
-                assert!(
-                    rect.width() > 0.0 && rect.height() > 0.0,
-                    "{panel:?} at {size_label} must have positive rect, got {rect:?}"
-                );
-                assert!(
-                    harness.query_by_label(expected_label).is_some(),
-                    "{panel:?} at {size_label} must render real panel UI containing {expected_label:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn menu_and_action_routing_opens_promoted_panels_and_preserves_efficiency_state() {
-        use crate::gui::{DataLibraryTab, GuiAction};
-
-        let dir = TempDirGuard::new("menu_routing");
-        let app = make_headless_app(&dir.0);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-        harness.run();
-
-        let ctx = harness.ctx.clone();
-        for (cmd_id, expected_panel) in [
-            ("file.data_library.open", PanelId::DataLibrary),
-            ("gamma.calibration.open", PanelId::Calibration),
-            ("gamma.resolution.open", PanelId::Resolution),
-            ("gamma.efficiency.open", PanelId::Efficiency),
-            ("gamma.deconvolution.open", PanelId::Deconvolution),
-            ("gamma.peak_features.open", PanelId::PeakFeatures),
-        ] {
-            let app = harness.state_mut();
-            assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
-            assert!(
-                app.gui.workbench.is_panel_open(expected_panel),
-                "{expected_panel:?} should be open after command {cmd_id}"
-            );
-        }
-
-        // Render Efficiency once so initial setup clears `needs_init`.
-        harness
-            .state_mut()
-            .gui
-            .workbench
-            .focus_or_open(PanelId::Efficiency);
-        harness.run();
-        assert!(
-            !harness.state().gui.efficiency_window.needs_init_for_test(),
-            "Efficiency should clear needs_init after first render"
-        );
-
-        // Re-invoking gamma.efficiency.open on an already-open tab must not re-arm needs_init.
-        {
-            let app = harness.state_mut();
-            assert!(app
-                .gui
-                .execute_command_id(&ctx, &app.core, "gamma.efficiency.open"));
-        }
-        assert!(
-            !harness.state().gui.efficiency_window.needs_init_for_test(),
-            "OpenEfficiency must not clobber selections when Efficiency tab is already open"
-        );
-
-        // GuiAction::OpenDataLibrary(Some(tab)) selects the requested tab and focuses DataLibrary.
-        {
-            let app = harness.state_mut();
-            app.gui.handle_gui_actions(
-                &ctx,
-                &app.core,
-                vec![GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi))],
-            );
-        }
-        assert_eq!(
-            harness.state().gui.data_library.active_tab,
-            DataLibraryTab::Roi
-        );
-        assert!(
-            harness
-                .state()
-                .gui
-                .workbench
-                .is_panel_open(PanelId::DataLibrary)
-        );
-    }
-
-    #[test]
-    fn docked_footer_close_removes_tab_and_respects_locked_preset() {
-        let dir = TempDirGuard::new("footer_close_lock");
-        let app = make_headless_app(&dir.0);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-
-        harness
-            .state_mut()
-            .gui
-            .workbench
-            .focus_or_open(PanelId::Calibration);
-        harness.run();
-        assert!(
-            harness
-                .state()
-                .gui
-                .workbench
-                .is_panel_open(PanelId::Calibration)
-        );
-
-        harness.get_by_label("Close").click();
-        harness.run();
-        assert!(
-            !harness
-                .state()
-                .gui
-                .workbench
-                .is_panel_open(PanelId::Calibration),
-            "Footer Close button must close the docked tab when unlocked"
-        );
-
-        // Re-open, lock the active preset, and verify footer Close is suppressed.
-        harness
-            .state_mut()
-            .gui
-            .workbench
-            .focus_or_open(PanelId::Calibration);
-        harness.state_mut().gui.workbench.active_preset_mut().locked = true;
-        harness.run();
-        assert!(
-            harness.query_by_label("Close").is_none(),
-            "Footer Close button must be suppressed when preset is locked"
-        );
-    }
-
-    #[test]
-    fn promoted_panel_modals_gate_sibling_panels() {
-        let dir = TempDirGuard::new("promoted_modals");
-        let app = make_headless_app(&dir.0);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-
-        // Trigger DataLibrary's ConfirmDeletion ModalShell.
-        harness
-            .state_mut()
-            .gui
-            .workbench
-            .focus_or_open(PanelId::DataLibrary);
-        harness
-            .state_mut()
-            .gui
-            .data_library
-            .selected_spectrums
-            .insert(PathBuf::from("dummy.xml"));
-        harness.run();
-        harness.get_by_label("Delete").click();
-        harness.run();
-        assert!(
-            harness.state().gui.data_library.has_open_modal(),
-            "DataLibrary Delete must open its ModalShell"
-        );
-        assert!(
-            harness
-                .get_by_label("Export to CSV")
-                .accesskit_node()
-                .is_disabled(),
-            "Sibling SpectrumRois controls must be disabled while DataLibrary modal is open"
-        );
-        harness.get_by_label("No").click();
-        harness.run();
-        assert!(!harness.state().gui.data_library.has_open_modal());
-
-        // Trigger Deconvolution's error ModalShell (no spectrum selected).
-        harness
-            .state_mut()
-            .gui
-            .workbench
-            .focus_or_open(PanelId::Deconvolution);
-        harness.run();
-        harness.get_by_label("Calculate").click();
-        harness.run();
-        harness.run();
-        assert!(
-            harness.state().gui.deconvolution_window.has_open_modal(),
-            "Deconvolution Calculate without spectrum must open its error ModalShell"
-        );
-        assert!(
-            harness
-                .get_by_label("Export to CSV")
-                .accesskit_node()
-                .is_disabled(),
-            "Sibling SpectrumRois controls must be disabled while Deconvolution modal is open"
-        );
-        harness.get_by_label("OK").click();
-        harness.run();
-        assert!(!harness.state().gui.deconvolution_window.has_open_modal());
-    }
 
     #[test]
     fn analysis_preset_inspector_collapses_to_icon_strip_and_focus_or_open_reveals_it() {
@@ -761,5 +445,322 @@ mod tests {
             insp_rect.width() > 100.0 && insp_rect.height() > 100.0,
             "Inspector must render visibly after focus_or_open, got {insp_rect:?}"
         );
+    }
+
+    #[test]
+    fn dock_modal_state_tracks_root_and_panel_blocking() {
+        let idle = DockModalState::default();
+        assert!(!idle.any_open());
+        assert!(!idle.is_panel_blocked(PanelId::Spectrum));
+        assert!(!idle.is_panel_blocked(PanelId::DataLibrary));
+
+        let panel_only = DockModalState {
+            root_modal_open: false,
+            active_modal_panel: Some(PanelId::DataLibrary),
+        };
+        assert!(panel_only.any_open());
+        assert!(!panel_only.is_panel_blocked(PanelId::DataLibrary));
+        assert!(panel_only.is_panel_blocked(PanelId::Spectrum));
+        assert!(panel_only.is_panel_blocked(PanelId::Deconvolution));
+
+        let root_only = DockModalState {
+            root_modal_open: true,
+            active_modal_panel: None,
+        };
+        assert!(root_only.any_open());
+        assert!(root_only.is_panel_blocked(PanelId::Spectrum));
+        assert!(root_only.is_panel_blocked(PanelId::DataLibrary));
+
+        let root_and_panel = DockModalState {
+            root_modal_open: true,
+            active_modal_panel: Some(PanelId::DataLibrary),
+        };
+        assert!(root_and_panel.any_open());
+        assert!(root_and_panel.is_panel_blocked(PanelId::DataLibrary));
+        assert!(root_and_panel.is_panel_blocked(PanelId::Spectrum));
+    }
+
+    #[test]
+    fn docked_footer_close_removes_tab_and_respects_locked_preset() {
+        let dir = TempDirGuard::new("footer_close_lock");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Calibration);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::Calibration)
+        );
+
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::Calibration),
+            "Footer Close button must close the docked tab when unlocked"
+        );
+
+        // Re-open, lock the active preset, and verify footer Close is suppressed.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Calibration);
+        harness.state_mut().gui.workbench.active_preset_mut().locked = true;
+        harness.run();
+        assert!(
+            harness.query_by_label("Close").is_none(),
+            "Footer Close button must be suppressed when preset is locked"
+        );
+    }
+
+    #[test]
+    fn menu_and_action_routing_opens_promoted_panels_and_preserves_efficiency_state() {
+        use crate::gui::{DataLibraryTab, GuiAction};
+
+        let dir = TempDirGuard::new("menu_routing");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        let ctx = harness.ctx.clone();
+        for (cmd_id, expected_panel) in [
+            ("file.data_library.open", PanelId::DataLibrary),
+            ("gamma.calibration.open", PanelId::Calibration),
+            ("gamma.resolution.open", PanelId::Resolution),
+            ("gamma.efficiency.open", PanelId::Efficiency),
+            ("gamma.deconvolution.open", PanelId::Deconvolution),
+            ("gamma.peak_features.open", PanelId::PeakFeatures),
+        ] {
+            let app = harness.state_mut();
+            assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
+            assert!(
+                app.gui.workbench.is_panel_open(expected_panel),
+                "{expected_panel:?} should be open after command {cmd_id}"
+            );
+        }
+
+        // Render Efficiency once so initial setup clears `needs_init`.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Efficiency);
+        harness.run();
+        assert!(
+            !harness.state().gui.efficiency_window.needs_init_for_test(),
+            "Efficiency should clear needs_init after first render"
+        );
+
+        // Re-invoking gamma.efficiency.open on an already-open tab must not re-arm needs_init.
+        {
+            let app = harness.state_mut();
+            assert!(
+                app.gui
+                    .execute_command_id(&ctx, &app.core, "gamma.efficiency.open")
+            );
+        }
+        assert!(
+            !harness.state().gui.efficiency_window.needs_init_for_test(),
+            "OpenEfficiency must not clobber selections when Efficiency tab is already open"
+        );
+
+        // GuiAction::OpenDataLibrary(Some(tab)) selects the requested tab and focuses DataLibrary.
+        {
+            let app = harness.state_mut();
+            app.gui.handle_gui_actions(
+                &ctx,
+                &app.core,
+                vec![GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi))],
+            );
+        }
+        assert_eq!(
+            harness.state().gui.data_library.active_tab,
+            DataLibraryTab::Roi
+        );
+        assert!(
+            harness
+                .state()
+                .gui
+                .workbench
+                .is_panel_open(PanelId::DataLibrary)
+        );
+    }
+
+    #[test]
+    fn promoted_analytical_and_library_panels_render_docked() {
+        let promoted: [(PanelId, &str); 6] = [
+            (PanelId::DataLibrary, "Spectrum Library"),
+            (PanelId::Calibration, "Assign to spectrum"),
+            (PanelId::Resolution, "Assign to Instrument Model"),
+            (PanelId::Efficiency, "Assign to Selected Instrument"),
+            (PanelId::Deconvolution, "Algorithm"),
+            (PanelId::PeakFeatures, "Backscatter"),
+        ];
+
+        for (size_label, size) in [
+            ("1280x800", egui::vec2(1280.0, 800.0)),
+            ("800x600", egui::vec2(800.0, 600.0)),
+        ] {
+            let dir = TempDirGuard::new(&format!("promoted_{size_label}"));
+            let app = make_headless_app(&dir.0);
+
+            let mut harness = Harness::builder()
+                .with_size(size)
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, app: &mut EguiApp| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        app.render_ui(ui);
+                    },
+                    app,
+                );
+
+            for (panel, expected_label) in promoted {
+                harness.state_mut().gui.workbench.focus_or_open(panel);
+                harness.run();
+
+                let rect = harness
+                    .state()
+                    .gui
+                    .last_panel_rects
+                    .get(&panel)
+                    .copied()
+                    .unwrap_or(egui::Rect::NOTHING);
+                assert!(
+                    rect.width() > 0.0 && rect.height() > 0.0,
+                    "{panel:?} at {size_label} must have positive rect, got {rect:?}"
+                );
+                assert!(
+                    harness.query_by_label(expected_label).is_some(),
+                    "{panel:?} at {size_label} must render real panel UI containing {expected_label:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn promoted_panel_modals_gate_sibling_panels() {
+        let dir = TempDirGuard::new("promoted_modals");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        // Trigger DataLibrary's ConfirmDeletion ModalShell.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::DataLibrary);
+        harness
+            .state_mut()
+            .gui
+            .data_library
+            .selected_spectrums
+            .insert(PathBuf::from("dummy.xml"));
+        harness.run();
+        harness.get_by_label("Delete").click();
+        harness.run();
+        assert!(
+            harness.state().gui.data_library.has_open_modal(),
+            "DataLibrary Delete must open its ModalShell"
+        );
+        assert!(
+            harness
+                .get_by_label("Export to CSV")
+                .accesskit_node()
+                .is_disabled(),
+            "Sibling SpectrumRois controls must be disabled while DataLibrary modal is open"
+        );
+        harness.get_by_label("No").click();
+        harness.run();
+        assert!(!harness.state().gui.data_library.has_open_modal());
+
+        // Trigger Deconvolution's error ModalShell (no spectrum selected).
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Deconvolution);
+        harness.run();
+        harness.get_by_label("Calculate").click();
+        harness.run();
+        harness.run();
+        assert!(
+            harness.state().gui.deconvolution_window.has_open_modal(),
+            "Deconvolution Calculate without spectrum must open its error ModalShell"
+        );
+        assert!(
+            harness
+                .get_by_label("Export to CSV")
+                .accesskit_node()
+                .is_disabled(),
+            "Sibling SpectrumRois controls must be disabled while Deconvolution modal is open"
+        );
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert!(!harness.state().gui.deconvolution_window.has_open_modal());
+    }
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_viewer_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
     }
 }

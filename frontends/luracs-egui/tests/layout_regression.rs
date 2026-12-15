@@ -36,114 +36,61 @@ use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
 use luracs_ui_theme::{Brightness, Density, Scheme, tokens_from_ctx};
 use ndarray::Array1;
 
+const ALL_SCREEN_PANELS: [PanelId; 4] = [
+    PanelId::Spectrum,
+    PanelId::Spectrogram,
+    PanelId::Map,
+    PanelId::Measure,
+];
+
+const KEY_DOCK_PANELS: [PanelId; 8] = [
+    PanelId::SpectrumInfo,
+    PanelId::SpectrumRois,
+    PanelId::SpectrogramRois,
+    PanelId::RealTimeValues,
+    PanelId::Detectors,
+    PanelId::Isotopics,
+    PanelId::Console,
+    PanelId::SystemLog,
+];
+
+// ===========================================================================
+// Workbench Regression Matrix: Presets, SI Mode, 24 pt Font, Persistence, Overlays
+// ===========================================================================
+
+const UNLOCKED_PRESETS: [&str; 4] = ["analysis", "survey", "calibration", "measure"];
+
 struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("luracs_layout_reg_{}_{}", name, std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("create test temp dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
-fn make_sample_spectrogram(name: &str) -> Arc<WrappedSpectrogramData> {
-    let row0 = Array1::from_vec(vec![1.0, 4.0, 2.0, 0.5]);
-    let row1 = Array1::from_vec(vec![2.0, 8.0, 3.0, 1.0]);
-    Arc::new(WrappedSpectrogramData {
-        db_name: name.to_string(),
-        instrument: "MockDet".to_string(),
-        calibration_coefficients: vec![100.0, 0.0],
-        start_date: 1_700_000_000.0,
-        duration: 65.0,
-        concat: 1,
-        spect_channels: 4,
-        save_interval: 1.0,
-        latest_spectrum: Some(row1.clone()),
-        spectrogram: vec![row0, row1],
-        timestamp_deque: vec![1_700_000_000.0, 1_700_000_010.0],
-        time_delta: 10.0,
-        estimated_dose: 0.25,
-        status: SpectrogramState::Active,
-        gps_queue: vec![None, None],
-        count_rate_queue: vec![10.0, 14.0],
-        dose_rate_queue: vec![0.1, 0.15],
-    })
-}
-
-fn make_headless_app(dir: &Path, font_size: Option<u32>) -> EguiApp {
-    let paths = Paths::with_overrides(
-        PathOverrides::default()
-            .config(dir.join("cfg"))
-            .appdata(dir.join("app"))
-            .last_opened_dir(dir.to_path_buf()),
-    )
-    .expect("build test paths");
-
-    let mut settings_val = Settings::builder()
-        .paths(paths)
-        .build()
-        .expect("build test settings");
-    if let Some(fs) = font_size {
-        settings_val.theme.font_size = fs;
-    }
-    let settings = Arc::new(std::sync::RwLock::new(settings_val));
-
-    let mut sm = SpectrumManager::new(
-        ColorScheme::default(),
-        dir.join("app").join("unique_instrument_library"),
-        Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../resources/nuclide_data"
-        )),
-    )
-    .expect("create spectrum manager");
-    sm.create_spectrum("RegSpec", 1024, None, false)
-        .expect("seed spectrum");
-
-    let io = IoManager::from_settings(&settings.read_settings());
-    let rm = RunManager::new(16, PollConfig::default()).expect("create run manager");
-    let mut sg = SpectrogramManager::new();
-    sg.spectrogram_registry.insert("sg_reg".to_string());
-    let log_buffer = Arc::new(LogBuffer::new(100));
-
-    let mut app = EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer);
-    app.gui
-        .spectrogram_data
-        .insert("sg_reg".to_string(), make_sample_spectrogram("sg_reg"));
-    app
-}
 
 fn apply_font_size(ctx: &egui::Context, size: f32) {
     let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
     luracs_ui_theme::apply_tokens_to_ctx(ctx, &tokens, size);
 }
 
-fn assert_positive_rect(rect: egui::Rect, label: &str) {
+fn assert_all_visible_panels_positive_and_non_overlapping(
+    panel_rects: &std::collections::HashMap<PanelId, egui::Rect>,
+    context: &str,
+) {
     assert!(
-        rect.width() > 0.0 && rect.height() > 0.0,
-        "{label} must have positive width & height, got {rect:?}"
+        !panel_rects.is_empty(),
+        "{context}: at least one dock panel must be rendered"
     );
-}
-
-fn assert_no_overlap(a: egui::Rect, b: egui::Rect, name_a: &str, name_b: &str) {
-    let overlap = a.intersect(b);
-    let area = overlap.width().max(0.0) * overlap.height().max(0.0);
-    assert!(
-        area <= 1e-2,
-        "sibling panes '{name_a}' ({a:?}) and '{name_b}' ({b:?}) overlap by {area:.2} px²"
-    );
+    let entries: Vec<(PanelId, egui::Rect)> = panel_rects.iter().map(|(&id, &r)| (id, r)).collect();
+    for &(id, rect) in &entries {
+        assert_positive_rect(rect, &format!("{context} panel {id:?}"));
+    }
+    for i in 0..entries.len() {
+        for j in (i + 1)..entries.len() {
+            let (id_a, rect_a) = entries[i];
+            let (id_b, rect_b) = entries[j];
+            assert_no_overlap(
+                rect_a,
+                rect_b,
+                &format!("{context}:{id_a:?}"),
+                &format!("{context}:{id_b:?}"),
+            );
+        }
+    }
 }
 
 fn assert_button_visible_in_viewport<T>(
@@ -164,528 +111,27 @@ fn assert_button_visible_in_viewport<T>(
     );
 }
 
-const ALL_SCREEN_PANELS: [PanelId; 4] = [
-    PanelId::Spectrum,
-    PanelId::Spectrogram,
-    PanelId::Map,
-    PanelId::Measure,
-];
+fn assert_no_overlap(a: egui::Rect, b: egui::Rect, name_a: &str, name_b: &str) {
+    let overlap = a.intersect(b);
+    let area = overlap.width().max(0.0) * overlap.height().max(0.0);
+    assert!(
+        area <= 1e-2,
+        "sibling panes '{name_a}' ({a:?}) and '{name_b}' ({b:?}) overlap by {area:.2} px²"
+    );
+}
 
-const KEY_DOCK_PANELS: [PanelId; 8] = [
-    PanelId::SpectrumInfo,
-    PanelId::SpectrumRois,
-    PanelId::SpectrogramRois,
-    PanelId::RealTimeValues,
-    PanelId::Detectors,
-    PanelId::Isotopics,
-    PanelId::Console,
-    PanelId::SystemLog,
-];
+fn assert_positive_rect(rect: egui::Rect, label: &str) {
+    assert!(
+        rect.width() > 0.0 && rect.height() > 0.0,
+        "{label} must have positive width & height, got {rect:?}"
+    );
+}
 
 fn first_panel_rect(app: &EguiApp, candidates: &[PanelId]) -> egui::Rect {
     candidates
         .iter()
         .find_map(|p| app.gui.last_panel_rects.get(p).copied())
         .unwrap_or(egui::Rect::NOTHING)
-}
-
-// ===========================================================================
-// Matrix 1: 800×600 (minimum main window)
-// ===========================================================================
-
-#[test]
-fn main_app_800x600_all_screens_and_tabs_positive_non_overlapping_panes() {
-    let tmp = TempDirGuard::new("main_800x600");
-    let app = make_headless_app(tmp.path(), None);
-    let size = egui::vec2(800.0, 600.0);
-
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
-
-    for top in ALL_SCREEN_PANELS {
-        harness.state_mut().gui.focus_or_open_panel(top);
-        harness.run();
-
-        let central = harness.state().gui.last_central_rect;
-        let top_rect = harness
-            .state()
-            .gui
-            .last_panel_rects
-            .get(&top)
-            .copied()
-            .unwrap_or(egui::Rect::NOTHING);
-        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
-
-        assert_positive_rect(central, &format!("800x600 {top:?} central"));
-        assert_positive_rect(top_rect, &format!("800x600 {top:?} top pane"));
-        assert_positive_rect(bottom_rect, &format!("800x600 {top:?} bottom pane"));
-        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
-
-        if top == PanelId::Spectrogram {
-            let bar = harness.state().gui.spectrogram_screen.last_bar_rect;
-            let wf = harness.state().gui.spectrogram_screen.last_waterfall_rect;
-            let lut = harness.state().gui.spectrogram_screen.last_lut_rect;
-            assert_positive_rect(bar, "800x600 spectrogram bar");
-            assert_positive_rect(wf, "800x600 spectrogram waterfall");
-            assert_positive_rect(lut, "800x600 spectrogram lut");
-            assert_no_overlap(bar, wf, "spectrogram_bar", "spectrogram_waterfall");
-            assert_no_overlap(wf, lut, "spectrogram_waterfall", "spectrogram_lut");
-        }
-    }
-
-    harness
-        .state_mut()
-        .gui
-        .focus_or_open_panel(PanelId::Spectrum);
-    for bottom in KEY_DOCK_PANELS {
-        harness.state_mut().gui.focus_or_open_panel(bottom);
-        harness.run();
-
-        let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
-        let bottom_rect = harness
-            .state()
-            .gui
-            .last_panel_rects
-            .get(&bottom)
-            .copied()
-            .unwrap_or(egui::Rect::NOTHING);
-        assert_positive_rect(top_rect, &format!("800x600 {bottom:?} top pane"));
-        assert_positive_rect(bottom_rect, &format!("800x600 {bottom:?} bottom pane"));
-        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
-    }
-}
-
-// ===========================================================================
-// Matrix 2 & 3: 1280×800 (default) and 1920×1080 (large)
-// ===========================================================================
-
-#[test]
-fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
-    let measure_at = |name: &str, size: egui::Vec2| -> (egui::Rect, egui::Rect, egui::Rect) {
-        let tmp = TempDirGuard::new(name);
-        let app = make_headless_app(tmp.path(), None);
-
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-
-        // Render all 4 screens & verify positive non-overlapping panes.
-        for top in ALL_SCREEN_PANELS {
-            harness.state_mut().gui.focus_or_open_panel(top);
-            harness.run();
-            let top_rect = harness
-                .state()
-                .gui
-                .last_panel_rects
-                .get(&top)
-                .copied()
-                .unwrap_or(egui::Rect::NOTHING);
-            let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
-            assert_positive_rect(top_rect, &format!("{name} {top:?} top pane"));
-            assert_positive_rect(bottom_rect, &format!("{name} {top:?} bottom pane"));
-            assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
-        }
-
-        // Render key bottom tabs.
-        for bottom in KEY_DOCK_PANELS {
-            harness.state_mut().gui.focus_or_open_panel(bottom);
-            harness.run();
-            let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
-            let bottom_rect = harness
-                .state()
-                .gui
-                .last_panel_rects
-                .get(&bottom)
-                .copied()
-                .unwrap_or(egui::Rect::NOTHING);
-            assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
-        }
-
-        // Measure Spectrogram bar plot + main shell panes.
-        harness
-            .state_mut()
-            .gui
-            .focus_or_open_panel(PanelId::Spectrogram);
-        harness.run();
-
-        let top_rect = harness
-            .state()
-            .gui
-            .last_panel_rects
-            .get(&PanelId::Spectrogram)
-            .copied()
-            .unwrap_or(egui::Rect::NOTHING);
-        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
-        let bar_rect = harness.state().gui.spectrogram_screen.last_bar_rect;
-        let wf_rect = harness.state().gui.spectrogram_screen.last_waterfall_rect;
-        let lut_rect = harness.state().gui.spectrogram_screen.last_lut_rect;
-
-        let central_h = harness.state().gui.last_central_rect.height();
-        assert!(
-            (100.0..=220.0).contains(&bar_rect.height()),
-            "{name}: spectrogram bar plot height ({}) must be clamped to [100, 220]",
-            bar_rect.height()
-        );
-        assert!(
-            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h.mul_add(0.45, 1e-2),
-            "{name}: bottom dock height ({}) must be proportional (~38%, >= 180px) of ({central_h})",
-            bottom_rect.height()
-        );
-        assert_positive_rect(wf_rect, &format!("{name} waterfall"));
-        assert_positive_rect(lut_rect, &format!("{name} lut"));
-        assert_no_overlap(
-            bar_rect,
-            wf_rect,
-            "spectrogram_bar",
-            "spectrogram_waterfall",
-        );
-        assert_no_overlap(
-            wf_rect,
-            lut_rect,
-            "spectrogram_waterfall",
-            "spectrogram_lut",
-        );
-
-        (top_rect, bottom_rect, bar_rect)
-    };
-
-    let (top_default, bottom_default, _bar_default) =
-        measure_at("main_1280x800", egui::vec2(1280.0, 800.0));
-    let (top_large, bottom_large, _bar_large) =
-        measure_at("main_1920x1080", egui::vec2(1920.0, 1080.0));
-
-    let total_growth = (top_large.height() + bottom_large.height())
-        - (top_default.height() + bottom_default.height());
-    let top_growth = top_large.height() - top_default.height();
-    assert!(
-        top_growth > 0.0 && top_growth >= total_growth * 0.60,
-        "primary workspace must absorb majority of growth from 1280x800 to 1920x1080 \
-         (top_growth={top_growth:.1}, total_growth={total_growth:.1})"
-    );
-}
-
-// ===========================================================================
-// Secondary Windows: 800×600 minimum / default / large & footer visibility
-// ===========================================================================
-
-#[test]
-fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
-    let tmp = TempDirGuard::new("sec_windows_std");
-
-    // 1. Resolution (Resizable: min 720×480, tested at 800×600 and 1280×800)
-    for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
-        let win = ResolutionWindow::new(None);
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, app): &mut (ResolutionWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let _ = w.render_contents(
-                        ui,
-                        app.core.spectrum_manager(),
-                        app.core.io_manager(),
-                        true,
-                    );
-                },
-                (win, app),
-            );
-        harness.run();
-        for label in [
-            "Close",
-            "Assign to Instrument Model",
-            "Assign to Selected Instrument",
-        ] {
-            assert_button_visible_in_viewport(&harness, label, size, "Resolution");
-        }
-    }
-
-    // 2. Efficiency (Resizable: min 860×580, tested at 860×580 and 1280×800)
-    for size in [egui::vec2(860.0, 580.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
-        let mut win = EfficiencyWindow::new(None);
-        win.open();
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, app): &mut (EfficiencyWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let _ = w.render_contents(
-                        ui,
-                        app.core.spectrum_manager(),
-                        app.core.io_manager(),
-                        true,
-                    );
-                },
-                (win, app),
-            );
-        harness.run();
-        // Open a source form so the full body (peaks table + sources toolbar + 4-col form + plot) is active.
-        harness.get_by_label("Add Source").click();
-        harness.run();
-        let controls_rect = harness.state().0.last_controls_rect;
-        let plot_rect = harness.state().0.last_plot_rect;
-        assert_positive_rect(controls_rect, &format!("Efficiency {size:?} controls"));
-        assert_positive_rect(plot_rect, &format!("Efficiency {size:?} plot"));
-        assert_no_overlap(controls_rect, plot_rect, "eff_controls", "eff_plot");
-        assert!(
-            plot_rect.max.x <= size.x + 1.0 && plot_rect.max.y <= size.y + 1.0,
-            "Efficiency {size:?} plot {plot_rect:?} clipped outside viewport {size:?}"
-        );
-        for label in [
-            "Add Source",
-            "Remove Source",
-            "From JSON",
-            "To JSON",
-            "Close",
-            "Assign to Instrument Model",
-            "Assign to Selected Instrument",
-        ] {
-            assert_button_visible_in_viewport(&harness, label, size, "Efficiency");
-        }
-    }
-
-    // 3. Calibration (Resizable: min 720×480, tested at 800×600 and 1280×800)
-    for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
-        let win = CalibrationWindow::new(None);
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, app): &mut (CalibrationWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let _ = w.render_contents(
-                        ui,
-                        app.core.spectrum_manager(),
-                        app.core.io_manager(),
-                        true,
-                    );
-                },
-                (win, app),
-            );
-        harness.run();
-        for label in ["Close", "Assign to spectrum", "Assign to instrument"] {
-            assert_button_visible_in_viewport(&harness, label, size, "Calibration");
-        }
-    }
-
-    // 4. Settings (Resizable: min 600×460, tested at 800×600 and 1280×800)
-    for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
-        let mut dlg = SettingsDialog::new();
-        dlg.open_with(&app.core.settings.read_settings());
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (d, app, modals): &mut (SettingsDialog, EguiApp, Vec<Modal>)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    d.render(
-                        ui,
-                        &app.core.settings,
-                        app.core.theme_manager().expect("theme manager"),
-                        app.core.run_manager(),
-                        modals,
-                    );
-                },
-                (dlg, app, Vec::new()),
-            );
-        harness.run();
-        for label in ["Close", "Apply"] {
-            assert_button_visible_in_viewport(&harness, label, size, "Settings");
-        }
-    }
-
-    // 5. Deconvolution (Fixed: DeconvolutionWindow::BASE_SIZE)
-    {
-        let size = egui::Vec2::from(DeconvolutionWindow::BASE_SIZE);
-        let app = make_headless_app(tmp.path(), None);
-        let win = DeconvolutionWindow::new();
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, app): &mut (DeconvolutionWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let _ = w.render_contents(
-                        ui,
-                        app.core.spectrum_manager(),
-                        app.core.io_manager(),
-                        &app.core.settings,
-                        true,
-                    );
-                },
-                (win, app),
-            );
-        harness.run();
-        for label in ["Close", "Calculate"] {
-            assert_button_visible_in_viewport(&harness, label, size, "Deconvolution");
-        }
-    }
-
-    // 6. Connections Hub USB tab (rendered inside main app overlay)
-    {
-        let size = egui::vec2(800.0, 600.0);
-        let mut app = make_headless_app(tmp.path(), None);
-        app.gui.connections_hub.open_tab(ConnectionTab::Usb);
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-        harness.run();
-        for label in ["Rescan", "Cancel", "Connect"] {
-            assert_button_visible_in_viewport(&harness, label, size, "USB");
-        }
-    }
-}
-
-// ===========================================================================
-// Matrix 4: font_size = 24.0 (large-font scaling, Split stability, Fixed dialogs)
-// ===========================================================================
-
-#[test]
-fn large_font_24_main_app_and_split_never_panic_or_collapse() {
-    let tmp = TempDirGuard::new("font24_main");
-    let app = make_headless_app(tmp.path(), Some(24));
-    let size = egui::vec2(1280.0, 800.0);
-
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                apply_font_size(ui.ctx(), 24.0);
-                app.render_ui(ui);
-            },
-            app,
-        );
-
-    for top in ALL_SCREEN_PANELS {
-        harness.state_mut().gui.focus_or_open_panel(top);
-        harness.run();
-
-        let top_rect = harness
-            .state()
-            .gui
-            .last_panel_rects
-            .get(&top)
-            .copied()
-            .unwrap_or(egui::Rect::NOTHING);
-        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
-        assert_positive_rect(top_rect, &format!("font24 {top:?} top pane"));
-        assert_positive_rect(bottom_rect, &format!("font24 {top:?} bottom pane"));
-        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
-
-        if top == PanelId::Spectrogram {
-            let bar = harness.state().gui.spectrogram_screen.last_bar_rect;
-            let wf = harness.state().gui.spectrogram_screen.last_waterfall_rect;
-            let lut = harness.state().gui.spectrogram_screen.last_lut_rect;
-            assert_positive_rect(bar, "font24 spectrogram bar");
-            assert_positive_rect(wf, "font24 spectrogram waterfall");
-            assert_positive_rect(lut, "font24 spectrogram lut");
-            assert_no_overlap(bar, wf, "spectrogram_bar", "spectrogram_waterfall");
-            assert_no_overlap(wf, lut, "spectrogram_waterfall", "spectrogram_lut");
-        }
-    }
-
-    harness
-        .state_mut()
-        .gui
-        .focus_or_open_panel(PanelId::Spectrum);
-    for bottom in KEY_DOCK_PANELS {
-        harness.state_mut().gui.focus_or_open_panel(bottom);
-        harness.run();
-        let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
-        let bottom_rect = harness
-            .state()
-            .gui
-            .last_panel_rects
-            .get(&bottom)
-            .copied()
-            .unwrap_or(egui::Rect::NOTHING);
-        assert_positive_rect(top_rect, &format!("font24 {bottom:?} top pane"));
-        assert_positive_rect(bottom_rect, &format!("font24 {bottom:?} bottom pane"));
-        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
-    }
-
-    // Stress Split directly under tight 800×600 with font_size = 24.0.
-    let mut split_rects = (
-        egui::Rect::NOTHING,
-        egui::Rect::NOTHING,
-        egui::Rect::NOTHING,
-    );
-    let mut split_harness = Harness::builder()
-        .with_size(egui::vec2(800.0, 600.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, rects: &mut (egui::Rect, egui::Rect, egui::Rect)| {
-                apply_font_size(ui.ctx(), 24.0);
-                Split::vertical("font24_stress_split")
-                    .pane(SizeSpec::Fixed(64.0), ScrollMode::None, |ui| {
-                        rects.0 = ui.max_rect();
-                        ui.label("Header");
-                    })
-                    .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::Vertical, |ui| {
-                        rects.1 = ui.max_rect();
-                        ui.label("Primary");
-                    })
-                    .pane(
-                        SizeSpec::Fraction {
-                            ratio: 0.30,
-                            min: 140.0,
-                            max: Some(260.0),
-                        },
-                        ScrollMode::Vertical,
-                        |ui| {
-                            rects.2 = ui.max_rect();
-                            ui.label("Dock");
-                        },
-                    )
-                    .show(ui);
-            },
-            split_rects,
-        );
-    split_harness.run();
-    split_rects = *split_harness.state();
-    assert_positive_rect(split_rects.0, "font24 split pane 0");
-    assert_positive_rect(split_rects.1, "font24 split pane 1");
-    assert_positive_rect(split_rects.2, "font24 split pane 2");
-    assert_no_overlap(split_rects.0, split_rects.1, "pane_0", "pane_1");
-    assert_no_overlap(split_rects.1, split_rects.2, "pane_1", "pane_2");
 }
 
 #[test]
@@ -920,6 +366,315 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
     }
 }
 
+// ===========================================================================
+// Matrix 4: font_size = 24.0 (large-font scaling, Split stability, Fixed dialogs)
+// ===========================================================================
+
+#[test]
+fn large_font_24_main_app_and_split_never_panic_or_collapse() {
+    let tmp = TempDirGuard::new("font24_main");
+    let app = make_headless_app(tmp.path(), Some(24));
+    let size = egui::vec2(1280.0, 800.0);
+
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                apply_font_size(ui.ctx(), 24.0);
+                app.render_ui(ui);
+            },
+            app,
+        );
+
+    for top in ALL_SCREEN_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(top);
+        harness.run();
+
+        let top_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&top)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
+        assert_positive_rect(top_rect, &format!("font24 {top:?} top pane"));
+        assert_positive_rect(bottom_rect, &format!("font24 {top:?} bottom pane"));
+        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
+
+        if top == PanelId::Spectrogram {
+            let bar = harness.state().gui.spectrogram_screen.last_bar_rect;
+            let wf = harness.state().gui.spectrogram_screen.last_waterfall_rect;
+            let lut = harness.state().gui.spectrogram_screen.last_lut_rect;
+            assert_positive_rect(bar, "font24 spectrogram bar");
+            assert_positive_rect(wf, "font24 spectrogram waterfall");
+            assert_positive_rect(lut, "font24 spectrogram lut");
+            assert_no_overlap(bar, wf, "spectrogram_bar", "spectrogram_waterfall");
+            assert_no_overlap(wf, lut, "spectrogram_waterfall", "spectrogram_lut");
+        }
+    }
+
+    harness
+        .state_mut()
+        .gui
+        .focus_or_open_panel(PanelId::Spectrum);
+    for bottom in KEY_DOCK_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(bottom);
+        harness.run();
+        let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+        let bottom_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&bottom)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        assert_positive_rect(top_rect, &format!("font24 {bottom:?} top pane"));
+        assert_positive_rect(bottom_rect, &format!("font24 {bottom:?} bottom pane"));
+        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
+    }
+
+    // Stress Split directly under tight 800×600 with font_size = 24.0.
+    let mut split_rects = (
+        egui::Rect::NOTHING,
+        egui::Rect::NOTHING,
+        egui::Rect::NOTHING,
+    );
+    let mut split_harness = Harness::builder()
+        .with_size(egui::vec2(800.0, 600.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, rects: &mut (egui::Rect, egui::Rect, egui::Rect)| {
+                apply_font_size(ui.ctx(), 24.0);
+                Split::vertical("font24_stress_split")
+                    .pane(SizeSpec::Fixed(64.0), ScrollMode::None, |ui| {
+                        rects.0 = ui.max_rect();
+                        ui.label("Header");
+                    })
+                    .pane(SizeSpec::Fill { min: 160.0 }, ScrollMode::Vertical, |ui| {
+                        rects.1 = ui.max_rect();
+                        ui.label("Primary");
+                    })
+                    .pane(
+                        SizeSpec::Fraction {
+                            ratio: 0.30,
+                            min: 140.0,
+                            max: Some(260.0),
+                        },
+                        ScrollMode::Vertical,
+                        |ui| {
+                            rects.2 = ui.max_rect();
+                            ui.label("Dock");
+                        },
+                    )
+                    .show(ui);
+            },
+            split_rects,
+        );
+    split_harness.run();
+    split_rects = *split_harness.state();
+    assert_positive_rect(split_rects.0, "font24 split pane 0");
+    assert_positive_rect(split_rects.1, "font24 split pane 1");
+    assert_positive_rect(split_rects.2, "font24 split pane 2");
+    assert_no_overlap(split_rects.0, split_rects.1, "pane_0", "pane_1");
+    assert_no_overlap(split_rects.1, split_rects.2, "pane_1", "pane_2");
+}
+
+// ===========================================================================
+// Matrix 1: 800×600 (minimum main window)
+// ===========================================================================
+
+#[test]
+fn main_app_800x600_all_screens_and_tabs_positive_non_overlapping_panes() {
+    let tmp = TempDirGuard::new("main_800x600");
+    let app = make_headless_app(tmp.path(), None);
+    let size = egui::vec2(800.0, 600.0);
+
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+
+    for top in ALL_SCREEN_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(top);
+        harness.run();
+
+        let central = harness.state().gui.last_central_rect;
+        let top_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&top)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
+
+        assert_positive_rect(central, &format!("800x600 {top:?} central"));
+        assert_positive_rect(top_rect, &format!("800x600 {top:?} top pane"));
+        assert_positive_rect(bottom_rect, &format!("800x600 {top:?} bottom pane"));
+        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
+
+        if top == PanelId::Spectrogram {
+            let bar = harness.state().gui.spectrogram_screen.last_bar_rect;
+            let wf = harness.state().gui.spectrogram_screen.last_waterfall_rect;
+            let lut = harness.state().gui.spectrogram_screen.last_lut_rect;
+            assert_positive_rect(bar, "800x600 spectrogram bar");
+            assert_positive_rect(wf, "800x600 spectrogram waterfall");
+            assert_positive_rect(lut, "800x600 spectrogram lut");
+            assert_no_overlap(bar, wf, "spectrogram_bar", "spectrogram_waterfall");
+            assert_no_overlap(wf, lut, "spectrogram_waterfall", "spectrogram_lut");
+        }
+    }
+
+    harness
+        .state_mut()
+        .gui
+        .focus_or_open_panel(PanelId::Spectrum);
+    for bottom in KEY_DOCK_PANELS {
+        harness.state_mut().gui.focus_or_open_panel(bottom);
+        harness.run();
+
+        let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+        let bottom_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&bottom)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        assert_positive_rect(top_rect, &format!("800x600 {bottom:?} top pane"));
+        assert_positive_rect(bottom_rect, &format!("800x600 {bottom:?} bottom pane"));
+        assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
+    }
+}
+
+// ===========================================================================
+// Matrix 2 & 3: 1280×800 (default) and 1920×1080 (large)
+// ===========================================================================
+
+#[test]
+fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
+    let measure_at = |name: &str, size: egui::Vec2| -> (egui::Rect, egui::Rect, egui::Rect) {
+        let tmp = TempDirGuard::new(name);
+        let app = make_headless_app(tmp.path(), None);
+
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        // Render all 4 screens & verify positive non-overlapping panes.
+        for top in ALL_SCREEN_PANELS {
+            harness.state_mut().gui.focus_or_open_panel(top);
+            harness.run();
+            let top_rect = harness
+                .state()
+                .gui
+                .last_panel_rects
+                .get(&top)
+                .copied()
+                .unwrap_or(egui::Rect::NOTHING);
+            let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
+            assert_positive_rect(top_rect, &format!("{name} {top:?} top pane"));
+            assert_positive_rect(bottom_rect, &format!("{name} {top:?} bottom pane"));
+            assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
+        }
+
+        // Render key bottom tabs.
+        for bottom in KEY_DOCK_PANELS {
+            harness.state_mut().gui.focus_or_open_panel(bottom);
+            harness.run();
+            let top_rect = first_panel_rect(harness.state(), &ALL_SCREEN_PANELS);
+            let bottom_rect = harness
+                .state()
+                .gui
+                .last_panel_rects
+                .get(&bottom)
+                .copied()
+                .unwrap_or(egui::Rect::NOTHING);
+            assert_no_overlap(top_rect, bottom_rect, "top_pane", "bottom_pane");
+        }
+
+        // Measure Spectrogram bar plot + main shell panes.
+        harness
+            .state_mut()
+            .gui
+            .focus_or_open_panel(PanelId::Spectrogram);
+        harness.run();
+
+        let top_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Spectrogram)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        let bottom_rect = first_panel_rect(harness.state(), &KEY_DOCK_PANELS);
+        let bar_rect = harness.state().gui.spectrogram_screen.last_bar_rect;
+        let wf_rect = harness.state().gui.spectrogram_screen.last_waterfall_rect;
+        let lut_rect = harness.state().gui.spectrogram_screen.last_lut_rect;
+
+        let central_h = harness.state().gui.last_central_rect.height();
+        assert!(
+            (100.0..=220.0).contains(&bar_rect.height()),
+            "{name}: spectrogram bar plot height ({}) must be clamped to [100, 220]",
+            bar_rect.height()
+        );
+        assert!(
+            bottom_rect.height() >= 180.0 && bottom_rect.height() <= central_h.mul_add(0.45, 1e-2),
+            "{name}: bottom dock height ({}) must be proportional (~38%, >= 180px) of ({central_h})",
+            bottom_rect.height()
+        );
+        assert_positive_rect(wf_rect, &format!("{name} waterfall"));
+        assert_positive_rect(lut_rect, &format!("{name} lut"));
+        assert_no_overlap(
+            bar_rect,
+            wf_rect,
+            "spectrogram_bar",
+            "spectrogram_waterfall",
+        );
+        assert_no_overlap(
+            wf_rect,
+            lut_rect,
+            "spectrogram_waterfall",
+            "spectrogram_lut",
+        );
+
+        (top_rect, bottom_rect, bar_rect)
+    };
+
+    let (top_default, bottom_default, _bar_default) =
+        measure_at("main_1280x800", egui::vec2(1280.0, 800.0));
+    let (top_large, bottom_large, _bar_large) =
+        measure_at("main_1920x1080", egui::vec2(1920.0, 1080.0));
+
+    let total_growth = (top_large.height() + bottom_large.height())
+        - (top_default.height() + bottom_default.height());
+    let top_growth = top_large.height() - top_default.height();
+    assert!(
+        top_growth > 0.0 && top_growth >= total_growth * 0.60,
+        "primary workspace must absorb majority of growth from 1280x800 to 1920x1080 \
+         (top_growth={top_growth:.1}, total_growth={total_growth:.1})"
+    );
+}
+
 #[test]
 fn main_shell_dock_drag_resize_and_si_mode_lock() {
     let tmp = TempDirGuard::new("main_shell_dock_drag");
@@ -1026,34 +781,259 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
     );
 }
 
-// ===========================================================================
-// Workbench Regression Matrix: Presets, SI Mode, 24 pt Font, Persistence, Overlays
-// ===========================================================================
+fn make_headless_app(dir: &Path, font_size: Option<u32>) -> EguiApp {
+    let paths = Paths::with_overrides(
+        PathOverrides::default()
+            .config(dir.join("cfg"))
+            .appdata(dir.join("app"))
+            .last_opened_dir(dir.to_path_buf()),
+    )
+    .expect("build test paths");
 
-const UNLOCKED_PRESETS: [&str; 4] = ["analysis", "survey", "calibration", "measure"];
-
-fn assert_all_visible_panels_positive_and_non_overlapping(
-    panel_rects: &std::collections::HashMap<PanelId, egui::Rect>,
-    context: &str,
-) {
-    assert!(
-        !panel_rects.is_empty(),
-        "{context}: at least one dock panel must be rendered"
-    );
-    let entries: Vec<(PanelId, egui::Rect)> = panel_rects.iter().map(|(&id, &r)| (id, r)).collect();
-    for &(id, rect) in &entries {
-        assert_positive_rect(rect, &format!("{context} panel {id:?}"));
+    let mut settings_val = Settings::builder()
+        .paths(paths)
+        .build()
+        .expect("build test settings");
+    if let Some(fs) = font_size {
+        settings_val.theme.font_size = fs;
     }
-    for i in 0..entries.len() {
-        for j in (i + 1)..entries.len() {
-            let (id_a, rect_a) = entries[i];
-            let (id_b, rect_b) = entries[j];
-            assert_no_overlap(
-                rect_a,
-                rect_b,
-                &format!("{context}:{id_a:?}"),
-                &format!("{context}:{id_b:?}"),
+    let settings = Arc::new(std::sync::RwLock::new(settings_val));
+
+    let mut sm = SpectrumManager::new(
+        ColorScheme::default(),
+        dir.join("app").join("unique_instrument_library"),
+        Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nuclide_data"
+        )),
+    )
+    .expect("create spectrum manager");
+    sm.create_spectrum("RegSpec", 1024, None, false)
+        .expect("seed spectrum");
+
+    let io = IoManager::from_settings(&settings.read_settings());
+    let rm = RunManager::new(16, PollConfig::default()).expect("create run manager");
+    let mut sg = SpectrogramManager::new();
+    sg.spectrogram_registry.insert("sg_reg".to_string());
+    let log_buffer = Arc::new(LogBuffer::new(100));
+
+    let mut app = EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer);
+    app.gui
+        .spectrogram_data
+        .insert("sg_reg".to_string(), make_sample_spectrogram("sg_reg"));
+    app
+}
+
+fn make_sample_spectrogram(name: &str) -> Arc<WrappedSpectrogramData> {
+    let row0 = Array1::from_vec(vec![1.0, 4.0, 2.0, 0.5]);
+    let row1 = Array1::from_vec(vec![2.0, 8.0, 3.0, 1.0]);
+    Arc::new(WrappedSpectrogramData {
+        db_name: name.to_string(),
+        instrument: "MockDet".to_string(),
+        calibration_coefficients: vec![100.0, 0.0],
+        start_date: 1_700_000_000.0,
+        duration: 65.0,
+        concat: 1,
+        spect_channels: 4,
+        save_interval: 1.0,
+        latest_spectrum: Some(row1.clone()),
+        spectrogram: vec![row0, row1],
+        timestamp_deque: vec![1_700_000_000.0, 1_700_000_010.0],
+        time_delta: 10.0,
+        estimated_dose: 0.25,
+        status: SpectrogramState::Active,
+        gps_queue: vec![None, None],
+        count_rate_queue: vec![10.0, 14.0],
+        dose_rate_queue: vec![0.1, 0.15],
+    })
+}
+
+// ===========================================================================
+// Secondary Windows: 800×600 minimum / default / large & footer visibility
+// ===========================================================================
+
+#[test]
+fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
+    let tmp = TempDirGuard::new("sec_windows_std");
+
+    // 1. Resolution (Resizable: min 720×480, tested at 800×600 and 1280×800)
+    for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
+        let app = make_headless_app(tmp.path(), None);
+        let win = ResolutionWindow::new(None);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, app): &mut (ResolutionWindow, EguiApp)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let _ = w.render_contents(
+                        ui,
+                        app.core.spectrum_manager(),
+                        app.core.io_manager(),
+                        true,
+                    );
+                },
+                (win, app),
             );
+        harness.run();
+        for label in [
+            "Close",
+            "Assign to Instrument Model",
+            "Assign to Selected Instrument",
+        ] {
+            assert_button_visible_in_viewport(&harness, label, size, "Resolution");
+        }
+    }
+
+    // 2. Efficiency (Resizable: min 860×580, tested at 860×580 and 1280×800)
+    for size in [egui::vec2(860.0, 580.0), egui::vec2(1280.0, 800.0)] {
+        let app = make_headless_app(tmp.path(), None);
+        let mut win = EfficiencyWindow::new(None);
+        win.open();
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, app): &mut (EfficiencyWindow, EguiApp)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let _ = w.render_contents(
+                        ui,
+                        app.core.spectrum_manager(),
+                        app.core.io_manager(),
+                        true,
+                    );
+                },
+                (win, app),
+            );
+        harness.run();
+        // Open a source form so the full body (peaks table + sources toolbar + 4-col form + plot) is active.
+        harness.get_by_label("Add Source").click();
+        harness.run();
+        let controls_rect = harness.state().0.last_controls_rect;
+        let plot_rect = harness.state().0.last_plot_rect;
+        assert_positive_rect(controls_rect, &format!("Efficiency {size:?} controls"));
+        assert_positive_rect(plot_rect, &format!("Efficiency {size:?} plot"));
+        assert_no_overlap(controls_rect, plot_rect, "eff_controls", "eff_plot");
+        assert!(
+            plot_rect.max.x <= size.x + 1.0 && plot_rect.max.y <= size.y + 1.0,
+            "Efficiency {size:?} plot {plot_rect:?} clipped outside viewport {size:?}"
+        );
+        for label in [
+            "Add Source",
+            "Remove Source",
+            "From JSON",
+            "To JSON",
+            "Close",
+            "Assign to Instrument Model",
+            "Assign to Selected Instrument",
+        ] {
+            assert_button_visible_in_viewport(&harness, label, size, "Efficiency");
+        }
+    }
+
+    // 3. Calibration (Resizable: min 720×480, tested at 800×600 and 1280×800)
+    for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
+        let app = make_headless_app(tmp.path(), None);
+        let win = CalibrationWindow::new(None);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, app): &mut (CalibrationWindow, EguiApp)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let _ = w.render_contents(
+                        ui,
+                        app.core.spectrum_manager(),
+                        app.core.io_manager(),
+                        true,
+                    );
+                },
+                (win, app),
+            );
+        harness.run();
+        for label in ["Close", "Assign to spectrum", "Assign to instrument"] {
+            assert_button_visible_in_viewport(&harness, label, size, "Calibration");
+        }
+    }
+
+    // 4. Settings (Resizable: min 600×460, tested at 800×600 and 1280×800)
+    for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
+        let app = make_headless_app(tmp.path(), None);
+        let mut dlg = SettingsDialog::new();
+        dlg.open_with(&app.core.settings.read_settings());
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (d, app, modals): &mut (SettingsDialog, EguiApp, Vec<Modal>)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    d.render(
+                        ui,
+                        &app.core.settings,
+                        app.core.theme_manager().expect("theme manager"),
+                        app.core.run_manager(),
+                        modals,
+                    );
+                },
+                (dlg, app, Vec::new()),
+            );
+        harness.run();
+        for label in ["Close", "Apply"] {
+            assert_button_visible_in_viewport(&harness, label, size, "Settings");
+        }
+    }
+
+    // 5. Deconvolution (Fixed: DeconvolutionWindow::BASE_SIZE)
+    {
+        let size = egui::Vec2::from(DeconvolutionWindow::BASE_SIZE);
+        let app = make_headless_app(tmp.path(), None);
+        let win = DeconvolutionWindow::new();
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, app): &mut (DeconvolutionWindow, EguiApp)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let _ = w.render_contents(
+                        ui,
+                        app.core.spectrum_manager(),
+                        app.core.io_manager(),
+                        &app.core.settings,
+                        true,
+                    );
+                },
+                (win, app),
+            );
+        harness.run();
+        for label in ["Close", "Calculate"] {
+            assert_button_visible_in_viewport(&harness, label, size, "Deconvolution");
+        }
+    }
+
+    // 6. Connections Hub USB tab (rendered inside main app overlay)
+    {
+        let size = egui::vec2(800.0, 600.0);
+        let mut app = make_headless_app(tmp.path(), None);
+        app.gui.connections_hub.open_tab(ConnectionTab::Usb);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+        for label in ["Rescan", "Cancel", "Connect"] {
+            assert_button_visible_in_viewport(&harness, label, size, "USB");
         }
     }
 }
@@ -1132,278 +1112,6 @@ fn workbench_all_presets_and_si_mode_across_viewports() {
         assert_all_visible_panels_positive_and_non_overlapping(
             &harness.state().gui.last_panel_rects,
             &format!("{vp_name}/si_exit"),
-        );
-    }
-}
-
-#[test]
-fn workbench_large_font_24_presets_and_ribbon() {
-    for (vp_label, size) in [
-        ("1280x800", egui::vec2(1280.0, 800.0)),
-        ("800x600", egui::vec2(800.0, 600.0)),
-    ] {
-        let tmp = TempDirGuard::new(&format!("wb_font24_presets_{vp_label}"));
-        let app = make_headless_app(tmp.path(), Some(24));
-
-        let mut harness = Harness::builder()
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    apply_font_size(ui.ctx(), 24.0);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-
-        for preset_id in UNLOCKED_PRESETS {
-            assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
-            harness.run();
-
-            let ctx_label = format!("font24/{vp_label}/{preset_id}");
-            assert_all_visible_panels_positive_and_non_overlapping(
-                &harness.state().gui.last_panel_rects,
-                &ctx_label,
-            );
-            for label in [
-                "File",
-                "View",
-                "Options",
-                "Help",
-                "0 dev",
-                "Start",
-                "Search commands & panels (Ctrl+K)",
-                "Choose a Workspace",
-            ] {
-                assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
-            }
-            let start_rect = harness.get_by_label("Start").rect();
-            let search_rect = harness
-                .get_by_label("Search commands & panels (Ctrl+K)")
-                .rect();
-            let ws_rect = harness.get_by_label("Choose a Workspace").rect();
-            assert!(
-                start_rect.max.x <= search_rect.min.x + 1.0,
-                "{ctx_label}: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
-            );
-            assert!(
-                search_rect.max.x <= ws_rect.min.x + 1.0,
-                "{ctx_label}: Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
-            );
-        }
-
-        // Also verify locked SI mode at 24 pt font scale.
-        harness.state_mut().gui.set_si_mode(true);
-        harness.run();
-        assert!(harness.state().gui.workbench.is_locked());
-        assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
-        let measure_rect = harness
-            .state()
-            .gui
-            .last_panel_rects
-            .get(&PanelId::Measure)
-            .copied()
-            .expect("Measure must render in SI mode at 24 pt");
-        assert_positive_rect(measure_rect, &format!("font24/{vp_label}/si_mode Measure"));
-        for label in [
-            "File",
-            "View",
-            "Options",
-            "Help",
-            "0 dev",
-            "Start",
-            "Search commands & panels (Ctrl+K)",
-            "SI Mode",
-            "Exit SI Mode…",
-        ] {
-            assert_button_visible_in_viewport(
-                &harness,
-                label,
-                size,
-                &format!("font24/{vp_label}/si_mode"),
-            );
-        }
-        let start_rect = harness.get_by_label("Start").rect();
-        let search_rect = harness
-            .get_by_label("Search commands & panels (Ctrl+K)")
-            .rect();
-        let si_badge_rect = harness.get_by_label("SI Mode").rect();
-        let exit_si_rect = harness.get_by_label("Exit SI Mode…").rect();
-        assert!(
-            start_rect.max.x <= search_rect.min.x + 1.0,
-            "font24/{vp_label}/si_mode: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
-        );
-        assert!(
-            search_rect.max.x <= si_badge_rect.min.x + 1.0,
-            "font24/{vp_label}/si_mode: Search ({search_rect:?}) must not overlap SI Mode ({si_badge_rect:?})"
-        );
-        assert!(
-            si_badge_rect.max.x <= exit_si_rect.min.x + 1.0,
-            "font24/{vp_label}/si_mode: SI Mode ({si_badge_rect:?}) must not overlap Exit SI Mode… ({exit_si_rect:?})"
-        );
-    }
-}
-
-#[test]
-fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
-    let tmp = TempDirGuard::new("wb_persistence");
-
-    // 1. Create a user preset with an extra docked panel and persist layouts.json.
-    let layouts_path = {
-        let mut app = make_headless_app(tmp.path(), None);
-        let new_id = app.gui.workbench.store.save_current_as("Field Run");
-        app.gui.workbench.focus_or_open(PanelId::PeakFeatures);
-        app.gui.workbench.mark_dirty();
-        app.gui.workbench.save_if_dirty();
-        assert_eq!(app.gui.workbench.store.active_preset_id(), new_id);
-        assert!(app.gui.workbench.layouts_path.exists());
-        let raw_v2 = std::fs::read_to_string(&app.gui.workbench.layouts_path)
-            .expect("read v2 layouts.json");
-        let parsed_v2: serde_json::Value =
-            serde_json::from_str(&raw_v2).expect("parse v2 layouts.json");
-        assert_eq!(
-            parsed_v2.get("schema_version").and_then(serde_json::Value::as_u64),
-            Some(2),
-            "persisted layouts.json must use Craft schema_version 2"
-        );
-        app.gui.workbench.layouts_path.clone()
-    };
-
-    // 2. Reload a fresh EguiApp from the same directory: user preset round-trips cleanly.
-    {
-        let app = make_headless_app(tmp.path(), None);
-        assert_eq!(app.gui.workbench.store.active_preset_id(), "field-run");
-        assert!(app.gui.workbench.is_panel_open(PanelId::PeakFeatures));
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-        harness.run();
-        assert_all_visible_panels_positive_and_non_overlapping(
-            &harness.state().gui.last_panel_rects,
-            "reloaded/field-run",
-        );
-    }
-
-    // 3. Factory reset restores modified built-in presets while preserving user presets,
-    //    and persists the reset cleanly to disk.
-    {
-        let mut wb = WorkbenchState::load(layouts_path.clone());
-        assert!(wb.select_preset("analysis"));
-        wb.focus_or_open(PanelId::Deconvolution);
-        assert!(wb.is_panel_open(PanelId::Deconvolution));
-
-        wb.store.reset_all_built_ins();
-        wb.mark_dirty();
-        wb.save_if_dirty();
-        assert!(!wb.is_panel_open(PanelId::Deconvolution));
-        assert!(
-            wb.store.preset("field-run").is_some(),
-            "reset_all_built_ins must preserve user presets"
-        );
-
-        let reloaded = WorkbenchState::load(layouts_path.clone());
-        assert!(
-            !reloaded.is_panel_open(PanelId::Deconvolution),
-            "factory reset must persist to disk across reload"
-        );
-        assert!(
-            reloaded.store.preset("field-run").is_some(),
-            "user preset must still be preserved after reload"
-        );
-    }
-
-    // 4. Corrupt JSON recovery falls back cleanly to built-in defaults.
-    std::fs::write(&layouts_path, "{ not valid json !!!").expect("write corrupt layouts.json");
-    {
-        let app = make_headless_app(tmp.path(), None);
-        assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
-        assert_eq!(app.gui.workbench.store.presets().len(), 5);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-        harness.run();
-        assert_all_visible_panels_positive_and_non_overlapping(
-            &harness.state().gui.last_panel_rects,
-            "corrupt-recovery/analysis",
-        );
-    }
-
-    // 5. Unsupported schema_version also recovers cleanly to built-in defaults.
-    std::fs::write(
-        &layouts_path,
-        r#"{"schema_version": 999, "active_preset_id": "analysis", "presets": []}"#,
-    )
-    .expect("write unsupported schema layouts.json");
-    let recovered = LayoutStore::load_or_default(&layouts_path);
-    assert_eq!(recovered.active_preset_id(), "analysis");
-    assert_eq!(recovered.presets().len(), 5);
-
-    // 6. Legacy schema_version 1 (pre-Craft egui_dock format) cleanly falls back to v2 defaults
-    //    without panicking and renders all panels in a fresh EguiApp.
-    let legacy_v1_json = r#"{
-        "schema_version": 1,
-        "active_preset_id": "custom-legacy",
-        "presets": [
-            {
-                "id": "custom-legacy",
-                "name": "Custom Legacy",
-                "built_in": false,
-                "locked": false,
-                "dock_state": {
-                    "main_surface": {
-                        "tree": [
-                            { "Leaf": { "rect": { "min": [0.0, 0.0], "max": [1280.0, 800.0] }, "viewport": { "min": [0.0, 0.0], "max": [1280.0, 800.0] }, "tabs": ["Spectrum"], "active": 0 } }
-                        ]
-                    }
-                }
-            }
-        ]
-    }"#;
-    std::fs::write(&layouts_path, legacy_v1_json).expect("write legacy v1 layouts.json");
-    {
-        let recovered_v1 = LayoutStore::load_or_default(&layouts_path);
-        assert_eq!(recovered_v1.active_preset_id(), "analysis");
-        assert_eq!(recovered_v1.presets().len(), 5);
-
-        let app = make_headless_app(tmp.path(), None);
-        assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
-        assert_eq!(app.gui.workbench.store.presets().len(), 5);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, app: &mut EguiApp| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    app.render_ui(ui);
-                },
-                app,
-            );
-        harness.run();
-        assert_all_visible_panels_positive_and_non_overlapping(
-            &harness.state().gui.last_panel_rects,
-            "legacy-v1-fallback/analysis",
         );
     }
 }
@@ -1575,68 +1283,66 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
 }
 
 #[test]
-fn workbench_inactive_deconvolution_error_auto_focuses_or_promotes_in_si_mode() {
-    let tmp = TempDirGuard::new("wb_deconv_error");
-    let app = make_headless_app(tmp.path(), None);
+fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
+    for (label, brightness) in [
+        ("quiet_light", Brightness::Light),
+        ("quiet_dark", Brightness::Dark),
+    ] {
+        let tmp = TempDirGuard::new(&format!("wb_{label}"));
+        let app = make_headless_app(tmp.path(), None);
 
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
+        // Note: intentionally NOT setting MissingGlyphPolicy::Tofu so any missing-glyph
+        // tofu in Craft vector-icon chrome or preset panels would fail the test.
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, app: &mut EguiApp| {
+                    let theme_def = app.core.theme_manager().unwrap().current().clone();
+                    apply_appearance(
+                        ui.ctx(),
+                        &theme_def,
+                        CraftAppearance {
+                            scheme: Scheme::Quiet,
+                            brightness: Some(brightness),
+                            density: Density::Comfortable,
+                        },
+                        13.5,
+                    );
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        for preset_id in UNLOCKED_PRESETS {
+            assert!(
+                harness.state_mut().gui.workbench.select_preset(preset_id),
+                "{label}: built-in preset '{preset_id}' must exist"
+            );
+            harness.run();
+
+            let tokens = tokens_from_ctx(&harness.ctx);
+            assert_eq!(tokens.scheme, Scheme::Quiet);
+            assert_eq!(tokens.brightness, brightness);
+            assert_all_visible_panels_positive_and_non_overlapping(
+                &harness.state().gui.last_panel_rects,
+                &format!("{label}/{preset_id}"),
+            );
+        }
+
+        // Also verify locked SI Mode under Scheme::Quiet + Light/Dark.
+        harness.state_mut().gui.set_si_mode(true);
+        harness.run();
+        assert!(harness.state().gui.workbench.is_locked());
+        assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            &format!("{label}/si_mode"),
         );
-    harness.run();
 
-    // 1. Unlocked preset: Deconvolution is not open; worker error must auto-open/focus it
-    //    so the user can see and dismiss the modal without deadlock.
-    assert!(!harness.state().gui.workbench.is_panel_active(PanelId::Deconvolution));
-    harness
-        .state_mut()
-        .gui
-        .deconvolution_window
-        .set_error_for_test("Response matrix mismatch");
-    harness.run();
-    assert!(
-        harness
-            .state()
-            .gui
-            .workbench
-            .is_panel_active(PanelId::Deconvolution),
-        "worker error on inactive Deconvolution panel must auto-focus/open it when unlocked"
-    );
-    // Dismiss the Deconvolution error modal with Escape.
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    harness.run();
-    assert!(!harness.state().gui.deconvolution_window.has_open_modal());
-
-    // 2. Locked SI Mode: Deconvolution cannot be opened; worker error must be promoted to
-    //    the ROOT modal stack and cleared on deconvolution_window.
-    harness.state_mut().gui.set_si_mode(true);
-    harness.run();
-    assert!(harness.state().gui.workbench.is_locked());
-    harness
-        .state_mut()
-        .gui
-        .deconvolution_window
-        .set_error_for_test("Background worker failed in SI mode");
-    harness.run();
-    assert!(
-        !harness.state().gui.deconvolution_window.has_open_modal(),
-        "local Deconvolution error must be cleared after promotion in SI mode"
-    );
-    assert!(
-        !harness.state().gui.modal_stack.is_empty(),
-        "Deconvolution error must be promoted to ROOT modal_stack in SI mode"
-    );
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    assert!(harness.state().gui.modal_stack.is_empty());
+        harness.state_mut().gui.set_si_mode(false);
+        harness.run();
+    }
 }
 
 #[test]
@@ -1768,6 +1474,77 @@ fn workbench_edit_roi_in_si_mode_and_tabbed_mode_no_deadlock() {
 }
 
 #[test]
+fn workbench_inactive_deconvolution_error_auto_focuses_or_promotes_in_si_mode() {
+    let tmp = TempDirGuard::new("wb_deconv_error");
+    let app = make_headless_app(tmp.path(), None);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // 1. Unlocked preset: Deconvolution is not open; worker error must auto-open/focus it
+    //    so the user can see and dismiss the modal without deadlock.
+    assert!(
+        !harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_active(PanelId::Deconvolution)
+    );
+    harness
+        .state_mut()
+        .gui
+        .deconvolution_window
+        .set_error_for_test("Response matrix mismatch");
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .gui
+            .workbench
+            .is_panel_active(PanelId::Deconvolution),
+        "worker error on inactive Deconvolution panel must auto-focus/open it when unlocked"
+    );
+    // Dismiss the Deconvolution error modal with Escape.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.run();
+    assert!(!harness.state().gui.deconvolution_window.has_open_modal());
+
+    // 2. Locked SI Mode: Deconvolution cannot be opened; worker error must be promoted to
+    //    the ROOT modal stack and cleared on deconvolution_window.
+    harness.state_mut().gui.set_si_mode(true);
+    harness.run();
+    assert!(harness.state().gui.workbench.is_locked());
+    harness
+        .state_mut()
+        .gui
+        .deconvolution_window
+        .set_error_for_test("Background worker failed in SI mode");
+    harness.run();
+    assert!(
+        !harness.state().gui.deconvolution_window.has_open_modal(),
+        "local Deconvolution error must be cleared after promotion in SI mode"
+    );
+    assert!(
+        !harness.state().gui.modal_stack.is_empty(),
+        "Deconvolution error must be promoted to ROOT modal_stack in SI mode"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(harness.state().gui.modal_stack.is_empty());
+}
+
+#[test]
 fn workbench_isotopics_filter_overlay_escape_and_modal_isolation() {
     let tmp = TempDirGuard::new("wb_isotopics_overlay");
     let app = make_headless_app(tmp.path(), None);
@@ -1834,6 +1611,116 @@ fn workbench_isotopics_filter_overlay_escape_and_modal_isolation() {
         !harness.state().gui.isotopics_tab.is_filter_overlay_open(),
         "second Escape must close the Isotopics filter overlay"
     );
+}
+
+#[test]
+fn workbench_large_font_24_presets_and_ribbon() {
+    for (vp_label, size) in [
+        ("1280x800", egui::vec2(1280.0, 800.0)),
+        ("800x600", egui::vec2(800.0, 600.0)),
+    ] {
+        let tmp = TempDirGuard::new(&format!("wb_font24_presets_{vp_label}"));
+        let app = make_headless_app(tmp.path(), Some(24));
+
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    apply_font_size(ui.ctx(), 24.0);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+
+        for preset_id in UNLOCKED_PRESETS {
+            assert!(harness.state_mut().gui.workbench.select_preset(preset_id));
+            harness.run();
+
+            let ctx_label = format!("font24/{vp_label}/{preset_id}");
+            assert_all_visible_panels_positive_and_non_overlapping(
+                &harness.state().gui.last_panel_rects,
+                &ctx_label,
+            );
+            for label in [
+                "File",
+                "View",
+                "Options",
+                "Help",
+                "0 dev",
+                "Start",
+                "Search commands & panels (Ctrl+K)",
+                "Choose a Workspace",
+            ] {
+                assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
+            }
+            let start_rect = harness.get_by_label("Start").rect();
+            let search_rect = harness
+                .get_by_label("Search commands & panels (Ctrl+K)")
+                .rect();
+            let ws_rect = harness.get_by_label("Choose a Workspace").rect();
+            assert!(
+                start_rect.max.x <= search_rect.min.x + 1.0,
+                "{ctx_label}: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+            );
+            assert!(
+                search_rect.max.x <= ws_rect.min.x + 1.0,
+                "{ctx_label}: Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
+            );
+        }
+
+        // Also verify locked SI mode at 24 pt font scale.
+        harness.state_mut().gui.set_si_mode(true);
+        harness.run();
+        assert!(harness.state().gui.workbench.is_locked());
+        assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
+        let measure_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Measure)
+            .copied()
+            .expect("Measure must render in SI mode at 24 pt");
+        assert_positive_rect(measure_rect, &format!("font24/{vp_label}/si_mode Measure"));
+        for label in [
+            "File",
+            "View",
+            "Options",
+            "Help",
+            "0 dev",
+            "Start",
+            "Search commands & panels (Ctrl+K)",
+            "SI Mode",
+            "Exit SI Mode…",
+        ] {
+            assert_button_visible_in_viewport(
+                &harness,
+                label,
+                size,
+                &format!("font24/{vp_label}/si_mode"),
+            );
+        }
+        let start_rect = harness.get_by_label("Start").rect();
+        let search_rect = harness
+            .get_by_label("Search commands & panels (Ctrl+K)")
+            .rect();
+        let si_badge_rect = harness.get_by_label("SI Mode").rect();
+        let exit_si_rect = harness.get_by_label("Exit SI Mode…").rect();
+        assert!(
+            start_rect.max.x <= search_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+        );
+        assert!(
+            search_rect.max.x <= si_badge_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: Search ({search_rect:?}) must not overlap SI Mode ({si_badge_rect:?})"
+        );
+        assert!(
+            si_badge_rect.max.x <= exit_si_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: SI Mode ({si_badge_rect:?}) must not overlap Exit SI Mode… ({exit_si_rect:?})"
+        );
+    }
 }
 
 #[test]
@@ -1990,64 +1877,185 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
 }
 
 #[test]
-fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
-    for (label, brightness) in [
-        ("quiet_light", Brightness::Light),
-        ("quiet_dark", Brightness::Dark),
-    ] {
-        let tmp = TempDirGuard::new(&format!("wb_{label}"));
-        let app = make_headless_app(tmp.path(), None);
+fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
+    let tmp = TempDirGuard::new("wb_persistence");
 
-        // Note: intentionally NOT setting MissingGlyphPolicy::Tofu so any missing-glyph
-        // tofu in Craft vector-icon chrome or preset panels would fail the test.
+    // 1. Create a user preset with an extra docked panel and persist layouts.json.
+    let layouts_path = {
+        let mut app = make_headless_app(tmp.path(), None);
+        let new_id = app.gui.workbench.store.save_current_as("Field Run");
+        app.gui.workbench.focus_or_open(PanelId::PeakFeatures);
+        app.gui.workbench.mark_dirty();
+        app.gui.workbench.save_if_dirty();
+        assert_eq!(app.gui.workbench.store.active_preset_id(), new_id);
+        assert!(app.gui.workbench.layouts_path.exists());
+        let raw_v2 =
+            std::fs::read_to_string(&app.gui.workbench.layouts_path).expect("read v2 layouts.json");
+        let parsed_v2: serde_json::Value =
+            serde_json::from_str(&raw_v2).expect("parse v2 layouts.json");
+        assert_eq!(
+            parsed_v2
+                .get("schema_version")
+                .and_then(serde_json::Value::as_u64),
+            Some(2),
+            "persisted layouts.json must use Craft schema_version 2"
+        );
+        app.gui.workbench.layouts_path.clone()
+    };
+
+    // 2. Reload a fresh EguiApp from the same directory: user preset round-trips cleanly.
+    {
+        let app = make_headless_app(tmp.path(), None);
+        assert_eq!(app.gui.workbench.store.active_preset_id(), "field-run");
+        assert!(app.gui.workbench.is_panel_open(PanelId::PeakFeatures));
+
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
-                move |ui, app: &mut EguiApp| {
-                    let theme_def = app.core.theme_manager().unwrap().current().clone();
-                    apply_appearance(
-                        ui.ctx(),
-                        &theme_def,
-                        CraftAppearance {
-                            scheme: Scheme::Quiet,
-                            brightness: Some(brightness),
-                            density: Density::Comfortable,
-                        },
-                        13.5,
-                    );
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     app.render_ui(ui);
                 },
                 app,
             );
-
-        for preset_id in UNLOCKED_PRESETS {
-            assert!(
-                harness.state_mut().gui.workbench.select_preset(preset_id),
-                "{label}: built-in preset '{preset_id}' must exist"
-            );
-            harness.run();
-
-            let tokens = tokens_from_ctx(&harness.ctx);
-            assert_eq!(tokens.scheme, Scheme::Quiet);
-            assert_eq!(tokens.brightness, brightness);
-            assert_all_visible_panels_positive_and_non_overlapping(
-                &harness.state().gui.last_panel_rects,
-                &format!("{label}/{preset_id}"),
-            );
-        }
-
-        // Also verify locked SI Mode under Scheme::Quiet + Light/Dark.
-        harness.state_mut().gui.set_si_mode(true);
         harness.run();
-        assert!(harness.state().gui.workbench.is_locked());
-        assert_eq!(harness.state().gui.last_panel_rects.len(), 1);
         assert_all_visible_panels_positive_and_non_overlapping(
             &harness.state().gui.last_panel_rects,
-            &format!("{label}/si_mode"),
+            "reloaded/field-run",
+        );
+    }
+
+    // 3. Factory reset restores modified built-in presets while preserving user presets,
+    //    and persists the reset cleanly to disk.
+    {
+        let mut wb = WorkbenchState::load(layouts_path.clone());
+        assert!(wb.select_preset("analysis"));
+        wb.focus_or_open(PanelId::Deconvolution);
+        assert!(wb.is_panel_open(PanelId::Deconvolution));
+
+        wb.store.reset_all_built_ins();
+        wb.mark_dirty();
+        wb.save_if_dirty();
+        assert!(!wb.is_panel_open(PanelId::Deconvolution));
+        assert!(
+            wb.store.preset("field-run").is_some(),
+            "reset_all_built_ins must preserve user presets"
         );
 
-        harness.state_mut().gui.set_si_mode(false);
+        let reloaded = WorkbenchState::load(layouts_path.clone());
+        assert!(
+            !reloaded.is_panel_open(PanelId::Deconvolution),
+            "factory reset must persist to disk across reload"
+        );
+        assert!(
+            reloaded.store.preset("field-run").is_some(),
+            "user preset must still be preserved after reload"
+        );
+    }
+
+    // 4. Corrupt JSON recovery falls back cleanly to built-in defaults.
+    std::fs::write(&layouts_path, "{ not valid json !!!").expect("write corrupt layouts.json");
+    {
+        let app = make_headless_app(tmp.path(), None);
+        assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
+        assert_eq!(app.gui.workbench.store.presets().len(), 5);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
         harness.run();
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            "corrupt-recovery/analysis",
+        );
+    }
+
+    // 5. Unsupported schema_version also recovers cleanly to built-in defaults.
+    std::fs::write(
+        &layouts_path,
+        r#"{"schema_version": 999, "active_preset_id": "analysis", "presets": []}"#,
+    )
+    .expect("write unsupported schema layouts.json");
+    let recovered = LayoutStore::load_or_default(&layouts_path);
+    assert_eq!(recovered.active_preset_id(), "analysis");
+    assert_eq!(recovered.presets().len(), 5);
+
+    // 6. Legacy schema_version 1 (pre-Craft egui_dock format) cleanly falls back to v2 defaults
+    //    without panicking and renders all panels in a fresh EguiApp.
+    let legacy_v1_json = r#"{
+        "schema_version": 1,
+        "active_preset_id": "custom-legacy",
+        "presets": [
+            {
+                "id": "custom-legacy",
+                "name": "Custom Legacy",
+                "built_in": false,
+                "locked": false,
+                "dock_state": {
+                    "main_surface": {
+                        "tree": [
+                            { "Leaf": { "rect": { "min": [0.0, 0.0], "max": [1280.0, 800.0] }, "viewport": { "min": [0.0, 0.0], "max": [1280.0, 800.0] }, "tabs": ["Spectrum"], "active": 0 } }
+                        ]
+                    }
+                }
+            }
+        ]
+    }"#;
+    std::fs::write(&layouts_path, legacy_v1_json).expect("write legacy v1 layouts.json");
+    {
+        let recovered_v1 = LayoutStore::load_or_default(&layouts_path);
+        assert_eq!(recovered_v1.active_preset_id(), "analysis");
+        assert_eq!(recovered_v1.presets().len(), 5);
+
+        let app = make_headless_app(tmp.path(), None);
+        assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
+        assert_eq!(app.gui.workbench.store.presets().len(), 5);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+        assert_all_visible_panels_positive_and_non_overlapping(
+            &harness.state().gui.last_panel_rects,
+            "legacy-v1-fallback/analysis",
+        );
+    }
+}
+
+impl TempDirGuard {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("luracs_layout_reg_{}_{}", name, std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).expect("create test temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
     }
 }

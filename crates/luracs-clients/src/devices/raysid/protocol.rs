@@ -6,14 +6,45 @@ use uuid::{Uuid, uuid};
 
 use crate::driver::DeviceError;
 
-pub const SERVICE_UUID: Uuid = uuid!("49535343-fe7d-4ae5-8fa9-9fafd205e455");
-pub const RX_UUID: Uuid = uuid!("49535343-1e4d-4bd9-ba61-23c647249616");
-pub const TX_UUID: Uuid = uuid!("49535343-8841-43f4-a8d4-ecbe34729bb3");
-
-pub const NUM_CHANNELS: usize = 1800;
-
 /// Maximum payload bytes in a TX2 packet (total framed length = payload + 8 <= 255).
 pub const MAX_TX2_PAYLOAD_LEN: usize = 247;
+
+pub const NUM_CHANNELS: usize = 1800;
+pub const RX_UUID: Uuid = uuid!("49535343-1e4d-4bd9-ba61-23c647249616");
+
+pub const SERVICE_UUID: Uuid = uuid!("49535343-fe7d-4ae5-8fa9-9fafd205e455");
+pub const TX_UUID: Uuid = uuid!("49535343-8841-43f4-a8d4-ecbe34729bb3");
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedCps {
+    pub cps: f64,
+    pub dose_rate: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedMeta {
+    pub counts: u32,
+    pub uptime_secs: f64,
+    pub energy: u32,
+    pub high_energy_counts: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedSpectrumChunk {
+    pub start_ch: usize,
+    pub end_ch: usize,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedStatus {
+    pub battery: u8,
+    pub temperature: f64,
+    pub charging: bool,
+    pub temp_ok: bool,
+    pub channel_full: bool,
+    pub uart_errors: u16,
+}
 
 /// RaySID spectrum energy range presets for reset (`0x10`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,47 +58,49 @@ pub enum EnergyRange {
     High = 2,
 }
 
-impl EnergyRange {
-    /// Canonical setting string matching `settings_schema`.
-    #[must_use]
-    pub const fn as_setting_str(self) -> &'static str {
-        match self {
-            Self::Low => "Low (25-1000 keV)",
-            Self::Mid => "Mid (30-2000 keV)",
-            Self::High => "High (40-3500 keV)",
-        }
-    }
-
-    /// Parse a setting choice string into an `EnergyRange`.
-    #[must_use]
-    pub fn from_setting_str(s: &str) -> Option<Self> {
-        match s {
-            "Low (25-1000 keV)" | "Low" => Some(Self::Low),
-            "Mid (30-2000 keV)" | "Mid" => Some(Self::Mid),
-            "High (40-3500 keV)" | "High" => Some(Self::High),
-            _ => None,
-        }
-    }
+/// Accumulates 1,800-channel spectrum chunks and metadata from RaySID.
+#[derive(Debug, Clone)]
+pub struct SpectrumAccumulator {
+    pub spectrum: Vec<f64>,
+    pub counts: u32,
+    pub uptime_secs: f64,
+    pub energy: u32,
+    pub high_energy_counts: u32,
 }
 
-// ---------------------------------------------------------------------------
-// Checksums & Packet Encoding (TX2)
-// ---------------------------------------------------------------------------
-
-fn calculate_array_crc(data: &[u8]) -> u32 {
-    let mut crc = 0u32;
-    for chunk in data.chunks(4) {
-        let mut word = 0u32;
-        for (i, &b) in chunk.iter().enumerate() {
-            word |= u32::from(b) << (i * 8);
-        }
-        crc = crc.wrapping_add(word);
-    }
-    crc
+struct SpectrumDecodeState<'a> {
+    pos: usize,
+    x: usize,
+    current_value: i32,
+    channel_div: usize,
+    values: &'a mut Vec<f64>,
 }
 
-fn crc2(data: &[u8]) -> u8 {
-    data.iter().fold(0u8, |acc, &b| acc ^ b)
+/// Build a keepalive/tab ping command (`0x12`).
+#[must_use]
+pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
+    let mut data = Vec::with_capacity(6);
+    data.push(0x12);
+    data.push(active_tab);
+    data.extend_from_slice(&unix_secs.to_be_bytes());
+    data
+}
+
+/// Build a spectrum reset + energy range command (`0x10`).
+#[must_use]
+pub const fn build_reset_packet(range: EnergyRange) -> [u8; 2] {
+    [0x10, range as u8]
+}
+
+/// Build a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
+#[must_use]
+pub fn build_spectrum_request(start_ch: u16, end_ch: u16) -> Vec<u8> {
+    let end_excl = end_ch.saturating_add(1);
+    let mut data = Vec::with_capacity(5);
+    data.push(0x3E);
+    data.extend_from_slice(&start_ch.to_be_bytes());
+    data.extend_from_slice(&end_excl.to_be_bytes());
+    data
 }
 
 /// Build a TX2-framed RaySID command packet:
@@ -99,31 +132,20 @@ pub fn build_tx2_packet(data: &[u8]) -> Result<Vec<u8>, DeviceError> {
     Ok(pkt)
 }
 
-/// Build a keepalive/tab ping command (`0x12`).
-#[must_use]
-pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
-    let mut data = Vec::with_capacity(6);
-    data.push(0x12);
-    data.push(active_tab);
-    data.extend_from_slice(&unix_secs.to_be_bytes());
-    data
-}
+// ---------------------------------------------------------------------------
+// Checksums & Packet Encoding (TX2)
+// ---------------------------------------------------------------------------
 
-/// Build a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
-#[must_use]
-pub fn build_spectrum_request(start_ch: u16, end_ch: u16) -> Vec<u8> {
-    let end_excl = end_ch.saturating_add(1);
-    let mut data = Vec::with_capacity(5);
-    data.push(0x3E);
-    data.extend_from_slice(&start_ch.to_be_bytes());
-    data.extend_from_slice(&end_excl.to_be_bytes());
-    data
-}
-
-/// Build a spectrum reset + energy range command (`0x10`).
-#[must_use]
-pub const fn build_reset_packet(range: EnergyRange) -> [u8; 2] {
-    [0x10, range as u8]
+fn calculate_array_crc(data: &[u8]) -> u32 {
+    let mut crc = 0u32;
+    for chunk in data.chunks(4) {
+        let mut word = 0u32;
+        for (i, &b) in chunk.iter().enumerate() {
+            word |= u32::from(b) << (i * 8);
+        }
+        crc = crc.wrapping_add(word);
+    }
+    crc
 }
 
 // ---------------------------------------------------------------------------
@@ -143,43 +165,8 @@ pub fn checksum_decode(data: &[u8]) -> u32 {
     out & 0x00FF_FFFF
 }
 
-/// Verify 24-bit spectrum packet checksum (last 3 bytes LE).
-#[must_use]
-pub fn verify_spectrum_checksum(packet: &[u8]) -> bool {
-    if packet.len() < 6 {
-        return false;
-    }
-    let payload = &packet[..packet.len() - 3];
-    let chk = &packet[packet.len() - 3..];
-    let expected = u32::from(chk[0]) | (u32::from(chk[1]) << 8) | (u32::from(chk[2]) << 16);
-    checksum_decode(payload) == expected
-}
-
-/// Verify CPS packet checksum (`packet[1..len-4]` top 16 bits match `[len-3, len-4]`).
-#[must_use]
-pub fn verify_cps_checksum(packet: &[u8]) -> bool {
-    if packet.len() < 6 {
-        return false;
-    }
-    let payload = &packet[1..packet.len() - 4];
-    let calc = checksum_decode(payload);
-    let calc_b0 = ((calc >> 16) & 0xFF) as u8;
-    let calc_b1 = ((calc >> 8) & 0xFF) as u8;
-    let exp_b1 = packet[packet.len() - 4];
-    let exp_b0 = packet[packet.len() - 3];
-    calc_b0 == exp_b0 && calc_b1 == exp_b1
-}
-
-fn unpack_value(v: u16) -> f64 {
-    let mult10 = u32::from(v / 6000);
-    let res = f64::from(v % 6000);
-    res * 10.0_f64.powi(mult10 as i32)
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecodedCps {
-    pub cps: f64,
-    pub dose_rate: f64,
+fn crc2(data: &[u8]) -> u8 {
+    data.iter().fold(0u8, |acc, &b| acc ^ b)
 }
 
 /// Decode a `0x17` CPS / Dose Rate packet.
@@ -215,49 +202,6 @@ pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecodedStatus {
-    pub battery: u8,
-    pub temperature: f64,
-    pub charging: bool,
-    pub temp_ok: bool,
-    pub channel_full: bool,
-    pub uart_errors: u16,
-}
-
-/// Decode a `0x02` status packet.
-#[must_use]
-pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
-    if data.len() < 14 {
-        return None;
-    }
-    let temp_raw = u16::from_le_bytes([data[2], data[3]]);
-    let temperature = f64::from(temp_raw) / 10.0 - 100.0;
-    let battery = (u16::from_le_bytes([data[4], data[5]]) & 0xFF) as u8;
-    let charging = (data[6] & 0x01) != 0;
-    let state = data[11];
-    let temp_ok = (state & 0x01) != 0;
-    let channel_full = (state & 0x02) != 0;
-    let uart_errors = u16::from_le_bytes([data[12], data[13]]);
-
-    Some(DecodedStatus {
-        battery,
-        temperature,
-        charging,
-        temp_ok,
-        channel_full,
-        uart_errors,
-    })
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecodedMeta {
-    pub counts: u32,
-    pub uptime_secs: f64,
-    pub energy: u32,
-    pub high_energy_counts: u32,
-}
-
 /// Decode a `0x01` spectrum metadata packet.
 #[must_use]
 pub fn decode_meta_packet(data: &[u8]) -> Option<DecodedMeta> {
@@ -277,13 +221,6 @@ pub fn decode_meta_packet(data: &[u8]) -> Option<DecodedMeta> {
         energy,
         high_energy_counts,
     })
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DecodedSpectrumChunk {
-    pub start_ch: usize,
-    pub end_ch: usize,
-    pub values: Vec<f64>,
 }
 
 /// Decode a `0x30`, `0x31`, or `0x32` compressed spectrum chunk packet.
@@ -354,30 +291,157 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     })
 }
 
-struct SpectrumDecodeState<'a> {
-    pos: usize,
-    x: usize,
-    current_value: i32,
-    channel_div: usize,
-    values: &'a mut Vec<f64>,
+/// Decode a `0x02` status packet.
+#[must_use]
+pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
+    if data.len() < 14 {
+        return None;
+    }
+    let temp_raw = u16::from_le_bytes([data[2], data[3]]);
+    let temperature = f64::from(temp_raw) / 10.0 - 100.0;
+    let battery = (u16::from_le_bytes([data[4], data[5]]) & 0xFF) as u8;
+    let charging = (data[6] & 0x01) != 0;
+    let state = data[11];
+    let temp_ok = (state & 0x01) != 0;
+    let channel_full = (state & 0x02) != 0;
+    let uart_errors = u16::from_le_bytes([data[12], data[13]]);
+
+    Some(DecodedStatus {
+        battery,
+        temperature,
+        charging,
+        temp_ok,
+        channel_full,
+        uart_errors,
+    })
+}
+
+fn unpack_value(v: u16) -> f64 {
+    let mult10 = u32::from(v / 6000);
+    let res = f64::from(v % 6000);
+    res * 10.0_f64.powi(mult10 as i32)
+}
+
+/// Verify CPS packet checksum (`packet[1..len-4]` top 16 bits match `[len-3, len-4]`).
+#[must_use]
+pub fn verify_cps_checksum(packet: &[u8]) -> bool {
+    if packet.len() < 6 {
+        return false;
+    }
+    let payload = &packet[1..packet.len() - 4];
+    let calc = checksum_decode(payload);
+    let calc_b0 = ((calc >> 16) & 0xFF) as u8;
+    let calc_b1 = ((calc >> 8) & 0xFF) as u8;
+    let exp_b1 = packet[packet.len() - 4];
+    let exp_b0 = packet[packet.len() - 3];
+    calc_b0 == exp_b0 && calc_b1 == exp_b1
+}
+
+/// Verify 24-bit spectrum packet checksum (last 3 bytes LE).
+#[must_use]
+pub fn verify_spectrum_checksum(packet: &[u8]) -> bool {
+    if packet.len() < 6 {
+        return false;
+    }
+    let payload = &packet[..packet.len() - 3];
+    let chk = &packet[packet.len() - 3..];
+    let expected = u32::from(chk[0]) | (u32::from(chk[1]) << 8) | (u32::from(chk[2]) << 16);
+    checksum_decode(payload) == expected
+}
+
+impl EnergyRange {
+    /// Canonical setting string matching `settings_schema`.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::Low => "Low (25-1000 keV)",
+            Self::Mid => "Mid (30-2000 keV)",
+            Self::High => "High (40-3500 keV)",
+        }
+    }
+
+    /// Parse a setting choice string into an `EnergyRange`.
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "Low (25-1000 keV)" | "Low" => Some(Self::Low),
+            "Mid (30-2000 keV)" | "Mid" => Some(Self::Mid),
+            "High (40-3500 keV)" | "High" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
+impl SpectrumAccumulator {
+    pub fn insert(&mut self, chunk: &DecodedSpectrumChunk) {
+        if (chunk.start_ch == 0 && chunk.end_ch == 0) || chunk.start_ch >= self.spectrum.len() {
+            return;
+        }
+        let end = chunk.end_ch.min(self.spectrum.len());
+        let len = end.saturating_sub(chunk.start_ch).min(chunk.values.len());
+        self.spectrum[chunk.start_ch..chunk.start_ch + len].copy_from_slice(&chunk.values[..len]);
+    }
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            spectrum: vec![0.0; NUM_CHANNELS],
+            counts: 0,
+            uptime_secs: 0.0,
+            energy: 0,
+            high_energy_counts: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.spectrum.fill(0.0);
+        self.counts = 0;
+        self.uptime_secs = 0.0;
+        self.energy = 0;
+        self.high_energy_counts = 0;
+    }
+
+    pub const fn update_meta(&mut self, meta: &DecodedMeta) {
+        self.counts = meta.counts;
+        self.uptime_secs = meta.uptime_secs;
+        self.energy = meta.energy;
+        self.high_energy_counts = meta.high_energy_counts;
+    }
+}
+
+impl Default for SpectrumAccumulator {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SpectrumDecodeState<'_> {
-    fn push_div(&mut self) -> bool {
-        let scaled = (f64::from(self.current_value) / (self.channel_div as f64)).max(0.0);
-        for _ in 0..self.channel_div {
-            if self.x >= NUM_CHANNELS {
-                return false;
+    fn decode_12bit_deltas(&mut self, pkt: &[u8], point_amount: usize) -> Option<()> {
+        let mut count = 0;
+        while count < point_amount {
+            if self.pos + 1 >= pkt.len() {
+                return None;
             }
-            self.values.push(scaled);
-            self.x += 1;
-        }
-        true
-    }
+            let mut diff1 = (i32::from(pkt[self.pos]) << 4) | (i32::from(pkt[self.pos + 1]) >> 4);
+            if diff1 >= 0x800 {
+                diff1 -= 0x1000;
+            }
+            self.push_delta(diff1)?;
+            count += 1;
+            self.pos += 2;
 
-    fn push_delta(&mut self, diff: i32) -> Option<()> {
-        self.current_value = self.current_value.checked_add(diff)?;
-        if self.push_div() { Some(()) } else { None }
+            if count < point_amount {
+                let byte = *pkt.get(self.pos)?;
+                let mut diff2 = ((i32::from(pkt[self.pos - 1]) & 0x0F) << 8) | i32::from(byte);
+                if diff2 >= 0x800 {
+                    diff2 -= 0x1000;
+                }
+                self.push_delta(diff2)?;
+                count += 1;
+                self.pos += 1;
+            }
+        }
+        Some(())
     }
 
     fn decode_delta_block(
@@ -454,84 +518,20 @@ impl SpectrumDecodeState<'_> {
         Some(())
     }
 
-    fn decode_12bit_deltas(&mut self, pkt: &[u8], point_amount: usize) -> Option<()> {
-        let mut count = 0;
-        while count < point_amount {
-            if self.pos + 1 >= pkt.len() {
-                return None;
+    fn push_delta(&mut self, diff: i32) -> Option<()> {
+        self.current_value = self.current_value.checked_add(diff)?;
+        if self.push_div() { Some(()) } else { None }
+    }
+
+    fn push_div(&mut self) -> bool {
+        let scaled = (f64::from(self.current_value) / (self.channel_div as f64)).max(0.0);
+        for _ in 0..self.channel_div {
+            if self.x >= NUM_CHANNELS {
+                return false;
             }
-            let mut diff1 = (i32::from(pkt[self.pos]) << 4) | (i32::from(pkt[self.pos + 1]) >> 4);
-            if diff1 >= 0x800 {
-                diff1 -= 0x1000;
-            }
-            self.push_delta(diff1)?;
-            count += 1;
-            self.pos += 2;
-
-            if count < point_amount {
-                let byte = *pkt.get(self.pos)?;
-                let mut diff2 = ((i32::from(pkt[self.pos - 1]) & 0x0F) << 8) | i32::from(byte);
-                if diff2 >= 0x800 {
-                    diff2 -= 0x1000;
-                }
-                self.push_delta(diff2)?;
-                count += 1;
-                self.pos += 1;
-            }
+            self.values.push(scaled);
+            self.x += 1;
         }
-        Some(())
-    }
-}
-
-/// Accumulates 1,800-channel spectrum chunks and metadata from RaySID.
-#[derive(Debug, Clone)]
-pub struct SpectrumAccumulator {
-    pub spectrum: Vec<f64>,
-    pub counts: u32,
-    pub uptime_secs: f64,
-    pub energy: u32,
-    pub high_energy_counts: u32,
-}
-
-impl Default for SpectrumAccumulator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SpectrumAccumulator {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            spectrum: vec![0.0; NUM_CHANNELS],
-            counts: 0,
-            uptime_secs: 0.0,
-            energy: 0,
-            high_energy_counts: 0,
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.spectrum.fill(0.0);
-        self.counts = 0;
-        self.uptime_secs = 0.0;
-        self.energy = 0;
-        self.high_energy_counts = 0;
-    }
-
-    pub fn insert(&mut self, chunk: &DecodedSpectrumChunk) {
-        if (chunk.start_ch == 0 && chunk.end_ch == 0) || chunk.start_ch >= self.spectrum.len() {
-            return;
-        }
-        let end = chunk.end_ch.min(self.spectrum.len());
-        let len = end.saturating_sub(chunk.start_ch).min(chunk.values.len());
-        self.spectrum[chunk.start_ch..chunk.start_ch + len].copy_from_slice(&chunk.values[..len]);
-    }
-
-    pub const fn update_meta(&mut self, meta: &DecodedMeta) {
-        self.counts = meta.counts;
-        self.uptime_secs = meta.uptime_secs;
-        self.energy = meta.energy;
-        self.high_energy_counts = meta.high_energy_counts;
+        true
     }
 }

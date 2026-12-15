@@ -39,14 +39,309 @@ use luracs_domain::{EmissionSummary, NuclideView};
 use luracs_numerics::{PeakFinderConfig, PeakSearchDiagnostics, find_peaks_with_config};
 
 const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
+const MAX_MANUAL_WINDOW: usize = 1001;
+/// Smallest / largest manual Savitzky-Golay window (both odd).
+const MIN_MANUAL_WINDOW: usize = 5;
 const ROW_HEIGHT: f32 = 22.0;
 
 // ===========================================================================
-// Helpers
+// Peak-search input helpers
 // ===========================================================================
 
-fn nuclide_display_name(nuclide: NuclideView<'_>) -> String {
-    nuclide.id().to_name()
+/// Allowed range of the sensitivity (σ) control.
+const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
+
+// ===========================================================================
+// Debug view
+// ===========================================================================
+
+pub struct DebugViewState {
+    spectrum_plot: Option<Plot1D>,
+    d1_plot: Option<Plot1D>,
+    d2_plot: Option<Plot1D>,
+
+    spectrum_y: Option<Vec<f64>>,
+    diagnostics: Option<PeakSearchDiagnostics>,
+    peaks: Option<Vec<(usize, usize, usize)>>,
+    #[cfg(test)]
+    last_plot_rects: [egui::Rect; 3],
+}
+
+pub struct IsotopicsTab {
+    /// Search filter (fuzzy finder + element + keV energy search).
+    pub filter: String,
+    last_filter: String,
+    /// Active structured filter options applied live to the nuclide list.
+    pub filter_options: NuclideFilterOptions,
+    /// Whether the floating filter popover menu is open.
+    pub filter_menu_open: bool,
+    all_rows: Vec<RowItem>,
+    filtered_rows: Vec<usize>,
+
+    /// Nuclide whose details are shown in the info pane.
+    pub selected_info: Option<NuclideId>,
+    cached_info_id: Option<NuclideId>,
+    cached_info_text: String,
+
+    /// Per-nuclide line color, persists across frames and survives
+    /// deselect/reselect.
+    pub nuclide_colors: HashMap<NuclideId, Color32>,
+    /// Per-decay-chain "all members selected" state.
+    pub chain_checked: HashMap<String, bool>,
+
+    /// Spectrum the peak finder operates on. `None` means "first available".
+    pub search_spectrum: Option<String>,
+    /// Detection threshold in σ (`PeakFinderConfig::sensitivity_sigma`).
+    pub sensitivity_sigma: f64,
+    /// Attempt to split broadened two-peak blends.
+    pub split_blends: bool,
+    /// Use a fixed Savitzky-Golay window instead of automatic multi-scale.
+    pub manual_window_enabled: bool,
+    /// Channels in the manual Savitzky-Golay window (odd, ≥ 5).
+    pub search_window_length: usize,
+
+    pub debug: DebugViewState,
+    pub gui_actions: crate::gui::GuiActionQueue,
+    #[cfg(test)]
+    last_left_pane_rect: egui::Rect,
+    #[cfg(test)]
+    last_filter_popover_rect: egui::Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MinHalfLifeFilter {
+    #[default]
+    Any,
+    OneSecond,
+    OneMinute,
+    OneHour,
+    OneDay,
+    OneYear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NuclideFilterOptions {
+    pub source: SourceFilter,
+    pub radiation: RadiationFilter,
+    pub min_half_life: MinHalfLifeFilter,
+    pub include_isomers: bool,
+    pub include_chains: bool,
+    pub hide_no_emissions: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RadiationFilter {
+    #[default]
+    All,
+    Photons,
+    Gamma,
+    XRay,
+    Alpha,
+    Beta,
+}
+
+// ===========================================================================
+// Tab state
+// ===========================================================================
+
+#[derive(Clone, Debug)]
+enum RowItem {
+    Nuclide {
+        id: NuclideId,
+        display: String,
+        compact_lower: String,
+        element_lower: String,
+        source: DataSource,
+        half_life_s: f64,
+        has_photons: bool,
+        has_gamma: bool,
+        has_xray: bool,
+        has_alpha: bool,
+        has_beta: bool,
+        emissions_count: usize,
+    },
+    Chain {
+        name: String,
+        compact_lower: String,
+        label: String,
+    },
+}
+
+// ===========================================================================
+// Filter menu options
+// ===========================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SourceFilter {
+    #[default]
+    All,
+    DdepOnly,
+    EnsdfWithEmissions,
+}
+
+/// Build the peak-search input (`y`, optional per-channel variance) in
+/// count space.
+///
+/// With `bkg_sub` and a usable background this is the live-time-scaled net
+/// spectrum `fg - s·bg` with `Var = fg + s²·bg`, `s = fg_lt / bg_lt` (the
+/// same scaling as the Gaussian fitter's `prepare_fit_data`). Otherwise —
+/// including a missing background or non-positive live times — it falls back
+/// to raw foreground counts with no variance (Poisson assumed downstream).
+fn build_search_input(
+    spectrum: &luracs_domain::Spectrum,
+    bkg_sub: bool,
+) -> (Vec<f64>, Option<Vec<f64>>) {
+    let Some(fg) = spectrum.foreground.as_ref() else {
+        return (vec![0.0; spectrum.channels], None);
+    };
+    let fg_y = fg.y_axis.to_vec();
+    if !bkg_sub {
+        return (fg_y, None);
+    }
+    match spectrum.background.as_ref() {
+        Some(bg) if fg.live_time > 0.0 && bg.live_time > 0.0 && bg.y_axis.len() == fg_y.len() => {
+            let scale = fg.live_time / bg.live_time;
+            let scale_sq = scale * scale;
+            let (y_net, var): (Vec<f64>, Vec<f64>) = fg_y
+                .iter()
+                .zip(bg.y_axis.iter())
+                .map(|(&f, &b)| {
+                    (
+                        b.mul_add(-scale, f),
+                        b.max(0.0).mul_add(scale_sq, f.max(0.0)),
+                    )
+                })
+                .unzip();
+            (y_net, Some(var))
+        }
+        Some(_) => {
+            tracing::warn!(
+                "Peak search: background unusable (live time or length mismatch); \
+                 searching foreground counts"
+            );
+            (fg_y, None)
+        }
+        None => (fg_y, None),
+    }
+}
+
+/// Filter and relevance-rank rows for the Isotopics search bar using `nucleo-matcher`
+/// (Helix editor's fuzzy matcher) combined with structured filters, nuclear-domain boosts,
+/// and keV energy search.
+fn filter_and_rank_rows(
+    all_rows: &[RowItem],
+    raw_query: &str,
+    opts: NuclideFilterOptions,
+    nuclide_library: &NuclideLibrary,
+) -> Vec<usize> {
+    let query = raw_query.trim();
+    if query.is_empty() {
+        return all_rows
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, row)| row_matches_options(row, opts).then_some(idx))
+            .collect();
+    }
+
+    // 1. Energy search mode (e.g. "661.7", "662 kev", "@59.5", "1460")
+    if let Some((target_kev, half_width)) = parse_energy_query(query) {
+        let hits = nuclide_library.emissions_in_window(target_kev, half_width, Some(0.5), true);
+        let mut best_by_id: HashMap<NuclideId, i64> = HashMap::new();
+        for (nuclide, source, emission) in hits {
+            let dist_norm = (emission.energy_kev.value - target_kev).abs() / half_width;
+            let inten_bonus = (emission.intensity_pct.value.clamp(0.0, 200.0) / 100.0).sqrt();
+            let ddep_bonus = if source == DataSource::Ddep { 0.0 } else { 0.6 };
+            let score = ((0.55f64.mul_add(-inten_bonus, dist_norm) + ddep_bonus) * 10_000.0) as i64;
+            best_by_id
+                .entry(nuclide)
+                .and_modify(|s| {
+                    if score < *s {
+                        *s = score;
+                    }
+                })
+                .or_insert(score);
+        }
+        let mut scored: Vec<(i64, usize)> = all_rows
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, row)| {
+                if !row_matches_options(row, opts) {
+                    return None;
+                }
+                match row {
+                    RowItem::Nuclide { id, .. } => best_by_id.get(id).map(|&s| (s, idx)),
+                    RowItem::Chain { .. } => None,
+                }
+            })
+            .collect();
+        scored.sort_by_key(|&(score, idx)| (score, idx));
+        return scored.into_iter().map(|(_, idx)| idx).collect();
+    }
+
+    // 2. Nuclide / element / chain fuzzy search powered by `nucleo-matcher`
+    let parsed_id = NuclideId::parse(query).ok();
+    let parsed_element = Element::from_name_or_symbol(query);
+    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+    let mut matcher = NucleoMatcher::new(NucleoConfig::DEFAULT);
+    let mut buf = Vec::new();
+
+    // Sort key: (tier, non_ddep, no_photons, Reverse(nucleo_score), original_idx)
+    let mut scored: Vec<(u8, u8, u8, std::cmp::Reverse<u32>, usize)> = Vec::new();
+    for (idx, row) in all_rows.iter().enumerate() {
+        if !row_matches_options(row, opts) {
+            continue;
+        }
+        match row {
+            RowItem::Nuclide {
+                id,
+                display,
+                compact_lower,
+                element_lower,
+                source,
+                has_photons,
+                ..
+            } => {
+                let non_ddep = u8::from(*source != DataSource::Ddep);
+                let no_photons = u8::from(!*has_photons);
+
+                if parsed_id == Some(*id) {
+                    scored.push((0, non_ddep, no_photons, std::cmp::Reverse(u32::MAX), idx));
+                    continue;
+                }
+                if parsed_element == Some(id.element()) {
+                    scored.push((
+                        1,
+                        non_ddep,
+                        no_photons,
+                        std::cmp::Reverse(u32::from(u16::MAX - id.a())),
+                        idx,
+                    ));
+                    continue;
+                }
+
+                let s1 = pattern.score(Utf32Str::new(display, &mut buf), &mut matcher);
+                let s2 = pattern.score(Utf32Str::new(compact_lower, &mut buf), &mut matcher);
+                let s3 = pattern.score(Utf32Str::new(element_lower, &mut buf), &mut matcher);
+                if let Some(best) = [s1, s2, s3].into_iter().flatten().max() {
+                    scored.push((2, non_ddep, no_photons, std::cmp::Reverse(best), idx));
+                }
+            }
+            RowItem::Chain {
+                name,
+                compact_lower,
+                ..
+            } => {
+                let s1 = pattern.score(Utf32Str::new(name, &mut buf), &mut matcher);
+                let s2 = pattern.score(Utf32Str::new(compact_lower, &mut buf), &mut matcher);
+                if let Some(best) = [s1, s2].into_iter().flatten().max() {
+                    scored.push((2, 0, 0, std::cmp::Reverse(best), idx));
+                }
+            }
+        }
+    }
+
+    scored.sort_unstable();
+    scored.into_iter().map(|(_, _, _, _, idx)| idx).collect()
 }
 
 fn format_emissions(emissions: &[EmissionSummary]) -> String {
@@ -146,22 +441,198 @@ fn format_nuclide_info(n: NuclideView<'_>) -> String {
 }
 
 // ===========================================================================
-// Debug view
+// Helpers
 // ===========================================================================
 
-pub struct DebugViewState {
-    spectrum_plot: Option<Plot1D>,
-    d1_plot: Option<Plot1D>,
-    d2_plot: Option<Plot1D>,
+fn nuclide_display_name(nuclide: NuclideView<'_>) -> String {
+    nuclide.id().to_name()
+}
 
-    spectrum_y: Option<Vec<f64>>,
-    diagnostics: Option<PeakSearchDiagnostics>,
-    peaks: Option<Vec<(usize, usize, usize)>>,
-    #[cfg(test)]
-    last_plot_rects: [egui::Rect; 3],
+// ===========================================================================
+// Tests
+// ===========================================================================
+
+// ===========================================================================
+// Fuzzy finder & energy search
+// ===========================================================================
+
+/// Parse an energy query into `(energy_kev, half_width_kev)`.
+///
+/// Matches:
+/// - Explicit prefix: `@661.7`, `~662`, `@59.5`
+/// - Explicit unit suffix: `662 kev`, `661.7kev`, `59.5 keV`
+/// - Bare decimal number (e.g. `59.5`, `661.7`, `1332.5`) or bare integer `> 300`
+///   (above the highest nuclear mass number `A = 294`, e.g. `662`, `1460`, `2614`).
+fn parse_energy_query(raw: &str) -> Option<(f64, f64)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_lowercase();
+    let explicit_prefix = lower.starts_with('@') || lower.starts_with('~');
+    let after_prefix = lower.trim_start_matches(['@', '~']).trim();
+    let explicit_unit = after_prefix.ends_with("kev");
+    let num_str = after_prefix
+        .strip_suffix("kev")
+        .unwrap_or(after_prefix)
+        .trim();
+
+    let energy = num_str.parse::<f64>().ok()?;
+    if !energy.is_finite() || energy <= 0.0 {
+        return None;
+    }
+    let is_decimal = num_str.contains('.');
+    if !(explicit_prefix || explicit_unit || is_decimal || energy > 300.0) {
+        return None;
+    }
+    let half_width = if is_decimal {
+        (energy * 0.008).clamp(1.5, 5.0)
+    } else {
+        (energy * 0.015).clamp(3.0, 15.0)
+    };
+    Some((energy, half_width))
+}
+
+fn render_one_plot(
+    plot: &mut Plot1D,
+    y_data: Option<&[f64]>,
+    peaks: Option<&[(usize, usize, usize)]>,
+    ui: &mut egui::Ui,
+) {
+    plot.clear();
+    plot.set_graph_y_label("", YAxis::Left);
+    plot.set_x_min_pos(Some(0.0));
+
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    if let Some(y) = y_data {
+        let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
+        plot.add_curve(&x, y, tokens.colors.text.primary);
+    }
+    if let Some(peaks) = peaks {
+        let (left_col, center_col, right_col) = if tokens.dark_mode {
+            (Color32::RED, Color32::LIGHT_BLUE, Color32::GREEN)
+        } else {
+            (
+                tokens.colors.status.error,
+                tokens.colors.accent.accent,
+                tokens.colors.status.success,
+            )
+        };
+        for (le, ce, re) in peaks {
+            for (x, color) in [
+                (*le as f64, left_col),
+                (*ce as f64, center_col),
+                (*re as f64, right_col),
+            ] {
+                add_vline(plot, VLine::solid(x, color, 1.5));
+            }
+        }
+    }
+    plot.show(ui);
+}
+
+fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
+    match row {
+        RowItem::Chain { .. } => opts.include_chains,
+        RowItem::Nuclide {
+            id,
+            source,
+            half_life_s,
+            has_photons,
+            has_gamma,
+            has_xray,
+            has_alpha,
+            has_beta,
+            emissions_count,
+            ..
+        } => {
+            if !opts.include_isomers && !id.is_ground_state() {
+                return false;
+            }
+            if opts.hide_no_emissions && *emissions_count == 0 {
+                return false;
+            }
+            match opts.source {
+                SourceFilter::All => {}
+                SourceFilter::DdepOnly => {
+                    if *source != DataSource::Ddep {
+                        return false;
+                    }
+                }
+                SourceFilter::EnsdfWithEmissions => {
+                    if !matches!(*source, DataSource::Ddep | DataSource::Ensdf) {
+                        return false;
+                    }
+                }
+            }
+            match opts.radiation {
+                RadiationFilter::All => {}
+                RadiationFilter::Photons => {
+                    if !*has_photons {
+                        return false;
+                    }
+                }
+                RadiationFilter::Gamma => {
+                    if !*has_gamma {
+                        return false;
+                    }
+                }
+                RadiationFilter::XRay => {
+                    if !*has_xray {
+                        return false;
+                    }
+                }
+                RadiationFilter::Alpha => {
+                    if !*has_alpha {
+                        return false;
+                    }
+                }
+                RadiationFilter::Beta => {
+                    if !*has_beta {
+                        return false;
+                    }
+                }
+            }
+            let min_hl = opts.min_half_life.min_seconds();
+            !(min_hl > 0.0 && (half_life_s.is_nan() || *half_life_s < min_hl))
+        }
+    }
+}
+
+/// Snap a dragged/typed window length to an odd value in
+/// `MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW`, rounding in the direction the
+/// user moved (so stepping down from 7 lands on 5, not back on 7).
+fn snap_odd_window(requested: f64, previous: usize) -> usize {
+    let lo = MIN_MANUAL_WINDOW as f64;
+    let hi = MAX_MANUAL_WINDOW as f64;
+    let v = if requested.is_finite() {
+        requested.clamp(lo, hi)
+    } else {
+        previous as f64
+    };
+    let mut n = if v < previous as f64 {
+        v.floor()
+    } else {
+        v.ceil()
+    } as usize;
+    if n.is_multiple_of(2) {
+        if v < previous as f64 { n -= 1 } else { n += 1 }
+    }
+    n.clamp(MIN_MANUAL_WINDOW, MAX_MANUAL_WINDOW)
 }
 
 impl DebugViewState {
+    /// Plot titles for the primary and secondary diagnostic panes.
+    const fn curve_labels(&self) -> (&'static str, &'static str) {
+        if let Some(diag) = &self.diagnostics
+            && diag.is_multiscale()
+        {
+            ("Adaptive Continuum", "Multi-Scale Peak SNR")
+        } else {
+            ("First Derivative", "Second Derivative")
+        }
+    }
+
     fn new(render_state: Option<&RenderState>) -> Self {
         let make_plot = |rs: &RenderState, id: u64| {
             let mut plot = Plot1D::new(rs, id);
@@ -177,17 +648,6 @@ impl DebugViewState {
             peaks: None,
             #[cfg(test)]
             last_plot_rects: [egui::Rect::NOTHING; 3],
-        }
-    }
-
-    /// Plot titles for the primary and secondary diagnostic panes.
-    const fn curve_labels(&self) -> (&'static str, &'static str) {
-        if let Some(diag) = &self.diagnostics
-            && diag.is_multiscale()
-        {
-            ("Adaptive Continuum", "Multi-Scale Peak SNR")
-        } else {
-            ("First Derivative", "Second Derivative")
         }
     }
 
@@ -251,301 +711,78 @@ impl DebugViewState {
     }
 }
 
-fn render_one_plot(
-    plot: &mut Plot1D,
-    y_data: Option<&[f64]>,
-    peaks: Option<&[(usize, usize, usize)]>,
-    ui: &mut egui::Ui,
-) {
-    plot.clear();
-    plot.set_graph_y_label("", YAxis::Left);
-    plot.set_x_min_pos(Some(0.0));
-
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-    if let Some(y) = y_data {
-        let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
-        plot.add_curve(&x, y, tokens.colors.text.primary);
-    }
-    if let Some(peaks) = peaks {
-        let (left_col, center_col, right_col) = if tokens.dark_mode {
-            (Color32::RED, Color32::LIGHT_BLUE, Color32::GREEN)
-        } else {
-            (
-                tokens.colors.status.error,
-                tokens.colors.accent.accent,
-                tokens.colors.status.success,
-            )
-        };
-        for (le, ce, re) in peaks {
-            for (x, color) in [
-                (*le as f64, left_col),
-                (*ce as f64, center_col),
-                (*re as f64, right_col),
-            ] {
-                add_vline(plot, VLine::solid(x, color, 1.5));
-            }
-        }
-    }
-    plot.show(ui);
-}
-
-// ===========================================================================
-// Filter menu options
-// ===========================================================================
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SourceFilter {
-    #[default]
-    All,
-    DdepOnly,
-    EnsdfWithEmissions,
-}
-
-impl SourceFilter {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All (4,170)",
-            Self::DdepOnly => "LNHB / DDEP (Common)",
-            Self::EnsdfWithEmissions => "Evaluated (DDEP + ENSDF)",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum RadiationFilter {
-    #[default]
-    All,
-    Photons,
-    Gamma,
-    XRay,
-    Alpha,
-    Beta,
-}
-
-impl RadiationFilter {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All radiations",
-            Self::Photons => "Photons (γ / X-ray)",
-            Self::Gamma => "Gamma (γ)",
-            Self::XRay => "X-ray",
-            Self::Alpha => "Alpha (α)",
-            Self::Beta => "Beta (β⁻ / β⁺)",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum MinHalfLifeFilter {
-    #[default]
-    Any,
-    OneSecond,
-    OneMinute,
-    OneHour,
-    OneDay,
-    OneYear,
-}
-
-impl MinHalfLifeFilter {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Any => "Any",
-            Self::OneSecond => "≥ 1 s",
-            Self::OneMinute => "≥ 1 min",
-            Self::OneHour => "≥ 1 hour",
-            Self::OneDay => "≥ 1 day",
-            Self::OneYear => "≥ 1 year",
-        }
-    }
-
-    const fn min_seconds(self) -> f64 {
-        match self {
-            Self::Any => 0.0,
-            Self::OneSecond => 1.0,
-            Self::OneMinute => 60.0,
-            Self::OneHour => 3_600.0,
-            Self::OneDay => 86_400.0,
-            Self::OneYear => 31_557_600.0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NuclideFilterOptions {
-    pub source: SourceFilter,
-    pub radiation: RadiationFilter,
-    pub min_half_life: MinHalfLifeFilter,
-    pub include_isomers: bool,
-    pub include_chains: bool,
-    pub hide_no_emissions: bool,
-}
-
-impl Default for NuclideFilterOptions {
-    fn default() -> Self {
-        Self {
-            source: SourceFilter::All,
-            radiation: RadiationFilter::All,
-            min_half_life: MinHalfLifeFilter::Any,
-            include_isomers: true,
-            include_chains: true,
-            hide_no_emissions: false,
-        }
-    }
-}
-
-impl NuclideFilterOptions {
-    pub fn is_active(&self) -> bool {
-        *self != Self::default()
-    }
-}
-
-// ===========================================================================
-// Peak-search input helpers
-// ===========================================================================
-
-/// Allowed range of the sensitivity (σ) control.
-const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
-/// Smallest / largest manual Savitzky-Golay window (both odd).
-const MIN_MANUAL_WINDOW: usize = 5;
-const MAX_MANUAL_WINDOW: usize = 1001;
-
-/// Snap a dragged/typed window length to an odd value in
-/// `MIN_MANUAL_WINDOW..=MAX_MANUAL_WINDOW`, rounding in the direction the
-/// user moved (so stepping down from 7 lands on 5, not back on 7).
-fn snap_odd_window(requested: f64, previous: usize) -> usize {
-    let lo = MIN_MANUAL_WINDOW as f64;
-    let hi = MAX_MANUAL_WINDOW as f64;
-    let v = if requested.is_finite() {
-        requested.clamp(lo, hi)
-    } else {
-        previous as f64
-    };
-    let mut n = if v < previous as f64 {
-        v.floor()
-    } else {
-        v.ceil()
-    } as usize;
-    if n.is_multiple_of(2) {
-        if v < previous as f64 { n -= 1 } else { n += 1 }
-    }
-    n.clamp(MIN_MANUAL_WINDOW, MAX_MANUAL_WINDOW)
-}
-
-/// Build the peak-search input (`y`, optional per-channel variance) in
-/// count space.
-///
-/// With `bkg_sub` and a usable background this is the live-time-scaled net
-/// spectrum `fg - s·bg` with `Var = fg + s²·bg`, `s = fg_lt / bg_lt` (the
-/// same scaling as the Gaussian fitter's `prepare_fit_data`). Otherwise —
-/// including a missing background or non-positive live times — it falls back
-/// to raw foreground counts with no variance (Poisson assumed downstream).
-fn build_search_input(
-    spectrum: &luracs_domain::Spectrum,
-    bkg_sub: bool,
-) -> (Vec<f64>, Option<Vec<f64>>) {
-    let Some(fg) = spectrum.foreground.as_ref() else {
-        return (vec![0.0; spectrum.channels], None);
-    };
-    let fg_y = fg.y_axis.to_vec();
-    if !bkg_sub {
-        return (fg_y, None);
-    }
-    match spectrum.background.as_ref() {
-        Some(bg) if fg.live_time > 0.0 && bg.live_time > 0.0 && bg.y_axis.len() == fg_y.len() => {
-            let scale = fg.live_time / bg.live_time;
-            let scale_sq = scale * scale;
-            let (y_net, var): (Vec<f64>, Vec<f64>) = fg_y
-                .iter()
-                .zip(bg.y_axis.iter())
-                .map(|(&f, &b)| {
-                    (
-                        b.mul_add(-scale, f),
-                        b.max(0.0).mul_add(scale_sq, f.max(0.0)),
-                    )
-                })
-                .unzip();
-            (y_net, Some(var))
-        }
-        Some(_) => {
-            tracing::warn!(
-                "Peak search: background unusable (live time or length mismatch); \
-                 searching foreground counts"
-            );
-            (fg_y, None)
-        }
-        None => (fg_y, None),
-    }
-}
-
-// ===========================================================================
-// Tab state
-// ===========================================================================
-
-#[derive(Clone, Debug)]
-enum RowItem {
-    Nuclide {
-        id: NuclideId,
-        display: String,
-        compact_lower: String,
-        element_lower: String,
-        source: DataSource,
-        half_life_s: f64,
-        has_photons: bool,
-        has_gamma: bool,
-        has_xray: bool,
-        has_alpha: bool,
-        has_beta: bool,
-        emissions_count: usize,
-    },
-    Chain {
-        name: String,
-        compact_lower: String,
-        label: String,
-    },
-}
-
-pub struct IsotopicsTab {
-    /// Search filter (fuzzy finder + element + keV energy search).
-    pub filter: String,
-    last_filter: String,
-    /// Active structured filter options applied live to the nuclide list.
-    pub filter_options: NuclideFilterOptions,
-    /// Whether the floating filter popover menu is open.
-    pub filter_menu_open: bool,
-    all_rows: Vec<RowItem>,
-    filtered_rows: Vec<usize>,
-
-    /// Nuclide whose details are shown in the info pane.
-    pub selected_info: Option<NuclideId>,
-    cached_info_id: Option<NuclideId>,
-    cached_info_text: String,
-
-    /// Per-nuclide line color, persists across frames and survives
-    /// deselect/reselect.
-    pub nuclide_colors: HashMap<NuclideId, Color32>,
-    /// Per-decay-chain "all members selected" state.
-    pub chain_checked: HashMap<String, bool>,
-
-    /// Spectrum the peak finder operates on. `None` means "first available".
-    pub search_spectrum: Option<String>,
-    /// Detection threshold in σ (`PeakFinderConfig::sensitivity_sigma`).
-    pub sensitivity_sigma: f64,
-    /// Attempt to split broadened two-peak blends.
-    pub split_blends: bool,
-    /// Use a fixed Savitzky-Golay window instead of automatic multi-scale.
-    pub manual_window_enabled: bool,
-    /// Channels in the manual Savitzky-Golay window (odd, ≥ 5).
-    pub search_window_length: usize,
-
-    pub debug: DebugViewState,
-    pub gui_actions: crate::gui::GuiActionQueue,
-    #[cfg(test)]
-    last_left_pane_rect: egui::Rect,
-    #[cfg(test)]
-    last_filter_popover_rect: egui::Rect,
-}
-
 impl IsotopicsTab {
+    fn ensure_rows(&mut self, spectrum_manager: &SpectrumManager) {
+        if self.all_rows.is_empty() {
+            let mut rows: Vec<(u32, RowItem)> = Vec::new();
+            for id in spectrum_manager.nuclide_library.sorted_nuclide_ids(false) {
+                if let Some(n) = spectrum_manager.nuclide_library.get_nuclide(id) {
+                    let display = nuclide_display_name(n);
+                    let display_lower = display.to_lowercase();
+                    let compact_lower: String = display_lower
+                        .chars()
+                        .filter(|&c| c != '-' && c != ' ')
+                        .collect();
+                    let element_lower = id.element_name(Lang::En).to_lowercase();
+                    let source = n.source();
+                    let half_life_s = n.half_life_s().value;
+                    let has_gamma = n.has_emission_kind(EmissionKind::Gamma);
+                    let has_xray = n.has_emission_kind(EmissionKind::XRay);
+                    let has_alpha = n.has_emission_kind(EmissionKind::Alpha);
+                    let has_beta = n.has_emission_kind(EmissionKind::BetaMinus)
+                        || n.has_emission_kind(EmissionKind::BetaPlus);
+                    let has_photons = n.has_photons();
+                    rows.push((
+                        u32::from(id.a()),
+                        RowItem::Nuclide {
+                            id,
+                            display,
+                            compact_lower,
+                            element_lower,
+                            source,
+                            half_life_s,
+                            has_photons,
+                            has_gamma,
+                            has_xray,
+                            has_alpha,
+                            has_beta,
+                            emissions_count: n.emission_count(),
+                        },
+                    ));
+                }
+            }
+            for (chain_name, _root) in spectrum_manager.nuclide_library.decay_chains() {
+                let mass = chain_name
+                    .split_once('-')
+                    .and_then(|(_, rest)| rest.split_whitespace().next())
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(0);
+                let compact_lower: String = chain_name
+                    .to_lowercase()
+                    .chars()
+                    .filter(|&c| c != '-' && c != ' ')
+                    .collect();
+                rows.push((
+                    mass,
+                    RowItem::Chain {
+                        name: (*chain_name).to_string(),
+                        compact_lower,
+                        label: format!("🔗 {chain_name}"),
+                    },
+                ));
+            }
+            rows.sort_by_key(|(m, _)| *m);
+            self.all_rows = rows.into_iter().map(|(_, r)| r).collect();
+            self.update_filter(&spectrum_manager.nuclide_library);
+        }
+    }
+
+    /// Returns `true` while the floating nuclide filter overlay is open.
+    #[must_use]
+    pub const fn is_filter_overlay_open(&self) -> bool {
+        self.filter_menu_open
+    }
+
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self {
             filter: String::new(),
@@ -570,18 +807,6 @@ impl IsotopicsTab {
             last_left_pane_rect: egui::Rect::NOTHING,
             #[cfg(test)]
             last_filter_popover_rect: egui::Rect::NOTHING,
-        }
-    }
-
-    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
-        if let Some(p) = &mut self.debug.spectrum_plot {
-            colors.apply_to(p);
-        }
-        if let Some(p) = &mut self.debug.d1_plot {
-            colors.apply_to(p);
-        }
-        if let Some(p) = &mut self.debug.d2_plot {
-            colors.apply_to(p);
         }
     }
 
@@ -653,15 +878,254 @@ impl IsotopicsTab {
         self.debug.render(ui);
     }
 
-    fn resolve_default_search_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
-        if let Some(name) = &self.search_spectrum
-            && spectrum_manager.get_spectrum(name).is_none()
+    fn render_filter_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        anchor: egui::Pos2,
+        width: f32,
+        nuclide_library: &NuclideLibrary,
+        parent_enabled: bool,
+    ) {
+        if parent_enabled
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            self.search_spectrum = None;
+            self.filter_menu_open = false;
+            return;
         }
-        if self.search_spectrum.is_none() {
-            self.search_spectrum = spectrum_manager.spectrum_registry.keys().next().cloned();
+
+        let prev_options = self.filter_options;
+        let mut force_apply = false;
+        let mut close_menu = false;
+
+        let viewport_bottom = ctx.input(egui::InputState::viewport_rect).max.y;
+        let max_popover_height = (viewport_bottom - anchor.y - 16.0).max(120.0);
+        let frame_margin: i8 = 10;
+        let frame_inset = f32::from(frame_margin) * 2.0;
+        let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
+
+        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
+        let floating_cr =
+            egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
+        let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor)
+            .interactable(parent_enabled)
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(parent_enabled, |ui| {
+                    egui::Frame::NONE
+                        .fill(tokens.colors.surface.panel)
+                        .stroke(egui::Stroke::new(
+                            tokens.shape.stroke_width,
+                            tokens.colors.line.border,
+                        ))
+                        .corner_radius(floating_cr)
+                        .shadow(egui::epaint::Shadow::NONE)
+                        .inner_margin(egui::Margin::same(frame_margin))
+                        .show(ui, |ui| {
+                            ui.set_width((width - frame_inset).max(180.0));
+                            egui::ScrollArea::vertical()
+                                .id_salt("isotopics_filter_overlay_scroll")
+                                .max_height(scroll_max_height)
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new("NUCLIDE FILTERS")
+                                            .small()
+                                            .strong()
+                                            .color(tokens.colors.text.muted),
+                                    );
+                                    ui.add_space(2.0);
+                                    luracs_ui_kit::Divider::horizontal().show(ui);
+                                    ui.add_space(4.0);
+
+                                    // Dataset filter
+                                    ui.label(
+                                        egui::RichText::new("Dataset")
+                                            .small()
+                                            .color(tokens.colors.text.muted),
+                                    );
+                                    luracs_ui_kit::CraftSelect::new(
+                                        "isotopics_filter_source",
+                                        self.filter_options.source.label(),
+                                    )
+                                    .width(ui.available_width())
+                                    .show(ui, |ui| {
+                                        for opt in [
+                                            SourceFilter::All,
+                                            SourceFilter::DdepOnly,
+                                            SourceFilter::EnsdfWithEmissions,
+                                        ] {
+                                            luracs_ui_kit::CraftSelect::option_value(
+                                                ui,
+                                                &mut self.filter_options.source,
+                                                opt,
+                                                opt.label(),
+                                            );
+                                        }
+                                    });
+
+                                    ui.add_space(6.0);
+
+                                    // Radiation filter
+                                    ui.label(
+                                        egui::RichText::new("Radiation")
+                                            .small()
+                                            .color(tokens.colors.text.muted),
+                                    );
+                                    luracs_ui_kit::CraftSelect::new(
+                                        "isotopics_filter_radiation",
+                                        self.filter_options.radiation.label(),
+                                    )
+                                    .width(ui.available_width())
+                                    .show(ui, |ui| {
+                                        for opt in [
+                                            RadiationFilter::All,
+                                            RadiationFilter::Photons,
+                                            RadiationFilter::Gamma,
+                                            RadiationFilter::XRay,
+                                            RadiationFilter::Alpha,
+                                            RadiationFilter::Beta,
+                                        ] {
+                                            luracs_ui_kit::CraftSelect::option_value(
+                                                ui,
+                                                &mut self.filter_options.radiation,
+                                                opt,
+                                                opt.label(),
+                                            );
+                                        }
+                                    });
+
+                                    ui.add_space(6.0);
+
+                                    // Min half-life filter
+                                    ui.label(
+                                        egui::RichText::new("Min Half-Life")
+                                            .small()
+                                            .color(tokens.colors.text.muted),
+                                    );
+                                    luracs_ui_kit::CraftSelect::new(
+                                        "isotopics_filter_halflife",
+                                        self.filter_options.min_half_life.label(),
+                                    )
+                                    .width(ui.available_width())
+                                    .show(ui, |ui| {
+                                        for opt in [
+                                            MinHalfLifeFilter::Any,
+                                            MinHalfLifeFilter::OneSecond,
+                                            MinHalfLifeFilter::OneMinute,
+                                            MinHalfLifeFilter::OneHour,
+                                            MinHalfLifeFilter::OneDay,
+                                            MinHalfLifeFilter::OneYear,
+                                        ] {
+                                            luracs_ui_kit::CraftSelect::option_value(
+                                                ui,
+                                                &mut self.filter_options.min_half_life,
+                                                opt,
+                                                opt.label(),
+                                            );
+                                        }
+                                    });
+
+                                    ui.add_space(6.0);
+
+                                    ui.checkbox(
+                                        &mut self.filter_options.include_isomers,
+                                        "Include isomers (m)",
+                                    );
+                                    ui.checkbox(
+                                        &mut self.filter_options.include_chains,
+                                        "Include decay chains",
+                                    );
+                                    ui.checkbox(
+                                        &mut self.filter_options.hide_no_emissions,
+                                        "Hide nuclides without emissions",
+                                    );
+
+                                    if self.filter_options != prev_options {
+                                        self.update_filter(nuclide_library);
+                                    }
+
+                                    ui.add_space(6.0);
+                                    luracs_ui_kit::Divider::horizontal().show(ui);
+                                    ui.add_space(4.0);
+
+                                    ui.label(
+                                        egui::RichText::new("Matching:")
+                                            .small()
+                                            .color(tokens.colors.text.muted),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} entries",
+                                            self.filtered_rows.len()
+                                        ))
+                                        .strong(),
+                                    );
+
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Reset").clicked() {
+                                            self.filter_options = NuclideFilterOptions::default();
+                                            self.update_filter(nuclide_library);
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.button("Apply").clicked() {
+                                                    force_apply = true;
+                                                }
+                                                if ui.button("Close").clicked() {
+                                                    close_menu = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+                        });
+                });
+            });
+
+        #[cfg(test)]
+        {
+            self.last_filter_popover_rect = area_resp.response.rect;
         }
+        #[cfg(not(test))]
+        drop(area_resp);
+
+        if force_apply {
+            self.update_filter(nuclide_library);
+        }
+        if close_menu {
+            self.filter_menu_open = false;
+        }
+    }
+
+    fn render_info_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
+        if self.cached_info_id != self.selected_info {
+            self.cached_info_id = self.selected_info;
+            self.cached_info_text = self.selected_info.map_or_else(
+                || "Click a nuclide to see its details.".into(),
+                |id| {
+                    spectrum_manager
+                        .nuclide_library
+                        .get_nuclide(id)
+                        .map_or_else(|| "No nuclide selected.".into(), format_nuclide_info)
+                },
+            );
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("isotopics_info_pane")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut view = self.cached_info_text.as_str();
+                ui.add(
+                    egui::TextEdit::multiline(&mut view)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(30)
+                        .font(egui::TextStyle::Monospace)
+                        .interactive(false),
+                );
+            });
     }
 
     fn render_nuclide_list_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
@@ -803,263 +1267,6 @@ impl IsotopicsTab {
             });
     }
 
-    /// Returns `true` while the floating nuclide filter overlay is open.
-    #[must_use]
-    pub const fn is_filter_overlay_open(&self) -> bool {
-        self.filter_menu_open
-    }
-
-    fn render_filter_overlay(
-        &mut self,
-        ctx: &egui::Context,
-        anchor: egui::Pos2,
-        width: f32,
-        nuclide_library: &NuclideLibrary,
-        parent_enabled: bool,
-    ) {
-        if parent_enabled
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.filter_menu_open = false;
-            return;
-        }
-
-        let prev_options = self.filter_options;
-        let mut force_apply = false;
-        let mut close_menu = false;
-
-        let viewport_bottom = ctx.input(egui::InputState::viewport_rect).max.y;
-        let max_popover_height = (viewport_bottom - anchor.y - 16.0).max(120.0);
-        let frame_margin: i8 = 10;
-        let frame_inset = f32::from(frame_margin) * 2.0;
-        let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
-
-        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
-        let floating_cr = egui::CornerRadius::same(
-            tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
-        );
-        let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(anchor)
-            .interactable(parent_enabled)
-            .show(ctx, |ui| {
-                ui.add_enabled_ui(parent_enabled, |ui| {
-                    egui::Frame::NONE
-                        .fill(tokens.colors.surface.panel)
-                        .stroke(egui::Stroke::new(
-                            tokens.shape.stroke_width,
-                            tokens.colors.line.border,
-                        ))
-                        .corner_radius(floating_cr)
-                        .shadow(egui::epaint::Shadow::NONE)
-                        .inner_margin(egui::Margin::same(frame_margin))
-                        .show(ui, |ui| {
-                            ui.set_width((width - frame_inset).max(180.0));
-                            egui::ScrollArea::vertical()
-                                .id_salt("isotopics_filter_overlay_scroll")
-                                .max_height(scroll_max_height)
-                                .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new("NUCLIDE FILTERS")
-                                        .small()
-                                        .strong()
-                                        .color(tokens.colors.text.muted),
-                                );
-                                ui.add_space(2.0);
-                                luracs_ui_kit::Divider::horizontal().show(ui);
-                                ui.add_space(4.0);
-
-                                // Dataset filter
-                                ui.label(
-                                    egui::RichText::new("Dataset")
-                                        .small()
-                                        .color(tokens.colors.text.muted),
-                                );
-                                luracs_ui_kit::CraftSelect::new(
-                                    "isotopics_filter_source",
-                                    self.filter_options.source.label(),
-                                )
-                                .width(ui.available_width())
-                                .show(ui, |ui| {
-                                    for opt in [
-                                        SourceFilter::All,
-                                        SourceFilter::DdepOnly,
-                                        SourceFilter::EnsdfWithEmissions,
-                                    ] {
-                                        luracs_ui_kit::CraftSelect::option_value(
-                                            ui,
-                                            &mut self.filter_options.source,
-                                            opt,
-                                            opt.label(),
-                                        );
-                                    }
-                                });
-
-                                ui.add_space(6.0);
-
-                                // Radiation filter
-                                ui.label(
-                                    egui::RichText::new("Radiation")
-                                        .small()
-                                        .color(tokens.colors.text.muted),
-                                );
-                                luracs_ui_kit::CraftSelect::new(
-                                    "isotopics_filter_radiation",
-                                    self.filter_options.radiation.label(),
-                                )
-                                .width(ui.available_width())
-                                .show(ui, |ui| {
-                                    for opt in [
-                                        RadiationFilter::All,
-                                        RadiationFilter::Photons,
-                                        RadiationFilter::Gamma,
-                                        RadiationFilter::XRay,
-                                        RadiationFilter::Alpha,
-                                        RadiationFilter::Beta,
-                                    ] {
-                                        luracs_ui_kit::CraftSelect::option_value(
-                                            ui,
-                                            &mut self.filter_options.radiation,
-                                            opt,
-                                            opt.label(),
-                                        );
-                                    }
-                                });
-
-                                ui.add_space(6.0);
-
-                                // Min half-life filter
-                                ui.label(
-                                    egui::RichText::new("Min Half-Life")
-                                        .small()
-                                        .color(tokens.colors.text.muted),
-                                );
-                                luracs_ui_kit::CraftSelect::new(
-                                    "isotopics_filter_halflife",
-                                    self.filter_options.min_half_life.label(),
-                                )
-                                .width(ui.available_width())
-                                .show(ui, |ui| {
-                                    for opt in [
-                                        MinHalfLifeFilter::Any,
-                                        MinHalfLifeFilter::OneSecond,
-                                        MinHalfLifeFilter::OneMinute,
-                                        MinHalfLifeFilter::OneHour,
-                                        MinHalfLifeFilter::OneDay,
-                                        MinHalfLifeFilter::OneYear,
-                                    ] {
-                                        luracs_ui_kit::CraftSelect::option_value(
-                                            ui,
-                                            &mut self.filter_options.min_half_life,
-                                            opt,
-                                            opt.label(),
-                                        );
-                                    }
-                                });
-
-                                ui.add_space(6.0);
-
-                                ui.checkbox(
-                                    &mut self.filter_options.include_isomers,
-                                    "Include isomers (m)",
-                                );
-                                ui.checkbox(
-                                    &mut self.filter_options.include_chains,
-                                    "Include decay chains",
-                                );
-                                ui.checkbox(
-                                    &mut self.filter_options.hide_no_emissions,
-                                    "Hide nuclides without emissions",
-                                );
-
-                                if self.filter_options != prev_options {
-                                    self.update_filter(nuclide_library);
-                                }
-
-                                ui.add_space(6.0);
-                                luracs_ui_kit::Divider::horizontal().show(ui);
-                                ui.add_space(4.0);
-
-                                ui.label(
-                                    egui::RichText::new("Matching:")
-                                        .small()
-                                        .color(tokens.colors.text.muted),
-                                );
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} entries",
-                                        self.filtered_rows.len()
-                                    ))
-                                    .strong(),
-                                );
-
-                                ui.add_space(8.0);
-                                ui.horizontal(|ui| {
-                                    if ui.button("Reset").clicked() {
-                                        self.filter_options = NuclideFilterOptions::default();
-                                        self.update_filter(nuclide_library);
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.button("Apply").clicked() {
-                                                force_apply = true;
-                                            }
-                                            if ui.button("Close").clicked() {
-                                                close_menu = true;
-                                            }
-                                        },
-                                    );
-                                    });
-                            });
-                        });
-                });
-            });
-
-        #[cfg(test)]
-        {
-            self.last_filter_popover_rect = area_resp.response.rect;
-        }
-        #[cfg(not(test))]
-        drop(area_resp);
-
-        if force_apply {
-            self.update_filter(nuclide_library);
-        }
-        if close_menu {
-            self.filter_menu_open = false;
-        }
-    }
-
-    fn render_info_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
-        if self.cached_info_id != self.selected_info {
-            self.cached_info_id = self.selected_info;
-            self.cached_info_text = self.selected_info.map_or_else(
-                || "Click a nuclide to see its details.".into(),
-                |id| {
-                    spectrum_manager
-                        .nuclide_library
-                        .get_nuclide(id)
-                        .map_or_else(|| "No nuclide selected.".into(), format_nuclide_info)
-                },
-            );
-        }
-
-        egui::ScrollArea::vertical()
-            .id_salt("isotopics_info_pane")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut view = self.cached_info_text.as_str();
-                ui.add(
-                    egui::TextEdit::multiline(&mut view)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .font(egui::TextStyle::Monospace)
-                        .interactive(false),
-                );
-            });
-    }
-
     fn render_peak_search_pane(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -1075,12 +1282,7 @@ impl IsotopicsTab {
 
         ui.add_space(4.0);
         if ui.button("Search peaks").clicked() {
-            self.run_peak_search(
-                spectrum_manager,
-                roi_manager,
-                settings,
-                active_tab_spectrum,
-            );
+            self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
         }
 
         ui.add_space(4.0);
@@ -1171,81 +1373,6 @@ impl IsotopicsTab {
                     crate::gui::workbench::PanelId::SpectrumDerivatives,
                 ));
         }
-    }
-
-    fn ensure_rows(&mut self, spectrum_manager: &SpectrumManager) {
-        if self.all_rows.is_empty() {
-            let mut rows: Vec<(u32, RowItem)> = Vec::new();
-            for id in spectrum_manager.nuclide_library.sorted_nuclide_ids(false) {
-                if let Some(n) = spectrum_manager.nuclide_library.get_nuclide(id) {
-                    let display = nuclide_display_name(n);
-                    let display_lower = display.to_lowercase();
-                    let compact_lower: String = display_lower
-                        .chars()
-                        .filter(|&c| c != '-' && c != ' ')
-                        .collect();
-                    let element_lower = id.element_name(Lang::En).to_lowercase();
-                    let source = n.source();
-                    let half_life_s = n.half_life_s().value;
-                    let has_gamma = n.has_emission_kind(EmissionKind::Gamma);
-                    let has_xray = n.has_emission_kind(EmissionKind::XRay);
-                    let has_alpha = n.has_emission_kind(EmissionKind::Alpha);
-                    let has_beta = n.has_emission_kind(EmissionKind::BetaMinus)
-                        || n.has_emission_kind(EmissionKind::BetaPlus);
-                    let has_photons = n.has_photons();
-                    rows.push((
-                        u32::from(id.a()),
-                        RowItem::Nuclide {
-                            id,
-                            display,
-                            compact_lower,
-                            element_lower,
-                            source,
-                            half_life_s,
-                            has_photons,
-                            has_gamma,
-                            has_xray,
-                            has_alpha,
-                            has_beta,
-                            emissions_count: n.emission_count(),
-                        },
-                    ));
-                }
-            }
-            for (chain_name, _root) in spectrum_manager.nuclide_library.decay_chains() {
-                let mass = chain_name
-                    .split_once('-')
-                    .and_then(|(_, rest)| rest.split_whitespace().next())
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(0);
-                let compact_lower: String = chain_name
-                    .to_lowercase()
-                    .chars()
-                    .filter(|&c| c != '-' && c != ' ')
-                    .collect();
-                rows.push((
-                    mass,
-                    RowItem::Chain {
-                        name: (*chain_name).to_string(),
-                        compact_lower,
-                        label: format!("🔗 {chain_name}"),
-                    },
-                ));
-            }
-            rows.sort_by_key(|(m, _)| *m);
-            self.all_rows = rows.into_iter().map(|(_, r)| r).collect();
-            self.update_filter(&spectrum_manager.nuclide_library);
-        }
-    }
-
-    fn update_filter(&mut self, nuclide_library: &NuclideLibrary) {
-        self.last_filter = self.filter.clone();
-        self.filtered_rows = filter_and_rank_rows(
-            &self.all_rows,
-            &self.filter,
-            self.filter_options,
-            nuclide_library,
-        );
     }
 
     fn render_row(&mut self, row: &RowItem, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
@@ -1353,6 +1480,29 @@ impl IsotopicsTab {
         }
     }
 
+    fn resolve_default_search_spectrum(&mut self, spectrum_manager: &SpectrumManager) {
+        if let Some(name) = &self.search_spectrum
+            && spectrum_manager.get_spectrum(name).is_none()
+        {
+            self.search_spectrum = None;
+        }
+        if self.search_spectrum.is_none() {
+            self.search_spectrum = spectrum_manager.spectrum_registry.keys().next().cloned();
+        }
+    }
+
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        if let Some(p) = &mut self.debug.spectrum_plot {
+            colors.apply_to(p);
+        }
+        if let Some(p) = &mut self.debug.d1_plot {
+            colors.apply_to(p);
+        }
+        if let Some(p) = &mut self.debug.d2_plot {
+            colors.apply_to(p);
+        }
+    }
+
     fn run_peak_search(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -1413,238 +1563,82 @@ impl IsotopicsTab {
             }
         }
     }
+
+    fn update_filter(&mut self, nuclide_library: &NuclideLibrary) {
+        self.last_filter = self.filter.clone();
+        self.filtered_rows = filter_and_rank_rows(
+            &self.all_rows,
+            &self.filter,
+            self.filter_options,
+            nuclide_library,
+        );
+    }
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
-
-// ===========================================================================
-// Fuzzy finder & energy search
-// ===========================================================================
-
-/// Parse an energy query into `(energy_kev, half_width_kev)`.
-///
-/// Matches:
-/// - Explicit prefix: `@661.7`, `~662`, `@59.5`
-/// - Explicit unit suffix: `662 kev`, `661.7kev`, `59.5 keV`
-/// - Bare decimal number (e.g. `59.5`, `661.7`, `1332.5`) or bare integer `> 300`
-///   (above the highest nuclear mass number `A = 294`, e.g. `662`, `1460`, `2614`).
-fn parse_energy_query(raw: &str) -> Option<(f64, f64)> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+impl MinHalfLifeFilter {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any",
+            Self::OneSecond => "≥ 1 s",
+            Self::OneMinute => "≥ 1 min",
+            Self::OneHour => "≥ 1 hour",
+            Self::OneDay => "≥ 1 day",
+            Self::OneYear => "≥ 1 year",
+        }
     }
-    let lower = trimmed.to_lowercase();
-    let explicit_prefix = lower.starts_with('@') || lower.starts_with('~');
-    let after_prefix = lower.trim_start_matches(['@', '~']).trim();
-    let explicit_unit = after_prefix.ends_with("kev");
-    let num_str = after_prefix
-        .strip_suffix("kev")
-        .unwrap_or(after_prefix)
-        .trim();
 
-    let energy = num_str.parse::<f64>().ok()?;
-    if !energy.is_finite() || energy <= 0.0 {
-        return None;
-    }
-    let is_decimal = num_str.contains('.');
-    if !(explicit_prefix || explicit_unit || is_decimal || energy > 300.0) {
-        return None;
-    }
-    let half_width = if is_decimal {
-        (energy * 0.008).clamp(1.5, 5.0)
-    } else {
-        (energy * 0.015).clamp(3.0, 15.0)
-    };
-    Some((energy, half_width))
-}
-
-fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
-    match row {
-        RowItem::Chain { .. } => opts.include_chains,
-        RowItem::Nuclide {
-            id,
-            source,
-            half_life_s,
-            has_photons,
-            has_gamma,
-            has_xray,
-            has_alpha,
-            has_beta,
-            emissions_count,
-            ..
-        } => {
-            if !opts.include_isomers && !id.is_ground_state() {
-                return false;
-            }
-            if opts.hide_no_emissions && *emissions_count == 0 {
-                return false;
-            }
-            match opts.source {
-                SourceFilter::All => {}
-                SourceFilter::DdepOnly => {
-                    if *source != DataSource::Ddep {
-                        return false;
-                    }
-                }
-                SourceFilter::EnsdfWithEmissions => {
-                    if !matches!(*source, DataSource::Ddep | DataSource::Ensdf) {
-                        return false;
-                    }
-                }
-            }
-            match opts.radiation {
-                RadiationFilter::All => {}
-                RadiationFilter::Photons => {
-                    if !*has_photons {
-                        return false;
-                    }
-                }
-                RadiationFilter::Gamma => {
-                    if !*has_gamma {
-                        return false;
-                    }
-                }
-                RadiationFilter::XRay => {
-                    if !*has_xray {
-                        return false;
-                    }
-                }
-                RadiationFilter::Alpha => {
-                    if !*has_alpha {
-                        return false;
-                    }
-                }
-                RadiationFilter::Beta => {
-                    if !*has_beta {
-                        return false;
-                    }
-                }
-            }
-            let min_hl = opts.min_half_life.min_seconds();
-            !(min_hl > 0.0 && (half_life_s.is_nan() || *half_life_s < min_hl))
+    const fn min_seconds(self) -> f64 {
+        match self {
+            Self::Any => 0.0,
+            Self::OneSecond => 1.0,
+            Self::OneMinute => 60.0,
+            Self::OneHour => 3_600.0,
+            Self::OneDay => 86_400.0,
+            Self::OneYear => 31_557_600.0,
         }
     }
 }
 
-/// Filter and relevance-rank rows for the Isotopics search bar using `nucleo-matcher`
-/// (Helix editor's fuzzy matcher) combined with structured filters, nuclear-domain boosts,
-/// and keV energy search.
-fn filter_and_rank_rows(
-    all_rows: &[RowItem],
-    raw_query: &str,
-    opts: NuclideFilterOptions,
-    nuclide_library: &NuclideLibrary,
-) -> Vec<usize> {
-    let query = raw_query.trim();
-    if query.is_empty() {
-        return all_rows
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, row)| row_matches_options(row, opts).then_some(idx))
-            .collect();
+impl NuclideFilterOptions {
+    pub fn is_active(&self) -> bool {
+        *self != Self::default()
     }
+}
 
-    // 1. Energy search mode (e.g. "661.7", "662 kev", "@59.5", "1460")
-    if let Some((target_kev, half_width)) = parse_energy_query(query) {
-        let hits = nuclide_library.emissions_in_window(target_kev, half_width, Some(0.5), true);
-        let mut best_by_id: HashMap<NuclideId, i64> = HashMap::new();
-        for (nuclide, source, emission) in hits {
-            let dist_norm = (emission.energy_kev.value - target_kev).abs() / half_width;
-            let inten_bonus = (emission.intensity_pct.value.clamp(0.0, 200.0) / 100.0).sqrt();
-            let ddep_bonus = if source == DataSource::Ddep { 0.0 } else { 0.6 };
-            let score = ((0.55f64.mul_add(-inten_bonus, dist_norm) + ddep_bonus) * 10_000.0) as i64;
-            best_by_id
-                .entry(nuclide)
-                .and_modify(|s| {
-                    if score < *s {
-                        *s = score;
-                    }
-                })
-                .or_insert(score);
-        }
-        let mut scored: Vec<(i64, usize)> = all_rows
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, row)| {
-                if !row_matches_options(row, opts) {
-                    return None;
-                }
-                match row {
-                    RowItem::Nuclide { id, .. } => best_by_id.get(id).map(|&s| (s, idx)),
-                    RowItem::Chain { .. } => None,
-                }
-            })
-            .collect();
-        scored.sort_by_key(|&(score, idx)| (score, idx));
-        return scored.into_iter().map(|(_, idx)| idx).collect();
-    }
-
-    // 2. Nuclide / element / chain fuzzy search powered by `nucleo-matcher`
-    let parsed_id = NuclideId::parse(query).ok();
-    let parsed_element = Element::from_name_or_symbol(query);
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
-    let mut matcher = NucleoMatcher::new(NucleoConfig::DEFAULT);
-    let mut buf = Vec::new();
-
-    // Sort key: (tier, non_ddep, no_photons, Reverse(nucleo_score), original_idx)
-    let mut scored: Vec<(u8, u8, u8, std::cmp::Reverse<u32>, usize)> = Vec::new();
-    for (idx, row) in all_rows.iter().enumerate() {
-        if !row_matches_options(row, opts) {
-            continue;
-        }
-        match row {
-            RowItem::Nuclide {
-                id,
-                display,
-                compact_lower,
-                element_lower,
-                source,
-                has_photons,
-                ..
-            } => {
-                let non_ddep = u8::from(*source != DataSource::Ddep);
-                let no_photons = u8::from(!*has_photons);
-
-                if parsed_id == Some(*id) {
-                    scored.push((0, non_ddep, no_photons, std::cmp::Reverse(u32::MAX), idx));
-                    continue;
-                }
-                if parsed_element == Some(id.element()) {
-                    scored.push((
-                        1,
-                        non_ddep,
-                        no_photons,
-                        std::cmp::Reverse(u32::from(u16::MAX - id.a())),
-                        idx,
-                    ));
-                    continue;
-                }
-
-                let s1 = pattern.score(Utf32Str::new(display, &mut buf), &mut matcher);
-                let s2 = pattern.score(Utf32Str::new(compact_lower, &mut buf), &mut matcher);
-                let s3 = pattern.score(Utf32Str::new(element_lower, &mut buf), &mut matcher);
-                if let Some(best) = [s1, s2, s3].into_iter().flatten().max() {
-                    scored.push((2, non_ddep, no_photons, std::cmp::Reverse(best), idx));
-                }
-            }
-            RowItem::Chain {
-                name,
-                compact_lower,
-                ..
-            } => {
-                let s1 = pattern.score(Utf32Str::new(name, &mut buf), &mut matcher);
-                let s2 = pattern.score(Utf32Str::new(compact_lower, &mut buf), &mut matcher);
-                if let Some(best) = [s1, s2].into_iter().flatten().max() {
-                    scored.push((2, 0, 0, std::cmp::Reverse(best), idx));
-                }
-            }
+impl Default for NuclideFilterOptions {
+    fn default() -> Self {
+        Self {
+            source: SourceFilter::All,
+            radiation: RadiationFilter::All,
+            min_half_life: MinHalfLifeFilter::Any,
+            include_isomers: true,
+            include_chains: true,
+            hide_no_emissions: false,
         }
     }
+}
 
-    scored.sort_unstable();
-    scored.into_iter().map(|(_, _, _, _, idx)| idx).collect()
+impl RadiationFilter {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All radiations",
+            Self::Photons => "Photons (γ / X-ray)",
+            Self::Gamma => "Gamma (γ)",
+            Self::XRay => "X-ray",
+            Self::Alpha => "Alpha (α)",
+            Self::Beta => "Beta (β⁻ / β⁺)",
+        }
+    }
+}
+
+impl SourceFilter {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All (4,170)",
+            Self::DdepOnly => "LNHB / DDEP (Common)",
+            Self::EnsdfWithEmissions => "Evaluated (DDEP + ENSDF)",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1652,128 +1646,197 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_row_item_filter() {
-        let lib = NuclideLibrary::from_embedded_all();
-        let mk_nuc =
-            |name: &str, source: DataSource, hl: f64, has_photons: bool, has_alpha: bool| {
-                let id = NuclideId::from_name(name).unwrap();
-                let display = id.to_name();
-                let compact_lower = display.to_lowercase().replace('-', "");
-                RowItem::Nuclide {
-                    id,
-                    display,
-                    compact_lower,
-                    element_lower: id.element_name(Lang::En).to_lowercase(),
-                    source,
-                    half_life_s: hl,
-                    has_photons,
-                    has_gamma: has_photons,
-                    has_xray: false,
-                    has_alpha,
-                    has_beta: false,
-                    emissions_count: usize::from(has_photons || has_alpha) * 5,
-                }
-            };
-        let rows = [
-            mk_nuc("Am-241", DataSource::Ddep, 1.37e10, true, true), // 0
-            mk_nuc("Cs-137", DataSource::Ddep, 9.47e8, true, false), // 1
-            mk_nuc("Ba-137m", DataSource::Ddep, 153.0, true, false), // 2
-            mk_nuc("Co-47", DataSource::Nubase, 0.05, false, false), // 3
-            mk_nuc("Co-60", DataSource::Ddep, 1.66e8, true, false),  // 4
-            RowItem::Chain {
-                name: "Th-232 -- Chain".into(),
-                compact_lower: "th232chain".into(),
-                label: "🔗 Th-232 -- Chain".into(),
-            }, // 5
-        ];
-        let def = NuclideFilterOptions::default();
+    fn isotopics_clear_selected_clears_selection_and_fits_pane() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
 
-        // Empty filter returns all
-        assert_eq!(filter_and_rank_rows(&rows, "", def, &lib).len(), 6);
+        let (dir, mut sm, roi_mgr, settings) = make_test_env("clear_selected");
+        let cs137 = NuclideId::from_name("Cs-137").unwrap();
+        let co60 = NuclideId::from_name("Co-60").unwrap();
+        sm.nuclide_library
+            .track_selected_nuclide(cs137, true, DEFAULT_ROW_COLOR.to_domain());
+        sm.nuclide_library
+            .track_selected_nuclide(co60, true, DEFAULT_ROW_COLOR.to_domain());
+        assert_eq!(sm.nuclide_library.selected().len(), 2);
 
-        // Structured filters: DDEP only, no isomers, alpha only, min half-life >= 1 day
-        let ddep_no_iso = NuclideFilterOptions {
-            source: SourceFilter::DdepOnly,
-            include_isomers: false,
-            include_chains: false,
-            ..def
-        };
-        assert_eq!(
-            filter_and_rank_rows(&rows, "", ddep_no_iso, &lib),
-            vec![0, 1, 4]
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, settings): &mut (
+                    IsotopicsTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Settings,
+                )| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        tab.render(ui, sm, rm, settings, None);
+                    });
+                },
+                (IsotopicsTab::new(None), sm, roi_mgr, settings),
+            );
+
+        harness.run();
+
+        let clear_rect = harness.get_by_label("Clear Selected").rect();
+        let left_pane_rect = harness.state().0.last_left_pane_rect;
+        assert!(
+            left_pane_rect.is_positive(),
+            "left pane rect should be recorded"
+        );
+        assert!(
+            clear_rect.max.x <= left_pane_rect.max.x + 1.0,
+            "Clear Selected button ({clear_rect:?}) overflowed left pane ({left_pane_rect:?})"
         );
 
-        let alpha_only = NuclideFilterOptions {
-            radiation: RadiationFilter::Alpha,
-            include_chains: false,
-            ..def
-        };
-        assert_eq!(filter_and_rank_rows(&rows, "", alpha_only, &lib), vec![0]);
+        harness.get_by_label("Clear Selected").click();
+        harness.run();
 
-        let long_lived = NuclideFilterOptions {
-            min_half_life: MinHalfLifeFilter::OneDay,
-            include_chains: false,
-            ..def
-        };
-        assert_eq!(
-            filter_and_rank_rows(&rows, "", long_lived, &lib),
-            vec![0, 1, 4]
+        let actions = harness.state_mut().0.gui_actions.drain();
+        for action in actions {
+            if let crate::gui::GuiAction::Command(cmd) = action {
+                harness.state_mut().1.handle_command(&cmd, false);
+            }
+        }
+        assert!(
+            harness.state().1.nuclide_library.selected().is_empty(),
+            "clicking Clear Selected must clear all selected nuclides"
         );
 
-        // Flexible notation: "cs137", "137cs", "ba137m" all put exact match first
-        assert_eq!(filter_and_rank_rows(&rows, "cs137", def, &lib)[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "137cs", def, &lib)[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "ba137m", def, &lib)[0], 2);
-
-        // Element name search (US & UK spelling)
-        assert_eq!(filter_and_rank_rows(&rows, "cesium", def, &lib), vec![1]);
-        assert_eq!(filter_and_rank_rows(&rows, "caesium", def, &lib), vec![1]);
-
-        // DDEP ranking: "co" puts Co-60 (DDEP) ahead of exotic Co-47
-        let co_hits = filter_and_rank_rows(&rows, "co", def, &lib);
-        assert_eq!(co_hits[0], 4);
-        assert!(co_hits.contains(&3));
-
-        // Fuzzy subsequence match: "c137" -> Cs-137, "th232c" -> Th-232 -- Chain
-        assert_eq!(filter_and_rank_rows(&rows, "c137", def, &lib)[0], 1);
-        assert_eq!(filter_and_rank_rows(&rows, "th232c", def, &lib)[0], 5);
-
-        // Energy search: "661.7" and "662 kev" find Cs-137 / Ba-137m; "@59.5" finds Am-241
-        let e662 = filter_and_rank_rows(&rows, "661.7", def, &lib);
-        assert!(e662.contains(&1) && e662.contains(&2));
-        let e662_kev = filter_and_rank_rows(&rows, "662 kev", def, &lib);
-        assert!(e662_kev.contains(&1));
-        let e59 = filter_and_rank_rows(&rows, "@59.5", def, &lib);
-        assert_eq!(e59[0], 0);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
-    fn test_snap_odd_window() {
-        // Already odd and in range: unchanged.
-        assert_eq!(snap_odd_window(31.0, 31), 31);
-        // Stepping up/down from an odd value lands on the next odd value.
-        assert_eq!(snap_odd_window(32.0, 31), 33);
-        assert_eq!(snap_odd_window(30.0, 31), 29);
-        assert_eq!(snap_odd_window(6.0, 7), 5);
-        // Never below 5 (no 3, no even numbers), never above 1001.
-        assert_eq!(snap_odd_window(3.0, 5), 5);
-        assert_eq!(snap_odd_window(4.0, 5), 5);
-        assert_eq!(snap_odd_window(0.0, 31), 5);
-        assert_eq!(snap_odd_window(1002.0, 1001), 1001);
-        assert_eq!(snap_odd_window(5000.0, 31), 1001);
-        // Fractional drag values round in the direction of travel.
-        assert_eq!(snap_odd_window(31.4, 31), 33);
-        assert_eq!(snap_odd_window(30.6, 31), 29);
-        assert_eq!(snap_odd_window(f64::NAN, 31), 31);
-        for prev in (5..=1001).step_by(2) {
-            for req in [prev as f64 - 1.0, prev as f64 + 1.0, prev as f64] {
-                let n = snap_odd_window(req, prev);
-                assert!(
-                    n % 2 == 1 && (5..=1001).contains(&n),
-                    "{req} from {prev} -> {n}"
-                );
-            }
+    fn isotopics_derivatives_splits_three_plots_proportionally() {
+        use egui_kittest::Harness;
+
+        let (dir, _sm, _roi_mgr, _settings) = make_test_env("derivatives_split");
+        let tab = IsotopicsTab::new(None);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(860.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, tab: &mut IsotopicsTab| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        tab.render_derivatives(ui);
+                    });
+                },
+                tab,
+            );
+
+        harness.run();
+
+        let rects = harness.state().debug.last_plot_rects;
+        for (i, r) in rects.iter().enumerate() {
+            assert!(
+                r.height() > 100.0,
+                "derivative plot {i} must have positive proportional height, got {r:?}"
+            );
         }
+        let h0 = rects[0].height();
+        let h1 = rects[1].height();
+        let h2 = rects[2].height();
+        assert!(
+            (h0 - h1).abs() <= 1.0 && (h1 - h2).abs() <= 1.0,
+            "derivative plots must have equal heights, got [{h0}, {h1}, {h2}]"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn isotopics_filter_popover_clamps_to_viewport_height() {
+        use egui_kittest::Harness;
+
+        let (dir, sm, roi_mgr, settings) = make_test_env("filter_popover");
+        let mut tab = IsotopicsTab::new(None);
+        tab.filter_menu_open = true;
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, settings): &mut (
+                    IsotopicsTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Settings,
+                )| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        // Simulate Isotopics living in the bottom dock of a 600px viewport.
+                        ui.add_space(320.0);
+                        tab.render(ui, sm, rm, settings, None);
+                    });
+                },
+                (tab, sm, roi_mgr, settings),
+            );
+
+        harness.run();
+
+        let popover_rect = harness.state().0.last_filter_popover_rect;
+        assert!(
+            popover_rect.is_positive(),
+            "filter popover should have positive size"
+        );
+        assert!(
+            popover_rect.min.y >= 320.0,
+            "filter popover ({popover_rect:?}) should stay anchored below search bar instead of overflowing and shifting upward"
+        );
+        assert!(
+            popover_rect.max.y <= 600.0,
+            "filter popover bottom ({}) must stay inside 600px viewport",
+            popover_rect.max.y
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    fn make_test_env(
+        suffix: &str,
+    ) -> (
+        std::path::PathBuf,
+        SpectrumManager,
+        luracs_core::RoiManager,
+        Settings,
+    ) {
+        use luracs_core::settings::{PathOverrides, Paths};
+        use luracs_core::theme::ColorScheme;
+        use std::path::Path;
+
+        let dir = std::env::temp_dir().join(format!("luracs_test_isotopics_{suffix}"));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(std::path::PathBuf::from(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../.."
+                )))
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Settings::builder().paths(paths).build().unwrap();
+        let sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        (dir, sm, luracs_core::RoiManager::new(), settings)
     }
 
     fn spectrum_with(fg: (Vec<f64>, f64), bg: Option<(Vec<f64>, f64)>) -> luracs_domain::Spectrum {
@@ -2025,197 +2088,128 @@ mod tests {
         drop(std::fs::remove_dir_all(&dir));
     }
 
-    fn make_test_env(
-        suffix: &str,
-    ) -> (
-        std::path::PathBuf,
-        SpectrumManager,
-        luracs_core::RoiManager,
-        Settings,
-    ) {
-        use luracs_core::settings::{PathOverrides, Paths};
-        use luracs_core::theme::ColorScheme;
-        use std::path::Path;
+    #[test]
+    fn test_row_item_filter() {
+        let lib = NuclideLibrary::from_embedded_all();
+        let mk_nuc =
+            |name: &str, source: DataSource, hl: f64, has_photons: bool, has_alpha: bool| {
+                let id = NuclideId::from_name(name).unwrap();
+                let display = id.to_name();
+                let compact_lower = display.to_lowercase().replace('-', "");
+                RowItem::Nuclide {
+                    id,
+                    display,
+                    compact_lower,
+                    element_lower: id.element_name(Lang::En).to_lowercase(),
+                    source,
+                    half_life_s: hl,
+                    has_photons,
+                    has_gamma: has_photons,
+                    has_xray: false,
+                    has_alpha,
+                    has_beta: false,
+                    emissions_count: usize::from(has_photons || has_alpha) * 5,
+                }
+            };
+        let rows = [
+            mk_nuc("Am-241", DataSource::Ddep, 1.37e10, true, true), // 0
+            mk_nuc("Cs-137", DataSource::Ddep, 9.47e8, true, false), // 1
+            mk_nuc("Ba-137m", DataSource::Ddep, 153.0, true, false), // 2
+            mk_nuc("Co-47", DataSource::Nubase, 0.05, false, false), // 3
+            mk_nuc("Co-60", DataSource::Ddep, 1.66e8, true, false),  // 4
+            RowItem::Chain {
+                name: "Th-232 -- Chain".into(),
+                compact_lower: "th232chain".into(),
+                label: "🔗 Th-232 -- Chain".into(),
+            }, // 5
+        ];
+        let def = NuclideFilterOptions::default();
 
-        let dir = std::env::temp_dir().join(format!("luracs_test_isotopics_{suffix}"));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let paths = Paths::with_overrides(
-            PathOverrides::new()
-                .base(std::path::PathBuf::from(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../.."
-                )))
-                .config(dir.join("cfg"))
-                .appdata(dir.join("app"))
-                .last_opened_dir(dir.clone()),
-        )
-        .unwrap();
-        let settings = Settings::builder().paths(paths).build().unwrap();
-        let sm = SpectrumManager::new(
-            ColorScheme::default(),
-            dir.clone(),
-            Path::new(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../resources/nuclide_data"
-            )),
-        )
-        .unwrap();
-        (dir, sm, luracs_core::RoiManager::new(), settings)
+        // Empty filter returns all
+        assert_eq!(filter_and_rank_rows(&rows, "", def, &lib).len(), 6);
+
+        // Structured filters: DDEP only, no isomers, alpha only, min half-life >= 1 day
+        let ddep_no_iso = NuclideFilterOptions {
+            source: SourceFilter::DdepOnly,
+            include_isomers: false,
+            include_chains: false,
+            ..def
+        };
+        assert_eq!(
+            filter_and_rank_rows(&rows, "", ddep_no_iso, &lib),
+            vec![0, 1, 4]
+        );
+
+        let alpha_only = NuclideFilterOptions {
+            radiation: RadiationFilter::Alpha,
+            include_chains: false,
+            ..def
+        };
+        assert_eq!(filter_and_rank_rows(&rows, "", alpha_only, &lib), vec![0]);
+
+        let long_lived = NuclideFilterOptions {
+            min_half_life: MinHalfLifeFilter::OneDay,
+            include_chains: false,
+            ..def
+        };
+        assert_eq!(
+            filter_and_rank_rows(&rows, "", long_lived, &lib),
+            vec![0, 1, 4]
+        );
+
+        // Flexible notation: "cs137", "137cs", "ba137m" all put exact match first
+        assert_eq!(filter_and_rank_rows(&rows, "cs137", def, &lib)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "137cs", def, &lib)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "ba137m", def, &lib)[0], 2);
+
+        // Element name search (US & UK spelling)
+        assert_eq!(filter_and_rank_rows(&rows, "cesium", def, &lib), vec![1]);
+        assert_eq!(filter_and_rank_rows(&rows, "caesium", def, &lib), vec![1]);
+
+        // DDEP ranking: "co" puts Co-60 (DDEP) ahead of exotic Co-47
+        let co_hits = filter_and_rank_rows(&rows, "co", def, &lib);
+        assert_eq!(co_hits[0], 4);
+        assert!(co_hits.contains(&3));
+
+        // Fuzzy subsequence match: "c137" -> Cs-137, "th232c" -> Th-232 -- Chain
+        assert_eq!(filter_and_rank_rows(&rows, "c137", def, &lib)[0], 1);
+        assert_eq!(filter_and_rank_rows(&rows, "th232c", def, &lib)[0], 5);
+
+        // Energy search: "661.7" and "662 kev" find Cs-137 / Ba-137m; "@59.5" finds Am-241
+        let e662 = filter_and_rank_rows(&rows, "661.7", def, &lib);
+        assert!(e662.contains(&1) && e662.contains(&2));
+        let e662_kev = filter_and_rank_rows(&rows, "662 kev", def, &lib);
+        assert!(e662_kev.contains(&1));
+        let e59 = filter_and_rank_rows(&rows, "@59.5", def, &lib);
+        assert_eq!(e59[0], 0);
     }
 
     #[test]
-    fn isotopics_clear_selected_clears_selection_and_fits_pane() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
-
-        let (dir, mut sm, roi_mgr, settings) = make_test_env("clear_selected");
-        let cs137 = NuclideId::from_name("Cs-137").unwrap();
-        let co60 = NuclideId::from_name("Co-60").unwrap();
-        sm.nuclide_library
-            .track_selected_nuclide(cs137, true, DEFAULT_ROW_COLOR.to_domain());
-        sm.nuclide_library
-            .track_selected_nuclide(co60, true, DEFAULT_ROW_COLOR.to_domain());
-        assert_eq!(sm.nuclide_library.selected().len(), 2);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(800.0, 600.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui,
-                 (tab, sm, rm, settings): &mut (
-                    IsotopicsTab,
-                    SpectrumManager,
-                    luracs_core::RoiManager,
-                    Settings,
-                )| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        tab.render(ui, sm, rm, settings, None);
-                    });
-                },
-                (IsotopicsTab::new(None), sm, roi_mgr, settings),
-            );
-
-        harness.run();
-
-        let clear_rect = harness.get_by_label("Clear Selected").rect();
-        let left_pane_rect = harness.state().0.last_left_pane_rect;
-        assert!(
-            left_pane_rect.is_positive(),
-            "left pane rect should be recorded"
-        );
-        assert!(
-            clear_rect.max.x <= left_pane_rect.max.x + 1.0,
-            "Clear Selected button ({clear_rect:?}) overflowed left pane ({left_pane_rect:?})"
-        );
-
-        harness.get_by_label("Clear Selected").click();
-        harness.run();
-
-        let actions = harness.state_mut().0.gui_actions.drain();
-        for action in actions {
-            if let crate::gui::GuiAction::Command(cmd) = action {
-                harness.state_mut().1.handle_command(&cmd, false);
+    fn test_snap_odd_window() {
+        // Already odd and in range: unchanged.
+        assert_eq!(snap_odd_window(31.0, 31), 31);
+        // Stepping up/down from an odd value lands on the next odd value.
+        assert_eq!(snap_odd_window(32.0, 31), 33);
+        assert_eq!(snap_odd_window(30.0, 31), 29);
+        assert_eq!(snap_odd_window(6.0, 7), 5);
+        // Never below 5 (no 3, no even numbers), never above 1001.
+        assert_eq!(snap_odd_window(3.0, 5), 5);
+        assert_eq!(snap_odd_window(4.0, 5), 5);
+        assert_eq!(snap_odd_window(0.0, 31), 5);
+        assert_eq!(snap_odd_window(1002.0, 1001), 1001);
+        assert_eq!(snap_odd_window(5000.0, 31), 1001);
+        // Fractional drag values round in the direction of travel.
+        assert_eq!(snap_odd_window(31.4, 31), 33);
+        assert_eq!(snap_odd_window(30.6, 31), 29);
+        assert_eq!(snap_odd_window(f64::NAN, 31), 31);
+        for prev in (5..=1001).step_by(2) {
+            for req in [prev as f64 - 1.0, prev as f64 + 1.0, prev as f64] {
+                let n = snap_odd_window(req, prev);
+                assert!(
+                    n % 2 == 1 && (5..=1001).contains(&n),
+                    "{req} from {prev} -> {n}"
+                );
             }
         }
-        assert!(
-            harness.state().1.nuclide_library.selected().is_empty(),
-            "clicking Clear Selected must clear all selected nuclides"
-        );
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn isotopics_filter_popover_clamps_to_viewport_height() {
-        use egui_kittest::Harness;
-
-        let (dir, sm, roi_mgr, settings) = make_test_env("filter_popover");
-        let mut tab = IsotopicsTab::new(None);
-        tab.filter_menu_open = true;
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(800.0, 600.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui,
-                 (tab, sm, rm, settings): &mut (
-                    IsotopicsTab,
-                    SpectrumManager,
-                    luracs_core::RoiManager,
-                    Settings,
-                )| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        // Simulate Isotopics living in the bottom dock of a 600px viewport.
-                        ui.add_space(320.0);
-                        tab.render(ui, sm, rm, settings, None);
-                    });
-                },
-                (tab, sm, roi_mgr, settings),
-            );
-
-        harness.run();
-
-        let popover_rect = harness.state().0.last_filter_popover_rect;
-        assert!(
-            popover_rect.is_positive(),
-            "filter popover should have positive size"
-        );
-        assert!(
-            popover_rect.min.y >= 320.0,
-            "filter popover ({popover_rect:?}) should stay anchored below search bar instead of overflowing and shifting upward"
-        );
-        assert!(
-            popover_rect.max.y <= 600.0,
-            "filter popover bottom ({}) must stay inside 600px viewport",
-            popover_rect.max.y
-        );
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn isotopics_derivatives_splits_three_plots_proportionally() {
-        use egui_kittest::Harness;
-
-        let (dir, _sm, _roi_mgr, _settings) = make_test_env("derivatives_split");
-        let tab = IsotopicsTab::new(None);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(860.0, 620.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, tab: &mut IsotopicsTab| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        tab.render_derivatives(ui);
-                    });
-                },
-                tab,
-            );
-
-        harness.run();
-
-        let rects = harness.state().debug.last_plot_rects;
-        for (i, r) in rects.iter().enumerate() {
-            assert!(
-                r.height() > 100.0,
-                "derivative plot {i} must have positive proportional height, got {r:?}"
-            );
-        }
-        let h0 = rects[0].height();
-        let h1 = rects[1].height();
-        let h2 = rects[2].height();
-        assert!(
-            (h0 - h1).abs() <= 1.0 && (h1 - h2).abs() <= 1.0,
-            "derivative plots must have equal heights, got [{h0}, {h1}, {h2}]"
-        );
-
-        drop(std::fs::remove_dir_all(&dir));
     }
 }

@@ -33,308 +33,6 @@ use luracs_numerics::{BkgType, FitType};
 pub use luracs_clients::link::ble::BleDeviceInfo;
 pub use luracs_clients::usb_scan::UsbDeviceInfo;
 
-/// New ROI specification.
-#[derive(Debug, Clone)]
-pub struct NewRoi {
-    pub x_low: f64,
-    pub x_high: f64,
-    pub alias: Option<String>,
-    pub owner_spectrum: Option<String>,
-    pub fit_type: FitType,
-    pub bkg_type: BkgType,
-    pub bkg_est_channels: usize,
-    pub merge: bool,
-    pub movable: bool,
-    pub weighting: luracs_numerics::RoiWeighting,
-    pub emission: Option<Emission>,
-    pub meta: Map<String, Value>,
-}
-
-impl NewRoi {
-    pub fn new(x_low: f64, x_high: f64) -> Self {
-        Self {
-            x_low,
-            x_high,
-            alias: None,
-            owner_spectrum: None,
-            fit_type: FitType::Gaussian,
-            bkg_type: BkgType::Linear,
-            bkg_est_channels: 3,
-            merge: true,
-            movable: true,
-            weighting: luracs_numerics::RoiWeighting::Unweighted,
-            emission: None,
-            meta: Map::new(),
-        }
-    }
-}
-
-/// Parameter bundle for `import_spectrum`, replacing Python's loosely-typed
-/// `data_dict`.
-#[derive(Debug, Clone, Default)]
-pub struct SpectrumImportBundle {
-    pub name: String,
-    pub foreground: Option<SpectrumData>,
-    pub background: Option<SpectrumData>,
-    pub calibration: Option<Vec<f64>>,
-    pub peaks: Vec<Roi>,
-    pub instrument: Option<UniqueInstrument>,
-    pub remark: Option<String>,
-    pub instrument_model: Option<String>,
-    pub instrument_id: Option<String>,
-}
-
-impl From<ParsedData> for SpectrumImportBundle {
-    fn from(p: ParsedData) -> Self {
-        let instrument = match p.instrument {
-            Some(InstrumentData::Unique(u)) => Some(u),
-            _ => None,
-        };
-        Self {
-            name: p.name,
-            foreground: p.foreground,
-            background: p.background,
-            calibration: p.calibration,
-            peaks: p.peaks,
-            instrument,
-            remark: p.remark,
-            instrument_model: p.instrument_model,
-            instrument_id: p.instrument_id,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ImportOptions {
-    pub external_import: bool,
-    pub load_rois_on_import: bool,
-    pub load_instrument_on_import: bool,
-    pub tabbed_spectrum_view: bool,
-    pub load_calibration_from_instrument: bool,
-}
-
-impl Default for ImportOptions {
-    fn default() -> Self {
-        Self {
-            external_import: false,
-            load_rois_on_import: true,
-            load_instrument_on_import: true,
-            tabbed_spectrum_view: false,
-            load_calibration_from_instrument: true,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct SpectrogramRoi {
-    pub tag: String,
-    pub alias: String,
-    /// Energy bounds in keV.
-    pub e_region: (f64, f64),
-    /// Captured from `roi_edit_mode` at add time (Python parity).
-    /// View code should consult `SpectrogramManager::roi_edit_mode` for the
-    /// live toggle rather than this field.
-    pub movable: bool,
-    pub emission: Option<Emission>,
-}
-
-#[derive(Debug, Clone)]
-pub struct MappingBuffer {
-    pub timestamps: Vec<f64>,
-    pub gps: Vec<Option<GpsData>>,
-    pub count_rate: Vec<f64>,
-    pub dose_rate: Vec<f64>,
-    /// Per-ROI count rate history, keyed by `SpectrogramRoi::tag`.
-    /// Shared via `Arc` with the paired `RoiCountsUpdated` event so the
-    /// same arrays aren't duplicated.
-    pub roi_counts: Arc<HashMap<String, Vec<f64>>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IndexKind {
-    Spectrum,
-    Spectrogram,
-    Roi,
-    UniqueInstrument,
-    GenericInstrument,
-}
-
-// ===========================================================================
-// Manager Events (past-tense notifications emitted by managers)
-// ===========================================================================
-
-#[derive(Debug, Clone)]
-pub enum RunManagerEvent {
-    // ---- Device data ---------------------------------------------------
-    RealTimeUpdated {
-        name: String,
-        data: WrappedRealTimePackage,
-    },
-    StatusUpdated {
-        name: String,
-        data: WrappedStatusPackage,
-    },
-    SpectrumUpdated {
-        name: String,
-        data: WrappedSpectrumPackage,
-    },
-    RealTimeBuffersUpdated {
-        name: String,
-        cps: Vec<f64>,
-        dr: Vec<f64>,
-    },
-
-    // ---- Device lifecycle ---------------------------------------------
-    /// A new device wrapper was constructed (before connecting).
-    DeviceWrapped {
-        name: String,
-    },
-    DeviceStateUpdated {
-        name: String,
-        state: DeviceState,
-    },
-    DeviceConnected {
-        name: String,
-    },
-    DeviceRemoved {
-        name: String,
-    },
-    DeviceError {
-        name: String,
-        error: String,
-    },
-    DeviceSettingsUpdated {
-        name: String,
-        values: HashMap<String, SettingValue>,
-    },
-    DeviceSettingApplied {
-        name: String,
-        id: String,
-        result: Result<(), String>,
-    },
-
-    /// Emitted after a device connects so `SpectrumManager` can create the
-    /// matching live spectrum.
-    DeviceSpectrumRequested {
-        device_name: String,
-        channels: usize,
-        connection: String,
-    },
-    /// Emitted on device removal so `SpectrumManager` can drop the matching spectrum.
-    DeviceSpectrumRemovalRequested {
-        name: String,
-    },
-
-    // ---- GPS -----------------------------------------------------------
-    GpsConnection(bool),
-    GpsUpdated(GpsData),
-    DeviceGpsUpdated {
-        name: String,
-        data: GpsData,
-    },
-    GpsError {
-        title: String,
-        message: String,
-    },
-
-    // ---- Shutdown ------------------------------------------------------
-    ShutdownStarted,
-    ShutdownFinished,
-
-    // ---- Bluetooth -----------------------------------------------------
-    BluetoothFound(Vec<BleDeviceInfo>),
-    BluetoothError(String),
-
-    // ---- USB -----------------------------------------------------------
-    UsbFound(Vec<UsbDeviceInfo>),
-}
-
-#[derive(Debug, Clone)]
-pub enum SpectrumManagerEvent {
-    SpectrumCreated(String),
-    SpectrumUpdated(String),
-    SpectrumRemoved(String),
-    /// Emitted after a rename with both old and new spectrum names.
-    SpectrumRenamed {
-        old_name: String,
-        new_name: String,
-    },
-    /// `(spectrum_name, "bkg")` — the second field is a Python quirk preserved
-    /// for parity with the original signal signature.
-    BackgroundRemoved(String, String),
-    VisibilityChanged(String, bool),
-    /// Emitted when an unknown-instrument import had to be saved to disk.
-    NewInstrumentLoaded(PathBuf),
-    ColorUpdated(String),
-    /// Emitted when imported spectrum peaks should be registered as ROIs.
-    PeaksImported(Vec<NewRoi>),
-    /// Emitted when an imported spectrum carries an instrument for IoManager to persist/register.
-    InstrumentDiscovered(Box<UniqueInstrument>),
-}
-
-#[derive(Debug, Clone)]
-pub enum RoiManagerEvent {
-    /// A new ROI was added to the registry.
-    Created { tag: String },
-    /// An ROI's computed data was updated for a specific spectrum.
-    Updated {
-        tag: String,
-        spectrum: String,
-        data: Box<Roi>,
-    },
-    /// An ROI was removed from the registry.
-    Deleted { tag: String },
-    /// "Show spectrum as CPS" toggle changed.
-    CpsChanged(bool),
-    /// "Subtract background" toggle changed.
-    BkgSubChanged(bool),
-}
-
-#[derive(Debug, Clone)]
-pub enum SpectrogramManagerEvent {
-    Started {
-        name: String,
-    },
-    Closed {
-        name: String,
-    },
-    DequeResized,
-    /// Forwarded snapshot from a `Spectrogram`.
-    DataUpdated {
-        name: String,
-        data: Arc<WrappedSpectrogramData>,
-    },
-    RoiAdded {
-        roi: SpectrogramRoi,
-    },
-    RoiUpdated {
-        roi: SpectrogramRoi,
-    },
-    RoiRemoved {
-        roi: SpectrogramRoi,
-    },
-    RoiCountsUpdated {
-        logger_name: String,
-        counts: Arc<HashMap<String, Vec<f64>>>,
-    },
-    MapBufferUpdated {
-        logger_name: String,
-        buffer: MappingBuffer,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub enum FileIndexEvent {
-    ItemAdded { which: IndexKind, path: PathBuf },
-    IndexUpdated { which: IndexKind },
-}
-
-#[derive(Debug, Clone)]
-pub enum IoManagerEvent {
-    StatusMessage(String),
-    Error { title: String, message: String },
-}
-
 // ===========================================================================
 // Application Commands
 // ===========================================================================
@@ -604,45 +302,260 @@ pub enum AppEvent {
     Settings(SettingsEvent),
 }
 
-impl From<RunManagerEvent> for AppEvent {
-    fn from(ev: RunManagerEvent) -> Self {
-        Self::Run(ev)
-    }
+#[derive(Debug, Clone)]
+pub enum FileIndexEvent {
+    ItemAdded { which: IndexKind, path: PathBuf },
+    IndexUpdated { which: IndexKind },
 }
 
-impl From<SpectrumManagerEvent> for AppEvent {
-    fn from(ev: SpectrumManagerEvent) -> Self {
-        Self::Spectrum(ev)
-    }
+#[derive(Debug, Clone, Copy)]
+pub struct ImportOptions {
+    pub external_import: bool,
+    pub load_rois_on_import: bool,
+    pub load_instrument_on_import: bool,
+    pub tabbed_spectrum_view: bool,
+    pub load_calibration_from_instrument: bool,
 }
 
-impl From<RoiManagerEvent> for AppEvent {
-    fn from(ev: RoiManagerEvent) -> Self {
-        Self::Roi(ev)
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IndexKind {
+    Spectrum,
+    Spectrogram,
+    Roi,
+    UniqueInstrument,
+    GenericInstrument,
 }
 
-impl From<SpectrogramManagerEvent> for AppEvent {
-    fn from(ev: SpectrogramManagerEvent) -> Self {
-        Self::Spectrogram(Box::new(ev))
-    }
+#[derive(Debug, Clone)]
+pub enum IoManagerEvent {
+    StatusMessage(String),
+    Error { title: String, message: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct MappingBuffer {
+    pub timestamps: Vec<f64>,
+    pub gps: Vec<Option<GpsData>>,
+    pub count_rate: Vec<f64>,
+    pub dose_rate: Vec<f64>,
+    /// Per-ROI count rate history, keyed by `SpectrogramRoi::tag`.
+    /// Shared via `Arc` with the paired `RoiCountsUpdated` event so the
+    /// same arrays aren't duplicated.
+    pub roi_counts: Arc<HashMap<String, Vec<f64>>>,
+}
+
+/// New ROI specification.
+#[derive(Debug, Clone)]
+pub struct NewRoi {
+    pub x_low: f64,
+    pub x_high: f64,
+    pub alias: Option<String>,
+    pub owner_spectrum: Option<String>,
+    pub fit_type: FitType,
+    pub bkg_type: BkgType,
+    pub bkg_est_channels: usize,
+    pub merge: bool,
+    pub movable: bool,
+    pub weighting: luracs_numerics::RoiWeighting,
+    pub emission: Option<Emission>,
+    pub meta: Map<String, Value>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RoiManagerEvent {
+    /// A new ROI was added to the registry.
+    Created { tag: String },
+    /// An ROI's computed data was updated for a specific spectrum.
+    Updated {
+        tag: String,
+        spectrum: String,
+        data: Box<Roi>,
+    },
+    /// An ROI was removed from the registry.
+    Deleted { tag: String },
+    /// "Show spectrum as CPS" toggle changed.
+    CpsChanged(bool),
+    /// "Subtract background" toggle changed.
+    BkgSubChanged(bool),
+}
+
+// ===========================================================================
+// Manager Events (past-tense notifications emitted by managers)
+// ===========================================================================
+
+#[derive(Debug, Clone)]
+pub enum RunManagerEvent {
+    // ---- Device data ---------------------------------------------------
+    RealTimeUpdated {
+        name: String,
+        data: WrappedRealTimePackage,
+    },
+    StatusUpdated {
+        name: String,
+        data: WrappedStatusPackage,
+    },
+    SpectrumUpdated {
+        name: String,
+        data: WrappedSpectrumPackage,
+    },
+    RealTimeBuffersUpdated {
+        name: String,
+        cps: Vec<f64>,
+        dr: Vec<f64>,
+    },
+
+    // ---- Device lifecycle ---------------------------------------------
+    /// A new device wrapper was constructed (before connecting).
+    DeviceWrapped {
+        name: String,
+    },
+    DeviceStateUpdated {
+        name: String,
+        state: DeviceState,
+    },
+    DeviceConnected {
+        name: String,
+    },
+    DeviceRemoved {
+        name: String,
+    },
+    DeviceError {
+        name: String,
+        error: String,
+    },
+    DeviceSettingsUpdated {
+        name: String,
+        values: HashMap<String, SettingValue>,
+    },
+    DeviceSettingApplied {
+        name: String,
+        id: String,
+        result: Result<(), String>,
+    },
+
+    /// Emitted after a device connects so `SpectrumManager` can create the
+    /// matching live spectrum.
+    DeviceSpectrumRequested {
+        device_name: String,
+        channels: usize,
+        connection: String,
+    },
+    /// Emitted on device removal so `SpectrumManager` can drop the matching spectrum.
+    DeviceSpectrumRemovalRequested {
+        name: String,
+    },
+
+    // ---- GPS -----------------------------------------------------------
+    GpsConnection(bool),
+    GpsUpdated(GpsData),
+    DeviceGpsUpdated {
+        name: String,
+        data: GpsData,
+    },
+    GpsError {
+        title: String,
+        message: String,
+    },
+
+    // ---- Shutdown ------------------------------------------------------
+    ShutdownStarted,
+    ShutdownFinished,
+
+    // ---- Bluetooth -----------------------------------------------------
+    BluetoothFound(Vec<BleDeviceInfo>),
+    BluetoothError(String),
+
+    // ---- USB -----------------------------------------------------------
+    UsbFound(Vec<UsbDeviceInfo>),
+}
+
+#[derive(Debug, Clone)]
+pub enum SpectrogramManagerEvent {
+    Started {
+        name: String,
+    },
+    Closed {
+        name: String,
+    },
+    DequeResized,
+    /// Forwarded snapshot from a `Spectrogram`.
+    DataUpdated {
+        name: String,
+        data: Arc<WrappedSpectrogramData>,
+    },
+    RoiAdded {
+        roi: SpectrogramRoi,
+    },
+    RoiUpdated {
+        roi: SpectrogramRoi,
+    },
+    RoiRemoved {
+        roi: SpectrogramRoi,
+    },
+    RoiCountsUpdated {
+        logger_name: String,
+        counts: Arc<HashMap<String, Vec<f64>>>,
+    },
+    MapBufferUpdated {
+        logger_name: String,
+        buffer: MappingBuffer,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SpectrogramRoi {
+    pub tag: String,
+    pub alias: String,
+    /// Energy bounds in keV.
+    pub e_region: (f64, f64),
+    /// Captured from `roi_edit_mode` at add time (Python parity).
+    /// View code should consult `SpectrogramManager::roi_edit_mode` for the
+    /// live toggle rather than this field.
+    pub movable: bool,
+    pub emission: Option<Emission>,
+}
+
+/// Parameter bundle for `import_spectrum`, replacing Python's loosely-typed
+/// `data_dict`.
+#[derive(Debug, Clone, Default)]
+pub struct SpectrumImportBundle {
+    pub name: String,
+    pub foreground: Option<SpectrumData>,
+    pub background: Option<SpectrumData>,
+    pub calibration: Option<Vec<f64>>,
+    pub peaks: Vec<Roi>,
+    pub instrument: Option<UniqueInstrument>,
+    pub remark: Option<String>,
+    pub instrument_model: Option<String>,
+    pub instrument_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum SpectrumManagerEvent {
+    SpectrumCreated(String),
+    SpectrumUpdated(String),
+    SpectrumRemoved(String),
+    /// Emitted after a rename with both old and new spectrum names.
+    SpectrumRenamed {
+        old_name: String,
+        new_name: String,
+    },
+    /// `(spectrum_name, "bkg")` — the second field is a Python quirk preserved
+    /// for parity with the original signal signature.
+    BackgroundRemoved(String, String),
+    VisibilityChanged(String, bool),
+    /// Emitted when an unknown-instrument import had to be saved to disk.
+    NewInstrumentLoaded(PathBuf),
+    ColorUpdated(String),
+    /// Emitted when imported spectrum peaks should be registered as ROIs.
+    PeaksImported(Vec<NewRoi>),
+    /// Emitted when an imported spectrum carries an instrument for IoManager to persist/register.
+    InstrumentDiscovered(Box<UniqueInstrument>),
 }
 
 impl From<FileIndexEvent> for AppEvent {
     fn from(ev: FileIndexEvent) -> Self {
         Self::FileIndex(ev)
-    }
-}
-
-impl From<IoManagerEvent> for AppEvent {
-    fn from(ev: IoManagerEvent) -> Self {
-        Self::Io(ev)
-    }
-}
-
-impl From<ThemeManagerEvent> for AppEvent {
-    fn from(ev: ThemeManagerEvent) -> Self {
-        Self::Theme(ev)
     }
 }
 
@@ -652,14 +565,101 @@ impl From<InstrumentLibraryEvent> for AppEvent {
     }
 }
 
+impl From<IoManagerEvent> for AppEvent {
+    fn from(ev: IoManagerEvent) -> Self {
+        Self::Io(ev)
+    }
+}
+
 impl From<NuclideLibraryEvent> for AppEvent {
     fn from(ev: NuclideLibraryEvent) -> Self {
         Self::Nuclide(ev)
     }
 }
 
+impl From<RoiManagerEvent> for AppEvent {
+    fn from(ev: RoiManagerEvent) -> Self {
+        Self::Roi(ev)
+    }
+}
+
+impl From<RunManagerEvent> for AppEvent {
+    fn from(ev: RunManagerEvent) -> Self {
+        Self::Run(ev)
+    }
+}
+
 impl From<SettingsEvent> for AppEvent {
     fn from(ev: SettingsEvent) -> Self {
         Self::Settings(ev)
+    }
+}
+
+impl From<SpectrogramManagerEvent> for AppEvent {
+    fn from(ev: SpectrogramManagerEvent) -> Self {
+        Self::Spectrogram(Box::new(ev))
+    }
+}
+
+impl From<SpectrumManagerEvent> for AppEvent {
+    fn from(ev: SpectrumManagerEvent) -> Self {
+        Self::Spectrum(ev)
+    }
+}
+
+impl From<ThemeManagerEvent> for AppEvent {
+    fn from(ev: ThemeManagerEvent) -> Self {
+        Self::Theme(ev)
+    }
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            external_import: false,
+            load_rois_on_import: true,
+            load_instrument_on_import: true,
+            tabbed_spectrum_view: false,
+            load_calibration_from_instrument: true,
+        }
+    }
+}
+
+impl NewRoi {
+    pub fn new(x_low: f64, x_high: f64) -> Self {
+        Self {
+            x_low,
+            x_high,
+            alias: None,
+            owner_spectrum: None,
+            fit_type: FitType::Gaussian,
+            bkg_type: BkgType::Linear,
+            bkg_est_channels: 3,
+            merge: true,
+            movable: true,
+            weighting: luracs_numerics::RoiWeighting::Unweighted,
+            emission: None,
+            meta: Map::new(),
+        }
+    }
+}
+
+impl From<ParsedData> for SpectrumImportBundle {
+    fn from(p: ParsedData) -> Self {
+        let instrument = match p.instrument {
+            Some(InstrumentData::Unique(u)) => Some(u),
+            _ => None,
+        };
+        Self {
+            name: p.name,
+            foreground: p.foreground,
+            background: p.background,
+            calibration: p.calibration,
+            peaks: p.peaks,
+            instrument,
+            remark: p.remark,
+            instrument_model: p.instrument_model,
+            instrument_id: p.instrument_id,
+        }
     }
 }

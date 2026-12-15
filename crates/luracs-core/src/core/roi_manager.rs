@@ -29,7 +29,10 @@ use luracs_numerics::{
     RoiWeighting, fit_roi_peaks,
 };
 
-type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
+const MAX_ROI_CURVE_SEGMENTS: usize = 512;
+
+const MIN_ROI_CURVE_SEGMENTS: usize = 128;
+const ROI_CURVE_SAMPLES_PER_SIGMA: f64 = 8.0;
 
 /// Evaluated fitted curves for one merged ROI group on a spectrum, ready for
 /// desktop or mobile plot rendering.
@@ -44,20 +47,7 @@ pub struct EvaluatedRoiGroupCurve {
     pub continuum_y: Option<Vec<f64>>,
 }
 
-// ---------------------------------------------------------------------------
-// Settings patch
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Default)]
-pub struct RoiSettingsPatch {
-    pub alias: Option<String>,
-    pub fit_type: Option<FitType>,
-    pub bkg_type: Option<BkgType>,
-    pub bkg_est_channels: Option<usize>,
-    pub merge: Option<bool>,
-    pub movable: Option<bool>,
-    pub weighting: Option<RoiWeighting>,
-}
+type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
 
 // ---------------------------------------------------------------------------
 // Manager
@@ -80,264 +70,211 @@ pub struct RoiManager {
     events: VecDeque<RoiManagerEvent>,
 }
 
-impl Default for RoiManager {
-    fn default() -> Self {
-        Self::new()
+// ---------------------------------------------------------------------------
+// Settings patch
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct RoiSettingsPatch {
+    pub alias: Option<String>,
+    pub fit_type: Option<FitType>,
+    pub bkg_type: Option<BkgType>,
+    pub bkg_est_channels: Option<usize>,
+    pub merge: Option<bool>,
+    pub movable: Option<bool>,
+    pub weighting: Option<RoiWeighting>,
+}
+
+fn build_fitted_results(
+    roi_list: &[&Roi],
+    spectrum_name: &str,
+    group_bounds: (f64, f64),
+    fg_live_time: f64,
+    per_counts: &[f64],
+    fit_list: &[Option<Fit>],
+    meta_data: &Map<String, Value>,
+) -> Vec<Roi> {
+    let (group_min, group_max) = group_bounds;
+    let first = roi_list[0];
+    roi_list
+        .iter()
+        .zip(fit_list.iter())
+        .zip(per_counts.iter())
+        .map(|((r, f), &cnt)| {
+            build_result_roi(
+                r,
+                spectrum_name,
+                group_min,
+                group_max,
+                first.fit_type,
+                first.bkg_type,
+                fg_live_time,
+                f.clone(),
+                cnt,
+                meta_data,
+                f.is_none(),
+            )
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_result_roi(
+    source: &Roi,
+    spectrum_name: &str,
+    group_min: f64,
+    group_max: f64,
+    fit_type: FitType,
+    bkg_type: BkgType,
+    fg_live_time: f64,
+    fit: Option<Fit>,
+    roi_counts: f64,
+    meta_extra: &Map<String, Value>,
+    include_weighting_in_meta: bool,
+) -> Roi {
+    let mut meta = Map::new();
+    meta.insert("merge".into(), Value::Bool(source.merge));
+    meta.insert("movable".into(), Value::Bool(source.movable));
+    if include_weighting_in_meta {
+        meta.insert(
+            "weighting".into(),
+            Value::String(source.weighting.as_str().to_owned()),
+        );
+    }
+    for (k, v) in meta_extra {
+        meta.insert(k.clone(), v.clone());
+    }
+
+    Roi {
+        tag: source.tag.clone(),
+        alias: source.alias.clone(),
+        spectrum: spectrum_name.to_string(),
+        roi_bound: source.roi_bound,
+        region_bound: (group_min, group_max),
+        fit_type,
+        bkg_type,
+        bkg_est_channels: source.bkg_est_channels,
+        fit,
+        roi_counts,
+        live_time: fg_live_time,
+        emission: source.emission.clone(),
+        meta,
+        merge: source.merge,
+        weighting: source.weighting,
+        owner_spectrum: source.owner_spectrum.clone(),
+        movable: source.movable,
     }
 }
 
-impl RoiManager {
-    pub fn new() -> Self {
-        let opt = crate::settings::Optimizer::default();
-        Self {
-            roi_registry: HashMap::new(),
-            roi_counter: 0,
-            spectrum_is_cps: false,
-            spectrum_is_bkg_sub: false,
-            optimizer_max_iter: opt.max_iter,
-            optimizer_tolerance: opt.tolerance,
-            roi_groupings: Vec::new(),
-            selected_roi: None,
-            events: VecDeque::new(),
-        }
+/// Build a uniform, bin-independent sampling grid across `[x_min, x_max]` for
+/// smooth ROI fit-curve rendering.
+///
+/// The segment count adapts to the narrowest peak width in `peaks` (targeting
+/// at least ~8 samples per $\sigma$) and is clamped to
+/// `[MIN_ROI_CURVE_SEGMENTS, MAX_ROI_CURVE_SEGMENTS]`.
+fn build_roi_curve_grid(x_min: f64, x_max: f64, peaks: &[PeakShape]) -> Vec<f64> {
+    if !x_min.is_finite() || !x_max.is_finite() || x_max <= x_min {
+        return Vec::new();
     }
-    pub const fn set_optimizer_settings(&mut self, max_iter: usize, tolerance: f64) {
-        self.optimizer_max_iter = max_iter;
-        self.optimizer_tolerance = tolerance;
-    }
-    pub fn set_cps(&mut self, on: bool) {
-        self.spectrum_is_cps = on;
-        self.emit(RoiManagerEvent::CpsChanged(on));
-    }
-    pub fn set_bkg_sub(&mut self, on: bool) {
-        self.spectrum_is_bkg_sub = on;
-        self.emit(RoiManagerEvent::BkgSubChanged(on));
-    }
-    pub const fn spectrum_is_cps(&self) -> bool {
-        self.spectrum_is_cps
-    }
-    pub const fn spectrum_is_bkg_sub(&self) -> bool {
-        self.spectrum_is_bkg_sub
-    }
-    pub const fn registry(&self) -> &HashMap<String, Roi> {
-        &self.roi_registry
-    }
-    pub fn get_roi(&self, tag: &str) -> Option<&Roi> {
-        self.roi_registry.get(tag)
-    }
-    pub fn groupings(&self) -> &[HashSet<String>] {
-        &self.roi_groupings
-    }
-    pub fn selected_roi(&self) -> Option<&str> {
-        self.selected_roi.as_deref()
-    }
-    pub fn select_roi(&mut self, tag: &str) {
-        self.selected_roi = Some(tag.to_string());
-    }
-    pub fn clear_selection(&mut self) {
-        self.selected_roi = None;
-    }
-    /// Copy the currently selected ROI's width (`hi - lo`).
-    /// Does nothing and returns `None` when no ROI is selected.
-    pub fn selected_roi_width(&self) -> Option<f64> {
-        let tag = self.selected_roi.as_deref()?;
-        let roi = self.roi_registry.get(tag)?;
-        let width = (roi.roi_bound.1 - roi.roi_bound.0).abs();
-        (width.is_finite() && width > 0.0).then_some(width)
-    }
+    let span = x_max - x_min;
+    let min_sigma = peaks
+        .iter()
+        .map(|peak| match *peak {
+            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
+        })
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(f64::INFINITY, f64::min);
 
-    /// Create a new ROI with [`Self::copied_width`] centered on `center_x` and select it.
-    pub fn paste_roi_at(
-        &mut self,
-        center_x: f64,
-        owner_spectrum: Option<String>,
-        width: f64,
-    ) -> Option<String> {
-        if !center_x.is_finite() || !width.is_finite() || width <= 0.0 {
-            return None;
+    let n_segments = if min_sigma.is_finite() {
+        let desired = ((span / min_sigma) * ROI_CURVE_SAMPLES_PER_SIGMA).ceil();
+        if desired.is_finite() {
+            (desired as usize).clamp(MIN_ROI_CURVE_SEGMENTS, MAX_ROI_CURVE_SEGMENTS)
+        } else {
+            MAX_ROI_CURVE_SEGMENTS
         }
-        let half = width * 0.5;
-        let lo = (center_x - half).max(0.0);
-        let hi = lo + width;
-        let mut nr = NewRoi::new(lo, hi);
-        nr.owner_spectrum = owner_spectrum;
-        let tag = self.add_roi(nr);
-        self.select_roi(&tag);
-        Some(tag)
-    }
-    pub fn rename_owner_spectrum(&mut self, old: &str, new: &str) {
-        for r in self.roi_registry.values_mut() {
-            if r.owner_spectrum.as_deref() == Some(old) {
-                r.owner_spectrum = Some(new.to_string());
-            }
-        }
-    }
-    /// Color for an ROI's plot region, derived from grouping size.
-    /// (`set_brushes` in Python — computed lazily here.)
-    pub fn get_roi_color(&self, tag: &str) -> Color {
-        for group in &self.roi_groupings {
-            if group.contains(tag) {
-                return if group.len() == 1 {
-                    Color::from_rgba_unmultiplied(0, 0, 255, 20)
-                } else {
-                    Color::from_rgba_unmultiplied(0, 255, 0, 20)
-                };
-            }
-        }
-        Color::TRANSPARENT
-    }
-    pub fn drain_events(&mut self) -> Vec<RoiManagerEvent> {
-        self.events.drain(..).collect()
-    }
-    /// React to application events without being called directly by other managers.
-    pub fn handle_event(
-        &mut self,
-        event: &AppEvent,
-        spectra: &mut HashMap<String, Spectrum>,
-        use_chi2: bool,
-    ) {
-        match event {
-            AppEvent::Spectrum(
-                SpectrumManagerEvent::SpectrumCreated(name)
-                | SpectrumManagerEvent::SpectrumUpdated(name),
-            ) => {
-                self.refit_roi(spectra, Some(name), None, use_chi2);
-            }
-            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumRenamed { old_name, new_name }) => {
-                self.rename_owner_spectrum(old_name, new_name);
-            }
-            AppEvent::Spectrum(SpectrumManagerEvent::PeaksImported(peaks)) => {
-                drop(self.add_rois(peaks.iter().cloned()));
-            }
-            AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
-                self.update_roi(spectra, Some(name), None, use_chi2);
-            }
-            AppEvent::Settings(crate::settings::SettingsEvent::SettingChanged(changed))
-                if changed.category == crate::settings::Category::Optimizer =>
-            {
-                self.refit_roi(spectra, None, None, use_chi2);
-            }
-            _ => {}
-        }
-    }
+    } else {
+        MIN_ROI_CURVE_SEGMENTS
+    };
 
-    /// Execute an [`AppCommand`] targeting ROI state.
-    pub fn handle_command(
-        &mut self,
-        cmd: &AppCommand,
-        spectra: &mut HashMap<String, Spectrum>,
-        use_chi2: bool,
-    ) {
-        match cmd {
-            AppCommand::AddRoi(roi) => {
-                self.add_roi(*roi.clone());
+    let inv_n = 1.0 / (n_segments as f64);
+    (0..=n_segments)
+        .map(|i| {
+            if i == n_segments {
+                x_max
+            } else {
+                span.mul_add(i as f64 * inv_n, x_min)
             }
-            AppCommand::AddAndSelectRoi(roi) => {
-                let tag = self.add_roi(*roi.clone());
-                self.select_roi(&tag);
-                self.on_roi_change(spectra, &tag, use_chi2, true);
-            }
-            AppCommand::AddAndFitRoi(roi) => {
-                let tag = self.add_roi(*roi.clone());
-                self.on_roi_change(spectra, &tag, use_chi2, true);
-            }
-            AppCommand::AddRois(rois) => {
-                drop(self.add_rois(rois.iter().cloned()));
-            }
-            AppCommand::AddAndFitRois(rois) => {
-                drop(self.add_and_fit_rois(rois.iter().cloned(), spectra, use_chi2));
-            }
-            AppCommand::PasteRoiAt {
-                center_x,
-                owner_spectrum,
-                width,
-            } => {
-                if let Some(tag) = self.paste_roi_at(*center_x, owner_spectrum.clone(), *width) {
-                    self.on_roi_change(spectra, &tag, use_chi2, true);
-                }
-            }
-            AppCommand::ClearAllRois => {
-                self.clear_all(spectra, use_chi2);
-            }
-            AppCommand::SelectRoi(Some(tag)) => {
-                self.select_roi(tag);
-            }
-            AppCommand::SelectRoi(None) => {
-                self.clear_selection();
-            }
-            AppCommand::SetRoiBoundRaw { tag, bounds, refit } => {
-                self.set_roi_bound_raw(tag, *bounds);
-                if *refit {
-                    self.on_roi_change(spectra, tag, use_chi2, true);
-                }
-            }
-            AppCommand::RemoveRoi { tag } => {
-                self.remove_roi(spectra, tag, true, use_chi2);
-            }
-            AppCommand::SetRoiBkgSub(on) => {
-                self.set_bkg_sub(*on);
-                self.update_roi(spectra, None, None, true);
-            }
-            AppCommand::LoadRoisToSpectrum(rois) => {
-                self.load_rois(rois);
-            }
-            AppCommand::FitRoi { tag, update_all } => {
-                self.on_roi_change(spectra, tag, use_chi2, *update_all);
-            }
-            AppCommand::SetRoiOwner { tag, owner } => {
-                if self.set_owner_spectrum(tag, owner.clone()) {
-                    self.on_roi_change(spectra, tag, use_chi2, true);
-                }
-            }
-            AppCommand::SetRoiEmission { tag, emission } => {
-                self.set_roi_emission(spectra, tag, emission.clone(), use_chi2);
-            }
-            AppCommand::RefitRois {
+        })
+        .collect()
+}
+
+fn build_unfitted_results(
+    roi_list: &[&Roi],
+    spectrum_name: &str,
+    group_bounds: (f64, f64),
+    fg_live_time: f64,
+    per_counts: Option<&[f64]>,
+    meta_data: &Map<String, Value>,
+) -> Vec<Roi> {
+    let (group_min, group_max) = group_bounds;
+    let first = roi_list[0];
+    roi_list
+        .iter()
+        .enumerate()
+        .map(|(idx, r)| {
+            let cnt = per_counts.map_or(0.0, |counts| counts[idx]);
+            build_result_roi(
+                r,
                 spectrum_name,
-                roi_tag,
-                use_chi2: cmd_chi2,
-            } => {
-                self.refit_roi(
-                    spectra,
-                    spectrum_name.as_deref(),
-                    roi_tag.as_deref(),
-                    *cmd_chi2,
-                );
-            }
-            AppCommand::SetRoiCps(cps) => {
-                self.set_cps(*cps);
-            }
-            _ => {}
-        }
-    }
-    fn insert_roi_entry(&mut self, spec: NewRoi) -> String {
-        let tag = format!("ROI_{}", self.roi_counter);
-        self.roi_counter += 1;
+                group_min,
+                group_max,
+                first.fit_type,
+                first.bkg_type,
+                fg_live_time,
+                None,
+                cnt,
+                meta_data,
+                true,
+            )
+        })
+        .collect()
+}
 
-        let (lo, hi) = (spec.x_low.min(spec.x_high), spec.x_low.max(spec.x_high));
-        let alias = spec.alias.unwrap_or_else(|| tag.clone());
-        let roi = Roi {
-            tag: tag.clone(),
-            alias,
-            spectrum: String::new(),
-            roi_bound: (lo, hi),
-            region_bound: (0.0, 0.0),
-            fit_type: spec.fit_type,
-            bkg_type: spec.bkg_type,
-            bkg_est_channels: spec.bkg_est_channels as i32,
-            fit: None,
-            roi_counts: 0.0,
-            live_time: 0.0,
-            emission: spec.emission,
-            meta: spec.meta,
-            merge: spec.merge,
-            weighting: spec.weighting,
-            owner_spectrum: spec.owner_spectrum,
-            movable: spec.movable,
-        };
-        self.roi_registry.insert(tag.clone(), roi);
-        self.emit(RoiManagerEvent::Created { tag: tag.clone() });
-        tag
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn effective_live_time(data: &SpectrumData) -> f64 {
+    if data.live_time > 0.0 {
+        data.live_time
+    } else {
+        data.real_time.unwrap_or(0.0)
+    }
+}
+
+fn get_roi_counts(y_axis: &[f64], x_axis: &[f64], lower: f64, upper: f64) -> f64 {
+    x_axis
+        .iter()
+        .zip(y_axis.iter())
+        .filter(|(x, _)| **x > lower && **x < upper)
+        .map(|(_, y)| *y)
+        .sum()
+}
+
+impl RoiManager {
+    /// Insert a batch of ROIs, recompute overlap groupings once, and fit each
+    /// affected ROI group once across matching spectra.
+    pub fn add_and_fit_rois(
+        &mut self,
+        specs: impl IntoIterator<Item = NewRoi>,
+        spectra: &mut HashMap<String, Spectrum>,
+        optimizer_use_chi2_weight: bool,
+    ) -> Vec<String> {
+        let tags = self.add_rois(specs);
+        if !tags.is_empty() {
+            self.update_roi_tags(spectra, None, Some(&tags), optimizer_use_chi2_weight);
+        }
+        tags
     }
     pub fn add_roi(&mut self, spec: NewRoi) -> String {
         let tag = self.insert_roi_entry(spec);
@@ -355,180 +292,6 @@ impl RoiManager {
             self.roi_groupings = self.calculate_roi_groups();
         }
         tags
-    }
-    /// Insert a batch of ROIs, recompute overlap groupings once, and fit each
-    /// affected ROI group once across matching spectra.
-    pub fn add_and_fit_rois(
-        &mut self,
-        specs: impl IntoIterator<Item = NewRoi>,
-        spectra: &mut HashMap<String, Spectrum>,
-        optimizer_use_chi2_weight: bool,
-    ) -> Vec<String> {
-        let tags = self.add_rois(specs);
-        if !tags.is_empty() {
-            self.update_roi_tags(spectra, None, Some(&tags), optimizer_use_chi2_weight);
-        }
-        tags
-    }
-    pub fn remove_roi(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        tag: &str,
-        update_state: bool,
-        optimizer_use_chi2_weight: bool,
-    ) {
-        if self.roi_registry.remove(tag).is_none() {
-            return;
-        }
-
-        // Clear the resolved ROI from every spectrum.
-        for spec in spectra.values_mut() {
-            spec.remove_roi(tag);
-        }
-
-        self.emit(RoiManagerEvent::Deleted {
-            tag: tag.to_string(),
-        });
-        self.roi_groupings = self.calculate_roi_groups();
-
-        if !update_state {
-            return;
-        }
-
-        // Re-eval the groups touched by the removal. Python tracked which
-        // tags were "updated"; we just dedupe via a set.
-        let mut updated: HashSet<String> = HashSet::new();
-        for group in self.roi_groupings.clone() {
-            for t in &group {
-                if updated.insert(t.clone()) {
-                    self.on_roi_change(spectra, t, optimizer_use_chi2_weight, true);
-                }
-            }
-        }
-    }
-    pub fn clear_all(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        optimizer_use_chi2_weight: bool,
-    ) {
-        let tags: Vec<String> = self.roi_registry.keys().cloned().collect();
-        for tag in tags {
-            self.remove_roi(spectra, &tag, false, optimizer_use_chi2_weight);
-        }
-    }
-    pub fn update_roi_bounds(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        tag: &str,
-        bounds: (f64, f64),
-        optimizer_use_chi2_weight: bool,
-    ) {
-        if let Some(r) = self.roi_registry.get_mut(tag) {
-            r.roi_bound = bounds;
-        }
-        self.on_roi_change(spectra, tag, optimizer_use_chi2_weight, true);
-    }
-    /// Apply a settings patch and propagate shared settings across the
-    /// group. Re-evaluates the group afterwards.
-    pub fn update_roi_settings(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        tag: &str,
-        patch: RoiSettingsPatch,
-        optimizer_use_chi2_weight: bool,
-    ) {
-        // Apply to the source ROI
-        let Some(source) = self.roi_registry.get_mut(tag) else {
-            return;
-        };
-        if let Some(v) = patch.alias {
-            source.alias = v;
-        }
-        if let Some(v) = patch.fit_type {
-            source.fit_type = v;
-        }
-        if let Some(v) = patch.bkg_type {
-            source.bkg_type = v;
-        }
-        if let Some(v) = patch.bkg_est_channels {
-            source.bkg_est_channels = v as i32;
-        }
-        if let Some(v) = patch.merge {
-            source.merge = v;
-        }
-        if let Some(v) = patch.movable {
-            source.movable = v;
-        }
-        if let Some(v) = patch.weighting {
-            source.weighting = v;
-        }
-
-        // Find the group (may be the singleton).
-        let group = self
-            .roi_groupings
-            .iter()
-            .find(|g| g.contains(tag))
-            .cloned()
-            .unwrap_or_else(|| HashSet::from([tag.to_string()]));
-
-        // Propagate the shared fields to the rest of the group.
-        // (`fit_type`, `bkg_type`, `weighting`, `bkg_est_channels`.)
-        let snapshot = self
-            .roi_registry
-            .get(tag)
-            .map(|r| (r.fit_type, r.bkg_type, r.weighting, r.bkg_est_channels));
-        if let Some((ft, bt, wt, bkg)) = snapshot {
-            for t in &group {
-                if t == tag {
-                    continue;
-                }
-                if let Some(r) = self.roi_registry.get_mut(t) {
-                    r.fit_type = ft;
-                    r.bkg_type = bt;
-                    r.weighting = wt;
-                    r.bkg_est_channels = bkg;
-                }
-            }
-        }
-
-        // Recompute overlap groupings in case `merge` or `fit_type` changed.
-        self.roi_groupings = self.calculate_roi_groups();
-
-        // Re-eval the whole group.
-        for t in &group {
-            self.update_roi(spectra, None, Some(t), optimizer_use_chi2_weight);
-        }
-    }
-    pub fn set_roi_emission(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        tag: &str,
-        emission: Option<Emission>,
-        optimizer_use_chi2_weight: bool,
-    ) {
-        if let Some(r) = self.roi_registry.get_mut(tag) {
-            r.emission = emission;
-        }
-        self.on_roi_change(spectra, tag, optimizer_use_chi2_weight, true);
-    }
-    /// All resolved ROI data for `tag`, keyed by the spectrum that owns it.
-    pub fn get_data_from_roi<'a>(
-        &self,
-        spectra: &'a HashMap<String, Spectrum>,
-        tag: &str,
-    ) -> Vec<(&'a String, &'a Roi)> {
-        spectra
-            .iter()
-            .filter_map(|(name, spec)| spec.rois.get(tag).map(|roi| (name, roi)))
-            .collect()
-    }
-    /// All resolved ROI data for one spectrum, keyed by tag.
-    pub fn get_data_from_spectrum<'a>(
-        &self,
-        spectra: &'a HashMap<String, Spectrum>,
-        spectrum_name: &str,
-    ) -> Option<&'a HashMap<String, Roi>> {
-        spectra.get(spectrum_name).map(|s| &s.rois)
     }
     pub fn calculate_roi_groups(&self) -> Vec<HashSet<String>> {
         // Group by owner_spectrum. BTreeMap gives deterministic order
@@ -577,185 +340,36 @@ impl RoiManager {
         }
         groups
     }
-    pub fn on_roi_change(
+    pub fn clear_all(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
-        tag: &str,
-        optimizer_use_chi2_weight: bool,
-        update_all: bool,
-    ) {
-        let old_group = self
-            .roi_groupings
-            .iter()
-            .find(|g| g.contains(tag))
-            .cloned()
-            .unwrap_or_else(|| HashSet::from([tag.to_string()]));
-
-        self.roi_groupings = self.calculate_roi_groups();
-
-        if update_all {
-            let mut tags: Vec<String> = old_group.into_iter().collect();
-            if !tags.iter().any(|t| t == tag) {
-                tags.push(tag.to_string());
-            }
-            self.update_roi_tags(spectra, None, Some(&tags), optimizer_use_chi2_weight);
-        } else {
-            self.update_roi(spectra, None, Some(tag), optimizer_use_chi2_weight);
-        }
-    }
-    pub fn update_roi(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        spectrum_name: Option<&str>,
-        roi_tag: Option<&str>,
         optimizer_use_chi2_weight: bool,
     ) {
-        let single = roi_tag.map(str::to_string);
-        self.update_roi_tags(
-            spectra,
-            spectrum_name,
-            single.as_ref().map(std::slice::from_ref),
-            optimizer_use_chi2_weight,
-        );
-    }
-    // For refitting on live messurements, we want to refit the ROI bounds without triggering a full re-evaluation of the group.
-    pub fn refit_roi(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        spectrum_name: Option<&str>,
-        roi_tag: Option<&str>,
-        optimizer_use_chi2_weight: bool,
-    ) {
-        if self.roi_registry.is_empty() {
-            return;
-        }
-
-        let names: Vec<String> = spectrum_name.map_or_else(
-            || spectra.keys().cloned().collect(),
-            |n| vec![n.to_string()],
-        );
-        let tags: Vec<String> = match roi_tag {
-            Some(t) => vec![t.to_string()],
-            None => self.roi_registry.keys().cloned().collect(),
-        };
-
-        for name in names {
-            let Some(spectrum) = spectra.get_mut(&name) else {
-                continue;
-            };
-            let mut updated: HashSet<String> = HashSet::new();
-
-            for tag in &tags {
-                if updated.contains(tag) {
-                    continue;
-                }
-
-                // Owner check.
-                match self.roi_registry.get(tag) {
-                    Some(r) => {
-                        if let Some(o) = &r.owner_spectrum
-                            && o != &spectrum.name
-                        {
-                            continue;
-                        }
-                    }
-                    None => continue,
-                }
-
-                // Find and evaluate its group.
-                let group = match self.roi_groupings.iter().find(|g| g.contains(tag)).cloned() {
-                    Some(g) => g,
-                    None => continue,
-                };
-                // FIX vs Python: mark the *whole* group as updated.
-                updated.extend(group.iter().cloned());
-                self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
-            }
+        let tags: Vec<String> = self.roi_registry.keys().cloned().collect();
+        for tag in tags {
+            self.remove_roi(spectra, &tag, false, optimizer_use_chi2_weight);
         }
     }
-    /// Set the ROI's bounds without triggering a refit. Used during a live
-    /// drag; the caller is responsible for calling `on_roi_change` when the
-    /// drag ends.
-    pub fn set_roi_bound_raw(&mut self, tag: &str, bounds: (f64, f64)) {
-        if let Some(r) = self.roi_registry.get_mut(tag) {
-            // Enforce lower < upper so the group calculation doesn't see
-            // inverted bounds mid-drag.
-            let (lo, hi) = (bounds.0.min(bounds.1), bounds.0.max(bounds.1));
-            r.roi_bound = (lo, hi);
-        }
+    pub fn clear_selection(&mut self) {
+        self.selected_roi = None;
     }
-    pub fn set_owner_spectrum(&mut self, tag: &str, owner: Option<String>) -> bool {
-        if let Some(r) = self.roi_registry.get_mut(tag) {
-            r.owner_spectrum = owner;
-            true
-        } else {
-            false
-        }
-    }
-    pub fn load_rois(&mut self, rois: &[Roi]) {
-        for roi in rois {
-            self.roi_registry.insert(roi.tag.clone(), roi.clone());
-            self.emit(RoiManagerEvent::Created {
-                tag: roi.tag.clone(),
+    fn commit_results(&mut self, spectrum: &mut Spectrum, results: Vec<Roi>) {
+        for roi in results {
+            let tag = roi.tag.clone();
+            let spectrum_name = spectrum.name.clone();
+            spectrum.set_roi(roi.clone());
+            self.emit(RoiManagerEvent::Updated {
+                tag,
+                spectrum: spectrum_name,
+                data: Box::new(roi),
             });
         }
     }
+    pub fn drain_events(&mut self) -> Vec<RoiManagerEvent> {
+        self.events.drain(..).collect()
+    }
     fn emit(&mut self, ev: RoiManagerEvent) {
         self.events.push_back(ev);
-    }
-    fn update_roi_tags(
-        &mut self,
-        spectra: &mut HashMap<String, Spectrum>,
-        spectrum_name: Option<&str>,
-        roi_tags: Option<&[String]>,
-        optimizer_use_chi2_weight: bool,
-    ) {
-        if self.roi_registry.is_empty() {
-            return;
-        }
-
-        let names: Vec<String> = spectrum_name.map_or_else(
-            || spectra.keys().cloned().collect(),
-            |n| vec![n.to_string()],
-        );
-        let tags: Vec<String> = match roi_tags {
-            Some(t) => t.to_vec(),
-            None => self.roi_registry.keys().cloned().collect(),
-        };
-
-        for name in names {
-            let Some(spectrum) = spectra.get_mut(&name) else {
-                continue;
-            };
-            let mut updated: HashSet<String> = HashSet::new();
-
-            for tag in &tags {
-                if updated.contains(tag) {
-                    continue;
-                }
-
-                // Owner check.
-                match self.roi_registry.get(tag) {
-                    Some(r) => {
-                        if let Some(o) = &r.owner_spectrum
-                            && o != &spectrum.name
-                        {
-                            continue;
-                        }
-                    }
-                    None => continue,
-                }
-
-                // Find and evaluate its group.
-                let group = match self.roi_groupings.iter().find(|g| g.contains(tag)).cloned() {
-                    Some(g) => g,
-                    None => continue,
-                };
-                // FIX vs Python: mark the *whole* group as updated.
-                updated.extend(group.iter().cloned());
-                self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
-            }
-        }
     }
     fn eval_roi(
         &mut self,
@@ -1094,204 +708,684 @@ impl RoiManager {
             .map(|b| run_fit(std::slice::from_ref(b)).and_then(|fits| fits.into_iter().next()))
             .collect()
     }
-    fn commit_results(&mut self, spectrum: &mut Spectrum, results: Vec<Roi>) {
-        for roi in results {
-            let tag = roi.tag.clone();
-            let spectrum_name = spectrum.name.clone();
-            spectrum.set_roi(roi.clone());
-            self.emit(RoiManagerEvent::Updated {
-                tag,
-                spectrum: spectrum_name,
-                data: Box::new(roi),
+    /// All resolved ROI data for `tag`, keyed by the spectrum that owns it.
+    pub fn get_data_from_roi<'a>(
+        &self,
+        spectra: &'a HashMap<String, Spectrum>,
+        tag: &str,
+    ) -> Vec<(&'a String, &'a Roi)> {
+        spectra
+            .iter()
+            .filter_map(|(name, spec)| spec.rois.get(tag).map(|roi| (name, roi)))
+            .collect()
+    }
+    /// All resolved ROI data for one spectrum, keyed by tag.
+    pub fn get_data_from_spectrum<'a>(
+        &self,
+        spectra: &'a HashMap<String, Spectrum>,
+        spectrum_name: &str,
+    ) -> Option<&'a HashMap<String, Roi>> {
+        spectra.get(spectrum_name).map(|s| &s.rois)
+    }
+    pub fn get_roi(&self, tag: &str) -> Option<&Roi> {
+        self.roi_registry.get(tag)
+    }
+    /// Color for an ROI's plot region, derived from grouping size.
+    /// (`set_brushes` in Python — computed lazily here.)
+    pub fn get_roi_color(&self, tag: &str) -> Color {
+        for group in &self.roi_groupings {
+            if group.contains(tag) {
+                return if group.len() == 1 {
+                    Color::from_rgba_unmultiplied(0, 0, 255, 20)
+                } else {
+                    Color::from_rgba_unmultiplied(0, 255, 0, 20)
+                };
+            }
+        }
+        Color::TRANSPARENT
+    }
+    pub fn groupings(&self) -> &[HashSet<String>] {
+        &self.roi_groupings
+    }
+
+    /// Execute an [`AppCommand`] targeting ROI state.
+    pub fn handle_command(
+        &mut self,
+        cmd: &AppCommand,
+        spectra: &mut HashMap<String, Spectrum>,
+        use_chi2: bool,
+    ) {
+        match cmd {
+            AppCommand::AddRoi(roi) => {
+                self.add_roi(*roi.clone());
+            }
+            AppCommand::AddAndSelectRoi(roi) => {
+                let tag = self.add_roi(*roi.clone());
+                self.select_roi(&tag);
+                self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppCommand::AddAndFitRoi(roi) => {
+                let tag = self.add_roi(*roi.clone());
+                self.on_roi_change(spectra, &tag, use_chi2, true);
+            }
+            AppCommand::AddRois(rois) => {
+                drop(self.add_rois(rois.iter().cloned()));
+            }
+            AppCommand::AddAndFitRois(rois) => {
+                drop(self.add_and_fit_rois(rois.iter().cloned(), spectra, use_chi2));
+            }
+            AppCommand::PasteRoiAt {
+                center_x,
+                owner_spectrum,
+                width,
+            } => {
+                if let Some(tag) = self.paste_roi_at(*center_x, owner_spectrum.clone(), *width) {
+                    self.on_roi_change(spectra, &tag, use_chi2, true);
+                }
+            }
+            AppCommand::ClearAllRois => {
+                self.clear_all(spectra, use_chi2);
+            }
+            AppCommand::SelectRoi(Some(tag)) => {
+                self.select_roi(tag);
+            }
+            AppCommand::SelectRoi(None) => {
+                self.clear_selection();
+            }
+            AppCommand::SetRoiBoundRaw { tag, bounds, refit } => {
+                self.set_roi_bound_raw(tag, *bounds);
+                if *refit {
+                    self.on_roi_change(spectra, tag, use_chi2, true);
+                }
+            }
+            AppCommand::RemoveRoi { tag } => {
+                self.remove_roi(spectra, tag, true, use_chi2);
+            }
+            AppCommand::SetRoiBkgSub(on) => {
+                self.set_bkg_sub(*on);
+                self.update_roi(spectra, None, None, true);
+            }
+            AppCommand::LoadRoisToSpectrum(rois) => {
+                self.load_rois(rois);
+            }
+            AppCommand::FitRoi { tag, update_all } => {
+                self.on_roi_change(spectra, tag, use_chi2, *update_all);
+            }
+            AppCommand::SetRoiOwner { tag, owner } => {
+                if self.set_owner_spectrum(tag, owner.clone()) {
+                    self.on_roi_change(spectra, tag, use_chi2, true);
+                }
+            }
+            AppCommand::SetRoiEmission { tag, emission } => {
+                self.set_roi_emission(spectra, tag, emission.clone(), use_chi2);
+            }
+            AppCommand::RefitRois {
+                spectrum_name,
+                roi_tag,
+                use_chi2: cmd_chi2,
+            } => {
+                self.refit_roi(
+                    spectra,
+                    spectrum_name.as_deref(),
+                    roi_tag.as_deref(),
+                    *cmd_chi2,
+                );
+            }
+            AppCommand::SetRoiCps(cps) => {
+                self.set_cps(*cps);
+            }
+            _ => {}
+        }
+    }
+    /// React to application events without being called directly by other managers.
+    pub fn handle_event(
+        &mut self,
+        event: &AppEvent,
+        spectra: &mut HashMap<String, Spectrum>,
+        use_chi2: bool,
+    ) {
+        match event {
+            AppEvent::Spectrum(
+                SpectrumManagerEvent::SpectrumCreated(name)
+                | SpectrumManagerEvent::SpectrumUpdated(name),
+            ) => {
+                self.refit_roi(spectra, Some(name), None, use_chi2);
+            }
+            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumRenamed { old_name, new_name }) => {
+                self.rename_owner_spectrum(old_name, new_name);
+            }
+            AppEvent::Spectrum(SpectrumManagerEvent::PeaksImported(peaks)) => {
+                drop(self.add_rois(peaks.iter().cloned()));
+            }
+            AppEvent::Spectrum(SpectrumManagerEvent::VisibilityChanged(name, _)) => {
+                self.update_roi(spectra, Some(name), None, use_chi2);
+            }
+            AppEvent::Settings(crate::settings::SettingsEvent::SettingChanged(changed))
+                if changed.category == crate::settings::Category::Optimizer =>
+            {
+                self.refit_roi(spectra, None, None, use_chi2);
+            }
+            _ => {}
+        }
+    }
+    fn insert_roi_entry(&mut self, spec: NewRoi) -> String {
+        let tag = format!("ROI_{}", self.roi_counter);
+        self.roi_counter += 1;
+
+        let (lo, hi) = (spec.x_low.min(spec.x_high), spec.x_low.max(spec.x_high));
+        let alias = spec.alias.unwrap_or_else(|| tag.clone());
+        let roi = Roi {
+            tag: tag.clone(),
+            alias,
+            spectrum: String::new(),
+            roi_bound: (lo, hi),
+            region_bound: (0.0, 0.0),
+            fit_type: spec.fit_type,
+            bkg_type: spec.bkg_type,
+            bkg_est_channels: spec.bkg_est_channels as i32,
+            fit: None,
+            roi_counts: 0.0,
+            live_time: 0.0,
+            emission: spec.emission,
+            meta: spec.meta,
+            merge: spec.merge,
+            weighting: spec.weighting,
+            owner_spectrum: spec.owner_spectrum,
+            movable: spec.movable,
+        };
+        self.roi_registry.insert(tag.clone(), roi);
+        self.emit(RoiManagerEvent::Created { tag: tag.clone() });
+        tag
+    }
+    pub fn load_rois(&mut self, rois: &[Roi]) {
+        for roi in rois {
+            self.roi_registry.insert(roi.tag.clone(), roi.clone());
+            self.emit(RoiManagerEvent::Created {
+                tag: roi.tag.clone(),
             });
         }
     }
-}
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn effective_live_time(data: &SpectrumData) -> f64 {
-    if data.live_time > 0.0 {
-        data.live_time
-    } else {
-        data.real_time.unwrap_or(0.0)
-    }
-}
-
-fn get_roi_counts(y_axis: &[f64], x_axis: &[f64], lower: f64, upper: f64) -> f64 {
-    x_axis
-        .iter()
-        .zip(y_axis.iter())
-        .filter(|(x, _)| **x > lower && **x < upper)
-        .map(|(_, y)| *y)
-        .sum()
-}
-
-const MIN_ROI_CURVE_SEGMENTS: usize = 128;
-const MAX_ROI_CURVE_SEGMENTS: usize = 512;
-const ROI_CURVE_SAMPLES_PER_SIGMA: f64 = 8.0;
-
-/// Build a uniform, bin-independent sampling grid across `[x_min, x_max]` for
-/// smooth ROI fit-curve rendering.
-///
-/// The segment count adapts to the narrowest peak width in `peaks` (targeting
-/// at least ~8 samples per $\sigma$) and is clamped to
-/// `[MIN_ROI_CURVE_SEGMENTS, MAX_ROI_CURVE_SEGMENTS]`.
-fn build_roi_curve_grid(x_min: f64, x_max: f64, peaks: &[PeakShape]) -> Vec<f64> {
-    if !x_min.is_finite() || !x_max.is_finite() || x_max <= x_min {
-        return Vec::new();
-    }
-    let span = x_max - x_min;
-    let min_sigma = peaks
-        .iter()
-        .map(|peak| match *peak {
-            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
-        })
-        .filter(|s| s.is_finite() && *s > 0.0)
-        .fold(f64::INFINITY, f64::min);
-
-    let n_segments = if min_sigma.is_finite() {
-        let desired = ((span / min_sigma) * ROI_CURVE_SAMPLES_PER_SIGMA).ceil();
-        if desired.is_finite() {
-            (desired as usize).clamp(MIN_ROI_CURVE_SEGMENTS, MAX_ROI_CURVE_SEGMENTS)
-        } else {
-            MAX_ROI_CURVE_SEGMENTS
+    pub fn new() -> Self {
+        let opt = crate::settings::Optimizer::default();
+        Self {
+            roi_registry: HashMap::new(),
+            roi_counter: 0,
+            spectrum_is_cps: false,
+            spectrum_is_bkg_sub: false,
+            optimizer_max_iter: opt.max_iter,
+            optimizer_tolerance: opt.tolerance,
+            roi_groupings: Vec::new(),
+            selected_roi: None,
+            events: VecDeque::new(),
         }
-    } else {
-        MIN_ROI_CURVE_SEGMENTS
-    };
+    }
+    pub fn on_roi_change(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        tag: &str,
+        optimizer_use_chi2_weight: bool,
+        update_all: bool,
+    ) {
+        let old_group = self
+            .roi_groupings
+            .iter()
+            .find(|g| g.contains(tag))
+            .cloned()
+            .unwrap_or_else(|| HashSet::from([tag.to_string()]));
 
-    let inv_n = 1.0 / (n_segments as f64);
-    (0..=n_segments)
-        .map(|i| {
-            if i == n_segments {
-                x_max
-            } else {
-                span.mul_add(i as f64 * inv_n, x_min)
+        self.roi_groupings = self.calculate_roi_groups();
+
+        if update_all {
+            let mut tags: Vec<String> = old_group.into_iter().collect();
+            if !tags.iter().any(|t| t == tag) {
+                tags.push(tag.to_string());
             }
-        })
-        .collect()
-}
+            self.update_roi_tags(spectra, None, Some(&tags), optimizer_use_chi2_weight);
+        } else {
+            self.update_roi(spectra, None, Some(tag), optimizer_use_chi2_weight);
+        }
+    }
 
-#[allow(clippy::too_many_arguments)]
-fn build_result_roi(
-    source: &Roi,
-    spectrum_name: &str,
-    group_min: f64,
-    group_max: f64,
-    fit_type: FitType,
-    bkg_type: BkgType,
-    fg_live_time: f64,
-    fit: Option<Fit>,
-    roi_counts: f64,
-    meta_extra: &Map<String, Value>,
-    include_weighting_in_meta: bool,
-) -> Roi {
-    let mut meta = Map::new();
-    meta.insert("merge".into(), Value::Bool(source.merge));
-    meta.insert("movable".into(), Value::Bool(source.movable));
-    if include_weighting_in_meta {
-        meta.insert(
-            "weighting".into(),
-            Value::String(source.weighting.as_str().to_owned()),
+    /// Create a new ROI with [`Self::copied_width`] centered on `center_x` and select it.
+    pub fn paste_roi_at(
+        &mut self,
+        center_x: f64,
+        owner_spectrum: Option<String>,
+        width: f64,
+    ) -> Option<String> {
+        if !center_x.is_finite() || !width.is_finite() || width <= 0.0 {
+            return None;
+        }
+        let half = width * 0.5;
+        let lo = (center_x - half).max(0.0);
+        let hi = lo + width;
+        let mut nr = NewRoi::new(lo, hi);
+        nr.owner_spectrum = owner_spectrum;
+        let tag = self.add_roi(nr);
+        self.select_roi(&tag);
+        Some(tag)
+    }
+    // For refitting on live messurements, we want to refit the ROI bounds without triggering a full re-evaluation of the group.
+    pub fn refit_roi(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        spectrum_name: Option<&str>,
+        roi_tag: Option<&str>,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        if self.roi_registry.is_empty() {
+            return;
+        }
+
+        let names: Vec<String> = spectrum_name.map_or_else(
+            || spectra.keys().cloned().collect(),
+            |n| vec![n.to_string()],
+        );
+        let tags: Vec<String> = match roi_tag {
+            Some(t) => vec![t.to_string()],
+            None => self.roi_registry.keys().cloned().collect(),
+        };
+
+        for name in names {
+            let Some(spectrum) = spectra.get_mut(&name) else {
+                continue;
+            };
+            let mut updated: HashSet<String> = HashSet::new();
+
+            for tag in &tags {
+                if updated.contains(tag) {
+                    continue;
+                }
+
+                // Owner check.
+                match self.roi_registry.get(tag) {
+                    Some(r) => {
+                        if let Some(o) = &r.owner_spectrum
+                            && o != &spectrum.name
+                        {
+                            continue;
+                        }
+                    }
+                    None => continue,
+                }
+
+                // Find and evaluate its group.
+                let group = match self.roi_groupings.iter().find(|g| g.contains(tag)).cloned() {
+                    Some(g) => g,
+                    None => continue,
+                };
+                // FIX vs Python: mark the *whole* group as updated.
+                updated.extend(group.iter().cloned());
+                self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
+            }
+        }
+    }
+    pub const fn registry(&self) -> &HashMap<String, Roi> {
+        &self.roi_registry
+    }
+    pub fn remove_roi(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        tag: &str,
+        update_state: bool,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        if self.roi_registry.remove(tag).is_none() {
+            return;
+        }
+
+        // Clear the resolved ROI from every spectrum.
+        for spec in spectra.values_mut() {
+            spec.remove_roi(tag);
+        }
+
+        self.emit(RoiManagerEvent::Deleted {
+            tag: tag.to_string(),
+        });
+        self.roi_groupings = self.calculate_roi_groups();
+
+        if !update_state {
+            return;
+        }
+
+        // Re-eval the groups touched by the removal. Python tracked which
+        // tags were "updated"; we just dedupe via a set.
+        let mut updated: HashSet<String> = HashSet::new();
+        for group in self.roi_groupings.clone() {
+            for t in &group {
+                if updated.insert(t.clone()) {
+                    self.on_roi_change(spectra, t, optimizer_use_chi2_weight, true);
+                }
+            }
+        }
+    }
+    pub fn rename_owner_spectrum(&mut self, old: &str, new: &str) {
+        for r in self.roi_registry.values_mut() {
+            if r.owner_spectrum.as_deref() == Some(old) {
+                r.owner_spectrum = Some(new.to_string());
+            }
+        }
+    }
+    pub fn select_roi(&mut self, tag: &str) {
+        self.selected_roi = Some(tag.to_string());
+    }
+    pub fn selected_roi(&self) -> Option<&str> {
+        self.selected_roi.as_deref()
+    }
+    /// Copy the currently selected ROI's width (`hi - lo`).
+    /// Does nothing and returns `None` when no ROI is selected.
+    pub fn selected_roi_width(&self) -> Option<f64> {
+        let tag = self.selected_roi.as_deref()?;
+        let roi = self.roi_registry.get(tag)?;
+        let width = (roi.roi_bound.1 - roi.roi_bound.0).abs();
+        (width.is_finite() && width > 0.0).then_some(width)
+    }
+    pub fn set_bkg_sub(&mut self, on: bool) {
+        self.spectrum_is_bkg_sub = on;
+        self.emit(RoiManagerEvent::BkgSubChanged(on));
+    }
+    pub fn set_cps(&mut self, on: bool) {
+        self.spectrum_is_cps = on;
+        self.emit(RoiManagerEvent::CpsChanged(on));
+    }
+    pub const fn set_optimizer_settings(&mut self, max_iter: usize, tolerance: f64) {
+        self.optimizer_max_iter = max_iter;
+        self.optimizer_tolerance = tolerance;
+    }
+    pub fn set_owner_spectrum(&mut self, tag: &str, owner: Option<String>) -> bool {
+        if let Some(r) = self.roi_registry.get_mut(tag) {
+            r.owner_spectrum = owner;
+            true
+        } else {
+            false
+        }
+    }
+    /// Set the ROI's bounds without triggering a refit. Used during a live
+    /// drag; the caller is responsible for calling `on_roi_change` when the
+    /// drag ends.
+    pub fn set_roi_bound_raw(&mut self, tag: &str, bounds: (f64, f64)) {
+        if let Some(r) = self.roi_registry.get_mut(tag) {
+            // Enforce lower < upper so the group calculation doesn't see
+            // inverted bounds mid-drag.
+            let (lo, hi) = (bounds.0.min(bounds.1), bounds.0.max(bounds.1));
+            r.roi_bound = (lo, hi);
+        }
+    }
+    pub fn set_roi_emission(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        tag: &str,
+        emission: Option<Emission>,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        if let Some(r) = self.roi_registry.get_mut(tag) {
+            r.emission = emission;
+        }
+        self.on_roi_change(spectra, tag, optimizer_use_chi2_weight, true);
+    }
+    pub const fn spectrum_is_bkg_sub(&self) -> bool {
+        self.spectrum_is_bkg_sub
+    }
+    pub const fn spectrum_is_cps(&self) -> bool {
+        self.spectrum_is_cps
+    }
+    pub fn update_roi(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        spectrum_name: Option<&str>,
+        roi_tag: Option<&str>,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        let single = roi_tag.map(str::to_string);
+        self.update_roi_tags(
+            spectra,
+            spectrum_name,
+            single.as_ref().map(std::slice::from_ref),
+            optimizer_use_chi2_weight,
         );
     }
-    for (k, v) in meta_extra {
-        meta.insert(k.clone(), v.clone());
+    pub fn update_roi_bounds(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        tag: &str,
+        bounds: (f64, f64),
+        optimizer_use_chi2_weight: bool,
+    ) {
+        if let Some(r) = self.roi_registry.get_mut(tag) {
+            r.roi_bound = bounds;
+        }
+        self.on_roi_change(spectra, tag, optimizer_use_chi2_weight, true);
     }
+    /// Apply a settings patch and propagate shared settings across the
+    /// group. Re-evaluates the group afterwards.
+    pub fn update_roi_settings(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        tag: &str,
+        patch: RoiSettingsPatch,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        // Apply to the source ROI
+        let Some(source) = self.roi_registry.get_mut(tag) else {
+            return;
+        };
+        if let Some(v) = patch.alias {
+            source.alias = v;
+        }
+        if let Some(v) = patch.fit_type {
+            source.fit_type = v;
+        }
+        if let Some(v) = patch.bkg_type {
+            source.bkg_type = v;
+        }
+        if let Some(v) = patch.bkg_est_channels {
+            source.bkg_est_channels = v as i32;
+        }
+        if let Some(v) = patch.merge {
+            source.merge = v;
+        }
+        if let Some(v) = patch.movable {
+            source.movable = v;
+        }
+        if let Some(v) = patch.weighting {
+            source.weighting = v;
+        }
 
-    Roi {
-        tag: source.tag.clone(),
-        alias: source.alias.clone(),
-        spectrum: spectrum_name.to_string(),
-        roi_bound: source.roi_bound,
-        region_bound: (group_min, group_max),
-        fit_type,
-        bkg_type,
-        bkg_est_channels: source.bkg_est_channels,
-        fit,
-        roi_counts,
-        live_time: fg_live_time,
-        emission: source.emission.clone(),
-        meta,
-        merge: source.merge,
-        weighting: source.weighting,
-        owner_spectrum: source.owner_spectrum.clone(),
-        movable: source.movable,
+        // Find the group (may be the singleton).
+        let group = self
+            .roi_groupings
+            .iter()
+            .find(|g| g.contains(tag))
+            .cloned()
+            .unwrap_or_else(|| HashSet::from([tag.to_string()]));
+
+        // Propagate the shared fields to the rest of the group.
+        // (`fit_type`, `bkg_type`, `weighting`, `bkg_est_channels`.)
+        let snapshot = self
+            .roi_registry
+            .get(tag)
+            .map(|r| (r.fit_type, r.bkg_type, r.weighting, r.bkg_est_channels));
+        if let Some((ft, bt, wt, bkg)) = snapshot {
+            for t in &group {
+                if t == tag {
+                    continue;
+                }
+                if let Some(r) = self.roi_registry.get_mut(t) {
+                    r.fit_type = ft;
+                    r.bkg_type = bt;
+                    r.weighting = wt;
+                    r.bkg_est_channels = bkg;
+                }
+            }
+        }
+
+        // Recompute overlap groupings in case `merge` or `fit_type` changed.
+        self.roi_groupings = self.calculate_roi_groups();
+
+        // Re-eval the whole group.
+        for t in &group {
+            self.update_roi(spectra, None, Some(t), optimizer_use_chi2_weight);
+        }
+    }
+    fn update_roi_tags(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        spectrum_name: Option<&str>,
+        roi_tags: Option<&[String]>,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        if self.roi_registry.is_empty() {
+            return;
+        }
+
+        let names: Vec<String> = spectrum_name.map_or_else(
+            || spectra.keys().cloned().collect(),
+            |n| vec![n.to_string()],
+        );
+        let tags: Vec<String> = match roi_tags {
+            Some(t) => t.to_vec(),
+            None => self.roi_registry.keys().cloned().collect(),
+        };
+
+        for name in names {
+            let Some(spectrum) = spectra.get_mut(&name) else {
+                continue;
+            };
+            let mut updated: HashSet<String> = HashSet::new();
+
+            for tag in &tags {
+                if updated.contains(tag) {
+                    continue;
+                }
+
+                // Owner check.
+                match self.roi_registry.get(tag) {
+                    Some(r) => {
+                        if let Some(o) = &r.owner_spectrum
+                            && o != &spectrum.name
+                        {
+                            continue;
+                        }
+                    }
+                    None => continue,
+                }
+
+                // Find and evaluate its group.
+                let group = match self.roi_groupings.iter().find(|g| g.contains(tag)).cloned() {
+                    Some(g) => g,
+                    None => continue,
+                };
+                // FIX vs Python: mark the *whole* group as updated.
+                updated.extend(group.iter().cloned());
+                self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
+            }
+        }
     }
 }
 
-fn build_fitted_results(
-    roi_list: &[&Roi],
-    spectrum_name: &str,
-    group_bounds: (f64, f64),
-    fg_live_time: f64,
-    per_counts: &[f64],
-    fit_list: &[Option<Fit>],
-    meta_data: &Map<String, Value>,
-) -> Vec<Roi> {
-    let (group_min, group_max) = group_bounds;
-    let first = roi_list[0];
-    roi_list
-        .iter()
-        .zip(fit_list.iter())
-        .zip(per_counts.iter())
-        .map(|((r, f), &cnt)| {
-            build_result_roi(
-                r,
-                spectrum_name,
-                group_min,
-                group_max,
-                first.fit_type,
-                first.bkg_type,
-                fg_live_time,
-                f.clone(),
-                cnt,
-                meta_data,
-                f.is_none(),
-            )
-        })
-        .collect()
-}
-
-fn build_unfitted_results(
-    roi_list: &[&Roi],
-    spectrum_name: &str,
-    group_bounds: (f64, f64),
-    fg_live_time: f64,
-    per_counts: Option<&[f64]>,
-    meta_data: &Map<String, Value>,
-) -> Vec<Roi> {
-    let (group_min, group_max) = group_bounds;
-    let first = roi_list[0];
-    roi_list
-        .iter()
-        .enumerate()
-        .map(|(idx, r)| {
-            let cnt = per_counts.map_or(0.0, |counts| counts[idx]);
-            build_result_roi(
-                r,
-                spectrum_name,
-                group_min,
-                group_max,
-                first.fit_type,
-                first.bkg_type,
-                fg_live_time,
-                None,
-                cnt,
-                meta_data,
-                true,
-            )
-        })
-        .collect()
+impl Default for RoiManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::Array1;
+
+    #[test]
+    fn evaluate_roi_group_curves_decouples_sampling_from_bin_size() {
+        // Coarse 12-bin spectrum where the ROI spans only ~6 bins.
+        let x_axis: Array1<f64> = (0..12)
+            .map(|i| f64::mul_add(f64::from(i), 10.0, 50.0))
+            .collect();
+        let y_axis: Array1<f64> = x_axis
+            .iter()
+            .map(|&x| 400.0f64.mul_add((-0.5 * ((x - 100.0) / 8.0).powi(2)).exp(), 20.0))
+            .collect();
+        let mut s = Spectrum::new(12, "coarse");
+        s.x_axis = x_axis;
+        s.set_foreground(
+            SpectrumData {
+                y_axis,
+                channels: 12,
+                total_counts: 1_000,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+
+        let mut mgr = RoiManager::new();
+        let mut roi = NewRoi::new(70.0, 130.0);
+        roi.fit_type = FitType::Gaussian;
+        roi.bkg_type = BkgType::Linear;
+        let mut spectra = HashMap::from([("coarse".to_string(), s)]);
+        mgr.handle_command(&AppCommand::AddAndFitRoi(Box::new(roi)), &mut spectra, true);
+
+        let curves = mgr.evaluate_roi_group_curves(&spectra["coarse"], None, false);
+        assert_eq!(curves.len(), 1);
+        let c = &curves[0];
+        // Decoupled from the ~6 spectrum bins inside [70, 130]
+        assert!(
+            c.x.len() > MIN_ROI_CURVE_SEGMENTS,
+            "expected smooth oversampled curve (>= {} pts), got {}",
+            MIN_ROI_CURVE_SEGMENTS + 1,
+            c.x.len()
+        );
+        assert_eq!(c.x.len(), c.total_y.len());
+        assert_eq!(c.x.first().copied(), Some(c.x_min));
+        assert_eq!(c.x.last().copied(), Some(c.x_max));
+        assert!(c.total_y.iter().all(|v| v.is_finite()));
+        let cont = c.continuum_y.as_ref().expect("linear continuum expected");
+        assert_eq!(cont.len(), c.x.len());
+
+        // Narrow peak inside a wide ROI gets adaptively more segments (capped at MAX)
+        let narrow_grid = build_roi_curve_grid(
+            0.0,
+            200.0,
+            &[PeakShape::Gaussian {
+                amplitude: 100.0,
+                amplitude_err: 1.0,
+                center: 100.0,
+                center_err: 0.1,
+                sigma: 2.0,
+                sigma_err: 0.1,
+            }],
+        );
+        assert_eq!(narrow_grid.len(), MAX_ROI_CURVE_SEGMENTS + 1);
+    }
+
+    /// Fit `bounds` as one merged group and return `(bound, fit)` sorted by bound.
+    fn fit_group(spec: Spectrum, bounds: &[(f64, f64)]) -> Vec<((f64, f64), Option<Fit>)> {
+        let name = spec.name.clone();
+        let mut spectra = HashMap::from([(name.clone(), spec)]);
+        let mut mgr = RoiManager::new();
+        let specs: Vec<NewRoi> = bounds.iter().map(|&(l, u)| NewRoi::new(l, u)).collect();
+        let tags = mgr.add_and_fit_rois(specs, &mut spectra, true);
+        assert_eq!(
+            mgr.groupings().len(),
+            1,
+            "fixture ROIs must form a single group"
+        );
+        let mut out: Vec<((f64, f64), Option<Fit>)> = tags
+            .iter()
+            .map(|t| {
+                let r = &spectra[&name].rois[t];
+                (r.roi_bound, r.fit.clone())
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        out
+    }
 
     fn make_gaussian_spectrum(name: &str) -> Spectrum {
         let mut s = Spectrum::new(100, name.to_string());
@@ -1316,6 +1410,200 @@ mod tests {
         };
         s.set_foreground(fg, None);
         s
+    }
+
+    fn spectrum_from(name: &str, x: Vec<f64>, y: Vec<f64>, live_time: f64) -> Spectrum {
+        let n = y.len();
+        let mut s = Spectrum::new(n, name.to_string());
+        s.x_axis = Array1::from(x);
+        s.set_foreground(
+            SpectrumData {
+                y_axis: Array1::from(y),
+                channels: n,
+                total_counts: 0,
+                live_time,
+                real_time: Some(live_time),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        s
+    }
+
+    #[test]
+    fn test_batch_add_and_fit_rois_matches_sequential_singletons_and_multiplets() {
+        let mut s_base = Spectrum::new(120, "multi".to_string());
+        let y: Array1<f64> = (0..120)
+            .map(|i| {
+                let x = f64::from(i);
+                let bkg = 0.08_f64.mul_add(-x, 25.0);
+                let p1 = 350.0 * (-0.5 * ((x - 22.0) / 2.2).powi(2)).exp();
+                let p2a = 420.0 * (-0.5 * ((x - 54.0) / 2.0).powi(2)).exp();
+                let p2b = 260.0 * (-0.5 * ((x - 60.0) / 2.0).powi(2)).exp();
+                let p3 = 290.0 * (-0.5 * ((x - 95.0) / 2.5).powi(2)).exp();
+                bkg + p1 + p2a + p2b + p3
+            })
+            .collect();
+        s_base.set_foreground(
+            SpectrumData {
+                y_axis: y,
+                channels: 120,
+                total_counts: 10_000,
+                live_time: 30.0,
+                real_time: Some(30.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+
+        let specs = vec![
+            NewRoi::new(14.0, 30.0),
+            NewRoi::new(46.0, 58.0), // overlaps next ROI at valley ~57 -> grouped 2-Gaussian fit
+            NewRoi::new(57.0, 68.0),
+            NewRoi::new(86.0, 104.0),
+        ];
+
+        // 1. Sequential AddAndFitRoi
+        let mut mgr_seq = RoiManager::new();
+        let mut spectra_seq = HashMap::from([("multi".to_string(), s_base.clone())]);
+        for spec in &specs {
+            mgr_seq.handle_command(
+                &AppCommand::AddAndFitRoi(Box::new(spec.clone())),
+                &mut spectra_seq,
+                true,
+            );
+        }
+
+        // 2. Single-pass Batch AddAndFitRois
+        let mut mgr_batch = RoiManager::new();
+        let mut spectra_batch = HashMap::from([("multi".to_string(), s_base)]);
+        mgr_batch.handle_command(&AppCommand::AddAndFitRois(specs), &mut spectra_batch, true);
+
+        // Empty batch is a clean no-op
+        assert!(
+            mgr_batch
+                .add_and_fit_rois(std::iter::empty(), &mut spectra_batch, true)
+                .is_empty()
+        );
+
+        assert_eq!(mgr_batch.registry().len(), 4);
+        assert_eq!(
+            mgr_batch.groupings().len(),
+            3,
+            "expected 2 singletons + 1 doublet group"
+        );
+        assert_eq!(mgr_batch.groupings(), mgr_seq.groupings());
+
+        let rois_seq = &spectra_seq["multi"].rois;
+        let rois_batch = &spectra_batch["multi"].rois;
+        assert_eq!(rois_batch.len(), 4);
+        assert_eq!(rois_batch.len(), rois_seq.len());
+
+        for (tag, r_seq) in rois_seq {
+            let r_bat = rois_batch.get(tag).expect("batch spectrum missing ROI tag");
+            assert_eq!(r_bat.roi_bound, r_seq.roi_bound);
+            assert_eq!(r_bat.region_bound, r_seq.region_bound);
+            assert!((r_bat.roi_counts - r_seq.roi_counts).abs() < 1e-12);
+            let f_seq = r_seq.fit.as_ref().expect("sequential ROI should be fitted");
+            let f_bat = r_bat.fit.as_ref().expect("batch ROI should be fitted");
+            assert!((f_bat.a() - f_seq.a()).abs() < 1e-10);
+            assert!((f_bat.mu() - f_seq.mu()).abs() < 1e-10);
+            assert!((f_bat.sigma() - f_seq.sigma()).abs() < 1e-10);
+            assert!((f_bat.peak_area - f_seq.peak_area).abs() < 1e-10);
+            assert!((f_bat.peak_area_err - f_seq.peak_area_err).abs() < 1e-10);
+        }
+
+        // Verify Created events were emitted once per added ROI in batch
+        let created_tags: Vec<String> = mgr_batch
+            .drain_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                RoiManagerEvent::Created { tag } => Some(tag),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(created_tags, vec!["ROI_0", "ROI_1", "ROI_2", "ROI_3"]);
+    }
+
+    #[test]
+    fn test_failed_multiplet_group_degrades_to_independent_fits() {
+        // Real DetX_Th_Cyklotron.xml channels 553..614 (101.5..112.5 keV). A spurious
+        // 3-ROI split [103.0,105.5]/[105.4,107.4]/[107.2,111.2] makes both the
+        // joint and the bounded shared-width group fits fail; previously all three
+        // ROIs (including the real Th K-beta2 line at 108.8 keV) came back unfitted.
+        let y: Vec<f64> = [
+            1281, 1295, 1282, 1270, 1275, 1320, 1274, 1337, 1291, 1311, 1289, 1341, 1413, 1393,
+            1498, 1661, 1782, 1979, 2005, 2301, 2356, 2518, 2434, 2419, 2306, 2064, 1871, 1733,
+            1573, 1466, 1353, 1390, 1374, 1389, 1488, 1422, 1465, 1673, 1611, 1660, 1641, 1634,
+            1581, 1547, 1462, 1404, 1343, 1382, 1323, 1275, 1275, 1184, 1228, 1198, 1212, 1196,
+            1228, 1226, 1218, 1210, 1250,
+        ]
+        .iter()
+        .map(|&v| f64::from(v))
+        .collect();
+        let dx = 0.182_981_f64;
+        let x: Vec<f64> = (0..y.len())
+            .map(|k| (k as f64).mul_add(dx, 101.510_836))
+            .collect();
+        let detx = spectrum_from("detx", x, y, 2638.82);
+        let results = fit_group(detx, &[(103.0, 105.5), (105.4, 107.4), (107.2, 111.2)]);
+
+        let kb2 = results[2]
+            .1
+            .as_ref()
+            .expect("real 108.8 keV line must still be fitted");
+        assert!((kb2.mu() - 108.85).abs() < 0.3, "mu = {}", kb2.mu());
+        for (bound, fit) in &results {
+            if let Some(f) = fit {
+                assert!(
+                    f.sigma() >= 0.6 * dx,
+                    "{bound:?}: sub-bin sigma {}",
+                    f.sigma()
+                );
+                assert!(f.mu() >= bound.0 - 1.0 && f.mu() <= bound.1 + 1.0);
+                assert!(f.peak_area.is_finite() && f.peak_area_err.is_finite());
+            }
+        }
+
+        // Three narrow HPGe peaks (sigma = 3 ch) spaced 4 ch (unresolvable) and 17 ch.
+        let x3: Vec<f64> = (0..120).map(f64::from).collect();
+        let y3: Vec<f64> = x3
+            .iter()
+            .map(|&c| {
+                let g = |mu: f64, a: f64| a * (-0.5 * ((c - mu) / 3.0).powi(2)).exp();
+                40.0 + g(50.0, 900.0) + g(54.0, 600.0) + g(71.0, 700.0)
+            })
+            .collect();
+        let hp = spectrum_from("hpge3", x3, y3, 600.0);
+        let results3 = fit_group(hp, &[(40.0, 52.5), (52.0, 61.5), (61.0, 82.0)]);
+        assert!(
+            results3.iter().filter(|(_, f)| f.is_some()).count() >= 2,
+            "group must not be dropped wholesale: {results3:?}"
+        );
+        let resolved = results3[2]
+            .1
+            .as_ref()
+            .expect("resolvable 71-ch peak must be fitted");
+        assert!((resolved.mu() - 71.0).abs() < 1.0, "mu = {}", resolved.mu());
+        for (bound, fit) in &results3 {
+            if let Some(f) = fit {
+                assert!(
+                    f.sigma() >= 0.6 && f.sigma() < 10.0,
+                    "{bound:?}: sigma {}",
+                    f.sigma()
+                );
+            }
+        }
     }
 
     #[test]
@@ -1497,291 +1785,5 @@ mod tests {
         mgr.update_roi(&mut spectra, None, None, false);
         mgr.refit_roi(&mut spectra, Some("s_rt"), Some(&t_far), false);
         mgr.on_roi_change(&mut spectra, &t_far, false, false);
-    }
-
-    fn spectrum_from(name: &str, x: Vec<f64>, y: Vec<f64>, live_time: f64) -> Spectrum {
-        let n = y.len();
-        let mut s = Spectrum::new(n, name.to_string());
-        s.x_axis = Array1::from(x);
-        s.set_foreground(
-            SpectrumData {
-                y_axis: Array1::from(y),
-                channels: n,
-                total_counts: 0,
-                live_time,
-                real_time: Some(live_time),
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            },
-            None,
-        );
-        s
-    }
-
-    /// Fit `bounds` as one merged group and return `(bound, fit)` sorted by bound.
-    fn fit_group(spec: Spectrum, bounds: &[(f64, f64)]) -> Vec<((f64, f64), Option<Fit>)> {
-        let name = spec.name.clone();
-        let mut spectra = HashMap::from([(name.clone(), spec)]);
-        let mut mgr = RoiManager::new();
-        let specs: Vec<NewRoi> = bounds.iter().map(|&(l, u)| NewRoi::new(l, u)).collect();
-        let tags = mgr.add_and_fit_rois(specs, &mut spectra, true);
-        assert_eq!(
-            mgr.groupings().len(),
-            1,
-            "fixture ROIs must form a single group"
-        );
-        let mut out: Vec<((f64, f64), Option<Fit>)> = tags
-            .iter()
-            .map(|t| {
-                let r = &spectra[&name].rois[t];
-                (r.roi_bound, r.fit.clone())
-            })
-            .collect();
-        out.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
-        out
-    }
-
-    #[test]
-    fn test_failed_multiplet_group_degrades_to_independent_fits() {
-        // Real DetX_Th_Cyklotron.xml channels 553..614 (101.5..112.5 keV). A spurious
-        // 3-ROI split [103.0,105.5]/[105.4,107.4]/[107.2,111.2] makes both the
-        // joint and the bounded shared-width group fits fail; previously all three
-        // ROIs (including the real Th K-beta2 line at 108.8 keV) came back unfitted.
-        let y: Vec<f64> = [
-            1281, 1295, 1282, 1270, 1275, 1320, 1274, 1337, 1291, 1311, 1289, 1341, 1413, 1393,
-            1498, 1661, 1782, 1979, 2005, 2301, 2356, 2518, 2434, 2419, 2306, 2064, 1871, 1733,
-            1573, 1466, 1353, 1390, 1374, 1389, 1488, 1422, 1465, 1673, 1611, 1660, 1641, 1634,
-            1581, 1547, 1462, 1404, 1343, 1382, 1323, 1275, 1275, 1184, 1228, 1198, 1212, 1196,
-            1228, 1226, 1218, 1210, 1250,
-        ]
-        .iter()
-        .map(|&v| f64::from(v))
-        .collect();
-        let dx = 0.182_981_f64;
-        let x: Vec<f64> = (0..y.len())
-            .map(|k| (k as f64).mul_add(dx, 101.510_836))
-            .collect();
-        let detx = spectrum_from("detx", x, y, 2638.82);
-        let results = fit_group(detx, &[(103.0, 105.5), (105.4, 107.4), (107.2, 111.2)]);
-
-        let kb2 = results[2]
-            .1
-            .as_ref()
-            .expect("real 108.8 keV line must still be fitted");
-        assert!((kb2.mu() - 108.85).abs() < 0.3, "mu = {}", kb2.mu());
-        for (bound, fit) in &results {
-            if let Some(f) = fit {
-                assert!(
-                    f.sigma() >= 0.6 * dx,
-                    "{bound:?}: sub-bin sigma {}",
-                    f.sigma()
-                );
-                assert!(f.mu() >= bound.0 - 1.0 && f.mu() <= bound.1 + 1.0);
-                assert!(f.peak_area.is_finite() && f.peak_area_err.is_finite());
-            }
-        }
-
-        // Three narrow HPGe peaks (sigma = 3 ch) spaced 4 ch (unresolvable) and 17 ch.
-        let x3: Vec<f64> = (0..120).map(f64::from).collect();
-        let y3: Vec<f64> = x3
-            .iter()
-            .map(|&c| {
-                let g = |mu: f64, a: f64| a * (-0.5 * ((c - mu) / 3.0).powi(2)).exp();
-                40.0 + g(50.0, 900.0) + g(54.0, 600.0) + g(71.0, 700.0)
-            })
-            .collect();
-        let hp = spectrum_from("hpge3", x3, y3, 600.0);
-        let results3 = fit_group(hp, &[(40.0, 52.5), (52.0, 61.5), (61.0, 82.0)]);
-        assert!(
-            results3.iter().filter(|(_, f)| f.is_some()).count() >= 2,
-            "group must not be dropped wholesale: {results3:?}"
-        );
-        let resolved = results3[2]
-            .1
-            .as_ref()
-            .expect("resolvable 71-ch peak must be fitted");
-        assert!((resolved.mu() - 71.0).abs() < 1.0, "mu = {}", resolved.mu());
-        for (bound, fit) in &results3 {
-            if let Some(f) = fit {
-                assert!(
-                    f.sigma() >= 0.6 && f.sigma() < 10.0,
-                    "{bound:?}: sigma {}",
-                    f.sigma()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_batch_add_and_fit_rois_matches_sequential_singletons_and_multiplets() {
-        let mut s_base = Spectrum::new(120, "multi".to_string());
-        let y: Array1<f64> = (0..120)
-            .map(|i| {
-                let x = f64::from(i);
-                let bkg = 0.08_f64.mul_add(-x, 25.0);
-                let p1 = 350.0 * (-0.5 * ((x - 22.0) / 2.2).powi(2)).exp();
-                let p2a = 420.0 * (-0.5 * ((x - 54.0) / 2.0).powi(2)).exp();
-                let p2b = 260.0 * (-0.5 * ((x - 60.0) / 2.0).powi(2)).exp();
-                let p3 = 290.0 * (-0.5 * ((x - 95.0) / 2.5).powi(2)).exp();
-                bkg + p1 + p2a + p2b + p3
-            })
-            .collect();
-        s_base.set_foreground(
-            SpectrumData {
-                y_axis: y,
-                channels: 120,
-                total_counts: 10_000,
-                live_time: 30.0,
-                real_time: Some(30.0),
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            },
-            None,
-        );
-
-        let specs = vec![
-            NewRoi::new(14.0, 30.0),
-            NewRoi::new(46.0, 58.0), // overlaps next ROI at valley ~57 -> grouped 2-Gaussian fit
-            NewRoi::new(57.0, 68.0),
-            NewRoi::new(86.0, 104.0),
-        ];
-
-        // 1. Sequential AddAndFitRoi
-        let mut mgr_seq = RoiManager::new();
-        let mut spectra_seq = HashMap::from([("multi".to_string(), s_base.clone())]);
-        for spec in &specs {
-            mgr_seq.handle_command(
-                &AppCommand::AddAndFitRoi(Box::new(spec.clone())),
-                &mut spectra_seq,
-                true,
-            );
-        }
-
-        // 2. Single-pass Batch AddAndFitRois
-        let mut mgr_batch = RoiManager::new();
-        let mut spectra_batch = HashMap::from([("multi".to_string(), s_base)]);
-        mgr_batch.handle_command(&AppCommand::AddAndFitRois(specs), &mut spectra_batch, true);
-
-        // Empty batch is a clean no-op
-        assert!(
-            mgr_batch
-                .add_and_fit_rois(std::iter::empty(), &mut spectra_batch, true)
-                .is_empty()
-        );
-
-        assert_eq!(mgr_batch.registry().len(), 4);
-        assert_eq!(
-            mgr_batch.groupings().len(),
-            3,
-            "expected 2 singletons + 1 doublet group"
-        );
-        assert_eq!(mgr_batch.groupings(), mgr_seq.groupings());
-
-        let rois_seq = &spectra_seq["multi"].rois;
-        let rois_batch = &spectra_batch["multi"].rois;
-        assert_eq!(rois_batch.len(), 4);
-        assert_eq!(rois_batch.len(), rois_seq.len());
-
-        for (tag, r_seq) in rois_seq {
-            let r_bat = rois_batch.get(tag).expect("batch spectrum missing ROI tag");
-            assert_eq!(r_bat.roi_bound, r_seq.roi_bound);
-            assert_eq!(r_bat.region_bound, r_seq.region_bound);
-            assert!((r_bat.roi_counts - r_seq.roi_counts).abs() < 1e-12);
-            let f_seq = r_seq.fit.as_ref().expect("sequential ROI should be fitted");
-            let f_bat = r_bat.fit.as_ref().expect("batch ROI should be fitted");
-            assert!((f_bat.a() - f_seq.a()).abs() < 1e-10);
-            assert!((f_bat.mu() - f_seq.mu()).abs() < 1e-10);
-            assert!((f_bat.sigma() - f_seq.sigma()).abs() < 1e-10);
-            assert!((f_bat.peak_area - f_seq.peak_area).abs() < 1e-10);
-            assert!((f_bat.peak_area_err - f_seq.peak_area_err).abs() < 1e-10);
-        }
-
-        // Verify Created events were emitted once per added ROI in batch
-        let created_tags: Vec<String> = mgr_batch
-            .drain_events()
-            .into_iter()
-            .filter_map(|ev| match ev {
-                RoiManagerEvent::Created { tag } => Some(tag),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(created_tags, vec!["ROI_0", "ROI_1", "ROI_2", "ROI_3"]);
-    }
-
-    #[test]
-    fn evaluate_roi_group_curves_decouples_sampling_from_bin_size() {
-        // Coarse 12-bin spectrum where the ROI spans only ~6 bins.
-        let x_axis: Array1<f64> = (0..12)
-            .map(|i| f64::mul_add(f64::from(i), 10.0, 50.0))
-            .collect();
-        let y_axis: Array1<f64> = x_axis
-            .iter()
-            .map(|&x| 400.0f64.mul_add((-0.5 * ((x - 100.0) / 8.0).powi(2)).exp(), 20.0))
-            .collect();
-        let mut s = Spectrum::new(12, "coarse");
-        s.x_axis = x_axis;
-        s.set_foreground(
-            SpectrumData {
-                y_axis,
-                channels: 12,
-                total_counts: 1_000,
-                live_time: 10.0,
-                real_time: Some(10.0),
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            },
-            None,
-        );
-
-        let mut mgr = RoiManager::new();
-        let mut roi = NewRoi::new(70.0, 130.0);
-        roi.fit_type = FitType::Gaussian;
-        roi.bkg_type = BkgType::Linear;
-        let mut spectra = HashMap::from([("coarse".to_string(), s)]);
-        mgr.handle_command(&AppCommand::AddAndFitRoi(Box::new(roi)), &mut spectra, true);
-
-        let curves = mgr.evaluate_roi_group_curves(&spectra["coarse"], None, false);
-        assert_eq!(curves.len(), 1);
-        let c = &curves[0];
-        // Decoupled from the ~6 spectrum bins inside [70, 130]
-        assert!(
-            c.x.len() > MIN_ROI_CURVE_SEGMENTS,
-            "expected smooth oversampled curve (>= {} pts), got {}",
-            MIN_ROI_CURVE_SEGMENTS + 1,
-            c.x.len()
-        );
-        assert_eq!(c.x.len(), c.total_y.len());
-        assert_eq!(c.x.first().copied(), Some(c.x_min));
-        assert_eq!(c.x.last().copied(), Some(c.x_max));
-        assert!(c.total_y.iter().all(|v| v.is_finite()));
-        let cont = c.continuum_y.as_ref().expect("linear continuum expected");
-        assert_eq!(cont.len(), c.x.len());
-
-        // Narrow peak inside a wide ROI gets adaptively more segments (capped at MAX)
-        let narrow_grid = build_roi_curve_grid(
-            0.0,
-            200.0,
-            &[PeakShape::Gaussian {
-                amplitude: 100.0,
-                amplitude_err: 1.0,
-                center: 100.0,
-                center_err: 0.1,
-                sigma: 2.0,
-                sigma_err: 0.1,
-            }],
-        );
-        assert_eq!(narrow_grid.len(), MAX_ROI_CURVE_SEGMENTS + 1);
     }
 }

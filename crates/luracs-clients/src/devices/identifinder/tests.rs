@@ -9,127 +9,6 @@ use super::IdentifinderDriver;
 use super::protocol::{parse_leading_number, parse_seconds, parse_stream_line};
 use crate::driver::DeviceDriver;
 
-#[test]
-fn test_parse_seconds_and_leading_number() {
-    assert!((parse_seconds(Some(&json!("54.0 s"))) - 54.0).abs() < 1e-6);
-    assert!((parse_seconds(Some(&json!(12.5))) - 12.5).abs() < 1e-6);
-    assert!((parse_seconds(None) - 0.0).abs() < 1e-6);
-
-    assert!((parse_leading_number(Some(&json!("0.45 µSv/h"))) - 0.45).abs() < 1e-6);
-    assert!((parse_leading_number(Some(&json!("128.2 cps"))) - 128.2).abs() < 1e-6);
-    assert!((parse_leading_number(Some(&json!(42))) - 42.0).abs() < 1e-6);
-}
-
-#[test]
-fn test_parse_stream_line() {
-    let sse_line = r#"data: {"M":[{"success":true,"running":true,"Misc":{"LiveTime":"10.0 s","RealTime":"10.5 s","DoseRate":"0.12 uSv/h","GammaRate":"33.3 cps"},"Spectrum":[1,2,3]}]}"#;
-    let payloads = parse_stream_line(sse_line);
-    assert_eq!(payloads.len(), 1);
-    assert!(payloads[0].running);
-    assert_eq!(payloads[0].spectrum.as_deref(), Some(&[1.0, 2.0, 3.0][..]));
-
-    // Raw JSON without `data:` prefix
-    let raw_json = r#"{"M":[{"success":true,"running":false}]}"#;
-    let payloads2 = parse_stream_line(raw_json);
-    assert_eq!(payloads2.len(), 1);
-    assert!(!payloads2[0].running);
-
-    // Unsuccessful payload is ignored
-    let fail_line = r#"data: {"M":[{"success":false}]}"#;
-    assert!(parse_stream_line(fail_line).is_empty());
-
-    // Keepalive / non-JSON ignored
-    assert!(parse_stream_line(": keepalive").is_empty());
-}
-
-#[tokio::test]
-async fn test_identifinder_stream_and_commands() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
-    let recorded_clone = recorded.clone();
-
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            let recorded = recorded_clone.clone();
-            tokio::spawn(async move {
-                let mut buf = [0u8; 4096];
-                if let Ok(n) = socket.read(&mut buf).await
-                    && n > 0
-                {
-                    let req = String::from_utf8_lossy(&buf[..n]);
-                    let first_line = req.lines().next().unwrap_or("").to_string();
-                    recorded.lock().unwrap().push(first_line.clone());
-
-                    if first_line.contains("/virtualPha/signalR") {
-                        let sse_body = concat!(
-                            "data: {\"M\":[{\"success\":true,\"running\":true,",
-                            "\"Misc\":{\"LiveTime\":\"25.0 s\",\"RealTime\":\"26.0 s\",",
-                            "\"DoseRate\":\"0.25 uSv/h\",\"GammaRate\":\"75.5 cps\"},",
-                            "\"Spectrum\":[10,20,30,40]}]}\n\n"
-                        );
-                        let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n{sse_body}"
-                        );
-                        if socket.write_all(resp.as_bytes()).await.is_ok() {
-                            let mut sink = [0u8; 64];
-                            drop(socket.read(&mut sink).await);
-                        }
-                    } else {
-                        let json_body = r#"{"ok":true}"#;
-                        let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
-                            json_body.len()
-                        );
-                        drop(socket.write_all(resp.as_bytes()).await);
-                    }
-                }
-            });
-        }
-    });
-
-    let base_url = format!("http://{addr}");
-    let driver = IdentifinderDriver::new(&base_url, "R400_test").unwrap();
-
-    driver.on_reconnect().await.unwrap();
-
-    // Give the SSE task a moment to process the streamed event
-    let mut got_spec = false;
-    for _ in 0..20 {
-        let rt = driver.read_realtime().await.unwrap();
-        if (rt.cps - 75.5).abs() < 1e-6 {
-            assert!((rt.dr - 0.25).abs() < 1e-6);
-            got_spec = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(got_spec, "expected streamed telemetry from SignalR SSE");
-
-    let spec = driver.read_spectrum().await.unwrap();
-    assert_eq!(spec.y_axis.as_slice().unwrap(), &[10.0, 20.0, 30.0, 40.0]);
-    assert!((spec.live_time - 25.0).abs() < 1e-6);
-    assert_eq!(spec.real_time, Some(26.0));
-
-    driver.reset_spectrum().await.unwrap();
-    driver.stop_acquisition().await.unwrap();
-
-    let reqs = recorded.lock().unwrap();
-    assert!(
-        reqs.iter()
-            .any(|r| r.contains("/virtualPha/api/?action=Start"))
-    );
-    assert!(
-        reqs.iter()
-            .any(|r| r.contains("/virtualPha/api/?action=Clear"))
-    );
-    assert!(
-        reqs.iter()
-            .any(|r| r.contains("/virtualPha/api/?action=Stop"))
-    );
-    drop(reqs);
-}
-
 #[tokio::test]
 async fn test_identifinder_connect_network_and_driver_methods() {
     use crate::devices::identifinder::connect_network;
@@ -227,19 +106,6 @@ async fn test_identifinder_connect_network_and_driver_methods() {
 }
 
 #[test]
-fn test_identifinder_unit_normalization_and_parse_seconds_extended() {
-    assert!((parse_leading_number(Some(&json!("450 nSv/h"))) - 0.45).abs() < 1e-6);
-    assert!((parse_leading_number(Some(&json!("1.2 mSv/h"))) - 1200.0).abs() < 1e-4);
-    assert!((parse_leading_number(Some(&json!("1.2e-3 uSv/h"))) - 0.0012).abs() < 1e-9);
-    assert!((parse_leading_number(Some(&json!("2.5E+2 cps"))) - 250.0).abs() < 1e-6);
-
-    assert!((parse_seconds(Some(&json!("54.0 S"))) - 54.0).abs() < 1e-6);
-    assert!((parse_seconds(Some(&json!("1.5 min"))) - 90.0).abs() < 1e-6);
-    assert!((parse_seconds(Some(&json!("500 ms"))) - 0.5).abs() < 1e-6);
-    assert!((parse_seconds(Some(&json!("0.5 h"))) - 1800.0).abs() < 1e-6);
-}
-
-#[test]
 fn test_identifinder_parse_stream_line_batched_m_payloads() {
     let line = concat!(
         r#"data: {"M":["#,
@@ -252,99 +118,6 @@ fn test_identifinder_parse_stream_line_batched_m_payloads() {
     assert_eq!(payloads.len(), 2);
     assert!(payloads[0].misc.is_some());
     assert_eq!(payloads[1].spectrum.as_deref(), Some(&[5.0, 6.0, 7.0][..]));
-}
-
-#[tokio::test]
-async fn test_identifinder_sse_disconnect_and_idle_timeout_report_link_error() {
-    use crate::driver::DeviceError;
-
-    // 1. Immediate SSE EOF -> read_realtime / read_spectrum return Err(DeviceError::Link(_))
-    let eof_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let eof_addr = eof_listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        if let Ok((mut socket, _)) = eof_listener.accept().await {
-            let mut buf = [0u8; 4096];
-            drop(socket.read(&mut buf).await);
-            let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            drop(socket.write_all(resp.as_bytes()).await);
-        }
-    });
-
-    let drv_eof = IdentifinderDriver::new(format!("http://{eof_addr}"), "R400_eof").unwrap();
-    drv_eof.start_stream();
-    let mut saw_err = false;
-    for _ in 0..30 {
-        if matches!(drv_eof.read_realtime().await, Err(DeviceError::Link(_))) {
-            assert!(matches!(drv_eof.read_spectrum().await, Err(DeviceError::Link(_))));
-            saw_err = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(saw_err, "expected SSE EOF to cause Err(DeviceError::Link(_))");
-
-    // 2. Stalled SSE stream -> idle timeout causes Err(DeviceError::Link(_))
-    let stall_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let stall_addr = stall_listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        if let Ok((mut socket, _)) = stall_listener.accept().await {
-            let mut buf = [0u8; 4096];
-            drop(socket.read(&mut buf).await);
-            let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
-            drop(socket.write_all(resp.as_bytes()).await);
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        }
-    });
-
-    let drv_stall = IdentifinderDriver::new(format!("http://{stall_addr}"), "R400_stall")
-        .unwrap()
-        .with_sse_idle_timeout(Duration::from_millis(80));
-    drv_stall.start_stream();
-    let mut saw_timeout = false;
-    for _ in 0..30 {
-        if matches!(drv_stall.read_realtime().await, Err(DeviceError::Link(_))) {
-            assert!(matches!(drv_stall.read_spectrum().await, Err(DeviceError::Link(_))));
-            saw_timeout = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(saw_timeout, "expected SSE idle timeout to cause Err(DeviceError::Link(_))");
-}
-
-#[tokio::test]
-async fn test_identifinder_sse_line_buffer_overflow_aborts_with_error() {
-    use crate::driver::DeviceError;
-
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        if let Ok((mut socket, _)) = listener.accept().await {
-            let mut buf = [0u8; 4096];
-            drop(socket.read(&mut buf).await);
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
-            if socket.write_all(header.as_bytes()).await.is_ok() {
-                let chunk = vec![b'A'; 64 * 1024];
-                for _ in 0..20 {
-                    if socket.write_all(&chunk).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
-
-    let drv = IdentifinderDriver::new(format!("http://{addr}"), "R400_oom").unwrap();
-    drv.start_stream();
-    let mut saw_err = false;
-    for _ in 0..40 {
-        if matches!(drv.read_realtime().await, Err(DeviceError::Link(_))) {
-            saw_err = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(saw_err, "expected >1 MiB newline-less SSE stream to abort with DeviceError::Link");
 }
 
 #[tokio::test]
@@ -406,7 +179,11 @@ async fn test_identifinder_restart_reset_and_misc_only_frames() {
     });
 
     let drv = IdentifinderDriver::new(format!("http://{addr}"), "R400_lifecycle").unwrap();
-    assert!(drv.link().probe_url().ends_with(super::protocol::endpoints::API));
+    assert!(
+        drv.link()
+            .probe_url()
+            .ends_with(super::protocol::endpoints::API)
+    );
     drv.on_reconnect().await.unwrap();
 
     // Wait for Misc-only frame to update realtime cache (99.5 cps, 2000.0 uSv/h)
@@ -420,7 +197,10 @@ async fn test_identifinder_restart_reset_and_misc_only_frames() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(saw_misc, "expected Misc-only frame to update realtime cache");
+    assert!(
+        saw_misc,
+        "expected Misc-only frame to update realtime cache"
+    );
 
     // Spectrum from first frame is still present
     let spec = drv.read_spectrum().await.unwrap();
@@ -446,6 +226,251 @@ async fn test_identifinder_restart_reset_and_misc_only_frames() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(saw_restarted, "expected start_acquisition after stop_acquisition to restart SSE stream");
+    assert!(
+        saw_restarted,
+        "expected start_acquisition after stop_acquisition to restart SSE stream"
+    );
     assert!(sse_connections.load(Ordering::SeqCst) >= 2);
+}
+
+#[tokio::test]
+async fn test_identifinder_sse_disconnect_and_idle_timeout_report_link_error() {
+    use crate::driver::DeviceError;
+
+    // 1. Immediate SSE EOF -> read_realtime / read_spectrum return Err(DeviceError::Link(_))
+    let eof_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let eof_addr = eof_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = eof_listener.accept().await {
+            let mut buf = [0u8; 4096];
+            drop(socket.read(&mut buf).await);
+            let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            drop(socket.write_all(resp.as_bytes()).await);
+        }
+    });
+
+    let drv_eof = IdentifinderDriver::new(format!("http://{eof_addr}"), "R400_eof").unwrap();
+    drv_eof.start_stream();
+    let mut saw_err = false;
+    for _ in 0..30 {
+        if matches!(drv_eof.read_realtime().await, Err(DeviceError::Link(_))) {
+            assert!(matches!(
+                drv_eof.read_spectrum().await,
+                Err(DeviceError::Link(_))
+            ));
+            saw_err = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        saw_err,
+        "expected SSE EOF to cause Err(DeviceError::Link(_))"
+    );
+
+    // 2. Stalled SSE stream -> idle timeout causes Err(DeviceError::Link(_))
+    let stall_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stall_addr = stall_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = stall_listener.accept().await {
+            let mut buf = [0u8; 4096];
+            drop(socket.read(&mut buf).await);
+            let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            drop(socket.write_all(resp.as_bytes()).await);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+
+    let drv_stall = IdentifinderDriver::new(format!("http://{stall_addr}"), "R400_stall")
+        .unwrap()
+        .with_sse_idle_timeout(Duration::from_millis(80));
+    drv_stall.start_stream();
+    let mut saw_timeout = false;
+    for _ in 0..30 {
+        if matches!(drv_stall.read_realtime().await, Err(DeviceError::Link(_))) {
+            assert!(matches!(
+                drv_stall.read_spectrum().await,
+                Err(DeviceError::Link(_))
+            ));
+            saw_timeout = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        saw_timeout,
+        "expected SSE idle timeout to cause Err(DeviceError::Link(_))"
+    );
+}
+
+#[tokio::test]
+async fn test_identifinder_sse_line_buffer_overflow_aborts_with_error() {
+    use crate::driver::DeviceError;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            drop(socket.read(&mut buf).await);
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            if socket.write_all(header.as_bytes()).await.is_ok() {
+                let chunk = vec![b'A'; 64 * 1024];
+                for _ in 0..20 {
+                    if socket.write_all(&chunk).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let drv = IdentifinderDriver::new(format!("http://{addr}"), "R400_oom").unwrap();
+    drv.start_stream();
+    let mut saw_err = false;
+    for _ in 0..40 {
+        if matches!(drv.read_realtime().await, Err(DeviceError::Link(_))) {
+            saw_err = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        saw_err,
+        "expected >1 MiB newline-less SSE stream to abort with DeviceError::Link"
+    );
+}
+
+#[tokio::test]
+async fn test_identifinder_stream_and_commands() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorded_clone = recorded.clone();
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let recorded = recorded_clone.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = socket.read(&mut buf).await
+                    && n > 0
+                {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("").to_string();
+                    recorded.lock().unwrap().push(first_line.clone());
+
+                    if first_line.contains("/virtualPha/signalR") {
+                        let sse_body = concat!(
+                            "data: {\"M\":[{\"success\":true,\"running\":true,",
+                            "\"Misc\":{\"LiveTime\":\"25.0 s\",\"RealTime\":\"26.0 s\",",
+                            "\"DoseRate\":\"0.25 uSv/h\",\"GammaRate\":\"75.5 cps\"},",
+                            "\"Spectrum\":[10,20,30,40]}]}\n\n"
+                        );
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n{sse_body}"
+                        );
+                        if socket.write_all(resp.as_bytes()).await.is_ok() {
+                            let mut sink = [0u8; 64];
+                            drop(socket.read(&mut sink).await);
+                        }
+                    } else {
+                        let json_body = r#"{"ok":true}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json_body}",
+                            json_body.len()
+                        );
+                        drop(socket.write_all(resp.as_bytes()).await);
+                    }
+                }
+            });
+        }
+    });
+
+    let base_url = format!("http://{addr}");
+    let driver = IdentifinderDriver::new(&base_url, "R400_test").unwrap();
+
+    driver.on_reconnect().await.unwrap();
+
+    // Give the SSE task a moment to process the streamed event
+    let mut got_spec = false;
+    for _ in 0..20 {
+        let rt = driver.read_realtime().await.unwrap();
+        if (rt.cps - 75.5).abs() < 1e-6 {
+            assert!((rt.dr - 0.25).abs() < 1e-6);
+            got_spec = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(got_spec, "expected streamed telemetry from SignalR SSE");
+
+    let spec = driver.read_spectrum().await.unwrap();
+    assert_eq!(spec.y_axis.as_slice().unwrap(), &[10.0, 20.0, 30.0, 40.0]);
+    assert!((spec.live_time - 25.0).abs() < 1e-6);
+    assert_eq!(spec.real_time, Some(26.0));
+
+    driver.reset_spectrum().await.unwrap();
+    driver.stop_acquisition().await.unwrap();
+
+    let reqs = recorded.lock().unwrap();
+    assert!(
+        reqs.iter()
+            .any(|r| r.contains("/virtualPha/api/?action=Start"))
+    );
+    assert!(
+        reqs.iter()
+            .any(|r| r.contains("/virtualPha/api/?action=Clear"))
+    );
+    assert!(
+        reqs.iter()
+            .any(|r| r.contains("/virtualPha/api/?action=Stop"))
+    );
+    drop(reqs);
+}
+
+#[test]
+fn test_identifinder_unit_normalization_and_parse_seconds_extended() {
+    assert!((parse_leading_number(Some(&json!("450 nSv/h"))) - 0.45).abs() < 1e-6);
+    assert!((parse_leading_number(Some(&json!("1.2 mSv/h"))) - 1200.0).abs() < 1e-4);
+    assert!((parse_leading_number(Some(&json!("1.2e-3 uSv/h"))) - 0.0012).abs() < 1e-9);
+    assert!((parse_leading_number(Some(&json!("2.5E+2 cps"))) - 250.0).abs() < 1e-6);
+
+    assert!((parse_seconds(Some(&json!("54.0 S"))) - 54.0).abs() < 1e-6);
+    assert!((parse_seconds(Some(&json!("1.5 min"))) - 90.0).abs() < 1e-6);
+    assert!((parse_seconds(Some(&json!("500 ms"))) - 0.5).abs() < 1e-6);
+    assert!((parse_seconds(Some(&json!("0.5 h"))) - 1800.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_parse_seconds_and_leading_number() {
+    assert!((parse_seconds(Some(&json!("54.0 s"))) - 54.0).abs() < 1e-6);
+    assert!((parse_seconds(Some(&json!(12.5))) - 12.5).abs() < 1e-6);
+    assert!((parse_seconds(None) - 0.0).abs() < 1e-6);
+
+    assert!((parse_leading_number(Some(&json!("0.45 µSv/h"))) - 0.45).abs() < 1e-6);
+    assert!((parse_leading_number(Some(&json!("128.2 cps"))) - 128.2).abs() < 1e-6);
+    assert!((parse_leading_number(Some(&json!(42))) - 42.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_parse_stream_line() {
+    let sse_line = r#"data: {"M":[{"success":true,"running":true,"Misc":{"LiveTime":"10.0 s","RealTime":"10.5 s","DoseRate":"0.12 uSv/h","GammaRate":"33.3 cps"},"Spectrum":[1,2,3]}]}"#;
+    let payloads = parse_stream_line(sse_line);
+    assert_eq!(payloads.len(), 1);
+    assert!(payloads[0].running);
+    assert_eq!(payloads[0].spectrum.as_deref(), Some(&[1.0, 2.0, 3.0][..]));
+
+    // Raw JSON without `data:` prefix
+    let raw_json = r#"{"M":[{"success":true,"running":false}]}"#;
+    let payloads2 = parse_stream_line(raw_json);
+    assert_eq!(payloads2.len(), 1);
+    assert!(!payloads2[0].running);
+
+    // Unsuccessful payload is ignored
+    let fail_line = r#"data: {"M":[{"success":false}]}"#;
+    assert!(parse_stream_line(fail_line).is_empty());
+
+    // Keepalive / non-JSON ignored
+    assert!(parse_stream_line(": keepalive").is_empty());
 }

@@ -83,45 +83,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cps_estimator_first_sample_is_none() {
-        let mut est = CpsEstimator::new();
-        assert_eq!(est.update(100.0, 10.0), None);
-    }
-
-    #[test]
-    fn test_cps_estimator_normal_progression() {
-        let mut est = CpsEstimator::new();
-        assert_eq!(est.update(100.0, 10.0), None);
-
-        // 1 second later, 50 new counts -> 50 CPS
-        let cps = est.update(150.0, 11.0).unwrap();
-        assert!((cps - 50.0).abs() < 1e-6);
-
-        // 2 seconds later, 200 new counts -> 100 CPS
-        let cps2 = est.update(350.0, 13.0).unwrap();
-        assert!((cps2 - 100.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_cps_estimator_zero_dt_returns_none() {
-        let mut est = CpsEstimator::new();
-        est.update(100.0, 10.0);
-        assert_eq!(est.update(100.0, 10.0), None);
-    }
-
-    #[test]
-    fn test_cps_estimator_reset() {
-        let mut est = CpsEstimator::new();
-        est.update(100.0, 10.0);
-        assert!(est.update(150.0, 11.0).is_some());
-
-        est.reset();
-        // After reset, first sample is baseline again
-        assert_eq!(est.update(200.0, 12.0), None);
-        assert!(est.update(250.0, 13.0).is_some());
-    }
-
-    #[test]
     fn cps_estimator_ignores_nan_and_inf_without_poisoning_baseline() {
         let mut est = CpsEstimator::new();
 
@@ -145,7 +106,9 @@ mod tests {
         assert_eq!(est.update(125.0, 10.0009), None);
 
         // Subsequent valid sample computes against the original (100.0, 10.0) baseline.
-        let cps = est.update(150.0, 11.0).expect("valid sample after ignored inputs");
+        let cps = est
+            .update(150.0, 11.0)
+            .expect("valid sample after ignored inputs");
         assert!((cps - 50.0).abs() < 1e-6, "expected 50.0 CPS, got {cps}");
     }
 
@@ -166,5 +129,44 @@ mod tests {
         assert_eq!(est.update(10.0, 3.5), None);
         let cps_after_count_drop = est.update(60.0, 4.5).expect("valid CPS after count drop");
         assert!((cps_after_count_drop - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_cps_estimator_first_sample_is_none() {
+        let mut est = CpsEstimator::new();
+        assert_eq!(est.update(100.0, 10.0), None);
+    }
+
+    #[test]
+    fn test_cps_estimator_normal_progression() {
+        let mut est = CpsEstimator::new();
+        assert_eq!(est.update(100.0, 10.0), None);
+
+        // 1 second later, 50 new counts -> 50 CPS
+        let cps = est.update(150.0, 11.0).unwrap();
+        assert!((cps - 50.0).abs() < 1e-6);
+
+        // 2 seconds later, 200 new counts -> 100 CPS
+        let cps2 = est.update(350.0, 13.0).unwrap();
+        assert!((cps2 - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_cps_estimator_reset() {
+        let mut est = CpsEstimator::new();
+        est.update(100.0, 10.0);
+        assert!(est.update(150.0, 11.0).is_some());
+
+        est.reset();
+        // After reset, first sample is baseline again
+        assert_eq!(est.update(200.0, 12.0), None);
+        assert!(est.update(250.0, 13.0).is_some());
+    }
+
+    #[test]
+    fn test_cps_estimator_zero_dt_returns_none() {
+        let mut est = CpsEstimator::new();
+        est.update(100.0, 10.0);
+        assert_eq!(est.update(100.0, 10.0), None);
     }
 }

@@ -14,35 +14,6 @@ pub struct VLine {
     pub y_span: Option<(f64, f64)>,
 }
 
-impl VLine {
-    #[must_use]
-    pub const fn new(x: f64, color: Color32, style: LineStyle, width: f32) -> Self {
-        Self {
-            x,
-            color,
-            style,
-            width,
-            y_span: None,
-        }
-    }
-
-    #[must_use]
-    pub const fn solid(x: f64, color: Color32, width: f32) -> Self {
-        Self::new(x, color, LineStyle::Solid, width)
-    }
-
-    #[must_use]
-    pub const fn dashed(x: f64, color: Color32, width: f32) -> Self {
-        Self::new(x, color, LineStyle::Dashed, width)
-    }
-
-    #[must_use]
-    pub const fn with_y_span(mut self, y_lo: f64, y_hi: f64) -> Self {
-        self.y_span = Some((y_lo, y_hi));
-        self
-    }
-}
-
 /// Draw a vertical line on `plot` as either a full-height `Marker::vline` or a bounded curve.
 pub fn add_vline(plot: &mut Plot1D, line: VLine) {
     if let Some(y_span) = line.y_span {
@@ -60,6 +31,35 @@ pub fn add_vline(plot: &mut Plot1D, line: VLine) {
             .with_draggable(false);
         marker.color = line.color;
         plot.add_marker_data(&marker);
+    }
+}
+
+impl VLine {
+    #[must_use]
+    pub const fn dashed(x: f64, color: Color32, width: f32) -> Self {
+        Self::new(x, color, LineStyle::Dashed, width)
+    }
+
+    #[must_use]
+    pub const fn new(x: f64, color: Color32, style: LineStyle, width: f32) -> Self {
+        Self {
+            x,
+            color,
+            style,
+            width,
+            y_span: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn solid(x: f64, color: Color32, width: f32) -> Self {
+        Self::new(x, color, LineStyle::Solid, width)
+    }
+
+    #[must_use]
+    pub const fn with_y_span(mut self, y_lo: f64, y_hi: f64) -> Self {
+        self.y_span = Some((y_lo, y_hi));
+        self
     }
 }
 

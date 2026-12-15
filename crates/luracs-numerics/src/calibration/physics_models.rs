@@ -21,6 +21,23 @@
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
+// Re-exports
+// ---------------------------------------------------------------------------
+
+pub use efficiency::EfficiencySignature;
+pub use resolution::ResolutionSignature;
+
+/// Common function-pointer type for every lookup result.
+pub type EvalFn = fn(f64, &[f64]) -> EvalResult;
+
+/// Common return type for every evaluation function.
+pub type EvalResult = Result<f64, WrongParamCount>;
+
+#[derive(Debug, Error)]
+#[error("unknown function signature: {0:?}")]
+pub struct UnknownSignature(pub String);
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -32,16 +49,6 @@ pub struct WrongParamCount {
     pub got: usize,
 }
 
-#[derive(Debug, Error)]
-#[error("unknown function signature: {0:?}")]
-pub struct UnknownSignature(pub String);
-
-/// Common return type for every evaluation function.
-pub type EvalResult = Result<f64, WrongParamCount>;
-
-/// Common function-pointer type for every lookup result.
-pub type EvalFn = fn(f64, &[f64]) -> EvalResult;
-
 // ===========================================================================
 // Efficiency functions
 // ===========================================================================
@@ -50,6 +57,12 @@ pub mod efficiency {
     use serde::{Deserialize, Serialize};
 
     use super::*;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub enum EfficiencySignature {
+        ExpAtten,
+        ExpPoly,
+    }
 
     /// Exponential attenuation: `C0 * exp(-C1 * E)`.
     pub fn exp_atten(e: f64, params: &[f64]) -> EvalResult {
@@ -81,13 +94,17 @@ pub mod efficiency {
         Ok(f64::mul_add(d, ln_e3, f64::mul_add(c, ln_e2, f64::mul_add(b, ln_e, a))).exp())
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-    pub enum EfficiencySignature {
-        ExpAtten,
-        ExpPoly,
+    /// Look up the evaluation function for a signature.
+    pub fn lookup(sig: EfficiencySignature) -> EvalFn {
+        match sig {
+            EfficiencySignature::ExpAtten => exp_atten,
+            EfficiencySignature::ExpPoly => exp_polynomial,
+        }
     }
 
     impl EfficiencySignature {
+        pub const ALL: &'static [Self] = &[Self::ExpAtten, Self::ExpPoly];
+
         /// The string form used in XML serialization.
         pub const fn as_str(self) -> &'static str {
             match self {
@@ -102,8 +119,6 @@ pub mod efficiency {
                 Self::ExpPoly => 4,
             }
         }
-
-        pub const ALL: &'static [Self] = &[Self::ExpAtten, Self::ExpPoly];
     }
 
     impl std::fmt::Display for EfficiencySignature {
@@ -123,14 +138,6 @@ pub mod efficiency {
             }
         }
     }
-
-    /// Look up the evaluation function for a signature.
-    pub fn lookup(sig: EfficiencySignature) -> EvalFn {
-        match sig {
-            EfficiencySignature::ExpAtten => exp_atten,
-            EfficiencySignature::ExpPoly => exp_polynomial,
-        }
-    }
 }
 
 // ===========================================================================
@@ -142,14 +149,9 @@ pub mod resolution {
 
     use super::*;
 
-    /// Energy resolution: `a / sqrt(E)`.
-    ///
-    /// The Python version takes `(E, a)` with a scalar `a`. To keep the same
-    /// function-pointer type as the efficiency functions, the slice-based
-    /// wrapper below is what `lookup` returns; `value` is the direct scalar
-    /// call for callers that don't go through the lookup table.
-    pub fn value(e: f64, a: f64) -> f64 {
-        a / e.sqrt()
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub enum ResolutionSignature {
+        KOverSqrtE,
     }
 
     /// Slice-parameter wrapper matching `EvalFn`.
@@ -164,12 +166,25 @@ pub mod resolution {
         Ok(value(e, params[0]))
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-    pub enum ResolutionSignature {
-        KOverSqrtE,
+    pub fn lookup(sig: ResolutionSignature) -> EvalFn {
+        match sig {
+            ResolutionSignature::KOverSqrtE => from_slice,
+        }
+    }
+
+    /// Energy resolution: `a / sqrt(E)`.
+    ///
+    /// The Python version takes `(E, a)` with a scalar `a`. To keep the same
+    /// function-pointer type as the efficiency functions, the slice-based
+    /// wrapper below is what `lookup` returns; `value` is the direct scalar
+    /// call for callers that don't go through the lookup table.
+    pub fn value(e: f64, a: f64) -> f64 {
+        a / e.sqrt()
     }
 
     impl ResolutionSignature {
+        pub const ALL: &'static [Self] = &[Self::KOverSqrtE];
+
         pub const fn as_str(self) -> &'static str {
             match self {
                 Self::KOverSqrtE => "{}/SQRT(E)",
@@ -181,8 +196,6 @@ pub mod resolution {
                 Self::KOverSqrtE => 1,
             }
         }
-
-        pub const ALL: &'static [Self] = &[Self::KOverSqrtE];
     }
 
     impl std::fmt::Display for ResolutionSignature {
@@ -201,20 +214,7 @@ pub mod resolution {
             }
         }
     }
-
-    pub fn lookup(sig: ResolutionSignature) -> EvalFn {
-        match sig {
-            ResolutionSignature::KOverSqrtE => from_slice,
-        }
-    }
 }
-
-// ---------------------------------------------------------------------------
-// Re-exports
-// ---------------------------------------------------------------------------
-
-pub use efficiency::EfficiencySignature;
-pub use resolution::ResolutionSignature;
 
 #[cfg(test)]
 mod tests {

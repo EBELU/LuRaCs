@@ -16,392 +16,6 @@ use crate::gui::{
     format_match_result,
 };
 
-impl Gui {
-    pub(super) fn handle_ribbon_action(&mut self, ctx: &egui::Context, core: &AppCore, action: RibbonAction) {
-        match action {
-            RibbonAction::Command(command_id) => {
-                self.execute_command_id(ctx, core, command_id);
-            }
-            RibbonAction::OpenRecentFile(path) => {
-                self.pending_commands
-                    .push(AppCommand::ImportPaths { paths: vec![path] });
-            }
-            RibbonAction::RetryBluetooth(name) => {
-                self.pending_commands
-                    .push(AppCommand::RetryBluetooth { name });
-            }
-            RibbonAction::SelectPreset(id) => {
-                self.select_workspace_preset(ctx, &id);
-            }
-            RibbonAction::SavePresetAs(name) => {
-                self.workbench.store.save_current_as(&name);
-                self.workbench.mark_dirty();
-                self.workbench.save_if_dirty();
-                self.toast_with_tone(ToastTone::Success, format!("Saved layout \"{name}\""));
-            }
-            RibbonAction::RenameUserPreset { id, new_name } => {
-                if self.workbench.store.rename_user_preset(&id, &new_name) {
-                    self.workbench.mark_dirty();
-                    self.workbench.save_if_dirty();
-                    self.toast_with_tone(
-                        ToastTone::Success,
-                        format!("Renamed layout to \"{new_name}\""),
-                    );
-                }
-            }
-            RibbonAction::DeleteUserPreset(id) => {
-                let was_active = self.workbench.store.active_preset_id() == id;
-                if self.workbench.store.delete_user_preset(&id) {
-                    if was_active {
-                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                    }
-                    self.workbench.mark_dirty();
-                    self.workbench.save_if_dirty();
-                }
-            }
-            RibbonAction::ToggleConnectionsHub => {
-                if self.connections_hub.is_open() {
-                    self.close_connections_hub();
-                } else {
-                    let tab = self.connections_hub.active_tab();
-                    self.open_connections_hub(ctx, core, tab);
-                }
-            }
-            RibbonAction::ToggleAcquisition => {
-                let connected = core.run_manager().list_devices();
-                if connected.is_empty() {
-                    self.acquiring_devices.clear();
-                } else if !self.acquiring_devices.is_empty() {
-                    self.acquiring_devices.clear();
-                    self.pending_commands.push(AppCommand::StopAcquisitionAll);
-                } else {
-                    self.acquiring_devices.extend(connected);
-                    self.pending_commands.push(AppCommand::StartAcquisitionAll);
-                }
-            }
-        }
-    }
-
-    pub(crate) fn handle_rail_command(
-        &mut self,
-        ctx: &egui::Context,
-        core: &AppCore,
-        command_id: &str,
-    ) {
-        match command_id {
-            "panel.data_library.focus" if self.workbench.is_panel_open(PanelId::DataLibrary) => {
-                self.workbench.toggle_panel(PanelId::DataLibrary);
-                self.workbench.save_if_dirty();
-            }
-            "panel.detectors.focus" if self.workbench.is_panel_open(PanelId::Detectors) => {
-                self.workbench.toggle_panel(PanelId::Detectors);
-                self.workbench.save_if_dirty();
-            }
-            "help.documentation.open" if self.documentation_dialog.open => {
-                self.documentation_dialog.open = false;
-            }
-            "options.settings.open" if self.settings_dialog.open => {
-                if self
-                    .settings_dialog
-                    .request_cancel(&core.settings, &mut self.modal_stack)
-                {
-                    if let Some(tm) = core.theme_manager() {
-                        self.settings_dialog
-                            .discard_and_close(ctx, tm.registry());
-                    } else {
-                        self.settings_dialog.open = false;
-                    }
-                    let settings_vp =
-                        egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
-                    self.modal_stack.retain(|m| m.target != settings_vp);
-                }
-            }
-            _ => {
-                self.execute_command_id(ctx, core, command_id);
-            }
-        }
-    }
-
-    pub(crate) fn execute_command_id(
-        &mut self,
-        ctx: &egui::Context,
-        core: &AppCore,
-        command_id: &str,
-    ) -> bool {
-        dispatch_command_id(Some((self, ctx, core)), command_id)
-    }
-
-    pub(super) fn execute_palette_command(
-        &mut self,
-        ctx: &egui::Context,
-        core: &AppCore,
-        cmd: PaletteCommand,
-    ) {
-        match cmd {
-            PaletteCommand::Command(command_id) => {
-                self.execute_command_id(ctx, core, command_id);
-            }
-            PaletteCommand::SelectUserPreset(id) => {
-                self.select_workspace_preset(ctx, &id);
-            }
-            PaletteCommand::OpenRecentFile(path) => {
-                self.pending_commands
-                    .push(AppCommand::ImportPaths { paths: vec![path] });
-            }
-            PaletteCommand::RetryBluetooth(name) => {
-                self.pending_commands
-                    .push(AppCommand::RetryBluetooth { name });
-            }
-        }
-    }
-
-    pub(crate) fn handle_gui_actions(
-        &mut self,
-        ctx: &egui::Context,
-        core: &AppCore,
-        actions: Vec<GuiAction>,
-    ) {
-        let mut app_commands: Vec<AppCommand> = Vec::new();
-        for action in actions {
-            match action {
-                GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
-                GuiAction::OpenDataLibrary(None) => {
-                    self.focus_or_open_panel(PanelId::DataLibrary);
-                }
-                GuiAction::OpenDataLibrary(Some(tab)) => {
-                    if self.workbench.is_locked() {
-                        continue;
-                    }
-                    let idx = match tab {
-                        DataLibraryTab::Spectrum => 0,
-                        DataLibraryTab::Spectrogram => 1,
-                        DataLibraryTab::Roi => 2,
-                        DataLibraryTab::UniqueInstruments => 3,
-                        DataLibraryTab::GenericInstruments => 4,
-                    };
-                    self.data_library.open_tab(idx);
-                    self.workbench.focus_or_open(PanelId::DataLibrary);
-                    self.workbench.save_if_dirty();
-                }
-                GuiAction::OpenUsbConnect => {
-                    self.open_connections_hub(ctx, core, ConnectionTab::Usb);
-                }
-                GuiAction::OpenDetectorSettings(name) => {
-                    self.settings_dialog
-                        .open_for_device(&core.settings.read_settings(), name);
-                }
-                GuiAction::SelectSpectrogram(name) => {
-                    if self.workbench.is_locked() {
-                        continue;
-                    }
-                    self.workbench.selection = SelectionContext::Spectrogram(name.clone());
-                    self.spectrogram_screen.selected_spectrogram = Some(name);
-                    let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
-                    self.workbench
-                        .focus_or_open_in_leaf(PanelId::Spectrogram, screen_leaf);
-                    self.workbench.save_if_dirty();
-                }
-                GuiAction::FocusOrOpenPanel(panel) => {
-                    self.focus_or_open_panel(panel);
-                }
-                GuiAction::SetSelection(selection) => {
-                    if let SelectionContext::Roi { ref roi_tag, .. } = selection {
-                        self.last_selected_roi = Some(roi_tag.clone());
-                    }
-                    let active_detector = match &selection {
-                        SelectionContext::Detector(name) => Some(name.as_str()),
-                        _ => None,
-                    };
-                    self.devices_tab.set_selected_device(active_detector);
-                    self.workbench.selection = selection;
-                }
-                GuiAction::EditRoi { spectrum, roi_tag } => {
-                    if self.workbench.is_locked()
-                        && !self.workbench.is_panel_open(PanelId::Spectrum)
-                    {
-                        continue;
-                    }
-                    let roi = core
-                        .spectrum_manager()
-                        .spectrum_registry
-                        .get(&spectrum)
-                        .and_then(|s| s.rois.get(&roi_tag))
-                        .or_else(|| core.roi_manager().get_roi(&roi_tag));
-                    if let Some(roi) = roi {
-                        self.spectrum_screen.sync_spectra(
-                            core.spectrum_manager(),
-                            core.roi_manager(),
-                            self.render_state.as_ref(),
-                        );
-                        self.spectrum_screen.open_roi_edit(&spectrum, roi);
-                        let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
-                        self.workbench
-                            .focus_or_open_in_leaf(PanelId::Spectrum, screen_leaf);
-                        self.workbench.save_if_dirty();
-                    }
-                }
-                GuiAction::Spectrogram(s_cmd) => {
-                    self.handle_spectrogram_commands(core, vec![s_cmd])
-                }
-                GuiAction::Connection(req) => self.handle_connection_command(core, req),
-                GuiAction::SettingsApplied(effects) => {
-                    if let Some(scheme) = effects.color_scheme {
-                        self.real_time_values_tab.set_color_scheme(scheme);
-                        self.spectrogram_roi_tab.set_color_scheme(scheme);
-                    }
-                    if let Some(len) = effects.spectrogram_history_len {
-                        app_commands.push(AppCommand::ResizeSpectrogramDeque(len));
-                    }
-                    if let Some(kb) = effects.keybindings {
-                        self.keymap = luracs_core::Keymap::from_overrides(&kb);
-                    }
-                }
-                GuiAction::ResetBuiltInLayouts => {
-                    self.workbench.store.reset_all_built_ins();
-                    self.workbench.pre_si_preset_id = None;
-                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                    self.workbench.mark_dirty();
-                    self.workbench.save_if_dirty();
-                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
-                    self.toast_with_tone(ToastTone::Success, "Built-in layouts reset to defaults.");
-                }
-                GuiAction::ExportLayouts(path) => match self.workbench.store.save(&path) {
-                    Ok(()) => {
-                        self.toast_with_tone(
-                            ToastTone::Success,
-                            format!("Exported layouts to {}", path.display()),
-                        );
-                    }
-                    Err(err) => {
-                        let target = if self.settings_dialog.open {
-                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID)
-                        } else {
-                            egui::ViewportId::ROOT
-                        };
-                        self.modal_stack.push(Modal::new(
-                            target,
-                            ModalKind::Info(InfoModal::new(
-                                "Export Layouts Failed",
-                                format!("Could not save {}: {err}", path.display()),
-                            )),
-                        ));
-                    }
-                },
-                GuiAction::ImportLayouts(path) => match LayoutStore::load_strict(&path) {
-                    Ok(store) => {
-                        self.workbench.store = store;
-                        self.workbench.pre_si_preset_id = None;
-                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                        self.workbench.mark_dirty();
-                        self.workbench.save_if_dirty();
-                        self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
-                        self.toast_with_tone(
-                            ToastTone::Success,
-                            format!("Imported layouts from {}", path.display()),
-                        );
-                    }
-                    Err(err) => {
-                        let target = if self.settings_dialog.open {
-                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID)
-                        } else {
-                            egui::ViewportId::ROOT
-                        };
-                        self.modal_stack.push(Modal::new(
-                            target,
-                            ModalKind::Info(InfoModal::new("Import Layouts Failed", err)),
-                        ));
-                    }
-                },
-                GuiAction::AutoSetIsotopicEmissions => {
-                    let matches = self.spectrum_screen.match_nuclide_to_rois(
-                        core.spectrum_manager(),
-                        core.roi_manager(),
-                        30.0,
-                    );
-                    let message = format_match_result(&matches);
-                    self.modal_stack
-                        .push(Modal::root(ModalKind::Info(InfoModal::new(
-                            "Nuclide match",
-                            message,
-                        ))));
-                }
-                GuiAction::Command(cmd) => {
-                    match cmd.as_ref() {
-                        AppCommand::StartAcquisitionAll => {
-                            self.acquiring_devices
-                                .extend(core.run_manager().list_devices());
-                        }
-                        AppCommand::StopAcquisitionAll | AppCommand::DisconnectAllDevices => {
-                            self.acquiring_devices.clear();
-                        }
-                        AppCommand::DisconnectDevice { name, .. } => {
-                            self.acquiring_devices.remove(name);
-                        }
-                        AppCommand::SendDeviceCommand { name, command } => match command {
-                            DeviceCommand::StartAcquisition => {
-                                self.acquiring_devices.insert(name.clone());
-                            }
-                            DeviceCommand::StopAcquisition => {
-                                self.acquiring_devices.remove(name);
-                            }
-                            _ => {}
-                        },
-                        _ => {}
-                    }
-                    app_commands.push(*cmd);
-                }
-            }
-        }
-        self.pending_commands.extend(app_commands);
-    }
-
-    pub(super) fn handle_confirm_action(
-        &mut self,
-        ctx: &egui::Context,
-        core: &AppCore,
-        action: ConfirmAction,
-    ) {
-        match action {
-            ConfirmAction::ResetAllSpectra => {
-                self.pending_commands.push(AppCommand::ResetAllSpectra);
-            }
-            ConfirmAction::DisconnectAll => {
-                self.acquiring_devices.clear();
-                self.pending_commands.push(AppCommand::DisconnectAllDevices);
-            }
-            ConfirmAction::ClearAllRois => {
-                self.pending_commands.push(AppCommand::ClearAllRois);
-            }
-            ConfirmAction::EnterSiMode => self.set_si_mode(true),
-            ConfirmAction::ExitSiMode => self.set_si_mode(false),
-            ConfirmAction::DiscardSettingsChanges => {
-                if let Some(tm) = core.theme_manager() {
-                    self.settings_dialog.discard_and_close(ctx, tm.registry());
-                } else {
-                    self.settings_dialog.open = false;
-                }
-            }
-            ConfirmAction::MapOnlineSource {
-                url,
-                is_vector,
-                ctx,
-            } => {
-                self.map_screen.set_online_source(&url, is_vector, &ctx);
-            }
-            ConfirmAction::MeasureChangeDetector(new_det) => {
-                self.measure_screen.reset_all_measurements();
-                self.measure_screen.set_detector(new_det);
-            }
-            ConfirmAction::MeasureStartWithoutTimeLimit => {
-                self.measure_screen.start_measuring();
-            }
-            ConfirmAction::MeasureClear => {
-                self.measure_screen.clear_active_measurement();
-            }
-        }
-    }
-}
-
 /// Single exhaustive dispatch table for every [`CommandRegistry`](luracs_core::command_registry::CommandRegistry) ID.
 ///
 /// When `target` is `Some((gui, ctx, core))`, executes the command and returns `true`.
@@ -821,4 +435,393 @@ fn dispatch_command_id(
 #[cfg(test)]
 pub fn is_command_id_handled(command_id: &str) -> bool {
     dispatch_command_id(None, command_id)
+}
+
+impl Gui {
+    pub(crate) fn execute_command_id(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        command_id: &str,
+    ) -> bool {
+        dispatch_command_id(Some((self, ctx, core)), command_id)
+    }
+
+    pub(super) fn execute_palette_command(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        cmd: PaletteCommand,
+    ) {
+        match cmd {
+            PaletteCommand::Command(command_id) => {
+                self.execute_command_id(ctx, core, command_id);
+            }
+            PaletteCommand::SelectUserPreset(id) => {
+                self.select_workspace_preset(ctx, &id);
+            }
+            PaletteCommand::OpenRecentFile(path) => {
+                self.pending_commands
+                    .push(AppCommand::ImportPaths { paths: vec![path] });
+            }
+            PaletteCommand::RetryBluetooth(name) => {
+                self.pending_commands
+                    .push(AppCommand::RetryBluetooth { name });
+            }
+        }
+    }
+
+    pub(super) fn handle_confirm_action(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        action: ConfirmAction,
+    ) {
+        match action {
+            ConfirmAction::ResetAllSpectra => {
+                self.pending_commands.push(AppCommand::ResetAllSpectra);
+            }
+            ConfirmAction::DisconnectAll => {
+                self.acquiring_devices.clear();
+                self.pending_commands.push(AppCommand::DisconnectAllDevices);
+            }
+            ConfirmAction::ClearAllRois => {
+                self.pending_commands.push(AppCommand::ClearAllRois);
+            }
+            ConfirmAction::EnterSiMode => self.set_si_mode(true),
+            ConfirmAction::ExitSiMode => self.set_si_mode(false),
+            ConfirmAction::DiscardSettingsChanges => {
+                if let Some(tm) = core.theme_manager() {
+                    self.settings_dialog.discard_and_close(ctx, tm.registry());
+                } else {
+                    self.settings_dialog.open = false;
+                }
+            }
+            ConfirmAction::MapOnlineSource {
+                url,
+                is_vector,
+                ctx,
+            } => {
+                self.map_screen.set_online_source(&url, is_vector, &ctx);
+            }
+            ConfirmAction::MeasureChangeDetector(new_det) => {
+                self.measure_screen.reset_all_measurements();
+                self.measure_screen.set_detector(new_det);
+            }
+            ConfirmAction::MeasureStartWithoutTimeLimit => {
+                self.measure_screen.start_measuring();
+            }
+            ConfirmAction::MeasureClear => {
+                self.measure_screen.clear_active_measurement();
+            }
+        }
+    }
+
+    pub(crate) fn handle_gui_actions(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        actions: Vec<GuiAction>,
+    ) {
+        let mut app_commands: Vec<AppCommand> = Vec::new();
+        for action in actions {
+            match action {
+                GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
+                GuiAction::OpenDataLibrary(None) => {
+                    self.focus_or_open_panel(PanelId::DataLibrary);
+                }
+                GuiAction::OpenDataLibrary(Some(tab)) => {
+                    if self.workbench.is_locked() {
+                        continue;
+                    }
+                    let idx = match tab {
+                        DataLibraryTab::Spectrum => 0,
+                        DataLibraryTab::Spectrogram => 1,
+                        DataLibraryTab::Roi => 2,
+                        DataLibraryTab::UniqueInstruments => 3,
+                        DataLibraryTab::GenericInstruments => 4,
+                    };
+                    self.data_library.open_tab(idx);
+                    self.workbench.focus_or_open(PanelId::DataLibrary);
+                    self.workbench.save_if_dirty();
+                }
+                GuiAction::OpenUsbConnect => {
+                    self.open_connections_hub(ctx, core, ConnectionTab::Usb);
+                }
+                GuiAction::OpenDetectorSettings(name) => {
+                    self.settings_dialog
+                        .open_for_device(&core.settings.read_settings(), name);
+                }
+                GuiAction::SelectSpectrogram(name) => {
+                    if self.workbench.is_locked() {
+                        continue;
+                    }
+                    self.workbench.selection = SelectionContext::Spectrogram(name.clone());
+                    self.spectrogram_screen.selected_spectrogram = Some(name);
+                    let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
+                    self.workbench
+                        .focus_or_open_in_leaf(PanelId::Spectrogram, screen_leaf);
+                    self.workbench.save_if_dirty();
+                }
+                GuiAction::FocusOrOpenPanel(panel) => {
+                    self.focus_or_open_panel(panel);
+                }
+                GuiAction::SetSelection(selection) => {
+                    if let SelectionContext::Roi { ref roi_tag, .. } = selection {
+                        self.last_selected_roi = Some(roi_tag.clone());
+                    }
+                    let active_detector = match &selection {
+                        SelectionContext::Detector(name) => Some(name.as_str()),
+                        _ => None,
+                    };
+                    self.devices_tab.set_selected_device(active_detector);
+                    self.workbench.selection = selection;
+                }
+                GuiAction::EditRoi { spectrum, roi_tag } => {
+                    if self.workbench.is_locked()
+                        && !self.workbench.is_panel_open(PanelId::Spectrum)
+                    {
+                        continue;
+                    }
+                    let roi = core
+                        .spectrum_manager()
+                        .spectrum_registry
+                        .get(&spectrum)
+                        .and_then(|s| s.rois.get(&roi_tag))
+                        .or_else(|| core.roi_manager().get_roi(&roi_tag));
+                    if let Some(roi) = roi {
+                        self.spectrum_screen.sync_spectra(
+                            core.spectrum_manager(),
+                            core.roi_manager(),
+                            self.render_state.as_ref(),
+                        );
+                        self.spectrum_screen.open_roi_edit(&spectrum, roi);
+                        let screen_leaf = self.workbench.find_first_leaf_with_any(&SCREEN_PANELS);
+                        self.workbench
+                            .focus_or_open_in_leaf(PanelId::Spectrum, screen_leaf);
+                        self.workbench.save_if_dirty();
+                    }
+                }
+                GuiAction::Spectrogram(s_cmd) => {
+                    self.handle_spectrogram_commands(core, vec![s_cmd])
+                }
+                GuiAction::Connection(req) => self.handle_connection_command(core, req),
+                GuiAction::SettingsApplied(effects) => {
+                    if let Some(scheme) = effects.color_scheme {
+                        self.real_time_values_tab.set_color_scheme(scheme);
+                        self.spectrogram_roi_tab.set_color_scheme(scheme);
+                    }
+                    if let Some(len) = effects.spectrogram_history_len {
+                        app_commands.push(AppCommand::ResizeSpectrogramDeque(len));
+                    }
+                    if let Some(kb) = effects.keybindings {
+                        self.keymap = luracs_core::Keymap::from_overrides(&kb);
+                    }
+                }
+                GuiAction::ResetBuiltInLayouts => {
+                    self.workbench.store.reset_all_built_ins();
+                    self.workbench.pre_si_preset_id = None;
+                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                    self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                    self.toast_with_tone(ToastTone::Success, "Built-in layouts reset to defaults.");
+                }
+                GuiAction::ExportLayouts(path) => match self.workbench.store.save(&path) {
+                    Ok(()) => {
+                        self.toast_with_tone(
+                            ToastTone::Success,
+                            format!("Exported layouts to {}", path.display()),
+                        );
+                    }
+                    Err(err) => {
+                        let target = if self.settings_dialog.open {
+                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID)
+                        } else {
+                            egui::ViewportId::ROOT
+                        };
+                        self.modal_stack.push(Modal::new(
+                            target,
+                            ModalKind::Info(InfoModal::new(
+                                "Export Layouts Failed",
+                                format!("Could not save {}: {err}", path.display()),
+                            )),
+                        ));
+                    }
+                },
+                GuiAction::ImportLayouts(path) => match LayoutStore::load_strict(&path) {
+                    Ok(store) => {
+                        self.workbench.store = store;
+                        self.workbench.pre_si_preset_id = None;
+                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
+                        self.workbench.mark_dirty();
+                        self.workbench.save_if_dirty();
+                        self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
+                        self.toast_with_tone(
+                            ToastTone::Success,
+                            format!("Imported layouts from {}", path.display()),
+                        );
+                    }
+                    Err(err) => {
+                        let target = if self.settings_dialog.open {
+                            egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID)
+                        } else {
+                            egui::ViewportId::ROOT
+                        };
+                        self.modal_stack.push(Modal::new(
+                            target,
+                            ModalKind::Info(InfoModal::new("Import Layouts Failed", err)),
+                        ));
+                    }
+                },
+                GuiAction::AutoSetIsotopicEmissions => {
+                    let matches = self.spectrum_screen.match_nuclide_to_rois(
+                        core.spectrum_manager(),
+                        core.roi_manager(),
+                        30.0,
+                    );
+                    let message = format_match_result(&matches);
+                    self.modal_stack
+                        .push(Modal::root(ModalKind::Info(InfoModal::new(
+                            "Nuclide match",
+                            message,
+                        ))));
+                }
+                GuiAction::Command(cmd) => {
+                    match cmd.as_ref() {
+                        AppCommand::StartAcquisitionAll => {
+                            self.acquiring_devices
+                                .extend(core.run_manager().list_devices());
+                        }
+                        AppCommand::StopAcquisitionAll | AppCommand::DisconnectAllDevices => {
+                            self.acquiring_devices.clear();
+                        }
+                        AppCommand::DisconnectDevice { name, .. } => {
+                            self.acquiring_devices.remove(name);
+                        }
+                        AppCommand::SendDeviceCommand { name, command } => match command {
+                            DeviceCommand::StartAcquisition => {
+                                self.acquiring_devices.insert(name.clone());
+                            }
+                            DeviceCommand::StopAcquisition => {
+                                self.acquiring_devices.remove(name);
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                    app_commands.push(*cmd);
+                }
+            }
+        }
+        self.pending_commands.extend(app_commands);
+    }
+
+    pub(crate) fn handle_rail_command(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        command_id: &str,
+    ) {
+        match command_id {
+            "panel.data_library.focus" if self.workbench.is_panel_open(PanelId::DataLibrary) => {
+                self.workbench.toggle_panel(PanelId::DataLibrary);
+                self.workbench.save_if_dirty();
+            }
+            "panel.detectors.focus" if self.workbench.is_panel_open(PanelId::Detectors) => {
+                self.workbench.toggle_panel(PanelId::Detectors);
+                self.workbench.save_if_dirty();
+            }
+            "help.documentation.open" if self.documentation_dialog.open => {
+                self.documentation_dialog.open = false;
+            }
+            "options.settings.open" if self.settings_dialog.open => {
+                if self
+                    .settings_dialog
+                    .request_cancel(&core.settings, &mut self.modal_stack)
+                {
+                    if let Some(tm) = core.theme_manager() {
+                        self.settings_dialog.discard_and_close(ctx, tm.registry());
+                    } else {
+                        self.settings_dialog.open = false;
+                    }
+                    let settings_vp = egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
+                    self.modal_stack.retain(|m| m.target != settings_vp);
+                }
+            }
+            _ => {
+                self.execute_command_id(ctx, core, command_id);
+            }
+        }
+    }
+
+    pub(super) fn handle_ribbon_action(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        action: RibbonAction,
+    ) {
+        match action {
+            RibbonAction::Command(command_id) => {
+                self.execute_command_id(ctx, core, command_id);
+            }
+            RibbonAction::OpenRecentFile(path) => {
+                self.pending_commands
+                    .push(AppCommand::ImportPaths { paths: vec![path] });
+            }
+            RibbonAction::RetryBluetooth(name) => {
+                self.pending_commands
+                    .push(AppCommand::RetryBluetooth { name });
+            }
+            RibbonAction::SelectPreset(id) => {
+                self.select_workspace_preset(ctx, &id);
+            }
+            RibbonAction::SavePresetAs(name) => {
+                self.workbench.store.save_current_as(&name);
+                self.workbench.mark_dirty();
+                self.workbench.save_if_dirty();
+                self.toast_with_tone(ToastTone::Success, format!("Saved layout \"{name}\""));
+            }
+            RibbonAction::RenameUserPreset { id, new_name } => {
+                if self.workbench.store.rename_user_preset(&id, &new_name) {
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                    self.toast_with_tone(
+                        ToastTone::Success,
+                        format!("Renamed layout to \"{new_name}\""),
+                    );
+                }
+            }
+            RibbonAction::DeleteUserPreset(id) => {
+                let was_active = self.workbench.store.active_preset_id() == id;
+                if self.workbench.store.delete_user_preset(&id) {
+                    if was_active {
+                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
+                    }
+                    self.workbench.mark_dirty();
+                    self.workbench.save_if_dirty();
+                }
+            }
+            RibbonAction::ToggleConnectionsHub => {
+                if self.connections_hub.is_open() {
+                    self.close_connections_hub();
+                } else {
+                    let tab = self.connections_hub.active_tab();
+                    self.open_connections_hub(ctx, core, tab);
+                }
+            }
+            RibbonAction::ToggleAcquisition => {
+                let connected = core.run_manager().list_devices();
+                if connected.is_empty() {
+                    self.acquiring_devices.clear();
+                } else if !self.acquiring_devices.is_empty() {
+                    self.acquiring_devices.clear();
+                    self.pending_commands.push(AppCommand::StopAcquisitionAll);
+                } else {
+                    self.acquiring_devices.extend(connected);
+                    self.pending_commands.push(AppCommand::StartAcquisitionAll);
+                }
+            }
+        }
+    }
 }

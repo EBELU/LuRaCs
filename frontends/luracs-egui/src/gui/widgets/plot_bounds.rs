@@ -87,15 +87,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linear_normal_applies_fifteen_percent_padding() {
-        let (lo, hi) = padded_y_bounds(0.0, 100.0, false).unwrap();
-        assert!((lo - (-15.0)).abs() < 1e-12);
-        assert!((hi - 115.0).abs() < 1e-12);
+    fn iter_helper_filters_and_delegates() {
+        let (lo, hi) =
+            padded_y_bounds_from_iter([f64::NAN, 10.0, 30.0, f64::INFINITY], false).unwrap();
+        // [10, 30] -> span 20, pad 3 -> [7, 33]
+        assert!((lo - 7.0).abs() < 1e-12);
+        assert!((hi - 33.0).abs() < 1e-12);
 
-        // Swapped bounds produce identical result.
-        let (lo_s, hi_s) = padded_y_bounds(100.0, 0.0, false).unwrap();
-        assert!((lo_s - lo).abs() < 1e-12);
-        assert!((hi_s - hi).abs() < 1e-12);
+        let (llo, lhi) = padded_y_bounds_from_iter([-5.0, 0.0, 10.0, 100.0], true).unwrap();
+        // positive range [10, 100] -> log10 [1, 2], pad 0.15 -> [10^0.85, 10^2.15]
+        assert!((llo.log10() - 0.85).abs() < 1e-12);
+        assert!((lhi.log10() - 2.15).abs() < 1e-12);
     }
 
     #[test]
@@ -115,6 +117,18 @@ mod tests {
         // span = 80, pad = 12 -> [-32, 72]
         assert!((lo - (-32.0)).abs() < 1e-12);
         assert!((hi - 72.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn linear_normal_applies_fifteen_percent_padding() {
+        let (lo, hi) = padded_y_bounds(0.0, 100.0, false).unwrap();
+        assert!((lo - (-15.0)).abs() < 1e-12);
+        assert!((hi - 115.0).abs() < 1e-12);
+
+        // Swapped bounds produce identical result.
+        let (lo_s, hi_s) = padded_y_bounds(100.0, 0.0, false).unwrap();
+        assert!((lo_s - lo).abs() < 1e-12);
+        assert!((hi_s - hi).abs() < 1e-12);
     }
 
     #[test]
@@ -146,19 +160,5 @@ mod tests {
         assert!(padded_y_bounds_from_iter(std::iter::empty(), false).is_none());
         assert!(padded_y_bounds_from_iter([f64::NAN, f64::INFINITY], false).is_none());
         assert!(padded_y_bounds_from_iter([0.0, -5.0, f64::NAN], true).is_none());
-    }
-
-    #[test]
-    fn iter_helper_filters_and_delegates() {
-        let (lo, hi) =
-            padded_y_bounds_from_iter([f64::NAN, 10.0, 30.0, f64::INFINITY], false).unwrap();
-        // [10, 30] -> span 20, pad 3 -> [7, 33]
-        assert!((lo - 7.0).abs() < 1e-12);
-        assert!((hi - 33.0).abs() < 1e-12);
-
-        let (llo, lhi) = padded_y_bounds_from_iter([-5.0, 0.0, 10.0, 100.0], true).unwrap();
-        // positive range [10, 100] -> log10 [1, 2], pad 0.15 -> [10^0.85, 10^2.15]
-        assert!((llo.log10() - 0.85).abs() < 1e-12);
-        assert!((lhi.log10() - 2.15).abs() < 1e-12);
     }
 }

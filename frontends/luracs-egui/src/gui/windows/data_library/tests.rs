@@ -5,6 +5,212 @@ use luracs_domain::{GenericInstrument, UniqueInstrument};
 use std::path::Path;
 
 #[test]
+fn data_library_export_disabled_when_empty_and_status_clears_on_tab_change() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use crate::app::tests::make_headless_app;
+
+    let dir = std::env::temp_dir().join("luracs_data_lib_t9_test");
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+
+    let mut win = DataLibraryWindow::new();
+    win.open();
+    win.status_message = Some(("Exported to /tmp/test.xml".into(), false));
+
+    struct State {
+        win: DataLibraryWindow,
+        app: EguiApp,
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 580.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                st.win.render_contents(
+                    ui,
+                    st.app.core.io_manager(),
+                    st.app.core.spectrum_manager(),
+                    st.app.core.spectrogram_manager(),
+                    &st.app.core.settings,
+                    true,
+                );
+            },
+            State { win, app },
+        );
+    harness.run();
+
+    // 1. Export menu button must be disabled when selection is empty.
+    let export_btn = harness.get_by_label("Export");
+    assert!(
+        export_btn.accesskit_node().is_disabled(),
+        "Export must be disabled when no items are selected"
+    );
+
+    // 2. Switching tabs must clear the status message.
+    assert!(harness.state().win.status_message.is_some());
+    harness.get_by_label("Spectrogram Library").click();
+    harness.run();
+    assert_eq!(harness.state().win.active_tab, DataLibraryTab::Spectrogram);
+    assert!(
+        harness.state().win.status_message.is_none(),
+        "Switching tabs must clear status_message"
+    );
+
+    // 3. Edit modals render via ModalShell (Escape cancels them) and fit inside [900, 580].
+    harness.state_mut().win.start_new_instrument(true);
+    harness.run();
+    assert!(harness.state().win.has_open_modal());
+    let save_btn = harness.get_by_label("Save");
+    let save_rect = save_btn.rect();
+    assert!(
+        save_rect.max.x <= 900.0 && save_rect.max.y <= 580.0,
+        "Edit modal must fit within [900, 580], got {save_rect:?}"
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(
+        !harness.state().win.has_open_modal(),
+        "Escape must cancel ModalShell edit modal"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_data_library_app_handlers_load_edit_delete() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::app::tests::make_headless_app;
+    use luracs_domain::{Spectrum, SpectrumData};
+    use luracs_io::{N42Writer, WriteOptions};
+
+    let dir = std::env::temp_dir().join("luracs_data_lib_app_handlers_test");
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+
+    // Save a valid N42 XML spectrum into spectrum_library and index it.
+    let spec_dir = app
+        .core
+        .settings
+        .read_settings()
+        .paths
+        .spectrum_library
+        .clone();
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    let spec_path = spec_dir.join("SpecOne.xml");
+    let mut spec = Spectrum::new(32, "SpecOne");
+    spec.set_foreground(
+        SpectrumData {
+            y_axis: ndarray::Array1::from_vec(vec![2.0; 32]),
+            channels: 32,
+            total_counts: 64,
+            live_time: 10.0,
+            real_time: Some(10.0),
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: Some("SpecOne".into()),
+            instrument: None,
+        },
+        None,
+    );
+    N42Writer::new(&spec, &spec_path, WriteOptions::default())
+        .unwrap()
+        .write_out()
+        .unwrap();
+    drop(app.core.step_with_commands([AppCommand::RunFileIndex]));
+
+    // Test load_spectrums
+    let mut win = DataLibraryWindow::new();
+    win.open();
+    win.selected_spectrums.insert(spec_path.clone());
+    win.load_spectrums(app.core.io_manager(), std::slice::from_ref(&spec_path));
+    let cmds: Vec<AppCommand> = win
+        .gui_actions
+        .drain()
+        .into_iter()
+        .filter_map(|ev| match ev {
+            GuiAction::Command(cmd) => Some(*cmd),
+            _ => None,
+        })
+        .collect();
+    drop(app.core.step_with_commands(cmds));
+    assert!(!app.core.spectrum_manager().spectrum_registry.is_empty());
+
+    // Test render_bottom_bar across tabs + modal rendering via Harness
+    struct AppState {
+        win: DataLibraryWindow,
+        app: EguiApp,
+        closed: bool,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(820.0, 200.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut AppState| {
+                if st.win.render_bottom_bar(
+                    ui,
+                    st.app.core.io_manager(),
+                    st.app.core.spectrogram_manager(),
+                    &st.app.core.settings,
+                ) {
+                    st.closed = true;
+                }
+                st.win.render_modals(
+                    ui,
+                    st.app.core.io_manager(),
+                    st.app.core.spectrogram_manager(),
+                );
+                let cmds: Vec<AppCommand> = st
+                    .win
+                    .gui_actions
+                    .drain()
+                    .into_iter()
+                    .filter_map(|ev| match ev {
+                        GuiAction::Command(cmd) => Some(*cmd),
+                        _ => None,
+                    })
+                    .collect();
+                drop(st.app.core.step_with_commands(cmds));
+            },
+            AppState {
+                win,
+                app,
+                closed: false,
+            },
+        );
+    harness.run();
+
+    // Edit selected spectrum -> opens Edit Spectrum modal -> Cancel
+    harness.get_by_label("Edit").click();
+    harness.run();
+    assert!(harness.state().win.has_open_modal());
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    assert!(!harness.state().win.has_open_modal());
+
+    // Delete -> Confirm Yes -> removes file
+    harness.get_by_label("Delete").click();
+    harness.run();
+    assert!(harness.state().win.has_open_modal());
+    harness.get_by_label("Yes").click();
+    harness.run();
+    assert!(!spec_path.exists());
+
+    // Close button signals close
+    harness.get_by_label("Close").click();
+    harness.run();
+    assert!(harness.state().closed);
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
 fn test_data_library_initial_state() {
     let win = DataLibraryWindow::new();
     assert_eq!(win.active_tab, DataLibraryTab::Spectrum);
@@ -171,212 +377,6 @@ fn test_kittest_data_library_tabs_selection_and_delete() {
     harness.get_by_label("GenX").click();
     harness.run();
     assert_eq!(harness.state().win.selected_generic_instruments.len(), 1);
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn test_data_library_app_handlers_load_edit_delete() {
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-
-    use crate::app::tests::make_headless_app;
-    use luracs_domain::{Spectrum, SpectrumData};
-    use luracs_io::{N42Writer, WriteOptions};
-
-    let dir = std::env::temp_dir().join("luracs_data_lib_app_handlers_test");
-    drop(std::fs::remove_dir_all(&dir));
-    let mut app = make_headless_app(&dir);
-
-    // Save a valid N42 XML spectrum into spectrum_library and index it.
-    let spec_dir = app
-        .core
-        .settings
-        .read_settings()
-        .paths
-        .spectrum_library
-        .clone();
-    std::fs::create_dir_all(&spec_dir).unwrap();
-    let spec_path = spec_dir.join("SpecOne.xml");
-    let mut spec = Spectrum::new(32, "SpecOne");
-    spec.set_foreground(
-        SpectrumData {
-            y_axis: ndarray::Array1::from_vec(vec![2.0; 32]),
-            channels: 32,
-            total_counts: 64,
-            live_time: 10.0,
-            real_time: Some(10.0),
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: Some("SpecOne".into()),
-            instrument: None,
-        },
-        None,
-    );
-    N42Writer::new(&spec, &spec_path, WriteOptions::default())
-        .unwrap()
-        .write_out()
-        .unwrap();
-    drop(app.core.step_with_commands([AppCommand::RunFileIndex]));
-
-    // Test load_spectrums
-    let mut win = DataLibraryWindow::new();
-    win.open();
-    win.selected_spectrums.insert(spec_path.clone());
-    win.load_spectrums(app.core.io_manager(), std::slice::from_ref(&spec_path));
-    let cmds: Vec<AppCommand> = win
-        .gui_actions
-        .drain()
-        .into_iter()
-        .filter_map(|ev| match ev {
-            GuiAction::Command(cmd) => Some(*cmd),
-            _ => None,
-        })
-        .collect();
-    drop(app.core.step_with_commands(cmds));
-    assert!(!app.core.spectrum_manager().spectrum_registry.is_empty());
-
-    // Test render_bottom_bar across tabs + modal rendering via Harness
-    struct AppState {
-        win: DataLibraryWindow,
-        app: EguiApp,
-        closed: bool,
-    }
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(820.0, 200.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut AppState| {
-                if st.win.render_bottom_bar(
-                    ui,
-                    st.app.core.io_manager(),
-                    st.app.core.spectrogram_manager(),
-                    &st.app.core.settings,
-                ) {
-                    st.closed = true;
-                }
-                st.win.render_modals(
-                    ui,
-                    st.app.core.io_manager(),
-                    st.app.core.spectrogram_manager(),
-                );
-                let cmds: Vec<AppCommand> = st
-                    .win
-                    .gui_actions
-                    .drain()
-                    .into_iter()
-                    .filter_map(|ev| match ev {
-                        GuiAction::Command(cmd) => Some(*cmd),
-                        _ => None,
-                    })
-                    .collect();
-                drop(st.app.core.step_with_commands(cmds));
-            },
-            AppState {
-                win,
-                app,
-                closed: false,
-            },
-        );
-    harness.run();
-
-    // Edit selected spectrum -> opens Edit Spectrum modal -> Cancel
-    harness.get_by_label("Edit").click();
-    harness.run();
-    assert!(harness.state().win.has_open_modal());
-    harness.get_by_label("Cancel").click();
-    harness.run();
-    assert!(!harness.state().win.has_open_modal());
-
-    // Delete -> Confirm Yes -> removes file
-    harness.get_by_label("Delete").click();
-    harness.run();
-    assert!(harness.state().win.has_open_modal());
-    harness.get_by_label("Yes").click();
-    harness.run();
-    assert!(!spec_path.exists());
-
-    // Close button signals close
-    harness.get_by_label("Close").click();
-    harness.run();
-    assert!(harness.state().closed);
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn data_library_export_disabled_when_empty_and_status_clears_on_tab_change() {
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
-
-    use crate::app::tests::make_headless_app;
-
-    let dir = std::env::temp_dir().join("luracs_data_lib_t9_test");
-    drop(std::fs::remove_dir_all(&dir));
-    let app = make_headless_app(&dir);
-
-    let mut win = DataLibraryWindow::new();
-    win.open();
-    win.status_message = Some(("Exported to /tmp/test.xml".into(), false));
-
-    struct State {
-        win: DataLibraryWindow,
-        app: EguiApp,
-    }
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(900.0, 580.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut State| {
-                st.win.render_contents(
-                    ui,
-                    st.app.core.io_manager(),
-                    st.app.core.spectrum_manager(),
-                    st.app.core.spectrogram_manager(),
-                    &st.app.core.settings,
-                    true,
-                );
-            },
-            State { win, app },
-        );
-    harness.run();
-
-    // 1. Export menu button must be disabled when selection is empty.
-    let export_btn = harness.get_by_label("Export");
-    assert!(
-        export_btn.accesskit_node().is_disabled(),
-        "Export must be disabled when no items are selected"
-    );
-
-    // 2. Switching tabs must clear the status message.
-    assert!(harness.state().win.status_message.is_some());
-    harness.get_by_label("Spectrogram Library").click();
-    harness.run();
-    assert_eq!(harness.state().win.active_tab, DataLibraryTab::Spectrogram);
-    assert!(
-        harness.state().win.status_message.is_none(),
-        "Switching tabs must clear status_message"
-    );
-
-    // 3. Edit modals render via ModalShell (Escape cancels them) and fit inside [900, 580].
-    harness.state_mut().win.start_new_instrument(true);
-    harness.run();
-    assert!(harness.state().win.has_open_modal());
-    let save_btn = harness.get_by_label("Save");
-    let save_rect = save_btn.rect();
-    assert!(
-        save_rect.max.x <= 900.0 && save_rect.max.y <= 580.0,
-        "Edit modal must fit within [900, 580], got {save_rect:?}"
-    );
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    assert!(
-        !harness.state().win.has_open_modal(),
-        "Escape must cancel ModalShell edit modal"
-    );
 
     drop(std::fs::remove_dir_all(&dir));
 }

@@ -7,6 +7,224 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 #[test]
+fn connection_dialogs_use_standardized_footer_order() {
+    use crate::gui::chrome::render_footer_bar;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    let width = 480.0;
+    let height = 360.0;
+
+    // 1. USB: Rescan left, [Cancel | Connect] right
+    let usb = UsbWindow::new();
+    let mut usb_harness = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, win: &mut UsbWindow| {
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
+            },
+            usb,
+        );
+    usb_harness.run();
+    let rescan = usb_harness.get_by_label("Rescan").rect();
+    let cancel = usb_harness.get_by_label("Cancel").rect();
+    let connect = usb_harness.get_by_label("Connect").rect();
+    assert!(
+        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
+        "USB footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > width * 0.4,
+        "USB [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
+    );
+
+    // 2. BLE: Rescan left, [Cancel | Connect] right
+    let ble = BluetoothWindow::new();
+    let mut ble_harness = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, win: &mut BluetoothWindow| {
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
+            },
+            ble,
+        );
+    ble_harness.run();
+    let rescan = ble_harness.get_by_label("Rescan").rect();
+    let cancel = ble_harness.get_by_label("Cancel").rect();
+    let connect = ble_harness.get_by_label("Connect").rect();
+    assert!(
+        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
+        "BLE footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > width * 0.4,
+        "BLE [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
+    );
+
+    // 3. Network: [Cancel | Connect] right
+    let net = NetworkWindow::new();
+    let mut net_harness = Harness::builder()
+        .with_size(egui::vec2(380.0, 200.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, win: &mut NetworkWindow| {
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
+            },
+            net,
+        );
+    net_harness.run();
+    let cancel = net_harness.get_by_label("Cancel").rect();
+    let connect = net_harness.get_by_label("Connect").rect();
+    assert!(
+        cancel.max.x < connect.min.x,
+        "Network footer must order Cancel < Connect: {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > 380.0 * 0.4,
+        "Network [Cancel | Connect] must be right-aligned: cancel={cancel:?}"
+    );
+
+    // 4. Serial GPS: Rescan left, [Cancel | Connect] right
+    let gps = SerialGpsWindow::new();
+    let mut gps_harness = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, win: &mut SerialGpsWindow| {
+                win.render_body(ui);
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = win.render_footer_left(ui, false);
+                    },
+                    |ui| {
+                        let _ = win.render_footer_right(ui);
+                    },
+                );
+            },
+            gps,
+        );
+    gps_harness.run();
+    let rescan = gps_harness.get_by_label("Rescan").rect();
+    let cancel = gps_harness.get_by_label("Cancel").rect();
+    let connect = gps_harness.get_by_label("Connect").rect();
+    assert!(
+        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
+        "Serial GPS footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
+    );
+    assert!(
+        cancel.min.x > width * 0.4,
+        "Serial GPS [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
+    );
+}
+
+#[test]
+fn driver_library_delete_requires_destructive_confirmation() {
+    use crate::gui::chrome::render_footer_bar;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    let dir = std::env::temp_dir().join("luracs_test_driver_lib_confirm_delete");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    let driver_path = dir.join("custom_driver.so");
+    std::fs::write(&driver_path, b"driver bytes").unwrap();
+
+    let mut dlg = DriverLibraryDialog::new();
+    dlg.prepare_for_open();
+
+    let dir_clone = dir.clone();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(420.0, 320.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, dlg: &mut DriverLibraryDialog| {
+                dlg.ensure_loaded(&dir_clone);
+                dlg.render_body_list(ui);
+                dlg.render_confirm_modal(ui, &dir_clone);
+                let modal_open = dlg.has_open_modal();
+                let can_delete = dlg.can_delete();
+                let mut delete_requested = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            if ui
+                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
+                                .clicked()
+                            {
+                                delete_requested = true;
+                            }
+                        });
+                    },
+                    |_| {},
+                );
+                if delete_requested {
+                    dlg.request_delete_selected();
+                }
+            },
+            dlg,
+        );
+    harness.run();
+
+    harness.get_by_label("custom_driver.so").click();
+    harness.run();
+    harness.get_by_label("Delete Selected").click();
+    harness.run();
+
+    // File must NOT be deleted immediately.
+    assert!(
+        driver_path.exists(),
+        "clicking Delete Selected must open confirmation without deleting immediately"
+    );
+
+    // Pressing Enter must NOT confirm a destructive modal.
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    assert!(
+        driver_path.exists(),
+        "pressing Enter must not confirm destructive driver deletion"
+    );
+
+    // Clicking the confirm button ("Delete") deletes the file.
+    harness.get_by_label("Delete").click();
+    harness.run();
+    assert!(
+        !driver_path.exists(),
+        "clicking Delete in confirmation modal must delete the driver file"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
 fn test_ble_device_kind_resolve() {
     assert_eq!(
         BleDeviceKind::Auto.resolve("RadiaCode-102 #1234"),
@@ -21,31 +239,6 @@ fn test_ble_device_kind_resolve() {
         BleDeviceKind::Raysid.resolve("CustomName"),
         Some(BleDeviceKind::Raysid)
     );
-}
-
-#[test]
-fn test_usb_device_kind_resolve() {
-    assert_eq!(
-        UsbDeviceKind::Auto.resolve(0x0483, 0xF123, "Any"),
-        Some(UsbDeviceKind::Radiacode)
-    );
-    assert_eq!(
-        UsbDeviceKind::Auto.resolve(0x0A2D, 0x001F, "Any"),
-        Some(UsbDeviceKind::DigiBaseRh)
-    );
-    assert_eq!(
-        UsbDeviceKind::Auto.resolve(0x0A2D, 0x0005, "Any"),
-        Some(UsbDeviceKind::DigiDart)
-    );
-    assert_eq!(
-        UsbDeviceKind::Auto.resolve(0x0A2D, 0x000F, "Any"),
-        Some(UsbDeviceKind::DigiBase)
-    );
-    assert_eq!(
-        UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "RadiaCode 103"),
-        Some(UsbDeviceKind::Radiacode)
-    );
-    assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
 }
 
 #[test]
@@ -75,34 +268,6 @@ fn test_ble_priority_sorting() {
     assert_eq!(sorted[0].name, "RadiaCode-102");
     assert_eq!(sorted[1].name, "RaySID");
     assert_eq!(sorted[2].name, "Alpha");
-}
-
-#[test]
-fn test_usb_priority_sorting() {
-    let devs = vec![
-        UsbScannedDevice {
-            vendor_id: 0x1111,
-            product_id: 0x2222,
-            serial: None,
-            product: "Keyboard".into(),
-            bus_id: "1".into(),
-            device_address: 1,
-            is_priority: false,
-        },
-        UsbScannedDevice {
-            vendor_id: 0x0483,
-            product_id: 0xF123,
-            serial: Some("RC-1".into()),
-            product: "RadiaCode".into(),
-            bus_id: "1".into(),
-            device_address: 2,
-            is_priority: true,
-        },
-    ];
-
-    let sorted = sort_usb_devices(devs);
-    assert_eq!(sorted[0].product, "RadiaCode");
-    assert_eq!(sorted[1].product, "Keyboard");
 }
 
 #[test]
@@ -241,92 +406,81 @@ fn test_kittest_bluetooth_window() {
 }
 
 #[test]
-fn test_kittest_usb_window() {
+fn test_kittest_driver_library_dialog() {
     use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    let mut win = UsbWindow::new();
-    let (tx, rx) = mpsc::channel();
-    drop(tx.send(Ok(vec![UsbScannedDevice {
-        vendor_id: 0x0483,
-        product_id: 0xF123,
-        serial: Some("RC102".into()),
-        product: "RadiaCode".into(),
-        bus_id: "1".into(),
-        device_address: 3,
-        is_priority: true,
-    }])));
-    win.scanning = true;
-    win.rx = Some(rx);
-    win.poll_scan();
-    assert!(!win.scanning);
+    let dir = std::env::temp_dir().join("luracs_test_driver_lib_ui");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("drv_one.so"), b"").unwrap();
+
+    let mut dlg = DriverLibraryDialog::new();
+    dlg.prepare_for_open();
 
     struct State {
-        win: UsbWindow,
-        last_req: Option<ConnectionCommand>,
-        rescan: bool,
-        close: bool,
+        dlg: DriverLibraryDialog,
+        closed: bool,
     }
+    let dir_clone = dir.clone();
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(480.0, 380.0))
+        .with_size(egui::vec2(420.0, 320.0))
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, st: &mut State| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                let (body_req, body_close) = st.win.render_body(ui);
-                let mut rescan = false;
-                let mut cancel = false;
-                let mut connect = false;
+            move |ui, st: &mut State| {
+                if st.closed {
+                    return;
+                }
+                st.dlg.ensure_loaded(&dir_clone);
+                st.dlg.render_body_list(ui);
+                st.dlg.render_confirm_modal(ui, &dir_clone);
+                let modal_open = st.dlg.has_open_modal();
+                let can_delete = st.dlg.can_delete();
+                let mut delete_requested = false;
+                let mut close_requested = false;
                 render_footer_bar(
                     ui,
                     |ui| {
-                        rescan = st.win.render_footer_left(ui);
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            if ui
+                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
+                                .clicked()
+                            {
+                                delete_requested = true;
+                            }
+                        });
                     },
                     |ui| {
-                        let (c, conn) = st.win.render_footer_right(ui);
-                        cancel = c;
-                        connect = conn;
+                        ui.add_enabled_ui(!modal_open, |ui| {
+                            if ui.button("Close").clicked() {
+                                close_requested = true;
+                            }
+                        });
                     },
                 );
-                let (req, close) = if connect && let Some(cmd) = st.win.selected_command() {
-                    (Some(cmd), true)
-                } else {
-                    (body_req, body_close || cancel)
-                };
-                if req.is_some() {
-                    st.last_req = req;
+                if delete_requested {
+                    st.dlg.request_delete_selected();
                 }
-                st.rescan |= rescan;
-                st.close |= close;
+                if close_requested {
+                    st.closed = true;
+                }
             },
-            State {
-                win,
-                last_req: None,
-                rescan: false,
-                close: false,
-            },
+            State { dlg, closed: false },
         );
     harness.run();
-
-    harness
-        .get_by_label("☢ RadiaCode (0483:f123, RC102)")
-        .click();
+    harness.get_by_label("drv_one.so").click();
     harness.run();
-    harness.get_by_label("Connect").click();
+    harness.get_by_label("Delete Selected").click();
     harness.run();
-    assert_eq!(
-        harness.state().last_req,
-        Some(ConnectionCommand::Usb {
-            vendor_id: 0x0483,
-            product_id: 0xF123,
-            serial: Some("RC102".into()),
-            product: "RadiaCode".into(),
-            kind: UsbDeviceKind::Auto,
-        })
-    );
-    assert!(harness.state().close);
+    assert!(dir.join("drv_one.so").exists());
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    assert!(dir.join("drv_one.so").exists());
+    harness.get_by_label("Close").click();
+    harness.run();
+    assert!(harness.state().closed);
+    drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
@@ -480,297 +634,143 @@ fn test_kittest_network_and_serial_gps_windows() {
 }
 
 #[test]
-fn test_kittest_driver_library_dialog() {
+fn test_kittest_usb_window() {
     use crate::gui::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    let dir = std::env::temp_dir().join("luracs_test_driver_lib_ui");
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("drv_one.so"), b"").unwrap();
-
-    let mut dlg = DriverLibraryDialog::new();
-    dlg.prepare_for_open();
+    let mut win = UsbWindow::new();
+    let (tx, rx) = mpsc::channel();
+    drop(tx.send(Ok(vec![UsbScannedDevice {
+        vendor_id: 0x0483,
+        product_id: 0xF123,
+        serial: Some("RC102".into()),
+        product: "RadiaCode".into(),
+        bus_id: "1".into(),
+        device_address: 3,
+        is_priority: true,
+    }])));
+    win.scanning = true;
+    win.rx = Some(rx);
+    win.poll_scan();
+    assert!(!win.scanning);
 
     struct State {
-        dlg: DriverLibraryDialog,
-        closed: bool,
+        win: UsbWindow,
+        last_req: Option<ConnectionCommand>,
+        rescan: bool,
+        close: bool,
     }
-    let dir_clone = dir.clone();
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(420.0, 320.0))
+        .with_size(egui::vec2(480.0, 380.0))
         .with_accessibility_check(false)
         .build_ui_state(
-            move |ui, st: &mut State| {
-                if st.closed {
-                    return;
-                }
-                st.dlg.ensure_loaded(&dir_clone);
-                st.dlg.render_body_list(ui);
-                st.dlg.render_confirm_modal(ui, &dir_clone);
-                let modal_open = st.dlg.has_open_modal();
-                let can_delete = st.dlg.can_delete();
-                let mut delete_requested = false;
-                let mut close_requested = false;
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                let (body_req, body_close) = st.win.render_body(ui);
+                let mut rescan = false;
+                let mut cancel = false;
+                let mut connect = false;
                 render_footer_bar(
                     ui,
                     |ui| {
-                        ui.add_enabled_ui(!modal_open, |ui| {
-                            if ui
-                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
-                                .clicked()
-                            {
-                                delete_requested = true;
-                            }
-                        });
+                        rescan = st.win.render_footer_left(ui);
                     },
                     |ui| {
-                        ui.add_enabled_ui(!modal_open, |ui| {
-                            if ui.button("Close").clicked() {
-                                close_requested = true;
-                            }
-                        });
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
                     },
                 );
-                if delete_requested {
-                    st.dlg.request_delete_selected();
+                let (req, close) = if connect && let Some(cmd) = st.win.selected_command() {
+                    (Some(cmd), true)
+                } else {
+                    (body_req, body_close || cancel)
+                };
+                if req.is_some() {
+                    st.last_req = req;
                 }
-                if close_requested {
-                    st.closed = true;
-                }
+                st.rescan |= rescan;
+                st.close |= close;
             },
-            State { dlg, closed: false },
+            State {
+                win,
+                last_req: None,
+                rescan: false,
+                close: false,
+            },
         );
     harness.run();
-    harness.get_by_label("drv_one.so").click();
+
+    harness
+        .get_by_label("☢ RadiaCode (0483:f123, RC102)")
+        .click();
     harness.run();
-    harness.get_by_label("Delete Selected").click();
+    harness.get_by_label("Connect").click();
     harness.run();
-    assert!(dir.join("drv_one.so").exists());
-    harness.get_by_label("Cancel").click();
-    harness.run();
-    assert!(dir.join("drv_one.so").exists());
-    harness.get_by_label("Close").click();
-    harness.run();
-    assert!(harness.state().closed);
-    drop(std::fs::remove_dir_all(&dir));
+    assert_eq!(
+        harness.state().last_req,
+        Some(ConnectionCommand::Usb {
+            vendor_id: 0x0483,
+            product_id: 0xF123,
+            serial: Some("RC102".into()),
+            product: "RadiaCode".into(),
+            kind: UsbDeviceKind::Auto,
+        })
+    );
+    assert!(harness.state().close);
 }
 
 #[test]
-fn driver_library_delete_requires_destructive_confirmation() {
-    use crate::gui::chrome::render_footer_bar;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-
-    let dir = std::env::temp_dir().join("luracs_test_driver_lib_confirm_delete");
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
-    let driver_path = dir.join("custom_driver.so");
-    std::fs::write(&driver_path, b"driver bytes").unwrap();
-
-    let mut dlg = DriverLibraryDialog::new();
-    dlg.prepare_for_open();
-
-    let dir_clone = dir.clone();
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(420.0, 320.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            move |ui, dlg: &mut DriverLibraryDialog| {
-                dlg.ensure_loaded(&dir_clone);
-                dlg.render_body_list(ui);
-                dlg.render_confirm_modal(ui, &dir_clone);
-                let modal_open = dlg.has_open_modal();
-                let can_delete = dlg.can_delete();
-                let mut delete_requested = false;
-                render_footer_bar(
-                    ui,
-                    |ui| {
-                        ui.add_enabled_ui(!modal_open, |ui| {
-                            if ui
-                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
-                                .clicked()
-                            {
-                                delete_requested = true;
-                            }
-                        });
-                    },
-                    |_| {},
-                );
-                if delete_requested {
-                    dlg.request_delete_selected();
-                }
-            },
-            dlg,
-        );
-    harness.run();
-
-    harness.get_by_label("custom_driver.so").click();
-    harness.run();
-    harness.get_by_label("Delete Selected").click();
-    harness.run();
-
-    // File must NOT be deleted immediately.
-    assert!(
-        driver_path.exists(),
-        "clicking Delete Selected must open confirmation without deleting immediately"
+fn test_usb_device_kind_resolve() {
+    assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x0483, 0xF123, "Any"),
+        Some(UsbDeviceKind::Radiacode)
     );
-
-    // Pressing Enter must NOT confirm a destructive modal.
-    harness.key_press(egui::Key::Enter);
-    harness.step();
-    assert!(
-        driver_path.exists(),
-        "pressing Enter must not confirm destructive driver deletion"
+    assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x0A2D, 0x001F, "Any"),
+        Some(UsbDeviceKind::DigiBaseRh)
     );
-
-    // Clicking the confirm button ("Delete") deletes the file.
-    harness.get_by_label("Delete").click();
-    harness.run();
-    assert!(
-        !driver_path.exists(),
-        "clicking Delete in confirmation modal must delete the driver file"
+    assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x0A2D, 0x0005, "Any"),
+        Some(UsbDeviceKind::DigiDart)
     );
-
-    drop(std::fs::remove_dir_all(&dir));
+    assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x0A2D, 0x000F, "Any"),
+        Some(UsbDeviceKind::DigiBase)
+    );
+    assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "RadiaCode 103"),
+        Some(UsbDeviceKind::Radiacode)
+    );
+    assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
 }
 
 #[test]
-fn connection_dialogs_use_standardized_footer_order() {
-    use crate::gui::chrome::render_footer_bar;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+fn test_usb_priority_sorting() {
+    let devs = vec![
+        UsbScannedDevice {
+            vendor_id: 0x1111,
+            product_id: 0x2222,
+            serial: None,
+            product: "Keyboard".into(),
+            bus_id: "1".into(),
+            device_address: 1,
+            is_priority: false,
+        },
+        UsbScannedDevice {
+            vendor_id: 0x0483,
+            product_id: 0xF123,
+            serial: Some("RC-1".into()),
+            product: "RadiaCode".into(),
+            bus_id: "1".into(),
+            device_address: 2,
+            is_priority: true,
+        },
+    ];
 
-    let width = 480.0;
-    let height = 360.0;
-
-    // 1. USB: Rescan left, [Cancel | Connect] right
-    let usb = UsbWindow::new();
-    let mut usb_harness = Harness::builder()
-        .with_size(egui::vec2(width, height))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            move |ui, win: &mut UsbWindow| {
-                win.render_body(ui);
-                render_footer_bar(
-                    ui,
-                    |ui| {
-                        let _ = win.render_footer_left(ui);
-                    },
-                    |ui| {
-                        let _ = win.render_footer_right(ui);
-                    },
-                );
-            },
-            usb,
-        );
-    usb_harness.run();
-    let rescan = usb_harness.get_by_label("Rescan").rect();
-    let cancel = usb_harness.get_by_label("Cancel").rect();
-    let connect = usb_harness.get_by_label("Connect").rect();
-    assert!(
-        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
-        "USB footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
-    );
-    assert!(
-        cancel.min.x > width * 0.4,
-        "USB [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
-    );
-
-    // 2. BLE: Rescan left, [Cancel | Connect] right
-    let ble = BluetoothWindow::new();
-    let mut ble_harness = Harness::builder()
-        .with_size(egui::vec2(width, height))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            move |ui, win: &mut BluetoothWindow| {
-                win.render_body(ui);
-                render_footer_bar(
-                    ui,
-                    |ui| {
-                        let _ = win.render_footer_left(ui);
-                    },
-                    |ui| {
-                        let _ = win.render_footer_right(ui);
-                    },
-                );
-            },
-            ble,
-        );
-    ble_harness.run();
-    let rescan = ble_harness.get_by_label("Rescan").rect();
-    let cancel = ble_harness.get_by_label("Cancel").rect();
-    let connect = ble_harness.get_by_label("Connect").rect();
-    assert!(
-        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
-        "BLE footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
-    );
-    assert!(
-        cancel.min.x > width * 0.4,
-        "BLE [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
-    );
-
-    // 3. Network: [Cancel | Connect] right
-    let net = NetworkWindow::new();
-    let mut net_harness = Harness::builder()
-        .with_size(egui::vec2(380.0, 200.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, win: &mut NetworkWindow| {
-                win.render_body(ui);
-                render_footer_bar(
-                    ui,
-                    |_| {},
-                    |ui| {
-                        let _ = win.render_footer_right(ui);
-                    },
-                );
-            },
-            net,
-        );
-    net_harness.run();
-    let cancel = net_harness.get_by_label("Cancel").rect();
-    let connect = net_harness.get_by_label("Connect").rect();
-    assert!(
-        cancel.max.x < connect.min.x,
-        "Network footer must order Cancel < Connect: {cancel:?} {connect:?}"
-    );
-    assert!(
-        cancel.min.x > 380.0 * 0.4,
-        "Network [Cancel | Connect] must be right-aligned: cancel={cancel:?}"
-    );
-
-    // 4. Serial GPS: Rescan left, [Cancel | Connect] right
-    let gps = SerialGpsWindow::new();
-    let mut gps_harness = Harness::builder()
-        .with_size(egui::vec2(width, height))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, win: &mut SerialGpsWindow| {
-                win.render_body(ui);
-                render_footer_bar(
-                    ui,
-                    |ui| {
-                        let _ = win.render_footer_left(ui, false);
-                    },
-                    |ui| {
-                        let _ = win.render_footer_right(ui);
-                    },
-                );
-            },
-            gps,
-        );
-    gps_harness.run();
-    let rescan = gps_harness.get_by_label("Rescan").rect();
-    let cancel = gps_harness.get_by_label("Cancel").rect();
-    let connect = gps_harness.get_by_label("Connect").rect();
-    assert!(
-        rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x,
-        "Serial GPS footer must order Rescan < Cancel < Connect: {rescan:?} {cancel:?} {connect:?}"
-    );
-    assert!(
-        cancel.min.x > width * 0.4,
-        "Serial GPS [Cancel | Connect] must be right-aligned: cancel={cancel:?}, width={width}"
-    );
+    let sorted = sort_usb_devices(devs);
+    assert_eq!(sorted[0].product, "RadiaCode");
+    assert_eq!(sorted[1].product, "Keyboard");
 }

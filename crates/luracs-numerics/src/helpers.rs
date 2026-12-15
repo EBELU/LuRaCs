@@ -2,14 +2,6 @@
 
 use ndarray::Array1;
 
-/// Horner evaluation of a polynomial: `coeffs[0] * x^n + … + coeffs[n]`.
-///
-/// Coefficients are in descending degree order (matching `np.polyval`).
-#[inline]
-pub fn polyval(coeffs: &[f64], x: f64) -> f64 {
-    coeffs.iter().fold(0.0, |acc, &c| f64::mul_add(acc, x, c))
-}
-
 /// Linear interpolation of `(xp, fp)` at query point `x`.
 ///
 /// Flat-extrapolates at the boundaries (`fp[0]` for `x <= xp[0]`,
@@ -35,26 +27,6 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     } else {
         y0 + (x - x0) * (y1 - y0) / (x1 - x0)
     }
-}
-
-/// Find insertion index maintaining sorted order (matching `numpy.searchsorted(arr, v, side='left')`).
-#[inline]
-pub fn searchsorted_left(arr: &[f64], v: f64) -> usize {
-    arr.partition_point(|&x| x < v)
-}
-
-/// Find insertion index for `Array1<f64>`.
-#[inline]
-pub fn searchsorted_left_arr(arr: &Array1<f64>, v: f64) -> usize {
-    arr.as_slice()
-        .map(|s| s.partition_point(|&x| x < v))
-        .unwrap_or_else(|| {
-            let mut i = 0;
-            while i < arr.len() && arr[i] < v {
-                i += 1;
-            }
-            i
-        })
 }
 
 /// Returns true if slice elements are monotonically non-decreasing.
@@ -100,6 +72,34 @@ pub fn nanmean(v: &[f64]) -> Option<f64> {
     } else {
         Some(sum / count as f64)
     }
+}
+
+/// Horner evaluation of a polynomial: `coeffs[0] * x^n + … + coeffs[n]`.
+///
+/// Coefficients are in descending degree order (matching `np.polyval`).
+#[inline]
+pub fn polyval(coeffs: &[f64], x: f64) -> f64 {
+    coeffs.iter().fold(0.0, |acc, &c| f64::mul_add(acc, x, c))
+}
+
+/// Find insertion index maintaining sorted order (matching `numpy.searchsorted(arr, v, side='left')`).
+#[inline]
+pub fn searchsorted_left(arr: &[f64], v: f64) -> usize {
+    arr.partition_point(|&x| x < v)
+}
+
+/// Find insertion index for `Array1<f64>`.
+#[inline]
+pub fn searchsorted_left_arr(arr: &Array1<f64>, v: f64) -> usize {
+    arr.as_slice()
+        .map(|s| s.partition_point(|&x| x < v))
+        .unwrap_or_else(|| {
+            let mut i = 0;
+            while i < arr.len() && arr[i] < v {
+                i += 1;
+            }
+            i
+        })
 }
 
 #[cfg(test)]

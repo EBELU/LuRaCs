@@ -12,12 +12,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn sibling_temp_path(dir: &Path, file_name: &str) -> PathBuf {
-    let pid = std::process::id();
-    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!(".{file_name}.{pid}.{seq}.tmp"))
-}
-
 /// Atomically writes `bytes` to `path`, creating parent directories as needed.
 ///
 /// The payload is staged in a unique sibling `.tmp` file in the same directory,
@@ -86,6 +80,12 @@ fn create_unique_stage(dir: &Path, file_name: &str) -> io::Result<(File, PathBuf
     ))
 }
 
+fn sibling_temp_path(dir: &Path, file_name: &str) -> PathBuf {
+    let pid = std::process::id();
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".{file_name}.{pid}.{seq}.tmp"))
+}
+
 /// Best-effort parent directory flush on Unix so the rename survives power loss.
 fn sync_parent_dir(dir: &Path) {
     #[cfg(unix)]
@@ -106,28 +106,30 @@ mod tests {
 
     struct TempDirGuard(PathBuf);
 
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-            let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_io_atomic_test_{label}_{}_{}",
-                std::process::id(),
-                id
-            ));
-            drop(fs::remove_dir_all(&dir));
-            Self(dir)
-        }
+    #[test]
+    fn atomic_write_cleans_up_temp_file_when_rename_fails() {
+        let root = TempDirGuard::new("err");
+        fs::create_dir_all(root.path()).expect("create root");
 
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
+        // Destination is a non-empty directory, so rename of a regular file over it must fail.
+        let dir_dest = root.path().join("existing_dir");
+        fs::create_dir_all(&dir_dest).expect("create dir_dest");
+        fs::write(dir_dest.join("keep.txt"), b"keep").expect("write keep");
 
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
-        }
+        let err = atomic_write(&dir_dest, b"new payload")
+            .expect_err("renaming file over directory must fail");
+        assert_ne!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        // Ensure no sibling .tmp file was left behind in `root`.
+        let leftover_tmps: Vec<_> = fs::read_dir(root.path())
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftover_tmps.is_empty(),
+            "expected no leftover .tmp files, found {leftover_tmps:?}"
+        );
     }
 
     #[test]
@@ -160,34 +162,32 @@ mod tests {
     }
 
     #[test]
-    fn atomic_write_cleans_up_temp_file_when_rename_fails() {
-        let root = TempDirGuard::new("err");
-        fs::create_dir_all(root.path()).expect("create root");
-
-        // Destination is a non-empty directory, so rename of a regular file over it must fail.
-        let dir_dest = root.path().join("existing_dir");
-        fs::create_dir_all(&dir_dest).expect("create dir_dest");
-        fs::write(dir_dest.join("keep.txt"), b"keep").expect("write keep");
-
-        let err = atomic_write(&dir_dest, b"new payload")
-            .expect_err("renaming file over directory must fail");
-        assert_ne!(err.kind(), std::io::ErrorKind::InvalidInput);
-
-        // Ensure no sibling .tmp file was left behind in `root`.
-        let leftover_tmps: Vec<_> = fs::read_dir(root.path())
-            .expect("read_dir")
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(
-            leftover_tmps.is_empty(),
-            "expected no leftover .tmp files, found {leftover_tmps:?}"
-        );
-    }
-
-    #[test]
     fn atomic_write_rejects_empty_path() {
         let err = atomic_write(Path::new(""), b"data").expect_err("empty path must be rejected");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+            let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_io_atomic_test_{label}_{}_{}",
+                std::process::id(),
+                id
+            ));
+            drop(fs::remove_dir_all(&dir));
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
     }
 }

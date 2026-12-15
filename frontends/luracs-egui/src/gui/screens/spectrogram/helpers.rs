@@ -42,6 +42,38 @@ pub(super) fn apply_lut_data(
     false
 }
 
+/// Compute clamped `(lo, hi)` energy bounds while dragging an edge or translating an ROI.
+pub(super) fn compute_sg_roi_drag_bounds(
+    base_region: (f64, f64),
+    edge: Option<Edge>,
+    grab_x: f64,
+    data_x: f64,
+    x_limits: (f64, f64),
+) -> (f64, f64) {
+    let (lim_lo, lim_hi) = (x_limits.0.min(x_limits.1), x_limits.0.max(x_limits.1));
+    let (lo, hi) = (
+        base_region.0.min(base_region.1),
+        base_region.0.max(base_region.1),
+    );
+    match edge {
+        Some(Edge::Lower) => {
+            let max_lo = (hi - MIN_SG_ROI_WIDTH).max(lim_lo);
+            (data_x.clamp(lim_lo, max_lo), hi)
+        }
+        Some(Edge::Upper) => {
+            let min_hi = (lo + MIN_SG_ROI_WIDTH).min(lim_hi);
+            (lo, data_x.clamp(min_hi, lim_hi))
+        }
+        None => {
+            let width = (hi - lo).max(MIN_SG_ROI_WIDTH);
+            let max_lo = (lim_hi - width).max(lim_lo);
+            let new_lo = (lo + (data_x - grab_x)).clamp(lim_lo, max_lo);
+            let new_hi = (new_lo + width).min(lim_hi);
+            (new_lo, new_hi)
+        }
+    }
+}
+
 pub(super) fn energy_axis(p: &WrappedSpectrogramData) -> Option<Array1<f64>> {
     let coeffs = &p.calibration_coefficients;
     if coeffs.is_empty() {
@@ -73,6 +105,113 @@ pub(super) fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
         }
     }
     (0.0, 1.0, channels as f64)
+}
+
+pub(super) fn epoch_to_local_string(ts: f64) -> String {
+    datetime::from_unix_secs(ts as i64)
+        .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
+pub(super) fn format_dose(dose: f64) -> (f64, &'static str) {
+    if dose < 5e-1 {
+        (dose * 1e3, "nSv")
+    } else if dose > 5e2 {
+        (dose * 1e-3, "mSv")
+    } else {
+        (dose, "uSv")
+    }
+}
+
+pub(super) fn format_duration(seconds: f64) -> String {
+    if seconds <= 0.0 {
+        return "0".into();
+    }
+    let s = seconds.floor() as i64;
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let sec = s % 60;
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, sec)
+    } else {
+        format!("{}:{:02}", m, sec)
+    }
+}
+
+pub(super) fn format_duration_secs(seconds: f64) -> String {
+    format_duration(seconds)
+}
+
+pub(super) fn format_y_timestamp(ts: f64, show_date: bool) -> String {
+    if ts <= 0.0 || !ts.is_finite() {
+        return String::new();
+    }
+    let fmt = if show_date {
+        "%H:%M:%S\n%m-%d"
+    } else {
+        "%H:%M:%S"
+    };
+    datetime::from_unix_secs(ts as i64)
+        .map(|dt| dt.strftime(fmt).to_string())
+        .unwrap_or_default()
+}
+
+/// Hit-test spectrogram ROIs at pixel `px_x`.
+///
+/// Edges take priority over interior hits so narrow ROIs stay resizable.
+/// Among multiple interior hits, the narrowest ROI wins so nested ROIs remain reachable.
+pub(super) fn hit_test_sg_rois(
+    registry: &HashMap<String, SpectrogramRoi>,
+    interaction: &SgRoiInteraction,
+    x_to_px: &impl Fn(f64) -> f32,
+    px_x: f32,
+) -> Option<(String, Option<Edge>)> {
+    let mut best_edge: Option<(f32, String, Edge)> = None;
+    let mut best_interior: Option<(f32, String)> = None;
+
+    let mut tags: Vec<&String> = registry.keys().collect();
+    tags.sort();
+
+    for tag in tags {
+        let Some(roi) = registry.get(tag) else {
+            continue;
+        };
+        let (raw_lo, raw_hi) = interaction.live_override_for(tag).unwrap_or(roi.e_region);
+        let lo_px = x_to_px(raw_lo.min(raw_hi));
+        let hi_px = x_to_px(raw_lo.max(raw_hi));
+        let (min_px, max_px) = (lo_px.min(hi_px), lo_px.max(hi_px));
+
+        let dist_lo = (px_x - min_px).abs();
+        let dist_hi = (px_x - max_px).abs();
+        let (edge_dist, edge) = if dist_lo <= dist_hi {
+            (dist_lo, Edge::Lower)
+        } else {
+            (dist_hi, Edge::Upper)
+        };
+        if edge_dist <= ROI_GRAB_PX
+            && best_edge
+                .as_ref()
+                .is_none_or(|(best_d, _, _)| edge_dist < *best_d)
+        {
+            best_edge = Some((edge_dist, tag.clone(), edge));
+        }
+
+        if px_x > min_px && px_x < max_px {
+            let width = max_px - min_px;
+            if best_interior
+                .as_ref()
+                .is_none_or(|(best_w, _)| width < *best_w)
+            {
+                best_interior = Some((width, tag.clone()));
+            }
+        }
+    }
+
+    if let Some((_, tag, edge)) = best_edge {
+        Some((tag, Some(edge)))
+    } else {
+        best_interior.map(|(_, tag)| (tag, None))
+    }
 }
 
 /// Compute the total waterfall texture height in rows so the image is padded
@@ -139,143 +278,4 @@ pub(super) fn square_pixel_y_limits(
         new_hi = target_y_span.min(y_len);
     }
     (new_lo, new_hi)
-}
-
-/// Hit-test spectrogram ROIs at pixel `px_x`.
-///
-/// Edges take priority over interior hits so narrow ROIs stay resizable.
-/// Among multiple interior hits, the narrowest ROI wins so nested ROIs remain reachable.
-pub(super) fn hit_test_sg_rois(
-    registry: &HashMap<String, SpectrogramRoi>,
-    interaction: &SgRoiInteraction,
-    x_to_px: &impl Fn(f64) -> f32,
-    px_x: f32,
-) -> Option<(String, Option<Edge>)> {
-    let mut best_edge: Option<(f32, String, Edge)> = None;
-    let mut best_interior: Option<(f32, String)> = None;
-
-    let mut tags: Vec<&String> = registry.keys().collect();
-    tags.sort();
-
-    for tag in tags {
-        let Some(roi) = registry.get(tag) else {
-            continue;
-        };
-        let (raw_lo, raw_hi) = interaction.live_override_for(tag).unwrap_or(roi.e_region);
-        let lo_px = x_to_px(raw_lo.min(raw_hi));
-        let hi_px = x_to_px(raw_lo.max(raw_hi));
-        let (min_px, max_px) = (lo_px.min(hi_px), lo_px.max(hi_px));
-
-        let dist_lo = (px_x - min_px).abs();
-        let dist_hi = (px_x - max_px).abs();
-        let (edge_dist, edge) = if dist_lo <= dist_hi {
-            (dist_lo, Edge::Lower)
-        } else {
-            (dist_hi, Edge::Upper)
-        };
-        if edge_dist <= ROI_GRAB_PX
-            && best_edge
-                .as_ref()
-                .is_none_or(|(best_d, _, _)| edge_dist < *best_d)
-        {
-            best_edge = Some((edge_dist, tag.clone(), edge));
-        }
-
-        if px_x > min_px && px_x < max_px {
-            let width = max_px - min_px;
-            if best_interior
-                .as_ref()
-                .is_none_or(|(best_w, _)| width < *best_w)
-            {
-                best_interior = Some((width, tag.clone()));
-            }
-        }
-    }
-
-    if let Some((_, tag, edge)) = best_edge {
-        Some((tag, Some(edge)))
-    } else {
-        best_interior.map(|(_, tag)| (tag, None))
-    }
-}
-
-/// Compute clamped `(lo, hi)` energy bounds while dragging an edge or translating an ROI.
-pub(super) fn compute_sg_roi_drag_bounds(
-    base_region: (f64, f64),
-    edge: Option<Edge>,
-    grab_x: f64,
-    data_x: f64,
-    x_limits: (f64, f64),
-) -> (f64, f64) {
-    let (lim_lo, lim_hi) = (x_limits.0.min(x_limits.1), x_limits.0.max(x_limits.1));
-    let (lo, hi) = (
-        base_region.0.min(base_region.1),
-        base_region.0.max(base_region.1),
-    );
-    match edge {
-        Some(Edge::Lower) => {
-            let max_lo = (hi - MIN_SG_ROI_WIDTH).max(lim_lo);
-            (data_x.clamp(lim_lo, max_lo), hi)
-        }
-        Some(Edge::Upper) => {
-            let min_hi = (lo + MIN_SG_ROI_WIDTH).min(lim_hi);
-            (lo, data_x.clamp(min_hi, lim_hi))
-        }
-        None => {
-            let width = (hi - lo).max(MIN_SG_ROI_WIDTH);
-            let max_lo = (lim_hi - width).max(lim_lo);
-            let new_lo = (lo + (data_x - grab_x)).clamp(lim_lo, max_lo);
-            let new_hi = (new_lo + width).min(lim_hi);
-            (new_lo, new_hi)
-        }
-    }
-}
-
-pub(super) fn epoch_to_local_string(ts: f64) -> String {
-    datetime::from_unix_secs(ts as i64)
-        .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_default()
-}
-
-pub(super) fn format_y_timestamp(ts: f64, show_date: bool) -> String {
-    if ts <= 0.0 || !ts.is_finite() {
-        return String::new();
-    }
-    let fmt = if show_date {
-        "%H:%M:%S\n%m-%d"
-    } else {
-        "%H:%M:%S"
-    };
-    datetime::from_unix_secs(ts as i64)
-        .map(|dt| dt.strftime(fmt).to_string())
-        .unwrap_or_default()
-}
-
-pub(super) fn format_duration(seconds: f64) -> String {
-    if seconds <= 0.0 {
-        return "0".into();
-    }
-    let s = seconds.floor() as i64;
-    let h = s / 3600;
-    let m = (s % 3600) / 60;
-    let sec = s % 60;
-    if h > 0 {
-        format!("{}:{:02}:{:02}", h, m, sec)
-    } else {
-        format!("{}:{:02}", m, sec)
-    }
-}
-
-pub(super) fn format_duration_secs(seconds: f64) -> String {
-    format_duration(seconds)
-}
-
-pub(super) fn format_dose(dose: f64) -> (f64, &'static str) {
-    if dose < 5e-1 {
-        (dose * 1e3, "nSv")
-    } else if dose > 5e2 {
-        (dose * 1e-3, "mSv")
-    } else {
-        (dose, "uSv")
-    }
 }

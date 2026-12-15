@@ -14,53 +14,85 @@ use luracs_numerics::{PeakFinderConfig, find_peaks_with_config};
 /// Deterministic SplitMix64 PRNG so Monte Carlo integrity checks are 100% reproducible.
 struct Rng(u64);
 
-impl Rng {
-    const fn new(seed: u64) -> Self {
-        Self(seed)
-    }
+// ---------------------------------------------------------------------------
+// 2. Counterfactual Peak-Ablation Causality Test
+// ---------------------------------------------------------------------------
 
-    const fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+#[test]
+fn counterfactual_ablation_removes_only_ablated_peak() {
+    let n = 2048usize;
+    let x: Vec<f64> = (0..n).map(|i| 0.5 * i as f64).collect();
+    let mut rng = Rng::new(0xC001_CA05_0002);
 
-    fn uniform(&mut self) -> f64 {
-        // Open interval (0, 1) to keep ln() finite.
-        ((self.next_u64() >> 11) as f64 + 0.5) * (1.0 / (1u64 << 53) as f64)
-    }
+    // 6 well-separated peaks on a realistic exponential + flat continuum.
+    let planted: &[(f64, f64, f64)] = &[
+        (200.0, 2.2, 600.0),
+        (450.0, 2.6, 350.0),
+        (780.0, 3.0, 800.0),
+        (1100.0, 3.4, 250.0),
+        (1450.0, 3.8, 500.0),
+        (1780.0, 4.2, 420.0),
+    ];
 
-    fn standard_normal(&mut self) -> f64 {
-        let u1 = self.uniform();
-        let u2 = self.uniform();
-        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
-    }
-
-    fn poisson(&mut self, lambda: f64) -> f64 {
-        if lambda <= 0.0 {
-            return 0.0;
-        }
-        if lambda < 30.0 {
-            let l = (-lambda).exp();
-            let mut k = 0u64;
-            let mut p = 1.0_f64;
-            loop {
-                k += 1;
-                p *= self.uniform();
-                if p <= l {
-                    return (k - 1) as f64;
-                }
+    let cont = |i: usize| 400.0 * (-(i as f64) / 350.0).exp() + 25.0;
+    let y_base: Vec<f64> = (0..n)
+        .map(|i| {
+            let mut mu = cont(i);
+            for &(c, s, a) in planted {
+                let d = (i as f64 - c) / s;
+                mu += a * (-0.5 * d * d).exp();
             }
-        } else {
-            // Normal approximation with continuity correction (accurate for lambda >= 30).
-            self.standard_normal()
-                .mul_add(lambda.sqrt(), lambda)
-                .round()
-                .max(0.0)
+            rng.poisson(mu)
+        })
+        .collect();
+
+    let cfg = PeakFinderConfig::default();
+    let baseline = find_peaks_with_config(&y_base, &x, &cfg).unwrap();
+    assert_eq!(
+        baseline.peaks.len(),
+        planted.len(),
+        "baseline should detect all {} planted peaks, got {:?}",
+        planted.len(),
+        baseline.peaks
+    );
+
+    for (idx, &(l, c, r)) in baseline.peaks.iter().enumerate() {
+        let mut y_ablated = y_base.clone();
+        // Replace ONLY [l..=r] with linear chord between edge means + Poisson noise.
+        let y_l = (y_base[l] + y_base[l.saturating_sub(1)]) * 0.5;
+        let y_r = (y_base[r] + y_base[(r + 1).min(n - 1)]) * 0.5;
+        let span = (r - l).max(1) as f64;
+        for (k, slot) in y_ablated[l..=r].iter_mut().enumerate() {
+            let t = k as f64 / span;
+            let mu = t.mul_add(y_r - y_l, y_l).max(1.0);
+            *slot = rng.poisson(mu);
+        }
+
+        let after = find_peaks_with_config(&y_ablated, &x, &cfg).unwrap();
+        let ablated_still_present = after.peaks.iter().any(|&(_, ac, _)| ac.abs_diff(c) <= 10);
+        assert!(
+            !ablated_still_present,
+            "peak #{idx} at ch {c} remained after raw counts in [{l}..={r}] were ablated: {:?}",
+            after.peaks
+        );
+
+        // All other non-ablated peaks must remain intact.
+        for (other_idx, &(_, oc, _)) in baseline.peaks.iter().enumerate() {
+            if other_idx == idx {
+                continue;
+            }
+            let preserved = after.peaks.iter().any(|&(_, ac, _)| ac.abs_diff(oc) <= 4);
+            assert!(
+                preserved,
+                "ablating peak #{idx} (ch {c}) unexpectedly removed peak #{other_idx} (ch {oc})"
+            );
         }
     }
+    println!(
+        "[integrity:ablation] all {}/{} peaks passed causal ablation & non-interference",
+        baseline.peaks.len(),
+        baseline.peaks.len()
+    );
 }
 
 /// Abramowitz & Stegun 7.1.26 `erfc` approximation for synthetic Compton-edge tests.
@@ -224,84 +256,81 @@ fn null_spectra_false_positive_rate_is_controlled() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Counterfactual Peak-Ablation Causality Test
+// 4. Sub-Sparrow Singlet-Integrity Stress Test (No Hallucinated Splits)
 // ---------------------------------------------------------------------------
 
 #[test]
-fn counterfactual_ablation_removes_only_ablated_peak() {
-    let n = 2048usize;
-    let x: Vec<f64> = (0..n).map(|i| 0.5 * i as f64).collect();
-    let mut rng = Rng::new(0xC001_CA05_0002);
+fn sub_sparrow_split_does_not_hallucinate_doublets_on_true_singlets() {
+    let n = 1024usize;
+    // Slightly curved quadratic calibration (realistic scintillator non-linearity).
+    let x: Vec<f64> = (0..n)
+        .map(|i| {
+            let f = i as f64;
+            0.000_12_f64.mul_add(f * f, 2.5 * f)
+        })
+        .collect();
+    let mut rng = Rng::new(0x50B5_9A44_0004);
 
-    // 6 well-separated peaks on a realistic exponential + flat continuum.
-    let planted: &[(f64, f64, f64)] = &[
-        (200.0, 2.2, 600.0),
-        (450.0, 2.6, 350.0),
-        (780.0, 3.0, 800.0),
-        (1100.0, 3.4, 250.0),
-        (1450.0, 3.8, 500.0),
-        (1780.0, 4.2, 420.0),
+    // 5 true scintillator singlets following Fano/scintillation resolution,
+    // including one high-count peak (100k counts) and one mildly left-tailed peak.
+    let centers: &[(usize, f64, bool)] = &[
+        (160, 1200.0, false),
+        (320, 2500.0, false),
+        (520, 18_000.0, false), // very high count pure Gaussian
+        (700, 3000.0, true),    // mild 10% left tail (incomplete charge collection)
+        (860, 1500.0, false),
     ];
 
-    let cont = |i: usize| 400.0 * (-(i as f64) / 350.0).exp() + 25.0;
-    let y_base: Vec<f64> = (0..n)
+    let y: Vec<f64> = (0..n)
         .map(|i| {
-            let mut mu = cont(i);
-            for &(c, s, a) in planted {
-                let d = (i as f64 - c) / s;
-                mu += a * (-0.5 * d * d).exp();
+            let mut mu = 80.0 * (-(i as f64) / 300.0).exp() + 15.0;
+            for &(ci, amp, has_tail) in centers {
+                let sig = (1.5_f64.mul_add(1.5, 0.035 * ci as f64)).sqrt();
+                let d = (i as f64 - ci as f64) / sig;
+                mu += amp * (-0.5 * d * d).exp();
+                if has_tail {
+                    // Mild 10% left-flank exponential tail (tau = 1.5 * sig).
+                    let tau = 1.5 * sig;
+                    let arg = sig / (2.0_f64.sqrt() * tau)
+                        + (i as f64 - ci as f64) / (2.0_f64.sqrt() * sig);
+                    let tail = if arg >= 0.0 {
+                        0.5 * (-0.5 * d * d).exp() * erfc_approx(arg) * (arg * arg).exp()
+                    } else {
+                        0.5 * ((i as f64 - ci as f64) / tau + 0.5 * (sig / tau).powi(2)).exp()
+                            * erfc_approx(arg)
+                    };
+                    mu += 0.12 * amp * tail;
+                }
             }
             rng.poisson(mu)
         })
         .collect();
 
-    let cfg = PeakFinderConfig::default();
-    let baseline = find_peaks_with_config(&y_base, &x, &cfg).unwrap();
-    assert_eq!(
-        baseline.peaks.len(),
-        planted.len(),
-        "baseline should detect all {} planted peaks, got {:?}",
-        planted.len(),
-        baseline.peaks
-    );
-
-    for (idx, &(l, c, r)) in baseline.peaks.iter().enumerate() {
-        let mut y_ablated = y_base.clone();
-        // Replace ONLY [l..=r] with linear chord between edge means + Poisson noise.
-        let y_l = (y_base[l] + y_base[l.saturating_sub(1)]) * 0.5;
-        let y_r = (y_base[r] + y_base[(r + 1).min(n - 1)]) * 0.5;
-        let span = (r - l).max(1) as f64;
-        for (k, slot) in y_ablated[l..=r].iter_mut().enumerate() {
-            let t = k as f64 / span;
-            let mu = t.mul_add(y_r - y_l, y_l).max(1.0);
-            *slot = rng.poisson(mu);
-        }
-
-        let after = find_peaks_with_config(&y_ablated, &x, &cfg).unwrap();
-        let ablated_still_present = after.peaks.iter().any(|&(_, ac, _)| ac.abs_diff(c) <= 10);
-        assert!(
-            !ablated_still_present,
-            "peak #{idx} at ch {c} remained after raw counts in [{l}..={r}] were ablated: {:?}",
-            after.peaks
-        );
-
-        // All other non-ablated peaks must remain intact.
-        for (other_idx, &(_, oc, _)) in baseline.peaks.iter().enumerate() {
-            if other_idx == idx {
-                continue;
-            }
-            let preserved = after.peaks.iter().any(|&(_, ac, _)| ac.abs_diff(oc) <= 4);
-            assert!(
-                preserved,
-                "ablating peak #{idx} (ch {c}) unexpectedly removed peak #{other_idx} (ch {oc})"
-            );
-        }
-    }
+    let cfg = PeakFinderConfig {
+        split_blends: true,
+        ..PeakFinderConfig::default()
+    };
+    let res = find_peaks_with_config(&y, &x, &cfg).unwrap();
     println!(
-        "[integrity:ablation] all {}/{} peaks passed causal ablation & non-interference",
-        baseline.peaks.len(),
-        baseline.peaks.len()
+        "[integrity:sub-sparrow-singlets] detected={} (expected={}) peaks={:?}",
+        res.peaks.len(),
+        centers.len(),
+        res.peaks
     );
+
+    // Every planted singlet must produce exactly 1 ROI (no hallucinated doublet splits).
+    for &(ci, _, _) in centers {
+        let count_near = res
+            .peaks
+            .iter()
+            .filter(|&&(_, c, _)| c.abs_diff(ci) <= 25)
+            .count();
+        assert_eq!(
+            count_near, 1,
+            "true singlet at ch {ci} produced {count_near} ROIs (hallucinated split or miss): {:?}",
+            res.peaks
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -411,80 +440,51 @@ fn zero_anchor_prior_stress_on_mismatched_channel_counts() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 4. Sub-Sparrow Singlet-Integrity Stress Test (No Hallucinated Splits)
-// ---------------------------------------------------------------------------
+impl Rng {
+    const fn new(seed: u64) -> Self {
+        Self(seed)
+    }
 
-#[test]
-fn sub_sparrow_split_does_not_hallucinate_doublets_on_true_singlets() {
-    let n = 1024usize;
-    // Slightly curved quadratic calibration (realistic scintillator non-linearity).
-    let x: Vec<f64> = (0..n)
-        .map(|i| {
-            let f = i as f64;
-            0.000_12_f64.mul_add(f * f, 2.5 * f)
-        })
-        .collect();
-    let mut rng = Rng::new(0x50B5_9A44_0004);
+    const fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
 
-    // 5 true scintillator singlets following Fano/scintillation resolution,
-    // including one high-count peak (100k counts) and one mildly left-tailed peak.
-    let centers: &[(usize, f64, bool)] = &[
-        (160, 1200.0, false),
-        (320, 2500.0, false),
-        (520, 18_000.0, false), // very high count pure Gaussian
-        (700, 3000.0, true),    // mild 10% left tail (incomplete charge collection)
-        (860, 1500.0, false),
-    ];
-
-    let y: Vec<f64> = (0..n)
-        .map(|i| {
-            let mut mu = 80.0 * (-(i as f64) / 300.0).exp() + 15.0;
-            for &(ci, amp, has_tail) in centers {
-                let sig = (1.5_f64.mul_add(1.5, 0.035 * ci as f64)).sqrt();
-                let d = (i as f64 - ci as f64) / sig;
-                mu += amp * (-0.5 * d * d).exp();
-                if has_tail {
-                    // Mild 10% left-flank exponential tail (tau = 1.5 * sig).
-                    let tau = 1.5 * sig;
-                    let arg = sig / (2.0_f64.sqrt() * tau)
-                        + (i as f64 - ci as f64) / (2.0_f64.sqrt() * sig);
-                    let tail = if arg >= 0.0 {
-                        0.5 * (-0.5 * d * d).exp() * erfc_approx(arg) * (arg * arg).exp()
-                    } else {
-                        0.5 * ((i as f64 - ci as f64) / tau + 0.5 * (sig / tau).powi(2)).exp()
-                            * erfc_approx(arg)
-                    };
-                    mu += 0.12 * amp * tail;
+    fn poisson(&mut self, lambda: f64) -> f64 {
+        if lambda <= 0.0 {
+            return 0.0;
+        }
+        if lambda < 30.0 {
+            let l = (-lambda).exp();
+            let mut k = 0u64;
+            let mut p = 1.0_f64;
+            loop {
+                k += 1;
+                p *= self.uniform();
+                if p <= l {
+                    return (k - 1) as f64;
                 }
             }
-            rng.poisson(mu)
-        })
-        .collect();
+        } else {
+            // Normal approximation with continuity correction (accurate for lambda >= 30).
+            self.standard_normal()
+                .mul_add(lambda.sqrt(), lambda)
+                .round()
+                .max(0.0)
+        }
+    }
 
-    let cfg = PeakFinderConfig {
-        split_blends: true,
-        ..PeakFinderConfig::default()
-    };
-    let res = find_peaks_with_config(&y, &x, &cfg).unwrap();
-    println!(
-        "[integrity:sub-sparrow-singlets] detected={} (expected={}) peaks={:?}",
-        res.peaks.len(),
-        centers.len(),
-        res.peaks
-    );
+    fn standard_normal(&mut self) -> f64 {
+        let u1 = self.uniform();
+        let u2 = self.uniform();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
 
-    // Every planted singlet must produce exactly 1 ROI (no hallucinated doublet splits).
-    for &(ci, _, _) in centers {
-        let count_near = res
-            .peaks
-            .iter()
-            .filter(|&&(_, c, _)| c.abs_diff(ci) <= 25)
-            .count();
-        assert_eq!(
-            count_near, 1,
-            "true singlet at ch {ci} produced {count_near} ROIs (hallucinated split or miss): {:?}",
-            res.peaks
-        );
+    fn uniform(&mut self) -> f64 {
+        // Open interval (0, 1) to keep ln() finite.
+        ((self.next_u64() >> 11) as f64 + 0.5) * (1.0 / (1u64 << 53) as f64)
     }
 }

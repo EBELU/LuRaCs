@@ -6,21 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// to `false` on drop (including early returns, errors, or future cancellation).
 pub struct HvRampingGuard<'a>(&'a AtomicBool);
 
-impl<'a> HvRampingGuard<'a> {
-    /// Set `flag` to `true` and return a guard that clears it on drop.
-    #[must_use]
-    pub fn new(flag: &'a AtomicBool) -> Self {
-        flag.store(true, Ordering::Release);
-        Self(flag)
-    }
-}
-
-impl Drop for HvRampingGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
-}
-
 /// Compute dead-time percentage `(real_secs - live_secs) / real_secs * 100.0`,
 /// clamped to `[0.0, 100.0]`. Returns `f64::NAN` for non-finite inputs or `real_secs <= 0.0`.
 #[must_use]
@@ -54,19 +39,24 @@ pub fn scale_dose_rate_to_micro_sv_per_hour(value: f64, unit: &str) -> Option<f6
     scaled.is_finite().then_some(scaled)
 }
 
+impl<'a> HvRampingGuard<'a> {
+    /// Set `flag` to `true` and return a guard that clears it on drop.
+    #[must_use]
+    pub fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+
+impl Drop for HvRampingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hv_ramping_guard_sets_and_clears_flag() {
-        let flag = AtomicBool::new(false);
-        {
-            let _guard = HvRampingGuard::new(&flag);
-            assert!(flag.load(Ordering::Acquire));
-        }
-        assert!(!flag.load(Ordering::Acquire));
-    }
 
     #[test]
     fn compute_dead_time_pct_clamps_and_handles_invalid_inputs() {
@@ -79,8 +69,20 @@ mod tests {
     }
 
     #[test]
+    fn hv_ramping_guard_sets_and_clears_flag() {
+        let flag = AtomicBool::new(false);
+        {
+            let _guard = HvRampingGuard::new(&flag);
+            assert!(flag.load(Ordering::Acquire));
+        }
+        assert!(!flag.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn scale_dose_rate_handles_si_prefixes_mojibake_and_invalid() {
-        assert!((scale_dose_rate_to_micro_sv_per_hour(150.0, "nSv/h").unwrap() - 0.15).abs() < 1e-9);
+        assert!(
+            (scale_dose_rate_to_micro_sv_per_hour(150.0, "nSv/h").unwrap() - 0.15).abs() < 1e-9
+        );
         assert!((scale_dose_rate_to_micro_sv_per_hour(2.5, "µSv/h").unwrap() - 2.5).abs() < 1e-9);
         assert!((scale_dose_rate_to_micro_sv_per_hour(2.5, "ÂµSv/h").unwrap() - 2.5).abs() < 1e-9);
         assert!((scale_dose_rate_to_micro_sv_per_hour(2.5, "μSv/h").unwrap() - 2.5).abs() < 1e-9);

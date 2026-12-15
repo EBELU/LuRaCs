@@ -14,26 +14,6 @@ pub struct RailItem {
     pub active: bool,
 }
 
-impl RailItem {
-    /// Create an inactive rail item.
-    #[must_use]
-    pub fn new(id: impl Into<String>, icon: IconId, label: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            icon,
-            label: label.into(),
-            active: false,
-        }
-    }
-
-    /// Set whether this item is currently active.
-    #[must_use]
-    pub const fn active(mut self, active: bool) -> Self {
-        self.active = active;
-        self
-    }
-}
-
 /// Output produced by [`ToolRail::show`].
 #[derive(Debug)]
 pub struct RailOutput {
@@ -50,6 +30,84 @@ pub struct ToolRail<'a> {
     width: f32,
     top_items: &'a [RailItem],
     bottom_items: &'a [RailItem],
+}
+
+fn paint_rail_item(
+    ui: &Ui,
+    id: Id,
+    slot: Rect,
+    item: &RailItem,
+    tokens: &luracs_ui_theme::Tokens,
+    overall: &mut Response,
+) -> Option<String> {
+    let resp = ui
+        .interact(slot, id, Sense::click())
+        .on_hover_text(&item.label);
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &item.label)
+    });
+    let clicked = resp.clicked().then(|| item.id.clone());
+
+    if ui.is_rect_visible(slot) {
+        let hovered = resp.hovered();
+        let pressed = resp.is_pointer_button_down_on();
+        let bg_rect = slot.shrink2(Vec2::new(4.0, 2.0));
+        let cr = CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
+
+        if pressed {
+            ui.painter()
+                .rect_filled(bg_rect, cr, tokens.colors.state.pressed);
+        } else if hovered {
+            ui.painter()
+                .rect_filled(bg_rect, cr, tokens.colors.state.hover);
+        } else if item.active {
+            ui.painter()
+                .rect_filled(bg_rect, cr, tokens.colors.accent.selected);
+        }
+
+        if item.active {
+            let bar = Rect::from_min_max(
+                Pos2::new(slot.left(), slot.top() + 6.0),
+                Pos2::new(slot.left() + 2.0, slot.bottom() - 6.0),
+            );
+            ui.painter()
+                .rect_filled(bar, CornerRadius::ZERO, tokens.colors.accent.accent);
+        }
+
+        let icon_color = if item.active {
+            tokens.colors.accent.accent
+        } else if hovered {
+            tokens.colors.text.primary
+        } else {
+            tokens.colors.text.muted
+        };
+
+        let icon_rect = Rect::from_center_size(slot.center(), Vec2::splat(ToolRail::ICON_SIZE));
+        paint_icon(ui.painter(), icon_rect, item.icon, icon_color);
+    }
+
+    *overall = overall.union(resp);
+    clicked
+}
+
+impl RailItem {
+    /// Set whether this item is currently active.
+    #[must_use]
+    pub const fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    /// Create an inactive rail item.
+    #[must_use]
+    pub fn new(id: impl Into<String>, icon: IconId, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            label: label.into(),
+            active: false,
+        }
+    }
 }
 
 impl<'a> ToolRail<'a> {
@@ -71,13 +129,6 @@ impl<'a> ToolRail<'a> {
             top_items,
             bottom_items,
         }
-    }
-
-    /// Override the rail width (default `40.0 px`).
-    #[must_use]
-    pub const fn width(mut self, width: f32) -> Self {
-        self.width = width;
-        self
     }
 
     /// Render the vertical rail into `ui`.
@@ -155,62 +206,11 @@ impl<'a> ToolRail<'a> {
             response: rail_resp,
         }
     }
-}
 
-fn paint_rail_item(
-    ui: &Ui,
-    id: Id,
-    slot: Rect,
-    item: &RailItem,
-    tokens: &luracs_ui_theme::Tokens,
-    overall: &mut Response,
-) -> Option<String> {
-    let resp = ui
-        .interact(slot, id, Sense::click())
-        .on_hover_text(&item.label);
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &item.label)
-    });
-    let clicked = resp.clicked().then(|| item.id.clone());
-
-    if ui.is_rect_visible(slot) {
-        let hovered = resp.hovered();
-        let pressed = resp.is_pointer_button_down_on();
-        let bg_rect = slot.shrink2(Vec2::new(4.0, 2.0));
-        let cr = CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
-
-        if pressed {
-            ui.painter()
-                .rect_filled(bg_rect, cr, tokens.colors.state.pressed);
-        } else if hovered {
-            ui.painter()
-                .rect_filled(bg_rect, cr, tokens.colors.state.hover);
-        } else if item.active {
-            ui.painter()
-                .rect_filled(bg_rect, cr, tokens.colors.accent.selected);
-        }
-
-        if item.active {
-            let bar = Rect::from_min_max(
-                Pos2::new(slot.left(), slot.top() + 6.0),
-                Pos2::new(slot.left() + 2.0, slot.bottom() - 6.0),
-            );
-            ui.painter()
-                .rect_filled(bar, CornerRadius::ZERO, tokens.colors.accent.accent);
-        }
-
-        let icon_color = if item.active {
-            tokens.colors.accent.accent
-        } else if hovered {
-            tokens.colors.text.primary
-        } else {
-            tokens.colors.text.muted
-        };
-
-        let icon_rect = Rect::from_center_size(slot.center(), Vec2::splat(ToolRail::ICON_SIZE));
-        paint_icon(ui.painter(), icon_rect, item.icon, icon_color);
+    /// Override the rail width (default `40.0 px`).
+    #[must_use]
+    pub const fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
     }
-
-    *overall = overall.union(resp);
-    clicked
 }

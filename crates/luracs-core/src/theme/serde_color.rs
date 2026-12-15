@@ -4,18 +4,6 @@ pub mod c {
 
     use crate::theme::serde_color::helper;
 
-    pub fn serialize<S: Serializer>(
-        color: &Color,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        let [r, g, b, a] = color.to_array();
-        if a == 255 {
-            serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}"))
-        } else {
-            serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}{a:02x}"))
-        }
-    }
-
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Color, D::Error> {
@@ -26,67 +14,16 @@ pub mod c {
             helper::Raw::Rgba([r, g, b, a]) => Ok(Color::from_rgba_unmultiplied(r, g, b, a)),
         }
     }
-}
-
-pub mod vec {
-    use luracs_domain::Color;
-    use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
 
     pub fn serialize<S: Serializer>(
-        colors: &Vec<Color>,
+        color: &Color,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(colors.len()))?;
-        for color in colors {
-            let [r, g, b, a] = color.to_array();
-            let value = if a == 255 {
-                format!("#{r:02x}{g:02x}{b:02x}")
-            } else {
-                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-            };
-            seq.serialize_element(&value)?;
-        }
-        seq.end()
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Vec<Color>, D::Error> {
-        Vec::<Color>::deserialize(deserializer)
-    }
-}
-
-// the same for optional colors
-pub mod opt {
-    use crate::theme::serde_color::helper;
-
-    use super::c;
-    use luracs_domain::Color;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(
-        color: &Option<Color>,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        match color {
-            Some(c) => c::serialize(c, serializer),
-            None => serializer.serialize_none(),
-        }
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Option<Color>, D::Error> {
-        let opt = Option::<helper::Raw>::deserialize(deserializer)?;
-        match opt {
-            Some(helper::Raw::Hex(s)) => helper::parse_hex(&s)
-                .ok_or_else(|| serde::de::Error::custom(format!("invalid hex colour: {s:?}")))
-                .map(Some),
-            Some(helper::Raw::Rgb([r, g, b])) => Ok(Some(Color::from_rgb(r, g, b))),
-            Some(helper::Raw::Rgba([r, g, b, a])) => {
-                Ok(Some(Color::from_rgba_unmultiplied(r, g, b, a)))
-            }
-            None => Ok(None),
+        let [r, g, b, a] = color.to_array();
+        if a == 255 {
+            serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}"))
+        } else {
+            serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}{a:02x}"))
         }
     }
 }
@@ -120,6 +57,41 @@ mod helper {
                 Some(Color::from_rgba_unmultiplied(r, g, b, a))
             }
             _ => None,
+        }
+    }
+}
+
+// the same for optional colors
+pub mod opt {
+    use crate::theme::serde_color::helper;
+
+    use super::c;
+    use luracs_domain::Color;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Option<Color>, D::Error> {
+        let opt = Option::<helper::Raw>::deserialize(deserializer)?;
+        match opt {
+            Some(helper::Raw::Hex(s)) => helper::parse_hex(&s)
+                .ok_or_else(|| serde::de::Error::custom(format!("invalid hex colour: {s:?}")))
+                .map(Some),
+            Some(helper::Raw::Rgb([r, g, b])) => Ok(Some(Color::from_rgb(r, g, b))),
+            Some(helper::Raw::Rgba([r, g, b, a])) => {
+                Ok(Some(Color::from_rgba_unmultiplied(r, g, b, a)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn serialize<S: Serializer>(
+        color: &Option<Color>,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match color {
+            Some(c) => c::serialize(c, serializer),
+            None => serializer.serialize_none(),
         }
     }
 }
@@ -185,5 +157,33 @@ mod tests {
         assert!(serde_json::from_str::<Palette>(bad).is_err());
         let bad_opt = r##"{"primary":"#112233","list":[],"accent":"bad"}"##;
         assert!(serde_json::from_str::<Palette>(bad_opt).is_err());
+    }
+}
+
+pub mod vec {
+    use luracs_domain::Color;
+    use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Vec<Color>, D::Error> {
+        Vec::<Color>::deserialize(deserializer)
+    }
+
+    pub fn serialize<S: Serializer>(
+        colors: &Vec<Color>,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(colors.len()))?;
+        for color in colors {
+            let [r, g, b, a] = color.to_array();
+            let value = if a == 255 {
+                format!("#{r:02x}{g:02x}{b:02x}")
+            } else {
+                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+            };
+            seq.serialize_element(&value)?;
+        }
+        seq.end()
     }
 }

@@ -27,25 +27,6 @@ use thiserror::Error;
 use luracs_domain::{GenericInstrument, UniqueInstrument};
 use luracs_io::{InstrumentData, XmlParser};
 
-// ---------------------------------------------------------------------------
-// Kind / Instrument
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LibraryKind {
-    Unique,
-    Generic,
-}
-
-impl std::fmt::Display for LibraryKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Unique => "UniqueInstrument",
-            Self::Generic => "GenericInstrument",
-        })
-    }
-}
-
 /// One stored instrument. Mirrors the Python `UniqueInstrument | GenericInstrument`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
@@ -54,42 +35,39 @@ pub enum Instrument {
     Generic(GenericInstrument),
 }
 
-impl Instrument {
-    /// The field used as a "display name": `name` for Unique, `model` for Generic.
-    pub fn name_or_model(&self) -> &str {
-        match self {
-            Self::Unique(u) => &u.name,
-            Self::Generic(g) => &g.model,
-        }
-    }
+// ---------------------------------------------------------------------------
+// Library
+// ---------------------------------------------------------------------------
 
-    pub const fn kind(&self) -> LibraryKind {
-        match self {
-            Self::Unique(_) => LibraryKind::Unique,
-            Self::Generic(_) => LibraryKind::Generic,
-        }
-    }
+pub struct InstrumentLibrary {
+    registry: HashMap<String, Instrument>,
+    kind: LibraryKind,
+    events: VecDeque<InstrumentLibraryEvent>,
+}
 
-    pub const fn as_unique(&self) -> Option<&UniqueInstrument> {
-        match self {
-            Self::Unique(u) => Some(u),
-            _ => None,
-        }
-    }
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
 
-    pub const fn as_generic(&self) -> Option<&GenericInstrument> {
-        match self {
-            Self::Generic(g) => Some(g),
-            _ => None,
-        }
-    }
+#[derive(Debug, Error)]
+pub enum InstrumentLibraryError {
+    #[error("parser has no instrument attached")]
+    NoInstrument,
 
-    pub fn model(&self) -> &str {
-        match self {
-            Self::Unique(u) => &u.generic.model,
-            Self::Generic(g) => &g.model,
-        }
-    }
+    #[error("expected a {expected} instance, got a {got}")]
+    WrongKind {
+        expected: LibraryKind,
+        got: LibraryKind,
+    },
+
+    #[error("instrument key not found: {0:?}")]
+    NotFound(String),
+
+    #[error("unknown field {field:?} on instrument")]
+    UnknownField { field: String },
+
+    #[error("instrument JSON error: {0}")]
+    Json(#[from] serde_json::Error),
 }
 
 // ---------------------------------------------------------------------------
@@ -120,62 +98,162 @@ pub enum InstrumentLibraryEvent {
     },
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Error)]
-pub enum InstrumentLibraryError {
-    #[error("parser has no instrument attached")]
-    NoInstrument,
-
-    #[error("expected a {expected} instance, got a {got}")]
-    WrongKind {
-        expected: LibraryKind,
-        got: LibraryKind,
-    },
-
-    #[error("instrument key not found: {0:?}")]
-    NotFound(String),
-
-    #[error("unknown field {field:?} on instrument")]
-    UnknownField { field: String },
-
-    #[error("instrument JSON error: {0}")]
-    Json(#[from] serde_json::Error),
-}
-
 pub type InstrumentLibraryResult<T> = std::result::Result<T, InstrumentLibraryError>;
 
 // ---------------------------------------------------------------------------
-// Library
+// Kind / Instrument
 // ---------------------------------------------------------------------------
 
-pub struct InstrumentLibrary {
-    registry: HashMap<String, Instrument>,
-    kind: LibraryKind,
-    events: VecDeque<InstrumentLibraryEvent>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryKind {
+    Unique,
+    Generic,
+}
+
+// ---------------------------------------------------------------------------
+// Generic JSON round-trip updater
+// ---------------------------------------------------------------------------
+
+fn update_via_json<T>(target: &mut T, updates: Map<String, Value>) -> InstrumentLibraryResult<()>
+where
+    T: Serialize + serde::de::DeserializeOwned,
+{
+    let mut val = serde_json::to_value(&*target)?;
+    let obj = val.as_object_mut().ok_or_else(|| {
+        InstrumentLibraryError::Json(serde_json::Error::io(std::io::Error::other(
+            "serialized instrument is not a JSON object",
+        )))
+    })?;
+
+    // Validate every key up front (atomic)
+    for k in updates.keys() {
+        if !obj.contains_key(k) {
+            return Err(InstrumentLibraryError::UnknownField { field: k.clone() });
+        }
+    }
+
+    // Apply
+    for (k, v) in updates {
+        obj.insert(k, v);
+    }
+
+    *target = serde_json::from_value(val)?;
+    Ok(())
+}
+
+impl Instrument {
+    pub const fn as_generic(&self) -> Option<&GenericInstrument> {
+        match self {
+            Self::Generic(g) => Some(g),
+            _ => None,
+        }
+    }
+
+    pub const fn as_unique(&self) -> Option<&UniqueInstrument> {
+        match self {
+            Self::Unique(u) => Some(u),
+            _ => None,
+        }
+    }
+
+    pub const fn kind(&self) -> LibraryKind {
+        match self {
+            Self::Unique(_) => LibraryKind::Unique,
+            Self::Generic(_) => LibraryKind::Generic,
+        }
+    }
+
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Unique(u) => &u.generic.model,
+            Self::Generic(g) => &g.model,
+        }
+    }
+
+    /// The field used as a "display name": `name` for Unique, `model` for Generic.
+    pub fn name_or_model(&self) -> &str {
+        match self {
+            Self::Unique(u) => &u.name,
+            Self::Generic(g) => &g.model,
+        }
+    }
 }
 
 impl InstrumentLibrary {
-    pub fn new(kind: LibraryKind) -> Self {
-        Self {
-            registry: HashMap::new(),
-            kind,
-            events: VecDeque::new(),
-        }
-    }
-    /// Insert directly without emitting. Useful for event handlers that react to
-    /// `NewInstrumentAdded` / `InstrumentRenamed` and must complete the insert
-    /// the notification methods only announced.
-    pub fn set_raw(
-        &mut self,
-        key: impl Into<String>,
-        instrument: Instrument,
-    ) -> InstrumentLibraryResult<()> {
-        self.check_kind(&instrument)?;
-        self.registry.insert(key.into(), instrument);
+    /// Notification-only: emit `NewInstrumentAdded` without inserting.
+    /// The caller's event handler is expected to do the insert. Matches
+    /// the Python behaviour exactly.
+    pub fn add_instrument(&mut self, new_instrument: Instrument) -> InstrumentLibraryResult<()> {
+        self.check_kind(&new_instrument)?;
+        self.emit(InstrumentLibraryEvent::NewInstrumentAdded {
+            instrument: new_instrument,
+        });
         Ok(())
+    }
+    fn check_kind(&self, inst: &Instrument) -> InstrumentLibraryResult<()> {
+        if inst.kind() != self.kind {
+            return Err(InstrumentLibraryError::WrongKind {
+                expected: self.kind,
+                got: inst.kind(),
+            });
+        }
+        Ok(())
+    }
+    pub fn contains(&self, key: &str) -> bool {
+        self.registry.contains_key(key)
+    }
+    pub fn drain_events(&mut self) -> Vec<InstrumentLibraryEvent> {
+        self.events.drain(..).collect()
+    }
+    fn emit(&mut self, ev: InstrumentLibraryEvent) {
+        self.events.push_back(ev);
+    }
+    pub fn get(&self, key: &str) -> Option<&Instrument> {
+        self.registry.get(key)
+    }
+    /// Look up by `name` (Unique) or `model` (Generic).
+    pub fn get_instrument_by_name(&self, name: &str) -> Option<&Instrument> {
+        self.registry
+            .values()
+            .find(|inst| inst.name_or_model() == name)
+    }
+    /// Names in registry order. `name` for Unique, `model` for Generic.
+    pub fn get_instrument_names(&self) -> Vec<String> {
+        self.registry
+            .values()
+            .map(|inst| inst.name_or_model().to_string())
+            .collect()
+    }
+    /// Ergonomic Rust alternative to `get_key_from_attr` for the common
+    /// "match by name or model" case:
+    pub fn get_key_by_name(&self, name: &str) -> Option<&String> {
+        self.registry
+            .iter()
+            .find(|(_, inst)| inst.name_or_model() == name)
+            .map(|(k, _)| k)
+    }
+    /// Match by attribute name via serde JSON. Mirrors Python's
+    /// `getattr(item, attr) == value` — including its behaviour of matching
+    /// **any** serialised field (not just `name` / `model`). Slower than a
+    /// direct field check but generic.
+    pub fn get_key_from_attr(&self, attr: &str, value: &Value) -> Option<&String> {
+        for (key, inst) in &self.registry {
+            let Ok(serialized) = serde_json::to_value(inst) else {
+                continue;
+            };
+            if serialized.get(attr) == Some(value) {
+                return Some(key);
+            }
+        }
+        None
+    }
+    pub fn is_empty(&self) -> bool {
+        self.registry.is_empty()
+    }
+    /// Iteration in registry order (unordered; matches Python dict iteration
+    /// which is insertion-ordered only in 3.7+ — we don't replicate that).
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Instrument)> {
+        self.registry.iter()
     }
     pub const fn kind(&self) -> LibraryKind {
         self.kind
@@ -183,49 +261,13 @@ impl InstrumentLibrary {
     pub fn len(&self) -> usize {
         self.registry.len()
     }
-    pub fn is_empty(&self) -> bool {
-        self.registry.is_empty()
-    }
-    pub fn contains(&self, key: &str) -> bool {
-        self.registry.contains_key(key)
-    }
-    pub fn get(&self, key: &str) -> Option<&Instrument> {
-        self.registry.get(key)
-    }
-    /// Iteration in registry order (unordered; matches Python dict iteration
-    /// which is insertion-ordered only in 3.7+ — we don't replicate that).
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &Instrument)> {
-        self.registry.iter()
-    }
-    pub fn drain_events(&mut self) -> Vec<InstrumentLibraryEvent> {
-        self.events.drain(..).collect()
-    }
-    /// Insert an instrument parsed from an N42 XML file. Replaces Python's
-    /// `assert isinstance(instrument, self._instrument_class)` with a
-    /// returned error.
-    pub fn set_instrument_from_parser(
-        &mut self,
-        key: &str,
-        parser: &XmlParser,
-    ) -> InstrumentLibraryResult<()> {
-        let data = parser
-            .get_instrument()
-            .ok_or(InstrumentLibraryError::NoInstrument)?;
 
-        let instrument = match (self.kind, data) {
-            (LibraryKind::Unique, InstrumentData::Unique(u)) => Instrument::Unique(u.clone()),
-            (LibraryKind::Generic, InstrumentData::Generic(g)) => Instrument::Generic(g.clone()),
-            (expected, got) => {
-                let got = match got {
-                    InstrumentData::Unique(_) => LibraryKind::Unique,
-                    InstrumentData::Generic(_) => LibraryKind::Generic,
-                };
-                return Err(InstrumentLibraryError::WrongKind { expected, got });
-            }
-        };
-
-        self.registry.insert(key.to_string(), instrument);
-        Ok(())
+    pub fn new(kind: LibraryKind) -> Self {
+        Self {
+            registry: HashMap::new(),
+            kind,
+            events: VecDeque::new(),
+        }
     }
     /// Remove a key and emit `InstrumentRemoved`.
     /// Returns the removed instrument, or `None` if the key was unknown.
@@ -236,16 +278,6 @@ impl InstrumentLibrary {
             instrument: removed.clone(),
         });
         Some(removed)
-    }
-    /// Notification-only: emit `NewInstrumentAdded` without inserting.
-    /// The caller's event handler is expected to do the insert. Matches
-    /// the Python behaviour exactly.
-    pub fn add_instrument(&mut self, new_instrument: Instrument) -> InstrumentLibraryResult<()> {
-        self.check_kind(&new_instrument)?;
-        self.emit(InstrumentLibraryEvent::NewInstrumentAdded {
-            instrument: new_instrument,
-        });
-        Ok(())
     }
     /// Rename: removes the old key and emits `InstrumentRenamed`. The
     /// caller's handler is expected to re-insert `new_instrument` under the
@@ -264,59 +296,15 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-    /// Look up by `name` (Unique) or `model` (Generic).
-    pub fn get_instrument_by_name(&self, name: &str) -> Option<&Instrument> {
-        self.registry
-            .values()
-            .find(|inst| inst.name_or_model() == name)
-    }
-    /// Names in registry order. `name` for Unique, `model` for Generic.
-    pub fn get_instrument_names(&self) -> Vec<String> {
-        self.registry
-            .values()
-            .map(|inst| inst.name_or_model().to_string())
-            .collect()
-    }
-    /// Match by attribute name via serde JSON. Mirrors Python's
-    /// `getattr(item, attr) == value` — including its behaviour of matching
-    /// **any** serialised field (not just `name` / `model`). Slower than a
-    /// direct field check but generic.
-    pub fn get_key_from_attr(&self, attr: &str, value: &Value) -> Option<&String> {
-        for (key, inst) in &self.registry {
-            let Ok(serialized) = serde_json::to_value(inst) else {
-                continue;
-            };
-            if serialized.get(attr) == Some(value) {
-                return Some(key);
-            }
-        }
-        None
-    }
-    /// Ergonomic Rust alternative to `get_key_from_attr` for the common
-    /// "match by name or model" case:
-    pub fn get_key_by_name(&self, name: &str) -> Option<&String> {
-        self.registry
-            .iter()
-            .find(|(_, inst)| inst.name_or_model() == name)
-            .map(|(k, _)| k)
-    }
-    /// Update an instrument in place by JSON round-trip.
-    ///
-    /// All keys are validated *before* any change is applied (atomic),
-    /// unlike the Python which applies fields incrementally and can leave
-    /// partial updates on error.
-    pub fn update_instrument_data(
+    /// Assign polynomial energy calibration to a unique instrument, emitting `InstrumentUpdated`.
+    pub fn set_calibration(
         &mut self,
         key: &str,
-        updates: Map<String, Value>,
+        poly_order: u32,
+        coeffs: &[f64],
+        ch_points: &[f64],
+        e_points: &[f64],
     ) -> InstrumentLibraryResult<()> {
-        // Build the change list before consuming `updates`
-        let changes: Vec<String> = updates
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect();
-
-        // Apply atomically, then clone out for the event
         let instrument_clone: Instrument = {
             let instrument = self
                 .registry
@@ -324,24 +312,27 @@ impl InstrumentLibrary {
                 .ok_or_else(|| InstrumentLibraryError::NotFound(key.to_string()))?;
 
             match instrument {
-                Instrument::Unique(u) => update_via_json(u, updates)?,
-                Instrument::Generic(g) => update_via_json(g, updates)?,
+                Instrument::Unique(u) => {
+                    u.calibration_poly_order = Some(poly_order);
+                    u.calibration_coefficients = Some(coeffs.to_vec());
+                    u.calibration_channel_points = Some(ch_points.to_vec());
+                    u.calibration_energy_points = Some(e_points.to_vec());
+                    u.calibration_date = Some(luracs_domain::datetime::now());
+                }
+                Instrument::Generic(_) => {
+                    return Err(InstrumentLibraryError::WrongKind {
+                        expected: LibraryKind::Unique,
+                        got: LibraryKind::Generic,
+                    });
+                }
             }
-
             instrument.clone()
         };
-
-        tracing::debug!(
-            key = %key,
-            name = %instrument_clone.name_or_model(),
-            changes = %changes.join(", "),
-            "Instrument updated"
-        );
 
         self.emit(InstrumentLibraryEvent::InstrumentUpdated {
             key: key.to_string(),
             instrument: instrument_clone,
-            changes,
+            changes: vec![format!("calibration_poly_order={poly_order}")],
         });
         Ok(())
     }
@@ -395,44 +386,43 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-    /// Assign polynomial energy calibration to a unique instrument, emitting `InstrumentUpdated`.
-    pub fn set_calibration(
+    /// Insert an instrument parsed from an N42 XML file. Replaces Python's
+    /// `assert isinstance(instrument, self._instrument_class)` with a
+    /// returned error.
+    pub fn set_instrument_from_parser(
         &mut self,
         key: &str,
-        poly_order: u32,
-        coeffs: &[f64],
-        ch_points: &[f64],
-        e_points: &[f64],
+        parser: &XmlParser,
     ) -> InstrumentLibraryResult<()> {
-        let instrument_clone: Instrument = {
-            let instrument = self
-                .registry
-                .get_mut(key)
-                .ok_or_else(|| InstrumentLibraryError::NotFound(key.to_string()))?;
+        let data = parser
+            .get_instrument()
+            .ok_or(InstrumentLibraryError::NoInstrument)?;
 
-            match instrument {
-                Instrument::Unique(u) => {
-                    u.calibration_poly_order = Some(poly_order);
-                    u.calibration_coefficients = Some(coeffs.to_vec());
-                    u.calibration_channel_points = Some(ch_points.to_vec());
-                    u.calibration_energy_points = Some(e_points.to_vec());
-                    u.calibration_date = Some(luracs_domain::datetime::now());
-                }
-                Instrument::Generic(_) => {
-                    return Err(InstrumentLibraryError::WrongKind {
-                        expected: LibraryKind::Unique,
-                        got: LibraryKind::Generic,
-                    });
-                }
+        let instrument = match (self.kind, data) {
+            (LibraryKind::Unique, InstrumentData::Unique(u)) => Instrument::Unique(u.clone()),
+            (LibraryKind::Generic, InstrumentData::Generic(g)) => Instrument::Generic(g.clone()),
+            (expected, got) => {
+                let got = match got {
+                    InstrumentData::Unique(_) => LibraryKind::Unique,
+                    InstrumentData::Generic(_) => LibraryKind::Generic,
+                };
+                return Err(InstrumentLibraryError::WrongKind { expected, got });
             }
-            instrument.clone()
         };
 
-        self.emit(InstrumentLibraryEvent::InstrumentUpdated {
-            key: key.to_string(),
-            instrument: instrument_clone,
-            changes: vec![format!("calibration_poly_order={poly_order}")],
-        });
+        self.registry.insert(key.to_string(), instrument);
+        Ok(())
+    }
+    /// Insert directly without emitting. Useful for event handlers that react to
+    /// `NewInstrumentAdded` / `InstrumentRenamed` and must complete the insert
+    /// the notification methods only announced.
+    pub fn set_raw(
+        &mut self,
+        key: impl Into<String>,
+        instrument: Instrument,
+    ) -> InstrumentLibraryResult<()> {
+        self.check_kind(&instrument)?;
+        self.registry.insert(key.into(), instrument);
         Ok(())
     }
     /// Assign energy-resolution curve `k / sqrt(E)` and measured FWHM points to `key`.
@@ -485,49 +475,60 @@ impl InstrumentLibrary {
         });
         Ok(())
     }
-    fn emit(&mut self, ev: InstrumentLibraryEvent) {
-        self.events.push_back(ev);
-    }
-    fn check_kind(&self, inst: &Instrument) -> InstrumentLibraryResult<()> {
-        if inst.kind() != self.kind {
-            return Err(InstrumentLibraryError::WrongKind {
-                expected: self.kind,
-                got: inst.kind(),
-            });
-        }
+    /// Update an instrument in place by JSON round-trip.
+    ///
+    /// All keys are validated *before* any change is applied (atomic),
+    /// unlike the Python which applies fields incrementally and can leave
+    /// partial updates on error.
+    pub fn update_instrument_data(
+        &mut self,
+        key: &str,
+        updates: Map<String, Value>,
+    ) -> InstrumentLibraryResult<()> {
+        // Build the change list before consuming `updates`
+        let changes: Vec<String> = updates
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect();
+
+        // Apply atomically, then clone out for the event
+        let instrument_clone: Instrument = {
+            let instrument = self
+                .registry
+                .get_mut(key)
+                .ok_or_else(|| InstrumentLibraryError::NotFound(key.to_string()))?;
+
+            match instrument {
+                Instrument::Unique(u) => update_via_json(u, updates)?,
+                Instrument::Generic(g) => update_via_json(g, updates)?,
+            }
+
+            instrument.clone()
+        };
+
+        tracing::debug!(
+            key = %key,
+            name = %instrument_clone.name_or_model(),
+            changes = %changes.join(", "),
+            "Instrument updated"
+        );
+
+        self.emit(InstrumentLibraryEvent::InstrumentUpdated {
+            key: key.to_string(),
+            instrument: instrument_clone,
+            changes,
+        });
         Ok(())
     }
 }
 
-// ---------------------------------------------------------------------------
-// Generic JSON round-trip updater
-// ---------------------------------------------------------------------------
-
-fn update_via_json<T>(target: &mut T, updates: Map<String, Value>) -> InstrumentLibraryResult<()>
-where
-    T: Serialize + serde::de::DeserializeOwned,
-{
-    let mut val = serde_json::to_value(&*target)?;
-    let obj = val.as_object_mut().ok_or_else(|| {
-        InstrumentLibraryError::Json(serde_json::Error::io(std::io::Error::other(
-            "serialized instrument is not a JSON object",
-        )))
-    })?;
-
-    // Validate every key up front (atomic)
-    for k in updates.keys() {
-        if !obj.contains_key(k) {
-            return Err(InstrumentLibraryError::UnknownField { field: k.clone() });
-        }
+impl std::fmt::Display for LibraryKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unique => "UniqueInstrument",
+            Self::Generic => "GenericInstrument",
+        })
     }
-
-    // Apply
-    for (k, v) in updates {
-        obj.insert(k, v);
-    }
-
-    *target = serde_json::from_value(val)?;
-    Ok(())
 }
 
 #[cfg(test)]

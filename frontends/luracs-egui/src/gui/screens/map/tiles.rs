@@ -16,14 +16,37 @@ pub(super) struct CustomUrlSource {
     pub(super) is_vector: bool,
 }
 
-impl TileSource for CustomUrlSource {
-    fn tile_url(&self, tile_id: TileId) -> String {
-        self.template
-            .replace("{z}", &tile_id.zoom.to_string())
-            .replace("{x}", &tile_id.x.to_string())
-            .replace("{y}", &tile_id.y.to_string())
-    }
+#[derive(Debug, Clone)]
+pub struct LoadOnlineMapDialog {
+    pub open: bool,
+    pub url: String,
+    pub is_vector: bool,
+    pub save_url: bool,
+}
 
+// ---------------------------------------------------------------------------
+// Load Online Map Dialog
+// ---------------------------------------------------------------------------
+
+pub(super) fn offline_vector_style() -> Style {
+    Style::openfreemap_bright()
+}
+
+/// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
+pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 100];
+    if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
+        return false;
+    }
+    // PMTiles v3 header byte 99: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
+    matches!(header[99], 1 | 6)
+}
+
+impl TileSource for CustomUrlSource {
     fn attribution(&self) -> Attribution {
         let lower = self.template.to_ascii_lowercase();
         let (text, url) = if lower.contains("openstreetmap.org") {
@@ -60,46 +83,12 @@ impl TileSource for CustomUrlSource {
     fn tile_size(&self) -> u32 {
         if self.is_vector { 512 } else { 256 }
     }
-}
 
-// ---------------------------------------------------------------------------
-// Load Online Map Dialog
-// ---------------------------------------------------------------------------
-
-pub(super) fn offline_vector_style() -> Style {
-    Style::openfreemap_bright()
-}
-
-/// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
-pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut header = [0u8; 100];
-    if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
-        return false;
-    }
-    // PMTiles v3 header byte 99: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
-    matches!(header[99], 1 | 6)
-}
-
-#[derive(Debug, Clone)]
-pub struct LoadOnlineMapDialog {
-    pub open: bool,
-    pub url: String,
-    pub is_vector: bool,
-    pub save_url: bool,
-}
-
-impl Default for LoadOnlineMapDialog {
-    fn default() -> Self {
-        Self {
-            open: false,
-            url: String::new(),
-            is_vector: false,
-            save_url: true,
-        }
+    fn tile_url(&self, tile_id: TileId) -> String {
+        self.template
+            .replace("{z}", &tile_id.zoom.to_string())
+            .replace("{x}", &tile_id.x.to_string())
+            .replace("{y}", &tile_id.y.to_string())
     }
 }
 
@@ -113,6 +102,47 @@ impl LoadOnlineMapDialog {
             }
         }
         self.open = true;
+    }
+    pub(super) fn render(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
+        if !self.open {
+            return None;
+        }
+
+        let mut submitted = None;
+        let mut close_requested = false;
+        let dialog_cell = std::cell::RefCell::new(&mut *self);
+
+        let outcome = ViewportShell::new(
+            "map_load_online_dialog",
+            "Load Online Map",
+            WindowPolicy::Fixed {
+                base_size: [560.0, 195.0],
+            },
+        )
+        .show(
+            ui,
+            |ui| dialog_cell.borrow_mut().render_body(ui),
+            |_| {},
+            |ui| {
+                let dlg = dialog_cell.borrow();
+                if ui.button("Cancel").clicked() {
+                    close_requested = true;
+                }
+                if ui
+                    .add_enabled(!dlg.url.trim().is_empty(), egui::Button::new("OK"))
+                    .clicked()
+                {
+                    submitted = Some((dlg.url.trim().to_string(), dlg.is_vector, dlg.save_url));
+                    close_requested = true;
+                }
+            },
+        );
+
+        if outcome.close_requested || close_requested {
+            self.open = false;
+        }
+
+        submitted
     }
     fn render_body(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "load_online_map_grid", 2, |ui| {
@@ -178,45 +208,15 @@ impl LoadOnlineMapDialog {
 
         (submitted, close_requested)
     }
-    pub(super) fn render(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
-        if !self.open {
-            return None;
+}
+
+impl Default for LoadOnlineMapDialog {
+    fn default() -> Self {
+        Self {
+            open: false,
+            url: String::new(),
+            is_vector: false,
+            save_url: true,
         }
-
-        let mut submitted = None;
-        let mut close_requested = false;
-        let dialog_cell = std::cell::RefCell::new(&mut *self);
-
-        let outcome = ViewportShell::new(
-            "map_load_online_dialog",
-            "Load Online Map",
-            WindowPolicy::Fixed {
-                base_size: [560.0, 195.0],
-            },
-        )
-        .show(
-            ui,
-            |ui| dialog_cell.borrow_mut().render_body(ui),
-            |_| {},
-            |ui| {
-                let dlg = dialog_cell.borrow();
-                if ui.button("Cancel").clicked() {
-                    close_requested = true;
-                }
-                if ui
-                    .add_enabled(!dlg.url.trim().is_empty(), egui::Button::new("OK"))
-                    .clicked()
-                {
-                    submitted = Some((dlg.url.trim().to_string(), dlg.is_vector, dlg.save_url));
-                    close_requested = true;
-                }
-            },
-        );
-
-        if outcome.close_requested || close_requested {
-            self.open = false;
-        }
-
-        submitted
     }
 }

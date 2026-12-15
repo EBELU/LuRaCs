@@ -14,42 +14,35 @@ use super::cash_solver::{
 use super::discriminator::{EvaluatedCandidate, compute_currie_snr};
 use crate::helpers::searchsorted_left;
 
+const LEFT_TAIL_DEVIANCE_MARGIN: f64 = 4.0;
+
 // Left-tail (`H1_tail`) singlet guard against false splits on CZT/CdTe or HPGe tails.
 const LEFT_TAIL_MAX_MINOR_AMP_RATIO: f64 = 0.45;
-const LEFT_TAIL_DEVIANCE_MARGIN: f64 = 4.0;
+const MULTIPLET_MAX_LOSS_RATIO: f64 = 0.75;
+const MULTIPLET_MIN_DELTA_C: f64 = 30.0;
 
 // Iterative N >= 3 multiplet extension thresholds (`H2 -> H3 -> H4`).
 const MULTIPLET_RESIDUAL_Z_MIN: f64 = 3.5;
-const MULTIPLET_MIN_DELTA_C: f64 = 30.0;
-const MULTIPLET_MAX_LOSS_RATIO: f64 = 0.75;
-
-/// Result of Rayleigh doublet or higher-order multiplet rescue (`2..=4` components).
-#[derive(Debug, Clone)]
-pub(super) struct MultipletRescue {
-    pub sigma_u: f64,
-    pub loss: f64,
-    pub centroids_x: Vec<f64>,
-}
+const RAYLEIGH_BROAD_RATIO: f64 = 1.25;
+const RAYLEIGH_MAX_LOSS_RATIO: f64 = 0.65;
+const RAYLEIGH_MIN_AMP_RATIO: f64 = 0.08;
 
 // Rayleigh doublet rescue thresholds.
 const RAYLEIGH_MIN_DC: f64 = 40.0;
-const RAYLEIGH_MIN_REDUCED_LOSS: f64 = 2.2;
-const RAYLEIGH_BROAD_RATIO: f64 = 1.25;
-const RAYLEIGH_RESIDUAL_Z_MIN: f64 = 3.0;
 const RAYLEIGH_MIN_DELTA_C12: f64 = 25.0;
-const RAYLEIGH_MAX_LOSS_RATIO: f64 = 0.65;
-const RAYLEIGH_MIN_AMP_RATIO: f64 = 0.08;
+const RAYLEIGH_MIN_REDUCED_LOSS: f64 = 2.2;
 const RAYLEIGH_MIN_SPLIT_SNR: f64 = 4.2;
+const RAYLEIGH_RESIDUAL_Z_MIN: f64 = 3.0;
+const SUB_SPARROW_MAX_WIDTH_RATIO: f64 = 2.25;
+const SUB_SPARROW_MIN_AMP_RATIO: f64 = 0.14;
+const SUB_SPARROW_MIN_BROAD_Z: f64 = 2.3;
+const SUB_SPARROW_MIN_CONSTRAINED_DC: f64 = 9.0;
+const SUB_SPARROW_MIN_DC: f64 = 120.0;
 
 // Sub-Sparrow blend-splitting thresholds.
 const SUB_SPARROW_MIN_SNR: f64 = 14.0;
-const SUB_SPARROW_MIN_DC: f64 = 120.0;
-const SUB_SPARROW_MIN_WIDTH_RATIO: f64 = 1.18;
-const SUB_SPARROW_MAX_WIDTH_RATIO: f64 = 2.25;
-const SUB_SPARROW_MIN_BROAD_Z: f64 = 2.3;
-const SUB_SPARROW_MIN_CONSTRAINED_DC: f64 = 9.0;
-const SUB_SPARROW_MIN_AMP_RATIO: f64 = 0.14;
 const SUB_SPARROW_MIN_SPLIT_SNR: f64 = 4.5;
+const SUB_SPARROW_MIN_WIDTH_RATIO: f64 = 1.18;
 
 /// Local spectral window buffers shared across doublet-splitting routines.
 #[derive(Clone, Copy)]
@@ -59,6 +52,57 @@ pub(super) struct DoubletWindow<'a> {
     pub u: &'a [f64],
     pub yw: &'a [f64],
     pub mode: LossMode<'a>,
+}
+
+/// Result of Rayleigh doublet or higher-order multiplet rescue (`2..=4` components).
+#[derive(Debug, Clone)]
+pub(super) struct MultipletRescue {
+    pub sigma_u: f64,
+    pub loss: f64,
+    pub centroids_x: Vec<f64>,
+}
+
+/// Find the strongest residual local maximum separated by at least `min_dist` from all
+/// existing `peaks = [(mu_u, amp)]`, returning `(u_sec, a_sec)` when `z_res > MULTIPLET_RESIDUAL_Z_MIN`.
+fn find_next_multiplet_seed(
+    win: DoubletWindow<'_>,
+    ev: &EvaluatedCandidate,
+    b0: f64,
+    b1: f64,
+    sigma_fit: f64,
+    sigma_ref: f64,
+    peaks: &[(f64, f64)],
+) -> Option<(f64, f64)> {
+    let m_len = win.yw.len();
+    let min_dist = (2.0 * sigma_ref).max(2.5);
+    let max_amp = peaks.iter().map(|p| p.1).fold(0.0_f64, f64::max);
+    let mut best: Option<(f64, f64, f64)> = None;
+
+    for i in 1..(m_len.saturating_sub(1)) {
+        let ys = win.y_sm3[ev.lo + i];
+        if ys <= win.y_sm3[ev.lo + i - 1] || ys < win.y_sm3[ev.lo + i + 1] {
+            continue;
+        }
+        let ui = win.u[i];
+        if peaks.iter().any(|&(mu_k, _)| (ui - mu_k).abs() < min_dist) {
+            continue;
+        }
+        let mut model = b1.mul_add(ui, b0);
+        for &(mu_k, amp_k) in peaks {
+            let z = (ui - mu_k) / sigma_fit;
+            model = amp_k.mul_add((-0.5 * z * z).exp(), model);
+        }
+        let denom = match win.mode {
+            LossMode::PoissonCash => model.max(1.0).sqrt(),
+            LossMode::GaussianWls(iv) => (1.0 / iv[i].max(1e-12)).sqrt(),
+        };
+        let z_res = (ys - model) / denom;
+        if z_res > MULTIPLET_RESIDUAL_Z_MIN && best.is_none_or(|b| z_res > b.2) {
+            let a_sec = (ys - model).max(0.15 * max_amp);
+            best = Some((ui, a_sec, z_res));
+        }
+    }
+    best.map(|(u_sec, a_sec, _)| (u_sec, a_sec))
 }
 
 /// Guard against falsely splitting an asymmetric low-energy-tailed singlet (e.g. CZT/CdTe
@@ -206,109 +250,6 @@ pub(super) fn try_rayleigh_doublet_rescue(
     }
 
     Some((df, mu1_x, mu2_x))
-}
-
-/// Find the strongest residual local maximum separated by at least `min_dist` from all
-/// existing `peaks = [(mu_u, amp)]`, returning `(u_sec, a_sec)` when `z_res > MULTIPLET_RESIDUAL_Z_MIN`.
-fn find_next_multiplet_seed(
-    win: DoubletWindow<'_>,
-    ev: &EvaluatedCandidate,
-    b0: f64,
-    b1: f64,
-    sigma_fit: f64,
-    sigma_ref: f64,
-    peaks: &[(f64, f64)],
-) -> Option<(f64, f64)> {
-    let m_len = win.yw.len();
-    let min_dist = (2.0 * sigma_ref).max(2.5);
-    let max_amp = peaks.iter().map(|p| p.1).fold(0.0_f64, f64::max);
-    let mut best: Option<(f64, f64, f64)> = None;
-
-    for i in 1..(m_len.saturating_sub(1)) {
-        let ys = win.y_sm3[ev.lo + i];
-        if ys <= win.y_sm3[ev.lo + i - 1] || ys < win.y_sm3[ev.lo + i + 1] {
-            continue;
-        }
-        let ui = win.u[i];
-        if peaks.iter().any(|&(mu_k, _)| (ui - mu_k).abs() < min_dist) {
-            continue;
-        }
-        let mut model = b1.mul_add(ui, b0);
-        for &(mu_k, amp_k) in peaks {
-            let z = (ui - mu_k) / sigma_fit;
-            model = amp_k.mul_add((-0.5 * z * z).exp(), model);
-        }
-        let denom = match win.mode {
-            LossMode::PoissonCash => model.max(1.0).sqrt(),
-            LossMode::GaussianWls(iv) => (1.0 / iv[i].max(1e-12)).sqrt(),
-        };
-        let z_res = (ys - model) / denom;
-        if z_res > MULTIPLET_RESIDUAL_Z_MIN && best.is_none_or(|b| z_res > b.2) {
-            let a_sec = (ys - model).max(0.15 * max_amp);
-            best = Some((ui, a_sec, z_res));
-        }
-    }
-    best.map(|(u_sec, a_sec, _)| (u_sec, a_sec))
-}
-
-/// Validate a fitted `K`-peak multiplet against deviance improvement, Currie SNR,
-/// amplitude ratio, and physical saddle dips between every adjacent pair.
-fn validate_multiplet_extension(
-    win: DoubletWindow<'_>,
-    ev: &EvaluatedCandidate,
-    prev_loss: f64,
-    mf: &MultiFit,
-    split_snr_min: f64,
-) -> Option<Vec<f64>> {
-    let dc_add = prev_loss - mf.loss;
-    if dc_add < MULTIPLET_MIN_DELTA_C || mf.loss > MULTIPLET_MAX_LOSS_RATIO * prev_loss {
-        return None;
-    }
-    let a_min = mf.peaks.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-    let a_max = mf.peaks.iter().map(|p| p.1).fold(0.0_f64, f64::max);
-    if a_min < RAYLEIGH_MIN_AMP_RATIO * a_max {
-        return None;
-    }
-
-    let n = win.spectrum_x.len();
-    let mut centroids_x = Vec::with_capacity(mf.peaks.len());
-    let mut c_indices = Vec::with_capacity(mf.peaks.len());
-    for &(mu_u, amp) in &mf.peaks {
-        let snr = compute_currie_snr(win.u, mf.b0, mf.b1, 0.0, amp, mu_u, mf.sigma_u, win.mode);
-        if snr < split_snr_min {
-            return None;
-        }
-        let mu_x = mu_u.mul_add(ev.dx_c, win.spectrum_x[ev.apex]);
-        if mu_x < win.spectrum_x[ev.lo] || mu_x > win.spectrum_x[ev.hi] {
-            return None;
-        }
-        centroids_x.push(mu_x);
-        c_indices.push(searchsorted_left(win.spectrum_x, mu_x).min(n - 1));
-    }
-
-    // Require a physical saddle dip between every adjacent pair of centroids.
-    for k in 0..(c_indices.len() - 1) {
-        let c1 = c_indices[k];
-        let c2 = c_indices[k + 1];
-        if c2 <= c1 + 1 {
-            return None;
-        }
-        let y_val = win.y_sm3[c1 + 1..c2]
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        let y_minor = win.y_sm3[c1].min(win.y_sm3[c2]);
-        let base_mid = mf
-            .b1
-            .mul_add(0.5 * (mf.peaks[k].0 + mf.peaks[k + 1].0), mf.b0);
-        let prom_minor = (y_minor - base_mid).max(1.0);
-        let dip_req = (3.0 * y_val.abs().max(1.0).sqrt()).max(0.18 * prom_minor);
-        if y_minor - y_val < dip_req {
-            return None;
-        }
-    }
-
-    Some(centroids_x)
 }
 
 /// Attempt resolved Rayleigh doublet rescue (`H1 -> H2`), then greedily extend to
@@ -595,6 +536,66 @@ pub(super) fn try_sub_sparrow_blend_split(
     }
 
     Some((df, mu1_x, mu2_x))
+}
+
+/// Validate a fitted `K`-peak multiplet against deviance improvement, Currie SNR,
+/// amplitude ratio, and physical saddle dips between every adjacent pair.
+fn validate_multiplet_extension(
+    win: DoubletWindow<'_>,
+    ev: &EvaluatedCandidate,
+    prev_loss: f64,
+    mf: &MultiFit,
+    split_snr_min: f64,
+) -> Option<Vec<f64>> {
+    let dc_add = prev_loss - mf.loss;
+    if dc_add < MULTIPLET_MIN_DELTA_C || mf.loss > MULTIPLET_MAX_LOSS_RATIO * prev_loss {
+        return None;
+    }
+    let a_min = mf.peaks.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let a_max = mf.peaks.iter().map(|p| p.1).fold(0.0_f64, f64::max);
+    if a_min < RAYLEIGH_MIN_AMP_RATIO * a_max {
+        return None;
+    }
+
+    let n = win.spectrum_x.len();
+    let mut centroids_x = Vec::with_capacity(mf.peaks.len());
+    let mut c_indices = Vec::with_capacity(mf.peaks.len());
+    for &(mu_u, amp) in &mf.peaks {
+        let snr = compute_currie_snr(win.u, mf.b0, mf.b1, 0.0, amp, mu_u, mf.sigma_u, win.mode);
+        if snr < split_snr_min {
+            return None;
+        }
+        let mu_x = mu_u.mul_add(ev.dx_c, win.spectrum_x[ev.apex]);
+        if mu_x < win.spectrum_x[ev.lo] || mu_x > win.spectrum_x[ev.hi] {
+            return None;
+        }
+        centroids_x.push(mu_x);
+        c_indices.push(searchsorted_left(win.spectrum_x, mu_x).min(n - 1));
+    }
+
+    // Require a physical saddle dip between every adjacent pair of centroids.
+    for k in 0..(c_indices.len() - 1) {
+        let c1 = c_indices[k];
+        let c2 = c_indices[k + 1];
+        if c2 <= c1 + 1 {
+            return None;
+        }
+        let y_val = win.y_sm3[c1 + 1..c2]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let y_minor = win.y_sm3[c1].min(win.y_sm3[c2]);
+        let base_mid = mf
+            .b1
+            .mul_add(0.5 * (mf.peaks[k].0 + mf.peaks[k + 1].0), mf.b0);
+        let prom_minor = (y_minor - base_mid).max(1.0);
+        let dip_req = (3.0 * y_val.abs().max(1.0).sqrt()).max(0.18 * prom_minor);
+        if y_minor - y_val < dip_req {
+            return None;
+        }
+    }
+
+    Some(centroids_x)
 }
 
 #[cfg(test)]

@@ -5,38 +5,6 @@ pub enum EdgeMode {
     Zeros,
 }
 
-#[inline]
-pub const fn map_index(index: isize, len: usize, mode: EdgeMode) -> Option<usize> {
-    let n = len as isize;
-    match mode {
-        EdgeMode::Zeros => {
-            if index < 0 || index >= n {
-                None
-            } else {
-                Some(index as usize)
-            }
-        }
-        EdgeMode::Wrap => Some(index.rem_euclid(n) as usize),
-        EdgeMode::Mirror => {
-            if len == 1 {
-                return Some(0);
-            }
-            let period = 2 * (n - 1);
-            let i = index.rem_euclid(period);
-            Some((if i < n { i } else { period - i }) as usize)
-        }
-    }
-}
-
-pub fn full_padded_buffer(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> Vec<f64> {
-    let n = signal.len();
-    let mut buf = Vec::with_capacity(n + 2 * radius);
-    for i in -(radius as isize)..(n as isize + radius as isize) {
-        buf.push(map_index(i, n, edge_mode).map(|j| signal[j]).unwrap_or(0.0));
-    }
-    buf
-}
-
 pub fn edge_buffers(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> (Vec<f64>, Vec<f64>) {
     let n = signal.len();
     debug_assert!(n > 2 * radius);
@@ -80,6 +48,38 @@ where
     }
     for w in right.windows(window_size).take(radius) {
         f(w);
+    }
+}
+
+pub fn full_padded_buffer(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> Vec<f64> {
+    let n = signal.len();
+    let mut buf = Vec::with_capacity(n + 2 * radius);
+    for i in -(radius as isize)..(n as isize + radius as isize) {
+        buf.push(map_index(i, n, edge_mode).map(|j| signal[j]).unwrap_or(0.0));
+    }
+    buf
+}
+
+#[inline]
+pub const fn map_index(index: isize, len: usize, mode: EdgeMode) -> Option<usize> {
+    let n = len as isize;
+    match mode {
+        EdgeMode::Zeros => {
+            if index < 0 || index >= n {
+                None
+            } else {
+                Some(index as usize)
+            }
+        }
+        EdgeMode::Wrap => Some(index.rem_euclid(n) as usize),
+        EdgeMode::Mirror => {
+            if len == 1 {
+                return Some(0);
+            }
+            let period = 2 * (n - 1);
+            let i = index.rem_euclid(period);
+            Some((if i < n { i } else { period - i }) as usize)
+        }
     }
 }
 

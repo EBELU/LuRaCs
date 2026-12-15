@@ -6,6 +6,14 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use super::Gui;
 
+#[derive(Debug, Clone)]
+pub struct ToastMessage {
+    pub id: u64,
+    pub text: String,
+    pub tone: ToastTone,
+    pub expires_at: std::time::Instant,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastTone {
     #[default]
@@ -13,14 +21,6 @@ pub enum ToastTone {
     Success,
     Warning,
     Error,
-}
-
-#[derive(Debug, Clone)]
-pub struct ToastMessage {
-    pub id: u64,
-    pub text: String,
-    pub tone: ToastTone,
-    pub expires_at: std::time::Instant,
 }
 
 /// Infer a semantic [`ToastTone`] from a status message string.
@@ -69,27 +69,6 @@ pub fn infer_status_toast_tone(msg: &str) -> ToastTone {
 }
 
 impl Gui {
-    /// Push a transient status toast (auto-expires after 3.5 seconds).
-    pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toast_with_tone(ToastTone::Info, msg);
-    }
-
-    /// Push a transient status toast with an explicit semantic [`ToastTone`].
-    pub fn toast_with_tone(&mut self, tone: ToastTone, msg: impl Into<String>) {
-        let id = self.next_toast_id;
-        self.next_toast_id = self.next_toast_id.wrapping_add(1);
-        self.toasts.push(ToastMessage {
-            id,
-            text: msg.into(),
-            tone,
-            expires_at: std::time::Instant::now() + std::time::Duration::from_millis(3500),
-        });
-        if self.toasts.len() > 3 {
-            let excess = self.toasts.len() - 3;
-            self.toasts.drain(..excess);
-        }
-    }
-
     pub(super) fn render_toasts(&mut self, ui: &egui::Ui) {
         const MAX_CARD_WIDTH: f32 = 360.0;
         const ICON_SIZE: f32 = 14.0;
@@ -113,9 +92,8 @@ impl Gui {
             .request_repaint_after(std::time::Duration::from_millis(100));
 
         let tokens = tokens_from_ctx(ui.ctx());
-        let cr = egui::CornerRadius::same(
-            tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8,
-        );
+        let cr =
+            egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
         let mut dismissed_ids: Vec<u64> = Vec::new();
 
         egui::Area::new(ui.make_persistent_id("status_toasts"))
@@ -199,6 +177,27 @@ impl Gui {
 
         if !dismissed_ids.is_empty() {
             self.toasts.retain(|t| !dismissed_ids.contains(&t.id));
+        }
+    }
+
+    /// Push a transient status toast (auto-expires after 3.5 seconds).
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toast_with_tone(ToastTone::Info, msg);
+    }
+
+    /// Push a transient status toast with an explicit semantic [`ToastTone`].
+    pub fn toast_with_tone(&mut self, tone: ToastTone, msg: impl Into<String>) {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        self.toasts.push(ToastMessage {
+            id,
+            text: msg.into(),
+            tone,
+            expires_at: std::time::Instant::now() + std::time::Duration::from_millis(3500),
+        });
+        if self.toasts.len() > 3 {
+            let excess = self.toasts.len() - 3;
+            self.toasts.drain(..excess);
         }
     }
 }

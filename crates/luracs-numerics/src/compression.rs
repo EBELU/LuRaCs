@@ -84,6 +84,10 @@ pub fn compress_spectrum_f64(counts: &[f64]) -> CompressionResult<Vec<u8>> {
     compress_spectrum(&converted)
 }
 
+pub fn decode_base64(text: &str) -> CompressionResult<Vec<u8>> {
+    Ok(BASE64.decode(text)?)
+}
+
 /// Decompress a zlib blob produced by `compress_spectrum` (or by the Python
 /// `compress_spectrum`) into `channel_count` u32 counts.
 ///
@@ -122,10 +126,6 @@ pub fn decompress_spectrum(blob: &[u8], channel_count: usize) -> CompressionResu
 /// `Vec<u8>` form if you need it to match the Python `bytes` return exactly.
 pub fn encode_base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
-}
-
-pub fn decode_base64(text: &str) -> CompressionResult<Vec<u8>> {
-    Ok(BASE64.decode(text)?)
 }
 
 // ---------------------------------------------------------------------------

@@ -3,6 +3,47 @@ use walkers::TileId;
 use walkers::sources::TileSource;
 
 #[test]
+fn test_custom_url_source() {
+    let raster = CustomUrlSource {
+        template: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
+        is_vector: false,
+    };
+    assert_eq!(
+        raster.tile_url(TileId {
+            zoom: 13,
+            x: 4391,
+            y: 2568
+        }),
+        "https://tile.openstreetmap.org/13/4391/2568.png"
+    );
+    assert_eq!(raster.tile_size(), 256);
+
+    let style = offline_vector_style();
+    assert!(!style.layers.is_empty());
+
+    let dir = std::env::temp_dir().join("luracs_pmtiles_header_test");
+    drop(std::fs::create_dir_all(&dir));
+    let mut header = vec![0u8; 127];
+    header[..8].copy_from_slice(b"PMTiles\x03");
+    header[99] = 1; // MVT
+    let vec_path = dir.join("vec.pmtiles");
+    std::fs::write(&vec_path, &header).unwrap();
+    assert!(pmtiles_is_vector(&vec_path));
+
+    header[99] = 2; // PNG raster
+    let ras_path = dir.join("ras.pmtiles");
+    std::fs::write(&ras_path, &header).unwrap();
+    assert!(!pmtiles_is_vector(&ras_path));
+    drop(std::fs::remove_dir_all(&dir));
+
+    let vector = CustomUrlSource {
+        template: "http://127.0.0.1:8000/tiles/{z}/{x}/{y}.pbf".into(),
+        is_vector: true,
+    };
+    assert_eq!(vector.tile_size(), 512);
+}
+
+#[test]
 fn test_geojson_roundtrip_and_rctrk_parse() {
     let buf = MappingBuffer {
         timestamps: vec![1_700_000_000.0, 1_700_000_005.0],
@@ -64,108 +105,6 @@ Timestamp\tTime\tLatitude\tLongitude\tAccuracy\tDoseRate\tCountRate\tComment
     assert_eq!(fixture.timestamps[6], 1_754_311_773.0);
     assert_eq!(fixture.latitudes[0], Some(55.780528));
     assert_eq!(fixture.longitudes[0], Some(13.014642));
-}
-
-#[test]
-fn test_custom_url_source() {
-    let raster = CustomUrlSource {
-        template: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
-        is_vector: false,
-    };
-    assert_eq!(
-        raster.tile_url(TileId {
-            zoom: 13,
-            x: 4391,
-            y: 2568
-        }),
-        "https://tile.openstreetmap.org/13/4391/2568.png"
-    );
-    assert_eq!(raster.tile_size(), 256);
-
-    let style = offline_vector_style();
-    assert!(!style.layers.is_empty());
-
-    let dir = std::env::temp_dir().join("luracs_pmtiles_header_test");
-    drop(std::fs::create_dir_all(&dir));
-    let mut header = vec![0u8; 127];
-    header[..8].copy_from_slice(b"PMTiles\x03");
-    header[99] = 1; // MVT
-    let vec_path = dir.join("vec.pmtiles");
-    std::fs::write(&vec_path, &header).unwrap();
-    assert!(pmtiles_is_vector(&vec_path));
-
-    header[99] = 2; // PNG raster
-    let ras_path = dir.join("ras.pmtiles");
-    std::fs::write(&ras_path, &header).unwrap();
-    assert!(!pmtiles_is_vector(&ras_path));
-    drop(std::fs::remove_dir_all(&dir));
-
-    let vector = CustomUrlSource {
-        template: "http://127.0.0.1:8000/tiles/{z}/{x}/{y}.pbf".into(),
-        is_vector: true,
-    };
-    assert_eq!(vector.tile_size(), 512);
-}
-
-#[test]
-fn test_map_screen_hooks_and_import() {
-    let mut ms = MapScreen::new();
-    assert_eq!(ms.selected_data_key, "count_rate");
-
-    let mut roi_counts = HashMap::new();
-    roi_counts.insert("roi_cs".into(), vec![10.0, 20.0]);
-    let buf = MappingBuffer {
-        timestamps: vec![1_700_000_000.0, 1_700_000_005.0],
-        gps: vec![
-            Some(GpsData {
-                latitude: Some(55.59),
-                longitude: Some(12.99),
-                valid: true,
-                ..Default::default()
-            }),
-            Some(GpsData {
-                latitude: Some(55.60),
-                longitude: Some(13.00),
-                valid: true,
-                ..Default::default()
-            }),
-        ],
-        count_rate: vec![15.0, 30.0],
-        dose_rate: vec![0.1, 0.2],
-        roi_counts: std::sync::Arc::new(roi_counts),
-    };
-    ms.on_map_buffer_updated("Run1", &buf);
-    assert_eq!(ms.selected_track, "Run1");
-
-    ms.move_to_start();
-    ms.move_to_end();
-
-    let gps = GpsData {
-        latitude: Some(55.61),
-        longitude: Some(13.01),
-        valid: true,
-        ..Default::default()
-    };
-    ms.on_gps_connection(true);
-    ms.track_current_location = true;
-    ms.on_gps_updated(&gps, 0.0);
-    ms.move_to_current();
-    ms.on_gps_connection(false);
-    assert!(ms.latest_gps.is_none());
-
-    ms.on_roi_removed("roi_cs");
-    ms.on_spectrogram_closed("Run1");
-    assert!(ms.selected_track.is_empty());
-
-    // Import from file (.rctrk and invalid).
-    let dir = std::env::temp_dir().join("luracs_map_import_test");
-    drop(std::fs::create_dir_all(&dir));
-    let rctrk_path = dir.join("track.rctrk");
-    std::fs::write(&rctrk_path, "1700000010\t55.61\t13.01\t0.18\t55.5\n").unwrap();
-    let imported = MapTrack::import_from_file(&rctrk_path).unwrap();
-    assert_eq!(imported.timestamps.len(), 1);
-    assert!(MapTrack::import_from_file(&dir.join("missing.geojson")).is_err());
-    drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
@@ -292,4 +231,65 @@ fn test_kittest_load_online_map_dialog_and_map_screen() {
     map_harness.get_by_label("Load Online Map").click();
     map_harness.run();
     assert!(map_harness.state().actions.1);
+}
+
+#[test]
+fn test_map_screen_hooks_and_import() {
+    let mut ms = MapScreen::new();
+    assert_eq!(ms.selected_data_key, "count_rate");
+
+    let mut roi_counts = HashMap::new();
+    roi_counts.insert("roi_cs".into(), vec![10.0, 20.0]);
+    let buf = MappingBuffer {
+        timestamps: vec![1_700_000_000.0, 1_700_000_005.0],
+        gps: vec![
+            Some(GpsData {
+                latitude: Some(55.59),
+                longitude: Some(12.99),
+                valid: true,
+                ..Default::default()
+            }),
+            Some(GpsData {
+                latitude: Some(55.60),
+                longitude: Some(13.00),
+                valid: true,
+                ..Default::default()
+            }),
+        ],
+        count_rate: vec![15.0, 30.0],
+        dose_rate: vec![0.1, 0.2],
+        roi_counts: std::sync::Arc::new(roi_counts),
+    };
+    ms.on_map_buffer_updated("Run1", &buf);
+    assert_eq!(ms.selected_track, "Run1");
+
+    ms.move_to_start();
+    ms.move_to_end();
+
+    let gps = GpsData {
+        latitude: Some(55.61),
+        longitude: Some(13.01),
+        valid: true,
+        ..Default::default()
+    };
+    ms.on_gps_connection(true);
+    ms.track_current_location = true;
+    ms.on_gps_updated(&gps, 0.0);
+    ms.move_to_current();
+    ms.on_gps_connection(false);
+    assert!(ms.latest_gps.is_none());
+
+    ms.on_roi_removed("roi_cs");
+    ms.on_spectrogram_closed("Run1");
+    assert!(ms.selected_track.is_empty());
+
+    // Import from file (.rctrk and invalid).
+    let dir = std::env::temp_dir().join("luracs_map_import_test");
+    drop(std::fs::create_dir_all(&dir));
+    let rctrk_path = dir.join("track.rctrk");
+    std::fs::write(&rctrk_path, "1700000010\t55.61\t13.01\t0.18\t55.5\n").unwrap();
+    let imported = MapTrack::import_from_file(&rctrk_path).unwrap();
+    assert_eq!(imported.timestamps.len(), 1);
+    assert!(MapTrack::import_from_file(&dir.join("missing.geojson")).is_err());
+    drop(std::fs::remove_dir_all(&dir));
 }

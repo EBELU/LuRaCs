@@ -14,12 +14,6 @@ pub struct SystemLogTab {
     auto_scroll: bool,
 }
 
-impl Default for SystemLogTab {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl SystemLogTab {
     pub const fn new() -> Self {
         Self {
@@ -81,6 +75,12 @@ impl SystemLogTab {
                         }
                     });
             });
+    }
+}
+
+impl Default for SystemLogTab {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

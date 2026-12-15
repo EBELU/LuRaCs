@@ -266,7 +266,8 @@ fn test_xml_parser_sanitizes_undeclared_n42_prefix_in_report() {
     )
     .unwrap();
 
-    let parser = XmlParser::open(&xml_path, false).expect("open legacy report with undeclared n42:");
+    let parser =
+        XmlParser::open(&xml_path, false).expect("open legacy report with undeclared n42:");
     let spec = parser.get_spectrum().expect("parse foreground spectrum");
     assert_eq!(spec.channels, 4);
 

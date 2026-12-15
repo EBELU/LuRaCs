@@ -13,7 +13,207 @@ use super::helpers::{
 };
 use super::{InstrumentData, LRC, N42, ParsedData, PeakExtras, XmlParser, XmlParserResult};
 
+type ParsedCalibration = (
+    Option<u32>,
+    Option<Vec<f64>>,
+    Option<Vec<f64>>,
+    Option<Vec<f64>>,
+    Option<jiff::ZonedDateTime>,
+);
+
+type ParsedEfficiency = (
+    Option<EfficiencySignature>,
+    Option<Vec<Quantity>>,
+    Option<Vec<Quantity>>,
+    Option<Vec<f64>>,
+    Option<jiff::ZonedDateTime>,
+    Option<String>,
+);
+
+type ParsedResolution = (
+    Option<ResolutionSignature>,
+    Option<Vec<f64>>,
+    Option<Vec<Quantity>>,
+    Option<Vec<f64>>,
+    Option<jiff::ZonedDateTime>,
+);
+
+fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
+    let Some(cal) = child(instrument, Some(N42), "Calibration") else {
+        return (None, None, None, None, None);
+    };
+    let order = get_text(cal, Some(N42), "PolynomialOrder")
+        .and_then(|t| t.parse::<u32>().ok())
+        .unwrap_or(1);
+    let coeffs =
+        parse_array_opt(get_text(cal, Some(N42), "Coefficients").as_deref()).map(|a| a.to_vec());
+
+    let mut e_pts: Vec<f64> = Vec::new();
+    let mut c_pts: Vec<f64> = Vec::new();
+    for dp in descendants(cal, Some(N42), "DataPoint") {
+        e_pts.push(get_float(dp, Some(N42), "Energy"));
+        c_pts.push(get_float(dp, Some(N42), "Channel"));
+    }
+    let date =
+        get_text(cal, Some(N42), "Date").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
+    (
+        Some(order),
+        coeffs,
+        if e_pts.is_empty() { None } else { Some(e_pts) },
+        if c_pts.is_empty() { None } else { Some(c_pts) },
+        date,
+    )
+}
+
+fn parse_instrument_efficiency(instrument: Node<'_, '_>) -> ParsedEfficiency {
+    let Some(eff) = child(instrument, Some(N42), "Efficiency") else {
+        return (None, None, None, None, None, None);
+    };
+    let fn_name: Option<EfficiencySignature> =
+        get_text(eff, Some(N42), "Function").and_then(|t| t.parse::<EfficiencySignature>().ok());
+
+    let means = parse_array_opt(get_text(eff, Some(N42), "Parameters").as_deref());
+    let uncerts = parse_array_opt(get_text(eff, Some(N42), "ParametersUncertainty").as_deref());
+    let params = combine_quantity_pairs(means, uncerts, dimensionless);
+    let created = get_text(eff, Some(N42), "CreatedTS")
+        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
+    let desc = get_text(eff, Some(N42), "Description");
+
+    let mut eff_pts: Vec<Quantity> = Vec::new();
+    let mut e_pts: Vec<f64> = Vec::new();
+    for dp in descendants(eff, Some(N42), "DataPoint") {
+        let v = get_float(dp, Some(N42), "Efficiency");
+        let vu = get_float(dp, Some(N42), "EfficiencyUncertainty");
+        let e = get_float(dp, Some(N42), "Energy");
+        eff_pts.push(Quantity::new(v, vu, dimensionless()));
+        e_pts.push(e);
+    }
+    (
+        fn_name,
+        params,
+        if eff_pts.is_empty() {
+            None
+        } else {
+            Some(eff_pts)
+        },
+        if e_pts.is_empty() { None } else { Some(e_pts) },
+        created,
+        desc,
+    )
+}
+
+fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
+    let Some(res) = child(instrument, Some(N42), "Resolution") else {
+        return (None, None, None, None, None);
+    };
+    let fn_name: Option<ResolutionSignature> =
+        get_text(res, Some(N42), "Function").and_then(|t| t.parse::<ResolutionSignature>().ok());
+
+    let params =
+        parse_array_opt(get_text(res, Some(N42), "Parameters").as_deref()).map(|a| a.to_vec());
+    let created = get_text(res, Some(N42), "CreatedTS")
+        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
+
+    let mut fwhm: Vec<Quantity> = Vec::new();
+    let mut e_pts: Vec<f64> = Vec::new();
+    for dp in descendants(res, Some(N42), "DataPoint") {
+        let f = get_float(dp, Some(N42), "FWHM");
+        let fu = get_float(dp, Some(N42), "FWHMUncertainty");
+        let e = get_float(dp, Some(N42), "Energy");
+        fwhm.push(Quantity::new(f, fu, kev()));
+        e_pts.push(e);
+    }
+    (
+        fn_name,
+        params,
+        if fwhm.is_empty() { None } else { Some(fwhm) },
+        if e_pts.is_empty() { None } else { Some(e_pts) },
+        created,
+    )
+}
+
 impl XmlParser {
+    // -----------------------------------------------------------------------
+    // Instrument
+    // -----------------------------------------------------------------------
+
+    fn parse_instrument(ext_root: Node<'_, '_>) -> XmlParserResult<Option<InstrumentData>> {
+        let Some(instrument) = descendant(ext_root, Some(N42), "Instrument") else {
+            return Ok(None);
+        };
+
+        let is_generic = instrument
+            .attribute("generic_instrument")
+            .and_then(str_to_bool)
+            .unwrap_or(false);
+
+        // Shared fields
+        let model = get_text(instrument, Some(N42), "Model").unwrap_or_default();
+        let manufacturer = get_text(instrument, Some(N42), "Manufacturer").unwrap_or_default();
+        let detector_type = get_text(instrument, Some(N42), "DetectorType").unwrap_or_default();
+        let detector_material = get_text(instrument, Some(N42), "DetectorMaterial");
+        let detector_shape = get_text(instrument, Some(N42), "DetectorShape");
+        let remark = get_text(instrument, Some(N42), "Remark").unwrap_or_default();
+
+        let dims = combine_dims(
+            parse_array_opt(get_text(instrument, Some(N42), "DetectorDimensions").as_deref()),
+            parse_array_opt(
+                get_text(instrument, Some(N42), "DetectorDimensionsUncertainty").as_deref(),
+            ),
+            cm,
+        );
+
+        // Resolution
+        let (res_fn, res_params, res_fwhm, res_e, res_created) =
+            parse_instrument_resolution(instrument);
+
+        // Efficiency
+        let (eff_fn, eff_params, eff_points, eff_e_pts, eff_created, eff_desc) =
+            parse_instrument_efficiency(instrument);
+
+        let generic = GenericInstrument {
+            model,
+            manufacturer,
+            detector_type,
+            detector_material,
+            detector_shape,
+            detector_dimensions_cm: dims,
+            resolution_fn: res_fn,
+            resolution_params: res_params,
+            resolution_e_points: res_e,
+            resolution_fwhm_points: res_fwhm,
+            resolution_created: res_created,
+            int_efficiency_fn: eff_fn,
+            int_efficiency_params: eff_params,
+            int_efficiency_e_points: eff_e_pts,
+            int_efficiency_eff_points: eff_points,
+            int_efficiency_created: eff_created,
+            int_efficiency_description: eff_desc,
+            response_matrix: None,
+            response_matrix_shape: None,
+            remark,
+        };
+
+        if is_generic {
+            return Ok(Some(InstrumentData::Generic(generic)));
+        }
+
+        // Unique-only fields
+        let name = get_text(instrument, Some(N42), "Name").unwrap_or_default();
+        let (poly_order, coeffs, cal_e_pts, cal_c_pts, cal_date) =
+            parse_instrument_calibration(instrument);
+
+        Ok(Some(InstrumentData::Unique(UniqueInstrument {
+            name,
+            calibration_poly_order: poly_order,
+            calibration_coefficients: coeffs,
+            calibration_energy_points: cal_e_pts,
+            calibration_channel_points: cal_c_pts,
+            calibration_date: cal_date,
+            generic,
+        })))
+    }
+
     pub(super) fn parse_n42(
         root: Node<'_, '_>,
         name: &str,
@@ -263,204 +463,4 @@ impl XmlParser {
 
         (peaks, peak_data)
     }
-
-    // -----------------------------------------------------------------------
-    // Instrument
-    // -----------------------------------------------------------------------
-
-    fn parse_instrument(ext_root: Node<'_, '_>) -> XmlParserResult<Option<InstrumentData>> {
-        let Some(instrument) = descendant(ext_root, Some(N42), "Instrument") else {
-            return Ok(None);
-        };
-
-        let is_generic = instrument
-            .attribute("generic_instrument")
-            .and_then(str_to_bool)
-            .unwrap_or(false);
-
-        // Shared fields
-        let model = get_text(instrument, Some(N42), "Model").unwrap_or_default();
-        let manufacturer = get_text(instrument, Some(N42), "Manufacturer").unwrap_or_default();
-        let detector_type = get_text(instrument, Some(N42), "DetectorType").unwrap_or_default();
-        let detector_material = get_text(instrument, Some(N42), "DetectorMaterial");
-        let detector_shape = get_text(instrument, Some(N42), "DetectorShape");
-        let remark = get_text(instrument, Some(N42), "Remark").unwrap_or_default();
-
-        let dims = combine_dims(
-            parse_array_opt(get_text(instrument, Some(N42), "DetectorDimensions").as_deref()),
-            parse_array_opt(
-                get_text(instrument, Some(N42), "DetectorDimensionsUncertainty").as_deref(),
-            ),
-            cm,
-        );
-
-        // Resolution
-        let (res_fn, res_params, res_fwhm, res_e, res_created) =
-            parse_instrument_resolution(instrument);
-
-        // Efficiency
-        let (eff_fn, eff_params, eff_points, eff_e_pts, eff_created, eff_desc) =
-            parse_instrument_efficiency(instrument);
-
-        let generic = GenericInstrument {
-            model,
-            manufacturer,
-            detector_type,
-            detector_material,
-            detector_shape,
-            detector_dimensions_cm: dims,
-            resolution_fn: res_fn,
-            resolution_params: res_params,
-            resolution_e_points: res_e,
-            resolution_fwhm_points: res_fwhm,
-            resolution_created: res_created,
-            int_efficiency_fn: eff_fn,
-            int_efficiency_params: eff_params,
-            int_efficiency_e_points: eff_e_pts,
-            int_efficiency_eff_points: eff_points,
-            int_efficiency_created: eff_created,
-            int_efficiency_description: eff_desc,
-            response_matrix: None,
-            response_matrix_shape: None,
-            remark,
-        };
-
-        if is_generic {
-            return Ok(Some(InstrumentData::Generic(generic)));
-        }
-
-        // Unique-only fields
-        let name = get_text(instrument, Some(N42), "Name").unwrap_or_default();
-        let (poly_order, coeffs, cal_e_pts, cal_c_pts, cal_date) =
-            parse_instrument_calibration(instrument);
-
-        Ok(Some(InstrumentData::Unique(UniqueInstrument {
-            name,
-            calibration_poly_order: poly_order,
-            calibration_coefficients: coeffs,
-            calibration_energy_points: cal_e_pts,
-            calibration_channel_points: cal_c_pts,
-            calibration_date: cal_date,
-            generic,
-        })))
-    }
-}
-
-type ParsedResolution = (
-    Option<ResolutionSignature>,
-    Option<Vec<f64>>,
-    Option<Vec<Quantity>>,
-    Option<Vec<f64>>,
-    Option<jiff::ZonedDateTime>,
-);
-
-fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
-    let Some(res) = child(instrument, Some(N42), "Resolution") else {
-        return (None, None, None, None, None);
-    };
-    let fn_name: Option<ResolutionSignature> =
-        get_text(res, Some(N42), "Function").and_then(|t| t.parse::<ResolutionSignature>().ok());
-
-    let params =
-        parse_array_opt(get_text(res, Some(N42), "Parameters").as_deref()).map(|a| a.to_vec());
-    let created = get_text(res, Some(N42), "CreatedTS")
-        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
-
-    let mut fwhm: Vec<Quantity> = Vec::new();
-    let mut e_pts: Vec<f64> = Vec::new();
-    for dp in descendants(res, Some(N42), "DataPoint") {
-        let f = get_float(dp, Some(N42), "FWHM");
-        let fu = get_float(dp, Some(N42), "FWHMUncertainty");
-        let e = get_float(dp, Some(N42), "Energy");
-        fwhm.push(Quantity::new(f, fu, kev()));
-        e_pts.push(e);
-    }
-    (
-        fn_name,
-        params,
-        if fwhm.is_empty() { None } else { Some(fwhm) },
-        if e_pts.is_empty() { None } else { Some(e_pts) },
-        created,
-    )
-}
-
-type ParsedEfficiency = (
-    Option<EfficiencySignature>,
-    Option<Vec<Quantity>>,
-    Option<Vec<Quantity>>,
-    Option<Vec<f64>>,
-    Option<jiff::ZonedDateTime>,
-    Option<String>,
-);
-
-fn parse_instrument_efficiency(instrument: Node<'_, '_>) -> ParsedEfficiency {
-    let Some(eff) = child(instrument, Some(N42), "Efficiency") else {
-        return (None, None, None, None, None, None);
-    };
-    let fn_name: Option<EfficiencySignature> =
-        get_text(eff, Some(N42), "Function").and_then(|t| t.parse::<EfficiencySignature>().ok());
-
-    let means = parse_array_opt(get_text(eff, Some(N42), "Parameters").as_deref());
-    let uncerts = parse_array_opt(get_text(eff, Some(N42), "ParametersUncertainty").as_deref());
-    let params = combine_quantity_pairs(means, uncerts, dimensionless);
-    let created = get_text(eff, Some(N42), "CreatedTS")
-        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
-    let desc = get_text(eff, Some(N42), "Description");
-
-    let mut eff_pts: Vec<Quantity> = Vec::new();
-    let mut e_pts: Vec<f64> = Vec::new();
-    for dp in descendants(eff, Some(N42), "DataPoint") {
-        let v = get_float(dp, Some(N42), "Efficiency");
-        let vu = get_float(dp, Some(N42), "EfficiencyUncertainty");
-        let e = get_float(dp, Some(N42), "Energy");
-        eff_pts.push(Quantity::new(v, vu, dimensionless()));
-        e_pts.push(e);
-    }
-    (
-        fn_name,
-        params,
-        if eff_pts.is_empty() {
-            None
-        } else {
-            Some(eff_pts)
-        },
-        if e_pts.is_empty() { None } else { Some(e_pts) },
-        created,
-        desc,
-    )
-}
-
-type ParsedCalibration = (
-    Option<u32>,
-    Option<Vec<f64>>,
-    Option<Vec<f64>>,
-    Option<Vec<f64>>,
-    Option<jiff::ZonedDateTime>,
-);
-
-fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
-    let Some(cal) = child(instrument, Some(N42), "Calibration") else {
-        return (None, None, None, None, None);
-    };
-    let order = get_text(cal, Some(N42), "PolynomialOrder")
-        .and_then(|t| t.parse::<u32>().ok())
-        .unwrap_or(1);
-    let coeffs =
-        parse_array_opt(get_text(cal, Some(N42), "Coefficients").as_deref()).map(|a| a.to_vec());
-
-    let mut e_pts: Vec<f64> = Vec::new();
-    let mut c_pts: Vec<f64> = Vec::new();
-    for dp in descendants(cal, Some(N42), "DataPoint") {
-        e_pts.push(get_float(dp, Some(N42), "Energy"));
-        c_pts.push(get_float(dp, Some(N42), "Channel"));
-    }
-    let date =
-        get_text(cal, Some(N42), "Date").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
-    (
-        Some(order),
-        coeffs,
-        if e_pts.is_empty() { None } else { Some(e_pts) },
-        if c_pts.is_empty() { None } else { Some(c_pts) },
-        date,
-    )
 }

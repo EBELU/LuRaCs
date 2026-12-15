@@ -5,93 +5,6 @@ use serde::{Deserialize, Serialize};
 use super::quantity_helper::{kev, opt_quantity_serde, percent};
 
 // ---------------------------------------------------------------------------
-// Emission (owned, deserializable ROI attachment)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Emission {
-    /// `None` for placeholder / annihilation emissions, where there is no
-    /// single parent nuclide.
-    pub parent_nuclide: Option<NuclideId>,
-
-    /// Energy in keV, with uncertainty folded in.
-    #[serde(with = "opt_quantity_serde::kev")]
-    pub energy_kev: Option<Quantity>,
-
-    /// Intensity as percent, with uncertainty folded in.
-    #[serde(with = "opt_quantity_serde::percent")]
-    pub intensity_percent: Option<Quantity>,
-
-    pub r#type: Option<EmissionKind>,
-}
-
-impl Emission {
-    /// Placeholder equivalent to Python's `EmptyEmission`.
-    pub const fn empty() -> Self {
-        Self {
-            parent_nuclide: None,
-            energy_kev: None,
-            intensity_percent: None,
-            r#type: None,
-        }
-    }
-
-    /// Equivalent to Python's `AnnihilationEmission`.
-    pub fn annihilation() -> Self {
-        Self {
-            parent_nuclide: None,
-            energy_kev: Some(Quantity::new(511.0, 1.0, kev())),
-            intensity_percent: Some(Quantity::new(100.0, 1.0, percent())),
-            r#type: Some(EmissionKind::Annihilation),
-        }
-    }
-
-    /// True if this emission is a photon (`Gamma`, `XRay`, or `Annihilation`).
-    pub fn is_photon(&self) -> bool {
-        self.r#type.is_some_and(EmissionKind::is_photon)
-    }
-
-    /// True if this emission is a 511 keV annihilation line.
-    pub fn is_annihilation(&self) -> bool {
-        self.r#type == Some(EmissionKind::Annihilation)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// EmissionSummary (lightweight Copy view across embedded & custom nuclides)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EmissionSummary {
-    pub energy_kev: Uncertain<f64>,
-    pub intensity_pct: Uncertain<f64>,
-    pub kind: Option<EmissionKind>,
-}
-
-impl EmissionSummary {
-    pub fn is_photon(self) -> bool {
-        self.kind.is_some_and(EmissionKind::is_photon)
-    }
-
-    pub fn to_emission(self, parent: NuclideId) -> Emission {
-        Emission {
-            parent_nuclide: Some(parent),
-            energy_kev: Some(Quantity::new(
-                self.energy_kev.value,
-                self.energy_kev.uncertainty.unwrap_or(0.0),
-                kev(),
-            )),
-            intensity_percent: Some(Quantity::new(
-                self.intensity_pct.value,
-                self.intensity_pct.uncertainty.unwrap_or(0.0),
-                percent(),
-            )),
-            r#type: self.kind,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // CustomNuclide (optional runtime JSON override on top of iridium::DecayDb)
 // ---------------------------------------------------------------------------
 
@@ -118,6 +31,38 @@ pub struct CustomNuclide {
 }
 
 // ---------------------------------------------------------------------------
+// Emission (owned, deserializable ROI attachment)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Emission {
+    /// `None` for placeholder / annihilation emissions, where there is no
+    /// single parent nuclide.
+    pub parent_nuclide: Option<NuclideId>,
+
+    /// Energy in keV, with uncertainty folded in.
+    #[serde(with = "opt_quantity_serde::kev")]
+    pub energy_kev: Option<Quantity>,
+
+    /// Intensity as percent, with uncertainty folded in.
+    #[serde(with = "opt_quantity_serde::percent")]
+    pub intensity_percent: Option<Quantity>,
+
+    pub r#type: Option<EmissionKind>,
+}
+
+// ---------------------------------------------------------------------------
+// EmissionSummary (lightweight Copy view across embedded & custom nuclides)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmissionSummary {
+    pub energy_kev: Uncertain<f64>,
+    pub intensity_pct: Uncertain<f64>,
+    pub kind: Option<EmissionKind>,
+}
+
+// ---------------------------------------------------------------------------
 // NuclideView (zero-copy facade over iridium::NuclideRecordRef & CustomNuclide)
 // ---------------------------------------------------------------------------
 
@@ -127,25 +72,66 @@ pub enum NuclideView<'a> {
     Custom(&'a CustomNuclide),
 }
 
+impl Emission {
+    /// Equivalent to Python's `AnnihilationEmission`.
+    pub fn annihilation() -> Self {
+        Self {
+            parent_nuclide: None,
+            energy_kev: Some(Quantity::new(511.0, 1.0, kev())),
+            intensity_percent: Some(Quantity::new(100.0, 1.0, percent())),
+            r#type: Some(EmissionKind::Annihilation),
+        }
+    }
+
+    /// Placeholder equivalent to Python's `EmptyEmission`.
+    pub const fn empty() -> Self {
+        Self {
+            parent_nuclide: None,
+            energy_kev: None,
+            intensity_percent: None,
+            r#type: None,
+        }
+    }
+
+    /// True if this emission is a 511 keV annihilation line.
+    pub fn is_annihilation(&self) -> bool {
+        self.r#type == Some(EmissionKind::Annihilation)
+    }
+
+    /// True if this emission is a photon (`Gamma`, `XRay`, or `Annihilation`).
+    pub fn is_photon(&self) -> bool {
+        self.r#type.is_some_and(EmissionKind::is_photon)
+    }
+}
+
+impl EmissionSummary {
+    pub fn is_photon(self) -> bool {
+        self.kind.is_some_and(EmissionKind::is_photon)
+    }
+
+    pub fn to_emission(self, parent: NuclideId) -> Emission {
+        Emission {
+            parent_nuclide: Some(parent),
+            energy_kev: Some(Quantity::new(
+                self.energy_kev.value,
+                self.energy_kev.uncertainty.unwrap_or(0.0),
+                kev(),
+            )),
+            intensity_percent: Some(Quantity::new(
+                self.intensity_pct.value,
+                self.intensity_pct.uncertainty.unwrap_or(0.0),
+                percent(),
+            )),
+            r#type: self.kind,
+        }
+    }
+}
+
 impl<'a> NuclideView<'a> {
-    pub const fn id(&self) -> NuclideId {
+    pub const fn as_embedded(&self) -> Option<NuclideRecordRef<'a>> {
         match self {
-            Self::Embedded(rec) => rec.id(),
-            Self::Custom(c) => c.nuclide,
-        }
-    }
-
-    pub const fn element(&self) -> Element {
-        match self {
-            Self::Embedded(rec) => rec.id().element(),
-            Self::Custom(c) => c.element,
-        }
-    }
-
-    pub const fn source(&self) -> DataSource {
-        match self {
-            Self::Embedded(rec) => rec.source(),
-            Self::Custom(_) => DataSource::Ensdf,
+            Self::Embedded(rec) => Some(*rec),
+            Self::Custom(_) => None,
         }
     }
 
@@ -156,24 +142,25 @@ impl<'a> NuclideView<'a> {
         }
     }
 
-    pub const fn half_life_s(&self) -> Uncertain<f64> {
+    /// Return decay daughters as `(daughter_id, mode_str, branching_pct)`.
+    pub fn daughters(&self) -> Vec<(NuclideId, &'a str, f64)> {
         match self {
-            Self::Embedded(rec) => rec.half_life_s(),
-            Self::Custom(c) => c.half_life_s,
+            Self::Embedded(rec) => rec
+                .daughters()
+                .filter_map(|b| Some((b.daughter?, b.mode, b.branching_pct)))
+                .collect(),
+            Self::Custom(c) => c
+                .daughters
+                .iter()
+                .map(|(id, mode, br)| (*id, mode.as_str(), *br))
+                .collect(),
         }
     }
 
-    pub const fn specific_activity_bq_per_g(&self) -> Uncertain<f64> {
+    pub const fn element(&self) -> Element {
         match self {
-            Self::Embedded(rec) => rec.specific_activity_bq_per_g(),
-            Self::Custom(c) => c.specific_activity_bq_per_g,
-        }
-    }
-
-    pub const fn as_embedded(&self) -> Option<NuclideRecordRef<'a>> {
-        match self {
-            Self::Embedded(rec) => Some(*rec),
-            Self::Custom(_) => None,
+            Self::Embedded(rec) => rec.id().element(),
+            Self::Custom(c) => c.element,
         }
     }
 
@@ -181,20 +168,6 @@ impl<'a> NuclideView<'a> {
         match self {
             Self::Embedded(rec) => rec.emissions().len(),
             Self::Custom(c) => c.emissions.len(),
-        }
-    }
-
-    pub fn has_photons(&self) -> bool {
-        match self {
-            Self::Embedded(rec) => rec.has_photons(),
-            Self::Custom(c) => c.emissions.iter().any(Emission::is_photon),
-        }
-    }
-
-    pub fn has_emission_kind(&self, kind: EmissionKind) -> bool {
-        match self {
-            Self::Embedded(rec) => rec.has_emission_kind(kind),
-            Self::Custom(c) => c.emissions.iter().any(|e| e.r#type == Some(kind)),
         }
     }
 
@@ -227,18 +200,45 @@ impl<'a> NuclideView<'a> {
         }
     }
 
-    /// Return decay daughters as `(daughter_id, mode_str, branching_pct)`.
-    pub fn daughters(&self) -> Vec<(NuclideId, &'a str, f64)> {
+    pub const fn half_life_s(&self) -> Uncertain<f64> {
         match self {
-            Self::Embedded(rec) => rec
-                .daughters()
-                .filter_map(|b| Some((b.daughter?, b.mode, b.branching_pct)))
-                .collect(),
-            Self::Custom(c) => c
-                .daughters
-                .iter()
-                .map(|(id, mode, br)| (*id, mode.as_str(), *br))
-                .collect(),
+            Self::Embedded(rec) => rec.half_life_s(),
+            Self::Custom(c) => c.half_life_s,
+        }
+    }
+
+    pub fn has_emission_kind(&self, kind: EmissionKind) -> bool {
+        match self {
+            Self::Embedded(rec) => rec.has_emission_kind(kind),
+            Self::Custom(c) => c.emissions.iter().any(|e| e.r#type == Some(kind)),
+        }
+    }
+
+    pub fn has_photons(&self) -> bool {
+        match self {
+            Self::Embedded(rec) => rec.has_photons(),
+            Self::Custom(c) => c.emissions.iter().any(Emission::is_photon),
+        }
+    }
+
+    pub const fn id(&self) -> NuclideId {
+        match self {
+            Self::Embedded(rec) => rec.id(),
+            Self::Custom(c) => c.nuclide,
+        }
+    }
+
+    pub const fn source(&self) -> DataSource {
+        match self {
+            Self::Embedded(rec) => rec.source(),
+            Self::Custom(_) => DataSource::Ensdf,
+        }
+    }
+
+    pub const fn specific_activity_bq_per_g(&self) -> Uncertain<f64> {
+        match self {
+            Self::Embedded(rec) => rec.specific_activity_bq_per_g(),
+            Self::Custom(c) => c.specific_activity_bq_per_g,
         }
     }
 }

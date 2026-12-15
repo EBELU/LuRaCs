@@ -1,227 +1,30 @@
 use super::*;
-use luracs_core::theme::ColorScheme;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use luracs_core::settings::{PathOverrides, Paths};
+use luracs_core::theme::ColorScheme;
 use luracs_core::theme::ThemeRegistry;
 
 #[test]
-fn test_settings_dialog_kittest_sections_and_helpers() {
-    assert_eq!(DrawMode::from_flags(true, false), DrawMode::Pen);
-    assert_eq!(DrawMode::from_flags(false, true), DrawMode::Brush);
-    assert_eq!(DrawMode::from_flags(true, true), DrawMode::Both);
-    assert_eq!(DrawMode::Pen.to_flags(), (true, false));
-    assert_eq!(DrawMode::Brush.to_flags(), (false, true));
-    assert_eq!(DrawMode::Both.to_flags(), (true, true));
-    assert_eq!(color_scheme_label(ColorScheme::Mpl), "Matplotlib");
-    assert_eq!(color_scheme_label(ColorScheme::LibreOffice), "LibreOffice");
-    assert_eq!(color_scheme_label(ColorScheme::Catppuccin), "Catppuccin");
+fn os_close_reverts_active_live_preview_after_discard_confirmation() {
+    use crate::theme_egui::apply_startup_theme;
+    use luracs_ui_theme::{Scheme, tokens_from_ctx};
 
-    let dir = std::env::temp_dir().join("luracs_test_settings_dlg");
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_settings_os_close_revert_{}",
+        std::process::id()
+    ));
     drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
-    let paths = Paths::with_overrides(
-        PathOverrides::new()
-            .base(std::path::PathBuf::from(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../.."
-            )))
-            .config(dir.join("cfg"))
-            .appdata(dir.join("app"))
-            .last_opened_dir(dir.clone()),
-    )
-    .unwrap();
-    let settings = Settings::builder().paths(paths).build().unwrap();
-    let dlg = SettingsDialog::new_with(&settings);
-
-    let registry = ThemeRegistry::with_builtins();
-
-    let mut harness = Harness::builder()
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, (dlg, reg): &mut (SettingsDialog, ThemeRegistry)| {
-                egui::ScrollArea::vertical()
-                    .id_salt("settings_test_sections_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        dlg.render_sections_with_registry(reg, ui);
-                    });
-            },
-            (dlg, registry),
-        );
-    harness.run();
-    assert!(harness.query_all_by_label("Theme").next().is_some());
-    assert!(harness.query_by_label("Plotting").is_some());
-    assert!(harness.query_by_label("Logging").is_some());
-
-    // Toggle DrawMode radio buttons
-    harness.get_by_label("Pen").click();
-    harness.run();
-    assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Pen);
-    harness.get_by_label("Brush").click();
-    harness.run();
-    assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Brush);
-
-    luracs_ui_theme::apply_tokens_to_ctx(
-        &harness.ctx,
-        &luracs_ui_theme::tokens_from_ctx(&harness.ctx),
-        16.0,
-    );
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn test_settings_dialog_two_pane_connected_detectors_isolation_and_disconnect() {
-    use luracs_clients::driver::hv_and_amp_schema;
-    use luracs_clients::link::MockLink;
-    use luracs_clients::{
-        ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
-        DeviceKind, PollConfig, SettingValue, SupportedSetting, register_driver,
-    };
-
-    struct TwoPaneDriver(DeviceInfo);
-    #[async_trait::async_trait]
-    impl DeviceDriver for TwoPaneDriver {
-        fn info(&self) -> DeviceInfo {
-            self.0.clone()
-        }
-        async fn read_realtime(
-            &self,
-        ) -> Result<luracs_clients::WrappedRealTimePackage, DeviceError> {
-            Ok(luracs_clients::WrappedRealTimePackage::default())
-        }
-        async fn read_status(
-            &self,
-        ) -> Result<luracs_clients::WrappedStatusPackage, DeviceError> {
-            Ok(luracs_clients::WrappedStatusPackage::default())
-        }
-        async fn read_spectrum(
-            &self,
-        ) -> Result<luracs_clients::WrappedSpectrumPackage, DeviceError> {
-            Ok(luracs_clients::WrappedSpectrumPackage::default())
-        }
-    }
-
-    register_driver("TwoPaneDigiBase", |addr, conn| {
-        let name = match addr {
-            DeviceAddress::Other(s) => s,
-            _ => "TwoPaneDigiBase".into(),
-        };
-        Ok(ConnectedDriver {
-            driver: Box::new(TwoPaneDriver(DeviceInfo {
-                name,
-                model: "digiBase".into(),
-                kind: DeviceKind::DigiBase,
-                channels: 1024,
-                connection_type: conn,
-                supported_settings: vec![SupportedSetting::HvAndAmp],
-                settings_schema: hv_and_amp_schema(1200.0, 0.5, 2.0, 1024),
-            })),
-            link: Box::new(MockLink::usb_mock("MOCK:TwoPane")),
-        })
-    });
-
-    let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
-    let j1 = rm.add_device(
-        DeviceAddress::Other("DigiA".into()),
-        DeviceKind::Custom("TwoPaneDigiBase".into()),
-        ConnectionType::Usb,
-    );
-    let j2 = rm.add_device(
-        DeviceAddress::Other("DigiB".into()),
-        DeviceKind::Custom("TwoPaneDigiBase".into()),
-        ConnectionType::Usb,
-    );
-    rm.runtime_handle().block_on(async {
-        j1.await.unwrap();
-        j2.await.unwrap();
-    });
-
-    let mut dlg = SettingsDialog::new();
-    dlg.selected_nav = SettingsNavSelection::Detector("DigiA".into());
-    let reg = ThemeRegistry::with_builtins();
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(660.0, 520.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, (dlg, reg, rm): &mut (SettingsDialog, ThemeRegistry, RunManager)| {
-                dlg.render_two_pane_content(ui, reg, rm, Path::new("layouts.json"), false);
-            },
-            (dlg, reg, rm),
-        );
-    harness.run();
-
-    // Both connected detectors appear as separate sidebar entries, and DigiA's HV controls render.
-    assert!(harness.query_by_label("DigiA (digiBase)").is_some());
-    assert!(harness.query_by_label("DigiB (digiBase)").is_some());
-    assert!(harness.query_by_label("High Voltage").is_some());
-
-    // Initial render of DigiA's settings pane queues RefreshSettings via AppCommand.
-    let initial_cmds = harness.state_mut().0.gui_actions.drain();
-    assert!(initial_cmds.iter().any(|act| matches!(
-        act,
-        crate::gui::GuiAction::Command(cmd)
-            if matches!(
-                cmd.as_ref(),
-                luracs_core::AppCommand::SendDeviceCommand {
-                    name,
-                    command: luracs_clients::DeviceCommand::RefreshSettings,
-                } if name == "DigiA"
-            )
-    )));
-
-    // Mutate DigiA's draft and switch to DigiB -> DigiB must remain isolated at default.
-    harness
-        .state_mut()
-        .0
-        .device_drafts
-        .get_mut("DigiA")
-        .unwrap()
-        .values
-        .insert("hv_volts".into(), SettingValue::Float(750.0));
-    harness.get_by_label("DigiB (digiBase)").click();
-    harness.run();
-    assert_eq!(
-        harness.state().0.selected_nav,
-        SettingsNavSelection::Detector("DigiB".into())
-    );
-    assert_eq!(
-        harness.state().0.device_drafts["DigiB"]
-            .values
-            .get("hv_volts"),
-        Some(&SettingValue::Float(0.0))
-    );
-
-    // Disconnecting the active detector cleanly falls back to Application(Theme) and prunes draft.
-    harness
-        .state_mut()
-        .2
-        .remove_device("DigiB".to_string(), false);
-    harness.run();
-    assert_eq!(
-        harness.state().0.selected_nav,
-        SettingsNavSelection::App(AppSettingsSection::Theme)
-    );
-    assert!(!harness.state().0.device_drafts.contains_key("DigiB"));
-}
-
-#[test]
-fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
-    use crate::app::tests::make_headless_app;
-    use egui_kittest::kittest::NodeT;
-
-    let dir = std::env::temp_dir().join("luracs_settings_t9_test");
-    drop(std::fs::remove_dir_all(&dir));
-    let app = make_headless_app(&dir);
-
+    let app = crate::app::tests::make_headless_app(&dir);
+    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
     let mut dlg = SettingsDialog::new();
     dlg.open_with(&app.core.settings.read_settings());
 
-    struct State {
+    struct HarnessState {
         dlg: SettingsDialog,
         app: crate::app::EguiApp,
-        modal_stack: Vec<Modal>,
+        modals: Vec<Modal>,
     }
 
     let mut harness = Harness::builder()
@@ -229,69 +32,58 @@ fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
         .with_max_steps(10)
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, st: &mut State| {
+            |ui, st: &mut HarnessState| {
                 st.dlg.render(
                     ui,
                     &st.app.core.settings,
                     st.app.core.theme_manager().unwrap(),
                     st.app.core.run_manager(),
-                    &mut st.modal_stack,
+                    &mut st.modals,
                 );
             },
-            State {
+            HarnessState {
                 dlg,
                 app,
-                modal_stack: Vec::new(),
+                modals: Vec::new(),
             },
         );
+
+    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
     harness.run();
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
 
-    // 1. Apply must be disabled when !dirty.
-    let apply_btn = harness.get_by_label("Apply");
-    assert!(
-        apply_btn.accesskit_node().is_disabled(),
-        "Apply button must be disabled when settings are not dirty"
-    );
-
-    // 2. Sidebar and content render inside [720, 560] with resizable Split::horizontal
-    // (no collapsible header toggle; heading + separator) and sidebar width clamped to [150, 220].
-    let sidebar_w = harness.state().dlg.last_sidebar_rect.width();
-    assert!(
-        (150.0..=220.0).contains(&sidebar_w),
-        "settings sidebar width ({sidebar_w}) must be clamped within [150, 220]"
-    );
-    harness.get_by_label("Plotting").click();
+    // Trigger a live preview change.
+    harness.get_by_label("Quiet").click();
     harness.run();
-    assert_eq!(
-        harness.state().dlg.selected_nav,
-        SettingsNavSelection::App(AppSettingsSection::Plotting)
-    );
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert!(harness.state().dlg.has_live_preview());
 
-    // 3. Mutating a setting enables Apply.
-    harness.get_by_label("Tabbed spectrum view").click();
+    // Simulate OS window close (×) -> opens discard modal.
+    let settings_vp = egui::ViewportId::from_hash_of(VIEWPORT_ID);
+    harness
+        .input_mut()
+        .viewports
+        .entry(settings_vp)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+    harness
+        .input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
     harness.run();
-    let apply_btn = harness.get_by_label("Apply");
-    assert!(
-        !apply_btn.accesskit_node().is_disabled(),
-        "Apply button must be enabled when settings are dirty"
-    );
+    assert!(harness.state().dlg.open);
+    assert_eq!(harness.state().modals.len(), 1);
 
-    // 4. Escape does not close while dirty; after Apply (clean), Escape closes via ViewportShell.
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    assert!(
-        harness.state().dlg.open,
-        "Escape must not close Settings while dirty"
-    );
-
-    harness.get_by_label("Apply").click();
+    // Confirm discard -> closes dialog and reverts live preview to Flat.
+    harness.get_by_label("OK").click();
     harness.run();
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    assert!(
-        !harness.state().dlg.open,
-        "Escape must close Settings via ViewportShell when clean"
-    );
+    assert!(!harness.state().dlg.open);
+    assert!(!harness.state().dlg.has_live_preview());
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
 
     drop(std::fs::remove_dir_all(&dir));
 }
@@ -380,210 +172,21 @@ fn repeated_os_close_while_dirty_does_not_push_duplicate_discard_modal() {
 }
 
 #[test]
-fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply() {
-    use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_theme::{Brightness, tokens_from_ctx};
-
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_settings_reselect_tone_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let app = crate::app::tests::make_headless_app(&dir);
-    {
-        let mut s = app.core.settings.write_settings();
-        s.theme.craft_brightness = Some("dark".to_owned());
-    }
-    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
-    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
-    let mut dlg = SettingsDialog::new();
-    dlg.open_with(&app.core.settings.read_settings());
-
-    struct HarnessState {
-        dlg: SettingsDialog,
-        app: crate::app::EguiApp,
-        modals: Vec<Modal>,
-    }
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(720.0, 560.0))
-        .with_max_steps(10)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut HarnessState| {
-                st.dlg.render(
-                    ui,
-                    &st.app.core.settings,
-                    st.app.core.theme_manager().unwrap(),
-                    st.app.core.run_manager(),
-                    &mut st.modals,
-                );
-            },
-            HarnessState {
-                dlg,
-                app,
-                modals: Vec::new(),
-            },
-        );
-
-    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
-    harness.run();
-    assert_eq!(
-        harness.state().dlg.draft.appearance.brightness,
-        Some(Brightness::Dark)
-    );
-
-    // 1. Switch Theme to Catppuccin Latte -> clears Craft Tone to None for live preview.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme")
-        .click();
-    harness.run();
-    harness.get_by_label("Catppuccin Latte").click();
-    harness.run();
-    assert_eq!(harness.state().dlg.draft.appearance.brightness, None);
-
-    // 2. Explicitly re-select the SAME Craft Tone (Dark) that was originally committed.
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Craft Tone")
-        .click();
-    harness.run();
-    harness.get_by_label("Dark").click();
-    harness.run();
-    assert_eq!(
-        harness.state().dlg.draft.appearance.brightness,
-        Some(Brightness::Dark)
-    );
-    assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Dark);
-
-    // 3. Apply must preserve the user's explicit Dark tone rather than clearing it!
-    harness.get_by_label("Apply").click();
-    harness.run();
-    assert_eq!(
-        harness.state().dlg.draft.appearance.brightness,
-        Some(Brightness::Dark)
-    );
-    assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Dark);
-    assert_eq!(
-        harness
-            .state()
-            .app
-            .core
-            .settings
-            .read_settings()
-            .theme
-            .craft_brightness
-            .as_deref(),
-        Some("dark")
-    );
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn os_close_reverts_active_live_preview_after_discard_confirmation() {
-    use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_theme::{Scheme, tokens_from_ctx};
-
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_settings_os_close_revert_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let app = crate::app::tests::make_headless_app(&dir);
-    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
-    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
-    let mut dlg = SettingsDialog::new();
-    dlg.open_with(&app.core.settings.read_settings());
-
-    struct HarnessState {
-        dlg: SettingsDialog,
-        app: crate::app::EguiApp,
-        modals: Vec<Modal>,
-    }
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(720.0, 560.0))
-        .with_max_steps(10)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut HarnessState| {
-                st.dlg.render(
-                    ui,
-                    &st.app.core.settings,
-                    st.app.core.theme_manager().unwrap(),
-                    st.app.core.run_manager(),
-                    &mut st.modals,
-                );
-            },
-            HarnessState {
-                dlg,
-                app,
-                modals: Vec::new(),
-            },
-        );
-
-    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
-
-    // Trigger a live preview change.
-    harness.get_by_label("Quiet").click();
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
-    assert!(harness.state().dlg.has_live_preview());
-
-    // Simulate OS window close (×) -> opens discard modal.
-    let settings_vp = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-    harness
-        .input_mut()
-        .viewports
-        .entry(settings_vp)
-        .or_default()
-        .events
-        .push(egui::ViewportEvent::Close);
-    harness
-        .input_mut()
-        .viewports
-        .entry(egui::ViewportId::ROOT)
-        .or_default()
-        .events
-        .push(egui::ViewportEvent::Close);
-    harness.run();
-    assert!(harness.state().dlg.open);
-    assert_eq!(harness.state().modals.len(), 1);
-
-    // Confirm discard -> closes dialog and reverts live preview to Flat.
-    harness.get_by_label("OK").click();
-    harness.run();
-    assert!(!harness.state().dlg.open);
-    assert!(!harness.state().dlg.has_live_preview());
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn settings_layouts_section_displays_path_and_emits_actions() {
+fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
     use crate::app::tests::make_headless_app;
-    use crate::gui::GuiAction;
+    use egui_kittest::kittest::NodeT;
 
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_settings_layouts_section_test_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join("luracs_settings_t9_test");
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
-    let expected_path = LayoutStore::layouts_path_from_persistence(
-        &app.core.settings.read_settings().paths.persistence_file,
-    );
 
     let mut dlg = SettingsDialog::new();
     dlg.open_with(&app.core.settings.read_settings());
 
-    struct HarnessState {
+    struct State {
         dlg: SettingsDialog,
         app: crate::app::EguiApp,
-        modals: Vec<Modal>,
+        modal_stack: Vec<Modal>,
     }
 
     let mut harness = Harness::builder()
@@ -591,76 +194,68 @@ fn settings_layouts_section_displays_path_and_emits_actions() {
         .with_max_steps(10)
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, st: &mut HarnessState| {
+            |ui, st: &mut State| {
                 st.dlg.render(
                     ui,
                     &st.app.core.settings,
                     st.app.core.theme_manager().unwrap(),
                     st.app.core.run_manager(),
-                    &mut st.modals,
+                    &mut st.modal_stack,
                 );
             },
-            HarnessState {
+            State {
                 dlg,
                 app,
-                modals: Vec::new(),
+                modal_stack: Vec::new(),
             },
         );
-
     harness.run();
-    harness.get_by_label("Layouts").click();
+
+    // 1. Apply must be disabled when !dirty.
+    let apply_btn = harness.get_by_label("Apply");
+    assert!(
+        apply_btn.accesskit_node().is_disabled(),
+        "Apply button must be disabled when settings are not dirty"
+    );
+
+    // 2. Sidebar and content render inside [720, 560] with resizable Split::horizontal
+    // (no collapsible header toggle; heading + separator) and sidebar width clamped to [150, 220].
+    let sidebar_w = harness.state().dlg.last_sidebar_rect.width();
+    assert!(
+        (150.0..=220.0).contains(&sidebar_w),
+        "settings sidebar width ({sidebar_w}) must be clamped within [150, 220]"
+    );
+    harness.get_by_label("Plotting").click();
     harness.run();
     assert_eq!(
         harness.state().dlg.selected_nav,
-        SettingsNavSelection::App(AppSettingsSection::Layouts)
-    );
-    assert!(
-        harness
-            .query_by_label(expected_path.display().to_string().as_str())
-            .is_some(),
-        "Layouts section must display layouts.json path"
-    );
-    assert!(harness.query_by_label("Export Layouts…").is_some());
-    assert!(harness.query_by_label("Import Layouts…").is_some());
-
-    harness.get_by_label("Reset All Built-in Presets").click();
-    harness.run();
-    let actions = harness.state_mut().dlg.gui_actions.drain();
-    assert!(
-        actions
-            .iter()
-            .any(|a| matches!(a, GuiAction::ResetBuiltInLayouts)),
-        "clicking Reset All Built-in Presets must emit GuiAction::ResetBuiltInLayouts"
+        SettingsNavSelection::App(AppSettingsSection::Plotting)
     );
 
-    let export_path = dir.join("exported_layouts.json");
-    harness
-        .state_mut()
-        .dlg
-        .layout_file_slot
-        .set_ready_for_test(LayoutFileResult::Export(Some(export_path.clone())));
+    // 3. Mutating a setting enables Apply.
+    harness.get_by_label("Tabbed spectrum view").click();
     harness.run();
-    let actions = harness.state_mut().dlg.gui_actions.drain();
+    let apply_btn = harness.get_by_label("Apply");
     assert!(
-        actions
-            .iter()
-            .any(|a| matches!(a, GuiAction::ExportLayouts(p) if p == &export_path)),
-        "completed export file slot must emit GuiAction::ExportLayouts"
+        !apply_btn.accesskit_node().is_disabled(),
+        "Apply button must be enabled when settings are dirty"
     );
 
-    let import_path = dir.join("imported_layouts.json");
-    harness
-        .state_mut()
-        .dlg
-        .layout_file_slot
-        .set_ready_for_test(LayoutFileResult::Import(Some(import_path.clone())));
-    harness.run();
-    let actions = harness.state_mut().dlg.gui_actions.drain();
+    // 4. Escape does not close while dirty; after Apply (clean), Escape closes via ViewportShell.
+    harness.key_press(egui::Key::Escape);
+    harness.step();
     assert!(
-        actions
-            .iter()
-            .any(|a| matches!(a, GuiAction::ImportLayouts(p) if p == &import_path)),
-        "completed import file slot must emit GuiAction::ImportLayouts"
+        harness.state().dlg.open,
+        "Escape must not close Settings while dirty"
+    );
+
+    harness.get_by_label("Apply").click();
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(
+        !harness.state().dlg.open,
+        "Escape must close Settings via ViewportShell when clean"
     );
 
     drop(std::fs::remove_dir_all(&dir));
@@ -880,6 +475,110 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
 }
 
 #[test]
+fn settings_layouts_section_displays_path_and_emits_actions() {
+    use crate::app::tests::make_headless_app;
+    use crate::gui::GuiAction;
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_settings_layouts_section_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+    let expected_path = LayoutStore::layouts_path_from_persistence(
+        &app.core.settings.read_settings().paths.persistence_file,
+    );
+
+    let mut dlg = SettingsDialog::new();
+    dlg.open_with(&app.core.settings.read_settings());
+
+    struct HarnessState {
+        dlg: SettingsDialog,
+        app: crate::app::EguiApp,
+        modals: Vec<Modal>,
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 560.0))
+        .with_max_steps(10)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut HarnessState| {
+                st.dlg.render(
+                    ui,
+                    &st.app.core.settings,
+                    st.app.core.theme_manager().unwrap(),
+                    st.app.core.run_manager(),
+                    &mut st.modals,
+                );
+            },
+            HarnessState {
+                dlg,
+                app,
+                modals: Vec::new(),
+            },
+        );
+
+    harness.run();
+    harness.get_by_label("Layouts").click();
+    harness.run();
+    assert_eq!(
+        harness.state().dlg.selected_nav,
+        SettingsNavSelection::App(AppSettingsSection::Layouts)
+    );
+    assert!(
+        harness
+            .query_by_label(expected_path.display().to_string().as_str())
+            .is_some(),
+        "Layouts section must display layouts.json path"
+    );
+    assert!(harness.query_by_label("Export Layouts…").is_some());
+    assert!(harness.query_by_label("Import Layouts…").is_some());
+
+    harness.get_by_label("Reset All Built-in Presets").click();
+    harness.run();
+    let actions = harness.state_mut().dlg.gui_actions.drain();
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, GuiAction::ResetBuiltInLayouts)),
+        "clicking Reset All Built-in Presets must emit GuiAction::ResetBuiltInLayouts"
+    );
+
+    let export_path = dir.join("exported_layouts.json");
+    harness
+        .state_mut()
+        .dlg
+        .layout_file_slot
+        .set_ready_for_test(LayoutFileResult::Export(Some(export_path.clone())));
+    harness.run();
+    let actions = harness.state_mut().dlg.gui_actions.drain();
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, GuiAction::ExportLayouts(p) if p == &export_path)),
+        "completed export file slot must emit GuiAction::ExportLayouts"
+    );
+
+    let import_path = dir.join("imported_layouts.json");
+    harness
+        .state_mut()
+        .dlg
+        .layout_file_slot
+        .set_ready_for_test(LayoutFileResult::Import(Some(import_path.clone())));
+    harness.run();
+    let actions = harness.state_mut().dlg.gui_actions.drain();
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, GuiAction::ImportLayouts(p) if p == &import_path)),
+        "completed import file slot must emit GuiAction::ImportLayouts"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
 fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
     use luracs_ui_theme::{Density, tokens_from_ctx};
 
@@ -969,6 +668,71 @@ fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
         assert_eq!(reloaded.theme.craft_density.as_deref(), Some("compact"));
     }
 
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_settings_dialog_kittest_sections_and_helpers() {
+    assert_eq!(DrawMode::from_flags(true, false), DrawMode::Pen);
+    assert_eq!(DrawMode::from_flags(false, true), DrawMode::Brush);
+    assert_eq!(DrawMode::from_flags(true, true), DrawMode::Both);
+    assert_eq!(DrawMode::Pen.to_flags(), (true, false));
+    assert_eq!(DrawMode::Brush.to_flags(), (false, true));
+    assert_eq!(DrawMode::Both.to_flags(), (true, true));
+    assert_eq!(color_scheme_label(ColorScheme::Mpl), "Matplotlib");
+    assert_eq!(color_scheme_label(ColorScheme::LibreOffice), "LibreOffice");
+    assert_eq!(color_scheme_label(ColorScheme::Catppuccin), "Catppuccin");
+
+    let dir = std::env::temp_dir().join("luracs_test_settings_dlg");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = Paths::with_overrides(
+        PathOverrides::new()
+            .base(std::path::PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../.."
+            )))
+            .config(dir.join("cfg"))
+            .appdata(dir.join("app"))
+            .last_opened_dir(dir.clone()),
+    )
+    .unwrap();
+    let settings = Settings::builder().paths(paths).build().unwrap();
+    let dlg = SettingsDialog::new_with(&settings);
+
+    let registry = ThemeRegistry::with_builtins();
+
+    let mut harness = Harness::builder()
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, (dlg, reg): &mut (SettingsDialog, ThemeRegistry)| {
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_test_sections_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        dlg.render_sections_with_registry(reg, ui);
+                    });
+            },
+            (dlg, registry),
+        );
+    harness.run();
+    assert!(harness.query_all_by_label("Theme").next().is_some());
+    assert!(harness.query_by_label("Plotting").is_some());
+    assert!(harness.query_by_label("Logging").is_some());
+
+    // Toggle DrawMode radio buttons
+    harness.get_by_label("Pen").click();
+    harness.run();
+    assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Pen);
+    harness.get_by_label("Brush").click();
+    harness.run();
+    assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Brush);
+
+    luracs_ui_theme::apply_tokens_to_ctx(
+        &harness.ctx,
+        &luracs_ui_theme::tokens_from_ctx(&harness.ctx),
+        16.0,
+    );
     drop(std::fs::remove_dir_all(&dir));
 }
 
@@ -1168,6 +932,140 @@ fn test_settings_dialog_shortcuts_editor_filter_capture_conflict_cancel_and_appl
 }
 
 #[test]
+fn test_settings_dialog_two_pane_connected_detectors_isolation_and_disconnect() {
+    use luracs_clients::driver::hv_and_amp_schema;
+    use luracs_clients::link::MockLink;
+    use luracs_clients::{
+        ConnectedDriver, ConnectionType, DeviceAddress, DeviceDriver, DeviceError, DeviceInfo,
+        DeviceKind, PollConfig, SettingValue, SupportedSetting, register_driver,
+    };
+
+    struct TwoPaneDriver(DeviceInfo);
+    #[async_trait::async_trait]
+    impl DeviceDriver for TwoPaneDriver {
+        fn info(&self) -> DeviceInfo {
+            self.0.clone()
+        }
+        async fn read_realtime(
+            &self,
+        ) -> Result<luracs_clients::WrappedRealTimePackage, DeviceError> {
+            Ok(luracs_clients::WrappedRealTimePackage::default())
+        }
+        async fn read_status(&self) -> Result<luracs_clients::WrappedStatusPackage, DeviceError> {
+            Ok(luracs_clients::WrappedStatusPackage::default())
+        }
+        async fn read_spectrum(
+            &self,
+        ) -> Result<luracs_clients::WrappedSpectrumPackage, DeviceError> {
+            Ok(luracs_clients::WrappedSpectrumPackage::default())
+        }
+    }
+
+    register_driver("TwoPaneDigiBase", |addr, conn| {
+        let name = match addr {
+            DeviceAddress::Other(s) => s,
+            _ => "TwoPaneDigiBase".into(),
+        };
+        Ok(ConnectedDriver {
+            driver: Box::new(TwoPaneDriver(DeviceInfo {
+                name,
+                model: "digiBase".into(),
+                kind: DeviceKind::DigiBase,
+                channels: 1024,
+                connection_type: conn,
+                supported_settings: vec![SupportedSetting::HvAndAmp],
+                settings_schema: hv_and_amp_schema(1200.0, 0.5, 2.0, 1024),
+            })),
+            link: Box::new(MockLink::usb_mock("MOCK:TwoPane")),
+        })
+    });
+
+    let mut rm = RunManager::new(8, PollConfig::default()).unwrap();
+    let j1 = rm.add_device(
+        DeviceAddress::Other("DigiA".into()),
+        DeviceKind::Custom("TwoPaneDigiBase".into()),
+        ConnectionType::Usb,
+    );
+    let j2 = rm.add_device(
+        DeviceAddress::Other("DigiB".into()),
+        DeviceKind::Custom("TwoPaneDigiBase".into()),
+        ConnectionType::Usb,
+    );
+    rm.runtime_handle().block_on(async {
+        j1.await.unwrap();
+        j2.await.unwrap();
+    });
+
+    let mut dlg = SettingsDialog::new();
+    dlg.selected_nav = SettingsNavSelection::Detector("DigiA".into());
+    let reg = ThemeRegistry::with_builtins();
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(660.0, 520.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, (dlg, reg, rm): &mut (SettingsDialog, ThemeRegistry, RunManager)| {
+                dlg.render_two_pane_content(ui, reg, rm, Path::new("layouts.json"), false);
+            },
+            (dlg, reg, rm),
+        );
+    harness.run();
+
+    // Both connected detectors appear as separate sidebar entries, and DigiA's HV controls render.
+    assert!(harness.query_by_label("DigiA (digiBase)").is_some());
+    assert!(harness.query_by_label("DigiB (digiBase)").is_some());
+    assert!(harness.query_by_label("High Voltage").is_some());
+
+    // Initial render of DigiA's settings pane queues RefreshSettings via AppCommand.
+    let initial_cmds = harness.state_mut().0.gui_actions.drain();
+    assert!(initial_cmds.iter().any(|act| matches!(
+        act,
+        crate::gui::GuiAction::Command(cmd)
+            if matches!(
+                cmd.as_ref(),
+                luracs_core::AppCommand::SendDeviceCommand {
+                    name,
+                    command: luracs_clients::DeviceCommand::RefreshSettings,
+                } if name == "DigiA"
+            )
+    )));
+
+    // Mutate DigiA's draft and switch to DigiB -> DigiB must remain isolated at default.
+    harness
+        .state_mut()
+        .0
+        .device_drafts
+        .get_mut("DigiA")
+        .unwrap()
+        .values
+        .insert("hv_volts".into(), SettingValue::Float(750.0));
+    harness.get_by_label("DigiB (digiBase)").click();
+    harness.run();
+    assert_eq!(
+        harness.state().0.selected_nav,
+        SettingsNavSelection::Detector("DigiB".into())
+    );
+    assert_eq!(
+        harness.state().0.device_drafts["DigiB"]
+            .values
+            .get("hv_volts"),
+        Some(&SettingValue::Float(0.0))
+    );
+
+    // Disconnecting the active detector cleanly falls back to Application(Theme) and prunes draft.
+    harness
+        .state_mut()
+        .2
+        .remove_device("DigiB".to_string(), false);
+    harness.run();
+    assert_eq!(
+        harness.state().0.selected_nav,
+        SettingsNavSelection::App(AppSettingsSection::Theme)
+    );
+    assert!(!harness.state().0.device_drafts.contains_key("DigiB"));
+}
+
+#[test]
 fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_shortcuts_24pt_{}",
@@ -1252,6 +1150,106 @@ fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
         "Row Unbind button must stay inside content pane at 800x600@24pt ({} > {})",
         unbind_rect.right(),
         content_rect.right()
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply() {
+    use crate::theme_egui::apply_startup_theme;
+    use luracs_ui_theme::{Brightness, tokens_from_ctx};
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_settings_reselect_tone_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let app = crate::app::tests::make_headless_app(&dir);
+    {
+        let mut s = app.core.settings.write_settings();
+        s.theme.craft_brightness = Some("dark".to_owned());
+    }
+    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+    let mut dlg = SettingsDialog::new();
+    dlg.open_with(&app.core.settings.read_settings());
+
+    struct HarnessState {
+        dlg: SettingsDialog,
+        app: crate::app::EguiApp,
+        modals: Vec<Modal>,
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 560.0))
+        .with_max_steps(10)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut HarnessState| {
+                st.dlg.render(
+                    ui,
+                    &st.app.core.settings,
+                    st.app.core.theme_manager().unwrap(),
+                    st.app.core.run_manager(),
+                    &mut st.modals,
+                );
+            },
+            HarnessState {
+                dlg,
+                app,
+                modals: Vec::new(),
+            },
+        );
+
+    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+    harness.run();
+    assert_eq!(
+        harness.state().dlg.draft.appearance.brightness,
+        Some(Brightness::Dark)
+    );
+
+    // 1. Switch Theme to Catppuccin Latte -> clears Craft Tone to None for live preview.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme")
+        .click();
+    harness.run();
+    harness.get_by_label("Catppuccin Latte").click();
+    harness.run();
+    assert_eq!(harness.state().dlg.draft.appearance.brightness, None);
+
+    // 2. Explicitly re-select the SAME Craft Tone (Dark) that was originally committed.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Craft Tone")
+        .click();
+    harness.run();
+    harness.get_by_label("Dark").click();
+    harness.run();
+    assert_eq!(
+        harness.state().dlg.draft.appearance.brightness,
+        Some(Brightness::Dark)
+    );
+    assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Dark);
+
+    // 3. Apply must preserve the user's explicit Dark tone rather than clearing it!
+    harness.get_by_label("Apply").click();
+    harness.run();
+    assert_eq!(
+        harness.state().dlg.draft.appearance.brightness,
+        Some(Brightness::Dark)
+    );
+    assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Dark);
+    assert_eq!(
+        harness
+            .state()
+            .app
+            .core
+            .settings
+            .read_settings()
+            .theme
+            .craft_brightness
+            .as_deref(),
+        Some("dark")
     );
 
     drop(std::fs::remove_dir_all(&dir));

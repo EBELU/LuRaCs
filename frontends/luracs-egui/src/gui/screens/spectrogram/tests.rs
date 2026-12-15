@@ -8,17 +8,6 @@ use luracs_core::settings::{PathOverrides, Paths};
 use luracs_core::spectrogram::SpectrogramState;
 use luracs_core::theme;
 
-fn make_test_settings(dir: &std::path::Path) -> Settings {
-    let paths = Paths::with_overrides(
-        PathOverrides::default()
-            .config(dir.join("cfg"))
-            .appdata(dir.join("app"))
-            .last_opened_dir(dir.to_path_buf()),
-    )
-    .unwrap();
-    Settings::builder().paths(paths).build().unwrap()
-}
-
 fn make_sample_data(name: &str) -> Arc<WrappedSpectrogramData> {
     let row0 = Array1::from_vec(vec![1.0, 4.0, 2.0, 0.5]);
     let row1 = Array1::from_vec(vec![2.0, 8.0, 3.0, 1.0]);
@@ -41,6 +30,172 @@ fn make_sample_data(name: &str) -> Arc<WrappedSpectrogramData> {
         count_rate_queue: vec![10.0, 14.0],
         dose_rate_queue: vec![0.1, 0.15],
     })
+}
+
+fn make_test_settings(dir: &std::path::Path) -> Settings {
+    let paths = Paths::with_overrides(
+        PathOverrides::default()
+            .config(dir.join("cfg"))
+            .appdata(dir.join("app"))
+            .last_opened_dir(dir.to_path_buf()),
+    )
+    .unwrap();
+    Settings::builder().paths(paths).build().unwrap()
+}
+
+#[test]
+fn pending_message_renders_modal_and_clears_on_ok() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_sg_pending_message_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::create_dir_all(&dir));
+    let settings = make_test_settings(&dir);
+    let theme = theme::dark();
+
+    struct State {
+        screen: SpectrogramScreen,
+        mgr: SpectrogramManager,
+        data: HashMap<String, Arc<WrappedSpectrogramData>>,
+        settings: Settings,
+        theme: ThemeDefinition,
+        devices: Vec<String>,
+    }
+
+    let mut screen = SpectrogramScreen::new(None);
+    // Trigger pending_message the same way exporting with no spectrogram does.
+    screen.begin_export(false);
+    assert!(screen.pending_message.is_some());
+    assert!(screen.has_open_modal());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 600.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                st.screen
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+            },
+            State {
+                screen,
+                mgr: SpectrogramManager::new(),
+                data: HashMap::new(),
+                settings,
+                theme,
+                devices: Vec::new(),
+            },
+        );
+
+    harness.run();
+    assert!(
+        harness.query_by_label("No spectrogram to export").is_some(),
+        "pending_message text must be rendered in ModalShell"
+    );
+
+    harness.get_by_label("OK").click();
+    harness.run();
+
+    assert!(
+        harness.state().screen.pending_message.is_none(),
+        "clicking OK must clear pending_message"
+    );
+    assert!(
+        !harness.state().screen.has_open_modal(),
+        "has_open_modal() must return false after dismissing pending_message"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
+    let dir = std::env::temp_dir().join("luracs_sg_proportional_test");
+    drop(std::fs::create_dir_all(&dir));
+    let settings = make_test_settings(&dir);
+    let theme = theme::dark();
+
+    let mut mgr = SpectrogramManager::new();
+    mgr.spectrogram_registry.insert("sg_tall".to_string());
+    let mut data_map = HashMap::new();
+    data_map.insert("sg_tall".to_string(), make_sample_data("sg_tall"));
+
+    struct State {
+        screen: SpectrogramScreen,
+        mgr: SpectrogramManager,
+        data: HashMap<String, Arc<WrappedSpectrogramData>>,
+        settings: Settings,
+        theme: ThemeDefinition,
+        devices: Vec<String>,
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 900.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                st.screen
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+            },
+            State {
+                screen: SpectrogramScreen::new(None),
+                mgr,
+                data: data_map,
+                settings,
+                theme,
+                devices: vec!["Det1".into()],
+            },
+        );
+
+    harness.run();
+
+    let bar_rect = harness.state().screen.last_bar_rect;
+    let waterfall_rect = harness.state().screen.last_waterfall_rect;
+    let lut_rect = harness.state().screen.last_lut_rect;
+
+    assert!(
+        (100.0..=220.0).contains(&bar_rect.height()),
+        "bar plot height ({}) must be in [100.0, 220.0]",
+        bar_rect.height()
+    );
+    assert!(
+        waterfall_rect.height() >= 160.0,
+        "waterfall height ({}) must be >= 160.0",
+        waterfall_rect.height()
+    );
+
+    let auto_node = harness.get_by_label("Auto");
+    let auto_rect = auto_node.rect();
+    assert!(
+        auto_rect.min.x >= lut_rect.min.x - 1.0
+            && auto_rect.max.x <= lut_rect.max.x + 1.0
+            && auto_rect.min.y >= lut_rect.min.y - 1.0
+            && auto_rect.max.y <= lut_rect.max.y + 1.0,
+        "Auto checkbox ({auto_rect:?}) must stay inside LUT rect ({lut_rect:?})"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn spectrogram_waterfall_ticks_adapt_to_plot_height() {
+    let short_ticks = super::plots::waterfall_y_tick_count(180.0, 14.0);
+    assert!(
+        short_ticks <= 5,
+        "short waterfall (180px) must emit <= 5 Y-axis ticks, got {short_ticks}"
+    );
+    assert!(
+        short_ticks >= 3,
+        "short waterfall must emit at least 3 ticks, got {short_ticks}"
+    );
+    let tall_ticks = super::plots::waterfall_y_tick_count(600.0, 14.0);
+    assert!(
+        (6..=10).contains(&tall_ticks),
+        "tall waterfall (600px) should emit 6..=10 ticks, got {tall_ticks}"
+    );
 }
 
 #[test]
@@ -124,6 +279,99 @@ fn test_formatting_and_energy_axis_helpers() {
     let older = epoch_to_local_string(1_700_000_000.0);
     let newer = epoch_to_local_string(1_700_000_010.0);
     assert!(info.contains(&format!("{older} -> {newer}")));
+}
+
+#[test]
+fn test_kittest_edit_roi_dialog_apply_and_delete() {
+    let dir = std::env::temp_dir().join("luracs_sg_edit_roi_test");
+    drop(std::fs::create_dir_all(&dir));
+    let settings = make_test_settings(&dir);
+    let theme = theme::dark();
+
+    let mut mgr = SpectrogramManager::new();
+    mgr.spectrogram_registry.insert("sg_alpha".to_string());
+    let tag = mgr.add_roi(luracs_core::NewSpectrogramRoi {
+        e_region: (600.0, 720.0),
+        alias: Some("Cs-137".into()),
+        emission: None,
+    });
+    let roi = mgr.get_roi(&tag).unwrap().clone();
+
+    let mut data_map = HashMap::new();
+    data_map.insert("sg_alpha".to_string(), make_sample_data("sg_alpha"));
+
+    struct State {
+        screen: SpectrogramScreen,
+        mgr: SpectrogramManager,
+        data: HashMap<String, Arc<WrappedSpectrogramData>>,
+        settings: Settings,
+        theme: ThemeDefinition,
+        devices: Vec<String>,
+        actions: Vec<GuiAction>,
+    }
+
+    let mut screen = SpectrogramScreen::new(None);
+    screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 680.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                st.screen
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+                st.actions.extend(st.screen.gui_actions.drain());
+            },
+            State {
+                screen,
+                mgr,
+                data: data_map,
+                settings,
+                theme,
+                devices: vec!["Det1".into()],
+                actions: Vec::new(),
+            },
+        );
+    harness.run();
+    harness.get_by_label("Apply").click();
+    harness.run();
+    assert!(harness.state().screen.edit_roi_dialog.is_none());
+    assert!(harness.state().actions.iter().any(|a| matches!(
+        a,
+        GuiAction::Command(cmd) if matches!(
+            cmd.as_ref(),
+            AppCommand::UpdateSpectrogramRoiBounds {
+                recompute: true,
+                ..
+            }
+        )
+    )));
+    assert!(harness.state().actions.iter().any(|a| matches!(
+        a,
+        GuiAction::Command(cmd) if matches!(
+            cmd.as_ref(),
+            AppCommand::UpdateSpectrogramRoiAlias { .. }
+        )
+    )));
+
+    // Reopen and test Delete
+    harness.state_mut().actions.clear();
+    harness.state_mut().screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
+    harness.run();
+    harness.get_by_label("Delete").click();
+    harness.run();
+    assert!(harness.state().screen.edit_roi_dialog.is_none());
+    assert!(harness.state().actions.iter().any(|a| matches!(
+        a,
+        GuiAction::Command(cmd) if matches!(
+            cmd.as_ref(),
+            AppCommand::RemoveSpectrogramRoi { tag: t } if t == &tag
+        )
+    )));
+
+    drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
@@ -327,99 +575,6 @@ fn test_sg_roi_hit_test_and_drag_bounds() {
 }
 
 #[test]
-fn test_kittest_edit_roi_dialog_apply_and_delete() {
-    let dir = std::env::temp_dir().join("luracs_sg_edit_roi_test");
-    drop(std::fs::create_dir_all(&dir));
-    let settings = make_test_settings(&dir);
-    let theme = theme::dark();
-
-    let mut mgr = SpectrogramManager::new();
-    mgr.spectrogram_registry.insert("sg_alpha".to_string());
-    let tag = mgr.add_roi(luracs_core::NewSpectrogramRoi {
-        e_region: (600.0, 720.0),
-        alias: Some("Cs-137".into()),
-        emission: None,
-    });
-    let roi = mgr.get_roi(&tag).unwrap().clone();
-
-    let mut data_map = HashMap::new();
-    data_map.insert("sg_alpha".to_string(), make_sample_data("sg_alpha"));
-
-    struct State {
-        screen: SpectrogramScreen,
-        mgr: SpectrogramManager,
-        data: HashMap<String, Arc<WrappedSpectrogramData>>,
-        settings: Settings,
-        theme: ThemeDefinition,
-        devices: Vec<String>,
-        actions: Vec<GuiAction>,
-    }
-
-    let mut screen = SpectrogramScreen::new(None);
-    screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1000.0, 680.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut State| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
-                st.actions.extend(st.screen.gui_actions.drain());
-            },
-            State {
-                screen,
-                mgr,
-                data: data_map,
-                settings,
-                theme,
-                devices: vec!["Det1".into()],
-                actions: Vec::new(),
-            },
-        );
-    harness.run();
-    harness.get_by_label("Apply").click();
-    harness.run();
-    assert!(harness.state().screen.edit_roi_dialog.is_none());
-    assert!(harness.state().actions.iter().any(|a| matches!(
-        a,
-        GuiAction::Command(cmd) if matches!(
-            cmd.as_ref(),
-            AppCommand::UpdateSpectrogramRoiBounds {
-                recompute: true,
-                ..
-            }
-        )
-    )));
-    assert!(harness.state().actions.iter().any(|a| matches!(
-        a,
-        GuiAction::Command(cmd) if matches!(
-            cmd.as_ref(),
-            AppCommand::UpdateSpectrogramRoiAlias { .. }
-        )
-    )));
-
-    // Reopen and test Delete
-    harness.state_mut().actions.clear();
-    harness.state_mut().screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
-    harness.run();
-    harness.get_by_label("Delete").click();
-    harness.run();
-    assert!(harness.state().screen.edit_roi_dialog.is_none());
-    assert!(harness.state().actions.iter().any(|a| matches!(
-        a,
-        GuiAction::Command(cmd) if matches!(
-            cmd.as_ref(),
-            AppCommand::RemoveSpectrogramRoi { tag: t } if t == &tag
-        )
-    )));
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
 fn test_square_pixel_waterfall_padding_and_y_limits() {
     use super::helpers::{padded_waterfall_rows, square_pixel_y_limits};
 
@@ -448,159 +603,4 @@ fn test_square_pixel_waterfall_padding_and_y_limits() {
     assert!((z_hi - z_lo - 128.0).abs() < 1e-9);
     // Preserves Y center (300.0) when not pinned to top.
     assert!(f64::mul_add(z_lo + z_hi, 0.5, -300.0).abs() < 1e-9);
-}
-
-#[test]
-fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
-    let dir = std::env::temp_dir().join("luracs_sg_proportional_test");
-    drop(std::fs::create_dir_all(&dir));
-    let settings = make_test_settings(&dir);
-    let theme = theme::dark();
-
-    let mut mgr = SpectrogramManager::new();
-    mgr.spectrogram_registry.insert("sg_tall".to_string());
-    let mut data_map = HashMap::new();
-    data_map.insert("sg_tall".to_string(), make_sample_data("sg_tall"));
-
-    struct State {
-        screen: SpectrogramScreen,
-        mgr: SpectrogramManager,
-        data: HashMap<String, Arc<WrappedSpectrogramData>>,
-        settings: Settings,
-        theme: ThemeDefinition,
-        devices: Vec<String>,
-    }
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(900.0, 900.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut State| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
-            },
-            State {
-                screen: SpectrogramScreen::new(None),
-                mgr,
-                data: data_map,
-                settings,
-                theme,
-                devices: vec!["Det1".into()],
-            },
-        );
-
-    harness.run();
-
-    let bar_rect = harness.state().screen.last_bar_rect;
-    let waterfall_rect = harness.state().screen.last_waterfall_rect;
-    let lut_rect = harness.state().screen.last_lut_rect;
-
-    assert!(
-        (100.0..=220.0).contains(&bar_rect.height()),
-        "bar plot height ({}) must be in [100.0, 220.0]",
-        bar_rect.height()
-    );
-    assert!(
-        waterfall_rect.height() >= 160.0,
-        "waterfall height ({}) must be >= 160.0",
-        waterfall_rect.height()
-    );
-
-    let auto_node = harness.get_by_label("Auto");
-    let auto_rect = auto_node.rect();
-    assert!(
-        auto_rect.min.x >= lut_rect.min.x - 1.0
-            && auto_rect.max.x <= lut_rect.max.x + 1.0
-            && auto_rect.min.y >= lut_rect.min.y - 1.0
-            && auto_rect.max.y <= lut_rect.max.y + 1.0,
-        "Auto checkbox ({auto_rect:?}) must stay inside LUT rect ({lut_rect:?})"
-    );
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn spectrogram_waterfall_ticks_adapt_to_plot_height() {
-    let short_ticks = super::plots::waterfall_y_tick_count(180.0, 14.0);
-    assert!(
-        short_ticks <= 5,
-        "short waterfall (180px) must emit <= 5 Y-axis ticks, got {short_ticks}"
-    );
-    assert!(
-        short_ticks >= 3,
-        "short waterfall must emit at least 3 ticks, got {short_ticks}"
-    );
-    let tall_ticks = super::plots::waterfall_y_tick_count(600.0, 14.0);
-    assert!(
-        (6..=10).contains(&tall_ticks),
-        "tall waterfall (600px) should emit 6..=10 ticks, got {tall_ticks}"
-    );
-}
-
-#[test]
-fn pending_message_renders_modal_and_clears_on_ok() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_sg_pending_message_test_{}",
-        std::process::id()
-    ));
-    drop(std::fs::create_dir_all(&dir));
-    let settings = make_test_settings(&dir);
-    let theme = theme::dark();
-
-    struct State {
-        screen: SpectrogramScreen,
-        mgr: SpectrogramManager,
-        data: HashMap<String, Arc<WrappedSpectrogramData>>,
-        settings: Settings,
-        theme: ThemeDefinition,
-        devices: Vec<String>,
-    }
-
-    let mut screen = SpectrogramScreen::new(None);
-    // Trigger pending_message the same way exporting with no spectrogram does.
-    screen.begin_export(false);
-    assert!(screen.pending_message.is_some());
-    assert!(screen.has_open_modal());
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(900.0, 600.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, st: &mut State| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
-            },
-            State {
-                screen,
-                mgr: SpectrogramManager::new(),
-                data: HashMap::new(),
-                settings,
-                theme,
-                devices: Vec::new(),
-            },
-        );
-
-    harness.run();
-    assert!(
-        harness.query_by_label("No spectrogram to export").is_some(),
-        "pending_message text must be rendered in ModalShell"
-    );
-
-    harness.get_by_label("OK").click();
-    harness.run();
-
-    assert!(
-        harness.state().screen.pending_message.is_none(),
-        "clicking OK must clear pending_message"
-    );
-    assert!(
-        !harness.state().screen.has_open_modal(),
-        "has_open_modal() must return false after dismissing pending_message"
-    );
-
-    drop(std::fs::remove_dir_all(&dir));
 }

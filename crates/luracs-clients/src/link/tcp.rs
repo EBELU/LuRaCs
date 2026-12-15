@@ -16,14 +16,6 @@ use crate::runner::CancelToken;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-fn format_socket_addr(host: &str, port: u16) -> String {
-    if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
-}
-
 /// Network TCP transport link.
 pub struct TcpLink {
     name: String,
@@ -37,6 +29,14 @@ pub struct TcpLink {
     close_token: CancelToken,
     reader: Arc<Mutex<Option<OwnedReadHalf>>>,
     writer: Arc<Mutex<Option<OwnedWriteHalf>>>,
+}
+
+fn format_socket_addr(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 impl TcpLink {
@@ -77,19 +77,19 @@ impl TcpLink {
         })
     }
 
-    /// Override the per-`send()` write timeout (default 5 seconds).
-    #[must_use]
-    pub const fn with_write_timeout(mut self, timeout: Duration) -> Self {
-        self.write_timeout = timeout;
-        self
-    }
-
     fn set_status(&self, new_status: LinkStatus) {
         let mut guard = self.status.write().unwrap_or_else(|e| {
             tracing::error!(name = %self.name, "TCP status lock poisoned, recovering");
             e.into_inner()
         });
         *guard = new_status;
+    }
+
+    /// Override the per-`send()` write timeout (default 5 seconds).
+    #[must_use]
+    pub const fn with_write_timeout(mut self, timeout: Duration) -> Self {
+        self.write_timeout = timeout;
+        self
     }
 }
 
@@ -99,71 +99,19 @@ impl DeviceLink for TcpLink {
         &self.name
     }
 
-    fn status(&self) -> LinkStatus {
-        self.status
-            .read()
-            .unwrap_or_else(|e| {
-                tracing::error!(name = %self.name, "TCP status lock poisoned, recovering");
-                e.into_inner()
-            })
-            .clone()
-    }
-
-    fn reconnect_policy(&self) -> &ReconnectPolicy {
-        &self.policy
-    }
-
-    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-        let mut guard = self.writer.lock().await;
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
-
-        let res = match tokio::time::timeout(self.write_timeout, stream.write_all(data)).await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => {
-                self.set_status(LinkStatus::Disconnected);
-                Err(LinkError::Disconnected(format!("TCP write failed: {e}")))
-            }
-            Err(_) => {
-                // Drop the writer half so a timed-out partial write cannot desync framing.
-                *guard = None;
-                self.set_status(LinkStatus::Disconnected);
-                Err(LinkError::Timeout(self.write_timeout))
-            }
-        };
-        drop(guard);
-        res
-    }
-
-    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        let mut guard = self.reader.lock().await;
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
-
-        let mut buf = vec![0u8; 4096];
-        let read_res = tokio::time::timeout(timeout, stream.read(&mut buf)).await;
-        drop(guard);
-
-        let n = match read_res {
-            Ok(Ok(n)) => n,
-            Ok(Err(e)) => {
-                self.set_status(LinkStatus::Disconnected);
-                return Err(LinkError::Disconnected(format!("TCP read failed: {e}")));
-            }
-            Err(_) => return Err(LinkError::Timeout(timeout)),
-        };
-
-        if n == 0 {
-            self.set_status(LinkStatus::Disconnected);
-            return Err(LinkError::Disconnected(
-                "TCP connection closed by peer".into(),
-            ));
-        }
-
-        buf.truncate(n);
-        Ok(buf)
+    async fn close(&self) -> Result<(), LinkError> {
+        self.closed.store(true, Ordering::Release);
+        self.close_token.cancel();
+        let mut reader_guard = self.reader.lock().await;
+        let mut writer_guard = self.writer.lock().await;
+        *reader_guard = None;
+        *writer_guard = None;
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        drop(writer_guard);
+        drop(reader_guard);
+        self.set_status(LinkStatus::Disconnected);
+        tracing::debug!(name = %self.name, "Closed TCP link");
+        Ok(())
     }
 
     async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
@@ -266,19 +214,71 @@ impl DeviceLink for TcpLink {
         }
     }
 
-    async fn close(&self) -> Result<(), LinkError> {
-        self.closed.store(true, Ordering::Release);
-        self.close_token.cancel();
-        let mut reader_guard = self.reader.lock().await;
-        let mut writer_guard = self.writer.lock().await;
-        *reader_guard = None;
-        *writer_guard = None;
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        drop(writer_guard);
-        drop(reader_guard);
-        self.set_status(LinkStatus::Disconnected);
-        tracing::debug!(name = %self.name, "Closed TCP link");
-        Ok(())
+    fn reconnect_policy(&self) -> &ReconnectPolicy {
+        &self.policy
+    }
+
+    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        let mut guard = self.reader.lock().await;
+        let stream = guard
+            .as_mut()
+            .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
+
+        let mut buf = vec![0u8; 4096];
+        let read_res = tokio::time::timeout(timeout, stream.read(&mut buf)).await;
+        drop(guard);
+
+        let n = match read_res {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => {
+                self.set_status(LinkStatus::Disconnected);
+                return Err(LinkError::Disconnected(format!("TCP read failed: {e}")));
+            }
+            Err(_) => return Err(LinkError::Timeout(timeout)),
+        };
+
+        if n == 0 {
+            self.set_status(LinkStatus::Disconnected);
+            return Err(LinkError::Disconnected(
+                "TCP connection closed by peer".into(),
+            ));
+        }
+
+        buf.truncate(n);
+        Ok(buf)
+    }
+
+    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+        let mut guard = self.writer.lock().await;
+        let stream = guard
+            .as_mut()
+            .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
+
+        let res = match tokio::time::timeout(self.write_timeout, stream.write_all(data)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                self.set_status(LinkStatus::Disconnected);
+                Err(LinkError::Disconnected(format!("TCP write failed: {e}")))
+            }
+            Err(_) => {
+                // Drop the writer half so a timed-out partial write cannot desync framing.
+                *guard = None;
+                self.set_status(LinkStatus::Disconnected);
+                Err(LinkError::Timeout(self.write_timeout))
+            }
+        };
+        drop(guard);
+        res
+    }
+
+    fn status(&self) -> LinkStatus {
+        self.status
+            .read()
+            .unwrap_or_else(|e| {
+                tracing::error!(name = %self.name, "TCP status lock poisoned, recovering");
+                e.into_inner()
+            })
+            .clone()
     }
 }
 
@@ -286,97 +286,6 @@ impl DeviceLink for TcpLink {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
-
-    #[tokio::test]
-    async fn test_tcp_link_connect_send_recv_reconnect_close() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-
-        let server = tokio::spawn(async move {
-            let (mut sock1, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 16];
-            let n = sock1.read(&mut buf).await.unwrap();
-            assert_eq!(&buf[..n], b"ping");
-            sock1.write_all(b"pong").await.unwrap();
-            drop(sock1);
-
-            // Second connection for reconnect()
-            let (mut sock2, _) = listener.accept().await.unwrap();
-            sock2.write_all(b"again").await.unwrap();
-            // Keep open briefly so timeout can be tested, then drop for EOF
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            drop(sock2);
-        });
-
-        let link = TcpLink::connect_with_policy(
-            "127.0.0.1",
-            port,
-            ReconnectPolicy::constant(Duration::from_millis(1)).with_max_attempts(2),
-        )
-        .await
-        .unwrap();
-        assert_eq!(link.address_name(), format!("NET:127.0.0.1:{port}"));
-        assert_eq!(link.status(), LinkStatus::Connected);
-        assert!(link.reconnect_policy().is_reconnectable());
-
-        link.send(b"ping").await.unwrap();
-        let reply = link.recv(Duration::from_secs(1)).await.unwrap();
-        assert_eq!(reply, b"pong");
-
-        // Reconnect and read from second socket
-        link.reconnect(&CancelToken::new()).await.unwrap();
-        let reply2 = link.recv(Duration::from_secs(1)).await.unwrap();
-        assert_eq!(reply2, b"again");
-
-        // Timeout before peer closes
-        let err_to = link.recv(Duration::from_millis(10)).await.unwrap_err();
-        assert!(matches!(err_to, LinkError::Timeout(_)));
-
-        // Wait for peer drop -> EOF -> Disconnected
-        tokio::time::sleep(Duration::from_millis(90)).await;
-        let err_eof = link.recv(Duration::from_secs(1)).await.unwrap_err();
-        assert!(matches!(err_eof, LinkError::Disconnected(_)));
-
-        // Close clears stream; subsequent send/recv/reconnect return Disconnected
-        link.close().await.unwrap();
-        assert!(matches!(
-            link.send(b"x").await.unwrap_err(),
-            LinkError::Disconnected(_)
-        ));
-        assert!(matches!(
-            link.recv(Duration::from_millis(50)).await.unwrap_err(),
-            LinkError::Disconnected(_)
-        ));
-        assert!(matches!(
-            link.reconnect(&CancelToken::new()).await.unwrap_err(),
-            LinkError::Disconnected(_)
-        ));
-
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn test_tcp_link_connect_and_reconnect_refused() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-
-        let err = TcpLink::connect("127.0.0.1", port).await.err().unwrap();
-        assert!(matches!(err, LinkError::Disconnected(_)));
-
-        // Also exercise reconnect failure when server is gone
-        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port2 = listener2.local_addr().unwrap().port();
-        let accept_task = tokio::spawn(async move {
-            let (_s, _) = listener2.accept().await.unwrap();
-            drop(listener2);
-        });
-        let link = TcpLink::connect("127.0.0.1", port2).await.unwrap();
-        assert!(!link.reconnect_policy().is_reconnectable());
-        accept_task.await.unwrap();
-        let reconn_err = link.reconnect(&CancelToken::new()).await.unwrap_err();
-        assert!(matches!(reconn_err, LinkError::Disconnected(_)));
-    }
 
     #[tokio::test]
     async fn tcp_link_reconnect_respects_policy_and_cancel_and_send_has_timeout() {
@@ -455,5 +364,96 @@ mod tests {
         assert_eq!(timeout_link.status(), LinkStatus::Disconnected);
 
         stall_server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_tcp_link_connect_and_reconnect_refused() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let err = TcpLink::connect("127.0.0.1", port).await.err().unwrap();
+        assert!(matches!(err, LinkError::Disconnected(_)));
+
+        // Also exercise reconnect failure when server is gone
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port2 = listener2.local_addr().unwrap().port();
+        let accept_task = tokio::spawn(async move {
+            let (_s, _) = listener2.accept().await.unwrap();
+            drop(listener2);
+        });
+        let link = TcpLink::connect("127.0.0.1", port2).await.unwrap();
+        assert!(!link.reconnect_policy().is_reconnectable());
+        accept_task.await.unwrap();
+        let reconn_err = link.reconnect(&CancelToken::new()).await.unwrap_err();
+        assert!(matches!(reconn_err, LinkError::Disconnected(_)));
+    }
+
+    #[tokio::test]
+    async fn test_tcp_link_connect_send_recv_reconnect_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let server = tokio::spawn(async move {
+            let (mut sock1, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 16];
+            let n = sock1.read(&mut buf).await.unwrap();
+            assert_eq!(&buf[..n], b"ping");
+            sock1.write_all(b"pong").await.unwrap();
+            drop(sock1);
+
+            // Second connection for reconnect()
+            let (mut sock2, _) = listener.accept().await.unwrap();
+            sock2.write_all(b"again").await.unwrap();
+            // Keep open briefly so timeout can be tested, then drop for EOF
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            drop(sock2);
+        });
+
+        let link = TcpLink::connect_with_policy(
+            "127.0.0.1",
+            port,
+            ReconnectPolicy::constant(Duration::from_millis(1)).with_max_attempts(2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(link.address_name(), format!("NET:127.0.0.1:{port}"));
+        assert_eq!(link.status(), LinkStatus::Connected);
+        assert!(link.reconnect_policy().is_reconnectable());
+
+        link.send(b"ping").await.unwrap();
+        let reply = link.recv(Duration::from_secs(1)).await.unwrap();
+        assert_eq!(reply, b"pong");
+
+        // Reconnect and read from second socket
+        link.reconnect(&CancelToken::new()).await.unwrap();
+        let reply2 = link.recv(Duration::from_secs(1)).await.unwrap();
+        assert_eq!(reply2, b"again");
+
+        // Timeout before peer closes
+        let err_to = link.recv(Duration::from_millis(10)).await.unwrap_err();
+        assert!(matches!(err_to, LinkError::Timeout(_)));
+
+        // Wait for peer drop -> EOF -> Disconnected
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        let err_eof = link.recv(Duration::from_secs(1)).await.unwrap_err();
+        assert!(matches!(err_eof, LinkError::Disconnected(_)));
+
+        // Close clears stream; subsequent send/recv/reconnect return Disconnected
+        link.close().await.unwrap();
+        assert!(matches!(
+            link.send(b"x").await.unwrap_err(),
+            LinkError::Disconnected(_)
+        ));
+        assert!(matches!(
+            link.recv(Duration::from_millis(50)).await.unwrap_err(),
+            LinkError::Disconnected(_)
+        ));
+        assert!(matches!(
+            link.reconnect(&CancelToken::new()).await.unwrap_err(),
+            LinkError::Disconnected(_)
+        ));
+
+        server.await.unwrap();
     }
 }

@@ -23,139 +23,11 @@ pub struct KeyChord {
     pub key: String,
 }
 
-impl KeyChord {
-    /// Construct a canonical [`KeyChord`] from modifiers and a key name.
-    ///
-    /// Returns `None` if `key` is not a supported key name.
-    #[must_use]
-    pub fn new(ctrl: bool, alt: bool, shift: bool, key: &str) -> Option<Self> {
-        let canonical_key = canonicalize_key(key)?;
-        Some(Self {
-            ctrl,
-            alt,
-            shift,
-            key: canonical_key.to_owned(),
-        })
-    }
-
-    /// Parse a chord string such as `"Ctrl+O"`, `"Ctrl+Shift+P"`, `"F1"`,
-    /// `"Ctrl+,"`, `"Alt+1"`, or `"Cmd+K"` case-insensitively.
-    #[must_use]
-    pub fn parse(input: &str) -> Option<Self> {
-        let trimmed = input.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-
-        // Special-case `"+"` or `"<mods>++"` where the final key token is a literal `'+'`.
-        // Note: `"++"` (empty modifier before `++`), `"Ctrl+"` (single trailing `+`),
-        // `"+A"` (leading `+`), and `"Ctrl++A"` (empty middle segment) are all rejected.
-        let (mod_part, key_token) = if trimmed == "+" {
-            (None, "+")
-        } else if let Some(prefix) = trimmed.strip_suffix("++") {
-            let prefix = prefix.trim();
-            if prefix.is_empty() {
-                return None;
-            }
-            (Some(prefix), "+")
-        } else if trimmed.ends_with('+') || trimmed.starts_with('+') {
-            return None;
-        } else if let Some(last_plus) = trimmed.rfind('+') {
-            let prefix = trimmed[..last_plus].trim();
-            let tail = trimmed[last_plus + 1..].trim();
-            if prefix.is_empty() || tail.is_empty() {
-                return None;
-            }
-            (Some(prefix), tail)
-        } else {
-            (None, trimmed)
-        };
-
-        let mut ctrl = false;
-        let mut alt = false;
-        let mut shift = false;
-
-        if let Some(mods) = mod_part {
-            for raw_mod in mods.split('+') {
-                let part = raw_mod.trim();
-                if part.is_empty() {
-                    return None;
-                }
-                match part.to_ascii_lowercase().as_str() {
-                    "ctrl" | "control" | "cmd" | "command" | "meta" | "super" | "⌘" => {
-                        if ctrl {
-                            return None;
-                        }
-                        ctrl = true;
-                    }
-                    "alt" | "option" | "opt" | "⌥" => {
-                        if alt {
-                            return None;
-                        }
-                        alt = true;
-                    }
-                    "shift" | "⇧" => {
-                        if shift {
-                            return None;
-                        }
-                        shift = true;
-                    }
-                    _ => return None,
-                }
-            }
-        }
-
-        let key = canonicalize_key(key_token)?;
-        Some(Self {
-            ctrl,
-            alt,
-            shift,
-            key: key.to_owned(),
-        })
-    }
-
-    /// Format in canonical persistence form (`Ctrl+Alt+Shift+<Key>`).
-    #[must_use]
-    pub fn format_canonical(&self) -> String {
-        let mut parts: Vec<&str> = Vec::with_capacity(4);
-        if self.ctrl {
-            parts.push("Ctrl");
-        }
-        if self.alt {
-            parts.push("Alt");
-        }
-        if self.shift {
-            parts.push("Shift");
-        }
-        parts.push(&self.key);
-        parts.join("+")
-    }
-
-    /// Format for UI display (`⌘`/`⌥`/`⇧` on macOS, `Ctrl+`/`Alt+`/`Shift+` elsewhere).
-    #[must_use]
-    pub fn format_display(&self, macos: bool) -> String {
-        if !macos {
-            return self.format_canonical();
-        }
-        let mut out = String::new();
-        if self.ctrl {
-            out.push('⌘');
-        }
-        if self.alt {
-            out.push('⌥');
-        }
-        if self.shift {
-            out.push('⇧');
-        }
-        out.push_str(&self.key);
-        out
-    }
-}
-
-impl fmt::Display for KeyChord {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.format_canonical())
-    }
+/// Active keymap combining [`CommandRegistry`] defaults with user overrides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keymap {
+    defaults: BTreeMap<&'static str, KeyChord>,
+    overrides: BTreeMap<String, String>,
 }
 
 /// Canonicalize a single key token into a stable key name.
@@ -250,55 +122,151 @@ pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Active keymap combining [`CommandRegistry`] defaults with user overrides.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Keymap {
-    defaults: BTreeMap<&'static str, KeyChord>,
-    overrides: BTreeMap<String, String>,
+impl KeyChord {
+    /// Format in canonical persistence form (`Ctrl+Alt+Shift+<Key>`).
+    #[must_use]
+    pub fn format_canonical(&self) -> String {
+        let mut parts: Vec<&str> = Vec::with_capacity(4);
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        parts.push(&self.key);
+        parts.join("+")
+    }
+
+    /// Format for UI display (`⌘`/`⌥`/`⇧` on macOS, `Ctrl+`/`Alt+`/`Shift+` elsewhere).
+    #[must_use]
+    pub fn format_display(&self, macos: bool) -> String {
+        if !macos {
+            return self.format_canonical();
+        }
+        let mut out = String::new();
+        if self.ctrl {
+            out.push('⌘');
+        }
+        if self.alt {
+            out.push('⌥');
+        }
+        if self.shift {
+            out.push('⇧');
+        }
+        out.push_str(&self.key);
+        out
+    }
+
+    /// Construct a canonical [`KeyChord`] from modifiers and a key name.
+    ///
+    /// Returns `None` if `key` is not a supported key name.
+    #[must_use]
+    pub fn new(ctrl: bool, alt: bool, shift: bool, key: &str) -> Option<Self> {
+        let canonical_key = canonicalize_key(key)?;
+        Some(Self {
+            ctrl,
+            alt,
+            shift,
+            key: canonical_key.to_owned(),
+        })
+    }
+
+    /// Parse a chord string such as `"Ctrl+O"`, `"Ctrl+Shift+P"`, `"F1"`,
+    /// `"Ctrl+,"`, `"Alt+1"`, or `"Cmd+K"` case-insensitively.
+    #[must_use]
+    pub fn parse(input: &str) -> Option<Self> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        // Special-case `"+"` or `"<mods>++"` where the final key token is a literal `'+'`.
+        // Note: `"++"` (empty modifier before `++`), `"Ctrl+"` (single trailing `+`),
+        // `"+A"` (leading `+`), and `"Ctrl++A"` (empty middle segment) are all rejected.
+        let (mod_part, key_token) = if trimmed == "+" {
+            (None, "+")
+        } else if let Some(prefix) = trimmed.strip_suffix("++") {
+            let prefix = prefix.trim();
+            if prefix.is_empty() {
+                return None;
+            }
+            (Some(prefix), "+")
+        } else if trimmed.ends_with('+') || trimmed.starts_with('+') {
+            return None;
+        } else if let Some(last_plus) = trimmed.rfind('+') {
+            let prefix = trimmed[..last_plus].trim();
+            let tail = trimmed[last_plus + 1..].trim();
+            if prefix.is_empty() || tail.is_empty() {
+                return None;
+            }
+            (Some(prefix), tail)
+        } else {
+            (None, trimmed)
+        };
+
+        let mut ctrl = false;
+        let mut alt = false;
+        let mut shift = false;
+
+        if let Some(mods) = mod_part {
+            for raw_mod in mods.split('+') {
+                let part = raw_mod.trim();
+                if part.is_empty() {
+                    return None;
+                }
+                match part.to_ascii_lowercase().as_str() {
+                    "ctrl" | "control" | "cmd" | "command" | "meta" | "super" | "⌘" => {
+                        if ctrl {
+                            return None;
+                        }
+                        ctrl = true;
+                    }
+                    "alt" | "option" | "opt" | "⌥" => {
+                        if alt {
+                            return None;
+                        }
+                        alt = true;
+                    }
+                    "shift" | "⇧" => {
+                        if shift {
+                            return None;
+                        }
+                        shift = true;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+
+        let key = canonicalize_key(key_token)?;
+        Some(Self {
+            ctrl,
+            alt,
+            shift,
+            key: key.to_owned(),
+        })
+    }
 }
 
-impl Default for Keymap {
-    fn default() -> Self {
-        Self::new()
+impl fmt::Display for KeyChord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.format_canonical())
     }
 }
 
 impl Keymap {
-    /// Build a keymap with [`CommandRegistry`] defaults and no user overrides.
+    /// Returns all *other* command IDs currently bound to `chord`.
     #[must_use]
-    pub fn new() -> Self {
-        let mut defaults = BTreeMap::new();
-        for spec in CommandRegistry::all() {
-            if let Some(shortcut) = spec.shortcut
-                && let Some(chord) = KeyChord::parse(shortcut)
-            {
-                defaults.insert(spec.id, chord);
-            }
-        }
-        Self {
-            defaults,
-            overrides: BTreeMap::new(),
-        }
-    }
-
-    /// Build a keymap from [`CommandRegistry`] defaults plus persisted `overrides`.
-    ///
-    /// Invalid chords and redundant overrides (matching the default) are normalized away.
-    #[must_use]
-    pub fn from_overrides(overrides: &BTreeMap<String, String>) -> Self {
-        let mut map = Self::new();
-        for (cmd_id, raw) in overrides {
-            if CommandRegistry::find(cmd_id).is_none() {
-                continue;
-            }
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                map.set_override(cmd_id, None);
-            } else if let Some(chord) = KeyChord::parse(trimmed) {
-                map.set_override(cmd_id, Some(chord));
-            }
-        }
-        map
+    pub fn conflicts_for(&self, command_id: &str, chord: &KeyChord) -> Vec<&'static str> {
+        CommandRegistry::all()
+            .iter()
+            .filter(|spec| spec.id != command_id)
+            .filter(|spec| self.effective_chord(spec.id).as_ref() == Some(chord))
+            .map(|spec| spec.id)
+            .collect()
     }
 
     /// Returns the built-in default [`KeyChord`] for `command_id`, if any.
@@ -329,21 +297,63 @@ impl Keymap {
             .map(|c| c.format_display(macos))
     }
 
+    /// Build a keymap from [`CommandRegistry`] defaults plus persisted `overrides`.
+    ///
+    /// Invalid chords and redundant overrides (matching the default) are normalized away.
+    #[must_use]
+    pub fn from_overrides(overrides: &BTreeMap<String, String>) -> Self {
+        let mut map = Self::new();
+        for (cmd_id, raw) in overrides {
+            if CommandRegistry::find(cmd_id).is_none() {
+                continue;
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                map.set_override(cmd_id, None);
+            } else if let Some(chord) = KeyChord::parse(trimmed) {
+                map.set_override(cmd_id, Some(chord));
+            }
+        }
+        map
+    }
+
     /// Returns `true` if `command_id` has an active user override (including explicit unbind).
     #[must_use]
     pub fn is_overridden(&self, command_id: &str) -> bool {
         self.overrides.contains_key(command_id)
     }
 
-    /// Returns all *other* command IDs currently bound to `chord`.
+    /// Build a keymap with [`CommandRegistry`] defaults and no user overrides.
     #[must_use]
-    pub fn conflicts_for(&self, command_id: &str, chord: &KeyChord) -> Vec<&'static str> {
-        CommandRegistry::all()
-            .iter()
-            .filter(|spec| spec.id != command_id)
-            .filter(|spec| self.effective_chord(spec.id).as_ref() == Some(chord))
-            .map(|spec| spec.id)
-            .collect()
+    pub fn new() -> Self {
+        let mut defaults = BTreeMap::new();
+        for spec in CommandRegistry::all() {
+            if let Some(shortcut) = spec.shortcut
+                && let Some(chord) = KeyChord::parse(shortcut)
+            {
+                defaults.insert(spec.id, chord);
+            }
+        }
+        Self {
+            defaults,
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    /// Access the sparse persisted overrides map.
+    #[must_use]
+    pub const fn overrides(&self) -> &BTreeMap<String, String> {
+        &self.overrides
+    }
+
+    /// Reset all commands back to their built-in defaults.
+    pub fn reset_all(&mut self) {
+        self.overrides.clear();
+    }
+
+    /// Reset `command_id` back to its built-in default shortcut.
+    pub fn reset_command(&mut self, command_id: &str) {
+        self.overrides.remove(command_id);
     }
 
     /// Override `command_id` to `chord` (`None` unbinds).
@@ -364,21 +374,11 @@ impl Keymap {
             }
         }
     }
+}
 
-    /// Reset `command_id` back to its built-in default shortcut.
-    pub fn reset_command(&mut self, command_id: &str) {
-        self.overrides.remove(command_id);
-    }
-
-    /// Reset all commands back to their built-in defaults.
-    pub fn reset_all(&mut self) {
-        self.overrides.clear();
-    }
-
-    /// Access the sparse persisted overrides map.
-    #[must_use]
-    pub const fn overrides(&self) -> &BTreeMap<String, String> {
-        &self.overrides
+impl Default for Keymap {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -441,10 +441,7 @@ mod tests {
         let mut km = Keymap::new();
 
         // Defaults from CommandRegistry
-        assert_eq!(
-            km.default_chord("file.import"),
-            KeyChord::parse("Ctrl+O")
-        );
+        assert_eq!(km.default_chord("file.import"), KeyChord::parse("Ctrl+O"));
         assert_eq!(
             km.effective_label("file.import", false).as_deref(),
             Some("Ctrl+O")
@@ -483,7 +480,9 @@ mod tests {
         assert!(km.is_overridden("help.documentation.open"));
         assert_eq!(km.effective_chord("help.documentation.open"), None);
         assert_eq!(
-            km.overrides().get("help.documentation.open").map(String::as_str),
+            km.overrides()
+                .get("help.documentation.open")
+                .map(String::as_str),
             Some("")
         );
 

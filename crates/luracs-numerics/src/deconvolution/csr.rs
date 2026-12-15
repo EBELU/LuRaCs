@@ -1,9 +1,9 @@
 use ndarray::Array2;
 
 pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
+pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
 pub const SPARSE_CUTOFF: f64 = 1e-12;
-pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
 // =============================================================================
 // CSR sparse matrix
@@ -19,6 +19,36 @@ pub struct CsrMatrix {
 }
 
 impl CsrMatrix {
+    /// Construct a CSR matrix from a dense ndarray.
+    pub fn from_dense(dense: &Array2<f64>) -> Self {
+        let (nrows, ncols) = dense.dim();
+
+        let mut offsets = Vec::with_capacity(nrows + 1);
+        let mut indices = Vec::new();
+        let mut values = Vec::new();
+
+        offsets.push(0);
+
+        for row in dense.rows() {
+            for (col, &value) in row.iter().enumerate() {
+                if value.abs() > SPARSE_CUTOFF {
+                    indices.push(col);
+                    values.push(value);
+                }
+            }
+
+            offsets.push(values.len());
+        }
+
+        Self {
+            offsets,
+            indices,
+            values,
+            nrows,
+            ncols,
+        }
+    }
+
     /// Construct a CSR matrix from raw parts. Panics on invalid input.
     pub fn from_parts(
         offsets: Vec<usize>,
@@ -34,6 +64,11 @@ impl CsrMatrix {
         let nrows = offsets.len() - 1;
 
         Self::new(offsets, indices, values, nrows, ncols).expect("invalid CSR matrix")
+    }
+
+    #[inline]
+    pub const fn ncols(&self) -> usize {
+        self.ncols
     }
 
     /// Construct a CSR matrix with validation.
@@ -74,18 +109,13 @@ impl CsrMatrix {
     }
 
     #[inline]
-    pub const fn nrows(&self) -> usize {
-        self.nrows
-    }
-
-    #[inline]
-    pub const fn ncols(&self) -> usize {
-        self.ncols
-    }
-
-    #[inline]
     pub const fn nnz(&self) -> usize {
         self.values.len()
+    }
+
+    #[inline]
+    pub const fn nrows(&self) -> usize {
+        self.nrows
     }
 
     /// Convert CSR buffers to serialization-friendly integer types.
@@ -95,36 +125,6 @@ impl CsrMatrix {
             self.indices.iter().map(|&v| v as i32).collect(),
             self.values.clone(),
         )
-    }
-
-    /// Construct a CSR matrix from a dense ndarray.
-    pub fn from_dense(dense: &Array2<f64>) -> Self {
-        let (nrows, ncols) = dense.dim();
-
-        let mut offsets = Vec::with_capacity(nrows + 1);
-        let mut indices = Vec::new();
-        let mut values = Vec::new();
-
-        offsets.push(0);
-
-        for row in dense.rows() {
-            for (col, &value) in row.iter().enumerate() {
-                if value.abs() > SPARSE_CUTOFF {
-                    indices.push(col);
-                    values.push(value);
-                }
-            }
-
-            offsets.push(values.len());
-        }
-
-        Self {
-            offsets,
-            indices,
-            values,
-            nrows,
-            ncols,
-        }
     }
 }
 

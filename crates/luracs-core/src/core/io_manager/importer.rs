@@ -18,27 +18,6 @@ pub enum ImportFilter {
     Instrument,
 }
 
-impl ImportFilter {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All supported files",
-            Self::Spectrum => "Spectrum files",
-            Self::Spectrogram => "LuRaCs spectrogram database",
-            Self::Rois => "LuRaCs ROIs file",
-            Self::Instrument => "LuRaCs instrument file",
-        }
-    }
-    pub const fn extensions(self) -> &'static [&'static str] {
-        match self {
-            Self::All => &["xml", "n42", "TKA", "Spe", "spe", "db"],
-            Self::Spectrum => &["xml", "n42", "TKA", "Spe", "spe"],
-            Self::Spectrogram => &["db"],
-            Self::Rois => &["xml"],
-            Self::Instrument => &["xml"],
-        }
-    }
-}
-
 /// What the app should do with the picked file(s).
 #[derive(Debug)]
 pub enum ImportOutcome {
@@ -75,15 +54,41 @@ pub fn initial_dialog_dir(last_opened_dir: &Path) -> &Path {
     }
 }
 
-impl Importer {
-    pub const fn new(last_opened_dir: PathBuf, tabbed_spectrum_view: bool) -> Self {
-        Self {
-            last_opened_dir,
-            tabbed_spectrum_view,
+impl ImportFilter {
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::All => &["xml", "n42", "TKA", "Spe", "spe", "db"],
+            Self::Spectrum => &["xml", "n42", "TKA", "Spe", "spe"],
+            Self::Spectrogram => &["db"],
+            Self::Rois => &["xml"],
+            Self::Instrument => &["xml"],
         }
     }
-    pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
-        self.last_opened_dir = dir;
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All supported files",
+            Self::Spectrum => "Spectrum files",
+            Self::Spectrogram => "LuRaCs spectrogram database",
+            Self::Rois => "LuRaCs ROIs file",
+            Self::Instrument => "LuRaCs instrument file",
+        }
+    }
+}
+
+impl Importer {
+    pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
+        unzip_library(zip_path, appdata)?;
+        Ok(())
+    }
+    fn import_instrument(&self, path: &Path) -> Option<InstrumentData> {
+        match XmlParser::open(path, true) {
+            Ok(p) => p.get_instrument_owned(),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to parse instrument XML");
+                None
+            }
+        }
     }
     /// Dispatch a set of already-picked paths into `ImportOutcome`s.
     /// The app drains the returned list and calls `SpectrumManager` etc.
@@ -136,6 +141,46 @@ impl Importer {
         }
         out
     }
+    fn import_rois(&self, path: &Path) -> Option<Vec<Roi>> {
+        let parser = match XmlParser::open(path, false) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to parse ROIs XML");
+                return None;
+            }
+        };
+        let name = parser.get_header().name;
+        let mut out = Vec::new();
+        for peak in parser.get_rois().iter() {
+            let mut roi = peak.clone();
+            if self.tabbed_spectrum_view {
+                roi.owner_spectrum = Some(name.clone());
+            }
+            out.push(roi);
+        }
+        Some(out)
+    }
+    fn import_spectrogram(&self, path: &Path, library_dir: &Path) -> Option<String> {
+        if let Err(e) = std::fs::create_dir_all(library_dir) {
+            tracing::warn!(dir = %library_dir.display(), error = %e, "Failed to create spectrogram library dir");
+            return None;
+        }
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let dest = library_dir.join(name).with_extension("db");
+        if let Err(e) = std::fs::copy(path, &dest) {
+            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %e, "Failed to copy spectrogram db");
+            return None;
+        }
+        tracing::info!(src = %path.display(), dst = %dest.display(), "Imported spectrogram db");
+        Some(dest.file_stem()?.to_string_lossy().into_owned())
+    }
+
+    pub const fn new(last_opened_dir: PathBuf, tabbed_spectrum_view: bool) -> Self {
+        Self {
+            last_opened_dir,
+            tabbed_spectrum_view,
+        }
+    }
     pub fn parse_spectrum(&self, path: &Path) -> Option<ParsedData> {
         let ext = path
             .extension()
@@ -169,50 +214,7 @@ impl Importer {
             }
         }
     }
-    pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
-        unzip_library(zip_path, appdata)?;
-        Ok(())
-    }
-    fn import_spectrogram(&self, path: &Path, library_dir: &Path) -> Option<String> {
-        if let Err(e) = std::fs::create_dir_all(library_dir) {
-            tracing::warn!(dir = %library_dir.display(), error = %e, "Failed to create spectrogram library dir");
-            return None;
-        }
-        let name = path.file_name()?.to_string_lossy().into_owned();
-        let dest = library_dir.join(name).with_extension("db");
-        if let Err(e) = std::fs::copy(path, &dest) {
-            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %e, "Failed to copy spectrogram db");
-            return None;
-        }
-        tracing::info!(src = %path.display(), dst = %dest.display(), "Imported spectrogram db");
-        Some(dest.file_stem()?.to_string_lossy().into_owned())
-    }
-    fn import_rois(&self, path: &Path) -> Option<Vec<Roi>> {
-        let parser = match XmlParser::open(path, false) {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "Failed to parse ROIs XML");
-                return None;
-            }
-        };
-        let name = parser.get_header().name;
-        let mut out = Vec::new();
-        for peak in parser.get_rois().iter() {
-            let mut roi = peak.clone();
-            if self.tabbed_spectrum_view {
-                roi.owner_spectrum = Some(name.clone());
-            }
-            out.push(roi);
-        }
-        Some(out)
-    }
-    fn import_instrument(&self, path: &Path) -> Option<InstrumentData> {
-        match XmlParser::open(path, true) {
-            Ok(p) => p.get_instrument_owned(),
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "Failed to parse instrument XML");
-                None
-            }
-        }
+    pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
+        self.last_opened_dir = dir;
     }
 }

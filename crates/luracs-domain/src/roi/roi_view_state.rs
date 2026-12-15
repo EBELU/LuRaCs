@@ -11,6 +11,23 @@ pub enum Edge {
     Upper,
 }
 
+/// A copy of the editable fields, used while a modal is open.
+#[derive(Debug, Clone)]
+pub struct RoiEditDraft {
+    pub tag: String,
+    pub alias: String,
+    pub roi_bound: (f64, f64),
+    pub fit_type: FitType,
+    pub bkg_type: BkgType,
+    pub bkg_est_channels: i32,
+    pub merge: bool,
+    pub movable: bool,
+    pub weighting: RoiWeighting,
+    pub selected_nuclide: Option<NuclideId>,
+    pub nuclide_filter: String,
+    pub emission: Option<Emission>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub enum RoiInteraction {
     #[default]
@@ -29,12 +46,6 @@ pub enum RoiInteraction {
     Editing { tag: String },
 }
 
-impl RoiInteraction {
-    pub const fn is_active(&self) -> bool {
-        !matches!(self, Self::Idle)
-    }
-}
-
 /// UI-only flags. Model state lives in `Roi`.
 #[derive(Debug, Clone, Default)]
 pub struct RoiViewState {
@@ -43,24 +54,19 @@ pub struct RoiViewState {
     pub edit_draft: Option<RoiEditDraft>,
 }
 
-/// A copy of the editable fields, used while a modal is open.
-#[derive(Debug, Clone)]
-pub struct RoiEditDraft {
-    pub tag: String,
-    pub alias: String,
-    pub roi_bound: (f64, f64),
-    pub fit_type: FitType,
-    pub bkg_type: BkgType,
-    pub bkg_est_channels: i32,
-    pub merge: bool,
-    pub movable: bool,
-    pub weighting: RoiWeighting,
-    pub selected_nuclide: Option<NuclideId>,
-    pub nuclide_filter: String,
-    pub emission: Option<Emission>,
-}
-
 impl RoiEditDraft {
+    pub fn apply_to(self, r: &mut Roi) {
+        r.alias = self.alias;
+        r.roi_bound = self.roi_bound;
+        r.fit_type = self.fit_type;
+        r.bkg_type = self.bkg_type;
+        r.bkg_est_channels = self.bkg_est_channels;
+        r.merge = self.merge;
+        r.movable = self.movable;
+        r.weighting = self.weighting;
+        r.emission = self.emission;
+    }
+
     pub fn from_roi(r: &Roi) -> Self {
         let selected_nuclide = r.emission.as_ref().and_then(|e| e.parent_nuclide);
         Self {
@@ -78,17 +84,11 @@ impl RoiEditDraft {
             emission: r.emission.clone(),
         }
     }
+}
 
-    pub fn apply_to(self, r: &mut Roi) {
-        r.alias = self.alias;
-        r.roi_bound = self.roi_bound;
-        r.fit_type = self.fit_type;
-        r.bkg_type = self.bkg_type;
-        r.bkg_est_channels = self.bkg_est_channels;
-        r.merge = self.merge;
-        r.movable = self.movable;
-        r.weighting = self.weighting;
-        r.emission = self.emission;
+impl RoiInteraction {
+    pub const fn is_active(&self) -> bool {
+        !matches!(self, Self::Idle)
     }
 }
 

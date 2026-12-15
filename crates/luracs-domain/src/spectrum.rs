@@ -9,32 +9,6 @@ use super::roi::Roi;
 use luracs_numerics::{interp, polyval};
 
 // ---------------------------------------------------------------------------
-// SpectrumData
-// ---------------------------------------------------------------------------
-
-/// Raw data for one spectrum (foreground or background).
-///
-/// Deviation from Python: `instrument` is added as a real field. In the
-/// Python original, `set_foreground` tries to write `spectrum.instrument = ...`
-/// on a `SpectrumData` that has no such field, which would raise
-/// `AttributeError` at runtime. Adding it here fixes the bug.
-#[derive(Debug, Clone)]
-pub struct SpectrumData {
-    pub y_axis: Array1<f64>,
-    pub channels: usize,
-    pub total_counts: u64,
-    pub live_time: f64,
-    pub real_time: Option<f64>,
-    pub avg_dose_rate: Option<f64>,
-    pub avg_cps: Option<f64>,
-    pub start_date: Option<jiff::ZonedDateTime>,
-    pub end_date: Option<jiff::ZonedDateTime>,
-    pub spectrum_name: Option<String>,
-    /// Shared instrument, so multiple spectra can point at the same one.
-    pub instrument: Option<Arc<UniqueInstrument>>,
-}
-
-// ---------------------------------------------------------------------------
 // Spectrum
 // ---------------------------------------------------------------------------
 
@@ -76,73 +50,33 @@ pub struct Spectrum {
     pub instrument: Option<Arc<UniqueInstrument>>,
 }
 
+// ---------------------------------------------------------------------------
+// SpectrumData
+// ---------------------------------------------------------------------------
+
+/// Raw data for one spectrum (foreground or background).
+///
+/// Deviation from Python: `instrument` is added as a real field. In the
+/// Python original, `set_foreground` tries to write `spectrum.instrument = ...`
+/// on a `SpectrumData` that has no such field, which would raise
+/// `AttributeError` at runtime. Adding it here fixes the bug.
+#[derive(Debug, Clone)]
+pub struct SpectrumData {
+    pub y_axis: Array1<f64>,
+    pub channels: usize,
+    pub total_counts: u64,
+    pub live_time: f64,
+    pub real_time: Option<f64>,
+    pub avg_dose_rate: Option<f64>,
+    pub avg_cps: Option<f64>,
+    pub start_date: Option<jiff::ZonedDateTime>,
+    pub end_date: Option<jiff::ZonedDateTime>,
+    pub spectrum_name: Option<String>,
+    /// Shared instrument, so multiple spectra can point at the same one.
+    pub instrument: Option<Arc<UniqueInstrument>>,
+}
+
 impl Spectrum {
-    pub fn new(channels: usize, name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            channels,
-            remark: String::new(),
-            connection: None,
-            instrument_id: None,
-            instrument_model: None,
-            foreground: None,
-            background: None,
-            x_axis: Array1::from_iter((0..channels).map(|i| i as f64)),
-            rois: HashMap::new(),
-            color_foreground: Color::WHITE,
-            color_background: Color::WHITE,
-            calibration_coefficients: None,
-            calibrated: false,
-            fit_rois: true,
-            show_in_plot: true,
-            instrument: None,
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Foreground / background
-    // -----------------------------------------------------------------------
-
-    pub fn set_foreground(&mut self, mut spectrum: SpectrumData, color: Option<Color>) {
-        assert_eq!(
-            spectrum.channels, self.channels,
-            "Number of channels in foreground does not match: {} vs {}",
-            spectrum.channels, self.channels
-        );
-
-        // Python's intent (buggy as written): if the incoming data has no
-        // instrument, adopt the spectrum's instrument. We do that here.
-        if spectrum.instrument.is_none()
-            && let Some(inst) = &self.instrument
-        {
-            spectrum.instrument = Some(Arc::clone(inst));
-        }
-
-        // Python assigned `color_background` here; that is a bug — it should
-        // be the foreground colour. Fixed.
-        if let Some(c) = color {
-            self.color_foreground = c;
-        }
-
-        self.foreground = Some(spectrum);
-    }
-
-    pub fn set_background(&mut self, spectrum: SpectrumData, color: Option<Color>) {
-        assert_eq!(
-            spectrum.channels, self.channels,
-            "Number of channels in foreground does not match the number of \
-             channels in attempted background! Foreground: {} channels, \
-             Background: {} channels",
-            self.channels, spectrum.channels
-        );
-
-        if let Some(c) = color {
-            self.color_background = c;
-        }
-
-        self.background = Some(spectrum);
-    }
-
     // -----------------------------------------------------------------------
     // Calibration
     // -----------------------------------------------------------------------
@@ -159,32 +93,8 @@ impl Spectrum {
         self.calibration_coefficients = Some(coefficients);
     }
 
-    // -----------------------------------------------------------------------
-    // Data accessors
-    // -----------------------------------------------------------------------
-
-    /// Returns `None` only when `cps == true` and live time is not positive.
-    /// If no foreground is loaded, returns an array of zeros (matching Python).
-    pub fn get_foreground(&self, log: bool, cps: bool) -> Option<Array1<f64>> {
-        let Some(fg) = self.foreground.as_ref() else {
-            return Some(Array1::zeros(self.channels));
-        };
-
-        let y_data = if cps {
-            if fg.live_time > 0.0 {
-                fg.y_axis.mapv(|v| v / fg.live_time)
-            } else {
-                return None;
-            }
-        } else {
-            fg.y_axis.clone()
-        };
-
-        if log {
-            Some(y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
-        } else {
-            Some(y_data)
-        }
+    pub fn clear_instrument(&mut self) {
+        self.instrument = None;
     }
 
     /// Returns `None` if no background is loaded, or if `cps == true` and
@@ -235,35 +145,6 @@ impl Spectrum {
     }
 
     // -----------------------------------------------------------------------
-    // ROI management
-    // -----------------------------------------------------------------------
-
-    pub fn set_roi(&mut self, roi: Roi) {
-        self.rois.insert(roi.tag.clone(), roi);
-    }
-
-    pub fn remove_roi(&mut self, roi_tag: &str) {
-        self.rois.remove(roi_tag);
-    }
-
-    // -----------------------------------------------------------------------
-    // Instrument management
-    // -----------------------------------------------------------------------
-
-    pub fn set_instrument(&mut self, instrument: UniqueInstrument) {
-        // No runtime type check needed: the type system enforces it.
-        self.instrument = Some(Arc::new(instrument));
-    }
-
-    pub const fn get_instrument(&self) -> Option<&Arc<UniqueInstrument>> {
-        self.instrument.as_ref()
-    }
-
-    pub fn clear_instrument(&mut self) {
-        self.instrument = None;
-    }
-
-    // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
 
@@ -280,6 +161,125 @@ impl Spectrum {
         let energies: Vec<f64> = channels.iter().map(|&ch| polyval(coeffs, ch)).collect();
 
         interp(e_kev, &energies, &channels) as usize
+    }
+
+    // -----------------------------------------------------------------------
+    // Data accessors
+    // -----------------------------------------------------------------------
+
+    /// Returns `None` only when `cps == true` and live time is not positive.
+    /// If no foreground is loaded, returns an array of zeros (matching Python).
+    pub fn get_foreground(&self, log: bool, cps: bool) -> Option<Array1<f64>> {
+        let Some(fg) = self.foreground.as_ref() else {
+            return Some(Array1::zeros(self.channels));
+        };
+
+        let y_data = if cps {
+            if fg.live_time > 0.0 {
+                fg.y_axis.mapv(|v| v / fg.live_time)
+            } else {
+                return None;
+            }
+        } else {
+            fg.y_axis.clone()
+        };
+
+        if log {
+            Some(y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
+        } else {
+            Some(y_data)
+        }
+    }
+
+    pub const fn get_instrument(&self) -> Option<&Arc<UniqueInstrument>> {
+        self.instrument.as_ref()
+    }
+
+    pub fn new(channels: usize, name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            channels,
+            remark: String::new(),
+            connection: None,
+            instrument_id: None,
+            instrument_model: None,
+            foreground: None,
+            background: None,
+            x_axis: Array1::from_iter((0..channels).map(|i| i as f64)),
+            rois: HashMap::new(),
+            color_foreground: Color::WHITE,
+            color_background: Color::WHITE,
+            calibration_coefficients: None,
+            calibrated: false,
+            fit_rois: true,
+            show_in_plot: true,
+            instrument: None,
+        }
+    }
+
+    pub fn remove_roi(&mut self, roi_tag: &str) {
+        self.rois.remove(roi_tag);
+    }
+
+    pub fn set_background(&mut self, spectrum: SpectrumData, color: Option<Color>) {
+        assert_eq!(
+            spectrum.channels, self.channels,
+            "Number of channels in foreground does not match the number of \
+             channels in attempted background! Foreground: {} channels, \
+             Background: {} channels",
+            self.channels, spectrum.channels
+        );
+
+        if let Some(c) = color {
+            self.color_background = c;
+        }
+
+        self.background = Some(spectrum);
+    }
+
+    // -----------------------------------------------------------------------
+    // Foreground / background
+    // -----------------------------------------------------------------------
+
+    pub fn set_foreground(&mut self, mut spectrum: SpectrumData, color: Option<Color>) {
+        assert_eq!(
+            spectrum.channels, self.channels,
+            "Number of channels in foreground does not match: {} vs {}",
+            spectrum.channels, self.channels
+        );
+
+        // Python's intent (buggy as written): if the incoming data has no
+        // instrument, adopt the spectrum's instrument. We do that here.
+        if spectrum.instrument.is_none()
+            && let Some(inst) = &self.instrument
+        {
+            spectrum.instrument = Some(Arc::clone(inst));
+        }
+
+        // Python assigned `color_background` here; that is a bug — it should
+        // be the foreground colour. Fixed.
+        if let Some(c) = color {
+            self.color_foreground = c;
+        }
+
+        self.foreground = Some(spectrum);
+    }
+
+    // -----------------------------------------------------------------------
+    // Instrument management
+    // -----------------------------------------------------------------------
+
+    pub fn set_instrument(&mut self, instrument: UniqueInstrument) {
+        // No runtime type check needed: the type system enforces it.
+        self.instrument = Some(Arc::new(instrument));
+    }
+
+    // -----------------------------------------------------------------------
+    // ROI management
+    // -----------------------------------------------------------------------
+
+    pub fn set_roi(&mut self, roi: Roi) {
+        self.rois.insert(roi.tag.clone(), roi);
     }
 }
 
@@ -305,6 +305,41 @@ mod tests {
             spectrum_name: None,
             instrument: None,
         }
+    }
+
+    #[test]
+    fn spectrum_background_subtraction_computes_cps_difference_and_fallback() {
+        let mut spec = Spectrum::new(4, "BkgSubSpec");
+        spec.set_foreground(make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0), None);
+
+        // Without background, falls back to foreground CPS.
+        assert_eq!(
+            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
+            &[5.0, 10.0, 0.0, 20.0]
+        );
+
+        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), None);
+        assert_eq!(
+            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
+            &[4.0, 8.0, 0.0, 15.0]
+        );
+        let sub_log = spec.get_bkg_sub(true).unwrap();
+        assert!(sub_log[2].is_nan());
+        assert!((sub_log[0] - 4.0_f64.log10()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn spectrum_calibration_updates_axis_and_channel_lookup() {
+        let mut spec = Spectrum::new(4, "CalSpec");
+
+        assert_eq!(spec.get_channel_from_energy(2.4), 2);
+        spec.apply_calibration(vec![1.0, 0.0]); // identity -> calibrated stays false
+        assert!(!spec.calibrated);
+        assert_eq!(spec.get_channel_from_energy(2.4), 2);
+
+        spec.apply_calibration(vec![10.0, 0.0]); // E = 10 * ch
+        assert!(spec.calibrated);
+        assert_eq!(spec.get_channel_from_energy(20.0), 2);
     }
 
     #[test]
@@ -353,51 +388,6 @@ mod tests {
     }
 
     #[test]
-    fn spectrum_zero_live_time_returns_none_for_cps() {
-        let mut spec = Spectrum::new(4, "ZeroLt");
-        spec.set_foreground(make_data(vec![1.0; 4], 0.0), None);
-        spec.set_background(make_data(vec![1.0; 4], 0.0), None);
-
-        assert!(spec.get_foreground(false, true).is_none());
-        assert!(spec.get_background(false, true).is_none());
-    }
-
-    #[test]
-    fn spectrum_background_subtraction_computes_cps_difference_and_fallback() {
-        let mut spec = Spectrum::new(4, "BkgSubSpec");
-        spec.set_foreground(make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0), None);
-
-        // Without background, falls back to foreground CPS.
-        assert_eq!(
-            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
-            &[5.0, 10.0, 0.0, 20.0]
-        );
-
-        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), None);
-        assert_eq!(
-            spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
-            &[4.0, 8.0, 0.0, 15.0]
-        );
-        let sub_log = spec.get_bkg_sub(true).unwrap();
-        assert!(sub_log[2].is_nan());
-        assert!((sub_log[0] - 4.0_f64.log10()).abs() < 1e-12);
-    }
-
-    #[test]
-    fn spectrum_calibration_updates_axis_and_channel_lookup() {
-        let mut spec = Spectrum::new(4, "CalSpec");
-
-        assert_eq!(spec.get_channel_from_energy(2.4), 2);
-        spec.apply_calibration(vec![1.0, 0.0]); // identity -> calibrated stays false
-        assert!(!spec.calibrated);
-        assert_eq!(spec.get_channel_from_energy(2.4), 2);
-
-        spec.apply_calibration(vec![10.0, 0.0]); // E = 10 * ch
-        assert!(spec.calibrated);
-        assert_eq!(spec.get_channel_from_energy(20.0), 2);
-    }
-
-    #[test]
     fn spectrum_instrument_and_roi_lifecycle() {
         let mut spec = Spectrum::new(4, "MetaSpec");
         let inst = UniqueInstrument::from_template("Det-1", &GenericInstrument::default());
@@ -433,5 +423,15 @@ mod tests {
 
         spec.clear_instrument();
         assert!(spec.get_instrument().is_none());
+    }
+
+    #[test]
+    fn spectrum_zero_live_time_returns_none_for_cps() {
+        let mut spec = Spectrum::new(4, "ZeroLt");
+        spec.set_foreground(make_data(vec![1.0; 4], 0.0), None);
+        spec.set_background(make_data(vec![1.0; 4], 0.0), None);
+
+        assert!(spec.get_foreground(false, true).is_none());
+        assert!(spec.get_background(false, true).is_none());
     }
 }

@@ -12,8 +12,9 @@ use crate::gui::SpectrumScreen;
 use crate::gui::chrome::render_footer_bar;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
-const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
+
+const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
 
 #[derive(Debug, Clone)]
 pub struct PeakFeatureRow {
@@ -29,13 +30,59 @@ pub struct PeakFeaturesWindow {
     pub rows: [PeakFeatureRow; 5],
 }
 
-impl Default for PeakFeaturesWindow {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl PeakFeaturesWindow {
+    #[allow(dead_code)]
+    pub fn apply(&self, spectrum_screen: &mut SpectrumScreen) {
+        self.apply_with(&mut |label, enabled, val, color| {
+            spectrum_screen.set_feature_line(label, enabled, val, color);
+        });
+    }
+
+    pub fn apply_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
+        for row in &self.rows {
+            if let Some(val) = row.energy_kev
+                && val > 0.0
+            {
+                set_line(row.label, row.enabled, val, row.color);
+            } else {
+                set_line(row.label, false, 0.0, row.color);
+            }
+        }
+    }
+
+    pub fn calculate(&mut self) {
+        let photopeak = self.input_energy.clamp(0.0, 10_000.0);
+        let backscatter = photopeak / (1.0 + 2.0 * photopeak / ELECTRON_REST_MASS_KEV);
+        let compton_edge = photopeak - backscatter;
+        let (first_escape, second_escape) = if photopeak > PAIR_PRODUCTION_THRESHOLD_KEV {
+            (
+                Some(photopeak - ELECTRON_REST_MASS_KEV),
+                Some(ELECTRON_REST_MASS_KEV.mul_add(-2.0, photopeak)),
+            )
+        } else {
+            (None, None)
+        };
+
+        self.rows[0].energy_kev = Some(backscatter);
+        self.rows[1].energy_kev = Some(compton_edge);
+        self.rows[2].energy_kev = Some(photopeak);
+        self.rows[3].energy_kev = first_escape;
+        self.rows[4].energy_kev = second_escape;
+    }
+
+    #[allow(dead_code)]
+    pub fn clear_lines(&self, spectrum_screen: &mut SpectrumScreen) {
+        self.clear_lines_with(&mut |label, enabled, val, color| {
+            spectrum_screen.set_feature_line(label, enabled, val, color);
+        });
+    }
+
+    pub fn clear_lines_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
+        for row in &self.rows {
+            set_line(row.label, false, 0.0, row.color);
+        }
+    }
+
     #[must_use]
     pub fn new() -> Self {
         let mut win = Self {
@@ -79,58 +126,6 @@ impl PeakFeaturesWindow {
 
     pub fn open(&mut self) {
         self.calculate();
-    }
-
-    pub fn calculate(&mut self) {
-        let photopeak = self.input_energy.clamp(0.0, 10_000.0);
-        let backscatter = photopeak / (1.0 + 2.0 * photopeak / ELECTRON_REST_MASS_KEV);
-        let compton_edge = photopeak - backscatter;
-        let (first_escape, second_escape) = if photopeak > PAIR_PRODUCTION_THRESHOLD_KEV {
-            (
-                Some(photopeak - ELECTRON_REST_MASS_KEV),
-                Some(ELECTRON_REST_MASS_KEV.mul_add(-2.0, photopeak)),
-            )
-        } else {
-            (None, None)
-        };
-
-        self.rows[0].energy_kev = Some(backscatter);
-        self.rows[1].energy_kev = Some(compton_edge);
-        self.rows[2].energy_kev = Some(photopeak);
-        self.rows[3].energy_kev = first_escape;
-        self.rows[4].energy_kev = second_escape;
-    }
-
-    #[allow(dead_code)]
-    pub fn apply(&self, spectrum_screen: &mut SpectrumScreen) {
-        self.apply_with(&mut |label, enabled, val, color| {
-            spectrum_screen.set_feature_line(label, enabled, val, color);
-        });
-    }
-
-    pub fn apply_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
-        for row in &self.rows {
-            if let Some(val) = row.energy_kev
-                && val > 0.0
-            {
-                set_line(row.label, row.enabled, val, row.color);
-            } else {
-                set_line(row.label, false, 0.0, row.color);
-            }
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn clear_lines(&self, spectrum_screen: &mut SpectrumScreen) {
-        self.clear_lines_with(&mut |label, enabled, val, color| {
-            spectrum_screen.set_feature_line(label, enabled, val, color);
-        });
-    }
-
-    pub fn clear_lines_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
-        for row in &self.rows {
-            set_line(row.label, false, 0.0, row.color);
-        }
     }
 
     fn render_body(&mut self, ui: &mut egui::Ui) {
@@ -236,6 +231,12 @@ impl PeakFeaturesWindow {
     }
 }
 
+impl Default for PeakFeaturesWindow {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,9 +279,11 @@ mod tests {
             .build_ui_state(
                 |ui, st: &mut State| {
                     if !st.closed
-                        && st.win.render_contents_with(ui, true, |label, enabled, val, _color| {
-                            st.calls.push((label, enabled, val));
-                        })
+                        && st
+                            .win
+                            .render_contents_with(ui, true, |label, enabled, val, _color| {
+                                st.calls.push((label, enabled, val));
+                            })
                     {
                         st.closed = true;
                     }

@@ -17,142 +17,6 @@ struct MockHttpServer {
     recorded_requests: Arc<Mutex<Vec<String>>>,
 }
 
-impl MockHttpServer {
-    async fn start(responses: Vec<(&'static str, String)>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
-        let recorded = Arc::new(Mutex::new(Vec::new()));
-        let recorded_clone = recorded.clone();
-
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let queue = queue.clone();
-                let recorded = recorded_clone.clone();
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 4096];
-                    if let Ok(n) = socket.read(&mut buf).await
-                        && n > 0
-                    {
-                        let req_str = String::from_utf8_lossy(&buf[..n]);
-                        if let Some(first_line) = req_str.lines().next() {
-                            recorded.lock().unwrap().push(first_line.to_string());
-                        }
-                        let (status, body) = queue
-                            .lock()
-                            .unwrap()
-                            .pop_front()
-                            .unwrap_or(("404 Not Found", String::new()));
-
-                        let resp = format!(
-                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
-                        drop(socket.write_all(resp.as_bytes()).await);
-                    }
-                });
-            }
-        });
-
-        Self {
-            base_url: format!("http://{addr}"),
-            recorded_requests: recorded,
-        }
-    }
-}
-
-#[test]
-fn test_normalize_base_url() {
-    assert_eq!(normalize_base_url("192.168.1.50"), "http://192.168.1.50");
-    assert_eq!(
-        normalize_base_url("localhost:8000/"),
-        "http://localhost:8000"
-    );
-    assert_eq!(
-        normalize_base_url("http://10.0.0.42:8080/"),
-        "http://10.0.0.42:8080"
-    );
-}
-
-#[test]
-fn test_parse_iso_duration() {
-    assert!((parse_iso_duration("PT12.34s").unwrap() - 12.34).abs() < 1e-6);
-    assert!((parse_iso_duration("PT0.5S").unwrap() - 0.5).abs() < 1e-6);
-    assert!((parse_iso_duration("PT1M30.5S").unwrap() - 90.5).abs() < 1e-6);
-    assert!(parse_iso_duration("not-a-duration").is_err());
-}
-
-#[tokio::test]
-async fn test_detective_x_http_error_status() {
-    let server = MockHttpServer::start(vec![("500 Internal Server Error", "fail".into())]).await;
-    let driver = DetectiveXDriver::new(&server.base_url, "DetectiveX_err", false).unwrap();
-
-    let err = driver.read_status().await.unwrap_err();
-    assert!(matches!(err, DeviceError::Hardware(_)));
-}
-
-#[tokio::test]
-async fn test_detective_x_status_and_gps() {
-    let json_fix = r#"{
-        "InstrumentStatus": {
-            "Battery": 87.6,
-            "CrystalTemperature": 298.15,
-            "Coordinates": [52.52, 13.405]
-        }
-    }"#
-    .to_string();
-
-    let json_no_fix = r#"{
-        "InstrumentStatus": {
-            "Battery": 50.0,
-            "CrystalTemperature": 273.0,
-            "Coordinates": [0.0, 0.0]
-        }
-    }"#
-    .to_string();
-
-    let server = MockHttpServer::start(vec![("200 OK", json_fix), ("200 OK", json_no_fix)]).await;
-    let driver = DetectiveXDriver::new(&server.base_url, "DetectiveX_test", true).unwrap();
-
-    let status = driver.read_status().await.unwrap();
-    assert_eq!(status.battery, Some(88));
-    assert!((status.temperature - 25.0).abs() < 1e-4);
-
-    let gps = driver.read_gps().await.expect("expected GPS data");
-    assert!(gps.valid);
-    assert_eq!(gps.latitude, Some(52.52));
-    assert_eq!(gps.longitude, Some(13.405));
-    assert_eq!(gps.source, "DetectiveX");
-
-    let _ = driver.read_status().await.unwrap();
-    let gps_no_fix = driver.read_gps().await.unwrap();
-    assert!(!gps_no_fix.valid);
-}
-
-#[tokio::test]
-async fn test_detective_x_realtime_mojibake_unit() {
-    let json = r#"{
-        "Measurement": {
-            "CountDoseData": [
-                {
-                    "DetectorType": "Gamma",
-                    "Remark": "Current",
-                    "DoseRate": [{ "unit": "ÂµSv/h", "value": 0.42 }],
-                    "CountRate": { "unit": "cps", "value": 123.4 }
-                }
-            ]
-        }
-    }"#
-    .to_string();
-
-    let server = MockHttpServer::start(vec![("200 OK", json)]).await;
-    let driver = DetectiveXDriver::new(&server.base_url, "DetectiveX_test", false).unwrap();
-
-    let rt = driver.read_realtime().await.unwrap();
-    assert!((rt.cps - 123.4).abs() < 1e-6);
-    assert!((rt.dr - 0.42).abs() < 1e-6);
-}
-
 #[tokio::test]
 async fn test_detective_x_calibration_spectrum_and_control() {
     let cal_json = r#"{
@@ -207,51 +71,87 @@ async fn test_detective_x_calibration_spectrum_and_control() {
     drop(recorded);
 }
 
+#[test]
+fn test_detective_x_extract_gamma_current_si_units_and_case_insensitive_cps() {
+    let make = |dose_unit: &str, dose_val: f64, cps_unit: &str, cps_val: f64| {
+        let json = format!(
+            r#"{{"Measurement":{{"CountDoseData":[{{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{{"unit":"{dose_unit}","value":{dose_val}}}],"CountRate":{{"unit":"{cps_unit}","value":{cps_val}}}}}]}}}}"#
+        );
+        let resp: super::protocol::DoseCountRateResponse = serde_json::from_str(&json).unwrap();
+        super::protocol::extract_gamma_current(&resp).unwrap()
+    };
+
+    let (cps_n, dr_n) = make("nSv/h", 450.0, "CPS", 12.0);
+    assert!((cps_n - 12.0).abs() < 1e-6);
+    assert!((dr_n - 0.45).abs() < 1e-6);
+
+    let (cps_m, dr_m) = make("mSv/h", 1.2, "Cps", 34.0);
+    assert!((cps_m - 34.0).abs() < 1e-6);
+    assert!((dr_m - 1200.0).abs() < 1e-6);
+
+    let (cps_s, dr_s) = make("Sv/h", 0.002, "cps", 56.0);
+    assert!((cps_s - 56.0).abs() < 1e-6);
+    assert!((dr_s - 2000.0).abs() < 1e-6);
+}
+
 #[tokio::test]
-async fn test_detective_x_runner_integration() {
-    let rt_json = r#"{
-        "Measurement": {
-            "CountDoseData": [
-                {
-                    "DetectorType": "Gamma",
-                    "Remark": "Current",
-                    "DoseRate": [{ "unit": "µSv/h", "value": 0.15 }],
-                    "CountRate": { "unit": "cps", "value": 88.0 }
-                }
-            ]
-        }
-    }"#
-    .to_string();
+async fn test_detective_x_gps_equator_prime_meridian_and_dead_time() {
+    let status_equator = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[0.0,-0.1]}}"#.to_string();
+    let status_meridian = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[51.5,0.0]}}"#.to_string();
+    let status_zero = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[0.0,0.0]}}"#.to_string();
+    let spec_json = r#"{"Measurement":{"Spectrum":{"ChannelData":[1.0,2.0],"LiveTime":"PT9.0s","RealTime":"PT10.0s"}}}"#.to_string();
+    let rt_json = r#"{"Measurement":{"CountDoseData":[{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{"unit":"uSv/h","value":0.5}],"CountRate":{"unit":"cps","value":10.0}}]}}"#.to_string();
 
-    let server = MockHttpServer::start(vec![("200 OK", rt_json)]).await;
-    let driver = DetectiveXDriver::new(&server.base_url, "Runner DetectiveX", false).unwrap();
-    let link = HttpLink::new(&server.base_url);
+    let server = MockHttpServer::start(vec![
+        ("200 OK", status_equator),
+        ("200 OK", status_meridian),
+        ("200 OK", status_zero),
+        ("200 OK", spec_json),
+        ("200 OK", rt_json),
+    ])
+    .await;
 
-    let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let config = Arc::new(std::sync::RwLock::new(PollConfig {
-        update_loop_delay: 0.05,
-        spectrum_update_delay: 0.5,
-    }));
-
-    let handle = DeviceRunner::spawn(Box::new(driver), Box::new(link), events_tx, config);
-
-    let mut got_realtime = false;
-    for _ in 0..10 {
-        if let Ok(Some(DeviceEvent::RealTimeUpdated { data, .. })) =
-            tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-        {
-            assert!((data.cps - 88.0).abs() < 1e-6);
-            assert!((data.dr - 0.15).abs() < 1e-6);
-            got_realtime = true;
-            break;
-        }
-    }
-
+    let driver = DetectiveXDriver::new(&server.base_url, "DX_gps", true).unwrap();
     assert!(
-        got_realtime,
-        "expected real-time telemetry from DetectiveX runner"
+        driver
+            .link()
+            .probe_url()
+            .ends_with(endpoints::INSTRUMENT_STATUS)
     );
-    handle.abort();
+
+    let s1 = driver.read_status().await.unwrap();
+    assert!((s1.temperature - 25.0).abs() < 1e-4);
+    let g1 = driver.read_gps().await.unwrap();
+    assert!(g1.valid, "equator fix (0.0, -0.1) must be valid");
+    assert_eq!(g1.latitude, Some(0.0));
+    assert_eq!(g1.longitude, Some(-0.1));
+
+    let _ = driver.read_status().await.unwrap();
+    let g2 = driver.read_gps().await.unwrap();
+    assert!(g2.valid, "prime meridian fix (51.5, 0.0) must be valid");
+    assert_eq!(g2.latitude, Some(51.5));
+    assert_eq!(g2.longitude, Some(0.0));
+
+    let _ = driver.read_status().await.unwrap();
+    let g3 = driver.read_gps().await.unwrap();
+    assert!(!g3.valid, "(0.0, 0.0) must remain invalid");
+
+    drop(driver.read_spectrum().await.unwrap());
+    let rt = driver.read_realtime().await.unwrap();
+    assert!(
+        (rt.dead_time - 10.0).abs() < 1e-4,
+        "expected 10% dead time, got {}",
+        rt.dead_time
+    );
+}
+
+#[tokio::test]
+async fn test_detective_x_http_error_status() {
+    let server = MockHttpServer::start(vec![("500 Internal Server Error", "fail".into())]).await;
+    let driver = DetectiveXDriver::new(&server.base_url, "DetectiveX_err", false).unwrap();
+
+    let err = driver.read_status().await.unwrap_err();
+    assert!(matches!(err, DeviceError::Hardware(_)));
 }
 
 #[tokio::test]
@@ -318,6 +218,115 @@ async fn test_detective_x_http_link_connect_network_and_protocol_errors() {
 }
 
 #[tokio::test]
+async fn test_detective_x_realtime_mojibake_unit() {
+    let json = r#"{
+        "Measurement": {
+            "CountDoseData": [
+                {
+                    "DetectorType": "Gamma",
+                    "Remark": "Current",
+                    "DoseRate": [{ "unit": "ÂµSv/h", "value": 0.42 }],
+                    "CountRate": { "unit": "cps", "value": 123.4 }
+                }
+            ]
+        }
+    }"#
+    .to_string();
+
+    let server = MockHttpServer::start(vec![("200 OK", json)]).await;
+    let driver = DetectiveXDriver::new(&server.base_url, "DetectiveX_test", false).unwrap();
+
+    let rt = driver.read_realtime().await.unwrap();
+    assert!((rt.cps - 123.4).abs() < 1e-6);
+    assert!((rt.dr - 0.42).abs() < 1e-6);
+}
+
+#[tokio::test]
+async fn test_detective_x_runner_integration() {
+    let rt_json = r#"{
+        "Measurement": {
+            "CountDoseData": [
+                {
+                    "DetectorType": "Gamma",
+                    "Remark": "Current",
+                    "DoseRate": [{ "unit": "µSv/h", "value": 0.15 }],
+                    "CountRate": { "unit": "cps", "value": 88.0 }
+                }
+            ]
+        }
+    }"#
+    .to_string();
+
+    let server = MockHttpServer::start(vec![("200 OK", rt_json)]).await;
+    let driver = DetectiveXDriver::new(&server.base_url, "Runner DetectiveX", false).unwrap();
+    let link = HttpLink::new(&server.base_url);
+
+    let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let config = Arc::new(std::sync::RwLock::new(PollConfig {
+        update_loop_delay: 0.05,
+        spectrum_update_delay: 0.5,
+    }));
+
+    let handle = DeviceRunner::spawn(Box::new(driver), Box::new(link), events_tx, config);
+
+    let mut got_realtime = false;
+    for _ in 0..10 {
+        if let Ok(Some(DeviceEvent::RealTimeUpdated { data, .. })) =
+            tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+        {
+            assert!((data.cps - 88.0).abs() < 1e-6);
+            assert!((data.dr - 0.15).abs() < 1e-6);
+            got_realtime = true;
+            break;
+        }
+    }
+
+    assert!(
+        got_realtime,
+        "expected real-time telemetry from DetectiveX runner"
+    );
+    handle.abort();
+}
+
+#[tokio::test]
+async fn test_detective_x_status_and_gps() {
+    let json_fix = r#"{
+        "InstrumentStatus": {
+            "Battery": 87.6,
+            "CrystalTemperature": 298.15,
+            "Coordinates": [52.52, 13.405]
+        }
+    }"#
+    .to_string();
+
+    let json_no_fix = r#"{
+        "InstrumentStatus": {
+            "Battery": 50.0,
+            "CrystalTemperature": 273.0,
+            "Coordinates": [0.0, 0.0]
+        }
+    }"#
+    .to_string();
+
+    let server = MockHttpServer::start(vec![("200 OK", json_fix), ("200 OK", json_no_fix)]).await;
+    let driver = DetectiveXDriver::new(&server.base_url, "DetectiveX_test", true).unwrap();
+
+    let status = driver.read_status().await.unwrap();
+    assert_eq!(status.battery, Some(88));
+    assert!((status.temperature - 25.0).abs() < 1e-4);
+
+    let gps = driver.read_gps().await.expect("expected GPS data");
+    assert!(gps.valid);
+    assert_eq!(gps.latitude, Some(52.52));
+    assert_eq!(gps.longitude, Some(13.405));
+    assert_eq!(gps.source, "DetectiveX");
+
+    let _ = driver.read_status().await.unwrap();
+    let gps_no_fix = driver.read_gps().await.unwrap();
+    assert!(!gps_no_fix.valid);
+}
+
+#[tokio::test]
 async fn test_http_link_probe_retries_503_and_respects_cancel() {
     use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
     use crate::runner::CancelToken;
@@ -372,26 +381,24 @@ async fn test_http_link_probe_retries_503_and_respects_cancel() {
 }
 
 #[test]
-fn test_detective_x_extract_gamma_current_si_units_and_case_insensitive_cps() {
-    let make = |dose_unit: &str, dose_val: f64, cps_unit: &str, cps_val: f64| {
-        let json = format!(
-            r#"{{"Measurement":{{"CountDoseData":[{{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{{"unit":"{dose_unit}","value":{dose_val}}}],"CountRate":{{"unit":"{cps_unit}","value":{cps_val}}}}}]}}}}"#
-        );
-        let resp: super::protocol::DoseCountRateResponse = serde_json::from_str(&json).unwrap();
-        super::protocol::extract_gamma_current(&resp).unwrap()
-    };
+fn test_normalize_base_url() {
+    assert_eq!(normalize_base_url("192.168.1.50"), "http://192.168.1.50");
+    assert_eq!(
+        normalize_base_url("localhost:8000/"),
+        "http://localhost:8000"
+    );
+    assert_eq!(
+        normalize_base_url("http://10.0.0.42:8080/"),
+        "http://10.0.0.42:8080"
+    );
+}
 
-    let (cps_n, dr_n) = make("nSv/h", 450.0, "CPS", 12.0);
-    assert!((cps_n - 12.0).abs() < 1e-6);
-    assert!((dr_n - 0.45).abs() < 1e-6);
-
-    let (cps_m, dr_m) = make("mSv/h", 1.2, "Cps", 34.0);
-    assert!((cps_m - 34.0).abs() < 1e-6);
-    assert!((dr_m - 1200.0).abs() < 1e-6);
-
-    let (cps_s, dr_s) = make("Sv/h", 0.002, "cps", 56.0);
-    assert!((cps_s - 56.0).abs() < 1e-6);
-    assert!((dr_s - 2000.0).abs() < 1e-6);
+#[test]
+fn test_parse_iso_duration() {
+    assert!((parse_iso_duration("PT12.34s").unwrap() - 12.34).abs() < 1e-6);
+    assert!((parse_iso_duration("PT0.5S").unwrap() - 0.5).abs() < 1e-6);
+    assert!((parse_iso_duration("PT1M30.5S").unwrap() - 90.5).abs() < 1e-6);
+    assert!(parse_iso_duration("not-a-duration").is_err());
 }
 
 #[test]
@@ -402,56 +409,69 @@ fn test_parse_iso_duration_days_and_rejects_invalid() {
     let d2 = parse_iso_duration("P2D").unwrap();
     assert!((d2 - 172_800.0).abs() < 1e-6);
 
-    assert!(parse_iso_duration("-PT5S").is_err(), "negative duration must fail");
-    assert!(parse_iso_duration("PT1H2H").is_err(), "duplicate designator must fail");
-    assert!(parse_iso_duration("PT1M2H").is_err(), "out-of-order designator must fail");
-    assert!(parse_iso_duration("P1DT").is_err(), "empty time part must fail");
+    assert!(
+        parse_iso_duration("-PT5S").is_err(),
+        "negative duration must fail"
+    );
+    assert!(
+        parse_iso_duration("PT1H2H").is_err(),
+        "duplicate designator must fail"
+    );
+    assert!(
+        parse_iso_duration("PT1M2H").is_err(),
+        "out-of-order designator must fail"
+    );
+    assert!(
+        parse_iso_duration("P1DT").is_err(),
+        "empty time part must fail"
+    );
     let huge = format!("P{}D", "9".repeat(310));
-    assert!(parse_iso_duration(&huge).is_err(), "overflow duration must fail");
+    assert!(
+        parse_iso_duration(&huge).is_err(),
+        "overflow duration must fail"
+    );
 }
 
-#[tokio::test]
-async fn test_detective_x_gps_equator_prime_meridian_and_dead_time() {
-    let status_equator = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[0.0,-0.1]}}"#.to_string();
-    let status_meridian = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[51.5,0.0]}}"#.to_string();
-    let status_zero = r#"{"InstrumentStatus":{"Battery":90.0,"CrystalTemperature":298.15,"Coordinates":[0.0,0.0]}}"#.to_string();
-    let spec_json = r#"{"Measurement":{"Spectrum":{"ChannelData":[1.0,2.0],"LiveTime":"PT9.0s","RealTime":"PT10.0s"}}}"#.to_string();
-    let rt_json = r#"{"Measurement":{"CountDoseData":[{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{"unit":"uSv/h","value":0.5}],"CountRate":{"unit":"cps","value":10.0}}]}}"#.to_string();
+impl MockHttpServer {
+    async fn start(responses: Vec<(&'static str, String)>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let recorded_clone = recorded.clone();
 
-    let server = MockHttpServer::start(vec![
-        ("200 OK", status_equator),
-        ("200 OK", status_meridian),
-        ("200 OK", status_zero),
-        ("200 OK", spec_json),
-        ("200 OK", rt_json),
-    ])
-    .await;
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let queue = queue.clone();
+                let recorded = recorded_clone.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    if let Ok(n) = socket.read(&mut buf).await
+                        && n > 0
+                    {
+                        let req_str = String::from_utf8_lossy(&buf[..n]);
+                        if let Some(first_line) = req_str.lines().next() {
+                            recorded.lock().unwrap().push(first_line.to_string());
+                        }
+                        let (status, body) = queue
+                            .lock()
+                            .unwrap()
+                            .pop_front()
+                            .unwrap_or(("404 Not Found", String::new()));
 
-    let driver = DetectiveXDriver::new(&server.base_url, "DX_gps", true).unwrap();
-    assert!(driver.link().probe_url().ends_with(endpoints::INSTRUMENT_STATUS));
+                        let resp = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        drop(socket.write_all(resp.as_bytes()).await);
+                    }
+                });
+            }
+        });
 
-    let s1 = driver.read_status().await.unwrap();
-    assert!((s1.temperature - 25.0).abs() < 1e-4);
-    let g1 = driver.read_gps().await.unwrap();
-    assert!(g1.valid, "equator fix (0.0, -0.1) must be valid");
-    assert_eq!(g1.latitude, Some(0.0));
-    assert_eq!(g1.longitude, Some(-0.1));
-
-    let _ = driver.read_status().await.unwrap();
-    let g2 = driver.read_gps().await.unwrap();
-    assert!(g2.valid, "prime meridian fix (51.5, 0.0) must be valid");
-    assert_eq!(g2.latitude, Some(51.5));
-    assert_eq!(g2.longitude, Some(0.0));
-
-    let _ = driver.read_status().await.unwrap();
-    let g3 = driver.read_gps().await.unwrap();
-    assert!(!g3.valid, "(0.0, 0.0) must remain invalid");
-
-    drop(driver.read_spectrum().await.unwrap());
-    let rt = driver.read_realtime().await.unwrap();
-    assert!(
-        (rt.dead_time - 10.0).abs() < 1e-4,
-        "expected 10% dead time, got {}",
-        rt.dead_time
-    );
+        Self {
+            base_url: format!("http://{addr}"),
+            recorded_requests: recorded,
+        }
+    }
 }

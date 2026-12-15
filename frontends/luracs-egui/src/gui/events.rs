@@ -12,6 +12,18 @@ use luracs_core::theme::ColorScheme;
 
 use crate::gui::workbench::{PanelId, SelectionContext};
 
+pub use luracs_core::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DataLibraryTab {
+    #[default]
+    Spectrum,
+    Spectrogram,
+    Roi,
+    UniqueInstruments,
+    GenericInstruments,
+}
+
 /// UI-layer requests and notifications emitted by widgets to `Gui`.
 #[derive(Debug)]
 pub enum GuiAction {
@@ -22,10 +34,7 @@ pub enum GuiAction {
     SelectSpectrogram(String),
     FocusOrOpenPanel(PanelId),
     SetSelection(SelectionContext),
-    EditRoi {
-        spectrum: String,
-        roi_tag: String,
-    },
+    EditRoi { spectrum: String, roi_tag: String },
     Spectrogram(SpectrogramCommand),
     Connection(ConnectionCommand),
     SettingsApplied(SettingsSideEffects),
@@ -41,31 +50,11 @@ pub struct GuiActionQueue {
     actions: Vec<GuiAction>,
 }
 
-impl GuiActionQueue {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            actions: Vec::new(),
-        }
-    }
-
-    pub fn push(&mut self, action: GuiAction) {
-        self.actions.push(action);
-    }
-
-    pub fn push_cmd(&mut self, cmd: luracs_core::AppCommand) {
-        self.actions.push(GuiAction::Command(Box::new(cmd)));
-    }
-
-    pub fn drain(&mut self) -> Vec<GuiAction> {
-        std::mem::take(&mut self.actions)
-    }
-
-    #[allow(dead_code)]
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.actions.is_empty()
-    }
+#[derive(Debug, Clone, Default)]
+pub struct SettingsSideEffects {
+    pub color_scheme: Option<ColorScheme>,
+    pub spectrogram_history_len: Option<usize>,
+    pub keybindings: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,21 +96,29 @@ pub enum SpectrogramCommand {
     ImportRois,
 }
 
-pub use luracs_core::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
+impl GuiActionQueue {
+    pub fn drain(&mut self) -> Vec<GuiAction> {
+        std::mem::take(&mut self.actions)
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DataLibraryTab {
-    #[default]
-    Spectrum,
-    Spectrogram,
-    Roi,
-    UniqueInstruments,
-    GenericInstruments,
-}
+    #[allow(dead_code)]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.actions.is_empty()
+    }
 
-#[derive(Debug, Clone, Default)]
-pub struct SettingsSideEffects {
-    pub color_scheme: Option<ColorScheme>,
-    pub spectrogram_history_len: Option<usize>,
-    pub keybindings: Option<BTreeMap<String, String>>,
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            actions: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, action: GuiAction) {
+        self.actions.push(action);
+    }
+
+    pub fn push_cmd(&mut self, cmd: luracs_core::AppCommand) {
+        self.actions.push(GuiAction::Command(Box::new(cmd)));
+    }
 }

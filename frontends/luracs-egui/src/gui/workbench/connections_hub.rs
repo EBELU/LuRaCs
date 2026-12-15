@@ -10,13 +10,12 @@ use tokio::runtime::Handle;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::events::ConnectionCommand;
-use crate::gui::{
-    BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow,
-};
+use crate::gui::{BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow};
+
+const BACKDROP_ALPHA: u8 = 120;
+const HUB_BODY_HEIGHT: f32 = 300.0;
 
 const HUB_MAX_WIDTH: f32 = 620.0;
-const HUB_BODY_HEIGHT: f32 = 300.0;
-const BACKDROP_ALPHA: u8 = 120;
 
 /// Active tab inside [`ConnectionsHubState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -27,46 +26,6 @@ pub enum ConnectionTab {
     Network,
     SerialGps,
     Drivers,
-}
-
-impl ConnectionTab {
-    pub const ALL: [Self; 5] = [
-        Self::Usb,
-        Self::Ble,
-        Self::Network,
-        Self::SerialGps,
-        Self::Drivers,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Usb => "USB",
-            Self::Ble => "BLE",
-            Self::Network => "Network",
-            Self::SerialGps => "Serial GPS",
-            Self::Drivers => "Drivers",
-        }
-    }
-
-    #[must_use]
-    pub const fn icon(self) -> IconId {
-        match self {
-            Self::Usb => IconId::Usb,
-            Self::Ble => IconId::Bluetooth,
-            Self::Network => IconId::Network,
-            Self::SerialGps => IconId::Gps,
-            Self::Drivers => IconId::Cpu,
-        }
-    }
-}
-
-/// Actions emitted by [`ConnectionsHubState::show`] during a frame.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ConnectionsHubOutcome {
-    pub connection: Option<ConnectionCommand>,
-    pub retry_bluetooth: Option<String>,
-    pub import_drivers: bool,
 }
 
 /// Borrowed state required to render [`ConnectionsHubState::show`].
@@ -84,6 +43,53 @@ pub struct ConnectionsHubContext<'a> {
     pub blocked_by_modal: bool,
 }
 
+/// Actions emitted by [`ConnectionsHubState::show`] during a frame.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionsHubOutcome {
+    pub connection: Option<ConnectionCommand>,
+    pub retry_bluetooth: Option<String>,
+    pub import_drivers: bool,
+}
+
+/// Runtime state for the unified 5-tab Connections Hub modal/overlay.
+#[derive(Debug, Default)]
+pub struct ConnectionsHubState {
+    open: bool,
+    active_tab: ConnectionTab,
+}
+
+impl ConnectionTab {
+    pub const ALL: [Self; 5] = [
+        Self::Usb,
+        Self::Ble,
+        Self::Network,
+        Self::SerialGps,
+        Self::Drivers,
+    ];
+
+    #[must_use]
+    pub const fn icon(self) -> IconId {
+        match self {
+            Self::Usb => IconId::Usb,
+            Self::Ble => IconId::Bluetooth,
+            Self::Network => IconId::Network,
+            Self::SerialGps => IconId::Gps,
+            Self::Drivers => IconId::Cpu,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Usb => "USB",
+            Self::Ble => "BLE",
+            Self::Network => "Network",
+            Self::SerialGps => "Serial GPS",
+            Self::Drivers => "Drivers",
+        }
+    }
+}
+
 impl std::fmt::Debug for ConnectionsHubContext<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConnectionsHubContext")
@@ -94,29 +100,10 @@ impl std::fmt::Debug for ConnectionsHubContext<'_> {
     }
 }
 
-/// Runtime state for the unified 5-tab Connections Hub modal/overlay.
-#[derive(Debug, Default)]
-pub struct ConnectionsHubState {
-    open: bool,
-    active_tab: ConnectionTab,
-}
-
 impl ConnectionsHubState {
     #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            open: false,
-            active_tab: ConnectionTab::Usb,
-        }
-    }
-
-    pub const fn toggle(&mut self) {
-        self.open = !self.open;
-    }
-
-    pub const fn open_tab(&mut self, tab: ConnectionTab) {
-        self.active_tab = tab;
-        self.open = true;
+    pub const fn active_tab(&self) -> ConnectionTab {
+        self.active_tab
     }
 
     pub const fn close(&mut self) {
@@ -129,8 +116,16 @@ impl ConnectionsHubState {
     }
 
     #[must_use]
-    pub const fn active_tab(&self) -> ConnectionTab {
-        self.active_tab
+    pub const fn new() -> Self {
+        Self {
+            open: false,
+            active_tab: ConnectionTab::Usb,
+        }
+    }
+
+    pub const fn open_tab(&mut self, tab: ConnectionTab) {
+        self.active_tab = tab;
+        self.open = true;
     }
 
     /// Renders the unified Connections Hub overlay when open.
@@ -185,9 +180,8 @@ impl ConnectionsHubState {
             .show(ctx, |ui| {
                 let (rect, resp) =
                     ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
-                backdrop_interacted = resp.clicked()
-                    || resp.drag_started()
-                    || resp.is_pointer_button_down_on();
+                backdrop_interacted =
+                    resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on();
                 ui.painter().rect_filled(
                     rect,
                     egui::CornerRadius::ZERO,
@@ -209,13 +203,8 @@ impl ConnectionsHubState {
         let mut driver_delete = false;
 
         let tokens = tokens_from_ctx(ctx);
-        let floating_cr = egui::CornerRadius::same(
-            tokens
-                .shape
-                .floating_radius
-                .round()
-                .clamp(0.0, 255.0) as u8,
-        );
+        let floating_cr =
+            egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
 
         let card_resp = egui::Area::new(egui::Id::unique("connections_hub_card"))
             .order(egui::Order::Foreground)
@@ -359,7 +348,8 @@ impl ConnectionsHubState {
                                         }
                                     },
                                     |ui| {
-                                        let (cancel, connect) = ctx_data.usb.render_footer_right(ui);
+                                        let (cancel, connect) =
+                                            ctx_data.usb.render_footer_right(ui);
                                         if cancel {
                                             close_requested = true;
                                         }
@@ -381,7 +371,8 @@ impl ConnectionsHubState {
                                         }
                                     },
                                     |ui| {
-                                        let (cancel, connect) = ctx_data.ble.render_footer_right(ui);
+                                        let (cancel, connect) =
+                                            ctx_data.ble.render_footer_right(ui);
                                         if cancel {
                                             close_requested = true;
                                         }
@@ -490,7 +481,9 @@ impl ConnectionsHubState {
         // 3. Render DriverLibraryDialog's destructive confirmation ModalShell above the hub
         //    (skipped while a foreground ROOT modal is open so ROOT retains Escape priority).
         if self.active_tab == ConnectionTab::Drivers && !ctx_data.blocked_by_modal {
-            ctx_data.drivers.render_confirm_modal(ui, ctx_data.drivers_dir);
+            ctx_data
+                .drivers
+                .render_confirm_modal(ui, ctx_data.drivers_dir);
         }
 
         if let Some(next_tab) = switched_tab {
@@ -541,6 +534,10 @@ impl ConnectionsHubState {
 
         outcome
     }
+
+    pub const fn toggle(&mut self) {
+        self.open = !self.open;
+    }
 }
 
 #[cfg(test)]
@@ -551,6 +548,80 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
+
+    #[test]
+    fn connections_hub_craft_tabs_render_cleanly_at_800x600_font_24() {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_connections_hub_24pt_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        struct State {
+            hub: ConnectionsHubState,
+            usb: UsbWindow,
+            ble: BluetoothWindow,
+            net: NetworkWindow,
+            gps: SerialGpsWindow,
+            drivers: DriverLibraryDialog,
+            handle: tokio::runtime::Handle,
+            drivers_dir: PathBuf,
+        }
+
+        let mut hub = ConnectionsHubState::new();
+        hub.open_tab(ConnectionTab::Usb);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let tokens = luracs_ui_theme::resolve_tokens(
+                        luracs_ui_theme::Scheme::Flat,
+                        luracs_ui_theme::Brightness::MediumDark,
+                    );
+                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    st.hub.show(
+                        ui,
+                        ConnectionsHubContext {
+                            usb: &mut st.usb,
+                            ble: &mut st.ble,
+                            network: &mut st.net,
+                            serial_gps: &mut st.gps,
+                            drivers: &mut st.drivers,
+                            runtime_handle: &st.handle,
+                            drivers_dir: &st.drivers_dir,
+                            gps_connected: false,
+                            recent_ble: &[],
+                            last_network_ip: "",
+                            blocked_by_modal: false,
+                        },
+                    );
+                },
+                State {
+                    hub,
+                    usb: UsbWindow::new(),
+                    ble: BluetoothWindow::new(),
+                    net: NetworkWindow::new(),
+                    gps: SerialGpsWindow::new(),
+                    drivers: DriverLibraryDialog::new(),
+                    handle: rt.handle().clone(),
+                    drivers_dir: dir.clone(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.state().hub.is_open());
+        assert!(harness.query_by_label("USB").is_some());
+        assert!(harness.query_by_label("BLE").is_some());
+        harness.get_by_label("BLE").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Ble);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
 
     #[test]
     fn connections_hub_renders_all_five_tabs_and_preserves_controls() {
@@ -671,80 +742,6 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.step();
         assert!(!harness.state().hub.is_open());
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn connections_hub_craft_tabs_render_cleanly_at_800x600_font_24() {
-        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_connections_hub_24pt_test_{}",
-            std::process::id()
-        ));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-
-        struct State {
-            hub: ConnectionsHubState,
-            usb: UsbWindow,
-            ble: BluetoothWindow,
-            net: NetworkWindow,
-            gps: SerialGpsWindow,
-            drivers: DriverLibraryDialog,
-            handle: tokio::runtime::Handle,
-            drivers_dir: PathBuf,
-        }
-
-        let mut hub = ConnectionsHubState::new();
-        hub.open_tab(ConnectionTab::Usb);
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(800.0, 600.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    let tokens = luracs_ui_theme::resolve_tokens(
-                        luracs_ui_theme::Scheme::Flat,
-                        luracs_ui_theme::Brightness::MediumDark,
-                    );
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
-                    st.hub.show(
-                        ui,
-                        ConnectionsHubContext {
-                            usb: &mut st.usb,
-                            ble: &mut st.ble,
-                            network: &mut st.net,
-                            serial_gps: &mut st.gps,
-                            drivers: &mut st.drivers,
-                            runtime_handle: &st.handle,
-                            drivers_dir: &st.drivers_dir,
-                            gps_connected: false,
-                            recent_ble: &[],
-                            last_network_ip: "",
-                            blocked_by_modal: false,
-                        },
-                    );
-                },
-                State {
-                    hub,
-                    usb: UsbWindow::new(),
-                    ble: BluetoothWindow::new(),
-                    net: NetworkWindow::new(),
-                    gps: SerialGpsWindow::new(),
-                    drivers: DriverLibraryDialog::new(),
-                    handle: rt.handle().clone(),
-                    drivers_dir: dir.clone(),
-                },
-            );
-
-        harness.run();
-        assert!(harness.state().hub.is_open());
-        assert!(harness.query_by_label("USB").is_some());
-        assert!(harness.query_by_label("BLE").is_some());
-        harness.get_by_label("BLE").click();
-        harness.run();
-        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Ble);
 
         drop(std::fs::remove_dir_all(&dir));
     }

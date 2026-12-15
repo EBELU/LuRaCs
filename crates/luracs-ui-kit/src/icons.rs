@@ -5,6 +5,14 @@
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
+/// Normalized `[0.0, 1.0]` coordinate mapper into a centered square inside `rect`.
+struct Canvas {
+    origin: Pos2,
+    side: f32,
+    stroke: Stroke,
+    color: Color32,
+}
+
 /// Generic vector icon identifiers for workbench chrome, toolbars, and panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconId {
@@ -55,130 +63,13 @@ pub enum IconId {
     XCircle,
 }
 
-impl IconId {
-    /// Complete ordered list of all icon variants (useful for exhaustiveness tests).
-    pub const ALL: [Self; 45] = [
-        Self::Menu,
-        Self::Library,
-        Self::Crosshair,
-        Self::Docs,
-        Self::Settings,
-        Self::Focus,
-        Self::LineChart,
-        Self::Grid,
-        Self::Map,
-        Self::Measure,
-        Self::Atom,
-        Self::Waveform,
-        Self::RangeBrackets,
-        Self::Info,
-        Self::Inspector,
-        Self::Ruler,
-        Self::BellCurve,
-        Self::Curve,
-        Self::Waves,
-        Self::PeakMarker,
-        Self::Pulse,
-        Self::Console,
-        Self::Log,
-        Self::Search,
-        Self::Play,
-        Self::Stop,
-        Self::Plus,
-        Self::Close,
-        Self::ChevronDown,
-        Self::ChevronRight,
-        Self::ChevronsLeft,
-        Self::ChevronsRight,
-        Self::Usb,
-        Self::Bluetooth,
-        Self::Network,
-        Self::Gps,
-        Self::Cpu,
-        Self::Reset,
-        Self::Float,
-        Self::ExternalLink,
-        Self::ArrowDownLeft,
-        Self::Layers,
-        Self::Check,
-        Self::AlertTriangle,
-        Self::XCircle,
-    ];
-}
-
-/// Normalized `[0.0, 1.0]` coordinate mapper into a centered square inside `rect`.
-struct Canvas {
-    origin: Pos2,
-    side: f32,
-    stroke: Stroke,
-    color: Color32,
-}
-
-impl Canvas {
-    fn new(rect: Rect, color: Color32) -> Self {
-        let side = rect.width().min(rect.height()).max(1.0);
-        let inset = (side * 0.12).min(2.0);
-        let inner = 2.0f32.mul_add(-inset, side).max(1.0);
-        let center = rect.center();
-        let origin = Pos2::new(
-            inner.mul_add(-0.5, center.x),
-            inner.mul_add(-0.5, center.y),
-        );
-        let width = (side * 0.095).clamp(1.2, 2.0);
-        Self {
-            origin,
-            side: inner,
-            stroke: Stroke::new(width, color),
-            color,
-        }
-    }
-
-    const fn p(&self, x: f32, y: f32) -> Pos2 {
-        Pos2::new(
-            x.mul_add(self.side, self.origin.x),
-            y.mul_add(self.side, self.origin.y),
-        )
-    }
-
-    const fn r(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
-        Rect::from_min_max(self.p(x0, y0), self.p(x1, y1))
-    }
-
-    fn line(&self, painter: &Painter, x0: f32, y0: f32, x1: f32, y1: f32) {
-        painter.line_segment([self.p(x0, y0), self.p(x1, y1)], self.stroke);
-    }
-
-    fn poly(&self, painter: &Painter, pts: &[(f32, f32)], closed: bool) {
-        let points: Vec<Pos2> = pts.iter().map(|&(x, y)| self.p(x, y)).collect();
-        if closed {
-            painter.add(Shape::closed_line(points, self.stroke));
-        } else {
-            painter.add(Shape::line(points, self.stroke));
-        }
-    }
-
-    fn circle(&self, painter: &Painter, cx: f32, cy: f32, radius: f32) {
-        painter.circle_stroke(self.p(cx, cy), radius * self.side, self.stroke);
-    }
-
-    fn dot(&self, painter: &Painter, cx: f32, cy: f32, radius: f32) {
-        painter.circle_filled(self.p(cx, cy), (radius * self.side).max(1.0), self.color);
-    }
-
-    fn rect(&self, painter: &Painter, x0: f32, y0: f32, x1: f32, y1: f32, rounding: f32) {
-        let cr = CornerRadius::same((rounding * self.side).round().clamp(0.0, 255.0) as u8);
-        painter.rect_stroke(
-            self.r(x0, y0, x1, y1),
-            cr,
-            self.stroke,
-            StrokeKind::Middle,
-        );
-    }
-
-    fn fill_rect(&self, painter: &Painter, x0: f32, y0: f32, x1: f32, y1: f32, rounding: f32) {
-        let cr = CornerRadius::same((rounding * self.side).round().clamp(0.0, 255.0) as u8);
-        painter.rect_filled(self.r(x0, y0, x1, y1), cr, self.color);
-    }
+/// Helper to create a centered square [`Rect`] of side `size` inside `outer`.
+#[must_use]
+pub fn icon_rect_in(outer: Rect, size: f32) -> Rect {
+    Rect::from_center_size(
+        outer.center(),
+        Vec2::splat(size.min(outer.width()).min(outer.height())),
+    )
 }
 
 /// Paint a crisp geometric vector icon inside `rect` with `color`.
@@ -331,7 +222,13 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.80, 0.14, 0.80, 0.86);
             c.poly(
                 painter,
-                &[(0.24, 0.78), (0.40, 0.70), (0.50, 0.26), (0.60, 0.70), (0.76, 0.78)],
+                &[
+                    (0.24, 0.78),
+                    (0.40, 0.70),
+                    (0.50, 0.26),
+                    (0.60, 0.70),
+                    (0.76, 0.78),
+                ],
                 false,
             );
         }
@@ -386,7 +283,13 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             // Dual overlapping curves with vertical divider.
             c.poly(
                 painter,
-                &[(0.10, 0.82), (0.28, 0.26), (0.48, 0.62), (0.68, 0.30), (0.90, 0.82)],
+                &[
+                    (0.10, 0.82),
+                    (0.28, 0.26),
+                    (0.48, 0.62),
+                    (0.68, 0.30),
+                    (0.90, 0.82),
+                ],
                 false,
             );
             c.line(painter, 0.48, 0.20, 0.48, 0.84);
@@ -395,7 +298,13 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             // Peak curve with top marker dot.
             c.poly(
                 painter,
-                &[(0.12, 0.84), (0.34, 0.72), (0.50, 0.24), (0.66, 0.72), (0.88, 0.84)],
+                &[
+                    (0.12, 0.84),
+                    (0.34, 0.72),
+                    (0.50, 0.24),
+                    (0.66, 0.72),
+                    (0.88, 0.84),
+                ],
                 false,
             );
             c.dot(painter, 0.50, 0.16, 0.07);
@@ -590,11 +499,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.poly(painter, &[(0.31, 0.52), (0.45, 0.66), (0.71, 0.36)], false);
         }
         IconId::AlertTriangle => {
-            c.poly(
-                painter,
-                &[(0.50, 0.14), (0.88, 0.84), (0.12, 0.84)],
-                true,
-            );
+            c.poly(painter, &[(0.50, 0.14), (0.88, 0.84), (0.12, 0.84)], true);
             c.line(painter, 0.50, 0.38, 0.50, 0.58);
             c.dot(painter, 0.50, 0.72, 0.045);
         }
@@ -606,8 +511,112 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
     }
 }
 
-/// Helper to create a centered square [`Rect`] of side `size` inside `outer`.
-#[must_use]
-pub fn icon_rect_in(outer: Rect, size: f32) -> Rect {
-    Rect::from_center_size(outer.center(), Vec2::splat(size.min(outer.width()).min(outer.height())))
+impl Canvas {
+    fn circle(&self, painter: &Painter, cx: f32, cy: f32, radius: f32) {
+        painter.circle_stroke(self.p(cx, cy), radius * self.side, self.stroke);
+    }
+
+    fn dot(&self, painter: &Painter, cx: f32, cy: f32, radius: f32) {
+        painter.circle_filled(self.p(cx, cy), (radius * self.side).max(1.0), self.color);
+    }
+
+    fn fill_rect(&self, painter: &Painter, x0: f32, y0: f32, x1: f32, y1: f32, rounding: f32) {
+        let cr = CornerRadius::same((rounding * self.side).round().clamp(0.0, 255.0) as u8);
+        painter.rect_filled(self.r(x0, y0, x1, y1), cr, self.color);
+    }
+
+    fn line(&self, painter: &Painter, x0: f32, y0: f32, x1: f32, y1: f32) {
+        painter.line_segment([self.p(x0, y0), self.p(x1, y1)], self.stroke);
+    }
+
+    fn new(rect: Rect, color: Color32) -> Self {
+        let side = rect.width().min(rect.height()).max(1.0);
+        let inset = (side * 0.12).min(2.0);
+        let inner = 2.0f32.mul_add(-inset, side).max(1.0);
+        let center = rect.center();
+        let origin = Pos2::new(inner.mul_add(-0.5, center.x), inner.mul_add(-0.5, center.y));
+        let width = (side * 0.095).clamp(1.2, 2.0);
+        Self {
+            origin,
+            side: inner,
+            stroke: Stroke::new(width, color),
+            color,
+        }
+    }
+
+    const fn p(&self, x: f32, y: f32) -> Pos2 {
+        Pos2::new(
+            x.mul_add(self.side, self.origin.x),
+            y.mul_add(self.side, self.origin.y),
+        )
+    }
+
+    fn poly(&self, painter: &Painter, pts: &[(f32, f32)], closed: bool) {
+        let points: Vec<Pos2> = pts.iter().map(|&(x, y)| self.p(x, y)).collect();
+        if closed {
+            painter.add(Shape::closed_line(points, self.stroke));
+        } else {
+            painter.add(Shape::line(points, self.stroke));
+        }
+    }
+
+    const fn r(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect::from_min_max(self.p(x0, y0), self.p(x1, y1))
+    }
+
+    fn rect(&self, painter: &Painter, x0: f32, y0: f32, x1: f32, y1: f32, rounding: f32) {
+        let cr = CornerRadius::same((rounding * self.side).round().clamp(0.0, 255.0) as u8);
+        painter.rect_stroke(self.r(x0, y0, x1, y1), cr, self.stroke, StrokeKind::Middle);
+    }
+}
+
+impl IconId {
+    /// Complete ordered list of all icon variants (useful for exhaustiveness tests).
+    pub const ALL: [Self; 45] = [
+        Self::Menu,
+        Self::Library,
+        Self::Crosshair,
+        Self::Docs,
+        Self::Settings,
+        Self::Focus,
+        Self::LineChart,
+        Self::Grid,
+        Self::Map,
+        Self::Measure,
+        Self::Atom,
+        Self::Waveform,
+        Self::RangeBrackets,
+        Self::Info,
+        Self::Inspector,
+        Self::Ruler,
+        Self::BellCurve,
+        Self::Curve,
+        Self::Waves,
+        Self::PeakMarker,
+        Self::Pulse,
+        Self::Console,
+        Self::Log,
+        Self::Search,
+        Self::Play,
+        Self::Stop,
+        Self::Plus,
+        Self::Close,
+        Self::ChevronDown,
+        Self::ChevronRight,
+        Self::ChevronsLeft,
+        Self::ChevronsRight,
+        Self::Usb,
+        Self::Bluetooth,
+        Self::Network,
+        Self::Gps,
+        Self::Cpu,
+        Self::Reset,
+        Self::Float,
+        Self::ExternalLink,
+        Self::ArrowDownLeft,
+        Self::Layers,
+        Self::Check,
+        Self::AlertTriangle,
+        Self::XCircle,
+    ];
 }

@@ -17,6 +17,12 @@ pub use protocol::{
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{DeviceLink, UsbLink};
 
+/// Construct a `DigiBaseDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+#[must_use]
+pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiBaseDriver {
+    DigiBaseDriver::new(link, name)
+}
+
 /// Connect to an ORTEC digiBase or digiBase-RH over native async USB.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn open_usb(
@@ -34,12 +40,6 @@ pub async fn open_usb(
     let driver = DigiBaseDriver::new(Arc::new(link), name);
     driver.on_reconnect().await?;
     Ok(driver)
-}
-
-/// Construct a `DigiBaseDriver` from any existing `DeviceLink` (e.g. `MockLink`).
-#[must_use]
-pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiBaseDriver {
-    DigiBaseDriver::new(link, name)
 }
 
 #[cfg(test)]

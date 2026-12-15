@@ -16,6 +16,33 @@ pub struct DriverLibraryDialog {
 }
 
 impl DriverLibraryDialog {
+    pub(crate) const fn can_delete(&self) -> bool {
+        self.selected.is_some() && !self.has_open_modal()
+    }
+
+    pub(crate) fn clear_pending_delete(&mut self) {
+        self.pending_delete = None;
+    }
+
+    pub(crate) fn ensure_loaded(&mut self, drivers_dir: &std::path::Path) {
+        if self.last_dir.as_deref() != Some(drivers_dir) {
+            self.reload(drivers_dir);
+        }
+    }
+
+    pub(crate) fn error_message(&self) -> Option<&str> {
+        self.error_message.as_deref()
+    }
+
+    #[must_use]
+    pub const fn has_open_modal(&self) -> bool {
+        self.pending_delete.is_some()
+    }
+
+    pub(crate) fn invalidate_cache(&mut self) {
+        self.last_dir = None;
+    }
+
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -34,37 +61,18 @@ impl DriverLibraryDialog {
         self.error_message = None;
     }
 
-    #[must_use]
-    pub const fn has_open_modal(&self) -> bool {
-        self.pending_delete.is_some()
-    }
-
-    pub(crate) fn clear_pending_delete(&mut self) {
-        self.pending_delete = None;
-    }
-
-    pub(crate) fn invalidate_cache(&mut self) {
-        self.last_dir = None;
-    }
-
-    pub(crate) fn error_message(&self) -> Option<&str> {
-        self.error_message.as_deref()
-    }
-
-    pub(crate) const fn can_delete(&self) -> bool {
-        self.selected.is_some() && !self.has_open_modal()
-    }
-
-    pub(crate) fn ensure_loaded(&mut self, drivers_dir: &std::path::Path) {
-        if self.last_dir.as_deref() != Some(drivers_dir) {
-            self.reload(drivers_dir);
+    pub(super) fn reload(&mut self, dir: &std::path::Path) {
+        self.drivers.clear();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    self.drivers.push(p);
+                }
+            }
         }
-    }
-
-    pub(crate) fn request_delete_selected(&mut self) {
-        if let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned() {
-            self.pending_delete = Some(path);
-        }
+        self.drivers.sort();
+        self.last_dir = Some(dir.to_path_buf());
     }
 
     pub(crate) fn render_body_list(&mut self, ui: &mut egui::Ui) {
@@ -89,11 +97,7 @@ impl DriverLibraryDialog {
         });
     }
 
-    pub(crate) fn render_confirm_modal(
-        &mut self,
-        ui: &egui::Ui,
-        drivers_dir: &std::path::Path,
-    ) {
+    pub(crate) fn render_confirm_modal(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
         let Some(path) = self.pending_delete.clone() else {
             return;
         };
@@ -106,9 +110,7 @@ impl DriverLibraryDialog {
             .primary_label("Delete")
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(format!("Permanently delete driver \"{name}\"?")).wrap(),
-                );
+                ui.add(egui::Label::new(format!("Permanently delete driver \"{name}\"?")).wrap());
             });
         match modal_outcome {
             ModalOutcome::Confirmed => {
@@ -130,17 +132,9 @@ impl DriverLibraryDialog {
         }
     }
 
-    pub(super) fn reload(&mut self, dir: &std::path::Path) {
-        self.drivers.clear();
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    self.drivers.push(p);
-                }
-            }
+    pub(crate) fn request_delete_selected(&mut self) {
+        if let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned() {
+            self.pending_delete = Some(path);
         }
-        self.drivers.sort();
-        self.last_dir = Some(dir.to_path_buf());
     }
 }

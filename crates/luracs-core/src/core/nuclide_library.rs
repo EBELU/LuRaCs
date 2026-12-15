@@ -15,36 +15,29 @@ use luracs_io::{NuclideLoadError, load_nuclide_data};
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
-// Errors
+// Decay chains
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Error)]
-pub enum NuclideLibraryError {
-    #[error("failed to load nuclide data: {0}")]
-    Load(#[from] NuclideLoadError),
-
-    #[error("nuclide {0:?} is already present in the library")]
-    DuplicateNuclide(String),
-
-    #[error("invalid nuclide name {0:?}")]
-    InvalidNuclideName(String),
-}
-
-pub type Result<T> = std::result::Result<T, NuclideLibraryError>;
+/// Named decay series `(display_label, root_nuclide_name)`.
+///
+/// Members are resolved dynamically from `iridium::DecayDb::all().decay_chain_with_isomers(...)`
+/// so intermediate metastable isomers (such as `Pa-234m` in the U-238 series) are included.
+const DECAY_CHAINS: &[(&str, &str)] = &[
+    ("Th-232 -- Chain", "Th-232"),
+    ("U-235 -- Chain", "U-235"),
+    ("Np-237 -- Chain", "Np-237"),
+    ("U-238 -- Chain", "U-238"),
+];
 
 // ---------------------------------------------------------------------------
-// Events (replace Qt signals)
+// Emission hash key
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub enum NuclideLibraryEvent {
-    /// Emitted from `track_selected_nuclide`. `color` is passed through
-    /// unchanged so the plot can draw emission lines in the requested hue.
-    ViewCheckChanged {
-        nuclide: NuclideId,
-        show: bool,
-        color: Color,
-    },
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+struct EmissionKey {
+    parent: Option<NuclideId>,
+    energy_micro: i64,
+    intensity_micro: i64,
 }
 
 // ---------------------------------------------------------------------------
@@ -68,33 +61,6 @@ pub struct MatchOptions {
     pub photons_only: bool,
 }
 
-impl Default for MatchOptions {
-    fn default() -> Self {
-        Self {
-            match_only_shown: true,
-            window: 50.0,
-            weight_by_intensity: true,
-            filter_by_intensity_percent: f64::NEG_INFINITY,
-            photons_only: true,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Decay chains
-// ---------------------------------------------------------------------------
-
-/// Named decay series `(display_label, root_nuclide_name)`.
-///
-/// Members are resolved dynamically from `iridium::DecayDb::all().decay_chain_with_isomers(...)`
-/// so intermediate metastable isomers (such as `Pa-234m` in the U-238 series) are included.
-const DECAY_CHAINS: &[(&str, &str)] = &[
-    ("Th-232 -- Chain", "Th-232"),
-    ("U-235 -- Chain", "U-235"),
-    ("Np-237 -- Chain", "Np-237"),
-    ("U-238 -- Chain", "U-238"),
-];
-
 // ---------------------------------------------------------------------------
 // Library
 // ---------------------------------------------------------------------------
@@ -108,130 +74,126 @@ pub struct NuclideLibrary {
     events: VecDeque<NuclideLibraryEvent>,
 }
 
-impl Default for NuclideLibrary {
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Error)]
+pub enum NuclideLibraryError {
+    #[error("failed to load nuclide data: {0}")]
+    Load(#[from] NuclideLoadError),
+
+    #[error("nuclide {0:?} is already present in the library")]
+    DuplicateNuclide(String),
+
+    #[error("invalid nuclide name {0:?}")]
+    InvalidNuclideName(String),
+}
+
+// ---------------------------------------------------------------------------
+// Events (replace Qt signals)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub enum NuclideLibraryEvent {
+    /// Emitted from `track_selected_nuclide`. `color` is passed through
+    /// unchanged so the plot can draw emission lines in the requested hue.
+    ViewCheckChanged {
+        nuclide: NuclideId,
+        show: bool,
+        color: Color,
+    },
+}
+
+pub type Result<T> = std::result::Result<T, NuclideLibraryError>;
+
+// ---------------------------------------------------------------------------
+// Matching helpers
+// ---------------------------------------------------------------------------
+
+fn custom_emission_summaries(custom: &CustomNuclide) -> impl Iterator<Item = EmissionSummary> + '_ {
+    custom.emissions.iter().filter_map(|em| {
+        let e = em.energy_kev.as_ref()?;
+        let i = em.intensity_percent.as_ref();
+        Some(EmissionSummary {
+            energy_kev: Uncertain::new(e.value.mean(), e.value.std_dev()),
+            intensity_pct: i.map_or(Uncertain::exact(0.0), |q| {
+                Uncertain::new(q.value.mean(), q.value.std_dev())
+            }),
+            kind: em.r#type,
+        })
+    })
+}
+
+fn is_eligible(e: EmissionSummary, energy: f64, opts: MatchOptions) -> bool {
+    if opts.photons_only && e.kind.is_some_and(|k| !k.is_photon()) {
+        return false;
+    }
+    if !e.energy_kev.value.is_finite() || (e.energy_kev.value - energy).abs() >= opts.window {
+        return false;
+    }
+    e.intensity_pct.value > opts.filter_by_intensity_percent
+}
+
+/// Lower is better: pure energy distance when `weight_by_intensity` is false,
+/// or `(distance + 0.5 keV) / (intensity / 100)^0.35` when true so exact
+/// energy matches are never displaced by distant stronger lines, while higher
+/// branching ratios still win close tie-breaks.
+fn match_score(e: EmissionSummary, target_energy: f64, weight_by_intensity: bool) -> Option<f64> {
+    let e_val = e.energy_kev.value;
+    if !e_val.is_finite() {
+        return None;
+    }
+    let dist = (e_val - target_energy).abs();
+    if !weight_by_intensity {
+        return Some(dist);
+    }
+    let intensity = e.intensity_pct.value;
+    if !intensity.is_finite() {
+        return None;
+    }
+    let frac = (intensity * 0.01).max(1e-6);
+    Some((dist + 0.5) / frac.powf(0.35))
+}
+
+impl From<&Emission> for EmissionKey {
+    fn from(e: &Emission) -> Self {
+        let round_micro = |q: Option<&luracs_numerics::Quantity>| {
+            q.map(|v| (v.value.mean() * 1e6).round() as i64)
+                .unwrap_or(i64::MIN)
+        };
+        Self {
+            parent: e.parent_nuclide,
+            energy_micro: round_micro(e.energy_kev.as_ref()),
+            intensity_micro: round_micro(e.intensity_percent.as_ref()),
+        }
+    }
+}
+
+impl Default for MatchOptions {
     fn default() -> Self {
-        Self::from_embedded_all()
+        Self {
+            match_only_shown: true,
+            window: 50.0,
+            weight_by_intensity: true,
+            filter_by_intensity_percent: f64::NEG_INFINITY,
+            photons_only: true,
+        }
     }
 }
 
 impl NuclideLibrary {
-    /// Back the library lazily with the embedded `iridium::DecayDb::all()` dataset
-    /// (4,170 nuclides including 787 isomers from LNHB/DDEP + IAEA ENSDF/NUBASE2020)
-    /// without eagerly copying records into a `HashMap`.
-    pub fn from_embedded_all() -> Self {
-        Self {
-            db: Some(DecayDb::all()),
-            overrides: HashMap::new(),
-            selected: HashSet::new(),
-            events: VecDeque::new(),
-        }
-    }
-
-    /// Back the library with `iridium::DecayDb::all()` and optionally overlay any
-    /// custom `*.json` nuclide definitions found in `nuclide_data_dir`.
-    pub fn from_embedded_with_dir(nuclide_data_dir: &Path) -> Result<Self> {
-        let mut lib = Self::from_embedded_all();
-        if nuclide_data_dir.is_dir() {
-            let pattern = nuclide_data_dir.join("*.json");
-            let pattern = pattern.to_string_lossy().to_string();
-            for n in load_nuclide_data(&pattern)? {
-                lib.overrides.insert(n.nuclide, n);
-            }
-        }
-        Ok(lib)
-    }
-
-    /// Load only `*.json` overrides under `nuclide_data_dir` (without embedded DB).
-    pub fn load_from_dir(nuclide_data_dir: &Path) -> Result<Self> {
-        let pattern = nuclide_data_dir.join("*.json");
-        let pattern = pattern.to_string_lossy().to_string();
-        let nuclides = load_nuclide_data(&pattern)?;
-
-        let mut lib = Self::empty();
-        for n in nuclides {
-            lib.insert_internal(n)?;
-        }
-        tracing::info!(
-            dir = %nuclide_data_dir.display(),
-            count = lib.overrides.len(),
-            "Loaded custom nuclide library"
-        );
-        Ok(lib)
-    }
-
-    /// Create an empty library (no embedded DB, no overrides). Useful for tests.
-    pub fn empty() -> Self {
-        Self {
-            db: None,
-            overrides: HashMap::new(),
-            selected: HashSet::new(),
-            events: VecDeque::new(),
-        }
-    }
-
     /// Insert a custom nuclide override. Errors if `nuclide.nuclide` is already
     /// present in the custom override table.
     pub fn add_nuclide(&mut self, nuclide: CustomNuclide) -> Result<()> {
         self.insert_internal(nuclide)
     }
 
-    /// Look up a nuclide by canonical [`NuclideId`], preferring any runtime override.
-    pub fn get_nuclide(&self, id: NuclideId) -> Option<NuclideView<'_>> {
-        if let Some(custom) = self.overrides.get(&id) {
-            return Some(NuclideView::Custom(custom));
-        }
-        self.db.and_then(|db| db.get(id)).map(NuclideView::Embedded)
-    }
-
-    /// Look up by any accepted spelling (`"U-238"`, `"U238"`, `"Am242m"`, …).
-    pub fn get_nuclide_by_name(&self, name: &str) -> Option<NuclideView<'_>> {
-        let id = NuclideId::from_name(name).ok()?;
-        self.get_nuclide(id)
-    }
-
-    /// Sort nuclide IDs by mass number. If `require_photon_emissions` is
-    /// true, only nuclides with at least one photon emission (`Gamma`, `XRay`,
-    /// `Annihilation`) are returned.
-    pub fn sorted_nuclide_ids(&self, require_photon_emissions: bool) -> Vec<NuclideId> {
-        let capacity = self.db.map_or(0, DecayDb::len) + self.overrides.len();
-        let mut ids = Vec::with_capacity(capacity);
-
-        if let Some(db) = self.db {
-            for rec in db.iter() {
-                let id = rec.id();
-                if self.overrides.contains_key(&id) {
-                    continue;
-                }
-                if !require_photon_emissions || rec.has_photons() {
-                    ids.push(id);
-                }
-            }
-        }
-        for (&id, custom) in &self.overrides {
-            if !require_photon_emissions || custom.emissions.iter().any(Emission::is_photon) {
-                ids.push(id);
-            }
-        }
-
-        ids.sort_by_key(|id| id.a());
-        ids
-    }
-
-    /// Convenience wrapper that returns the display names (canonical form,
-    /// e.g. `"U-238"`, `"Tc-99m"`).
-    pub fn sorted_nuclide_names(&self, require_photon_emissions: bool) -> Vec<String> {
-        self.sorted_nuclide_ids(require_photon_emissions)
-            .into_iter()
-            .map(NuclideId::to_name)
-            .collect()
-    }
-
-    pub const fn selected(&self) -> &HashSet<NuclideId> {
-        &self.selected
-    }
-
-    pub const fn decay_chains(&self) -> &'static [(&'static str, &'static str)] {
-        DECAY_CHAINS
+    /// Resolve a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
+    pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
+        let (_, root_name) = DECAY_CHAINS.iter().find(|(n, _)| *n == chain_name)?;
+        let root = NuclideId::from_name(root_name).ok()?;
+        Some(self.decay_chain_ids_for(root))
     }
 
     /// Dynamically walk the full decay chain (including metastable isomers such as
@@ -240,11 +202,12 @@ impl NuclideLibrary {
         DecayDb::all().decay_chain_with_isomers(parent, 0.01)
     }
 
-    /// Resolve a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
-    pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
-        let (_, root_name) = DECAY_CHAINS.iter().find(|(n, _)| *n == chain_name)?;
-        let root = NuclideId::from_name(root_name).ok()?;
-        Some(self.decay_chain_ids_for(root))
+    pub const fn decay_chains(&self) -> &'static [(&'static str, &'static str)] {
+        DECAY_CHAINS
+    }
+
+    pub fn drain_events(&mut self) -> Vec<NuclideLibraryEvent> {
+        self.events.drain(..).collect()
     }
 
     /// Query all discrete emissions within `center_kev ± half_width_kev`, merging the
@@ -297,6 +260,83 @@ impl NuclideLibrary {
             }
         }
         out
+    }
+
+    /// Create an empty library (no embedded DB, no overrides). Useful for tests.
+    pub fn empty() -> Self {
+        Self {
+            db: None,
+            overrides: HashMap::new(),
+            selected: HashSet::new(),
+            events: VecDeque::new(),
+        }
+    }
+
+    /// Back the library lazily with the embedded `iridium::DecayDb::all()` dataset
+    /// (4,170 nuclides including 787 isomers from LNHB/DDEP + IAEA ENSDF/NUBASE2020)
+    /// without eagerly copying records into a `HashMap`.
+    pub fn from_embedded_all() -> Self {
+        Self {
+            db: Some(DecayDb::all()),
+            overrides: HashMap::new(),
+            selected: HashSet::new(),
+            events: VecDeque::new(),
+        }
+    }
+
+    /// Back the library with `iridium::DecayDb::all()` and optionally overlay any
+    /// custom `*.json` nuclide definitions found in `nuclide_data_dir`.
+    pub fn from_embedded_with_dir(nuclide_data_dir: &Path) -> Result<Self> {
+        let mut lib = Self::from_embedded_all();
+        if nuclide_data_dir.is_dir() {
+            let pattern = nuclide_data_dir.join("*.json");
+            let pattern = pattern.to_string_lossy().to_string();
+            for n in load_nuclide_data(&pattern)? {
+                lib.overrides.insert(n.nuclide, n);
+            }
+        }
+        Ok(lib)
+    }
+
+    /// Look up a nuclide by canonical [`NuclideId`], preferring any runtime override.
+    pub fn get_nuclide(&self, id: NuclideId) -> Option<NuclideView<'_>> {
+        if let Some(custom) = self.overrides.get(&id) {
+            return Some(NuclideView::Custom(custom));
+        }
+        self.db.and_then(|db| db.get(id)).map(NuclideView::Embedded)
+    }
+
+    /// Look up by any accepted spelling (`"U-238"`, `"U238"`, `"Am242m"`, …).
+    pub fn get_nuclide_by_name(&self, name: &str) -> Option<NuclideView<'_>> {
+        let id = NuclideId::from_name(name).ok()?;
+        self.get_nuclide(id)
+    }
+
+    fn insert_internal(&mut self, nuclide: CustomNuclide) -> Result<()> {
+        let id = nuclide.nuclide;
+        if self.overrides.contains_key(&id) {
+            return Err(NuclideLibraryError::DuplicateNuclide(id.to_name()));
+        }
+        self.overrides.insert(id, nuclide);
+        Ok(())
+    }
+
+    /// Load only `*.json` overrides under `nuclide_data_dir` (without embedded DB).
+    pub fn load_from_dir(nuclide_data_dir: &Path) -> Result<Self> {
+        let pattern = nuclide_data_dir.join("*.json");
+        let pattern = pattern.to_string_lossy().to_string();
+        let nuclides = load_nuclide_data(&pattern)?;
+
+        let mut lib = Self::empty();
+        for n in nuclides {
+            lib.insert_internal(n)?;
+        }
+        tracing::info!(
+            dir = %nuclide_data_dir.display(),
+            count = lib.overrides.len(),
+            "Loaded custom nuclide library"
+        );
+        Ok(lib)
     }
 
     /// Return the single best matching emission within `opts.window` keV of
@@ -406,6 +446,47 @@ impl NuclideLibrary {
             .map(|(e, _, _)| e)
     }
 
+    pub const fn selected(&self) -> &HashSet<NuclideId> {
+        &self.selected
+    }
+
+    /// Sort nuclide IDs by mass number. If `require_photon_emissions` is
+    /// true, only nuclides with at least one photon emission (`Gamma`, `XRay`,
+    /// `Annihilation`) are returned.
+    pub fn sorted_nuclide_ids(&self, require_photon_emissions: bool) -> Vec<NuclideId> {
+        let capacity = self.db.map_or(0, DecayDb::len) + self.overrides.len();
+        let mut ids = Vec::with_capacity(capacity);
+
+        if let Some(db) = self.db {
+            for rec in db.iter() {
+                let id = rec.id();
+                if self.overrides.contains_key(&id) {
+                    continue;
+                }
+                if !require_photon_emissions || rec.has_photons() {
+                    ids.push(id);
+                }
+            }
+        }
+        for (&id, custom) in &self.overrides {
+            if !require_photon_emissions || custom.emissions.iter().any(Emission::is_photon) {
+                ids.push(id);
+            }
+        }
+
+        ids.sort_by_key(|id| id.a());
+        ids
+    }
+
+    /// Convenience wrapper that returns the display names (canonical form,
+    /// e.g. `"U-238"`, `"Tc-99m"`).
+    pub fn sorted_nuclide_names(&self, require_photon_emissions: bool) -> Vec<String> {
+        self.sorted_nuclide_ids(require_photon_emissions)
+            .into_iter()
+            .map(NuclideId::to_name)
+            .collect()
+    }
+
     /// Add or remove a nuclide from the visible set and emit
     /// `ViewCheckChanged`. `color` is forwarded to the event without being
     /// stored — the receiver decides how to use it.
@@ -422,92 +503,11 @@ impl NuclideLibrary {
                 color,
             });
     }
-
-    pub fn drain_events(&mut self) -> Vec<NuclideLibraryEvent> {
-        self.events.drain(..).collect()
-    }
-
-    fn insert_internal(&mut self, nuclide: CustomNuclide) -> Result<()> {
-        let id = nuclide.nuclide;
-        if self.overrides.contains_key(&id) {
-            return Err(NuclideLibraryError::DuplicateNuclide(id.to_name()));
-        }
-        self.overrides.insert(id, nuclide);
-        Ok(())
-    }
 }
 
-// ---------------------------------------------------------------------------
-// Matching helpers
-// ---------------------------------------------------------------------------
-
-fn custom_emission_summaries(custom: &CustomNuclide) -> impl Iterator<Item = EmissionSummary> + '_ {
-    custom.emissions.iter().filter_map(|em| {
-        let e = em.energy_kev.as_ref()?;
-        let i = em.intensity_percent.as_ref();
-        Some(EmissionSummary {
-            energy_kev: Uncertain::new(e.value.mean(), e.value.std_dev()),
-            intensity_pct: i.map_or(Uncertain::exact(0.0), |q| {
-                Uncertain::new(q.value.mean(), q.value.std_dev())
-            }),
-            kind: em.r#type,
-        })
-    })
-}
-
-fn is_eligible(e: EmissionSummary, energy: f64, opts: MatchOptions) -> bool {
-    if opts.photons_only && e.kind.is_some_and(|k| !k.is_photon()) {
-        return false;
-    }
-    if !e.energy_kev.value.is_finite() || (e.energy_kev.value - energy).abs() >= opts.window {
-        return false;
-    }
-    e.intensity_pct.value > opts.filter_by_intensity_percent
-}
-
-/// Lower is better: pure energy distance when `weight_by_intensity` is false,
-/// or `(distance + 0.5 keV) / (intensity / 100)^0.35` when true so exact
-/// energy matches are never displaced by distant stronger lines, while higher
-/// branching ratios still win close tie-breaks.
-fn match_score(e: EmissionSummary, target_energy: f64, weight_by_intensity: bool) -> Option<f64> {
-    let e_val = e.energy_kev.value;
-    if !e_val.is_finite() {
-        return None;
-    }
-    let dist = (e_val - target_energy).abs();
-    if !weight_by_intensity {
-        return Some(dist);
-    }
-    let intensity = e.intensity_pct.value;
-    if !intensity.is_finite() {
-        return None;
-    }
-    let frac = (intensity * 0.01).max(1e-6);
-    Some((dist + 0.5) / frac.powf(0.35))
-}
-
-// ---------------------------------------------------------------------------
-// Emission hash key
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-struct EmissionKey {
-    parent: Option<NuclideId>,
-    energy_micro: i64,
-    intensity_micro: i64,
-}
-
-impl From<&Emission> for EmissionKey {
-    fn from(e: &Emission) -> Self {
-        let round_micro = |q: Option<&luracs_numerics::Quantity>| {
-            q.map(|v| (v.value.mean() * 1e6).round() as i64)
-                .unwrap_or(i64::MIN)
-        };
-        Self {
-            parent: e.parent_nuclide,
-            energy_micro: round_micro(e.energy_kev.as_ref()),
-            intensity_micro: round_micro(e.intensity_percent.as_ref()),
-        }
+impl Default for NuclideLibrary {
+    fn default() -> Self {
+        Self::from_embedded_all()
     }
 }
 
@@ -517,6 +517,39 @@ mod tests {
     use iridium::Element;
     use luracs_domain::{kev, percent};
     use luracs_numerics::{Fit, Quantity};
+
+    #[test]
+    fn custom_override_shadows_embedded_record_without_duplicates() {
+        let mut lib = NuclideLibrary::from_embedded_all();
+        let base_count = lib.sorted_nuclide_ids(false).len();
+        let cs137 = NuclideId::from_name("Cs-137").unwrap();
+
+        let mut custom_cs = dummy_cs137();
+        custom_cs.citation_ref = "CustomOverride".into();
+        custom_cs.emissions = vec![Emission {
+            parent_nuclide: Some(cs137),
+            energy_kev: Some(Quantity::new(777.77, 0.01, kev())),
+            intensity_percent: Some(Quantity::new(99.0, 0.1, percent())),
+            r#type: Some(EmissionKind::Gamma),
+        }];
+        lib.add_nuclide(custom_cs).unwrap();
+
+        // Count must stay identical (no duplicate Cs-137 ID)
+        let ids = lib.sorted_nuclide_ids(false);
+        assert_eq!(ids.len(), base_count);
+        assert_eq!(ids.iter().filter(|&&id| id == cs137).count(), 1);
+
+        // Lookup returns the custom override
+        let view = lib.get_nuclide(cs137).unwrap();
+        assert_eq!(view.citation(), "CustomOverride");
+        assert!(view.as_embedded().is_none());
+
+        // Energy window query finds the custom 777.77 keV line and NOT the shadowed 661.66 keV line
+        let hits_777 = lib.emissions_in_window(777.77, 0.5, Some(50.0), true);
+        assert!(hits_777.iter().any(|(id, _, _)| *id == cs137));
+        let hits_662 = lib.emissions_in_window(661.66, 0.5, Some(50.0), true);
+        assert!(hits_662.iter().all(|(id, _, _)| *id != cs137));
+    }
 
     fn dummy_cs137() -> CustomNuclide {
         let cs137 = NuclideId::from_name("Cs-137").unwrap();
@@ -534,6 +567,31 @@ mod tests {
                 r#type: Some(EmissionKind::Gamma),
             }],
         }
+    }
+
+    #[test]
+    fn match_energy_prefers_close_true_peak_over_distant_stronger_line() {
+        let mut lib = NuclideLibrary::from_embedded_all();
+        for name in ["Bi-214", "Cs-137", "K-40", "Eu-152"] {
+            let id = NuclideId::from_name(name).unwrap();
+            lib.track_selected_nuclide(id, true, Color::WHITE);
+        }
+        let opts = MatchOptions {
+            window: 75.0,
+            ..MatchOptions::default()
+        };
+        let m609 = lib.match_energy_with(609.0, opts).unwrap();
+        assert_eq!(
+            m609.parent_nuclide,
+            Some(NuclideId::from_name("Bi-214").unwrap()),
+            "609 keV should match Bi-214, not distant Cs-137"
+        );
+        let m1455 = lib.match_energy_with(1455.0, opts).unwrap();
+        assert_eq!(
+            m1455.parent_nuclide,
+            Some(NuclideId::from_name("K-40").unwrap()),
+            "1455 keV should match K-40, not distant Eu-152"
+        );
     }
 
     #[test]
@@ -668,63 +726,5 @@ mod tests {
         custom.track_selected_nuclide(ann_nuclide.nuclide, false, Color::RED);
         assert!(!custom.selected().contains(&ann_nuclide.nuclide));
         assert_eq!(custom.drain_events().len(), 3);
-    }
-
-    #[test]
-    fn match_energy_prefers_close_true_peak_over_distant_stronger_line() {
-        let mut lib = NuclideLibrary::from_embedded_all();
-        for name in ["Bi-214", "Cs-137", "K-40", "Eu-152"] {
-            let id = NuclideId::from_name(name).unwrap();
-            lib.track_selected_nuclide(id, true, Color::WHITE);
-        }
-        let opts = MatchOptions {
-            window: 75.0,
-            ..MatchOptions::default()
-        };
-        let m609 = lib.match_energy_with(609.0, opts).unwrap();
-        assert_eq!(
-            m609.parent_nuclide,
-            Some(NuclideId::from_name("Bi-214").unwrap()),
-            "609 keV should match Bi-214, not distant Cs-137"
-        );
-        let m1455 = lib.match_energy_with(1455.0, opts).unwrap();
-        assert_eq!(
-            m1455.parent_nuclide,
-            Some(NuclideId::from_name("K-40").unwrap()),
-            "1455 keV should match K-40, not distant Eu-152"
-        );
-    }
-
-    #[test]
-    fn custom_override_shadows_embedded_record_without_duplicates() {
-        let mut lib = NuclideLibrary::from_embedded_all();
-        let base_count = lib.sorted_nuclide_ids(false).len();
-        let cs137 = NuclideId::from_name("Cs-137").unwrap();
-
-        let mut custom_cs = dummy_cs137();
-        custom_cs.citation_ref = "CustomOverride".into();
-        custom_cs.emissions = vec![Emission {
-            parent_nuclide: Some(cs137),
-            energy_kev: Some(Quantity::new(777.77, 0.01, kev())),
-            intensity_percent: Some(Quantity::new(99.0, 0.1, percent())),
-            r#type: Some(EmissionKind::Gamma),
-        }];
-        lib.add_nuclide(custom_cs).unwrap();
-
-        // Count must stay identical (no duplicate Cs-137 ID)
-        let ids = lib.sorted_nuclide_ids(false);
-        assert_eq!(ids.len(), base_count);
-        assert_eq!(ids.iter().filter(|&&id| id == cs137).count(), 1);
-
-        // Lookup returns the custom override
-        let view = lib.get_nuclide(cs137).unwrap();
-        assert_eq!(view.citation(), "CustomOverride");
-        assert!(view.as_embedded().is_none());
-
-        // Energy window query finds the custom 777.77 keV line and NOT the shadowed 661.66 keV line
-        let hits_777 = lib.emissions_in_window(777.77, 0.5, Some(50.0), true);
-        assert!(hits_777.iter().any(|(id, _, _)| *id == cs137));
-        let hits_662 = lib.emissions_in_window(661.66, 0.5, Some(50.0), true);
-        assert!(hits_662.iter().all(|(id, _, _)| *id != cs137));
     }
 }

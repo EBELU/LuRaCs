@@ -10,16 +10,6 @@ use super::protocol::{
 use crate::driver::DeviceDriver;
 use crate::link::MockLink;
 
-fn append_spectrum_checksum(pkt: &mut Vec<u8>) {
-    // Set length byte (payload_len + 3 checksum bytes) before computing checksum over the whole packet
-    let len_byte = pkt.len() + 2;
-    pkt[0] = if len_byte == 256 { 0 } else { len_byte as u8 };
-    let chk = checksum_decode(pkt);
-    pkt.push((chk & 0xFF) as u8);
-    pkt.push(((chk >> 8) & 0xFF) as u8);
-    pkt.push(((chk >> 16) & 0xFF) as u8);
-}
-
 fn append_cps_checksum(pkt: &mut Vec<u8>) {
     let chk = checksum_decode(&pkt[1..]);
     let b0 = ((chk >> 16) & 0xFF) as u8;
@@ -32,56 +22,14 @@ fn append_cps_checksum(pkt: &mut Vec<u8>) {
     pkt[0] = (pkt.len() - 1) as u8;
 }
 
-#[test]
-fn test_tx2_encoding() {
-    let ping = build_ping_packet(1, 1_700_000_000);
-    assert_eq!(ping[0], 0x12);
-    assert_eq!(ping[1], 1);
-
-    let tx2 = build_tx2_packet(&ping).unwrap();
-    assert_eq!(tx2[0], 0xFF);
-    assert_eq!(tx2[2], 0xEE);
-    assert_eq!(*tx2.last().unwrap() as usize, tx2.len());
-
-    // Payload exceeding MAX_TX2_PAYLOAD_LEN (247) must be rejected
-    assert!(build_tx2_packet(&[0u8; 247]).is_ok());
-    assert!(build_tx2_packet(&[0u8; 248]).is_err());
-
-    let req = build_spectrum_request(0, 1799);
-    assert_eq!(req, vec![0x3E, 0x00, 0x00, 0x07, 0x08]);
-
-    assert_eq!(build_reset_packet(EnergyRange::Mid), [0x10, 4]);
-}
-
-#[test]
-fn test_decode_status_and_meta() {
-    // Status packet (0x02), 14+ bytes
-    // temp = 1235 -> 123.5 - 100.0 = 23.5 C
-    // battery = 88, charging = 1, uart_errors = 0
-    let mut status_pkt = vec![13, 0x02];
-    status_pkt.extend_from_slice(&1235u16.to_le_bytes());
-    status_pkt.extend_from_slice(&88u16.to_le_bytes());
-    status_pkt.push(0x01); // charging
-    status_pkt.extend_from_slice(&0u16.to_le_bytes());
-    status_pkt.extend_from_slice(&0u16.to_le_bytes());
-    status_pkt.push(0x01); // temp_ok
-    status_pkt.extend_from_slice(&0u16.to_le_bytes()); // uart_errors = 0
-
-    let st = decode_status_packet(&status_pkt).unwrap();
-    assert_eq!(st.battery, 88);
-    assert!((st.temperature - 23.5).abs() < 1e-4);
-    assert!(st.charging);
-    assert_eq!(st.uart_errors, 0);
-
-    // Meta packet (0x01), 17 bytes
-    let mut meta_pkt = vec![16, 0x01];
-    meta_pkt.extend_from_slice(&5000u32.to_le_bytes()); // counts
-    meta_pkt.extend_from_slice(&120u32.to_le_bytes()); // uptime = 120 / 12 = 10.0 s
-    meta_pkt.extend_from_slice(&42u32.to_le_bytes());
-    meta_pkt.extend_from_slice(&[1, 0, 0]);
-    let meta = decode_meta_packet(&meta_pkt).unwrap();
-    assert_eq!(meta.counts, 5000);
-    assert!((meta.uptime_secs - 10.0).abs() < 1e-6);
+fn append_spectrum_checksum(pkt: &mut Vec<u8>) {
+    // Set length byte (payload_len + 3 checksum bytes) before computing checksum over the whole packet
+    let len_byte = pkt.len() + 2;
+    pkt[0] = if len_byte == 256 { 0 } else { len_byte as u8 };
+    let chk = checksum_decode(pkt);
+    pkt.push((chk & 0xFF) as u8);
+    pkt.push(((chk >> 8) & 0xFF) as u8);
+    pkt.push(((chk >> 16) & 0xFF) as u8);
 }
 
 #[test]
@@ -120,76 +68,108 @@ fn test_decode_cps_and_spectrum_packets() {
     assert_eq!(chunk.values, vec![100.0, 102.0, 101.0]);
 }
 
-#[tokio::test]
-async fn test_raysid_driver_stream_integration() {
-    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-test"));
-    let driver = from_link(mock.clone(), "RaySID-test");
-
-    // Queue status, meta, CPS, and spectrum packets
+#[test]
+fn test_decode_status_and_meta() {
+    // Status packet (0x02), 14+ bytes
+    // temp = 1235 -> 123.5 - 100.0 = 23.5 C
+    // battery = 88, charging = 1, uart_errors = 0
     let mut status_pkt = vec![13, 0x02];
-    status_pkt.extend_from_slice(&1250u16.to_le_bytes()); // 25.0 C
-    status_pkt.extend_from_slice(&95u16.to_le_bytes());
-    status_pkt.push(0x00);
-    status_pkt.extend_from_slice(&[0u8; 7]);
+    status_pkt.extend_from_slice(&1235u16.to_le_bytes());
+    status_pkt.extend_from_slice(&88u16.to_le_bytes());
+    status_pkt.push(0x01); // charging
+    status_pkt.extend_from_slice(&0u16.to_le_bytes());
+    status_pkt.extend_from_slice(&0u16.to_le_bytes());
+    status_pkt.push(0x01); // temp_ok
+    status_pkt.extend_from_slice(&0u16.to_le_bytes()); // uart_errors = 0
 
+    let st = decode_status_packet(&status_pkt).unwrap();
+    assert_eq!(st.battery, 88);
+    assert!((st.temperature - 23.5).abs() < 1e-4);
+    assert!(st.charging);
+    assert_eq!(st.uart_errors, 0);
+
+    // Meta packet (0x01), 17 bytes
     let mut meta_pkt = vec![16, 0x01];
-    meta_pkt.extend_from_slice(&1000u32.to_le_bytes());
-    meta_pkt.extend_from_slice(&360u32.to_le_bytes()); // 30.0 s
-    meta_pkt.extend_from_slice(&0u32.to_le_bytes());
-    meta_pkt.extend_from_slice(&[0, 0, 0]);
+    meta_pkt.extend_from_slice(&5000u32.to_le_bytes()); // counts
+    meta_pkt.extend_from_slice(&120u32.to_le_bytes()); // uptime = 120 / 12 = 10.0 s
+    meta_pkt.extend_from_slice(&42u32.to_le_bytes());
+    meta_pkt.extend_from_slice(&[1, 0, 0]);
+    let meta = decode_meta_packet(&meta_pkt).unwrap();
+    assert_eq!(meta.counts, 5000);
+    assert!((meta.uptime_secs - 10.0).abs() < 1e-6);
+}
 
-    let mut cps_pkt = vec![0u8; 15];
-    cps_pkt[1] = 0x17;
-    cps_pkt[2] = 0;
-    cps_pkt[3..5].copy_from_slice(&4800u16.to_le_bytes()); // 8.0 CPS
-    cps_pkt[5] = 1;
-    cps_pkt[6..8].copy_from_slice(&6600u16.to_le_bytes()); // 0.1 DR
-    append_cps_checksum(&mut cps_pkt);
+#[tokio::test]
+async fn test_raysid_accepts_zero_cps_and_dose_rate() {
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-zero"));
+    let driver = from_link(mock.clone(), "RaySID-zero");
 
-    let mut spec_pkt = vec![0x00, 0x30, 5, 0, 50, 0, 0, 0x41, 10]; // point_type=1 (8-bit), count=1, +10 -> [50, 60]
-    append_spectrum_checksum(&mut spec_pkt);
+    // First send nonzero CPS (5.0), then zero CPS (0.0)
+    let mut nonzero = vec![0u8; 15];
+    nonzero[1] = 0x17;
+    nonzero[2] = 0;
+    nonzero[3..5].copy_from_slice(&3000u16.to_le_bytes()); // 5.0 CPS
+    nonzero[5] = 1;
+    nonzero[6..8].copy_from_slice(&6600u16.to_le_bytes()); // 0.1 DR
+    append_cps_checksum(&mut nonzero);
 
-    // Push them across separate notifications
-    mock.push_incoming(status_pkt);
-    mock.push_incoming(meta_pkt);
-    mock.push_incoming(cps_pkt);
-    mock.push_incoming(spec_pkt);
+    let mut zero = vec![0u8; 15];
+    zero[1] = 0x17;
+    zero[2] = 0;
+    zero[3..5].copy_from_slice(&0u16.to_le_bytes()); // 0.0 CPS
+    zero[5] = 1;
+    zero[6..8].copy_from_slice(&0u16.to_le_bytes()); // 0.0 DR
+    append_cps_checksum(&mut zero);
 
-    driver.on_reconnect().await.unwrap();
+    mock.push_incoming(nonzero);
+    driver.start_workers();
 
-    // Wait briefly for the background rx_task to process all queued packets
-    let mut ready = false;
-    for _ in 0..20 {
-        let rt = driver.read_realtime().await.unwrap();
-        if (rt.cps - 8.0).abs() < 1e-6 {
-            ready = true;
+    let mut saw_nonzero = false;
+    for _ in 0..30 {
+        if (driver.read_realtime().await.unwrap().cps - 5.0).abs() < 1e-6 {
+            saw_nonzero = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
-    assert!(ready, "expected RaySID rx_task to decode CPS packet");
+    assert!(saw_nonzero);
 
-    let status = driver.read_status().await.unwrap();
-    assert_eq!(status.battery, Some(95));
-    assert!((status.temperature - 25.0).abs() < 1e-4);
-
-    let spec = driver.read_spectrum().await.unwrap();
-    assert!((spec.live_time - 30.0).abs() < 1e-6);
-    assert!((spec.y_axis[5] - 50.0).abs() < 1e-6);
-    assert!((spec.y_axis[6] - 60.0).abs() < 1e-6);
-
-    driver.stop_acquisition().await.unwrap();
+    mock.push_incoming(zero);
+    let mut saw_zero = false;
+    for _ in 0..30 {
+        let rt = driver.read_realtime().await.unwrap();
+        if rt.cps == 0.0 && rt.dr == 0.0 {
+            saw_zero = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    driver.stop_workers();
+    assert!(
+        saw_zero,
+        "expected cps == 0.0 and dose_rate == 0.0 to be accepted"
+    );
 }
 
-#[tokio::test]
-async fn test_raysid_driver_info_link_and_controls() {
-    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-2"));
-    let driver = from_link(mock.clone(), "RaySID-2");
-    assert_eq!(driver.link().address_name(), "BLE:RaySID-2");
-    assert_eq!(driver.info().model, "RaySID");
-    driver.start_acquisition().await.unwrap();
-    driver.reset_spectrum().await.unwrap();
-    assert!(!mock.sent_packets().is_empty());
+#[test]
+fn test_raysid_decode_spectrum_clamps_negative_and_excludes_checksum() {
+    // Initial value = 2, delta = -5 -> -3 clamped to 0.0; trailing 3-byte checksum is not decoded as deltas
+    let mut pkt = vec![
+        0x00, // placeholder len
+        0x30, // div=1
+        0,
+        0, // start_ch = 0
+        2,
+        0,
+        0,    // init value = 2
+        0x41, // point_type=1 (8-bit), count=1
+        (-5i8) as u8,
+    ];
+    append_spectrum_checksum(&mut pkt);
+    assert!(verify_spectrum_checksum(&pkt));
+
+    let chunk = decode_spectrum_packet(&pkt).unwrap();
+    assert_eq!(chunk.values, vec![2.0, 0.0]);
 }
 
 #[test]
@@ -274,27 +254,76 @@ async fn test_raysid_driver_active_tab_and_keepalive_packets() {
     );
 }
 
-#[test]
-fn test_raysid_verify_cps_checksum_non_multiple_of_three_lengths() {
-    // Test packet lengths where (len - 4) % 3 != 0, including len == 20 and len > 20 (e.g. 23, 42)
-    for raw_len in [16usize, 19, 38] {
-        // append_cps_checksum appends 4 bytes, so final lengths are 20, 23, 42
-        let mut pkt = vec![0u8; raw_len];
-        pkt[1] = 0x17;
-        pkt[2] = 0; // CPS
-        pkt[3..5].copy_from_slice(&3000u16.to_le_bytes());
-        pkt[5] = 1; // Dose
-        pkt[6..8].copy_from_slice(&6600u16.to_le_bytes());
-        // Put non-zero data in byte 15 so exp_b1 is non-zero and tests the slice boundary
-        pkt[raw_len - 1] = 0xAB;
-        append_cps_checksum(&mut pkt);
-        assert_eq!(pkt.len(), raw_len + 4);
-        assert!(
-            verify_cps_checksum(&pkt),
-            "verify_cps_checksum failed for packet len={}",
-            pkt.len()
-        );
+#[tokio::test]
+async fn test_raysid_driver_info_link_and_controls() {
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-2"));
+    let driver = from_link(mock.clone(), "RaySID-2");
+    assert_eq!(driver.link().address_name(), "BLE:RaySID-2");
+    assert_eq!(driver.info().model, "RaySID");
+    driver.start_acquisition().await.unwrap();
+    driver.reset_spectrum().await.unwrap();
+    assert!(!mock.sent_packets().is_empty());
+}
+
+#[tokio::test]
+async fn test_raysid_driver_stream_integration() {
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-test"));
+    let driver = from_link(mock.clone(), "RaySID-test");
+
+    // Queue status, meta, CPS, and spectrum packets
+    let mut status_pkt = vec![13, 0x02];
+    status_pkt.extend_from_slice(&1250u16.to_le_bytes()); // 25.0 C
+    status_pkt.extend_from_slice(&95u16.to_le_bytes());
+    status_pkt.push(0x00);
+    status_pkt.extend_from_slice(&[0u8; 7]);
+
+    let mut meta_pkt = vec![16, 0x01];
+    meta_pkt.extend_from_slice(&1000u32.to_le_bytes());
+    meta_pkt.extend_from_slice(&360u32.to_le_bytes()); // 30.0 s
+    meta_pkt.extend_from_slice(&0u32.to_le_bytes());
+    meta_pkt.extend_from_slice(&[0, 0, 0]);
+
+    let mut cps_pkt = vec![0u8; 15];
+    cps_pkt[1] = 0x17;
+    cps_pkt[2] = 0;
+    cps_pkt[3..5].copy_from_slice(&4800u16.to_le_bytes()); // 8.0 CPS
+    cps_pkt[5] = 1;
+    cps_pkt[6..8].copy_from_slice(&6600u16.to_le_bytes()); // 0.1 DR
+    append_cps_checksum(&mut cps_pkt);
+
+    let mut spec_pkt = vec![0x00, 0x30, 5, 0, 50, 0, 0, 0x41, 10]; // point_type=1 (8-bit), count=1, +10 -> [50, 60]
+    append_spectrum_checksum(&mut spec_pkt);
+
+    // Push them across separate notifications
+    mock.push_incoming(status_pkt);
+    mock.push_incoming(meta_pkt);
+    mock.push_incoming(cps_pkt);
+    mock.push_incoming(spec_pkt);
+
+    driver.on_reconnect().await.unwrap();
+
+    // Wait briefly for the background rx_task to process all queued packets
+    let mut ready = false;
+    for _ in 0..20 {
+        let rt = driver.read_realtime().await.unwrap();
+        if (rt.cps - 8.0).abs() < 1e-6 {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
     }
+    assert!(ready, "expected RaySID rx_task to decode CPS packet");
+
+    let status = driver.read_status().await.unwrap();
+    assert_eq!(status.battery, Some(95));
+    assert!((status.temperature - 25.0).abs() < 1e-4);
+
+    let spec = driver.read_spectrum().await.unwrap();
+    assert!((spec.live_time - 30.0).abs() < 1e-6);
+    assert!((spec.y_axis[5] - 50.0).abs() < 1e-6);
+    assert!((spec.y_axis[6] - 60.0).abs() < 1e-6);
+
+    driver.stop_acquisition().await.unwrap();
 }
 
 #[tokio::test]
@@ -338,70 +367,6 @@ async fn test_raysid_rx_task_disconnect_propagates_link_error() {
     driver.on_reconnect().await.unwrap();
     assert!(driver.read_realtime().await.is_ok());
     driver.stop_workers();
-}
-
-#[tokio::test]
-async fn test_raysid_accepts_zero_cps_and_dose_rate() {
-    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-zero"));
-    let driver = from_link(mock.clone(), "RaySID-zero");
-
-    // First send nonzero CPS (5.0), then zero CPS (0.0)
-    let mut nonzero = vec![0u8; 15];
-    nonzero[1] = 0x17;
-    nonzero[2] = 0;
-    nonzero[3..5].copy_from_slice(&3000u16.to_le_bytes()); // 5.0 CPS
-    nonzero[5] = 1;
-    nonzero[6..8].copy_from_slice(&6600u16.to_le_bytes()); // 0.1 DR
-    append_cps_checksum(&mut nonzero);
-
-    let mut zero = vec![0u8; 15];
-    zero[1] = 0x17;
-    zero[2] = 0;
-    zero[3..5].copy_from_slice(&0u16.to_le_bytes()); // 0.0 CPS
-    zero[5] = 1;
-    zero[6..8].copy_from_slice(&0u16.to_le_bytes()); // 0.0 DR
-    append_cps_checksum(&mut zero);
-
-    mock.push_incoming(nonzero);
-    driver.start_workers();
-
-    let mut saw_nonzero = false;
-    for _ in 0..30 {
-        if (driver.read_realtime().await.unwrap().cps - 5.0).abs() < 1e-6 {
-            saw_nonzero = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
-    assert!(saw_nonzero);
-
-    mock.push_incoming(zero);
-    let mut saw_zero = false;
-    for _ in 0..30 {
-        let rt = driver.read_realtime().await.unwrap();
-        if rt.cps == 0.0 && rt.dr == 0.0 {
-            saw_zero = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
-    driver.stop_workers();
-    assert!(saw_zero, "expected cps == 0.0 and dose_rate == 0.0 to be accepted");
-}
-
-#[test]
-fn test_raysid_spectrum_accumulator_insert_oob_does_not_panic() {
-    use super::protocol::{DecodedSpectrumChunk, NUM_CHANNELS, SpectrumAccumulator};
-
-    let mut acc = SpectrumAccumulator::new();
-    let oob_chunk = DecodedSpectrumChunk {
-        start_ch: NUM_CHANNELS + 10,
-        end_ch: NUM_CHANNELS + 15,
-        values: vec![1.0, 2.0, 3.0],
-    };
-    acc.insert(&oob_chunk);
-    assert_eq!(acc.spectrum.len(), NUM_CHANNELS);
-    assert!(acc.spectrum.iter().all(|&v| v == 0.0));
 }
 
 #[tokio::test]
@@ -458,21 +423,18 @@ async fn test_raysid_settings_and_reset_preserve_energy_range() {
 }
 
 #[test]
-fn test_raysid_decode_spectrum_clamps_negative_and_excludes_checksum() {
-    // Initial value = 2, delta = -5 -> -3 clamped to 0.0; trailing 3-byte checksum is not decoded as deltas
-    let mut pkt = vec![
-        0x00, // placeholder len
-        0x30, // div=1
-        0, 0, // start_ch = 0
-        2, 0, 0,    // init value = 2
-        0x41, // point_type=1 (8-bit), count=1
-        (-5i8) as u8,
-    ];
-    append_spectrum_checksum(&mut pkt);
-    assert!(verify_spectrum_checksum(&pkt));
+fn test_raysid_spectrum_accumulator_insert_oob_does_not_panic() {
+    use super::protocol::{DecodedSpectrumChunk, NUM_CHANNELS, SpectrumAccumulator};
 
-    let chunk = decode_spectrum_packet(&pkt).unwrap();
-    assert_eq!(chunk.values, vec![2.0, 0.0]);
+    let mut acc = SpectrumAccumulator::new();
+    let oob_chunk = DecodedSpectrumChunk {
+        start_ch: NUM_CHANNELS + 10,
+        end_ch: NUM_CHANNELS + 15,
+        values: vec![1.0, 2.0, 3.0],
+    };
+    acc.insert(&oob_chunk);
+    assert_eq!(acc.spectrum.len(), NUM_CHANNELS);
+    assert!(acc.spectrum.iter().all(|&v| v == 0.0));
 }
 
 #[test]
@@ -516,4 +478,48 @@ fn test_raysid_stale_worker_generation_does_not_overwrite_stream_error() {
         LinkError::Disconnected("late gen 2 error".into()),
     );
     assert!(stream_error.lock().unwrap().is_none());
+}
+
+#[test]
+fn test_raysid_verify_cps_checksum_non_multiple_of_three_lengths() {
+    // Test packet lengths where (len - 4) % 3 != 0, including len == 20 and len > 20 (e.g. 23, 42)
+    for raw_len in [16usize, 19, 38] {
+        // append_cps_checksum appends 4 bytes, so final lengths are 20, 23, 42
+        let mut pkt = vec![0u8; raw_len];
+        pkt[1] = 0x17;
+        pkt[2] = 0; // CPS
+        pkt[3..5].copy_from_slice(&3000u16.to_le_bytes());
+        pkt[5] = 1; // Dose
+        pkt[6..8].copy_from_slice(&6600u16.to_le_bytes());
+        // Put non-zero data in byte 15 so exp_b1 is non-zero and tests the slice boundary
+        pkt[raw_len - 1] = 0xAB;
+        append_cps_checksum(&mut pkt);
+        assert_eq!(pkt.len(), raw_len + 4);
+        assert!(
+            verify_cps_checksum(&pkt),
+            "verify_cps_checksum failed for packet len={}",
+            pkt.len()
+        );
+    }
+}
+
+#[test]
+fn test_tx2_encoding() {
+    let ping = build_ping_packet(1, 1_700_000_000);
+    assert_eq!(ping[0], 0x12);
+    assert_eq!(ping[1], 1);
+
+    let tx2 = build_tx2_packet(&ping).unwrap();
+    assert_eq!(tx2[0], 0xFF);
+    assert_eq!(tx2[2], 0xEE);
+    assert_eq!(*tx2.last().unwrap() as usize, tx2.len());
+
+    // Payload exceeding MAX_TX2_PAYLOAD_LEN (247) must be rejected
+    assert!(build_tx2_packet(&[0u8; 247]).is_ok());
+    assert!(build_tx2_packet(&[0u8; 248]).is_err());
+
+    let req = build_spectrum_request(0, 1799);
+    assert_eq!(req, vec![0x3E, 0x00, 0x00, 0x07, 0x08]);
+
+    assert_eq!(build_reset_packet(EnergyRange::Mid), [0x10, 4]);
 }

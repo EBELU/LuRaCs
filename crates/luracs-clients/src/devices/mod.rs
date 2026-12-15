@@ -16,6 +16,19 @@ use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{DeviceLink, MockLink};
 use crate::mock_client::MockDevice;
 
+/// Optional connection parameters for [`connect_device_with_options`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConnectOptions {
+    /// Enable onboard GPS polling when supported by the instrument (e.g. Detective X).
+    pub use_gps: bool,
+}
+
+/// A connected `DeviceDriver` paired with its `DeviceLink` for supervision by `DeviceRunner`.
+pub struct ConnectedDriver {
+    pub driver: Box<dyn DeviceDriver>,
+    pub link: Box<dyn DeviceLink>,
+}
+
 /// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceKind {
@@ -29,98 +42,10 @@ pub enum DeviceKind {
     Custom(String),
 }
 
-impl DeviceKind {
-    /// Parse a CLI or BLE-advertised device name into a `DeviceKind`.
-    #[must_use]
-    pub fn from_name(name: &str) -> Self {
-        let lower = name.to_ascii_lowercase();
-        if lower == "mock" {
-            Self::Mock
-        } else if lower.contains("detective") {
-            Self::DetectiveX
-        } else if lower.contains("identifinder") || lower.contains("r400") {
-            Self::Identifinder400
-        } else if lower.contains("raysid") {
-            Self::Raysid
-        } else if lower.contains("radiacode") {
-            Self::Radiacode
-        } else if lower.contains("digibase") {
-            Self::DigiBase
-        } else if lower.contains("digidart") {
-            Self::DigiDart
-        } else {
-            Self::Custom(name.to_string())
-        }
-    }
-}
-
-impl fmt::Display for DeviceKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DetectiveX => f.write_str("detective_x"),
-            Self::Identifinder400 => f.write_str("identifinder_400"),
-            Self::Raysid => f.write_str("raysid"),
-            Self::Radiacode => f.write_str("radiacode"),
-            Self::DigiBase => f.write_str("digibase"),
-            Self::DigiDart => f.write_str("digidart"),
-            Self::Mock => f.write_str("mock"),
-            Self::Custom(s) => f.write_str(s),
-        }
-    }
-}
-
-/// A connected `DeviceDriver` paired with its `DeviceLink` for supervision by `DeviceRunner`.
-pub struct ConnectedDriver {
-    pub driver: Box<dyn DeviceDriver>,
-    pub link: Box<dyn DeviceLink>,
-}
-
 type DriverFactory = dyn Fn(DeviceAddress, ConnectionType) -> Result<ConnectedDriver, DeviceError>
     + Send
     + Sync
     + 'static;
-
-fn driver_registry() -> &'static RwLock<HashMap<&'static str, Arc<DriverFactory>>> {
-    static REGISTRY: OnceLock<RwLock<HashMap<&'static str, Arc<DriverFactory>>>> = OnceLock::new();
-    REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-/// Optional connection parameters for [`connect_device_with_options`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ConnectOptions {
-    /// Enable onboard GPS polling when supported by the instrument (e.g. Detective X).
-    pub use_gps: bool,
-}
-
-/// Register a custom or test `DeviceDriver` factory under `type_key`.
-pub fn register_driver<F>(type_key: &'static str, factory: F)
-where
-    F: Fn(DeviceAddress, ConnectionType) -> Result<ConnectedDriver, DeviceError>
-        + Send
-        + Sync
-        + 'static,
-{
-    driver_registry()
-        .write()
-        .unwrap_or_else(|e| {
-            tracing::error!("Driver registry write lock poisoned, recovering");
-            e.into_inner()
-        })
-        .insert(type_key, Arc::new(factory));
-}
-
-/// Look up a registered custom driver factory by exact key.
-#[must_use]
-pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
-    driver_registry()
-        .read()
-        .unwrap_or_else(|e| {
-            tracing::error!("Driver registry read lock poisoned, recovering");
-            e.into_inner()
-        })
-        .get(name)
-        .cloned()
-}
 
 fn address_string(address: &DeviceAddress) -> String {
     match address {
@@ -304,45 +229,84 @@ async fn connect_radiacode(
     }
 }
 
+fn driver_registry() -> &'static RwLock<HashMap<&'static str, Arc<DriverFactory>>> {
+    static REGISTRY: OnceLock<RwLock<HashMap<&'static str, Arc<DriverFactory>>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Look up a registered custom driver factory by exact key.
+#[must_use]
+pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
+    driver_registry()
+        .read()
+        .unwrap_or_else(|e| {
+            tracing::error!("Driver registry read lock poisoned, recovering");
+            e.into_inner()
+        })
+        .get(name)
+        .cloned()
+}
+
+/// Register a custom or test `DeviceDriver` factory under `type_key`.
+pub fn register_driver<F>(type_key: &'static str, factory: F)
+where
+    F: Fn(DeviceAddress, ConnectionType) -> Result<ConnectedDriver, DeviceError>
+        + Send
+        + Sync
+        + 'static,
+{
+    driver_registry()
+        .write()
+        .unwrap_or_else(|e| {
+            tracing::error!("Driver registry write lock poisoned, recovering");
+            e.into_inner()
+        })
+        .insert(type_key, Arc::new(factory));
+}
+
+impl DeviceKind {
+    /// Parse a CLI or BLE-advertised device name into a `DeviceKind`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        let lower = name.to_ascii_lowercase();
+        if lower == "mock" {
+            Self::Mock
+        } else if lower.contains("detective") {
+            Self::DetectiveX
+        } else if lower.contains("identifinder") || lower.contains("r400") {
+            Self::Identifinder400
+        } else if lower.contains("raysid") {
+            Self::Raysid
+        } else if lower.contains("radiacode") {
+            Self::Radiacode
+        } else if lower.contains("digibase") {
+            Self::DigiBase
+        } else if lower.contains("digidart") {
+            Self::DigiDart
+        } else {
+            Self::Custom(name.to_string())
+        }
+    }
+}
+
+impl fmt::Display for DeviceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DetectiveX => f.write_str("detective_x"),
+            Self::Identifinder400 => f.write_str("identifinder_400"),
+            Self::Raysid => f.write_str("raysid"),
+            Self::Radiacode => f.write_str("radiacode"),
+            Self::DigiBase => f.write_str("digibase"),
+            Self::DigiDart => f.write_str("digidart"),
+            Self::Mock => f.write_str("mock"),
+            Self::Custom(s) => f.write_str(s),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn device_kind_from_name_maps_all_known_detectors_case_insensitively() {
-        let cases = [
-            ("mock", DeviceKind::Mock),
-            ("MOCK", DeviceKind::Mock),
-            ("Detective-X 123", DeviceKind::DetectiveX),
-            ("identiFINDER R400", DeviceKind::Identifinder400),
-            ("r400-lab", DeviceKind::Identifinder400),
-            ("RaySID-10", DeviceKind::Raysid),
-            ("RadiaCode-102", DeviceKind::Radiacode),
-            ("digiBASE-RH", DeviceKind::DigiBase),
-            ("digiDART", DeviceKind::DigiDart),
-            ("CustomSensor", DeviceKind::Custom("CustomSensor".into())),
-        ];
-
-        for (input, expected) in cases {
-            assert_eq!(
-                DeviceKind::from_name(input),
-                expected,
-                "failed for input {input:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn device_kind_display_formats_canonical_keys() {
-        assert_eq!(DeviceKind::DetectiveX.to_string(), "detective_x");
-        assert_eq!(DeviceKind::Identifinder400.to_string(), "identifinder_400");
-        assert_eq!(DeviceKind::Raysid.to_string(), "raysid");
-        assert_eq!(DeviceKind::Radiacode.to_string(), "radiacode");
-        assert_eq!(DeviceKind::DigiBase.to_string(), "digibase");
-        assert_eq!(DeviceKind::DigiDart.to_string(), "digidart");
-        assert_eq!(DeviceKind::Mock.to_string(), "mock");
-        assert_eq!(DeviceKind::Custom("acme".into()).to_string(), "acme");
-    }
 
     #[tokio::test]
     async fn connect_device_mock_succeeds_and_unknown_custom_fails() {
@@ -438,5 +402,41 @@ mod tests {
         .await
         .expect("mock with ConnectOptions should succeed");
         assert_eq!(mock.driver.info().connection_type, ConnectionType::Network);
+    }
+
+    #[test]
+    fn device_kind_display_formats_canonical_keys() {
+        assert_eq!(DeviceKind::DetectiveX.to_string(), "detective_x");
+        assert_eq!(DeviceKind::Identifinder400.to_string(), "identifinder_400");
+        assert_eq!(DeviceKind::Raysid.to_string(), "raysid");
+        assert_eq!(DeviceKind::Radiacode.to_string(), "radiacode");
+        assert_eq!(DeviceKind::DigiBase.to_string(), "digibase");
+        assert_eq!(DeviceKind::DigiDart.to_string(), "digidart");
+        assert_eq!(DeviceKind::Mock.to_string(), "mock");
+        assert_eq!(DeviceKind::Custom("acme".into()).to_string(), "acme");
+    }
+
+    #[test]
+    fn device_kind_from_name_maps_all_known_detectors_case_insensitively() {
+        let cases = [
+            ("mock", DeviceKind::Mock),
+            ("MOCK", DeviceKind::Mock),
+            ("Detective-X 123", DeviceKind::DetectiveX),
+            ("identiFINDER R400", DeviceKind::Identifinder400),
+            ("r400-lab", DeviceKind::Identifinder400),
+            ("RaySID-10", DeviceKind::Raysid),
+            ("RadiaCode-102", DeviceKind::Radiacode),
+            ("digiBASE-RH", DeviceKind::DigiBase),
+            ("digiDART", DeviceKind::DigiDart),
+            ("CustomSensor", DeviceKind::Custom("CustomSensor".into())),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(
+                DeviceKind::from_name(input),
+                expected,
+                "failed for input {input:?}"
+            );
+        }
     }
 }

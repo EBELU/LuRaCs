@@ -10,17 +10,6 @@ use luracs_ui_theme::tokens_from_ctx;
 use crate::icons::IconId;
 use crate::widgets::{Divider, IconButton};
 
-/// Output returned by [`CraftDialog::show`].
-#[derive(Debug)]
-pub struct CraftDialogOutput<R> {
-    /// Body return value when the dialog is open.
-    pub inner: Option<R>,
-    /// `true` if the user closed the dialog this frame (close button, backdrop, or Escape).
-    pub closed: bool,
-    /// `true` if the user pressed Enter while `confirm_on_enter` was enabled.
-    pub confirmed: bool,
-}
-
 /// Floating Craft modal dialog with rounded corners (`tokens.shape.floating_radius`) and 1 px border.
 #[derive(Clone, Debug)]
 pub struct CraftDialog {
@@ -36,45 +25,23 @@ pub struct CraftDialog {
     auto_height: bool,
 }
 
+/// Output returned by [`CraftDialog::show`].
+#[derive(Debug)]
+pub struct CraftDialogOutput<R> {
+    /// Body return value when the dialog is open.
+    pub inner: Option<R>,
+    /// `true` if the user closed the dialog this frame (close button, backdrop, or Escape).
+    pub closed: bool,
+    /// `true` if the user pressed Enter while `confirm_on_enter` was enabled.
+    pub confirmed: bool,
+}
+
 impl CraftDialog {
-    /// Create a new modal dialog keyed by `id_salt` with `title`.
+    /// Size the dialog height to fit its body and wrapping footer up to `max_size.y`
+    /// (default `false`, which uses a fixed `default_size` box).
     #[must_use]
-    pub fn new(
-        id_salt: impl std::hash::Hash + std::fmt::Debug,
-        title: impl Into<String>,
-    ) -> Self {
-        Self {
-            id: Id::unique(id_salt),
-            title: title.into(),
-            default_size: Vec2::new(480.0, 340.0),
-            min_size: Vec2::new(280.0, 160.0),
-            max_size: Vec2::new(920.0, 720.0),
-            closable: true,
-            close_on_backdrop: true,
-            close_on_escape: true,
-            confirm_on_enter: false,
-            auto_height: false,
-        }
-    }
-
-    /// Set the preferred dialog dimensions.
-    #[must_use]
-    pub const fn default_size(mut self, size: Vec2) -> Self {
-        self.default_size = size;
-        self
-    }
-
-    /// Set minimum dialog dimensions.
-    #[must_use]
-    pub const fn min_size(mut self, size: Vec2) -> Self {
-        self.min_size = size;
-        self
-    }
-
-    /// Set maximum dialog dimensions.
-    #[must_use]
-    pub const fn max_size(mut self, size: Vec2) -> Self {
-        self.max_size = size;
+    pub const fn auto_height(mut self, enabled: bool) -> Self {
+        self.auto_height = enabled;
         self
     }
 
@@ -106,12 +73,42 @@ impl CraftDialog {
         self
     }
 
-    /// Size the dialog height to fit its body and wrapping footer up to `max_size.y`
-    /// (default `false`, which uses a fixed `default_size` box).
+    /// Set the preferred dialog dimensions.
     #[must_use]
-    pub const fn auto_height(mut self, enabled: bool) -> Self {
-        self.auto_height = enabled;
+    pub const fn default_size(mut self, size: Vec2) -> Self {
+        self.default_size = size;
         self
+    }
+
+    /// Set maximum dialog dimensions.
+    #[must_use]
+    pub const fn max_size(mut self, size: Vec2) -> Self {
+        self.max_size = size;
+        self
+    }
+
+    /// Set minimum dialog dimensions.
+    #[must_use]
+    pub const fn min_size(mut self, size: Vec2) -> Self {
+        self.min_size = size;
+        self
+    }
+
+    /// Create a new modal dialog keyed by `id_salt` with `title`.
+    #[must_use]
+    pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, title: impl Into<String>) -> Self {
+        Self {
+            id: Id::unique(id_salt),
+            title: title.into(),
+            default_size: Vec2::new(480.0, 340.0),
+            min_size: Vec2::new(280.0, 160.0),
+            max_size: Vec2::new(920.0, 720.0),
+            closable: true,
+            close_on_backdrop: true,
+            close_on_escape: true,
+            confirm_on_enter: false,
+            auto_height: false,
+        }
     }
 
     /// Render the dialog into `ctx` when `*open` is `true`.
@@ -147,11 +144,9 @@ impl CraftDialog {
             .fixed_pos(screen.min)
             .interactable(true)
             .show(ctx, |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-                backdrop_interacted = resp.clicked()
-                    || resp.drag_started()
-                    || resp.is_pointer_button_down_on();
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                backdrop_interacted =
+                    resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on();
                 ui.painter()
                     .rect_filled(rect, CornerRadius::ZERO, backdrop_color);
                 if self.closable && self.close_on_backdrop && resp.clicked() {
@@ -202,11 +197,7 @@ impl CraftDialog {
                     let (header_rect, header_resp) =
                         ui.allocate_exact_size(Vec2::new(dialog_w, header_h), Sense::hover());
                     header_resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Label,
-                            ui.is_enabled(),
-                            &self.title,
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &self.title)
                     });
                     if ui.is_rect_visible(header_rect) {
                         let title_left = header_rect.left() + 14.0;
@@ -229,7 +220,8 @@ impl CraftDialog {
                             title_left,
                             galley.size().y.mul_add(-0.5, header_rect.center().y),
                         );
-                        ui.painter().galley(text_pos, galley, tokens.colors.text.primary);
+                        ui.painter()
+                            .galley(text_pos, galley, tokens.colors.text.primary);
                     }
                     if self.closable {
                         let btn_rect = Rect::from_center_size(
@@ -258,14 +250,11 @@ impl CraftDialog {
                             .max_height(body_max_h)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
-                                Frame::NONE
-                                    .inner_margin(Margin::same(14))
-                                    .show(ui, |ui| {
-                                        ui.set_width((dialog_w - 28.0).max(40.0));
-                                        ui.spacing_mut().item_spacing =
-                                            Vec2::splat(tokens.size.gap_md);
-                                        inner_result = Some(body(ui));
-                                    });
+                                Frame::NONE.inner_margin(Margin::same(14)).show(ui, |ui| {
+                                    ui.set_width((dialog_w - 28.0).max(40.0));
+                                    ui.spacing_mut().item_spacing = Vec2::splat(tokens.size.gap_md);
+                                    inner_result = Some(body(ui));
+                                });
                             });
 
                         Divider::horizontal().show(ui);
@@ -289,14 +278,12 @@ impl CraftDialog {
                                     .id_salt(self.id.with("body_scroll"))
                                     .max_height(body_h)
                                     .show(ui, |ui| {
-                                        Frame::NONE
-                                            .inner_margin(Margin::same(14))
-                                            .show(ui, |ui| {
-                                                ui.set_width((dialog_w - 28.0).max(40.0));
-                                                ui.spacing_mut().item_spacing =
-                                                    Vec2::splat(tokens.size.gap_md);
-                                                inner_result = Some(body(ui));
-                                            });
+                                        Frame::NONE.inner_margin(Margin::same(14)).show(ui, |ui| {
+                                            ui.set_width((dialog_w - 28.0).max(40.0));
+                                            ui.spacing_mut().item_spacing =
+                                                Vec2::splat(tokens.size.gap_md);
+                                            inner_result = Some(body(ui));
+                                        });
                                     });
                             },
                         );

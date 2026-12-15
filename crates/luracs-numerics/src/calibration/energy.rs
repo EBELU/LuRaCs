@@ -52,8 +52,6 @@ pub enum CalibrationError {
     FitFailed,
 }
 
-pub type CalibrationnResult<T> = std::result::Result<T, CalibrationError>;
-
 // ---------------------------------------------------------------------------
 // Result
 // ---------------------------------------------------------------------------
@@ -79,6 +77,8 @@ pub struct CalibrationResult {
     /// populated when `reference_channels.len() > polynomial_degree + 1`.
     pub confidence_band: Option<ConfidenceBand>,
 }
+
+pub type CalibrationnResult<T> = std::result::Result<T, CalibrationError>;
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -336,14 +336,30 @@ mod tests {
     }
 
     #[test]
-    fn calibrate_x_axis_remaps_from_existing_calibrated_axis() {
-        let current = [0.0, 10.0, 20.0, 30.0, 40.0];
+    fn calibrate_x_axis_odr_downweights_noisy_centroid_and_computes_band() {
+        // True line: E = 2.0 * ch + 10.0, with one noisy outlier centroid at ch = 250.
+        let ch = [100.0, 250.0 + 15.0, 400.0, 600.0];
+        let en = [210.0, 510.0, 810.0, 1210.0];
+        let sx = [0.05, 25.0, 0.05, 0.05];
 
-        let res = calibrate_x_axis(&[10.0, 30.0], &[100.0, 300.0], 1, 5, Some(&current)).unwrap();
+        let odr = calibrate_x_axis_with_uncertainties(&ch, &en, Some(&sx), 1, 1024, None).unwrap();
+        let unweighted = calibrate_x_axis(&ch, &en, 1, 1024, None).unwrap();
 
-        assert!((res.reference_channels[0] - 1.0).abs() < 1e-9);
-        assert!((res.reference_channels[1] - 3.0).abs() < 1e-9);
-        assert!((res.x_axis[2] - 200.0).abs() < 1e-9);
+        assert!(
+            (odr.coefficients[0] - 2.0).abs() < (unweighted.coefficients[0] - 2.0).abs(),
+            "ODR slope {} should beat unweighted {}",
+            odr.coefficients[0],
+            unweighted.coefficients[0]
+        );
+        assert!((odr.coefficients[0] - 2.0).abs() < 1e-2);
+        let band = odr.confidence_band.expect("95% band should be populated");
+        assert_eq!(band.x.len(), 256);
+        assert!(
+            band.lower
+                .iter()
+                .zip(band.upper.iter())
+                .all(|(l, u)| l <= u)
+        );
     }
 
     #[test]
@@ -377,29 +393,13 @@ mod tests {
     }
 
     #[test]
-    fn calibrate_x_axis_odr_downweights_noisy_centroid_and_computes_band() {
-        // True line: E = 2.0 * ch + 10.0, with one noisy outlier centroid at ch = 250.
-        let ch = [100.0, 250.0 + 15.0, 400.0, 600.0];
-        let en = [210.0, 510.0, 810.0, 1210.0];
-        let sx = [0.05, 25.0, 0.05, 0.05];
+    fn calibrate_x_axis_remaps_from_existing_calibrated_axis() {
+        let current = [0.0, 10.0, 20.0, 30.0, 40.0];
 
-        let odr = calibrate_x_axis_with_uncertainties(&ch, &en, Some(&sx), 1, 1024, None).unwrap();
-        let unweighted = calibrate_x_axis(&ch, &en, 1, 1024, None).unwrap();
+        let res = calibrate_x_axis(&[10.0, 30.0], &[100.0, 300.0], 1, 5, Some(&current)).unwrap();
 
-        assert!(
-            (odr.coefficients[0] - 2.0).abs() < (unweighted.coefficients[0] - 2.0).abs(),
-            "ODR slope {} should beat unweighted {}",
-            odr.coefficients[0],
-            unweighted.coefficients[0]
-        );
-        assert!((odr.coefficients[0] - 2.0).abs() < 1e-2);
-        let band = odr.confidence_band.expect("95% band should be populated");
-        assert_eq!(band.x.len(), 256);
-        assert!(
-            band.lower
-                .iter()
-                .zip(band.upper.iter())
-                .all(|(l, u)| l <= u)
-        );
+        assert!((res.reference_channels[0] - 1.0).abs() < 1e-9);
+        assert!((res.reference_channels[1] - 3.0).abs() < 1e-9);
+        assert!((res.x_axis[2] - 200.0).abs() < 1e-9);
     }
 }

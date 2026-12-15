@@ -9,7 +9,296 @@ use super::draft::{DrawMode, color_scheme_choices};
 use super::{LayoutFileResult, SettingsDialog};
 use crate::gui::widgets::form_grid::form_grid;
 
+pub(super) fn color_scheme_label(scheme: ColorScheme) -> &'static str {
+    color_scheme_choices()
+        .into_iter()
+        .find(|(s, _)| *s == scheme)
+        .map(|(_, l)| l)
+        .unwrap_or("(unknown)")
+}
+
+pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    ui.label(
+        egui::RichText::new(title)
+            .size(tokens.typography.heading)
+            .strong()
+            .color(tokens.colors.text.primary),
+    );
+    ui.add_space(tokens.size.gap_xs);
+    luracs_ui_kit::Divider::horizontal().show(ui);
+    ui.add_space(tokens.size.gap_md);
+    body(ui);
+    ui.add_space(tokens.size.gap_md);
+}
+
 impl SettingsDialog {
+    pub(super) fn render_gps(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        form_grid(ui, "settings_gps_grid", 2, |ui| {
+            ui.label("Sample frequency");
+            luracs_ui_kit::NumberField::new(&mut self.draft.gps_sample_frequency)
+                .range(0.1..=100.0)
+                .speed(0.1)
+                .suffix(" Hz")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Point alpha");
+            luracs_ui_kit::CraftSlider::new(&mut self.draft.gps_point_alpha, 0..=255)
+                .id_salt("settings_gps_point_alpha")
+                .a11y_label("Point alpha")
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Move-to-max rate");
+            luracs_ui_kit::NumberField::new(&mut self.draft.gps_move_to_current_max_rate_s)
+                .range(0.1..=60.0)
+                .speed(0.1)
+                .suffix(" s")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Extra GPS data");
+            ui.checkbox(
+                &mut self.draft.gps_save_extra_gps_data,
+                "Save extra GPS data",
+            );
+            ui.end_row();
+
+            ui.label("Measurement time data");
+            ui.checkbox(
+                &mut self.draft.gps_save_extra_measurement_time_data,
+                "Save extra measurement time data",
+            );
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_importing(&mut self, ui: &mut egui::Ui) {
+        form_grid(ui, "settings_importing_grid", 2, |ui| {
+            ui.label("ROIs");
+            ui.checkbox(&mut self.draft.load_rois, "Load ROIs on import");
+            ui.end_row();
+
+            ui.label("Instrument");
+            ui.checkbox(&mut self.draft.load_instrument, "Load instrument on import");
+            ui.end_row();
+
+            ui.label("Calibration");
+            ui.checkbox(
+                &mut self.draft.load_calibration,
+                "Load calibration from instrument",
+            );
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_layouts(&mut self, layouts_path: &Path, ui: &mut egui::Ui) {
+        form_grid(ui, "settings_layouts_grid", 2, |ui| {
+            ui.label("Layouts file");
+            ui.label(egui::RichText::new(layouts_path.display().to_string()).monospace());
+            ui.end_row();
+
+            ui.label("Built-in presets");
+            if ui.button("Reset All Built-in Presets").clicked() {
+                self.gui_actions
+                    .push(crate::gui::GuiAction::ResetBuiltInLayouts);
+            }
+            ui.end_row();
+
+            ui.label("Backup / transfer");
+            ui.horizontal(|ui| {
+                if ui.button("Export Layouts…").clicked() {
+                    let mut dlg = rfd::FileDialog::new()
+                        .set_title("Export Layouts")
+                        .add_filter("JSON", &["json"])
+                        .set_file_name("layouts.json");
+                    if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
+                        dlg = dlg.set_directory(parent);
+                    }
+                    self.layout_file_slot
+                        .spawn(ui.ctx(), move || LayoutFileResult::Export(dlg.save_file()));
+                }
+                if ui.button("Import Layouts…").clicked() {
+                    let mut dlg = rfd::FileDialog::new()
+                        .set_title("Import Layouts")
+                        .add_filter("JSON", &["json"]);
+                    if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
+                        dlg = dlg.set_directory(parent);
+                    }
+                    self.layout_file_slot
+                        .spawn(ui.ctx(), move || LayoutFileResult::Import(dlg.pick_file()));
+                }
+            });
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_logging(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        form_grid(ui, "settings_logging_grid", 2, |ui| {
+            ui.label("Calculations");
+            ui.checkbox(
+                &mut self.draft.logging_verbose_calculations,
+                "Verbose calculation logging",
+            );
+            ui.end_row();
+
+            ui.label("Exceptions");
+            ui.checkbox(&mut self.draft.logging_catch_exceptions, "Log exceptions");
+            ui.end_row();
+
+            ui.label("File output");
+            ui.checkbox(&mut self.draft.logging_write_to_file, "Write logs to file");
+            ui.end_row();
+
+            ui.label("Console output");
+            ui.checkbox(
+                &mut self.draft.logging_write_to_console,
+                "Write logs to console",
+            );
+            ui.end_row();
+
+            ui.label("Log buffer length");
+            luracs_ui_kit::NumberField::new(&mut self.draft.logging_buffer_length)
+                .range(10..=100_000)
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+        });
+        ui.label(
+            egui::RichText::new("Log buffer length requires a restart.")
+                .small()
+                .italics(),
+        );
+    }
+
+    pub(super) fn render_optimizer(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        form_grid(ui, "settings_optimizer_grid", 2, |ui| {
+            ui.label("Max iterations");
+            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_max_iter)
+                .range(1..=10_000)
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Tolerance");
+            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_tolerance)
+                .range(1e-9..=1.0)
+                .speed(1e-6)
+                .decimals(9)
+                .width(120.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Weighting");
+            ui.checkbox(&mut self.draft.optimizer_use_chi2_weight, "Use χ² weight");
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_plotting(&mut self, ui: &mut egui::Ui) {
+        form_grid(ui, "settings_plotting_grid", 2, |ui| {
+            ui.label("Draw mode");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Pen, "Pen");
+                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Brush, "Brush");
+                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Both, "Pen + Brush");
+            });
+            ui.end_row();
+
+            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            ui.label("Energy x max");
+            luracs_ui_kit::NumberField::new(&mut self.draft.energy_max)
+                .range(100.0..=10_000.0)
+                .suffix(" keV")
+                .speed(10.0)
+                .width(120.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Spectrum layout");
+            ui.checkbox(&mut self.draft.tabbed_spectrum_view, "Tabbed spectrum view");
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_real_time(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        form_grid(ui, "settings_real_time_grid", 2, |ui| {
+            ui.label("Values buffer length");
+            luracs_ui_kit::NumberField::new(&mut self.draft.real_time_values_buffer_length)
+                .range(1..=10_000)
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_scanning(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        form_grid(ui, "settings_scanning_grid", 2, |ui| {
+            ui.label("Update loop delay");
+            luracs_ui_kit::NumberField::new(&mut self.draft.update_loop_delay_s)
+                .range(0.5..=1024.0)
+                .speed(0.5)
+                .suffix(" s")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Spectrum update delay");
+            luracs_ui_kit::NumberField::new(&mut self.draft.spectrum_update_delay_s)
+                .range(0.5..=1024.0)
+                .speed(0.5)
+                .suffix(" s")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("GUI scan length");
+            luracs_ui_kit::NumberField::new(&mut self.draft.ui_scan_length)
+                .range(1..=100)
+                .suffix(" s")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("Headless scan length");
+            luracs_ui_kit::NumberField::new(&mut self.draft.headless_scan_length)
+                .range(1..=100)
+                .suffix(" s")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+        });
+    }
+
+    pub(super) fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
+        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
+            ui.label("History length");
+            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_history_length)
+                .range(32..=100_000)
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+
+            ui.label("ROI display duration");
+            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_roi_display_duration_s)
+                .range(1.0..=3600.0)
+                .speed(1.0)
+                .suffix(" s")
+                .width(110.0 * em)
+                .show(ui);
+            ui.end_row();
+        });
+    }
+
     pub(super) fn render_theme_with_registry(
         &mut self,
         registry: &luracs_core::theme::ThemeRegistry,
@@ -142,293 +431,4 @@ impl SettingsDialog {
             self.live_preview_dirty = true;
         }
     }
-
-    pub(super) fn render_plotting(&mut self, ui: &mut egui::Ui) {
-        form_grid(ui, "settings_plotting_grid", 2, |ui| {
-            ui.label("Draw mode");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Pen, "Pen");
-                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Brush, "Brush");
-                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Both, "Pen + Brush");
-            });
-            ui.end_row();
-
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            ui.label("Energy x max");
-            luracs_ui_kit::NumberField::new(&mut self.draft.energy_max)
-                .range(100.0..=10_000.0)
-                .suffix(" keV")
-                .speed(10.0)
-                .width(120.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Spectrum layout");
-            ui.checkbox(&mut self.draft.tabbed_spectrum_view, "Tabbed spectrum view");
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_importing(&mut self, ui: &mut egui::Ui) {
-        form_grid(ui, "settings_importing_grid", 2, |ui| {
-            ui.label("ROIs");
-            ui.checkbox(&mut self.draft.load_rois, "Load ROIs on import");
-            ui.end_row();
-
-            ui.label("Instrument");
-            ui.checkbox(&mut self.draft.load_instrument, "Load instrument on import");
-            ui.end_row();
-
-            ui.label("Calibration");
-            ui.checkbox(
-                &mut self.draft.load_calibration,
-                "Load calibration from instrument",
-            );
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_scanning(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        form_grid(ui, "settings_scanning_grid", 2, |ui| {
-            ui.label("Update loop delay");
-            luracs_ui_kit::NumberField::new(&mut self.draft.update_loop_delay_s)
-                .range(0.5..=1024.0)
-                .speed(0.5)
-                .suffix(" s")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Spectrum update delay");
-            luracs_ui_kit::NumberField::new(&mut self.draft.spectrum_update_delay_s)
-                .range(0.5..=1024.0)
-                .speed(0.5)
-                .suffix(" s")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("GUI scan length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.ui_scan_length)
-                .range(1..=100)
-                .suffix(" s")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Headless scan length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.headless_scan_length)
-                .range(1..=100)
-                .suffix(" s")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_gps(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        form_grid(ui, "settings_gps_grid", 2, |ui| {
-            ui.label("Sample frequency");
-            luracs_ui_kit::NumberField::new(&mut self.draft.gps_sample_frequency)
-                .range(0.1..=100.0)
-                .speed(0.1)
-                .suffix(" Hz")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Point alpha");
-            luracs_ui_kit::CraftSlider::new(&mut self.draft.gps_point_alpha, 0..=255)
-                .id_salt("settings_gps_point_alpha")
-                .a11y_label("Point alpha")
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Move-to-max rate");
-            luracs_ui_kit::NumberField::new(&mut self.draft.gps_move_to_current_max_rate_s)
-                .range(0.1..=60.0)
-                .speed(0.1)
-                .suffix(" s")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Extra GPS data");
-            ui.checkbox(
-                &mut self.draft.gps_save_extra_gps_data,
-                "Save extra GPS data",
-            );
-            ui.end_row();
-
-            ui.label("Measurement time data");
-            ui.checkbox(
-                &mut self.draft.gps_save_extra_measurement_time_data,
-                "Save extra measurement time data",
-            );
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_optimizer(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        form_grid(ui, "settings_optimizer_grid", 2, |ui| {
-            ui.label("Max iterations");
-            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_max_iter)
-                .range(1..=10_000)
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Tolerance");
-            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_tolerance)
-                .range(1e-9..=1.0)
-                .speed(1e-6)
-                .decimals(9)
-                .width(120.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("Weighting");
-            ui.checkbox(&mut self.draft.optimizer_use_chi2_weight, "Use χ² weight");
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_real_time(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        form_grid(ui, "settings_real_time_grid", 2, |ui| {
-            ui.label("Values buffer length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.real_time_values_buffer_length)
-                .range(1..=10_000)
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
-            ui.label("History length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_history_length)
-                .range(32..=100_000)
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-
-            ui.label("ROI display duration");
-            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_roi_display_duration_s)
-                .range(1.0..=3600.0)
-                .speed(1.0)
-                .suffix(" s")
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-        });
-    }
-
-    pub(super) fn render_logging(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        form_grid(ui, "settings_logging_grid", 2, |ui| {
-            ui.label("Calculations");
-            ui.checkbox(
-                &mut self.draft.logging_verbose_calculations,
-                "Verbose calculation logging",
-            );
-            ui.end_row();
-
-            ui.label("Exceptions");
-            ui.checkbox(&mut self.draft.logging_catch_exceptions, "Log exceptions");
-            ui.end_row();
-
-            ui.label("File output");
-            ui.checkbox(&mut self.draft.logging_write_to_file, "Write logs to file");
-            ui.end_row();
-
-            ui.label("Console output");
-            ui.checkbox(
-                &mut self.draft.logging_write_to_console,
-                "Write logs to console",
-            );
-            ui.end_row();
-
-            ui.label("Log buffer length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.logging_buffer_length)
-                .range(10..=100_000)
-                .width(110.0 * em)
-                .show(ui);
-            ui.end_row();
-        });
-        ui.label(
-            egui::RichText::new("Log buffer length requires a restart.")
-                .small()
-                .italics(),
-        );
-    }
-
-    pub(super) fn render_layouts(&mut self, layouts_path: &Path, ui: &mut egui::Ui) {
-        form_grid(ui, "settings_layouts_grid", 2, |ui| {
-            ui.label("Layouts file");
-            ui.label(egui::RichText::new(layouts_path.display().to_string()).monospace());
-            ui.end_row();
-
-            ui.label("Built-in presets");
-            if ui.button("Reset All Built-in Presets").clicked() {
-                self.gui_actions
-                    .push(crate::gui::GuiAction::ResetBuiltInLayouts);
-            }
-            ui.end_row();
-
-            ui.label("Backup / transfer");
-            ui.horizontal(|ui| {
-                if ui.button("Export Layouts…").clicked() {
-                    let mut dlg = rfd::FileDialog::new()
-                        .set_title("Export Layouts")
-                        .add_filter("JSON", &["json"])
-                        .set_file_name("layouts.json");
-                    if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
-                        dlg = dlg.set_directory(parent);
-                    }
-                    self.layout_file_slot
-                        .spawn(ui.ctx(), move || LayoutFileResult::Export(dlg.save_file()));
-                }
-                if ui.button("Import Layouts…").clicked() {
-                    let mut dlg = rfd::FileDialog::new()
-                        .set_title("Import Layouts")
-                        .add_filter("JSON", &["json"]);
-                    if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
-                        dlg = dlg.set_directory(parent);
-                    }
-                    self.layout_file_slot
-                        .spawn(ui.ctx(), move || LayoutFileResult::Import(dlg.pick_file()));
-                }
-            });
-            ui.end_row();
-        });
-    }
-}
-
-pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-    ui.label(
-        egui::RichText::new(title)
-            .size(tokens.typography.heading)
-            .strong()
-            .color(tokens.colors.text.primary),
-    );
-    ui.add_space(tokens.size.gap_xs);
-    luracs_ui_kit::Divider::horizontal().show(ui);
-    ui.add_space(tokens.size.gap_md);
-    body(ui);
-    ui.add_space(tokens.size.gap_md);
-}
-
-pub(super) fn color_scheme_label(scheme: ColorScheme) -> &'static str {
-    color_scheme_choices()
-        .into_iter()
-        .find(|(s, _)| *s == scheme)
-        .map(|(_, l)| l)
-        .unwrap_or("(unknown)")
 }

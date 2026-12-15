@@ -5,115 +5,6 @@
 //! workspace preset is declared once with a stable dot-separated identifier,
 //! human-readable label, category, optional shortcut, and availability metadata.
 
-/// Top-level functional grouping for a [`CommandSpec`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CommandCategory {
-    File,
-    View,
-    Detector,
-    Devices,
-    GammaTools,
-    Tools,
-    Panel,
-    Workspace,
-    Options,
-    Help,
-}
-
-impl CommandCategory {
-    /// All command categories in canonical display order.
-    pub const ALL: [Self; 10] = [
-        Self::File,
-        Self::View,
-        Self::Detector,
-        Self::Devices,
-        Self::GammaTools,
-        Self::Tools,
-        Self::Panel,
-        Self::Workspace,
-        Self::Options,
-        Self::Help,
-    ];
-
-    /// Human-readable category label for menus, badges, and CLI output.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::File => "File",
-            Self::View => "View",
-            Self::Detector => "Detector",
-            Self::Devices => "Devices",
-            Self::GammaTools => "Gamma Tools",
-            Self::Tools => "Tools",
-            Self::Panel => "Panel",
-            Self::Workspace => "Workspace",
-            Self::Options => "Options",
-            Self::Help => "Help",
-        }
-    }
-
-    /// Lowercase ASCII identifier for CLI filtering and autocomplete.
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::File => "file",
-            Self::View => "view",
-            Self::Detector => "detector",
-            Self::Devices => "devices",
-            Self::GammaTools => "gamma_tools",
-            Self::Tools => "tools",
-            Self::Panel => "panel",
-            Self::Workspace => "workspace",
-            Self::Options => "options",
-            Self::Help => "help",
-        }
-    }
-
-    /// Parse a category name or slug case-insensitively.
-    #[must_use]
-    pub fn parse(input: &str) -> Option<Self> {
-        let normalized = input.trim().to_ascii_lowercase().replace(['-', ' '], "_");
-        match normalized.as_str() {
-            "file" => Some(Self::File),
-            "view" => Some(Self::View),
-            "detector" => Some(Self::Detector),
-            "devices" | "device" => Some(Self::Devices),
-            "gamma_tools" | "gammatools" | "gamma" => Some(Self::GammaTools),
-            "tools" => Some(Self::Tools),
-            "panel" | "panels" => Some(Self::Panel),
-            "workspace" | "presets" | "preset" => Some(Self::Workspace),
-            "options" => Some(Self::Options),
-            "help" => Some(Self::Help),
-            _ => None,
-        }
-    }
-}
-
-/// Static specification of a single LuRaCs command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CommandSpec {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub category: CommandCategory,
-    pub shortcut: Option<&'static str>,
-    pub destructive: bool,
-    pub needs_spectrum: bool,
-    pub needs_detector: bool,
-    pub available_in_si_mode: bool,
-}
-
-/// Runtime application state used to evaluate whether a command is enabled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct AvailabilityContext {
-    pub has_spectrum: bool,
-    pub has_detector: bool,
-    pub si_mode: bool,
-}
-
-/// Canonical static catalog of all LuRaCs commands.
-#[derive(Debug, Clone, Copy)]
-pub struct CommandRegistry;
-
 const COMMANDS: &[CommandSpec] = &[
     // -------------------------------------------------------------------------
     // File
@@ -787,6 +678,115 @@ const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
+/// Runtime application state used to evaluate whether a command is enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AvailabilityContext {
+    pub has_spectrum: bool,
+    pub has_detector: bool,
+    pub si_mode: bool,
+}
+
+/// Top-level functional grouping for a [`CommandSpec`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandCategory {
+    File,
+    View,
+    Detector,
+    Devices,
+    GammaTools,
+    Tools,
+    Panel,
+    Workspace,
+    Options,
+    Help,
+}
+
+/// Canonical static catalog of all LuRaCs commands.
+#[derive(Debug, Clone, Copy)]
+pub struct CommandRegistry;
+
+/// Static specification of a single LuRaCs command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: CommandCategory,
+    pub shortcut: Option<&'static str>,
+    pub destructive: bool,
+    pub needs_spectrum: bool,
+    pub needs_detector: bool,
+    pub available_in_si_mode: bool,
+}
+
+impl CommandCategory {
+    /// All command categories in canonical display order.
+    pub const ALL: [Self; 10] = [
+        Self::File,
+        Self::View,
+        Self::Detector,
+        Self::Devices,
+        Self::GammaTools,
+        Self::Tools,
+        Self::Panel,
+        Self::Workspace,
+        Self::Options,
+        Self::Help,
+    ];
+
+    /// Human-readable category label for menus, badges, and CLI output.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::File => "File",
+            Self::View => "View",
+            Self::Detector => "Detector",
+            Self::Devices => "Devices",
+            Self::GammaTools => "Gamma Tools",
+            Self::Tools => "Tools",
+            Self::Panel => "Panel",
+            Self::Workspace => "Workspace",
+            Self::Options => "Options",
+            Self::Help => "Help",
+        }
+    }
+
+    /// Parse a category name or slug case-insensitively.
+    #[must_use]
+    pub fn parse(input: &str) -> Option<Self> {
+        let normalized = input.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+        match normalized.as_str() {
+            "file" => Some(Self::File),
+            "view" => Some(Self::View),
+            "detector" => Some(Self::Detector),
+            "devices" | "device" => Some(Self::Devices),
+            "gamma_tools" | "gammatools" | "gamma" => Some(Self::GammaTools),
+            "tools" => Some(Self::Tools),
+            "panel" | "panels" => Some(Self::Panel),
+            "workspace" | "presets" | "preset" => Some(Self::Workspace),
+            "options" => Some(Self::Options),
+            "help" => Some(Self::Help),
+            _ => None,
+        }
+    }
+
+    /// Lowercase ASCII identifier for CLI filtering and autocomplete.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::View => "view",
+            Self::Detector => "detector",
+            Self::Devices => "devices",
+            Self::GammaTools => "gamma_tools",
+            Self::Tools => "tools",
+            Self::Panel => "panel",
+            Self::Workspace => "workspace",
+            Self::Options => "options",
+            Self::Help => "help",
+        }
+    }
+}
+
 impl CommandRegistry {
     /// Returns the complete canonical slice of LuRaCs command specifications.
     #[must_use]
@@ -794,27 +794,9 @@ impl CommandRegistry {
         COMMANDS
     }
 
-    /// Look up a command specification by its exact dot-separated identifier.
-    #[must_use]
-    pub fn find(id: &str) -> Option<&'static CommandSpec> {
-        COMMANDS.iter().find(|spec| spec.id == id)
-    }
-
     /// Iterate over all command specifications belonging to `cat`.
     pub fn by_category(cat: CommandCategory) -> impl Iterator<Item = &'static CommandSpec> {
         COMMANDS.iter().filter(move |spec| spec.category == cat)
-    }
-
-    /// Returns `true` if `spec` is currently executable under `ctx`.
-    #[must_use]
-    pub const fn is_enabled(spec: &CommandSpec, ctx: &AvailabilityContext) -> bool {
-        Self::disabled_reason(spec, ctx).is_none()
-    }
-
-    /// Returns `true` if a command with `id` exists and is currently executable under `ctx`.
-    #[must_use]
-    pub fn is_available(id: &str, ctx: &AvailabilityContext) -> bool {
-        Self::find(id).is_some_and(|spec| Self::is_enabled(spec, ctx))
     }
 
     /// Returns a human-readable explanation if `spec` is disabled under `ctx`,
@@ -834,6 +816,24 @@ impl CommandRegistry {
             return Some("Requires a loaded spectrum");
         }
         None
+    }
+
+    /// Look up a command specification by its exact dot-separated identifier.
+    #[must_use]
+    pub fn find(id: &str) -> Option<&'static CommandSpec> {
+        COMMANDS.iter().find(|spec| spec.id == id)
+    }
+
+    /// Returns `true` if a command with `id` exists and is currently executable under `ctx`.
+    #[must_use]
+    pub fn is_available(id: &str, ctx: &AvailabilityContext) -> bool {
+        Self::find(id).is_some_and(|spec| Self::is_enabled(spec, ctx))
+    }
+
+    /// Returns `true` if `spec` is currently executable under `ctx`.
+    #[must_use]
+    pub const fn is_enabled(spec: &CommandSpec, ctx: &AvailabilityContext) -> bool {
+        Self::disabled_reason(spec, ctx).is_none()
     }
 }
 
@@ -858,12 +858,10 @@ mod tests {
                 spec.id
             );
             assert!(
-                spec.id
-                    .split('.')
-                    .all(|seg| !seg.is_empty()
-                        && seg
-                            .bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')),
+                spec.id.split('.').all(|seg| !seg.is_empty()
+                    && seg
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')),
                 "command ID '{}' must use lowercase ASCII snake_case dot segments",
                 spec.id
             );
@@ -882,8 +880,14 @@ mod tests {
 
     #[test]
     fn canonical_counts_and_categories_are_complete() {
-        assert_eq!(CommandRegistry::by_category(CommandCategory::File).count(), 9);
-        assert_eq!(CommandRegistry::by_category(CommandCategory::View).count(), 10);
+        assert_eq!(
+            CommandRegistry::by_category(CommandCategory::File).count(),
+            9
+        );
+        assert_eq!(
+            CommandRegistry::by_category(CommandCategory::View).count(),
+            10
+        );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Detector).count(),
             4
@@ -912,7 +916,10 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Options).count(),
             3
         );
-        assert_eq!(CommandRegistry::by_category(CommandCategory::Help).count(), 3);
+        assert_eq!(
+            CommandRegistry::by_category(CommandCategory::Help).count(),
+            3
+        );
         assert_eq!(CommandRegistry::all().len(), 64);
 
         for cat in CommandCategory::ALL {
@@ -928,6 +935,68 @@ mod tests {
     }
 
     #[test]
+    fn detector_and_spectrum_availability_predicates_and_reasons() {
+        let empty = AvailabilityContext::default();
+        let with_detector = AvailabilityContext {
+            has_spectrum: false,
+            has_detector: true,
+            si_mode: false,
+        };
+        let with_spectrum = AvailabilityContext {
+            has_spectrum: true,
+            has_detector: false,
+            si_mode: false,
+        };
+
+        let start = CommandRegistry::find("detector.acquisition.start").unwrap();
+        assert!(!CommandRegistry::is_enabled(start, &empty));
+        assert_eq!(
+            CommandRegistry::disabled_reason(start, &empty),
+            Some("Requires a connected detector")
+        );
+        assert!(CommandRegistry::is_enabled(start, &with_detector));
+        assert_eq!(
+            CommandRegistry::disabled_reason(start, &with_detector),
+            None
+        );
+
+        let calc_roi = CommandRegistry::find("tools.calc_roi.add").unwrap();
+        assert!(CommandRegistry::is_enabled(calc_roi, &empty));
+
+        let spectrum_only = CommandSpec {
+            id: "test.spectrum_only",
+            label: "Spectrum Only",
+            category: CommandCategory::Tools,
+            shortcut: None,
+            destructive: false,
+            needs_spectrum: true,
+            needs_detector: false,
+            available_in_si_mode: false,
+        };
+        assert!(!CommandRegistry::is_enabled(&spectrum_only, &empty));
+        assert_eq!(
+            CommandRegistry::disabled_reason(&spectrum_only, &empty),
+            Some("Requires a loaded spectrum")
+        );
+        assert!(CommandRegistry::is_enabled(&spectrum_only, &with_spectrum));
+        assert_eq!(
+            CommandRegistry::disabled_reason(&spectrum_only, &with_spectrum),
+            None
+        );
+
+        // SI Mode takes precedence over needs_spectrum when both fail.
+        let si_empty = AvailabilityContext {
+            has_spectrum: false,
+            has_detector: false,
+            si_mode: true,
+        };
+        assert_eq!(
+            CommandRegistry::disabled_reason(&spectrum_only, &si_empty),
+            Some("Not available in SI Mode")
+        );
+    }
+
+    #[test]
     fn find_returns_expected_specs_and_none_for_unknown() {
         let import = CommandRegistry::find("file.import").expect("file.import must exist");
         assert_eq!(import.category, CommandCategory::File);
@@ -939,8 +1008,8 @@ mod tests {
         assert!(start.needs_detector);
         assert!(!start.destructive);
 
-        let reset = CommandRegistry::find("detector.reset_all")
-            .expect("detector.reset_all must exist");
+        let reset =
+            CommandRegistry::find("detector.reset_all").expect("detector.reset_all must exist");
         assert!(reset.destructive);
         assert!(reset.needs_detector);
 
@@ -1009,64 +1078,5 @@ mod tests {
                 &AvailabilityContext::default()
             ));
         }
-    }
-
-    #[test]
-    fn detector_and_spectrum_availability_predicates_and_reasons() {
-        let empty = AvailabilityContext::default();
-        let with_detector = AvailabilityContext {
-            has_spectrum: false,
-            has_detector: true,
-            si_mode: false,
-        };
-        let with_spectrum = AvailabilityContext {
-            has_spectrum: true,
-            has_detector: false,
-            si_mode: false,
-        };
-
-        let start = CommandRegistry::find("detector.acquisition.start").unwrap();
-        assert!(!CommandRegistry::is_enabled(start, &empty));
-        assert_eq!(
-            CommandRegistry::disabled_reason(start, &empty),
-            Some("Requires a connected detector")
-        );
-        assert!(CommandRegistry::is_enabled(start, &with_detector));
-        assert_eq!(CommandRegistry::disabled_reason(start, &with_detector), None);
-
-        let calc_roi = CommandRegistry::find("tools.calc_roi.add").unwrap();
-        assert!(CommandRegistry::is_enabled(calc_roi, &empty));
-
-        let spectrum_only = CommandSpec {
-            id: "test.spectrum_only",
-            label: "Spectrum Only",
-            category: CommandCategory::Tools,
-            shortcut: None,
-            destructive: false,
-            needs_spectrum: true,
-            needs_detector: false,
-            available_in_si_mode: false,
-        };
-        assert!(!CommandRegistry::is_enabled(&spectrum_only, &empty));
-        assert_eq!(
-            CommandRegistry::disabled_reason(&spectrum_only, &empty),
-            Some("Requires a loaded spectrum")
-        );
-        assert!(CommandRegistry::is_enabled(&spectrum_only, &with_spectrum));
-        assert_eq!(
-            CommandRegistry::disabled_reason(&spectrum_only, &with_spectrum),
-            None
-        );
-
-        // SI Mode takes precedence over needs_spectrum when both fail.
-        let si_empty = AvailabilityContext {
-            has_spectrum: false,
-            has_detector: false,
-            si_mode: true,
-        };
-        assert_eq!(
-            CommandRegistry::disabled_reason(&spectrum_only, &si_empty),
-            Some("Not available in SI Mode")
-        );
     }
 }

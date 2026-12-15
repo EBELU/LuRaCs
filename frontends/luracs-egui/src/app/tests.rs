@@ -8,196 +8,385 @@ use super::*;
 use crate::gui::workbench::RibbonAction;
 use crate::gui::{ConfirmAction, ConfirmModal};
 
-pub fn make_headless_app(dir: &Path) -> EguiApp {
-    drop(std::fs::create_dir_all(dir));
-    let paths = Paths::with_overrides(
-        PathOverrides::default()
-            .config(dir.join("cfg"))
-            .appdata(dir.join("app"))
-            .last_opened_dir(dir.to_path_buf()),
-    )
-    .unwrap();
-    let settings = Arc::new(std::sync::RwLock::new(
-        Settings::builder().paths(paths).build().unwrap(),
-    ));
-    let sm = SpectrumManager::new(
-        ColorScheme::default(),
-        dir.join("app").join("unique_instrument_library"),
-        Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../resources/nuclide_data"
-        )),
-    )
-    .unwrap();
-    let io = IoManager::from_settings(&settings.read_settings());
-    let rm = RunManager::new(16, PollConfig::default()).unwrap();
-    let sg = SpectrogramManager::new();
-    let log_buffer = Arc::new(LogBuffer::new(100));
-    EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer)
-}
-
 #[test]
-fn test_app_si_mode_connections_and_shutdown() {
-    let dir = std::env::temp_dir().join("luracs_app_unit_test");
+fn add_calc_roi_opens_spectrogram_rois_in_dock_leaf_while_spectrum_focused() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_app_add_calc_roi_leaf_test_{}",
+        std::process::id()
+    ));
     drop(std::fs::remove_dir_all(&dir));
     let mut app = make_headless_app(&dir);
 
-    assert!(!app.gui.si_mode);
-    app.gui.set_si_mode(true);
-    assert!(app.gui.si_mode);
-    assert!(app.gui.workbench.is_panel_active(PanelId::Measure));
-    app.gui.set_si_mode(false);
-    assert!(!app.gui.si_mode);
+    // Focus Spectrum in the screen leaf of the default analysis preset.
+    app.gui.workbench.focus_or_open(PanelId::Spectrum);
+    let spectrum_node = app
+        .gui
+        .workbench
+        .find_first_leaf_with_any(&[PanelId::Spectrum])
+        .expect("Spectrum in analysis preset");
+    let dock_node = app
+        .gui
+        .workbench
+        .find_first_leaf_with_any(&[PanelId::SpectrumRois])
+        .expect("SpectrumRois in analysis preset dock leaf");
+    assert_ne!(spectrum_node, dock_node);
 
-    // Connection requests: unknown BLE/USB push modal; MockGps & DisconnectGps route cleanly.
-    app.gui.handle_connection_command(
-        &app.core,
-        ConnectionCommand::Ble {
-            name: "MysteryBLE".into(),
-            address: "00:11".into(),
-            kind: BleDeviceKind::Auto,
-        },
+    // Trigger tools.calc_roi.add while Spectrum is focused.
+    let ctx = egui::Context::default();
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "tools.calc_roi.add")
     );
-    assert_eq!(app.gui.modal_stack.len(), 1);
-    app.gui.modal_stack.clear();
 
-    app.gui.handle_connection_command(
-        &app.core,
-        ConnectionCommand::Usb {
-            vendor_id: 0x1234,
-            product_id: 0x5678,
-            serial: None,
-            product: "UnknownMouse".into(),
-            kind: UsbDeviceKind::Auto,
-        },
+    let sg_rois_node = app
+        .gui
+        .workbench
+        .find_first_leaf_with_any(&[PanelId::SpectrogramRois])
+        .expect("SpectrogramRois opened by AddCalcRoi");
+    assert_eq!(
+        sg_rois_node, dock_node,
+        "AddCalcRoi must open SpectrogramRois in the bottom dock leaf, not the focused Spectrum leaf"
     );
-    assert_eq!(app.gui.modal_stack.len(), 1);
-    app.gui.modal_stack.clear();
 
-    app.gui.handle_connection_command(
-        &app.core,
-        ConnectionCommand::Network {
-            address: "http://127.0.0.1:9000/api".into(),
-            kind: NetworkDeviceKind::DetectiveX,
-            use_gps: true,
-        },
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn command_palette_shortcut_and_connections_hub_routing() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_app_palette_hub_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+    app.core.settings.write_settings().session.last_network_ip = "10.1.2.3".to_owned();
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+    harness.run();
+
+    // 1. Ctrl+K opens and toggles Command Palette.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(harness.state().gui.command_palette.is_open());
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(!harness.state().gui.command_palette.is_open());
+
+    // 2. Ctrl+K is blocked when a root ModalShell is open.
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Notice",
+            "Blocking modal",
+        ))));
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(
+        !harness.state().gui.command_palette.is_open(),
+        "Ctrl+K must be blocked while a ModalShell is open"
+    );
+    harness.state_mut().gui.modal_stack.clear();
+    harness.run();
+
+    // 3. Connection commands and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
+    let ctx = harness.ctx.clone();
+    for (cmd_id, expected_tab) in [
+        ("devices.usb.open", ConnectionTab::Usb),
+        ("devices.ble.open", ConnectionTab::Ble),
+        ("devices.network.open", ConnectionTab::Network),
+        ("devices.serial_gps.open", ConnectionTab::SerialGps),
+        ("file.drivers.open", ConnectionTab::Drivers),
+    ] {
+        let app = harness.state_mut();
+        assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
+        assert!(app.gui.connections_hub.is_open());
+        assert_eq!(app.gui.connections_hub.active_tab(), expected_tab);
+    }
+    assert_eq!(harness.state().gui.network_window.address, "10.1.2.3");
+
+    // RibbonAction::ToggleConnectionsHub closes when open, opens when closed.
+    {
+        let app = harness.state_mut();
+        app.gui
+            .handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
+        assert!(!app.gui.connections_hub.is_open());
+        app.gui
+            .handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
+        assert!(app.gui.connections_hub.is_open());
+    }
+
+    // GuiAction::OpenUsbConnect switches to USB tab.
+    {
+        let app = harness.state_mut();
+        app.gui
+            .handle_gui_actions(&ctx, &app.core, vec![GuiAction::OpenUsbConnect]);
+        assert!(app.gui.connections_hub.is_open());
+        assert_eq!(app.gui.connections_hub.active_tab(), ConnectionTab::Usb);
+    }
+
+    // RibbonAction::Command("options.command_palette.open") opens palette and closes hub.
+    {
+        let app = harness.state_mut();
+        app.gui.handle_ribbon_action(
+            &ctx,
+            &app.core,
+            RibbonAction::Command("options.command_palette.open"),
+        );
+        assert!(app.gui.command_palette.is_open());
+        assert!(!app.gui.connections_hub.is_open());
+    }
+
+    // 4. Foreground root ModalShell takes Escape priority over Command Palette & Connections Hub.
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Error",
+            "Modal above palette",
+        ))));
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(
+        harness.state().gui.modal_stack.is_empty(),
+        "Escape must dismiss foreground root ModalShell first"
+    );
+    assert!(
+        harness.state().gui.command_palette.is_open(),
+        "Command Palette behind a root ModalShell must remain open after first Escape"
+    );
+
+    harness.state_mut().gui.command_palette.close();
+    {
+        let app = harness.state_mut();
+        assert!(
+            app.gui
+                .execute_command_id(&ctx, &app.core, "devices.network.open")
+        );
+    }
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Error",
+            "Modal above connections hub",
+        ))));
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(harness.state().gui.modal_stack.is_empty());
+    assert!(
+        harness.state().gui.connections_hub.is_open(),
+        "Connections Hub behind a root ModalShell must remain open after first Escape"
+    );
+
+    // 5. Drivers tab refreshes on the frame after ImportDriverFiles executes.
+    let src_driver = dir.join("imported_new_driver.so");
+    std::fs::write(&src_driver, b"driver_bytes").expect("write source driver");
+    {
+        let app = harness.state_mut();
+        assert!(
+            app.gui
+                .execute_command_id(&ctx, &app.core, "file.drivers.open")
+        );
+    }
+    harness.run();
+    assert!(harness.query_by_label("imported_new_driver.so").is_none());
+
+    // Simulate MenuFileResult::ImportDrivers arriving during render_top_chrome:
+    // push ImportDriverFiles + arm pending_driver_refresh; post-render tick copies
+    // the file, and the next frame's Gui::render invalidates & reloads the list.
+    harness
+        .state_mut()
+        .gui
+        .menu_file_dialog
+        .slot
+        .spawn(&ctx, move || {
+            MenuFileResult::ImportDrivers(Some(vec![src_driver]))
+        });
+    // Wait briefly for the spawned thread to populate the slot, then run two frames.
+    for _ in 0..20 {
+        harness.step();
+        if harness.query_by_label("imported_new_driver.so").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        harness.query_by_label("imported_new_driver.so").is_some(),
+        "Drivers list in open Connections Hub must reload after ImportDriverFiles tick"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn execute_command_id_handles_all_64_registry_commands_and_view_toggles() {
+    use luracs_core::command_registry::CommandRegistry;
+
+    assert_eq!(CommandRegistry::all().len(), 64);
+    for spec in CommandRegistry::all() {
+        assert!(
+            is_command_id_handled(spec.id),
+            "CommandRegistry command {:?} must be handled in Gui::execute_command_id",
+            spec.id
+        );
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_unified_dispatch_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+    let ctx = egui::Context::default();
+
+    // All 5 View toggles mutate their live target state cleanly via execute_command_id.
+    let orig_track = app.gui.map_screen.track_current_location;
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "view.map.track_location")
+    );
+    assert_eq!(app.gui.map_screen.track_current_location, !orig_track);
+
+    let orig_avg = app.gui.view_realtime_avg_line;
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "view.real_time.mark_average")
+    );
+    assert_eq!(app.gui.view_realtime_avg_line, !orig_avg);
+
+    let orig_compact = app.gui.view_spectrogram_rois_compact;
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "view.spectrogram_rois.compact")
+    );
+    assert_eq!(app.gui.view_spectrogram_rois_compact, !orig_compact);
+
+    let orig_cursor = app
+        .core
+        .settings
+        .read_settings()
+        .temp
+        .spectrum_view_emission_lines_to_cursor;
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "view.spectrum.cursor_emissions")
     );
     assert_eq!(
-        app.core.settings.read_settings().session.last_network_ip,
-        "http://127.0.0.1:9000/api"
+        app.core
+            .settings
+            .read_settings()
+            .temp
+            .spectrum_view_emission_lines_to_cursor,
+        !orig_cursor
     );
 
-    app.gui
-        .handle_connection_command(&app.core, ConnectionCommand::MockGps);
-    app.gui
-        .handle_connection_command(&app.core, ConnectionCommand::DisconnectGps);
-
-    app.shutdown();
-    assert!(app.core.closing);
-    app.shutdown(); // idempotent
+    let orig_roi_labels = app
+        .core
+        .settings
+        .read_settings()
+        .temp
+        .spectrum_view_show_roi_labels;
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "view.spectrum.roi_labels")
+    );
+    assert_eq!(
+        app.core
+            .settings
+            .read_settings()
+            .temp
+            .spectrum_view_show_roi_labels,
+        !orig_roi_labels
+    );
 
     drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
-fn test_kittest_app_render_ui_all_tabs() {
-    let dir = std::env::temp_dir().join("luracs_app_kittest");
+fn external_theme_version_bump_preserves_settings_live_preview_and_updates_revert_target() {
+    use crate::theme_egui::apply_startup_theme;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use luracs_ui_theme::{Scheme, tokens_from_ctx};
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_external_theme_live_preview_{}",
+        std::process::id()
+    ));
     drop(std::fs::remove_dir_all(&dir));
-    let app = make_headless_app(&dir);
+    let mut app = make_headless_app(&dir);
+    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+    app.gui
+        .settings_dialog
+        .open_with(&app.core.settings.read_settings());
 
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1200.0, 800.0))
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(10)
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
-    harness.run();
-
-    for panel in [
-        PanelId::Spectrum,
-        PanelId::Spectrogram,
-        PanelId::Map,
-        PanelId::Measure,
-    ] {
-        harness.state_mut().gui.focus_or_open_panel(panel);
-        harness.run();
-    }
-    for panel in [
-        PanelId::SpectrumInfo,
-        PanelId::SpectrumRois,
-        PanelId::SpectrogramRois,
-        PanelId::RealTimeValues,
-        PanelId::Detectors,
-        PanelId::Isotopics,
-        PanelId::Console,
-        PanelId::SystemLog,
-    ] {
-        harness.state_mut().gui.focus_or_open_panel(panel);
-        harness.run();
-    }
-
-    // Si mode renders top_area in CentralPanel without bottom area
-    harness.state_mut().gui.set_si_mode(true);
-    harness.run();
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn main_shell_proportional_split_ignores_persisted_top_area_height() {
-    let dir = std::env::temp_dir().join("luracs_app_main_shell_split_test");
-    drop(std::fs::remove_dir_all(&dir));
-    let app = make_headless_app(&dir);
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 1200.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 app.render_ui(ui);
             },
             app,
         );
 
-    // Seed stale persisted Panel::top("top_area") height into egui::Memory.
-    let seed_input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::pos2(0.0, 0.0),
-            egui::vec2(1280.0, 1200.0),
-        )),
-        ..Default::default()
-    };
-    let mut seed_output = harness.ctx.run_ui(seed_input, |ui| {
-        egui::Panel::top("top_area")
-            .resizable(true)
-            .exact_size(120.0)
-            .show(ui, |ui| {
-                ui.label("stale");
-            });
-        egui::CentralPanel::default().show(ui, |_| {});
-    });
-    seed_output.textures_delta.clear();
+    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+    harness.run();
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
 
+    // Start a live preview in Settings (Surface Style -> Quiet).
+    harness.get_by_label("Quiet").click();
+    harness.run();
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert!(harness.state().gui.settings_dialog.has_live_preview());
+
+    // Trigger an external theme change (e.g. via AppCommand::SetTheme) while live preview is active.
+    harness
+        .state_mut()
+        .gui
+        .pending_commands
+        .push(AppCommand::SetTheme {
+            name: luracs_core::theme::names::CATPPUCCIN_LATTE.to_owned(),
+        });
+    harness.run();
+    // Run one more frame so Gui::render polls the bumped ThemeManager version.
     harness.run();
 
-    let central_h = harness.state().gui.last_central_rect.height();
-    let top_h = harness.state().gui.last_panel_rects[&PanelId::Spectrum].height();
-    let bottom_h = harness.state().gui.last_panel_rects[&PanelId::SpectrumRois].height();
+    // Live preview must NOT be clobbered by the external theme version bump.
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert!(harness.state().gui.settings_dialog.has_live_preview());
 
+    // Canceling the live preview must revert to the updated external theme (Catppuccin Latte, light).
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    harness.get_by_label("OK").click();
+    harness.run();
+    assert!(!harness.state().gui.settings_dialog.open);
+    let reverted = tokens_from_ctx(&harness.ctx);
+    assert_eq!(reverted.scheme, Scheme::Flat);
     assert!(
-        top_h >= central_h * 0.50,
-        "primary Spectrum dock pane height ({top_h}) must be >= 50% of available height ({central_h})"
-    );
-    assert!(
-        bottom_h >= 180.0 && bottom_h <= central_h * 0.45,
-        "bottom dock height ({bottom_h}) must stay proportional (~38%, >= 180px) of ({central_h})"
+        !reverted.dark_mode,
+        "reverting after an external light theme switch must restore the light theme"
     );
 
     drop(std::fs::remove_dir_all(&dir));
@@ -279,6 +468,290 @@ fn main_shell_dock_si_mode_roundtrip_preserves_preset_and_rects() {
             .is_some_and(|r| r.height() > 0.0),
         "primary height must be non-zero after exiting si_mode"
     );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn main_shell_proportional_split_ignores_persisted_top_area_height() {
+    let dir = std::env::temp_dir().join("luracs_app_main_shell_split_test");
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 1200.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
+        );
+
+    // Seed stale persisted Panel::top("top_area") height into egui::Memory.
+    let seed_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(1280.0, 1200.0),
+        )),
+        ..Default::default()
+    };
+    let mut seed_output = harness.ctx.run_ui(seed_input, |ui| {
+        egui::Panel::top("top_area")
+            .resizable(true)
+            .exact_size(120.0)
+            .show(ui, |ui| {
+                ui.label("stale");
+            });
+        egui::CentralPanel::default().show(ui, |_| {});
+    });
+    seed_output.textures_delta.clear();
+
+    harness.run();
+
+    let central_h = harness.state().gui.last_central_rect.height();
+    let top_h = harness.state().gui.last_panel_rects[&PanelId::Spectrum].height();
+    let bottom_h = harness.state().gui.last_panel_rects[&PanelId::SpectrumRois].height();
+
+    assert!(
+        top_h >= central_h * 0.50,
+        "primary Spectrum dock pane height ({top_h}) must be >= 50% of available height ({central_h})"
+    );
+    assert!(
+        bottom_h >= 180.0 && bottom_h <= central_h * 0.45,
+        "bottom dock height ({bottom_h}) must stay proportional (~38%, >= 180px) of ({central_h})"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+pub fn make_headless_app(dir: &Path) -> EguiApp {
+    drop(std::fs::create_dir_all(dir));
+    let paths = Paths::with_overrides(
+        PathOverrides::default()
+            .config(dir.join("cfg"))
+            .appdata(dir.join("app"))
+            .last_opened_dir(dir.to_path_buf()),
+    )
+    .unwrap();
+    let settings = Arc::new(std::sync::RwLock::new(
+        Settings::builder().paths(paths).build().unwrap(),
+    ));
+    let sm = SpectrumManager::new(
+        ColorScheme::default(),
+        dir.join("app").join("unique_instrument_library"),
+        Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nuclide_data"
+        )),
+    )
+    .unwrap();
+    let io = IoManager::from_settings(&settings.read_settings());
+    let rm = RunManager::new(16, PollConfig::default()).unwrap();
+    let sg = SpectrogramManager::new();
+    let log_buffer = Arc::new(LogBuffer::new(100));
+    EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer)
+}
+
+#[test]
+fn rail_toggle_settings_reverts_active_craft_live_preview() {
+    use crate::theme_egui::apply_startup_theme;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use luracs_ui_theme::{Scheme, tokens_from_ctx};
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_rail_toggle_settings_revert_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
+    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+    app.gui
+        .settings_dialog
+        .open_with(&app.core.settings.read_settings());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(10)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                app.render_ui(ui);
+            },
+            app,
+        );
+
+    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
+    harness.run();
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+    // Trigger a live preview change (Surface Style -> Quiet).
+    harness.get_by_label("Quiet").click();
+    harness.run();
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert!(harness.state().gui.settings_dialog.has_live_preview());
+
+    // Toggle Settings from the activity rail -> pushes DiscardSettingsChanges modal.
+    {
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.gui
+            .handle_rail_command(&ctx, &app.core, "options.settings.open");
+    }
+    harness.run();
+    assert!(harness.state().gui.settings_dialog.open);
+
+    // Confirm discard via OK -> closes dialog and reverts live preview to Flat.
+    harness.get_by_label("OK").click();
+    harness.run();
+    assert!(!harness.state().gui.settings_dialog.open);
+    assert!(!harness.state().gui.settings_dialog.has_live_preview());
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+    // Also verify handle_confirm_action(DiscardSettingsChanges) fallback arm reverts live preview.
+    {
+        let app = harness.state_mut();
+        app.gui
+            .settings_dialog
+            .open_with(&app.core.settings.read_settings());
+    }
+    harness.run();
+    harness.get_by_label("Quiet").click();
+    harness.run();
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    {
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.gui
+            .handle_confirm_action(&ctx, &app.core, ConfirmAction::DiscardSettingsChanges);
+    }
+    assert!(!harness.state().gui.settings_dialog.open);
+    assert!(!harness.state().gui.settings_dialog.has_live_preview());
+    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn ribbon_rename_rail_toggles_acquiring_sync_and_settings_viewport_error_modal() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_app_task4_review_fixes_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+    let ctx = egui::Context::default();
+
+    // 1. Save + Rename user preset via RibbonAction.
+    app.gui.handle_ribbon_action(
+        &ctx,
+        &app.core,
+        RibbonAction::SavePresetAs("Draft Layout".into()),
+    );
+    let user_id = app.gui.workbench.store.active_preset_id().to_owned();
+    app.gui.handle_ribbon_action(
+        &ctx,
+        &app.core,
+        RibbonAction::RenameUserPreset {
+            id: user_id.clone(),
+            new_name: "Renamed Layout".into(),
+        },
+    );
+    assert_eq!(
+        app.gui
+            .workbench
+            .store
+            .preset(&user_id)
+            .expect("user preset")
+            .name,
+        "Renamed Layout"
+    );
+
+    // 2. ImportLayouts error modal targets Settings viewport when Settings is open.
+    app.gui
+        .settings_dialog
+        .open_with(&app.core.settings.read_settings());
+    app.gui.handle_gui_actions(
+        &ctx,
+        &app.core,
+        vec![GuiAction::ImportLayouts(dir.join("missing.json"))],
+    );
+    let settings_vp = egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
+    assert_eq!(app.gui.modal_stack.len(), 1);
+    assert_eq!(
+        app.gui.modal_stack[0].target, settings_vp,
+        "layout import error modal must target Settings viewport when Settings is open"
+    );
+    app.gui.modal_stack.clear();
+
+    // 3. Per-device Start/Stop and DisconnectAll keep acquiring_devices in sync.
+    app.gui.handle_gui_actions(
+        &ctx,
+        &app.core,
+        vec![GuiAction::Command(Box::new(
+            AppCommand::SendDeviceCommand {
+                name: "DetA".into(),
+                command: DeviceCommand::StartAcquisition,
+            },
+        ))],
+    );
+    assert!(app.gui.acquiring_devices.contains("DetA"));
+
+    app.gui.handle_gui_actions(
+        &ctx,
+        &app.core,
+        vec![GuiAction::Command(Box::new(
+            AppCommand::SendDeviceCommand {
+                name: "DetA".into(),
+                command: DeviceCommand::StopAcquisition,
+            },
+        ))],
+    );
+    assert!(app.gui.acquiring_devices.is_empty());
+
+    app.gui.acquiring_devices.insert("DetB".into());
+    app.gui
+        .handle_confirm_action(&ctx, &app.core, ConfirmAction::DisconnectAll);
+    assert!(app.gui.acquiring_devices.is_empty());
+
+    // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
+    app.gui.settings_dialog.open = false;
+    app.gui
+        .handle_rail_command(&ctx, &app.core, "help.documentation.open");
+    assert!(app.gui.documentation_dialog.open);
+    app.gui
+        .handle_rail_command(&ctx, &app.core, "help.documentation.open");
+    assert!(!app.gui.documentation_dialog.open);
+
+    app.gui
+        .handle_rail_command(&ctx, &app.core, "options.settings.open");
+    assert!(app.gui.settings_dialog.open);
+    // Clean settings closes immediately on second toggle.
+    app.gui
+        .handle_rail_command(&ctx, &app.core, "options.settings.open");
+    assert!(!app.gui.settings_dialog.open);
+
+    // Dirty settings pushes DiscardSettingsChanges modal instead of silently closing.
+    app.gui
+        .handle_rail_command(&ctx, &app.core, "options.settings.open");
+    assert!(app.gui.settings_dialog.open);
+    app.core
+        .settings
+        .write_settings()
+        .plotting
+        .tabbed_spectrum_view ^= true;
+    app.gui
+        .handle_rail_command(&ctx, &app.core, "options.settings.open");
+    assert!(
+        app.gui.settings_dialog.open,
+        "dirty Settings dialog must remain open pending DiscardSettingsChanges confirmation"
+    );
+    assert_eq!(app.gui.modal_stack.len(), 1);
+    assert_eq!(app.gui.modal_stack[0].target, settings_vp);
 
     drop(std::fs::remove_dir_all(&dir));
 }
@@ -462,177 +935,76 @@ fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
 }
 
 #[test]
-fn add_calc_roi_opens_spectrogram_rois_in_dock_leaf_while_spectrum_focused() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_app_add_calc_roi_leaf_test_{}",
-        std::process::id()
-    ));
+fn test_app_si_mode_connections_and_shutdown() {
+    let dir = std::env::temp_dir().join("luracs_app_unit_test");
     drop(std::fs::remove_dir_all(&dir));
     let mut app = make_headless_app(&dir);
 
-    // Focus Spectrum in the screen leaf of the default analysis preset.
-    app.gui.workbench.focus_or_open(PanelId::Spectrum);
-    let spectrum_node = app
-        .gui
-        .workbench
-        .find_first_leaf_with_any(&[PanelId::Spectrum])
-        .expect("Spectrum in analysis preset");
-    let dock_node = app
-        .gui
-        .workbench
-        .find_first_leaf_with_any(&[PanelId::SpectrumRois])
-        .expect("SpectrumRois in analysis preset dock leaf");
-    assert_ne!(spectrum_node, dock_node);
+    assert!(!app.gui.si_mode);
+    app.gui.set_si_mode(true);
+    assert!(app.gui.si_mode);
+    assert!(app.gui.workbench.is_panel_active(PanelId::Measure));
+    app.gui.set_si_mode(false);
+    assert!(!app.gui.si_mode);
 
-    // Trigger tools.calc_roi.add while Spectrum is focused.
-    let ctx = egui::Context::default();
-    assert!(app.gui.execute_command_id(&ctx, &app.core, "tools.calc_roi.add"));
-
-    let sg_rois_node = app
-        .gui
-        .workbench
-        .find_first_leaf_with_any(&[PanelId::SpectrogramRois])
-        .expect("SpectrogramRois opened by AddCalcRoi");
-    assert_eq!(
-        sg_rois_node, dock_node,
-        "AddCalcRoi must open SpectrogramRois in the bottom dock leaf, not the focused Spectrum leaf"
-    );
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn ribbon_rename_rail_toggles_acquiring_sync_and_settings_viewport_error_modal() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_app_task4_review_fixes_test_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let mut app = make_headless_app(&dir);
-    let ctx = egui::Context::default();
-
-    // 1. Save + Rename user preset via RibbonAction.
-    app.gui.handle_ribbon_action(
-        &ctx,
+    // Connection requests: unknown BLE/USB push modal; MockGps & DisconnectGps route cleanly.
+    app.gui.handle_connection_command(
         &app.core,
-        RibbonAction::SavePresetAs("Draft Layout".into()),
+        ConnectionCommand::Ble {
+            name: "MysteryBLE".into(),
+            address: "00:11".into(),
+            kind: BleDeviceKind::Auto,
+        },
     );
-    let user_id = app.gui.workbench.store.active_preset_id().to_owned();
-    app.gui.handle_ribbon_action(
-        &ctx,
+    assert_eq!(app.gui.modal_stack.len(), 1);
+    app.gui.modal_stack.clear();
+
+    app.gui.handle_connection_command(
         &app.core,
-        RibbonAction::RenameUserPreset {
-            id: user_id.clone(),
-            new_name: "Renamed Layout".into(),
+        ConnectionCommand::Usb {
+            vendor_id: 0x1234,
+            product_id: 0x5678,
+            serial: None,
+            product: "UnknownMouse".into(),
+            kind: UsbDeviceKind::Auto,
+        },
+    );
+    assert_eq!(app.gui.modal_stack.len(), 1);
+    app.gui.modal_stack.clear();
+
+    app.gui.handle_connection_command(
+        &app.core,
+        ConnectionCommand::Network {
+            address: "http://127.0.0.1:9000/api".into(),
+            kind: NetworkDeviceKind::DetectiveX,
+            use_gps: true,
         },
     );
     assert_eq!(
-        app.gui
-            .workbench
-            .store
-            .preset(&user_id)
-            .expect("user preset")
-            .name,
-        "Renamed Layout"
+        app.core.settings.read_settings().session.last_network_ip,
+        "http://127.0.0.1:9000/api"
     );
 
-    // 2. ImportLayouts error modal targets Settings viewport when Settings is open.
     app.gui
-        .settings_dialog
-        .open_with(&app.core.settings.read_settings());
-    app.gui.handle_gui_actions(
-        &ctx,
-        &app.core,
-        vec![GuiAction::ImportLayouts(dir.join("missing.json"))],
-    );
-    let settings_vp = egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
-    assert_eq!(app.gui.modal_stack.len(), 1);
-    assert_eq!(
-        app.gui.modal_stack[0].target, settings_vp,
-        "layout import error modal must target Settings viewport when Settings is open"
-    );
-    app.gui.modal_stack.clear();
+        .handle_connection_command(&app.core, ConnectionCommand::MockGps);
+    app.gui
+        .handle_connection_command(&app.core, ConnectionCommand::DisconnectGps);
 
-    // 3. Per-device Start/Stop and DisconnectAll keep acquiring_devices in sync.
-    app.gui.handle_gui_actions(
-        &ctx,
-        &app.core,
-        vec![GuiAction::Command(Box::new(
-            AppCommand::SendDeviceCommand {
-                name: "DetA".into(),
-                command: DeviceCommand::StartAcquisition,
-            },
-        ))],
-    );
-    assert!(app.gui.acquiring_devices.contains("DetA"));
-
-    app.gui.handle_gui_actions(
-        &ctx,
-        &app.core,
-        vec![GuiAction::Command(Box::new(
-            AppCommand::SendDeviceCommand {
-                name: "DetA".into(),
-                command: DeviceCommand::StopAcquisition,
-            },
-        ))],
-    );
-    assert!(app.gui.acquiring_devices.is_empty());
-
-    app.gui.acquiring_devices.insert("DetB".into());
-    app.gui
-        .handle_confirm_action(&ctx, &app.core, ConfirmAction::DisconnectAll);
-    assert!(app.gui.acquiring_devices.is_empty());
-
-    // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
-    app.gui.settings_dialog.open = false;
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "help.documentation.open");
-    assert!(app.gui.documentation_dialog.open);
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "help.documentation.open");
-    assert!(!app.gui.documentation_dialog.open);
-
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(app.gui.settings_dialog.open);
-    // Clean settings closes immediately on second toggle.
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(!app.gui.settings_dialog.open);
-
-    // Dirty settings pushes DiscardSettingsChanges modal instead of silently closing.
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(app.gui.settings_dialog.open);
-    app.core
-        .settings
-        .write_settings()
-        .plotting
-        .tabbed_spectrum_view ^= true;
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(
-        app.gui.settings_dialog.open,
-        "dirty Settings dialog must remain open pending DiscardSettingsChanges confirmation"
-    );
-    assert_eq!(app.gui.modal_stack.len(), 1);
-    assert_eq!(app.gui.modal_stack[0].target, settings_vp);
+    app.shutdown();
+    assert!(app.core.closing);
+    app.shutdown(); // idempotent
 
     drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
-fn command_palette_shortcut_and_connections_hub_routing() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_app_palette_hub_test_{}",
-        std::process::id()
-    ));
+fn test_kittest_app_render_ui_all_tabs() {
+    let dir = std::env::temp_dir().join("luracs_app_kittest");
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
-    app.core.settings.write_settings().session.last_network_ip = "10.1.2.3".to_owned();
 
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
+        .with_size(egui::vec2(1200.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, app: &mut EguiApp| {
@@ -644,154 +1016,103 @@ fn command_palette_shortcut_and_connections_hub_routing() {
         );
     harness.run();
 
-    // 1. Ctrl+K opens and toggles Command Palette.
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
-    harness.step();
-    assert!(harness.state().gui.command_palette.is_open());
-
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
-    harness.step();
-    assert!(!harness.state().gui.command_palette.is_open());
-
-    // 2. Ctrl+K is blocked when a root ModalShell is open.
-    harness
-        .state_mut()
-        .gui
-        .modal_stack
-        .push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Notice",
-            "Blocking modal",
-        ))));
-    harness.run();
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
-    harness.step();
-    assert!(
-        !harness.state().gui.command_palette.is_open(),
-        "Ctrl+K must be blocked while a ModalShell is open"
-    );
-    harness.state_mut().gui.modal_stack.clear();
-    harness.run();
-
-    // 3. Connection commands and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
-    let ctx = harness.ctx.clone();
-    for (cmd_id, expected_tab) in [
-        ("devices.usb.open", ConnectionTab::Usb),
-        ("devices.ble.open", ConnectionTab::Ble),
-        ("devices.network.open", ConnectionTab::Network),
-        ("devices.serial_gps.open", ConnectionTab::SerialGps),
-        ("file.drivers.open", ConnectionTab::Drivers),
+    for panel in [
+        PanelId::Spectrum,
+        PanelId::Spectrogram,
+        PanelId::Map,
+        PanelId::Measure,
     ] {
-        let app = harness.state_mut();
-        assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
-        assert!(app.gui.connections_hub.is_open());
-        assert_eq!(app.gui.connections_hub.active_tab(), expected_tab);
+        harness.state_mut().gui.focus_or_open_panel(panel);
+        harness.run();
     }
-    assert_eq!(harness.state().gui.network_window.address, "10.1.2.3");
-
-    // RibbonAction::ToggleConnectionsHub closes when open, opens when closed.
-    {
-        let app = harness.state_mut();
-        app.gui.handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
-        assert!(!app.gui.connections_hub.is_open());
-        app.gui.handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
-        assert!(app.gui.connections_hub.is_open());
-    }
-
-    // GuiAction::OpenUsbConnect switches to USB tab.
-    {
-        let app = harness.state_mut();
-        app.gui.handle_gui_actions(&ctx, &app.core, vec![GuiAction::OpenUsbConnect]);
-        assert!(app.gui.connections_hub.is_open());
-        assert_eq!(app.gui.connections_hub.active_tab(), ConnectionTab::Usb);
+    for panel in [
+        PanelId::SpectrumInfo,
+        PanelId::SpectrumRois,
+        PanelId::SpectrogramRois,
+        PanelId::RealTimeValues,
+        PanelId::Detectors,
+        PanelId::Isotopics,
+        PanelId::Console,
+        PanelId::SystemLog,
+    ] {
+        harness.state_mut().gui.focus_or_open_panel(panel);
+        harness.run();
     }
 
-    // RibbonAction::Command("options.command_palette.open") opens palette and closes hub.
-    {
-        let app = harness.state_mut();
-        app.gui.handle_ribbon_action(
-            &ctx,
-            &app.core,
-            RibbonAction::Command("options.command_palette.open"),
+    // Si mode renders top_area in CentralPanel without bottom area
+    harness.state_mut().gui.set_si_mode(true);
+    harness.run();
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
+    let dir = std::env::temp_dir().join(format!("luracs_test_craft_toasts_{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+    app.gui
+        .toast_with_tone(ToastTone::Success, "Saved layout cleanly");
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_ui_state(
+            |ui, app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                app.render_ui(ui);
+            },
+            app,
         );
-        assert!(app.gui.command_palette.is_open());
-        assert!(!app.gui.connections_hub.is_open());
-    }
+    harness.step();
+    assert_eq!(harness.state().gui.toasts.len(), 1);
+    assert!(harness.query_by_label("Saved layout cleanly").is_some());
 
-    // 4. Foreground root ModalShell takes Escape priority over Command Palette & Connections Hub.
-    harness
-        .state_mut()
-        .gui
-        .modal_stack
-        .push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Error",
-            "Modal above palette",
-        ))));
-    harness.run();
-    harness.key_press(egui::Key::Escape);
+    harness.get_by_label("Dismiss").click();
     harness.step();
     assert!(
-        harness.state().gui.modal_stack.is_empty(),
-        "Escape must dismiss foreground root ModalShell first"
-    );
-    assert!(
-        harness.state().gui.command_palette.is_open(),
-        "Command Palette behind a root ModalShell must remain open after first Escape"
+        harness.state().gui.toasts.is_empty(),
+        "clicking toast Dismiss button must remove toast immediately"
     );
 
-    harness.state_mut().gui.command_palette.close();
-    {
-        let app = harness.state_mut();
-        assert!(app.gui.execute_command_id(&ctx, &app.core, "devices.network.open"));
-    }
-    harness
-        .state_mut()
-        .gui
-        .modal_stack
-        .push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Error",
-            "Modal above connections hub",
-        ))));
-    harness.run();
-    harness.key_press(egui::Key::Escape);
+    // Long toast wraps within 360 px and keeps Dismiss button inside the card.
+    harness.state_mut().gui.toast_with_tone(
+        ToastTone::Error,
+        "Failed to import calibration file from /very/long/nested/directory/path/that/must/wrap/cleanly/without/clipping/the/dismiss/button.json",
+    );
+    // Two frames so the anchored Area settles its wrapped height.
     harness.step();
-    assert!(harness.state().gui.modal_stack.is_empty());
+    harness.step();
+    let dismiss_rect = harness.get_by_label("Dismiss").rect();
     assert!(
-        harness.state().gui.connections_hub.is_open(),
-        "Connections Hub behind a root ModalShell must remain open after first Escape"
+        dismiss_rect.right() <= 1280.0 - 12.0,
+        "Dismiss button must remain inside viewport right edge"
     );
-
-    // 5. Drivers tab refreshes on the frame after ImportDriverFiles executes.
-    let src_driver = dir.join("imported_new_driver.so");
-    std::fs::write(&src_driver, b"driver_bytes").expect("write source driver");
-    {
-        let app = harness.state_mut();
-        assert!(app.gui.execute_command_id(&ctx, &app.core, "file.drivers.open"));
-    }
-    harness.run();
-    assert!(harness.query_by_label("imported_new_driver.so").is_none());
-
-    // Simulate MenuFileResult::ImportDrivers arriving during render_top_chrome:
-    // push ImportDriverFiles + arm pending_driver_refresh; post-render tick copies
-    // the file, and the next frame's Gui::render invalidates & reloads the list.
-    harness
-        .state_mut()
-        .gui
-        .menu_file_dialog
-        .slot
-        .spawn(&ctx, move || {
-            MenuFileResult::ImportDrivers(Some(vec![src_driver]))
-        });
-    // Wait briefly for the spawned thread to populate the slot, then run two frames.
-    for _ in 0..20 {
-        harness.step();
-        if harness.query_by_label("imported_new_driver.so").is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
     assert!(
-        harness.query_by_label("imported_new_driver.so").is_some(),
-        "Drivers list in open Connections Hub must reload after ImportDriverFiles tick"
+        dismiss_rect.left() >= 1280.0 - 12.0 - 360.0,
+        "Long toast card must stay within 360 px max width (dismiss left={})",
+        dismiss_rect.left()
+    );
+    harness.get_by_label("Dismiss").click();
+    harness.step();
+    assert!(harness.state().gui.toasts.is_empty());
+
+    // Verify tone inference helper.
+    assert_eq!(
+        infer_status_toast_tone("Import failed: bad header"),
+        ToastTone::Error
+    );
+    assert_eq!(
+        infer_status_toast_tone("Operation canceled by user"),
+        ToastTone::Warning
+    );
+    assert_eq!(
+        infer_status_toast_tone("Saved spectrum to library"),
+        ToastTone::Success
+    );
+    assert_eq!(
+        infer_status_toast_tone("Scanning USB bus..."),
+        ToastTone::Info
     );
 
     drop(std::fs::remove_dir_all(&dir));
@@ -966,69 +1287,6 @@ fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
 }
 
 #[test]
-fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_craft_toasts_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let mut app = make_headless_app(&dir);
-    app.gui
-        .toast_with_tone(ToastTone::Success, "Saved layout cleanly");
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
-    harness.step();
-    assert_eq!(harness.state().gui.toasts.len(), 1);
-    assert!(harness.query_by_label("Saved layout cleanly").is_some());
-
-    harness.get_by_label("Dismiss").click();
-    harness.step();
-    assert!(
-        harness.state().gui.toasts.is_empty(),
-        "clicking toast Dismiss button must remove toast immediately"
-    );
-
-    // Long toast wraps within 360 px and keeps Dismiss button inside the card.
-    harness.state_mut().gui.toast_with_tone(
-        ToastTone::Error,
-        "Failed to import calibration file from /very/long/nested/directory/path/that/must/wrap/cleanly/without/clipping/the/dismiss/button.json",
-    );
-    // Two frames so the anchored Area settles its wrapped height.
-    harness.step();
-    harness.step();
-    let dismiss_rect = harness.get_by_label("Dismiss").rect();
-    assert!(
-        dismiss_rect.right() <= 1280.0 - 12.0,
-        "Dismiss button must remain inside viewport right edge"
-    );
-    assert!(
-        dismiss_rect.left() >= 1280.0 - 12.0 - 360.0,
-        "Long toast card must stay within 360 px max width (dismiss left={})",
-        dismiss_rect.left()
-    );
-    harness.get_by_label("Dismiss").click();
-    harness.step();
-    assert!(harness.state().gui.toasts.is_empty());
-
-    // Verify tone inference helper.
-    assert_eq!(infer_status_toast_tone("Import failed: bad header"), ToastTone::Error);
-    assert_eq!(infer_status_toast_tone("Operation canceled by user"), ToastTone::Warning);
-    assert_eq!(infer_status_toast_tone("Saved spectrum to library"), ToastTone::Success);
-    assert_eq!(infer_status_toast_tone("Scanning USB bus..."), ToastTone::Info);
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
 fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_palette() {
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_remapped_keymap_{}",
@@ -1044,14 +1302,12 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         "help.documentation.open",
         luracs_core::KeyChord::parse("Ctrl+Shift+H"),
     );
-    app.gui.keymap.set_override(
-        "file.import",
-        luracs_core::KeyChord::parse("Ctrl+Shift+I"),
-    );
-    app.gui.keymap.set_override(
-        "panel.console.focus",
-        luracs_core::KeyChord::parse("Alt+9"),
-    );
+    app.gui
+        .keymap
+        .set_override("file.import", luracs_core::KeyChord::parse("Ctrl+Shift+I"));
+    app.gui
+        .keymap
+        .set_override("panel.console.focus", luracs_core::KeyChord::parse("Alt+9"));
 
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
@@ -1111,7 +1367,9 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         .unwrap();
     let expected_import_menu_label = format!("Import {expected_import_hint}");
     assert!(
-        harness.query_by_label(&expected_import_menu_label).is_some(),
+        harness
+            .query_by_label(&expected_import_menu_label)
+            .is_some(),
         "File menu must display Import item with live remapped shortcut {expected_import_menu_label:?}"
     );
 
@@ -1145,7 +1403,9 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         .unwrap();
     assert!(
         harness
-            .query_by_label(&format!("Search commands & panels ({expected_palette_label})"))
+            .query_by_label(&format!(
+                "Search commands & panels ({expected_palette_label})"
+            ))
             .is_some(),
         "Ribbon Search button tooltip must reflect remapped Command Palette shortcut"
     );
@@ -1177,236 +1437,6 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         );
     });
     out.textures_delta.clear();
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn external_theme_version_bump_preserves_settings_live_preview_and_updates_revert_target() {
-    use crate::theme_egui::apply_startup_theme;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    use luracs_ui_theme::{Scheme, tokens_from_ctx};
-
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_external_theme_live_preview_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let mut app = make_headless_app(&dir);
-    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
-    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
-    app.gui
-        .settings_dialog
-        .open_with(&app.core.settings.read_settings());
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_max_steps(10)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                app.render_ui(ui);
-            },
-            app,
-        );
-
-    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
-
-    // Start a live preview in Settings (Surface Style -> Quiet).
-    harness.get_by_label("Quiet").click();
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
-    assert!(harness.state().gui.settings_dialog.has_live_preview());
-
-    // Trigger an external theme change (e.g. via AppCommand::SetTheme) while live preview is active.
-    harness
-        .state_mut()
-        .gui
-        .pending_commands
-        .push(AppCommand::SetTheme {
-            name: luracs_core::theme::names::CATPPUCCIN_LATTE.to_owned(),
-        });
-    harness.run();
-    // Run one more frame so Gui::render polls the bumped ThemeManager version.
-    harness.run();
-
-    // Live preview must NOT be clobbered by the external theme version bump.
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
-    assert!(harness.state().gui.settings_dialog.has_live_preview());
-
-    // Canceling the live preview must revert to the updated external theme (Catppuccin Latte, light).
-    harness.get_by_label("Cancel").click();
-    harness.run();
-    harness.get_by_label("OK").click();
-    harness.run();
-    assert!(!harness.state().gui.settings_dialog.open);
-    let reverted = tokens_from_ctx(&harness.ctx);
-    assert_eq!(reverted.scheme, Scheme::Flat);
-    assert!(
-        !reverted.dark_mode,
-        "reverting after an external light theme switch must restore the light theme"
-    );
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn rail_toggle_settings_reverts_active_craft_live_preview() {
-    use crate::theme_egui::apply_startup_theme;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    use luracs_ui_theme::{Scheme, tokens_from_ctx};
-
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_rail_toggle_settings_revert_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let mut app = make_headless_app(&dir);
-    let initial_theme_settings = app.core.settings.read_settings().theme.clone();
-    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
-    app.gui
-        .settings_dialog
-        .open_with(&app.core.settings.read_settings());
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_max_steps(10)
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                app.render_ui(ui);
-            },
-            app,
-        );
-
-    apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
-
-    // Trigger a live preview change (Surface Style -> Quiet).
-    harness.get_by_label("Quiet").click();
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
-    assert!(harness.state().gui.settings_dialog.has_live_preview());
-
-    // Toggle Settings from the activity rail -> pushes DiscardSettingsChanges modal.
-    {
-        let ctx = harness.ctx.clone();
-        let app = harness.state_mut();
-        app.gui
-            .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    }
-    harness.run();
-    assert!(harness.state().gui.settings_dialog.open);
-
-    // Confirm discard via OK -> closes dialog and reverts live preview to Flat.
-    harness.get_by_label("OK").click();
-    harness.run();
-    assert!(!harness.state().gui.settings_dialog.open);
-    assert!(!harness.state().gui.settings_dialog.has_live_preview());
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
-
-    // Also verify handle_confirm_action(DiscardSettingsChanges) fallback arm reverts live preview.
-    {
-        let app = harness.state_mut();
-        app.gui
-            .settings_dialog
-            .open_with(&app.core.settings.read_settings());
-    }
-    harness.run();
-    harness.get_by_label("Quiet").click();
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
-    {
-        let ctx = harness.ctx.clone();
-        let app = harness.state_mut();
-        app.gui
-            .handle_confirm_action(&ctx, &app.core, ConfirmAction::DiscardSettingsChanges);
-    }
-    assert!(!harness.state().gui.settings_dialog.open);
-    assert!(!harness.state().gui.settings_dialog.has_live_preview());
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn execute_command_id_handles_all_64_registry_commands_and_view_toggles() {
-    use luracs_core::command_registry::CommandRegistry;
-
-    assert_eq!(CommandRegistry::all().len(), 64);
-    for spec in CommandRegistry::all() {
-        assert!(
-            is_command_id_handled(spec.id),
-            "CommandRegistry command {:?} must be handled in Gui::execute_command_id",
-            spec.id
-        );
-    }
-
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_unified_dispatch_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let mut app = make_headless_app(&dir);
-    let ctx = egui::Context::default();
-
-    // All 5 View toggles mutate their live target state cleanly via execute_command_id.
-    let orig_track = app.gui.map_screen.track_current_location;
-    assert!(app.gui.execute_command_id(&ctx, &app.core, "view.map.track_location"));
-    assert_eq!(app.gui.map_screen.track_current_location, !orig_track);
-
-    let orig_avg = app.gui.view_realtime_avg_line;
-    assert!(app
-        .gui
-        .execute_command_id(&ctx, &app.core, "view.real_time.mark_average"));
-    assert_eq!(app.gui.view_realtime_avg_line, !orig_avg);
-
-    let orig_compact = app.gui.view_spectrogram_rois_compact;
-    assert!(app
-        .gui
-        .execute_command_id(&ctx, &app.core, "view.spectrogram_rois.compact"));
-    assert_eq!(app.gui.view_spectrogram_rois_compact, !orig_compact);
-
-    let orig_cursor = app
-        .core
-        .settings
-        .read_settings()
-        .temp
-        .spectrum_view_emission_lines_to_cursor;
-    assert!(app
-        .gui
-        .execute_command_id(&ctx, &app.core, "view.spectrum.cursor_emissions"));
-    assert_eq!(
-        app.core
-            .settings
-            .read_settings()
-            .temp
-            .spectrum_view_emission_lines_to_cursor,
-        !orig_cursor
-    );
-
-    let orig_roi_labels = app
-        .core
-        .settings
-        .read_settings()
-        .temp
-        .spectrum_view_show_roi_labels;
-    assert!(app
-        .gui
-        .execute_command_id(&ctx, &app.core, "view.spectrum.roi_labels"));
-    assert_eq!(
-        app.core
-            .settings
-            .read_settings()
-            .temp
-            .spectrum_view_show_roi_labels,
-        !orig_roi_labels
-    );
 
     drop(std::fs::remove_dir_all(&dir));
 }

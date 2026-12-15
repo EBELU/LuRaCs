@@ -10,143 +10,6 @@ use luracs_domain::{Emission, SpectrumData, kev, percent};
 
 use super::{DHS, N42};
 
-pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
-    let mut extra = String::new();
-    if xml.contains("<DHS:") && !xml.contains("xmlns:DHS") {
-        extra.push_str("xmlns:DHS=\"");
-        extra.push_str(DHS);
-        extra.push_str("\" ");
-    }
-    if xml.contains("<n42:") && !xml.contains("xmlns:n42") {
-        extra.push_str("xmlns:n42=\"");
-        extra.push_str(N42);
-        extra.push_str("\" ");
-    }
-    if extra.is_empty() {
-        Cow::Borrowed(xml)
-    } else {
-        Cow::Owned(xml.replacen(
-            "<RadInstrumentData ",
-            &format!("<RadInstrumentData {extra}"),
-            1,
-        ))
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Text / attribute helpers
-// ---------------------------------------------------------------------------
-
-pub(super) fn child<'a, 'input>(
-    node: Node<'a, 'input>,
-    ns: Option<&'a str>,
-    local: &'a str,
-) -> Option<Node<'a, 'input>> {
-    node.children()
-        .find(|c| c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local)
-}
-
-pub(super) fn descendant<'a, 'input>(
-    node: Node<'a, 'input>,
-    ns: Option<&'a str>,
-    local: &'a str,
-) -> Option<Node<'a, 'input>> {
-    node.descendants()
-        .find(|c| c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local)
-}
-
-pub(super) fn descendants<'a, 'input>(
-    node: Node<'a, 'input>,
-    ns: Option<&'a str>,
-    local: &'a str,
-) -> impl Iterator<Item = Node<'a, 'input>> + 'a {
-    node.descendants().filter(move |c| {
-        c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local
-    })
-}
-
-pub(super) fn get_text(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> Option<String> {
-    child(node, ns, local)
-        .and_then(|n| n.text())
-        .map(String::from)
-}
-
-pub(super) fn get_descendant_text(
-    node: Node<'_, '_>,
-    ns: Option<&str>,
-    local: &str,
-) -> Option<String> {
-    descendant(node, ns, local)
-        .and_then(|n| n.text())
-        .map(String::from)
-}
-
-pub(super) fn get_float(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> f64 {
-    get_descendant_text(node, ns, local)
-        .and_then(|t| t.trim().parse().ok())
-        .unwrap_or(0.0)
-}
-
-pub(super) fn parse_array(text: &str) -> Array1<f64> {
-    Array1::from_iter(
-        text.split_whitespace()
-            .filter_map(|s| s.parse::<f64>().ok()),
-    )
-}
-
-pub(super) fn parse_array_opt(text: Option<&str>) -> Option<Array1<f64>> {
-    let text = text?;
-    if text.trim().is_empty() {
-        return None;
-    }
-    Some(parse_array(text))
-}
-
-pub(super) fn parse_pair(text: Option<&str>) -> Option<(f64, f64)> {
-    let mut it = text?.split_whitespace();
-    let a: f64 = it.next()?.parse().ok()?;
-    let b: f64 = it.next()?.parse().ok()?;
-    Some((a, b))
-}
-
-pub(super) fn parse_pair_at(
-    node: Node<'_, '_>,
-    ns: Option<&str>,
-    local: &str,
-) -> Option<(f64, f64)> {
-    parse_pair(child(node, ns, local).and_then(|n| n.text()))
-}
-
-pub(super) fn parse_iso8601_duration(text: Option<&str>) -> Option<f64> {
-    let s = text?.trim();
-    if s.starts_with("PT") && s.ends_with('S') {
-        s[2..s.len() - 1].parse().ok()
-    } else {
-        None
-    }
-}
-
-/// Parse ISO-8601 timestamps, preserving explicit offsets (`Z`, `+01:00`) or IANA
-/// annotations. Zone-less timestamps are interpreted as UTC.
-pub(super) fn safe_iso(text: Option<&str>) -> Option<jiff::ZonedDateTime> {
-    luracs_domain::datetime::parse_lenient(text?)
-}
-
-pub(super) fn str_to_bool(s: &str) -> Option<bool> {
-    match s.to_ascii_lowercase().as_str() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
-}
-
-pub(super) fn is_annihilation_origin(s: &str) -> bool {
-    matches!(
-        s.trim().to_ascii_lowercase().as_str(),
-        "annih." | "annih" | "annihilation"
-    )
-}
-
 pub(super) fn build_spectrum(
     y_axis: Array1<f64>,
     live_time: Option<f64>,
@@ -180,20 +43,16 @@ pub(super) fn build_spectrum(
 }
 
 // ---------------------------------------------------------------------------
-// Format-specific helpers
+// Text / attribute helpers
 // ---------------------------------------------------------------------------
 
-pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Option<&str>) {
-    if let Some(s) = value {
-        match str_to_bool(s) {
-            Some(b) => {
-                meta.insert(key.to_string(), Value::Bool(b));
-            }
-            None => {
-                meta.insert(key.to_string(), Value::String(s.to_string()));
-            }
-        }
-    }
+pub(super) fn child<'a, 'input>(
+    node: Node<'a, 'input>,
+    ns: Option<&'a str>,
+    local: &'a str,
+) -> Option<Node<'a, 'input>> {
+    node.children()
+        .find(|c| c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local)
 }
 
 pub(super) fn combine_dims(
@@ -227,6 +86,109 @@ pub(super) fn combine_quantity_pairs(
     }
 }
 
+pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
+    let mut result: Vec<f64> = Vec::new();
+    let mut i = 0;
+    while i < values.len() {
+        let v = values[i] as i64;
+        if v == 0 && i + 1 < values.len() {
+            let run = values[i + 1] as usize;
+            result.extend(std::iter::repeat_n(0.0, run));
+            i += 2;
+        } else {
+            result.push(values[i]);
+            i += 1;
+        }
+    }
+    Array1::from_vec(result)
+}
+
+pub(super) fn descendant<'a, 'input>(
+    node: Node<'a, 'input>,
+    ns: Option<&'a str>,
+    local: &'a str,
+) -> Option<Node<'a, 'input>> {
+    node.descendants()
+        .find(|c| c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local)
+}
+
+pub(super) fn descendant_no_ns<'a>(node: Node<'a, '_>, local: &'a str) -> Option<String> {
+    descendant(node, None, local)
+        .and_then(|n| n.text())
+        .map(String::from)
+}
+
+pub(super) fn descendants<'a, 'input>(
+    node: Node<'a, 'input>,
+    ns: Option<&'a str>,
+    local: &'a str,
+) -> impl Iterator<Item = Node<'a, 'input>> + 'a {
+    node.descendants().filter(move |c| {
+        c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local
+    })
+}
+
+pub(super) fn get_descendant_text(
+    node: Node<'_, '_>,
+    ns: Option<&str>,
+    local: &str,
+) -> Option<String> {
+    descendant(node, ns, local)
+        .and_then(|n| n.text())
+        .map(String::from)
+}
+
+pub(super) fn get_float(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> f64 {
+    get_descendant_text(node, ns, local)
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(0.0)
+}
+
+pub(super) fn get_text(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> Option<String> {
+    child(node, ns, local)
+        .and_then(|n| n.text())
+        .map(String::from)
+}
+
+pub(super) fn is_annihilation_origin(s: &str) -> bool {
+    matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "annih." | "annih" | "annihilation"
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Format-specific helpers
+// ---------------------------------------------------------------------------
+
+pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Option<&str>) {
+    if let Some(s) = value {
+        match str_to_bool(s) {
+            Some(b) => {
+                meta.insert(key.to_string(), Value::Bool(b));
+            }
+            None => {
+                meta.insert(key.to_string(), Value::String(s.to_string()));
+            }
+        }
+    }
+}
+
+pub(super) fn parse_array(text: &str) -> Array1<f64> {
+    Array1::from_iter(
+        text.split_whitespace()
+            .filter_map(|s| s.parse::<f64>().ok()),
+    )
+}
+
+pub(super) fn parse_array_opt(text: Option<&str>) -> Option<Array1<f64>> {
+    let text = text?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(parse_array(text))
+}
+
 pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
     let parent_text = get_text(nuclide, Some(N42), "Name")?;
     let parent_nuclide = iridium::NuclideId::from_name(&parent_text).ok();
@@ -249,25 +211,63 @@ pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
     })
 }
 
-pub(super) fn descendant_no_ns<'a>(node: Node<'a, '_>, local: &'a str) -> Option<String> {
-    descendant(node, None, local)
-        .and_then(|n| n.text())
-        .map(String::from)
+pub(super) fn parse_iso8601_duration(text: Option<&str>) -> Option<f64> {
+    let s = text?.trim();
+    if s.starts_with("PT") && s.ends_with('S') {
+        s[2..s.len() - 1].parse().ok()
+    } else {
+        None
+    }
 }
 
-pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
-    let mut result: Vec<f64> = Vec::new();
-    let mut i = 0;
-    while i < values.len() {
-        let v = values[i] as i64;
-        if v == 0 && i + 1 < values.len() {
-            let run = values[i + 1] as usize;
-            result.extend(std::iter::repeat_n(0.0, run));
-            i += 2;
-        } else {
-            result.push(values[i]);
-            i += 1;
-        }
+pub(super) fn parse_pair(text: Option<&str>) -> Option<(f64, f64)> {
+    let mut it = text?.split_whitespace();
+    let a: f64 = it.next()?.parse().ok()?;
+    let b: f64 = it.next()?.parse().ok()?;
+    Some((a, b))
+}
+
+pub(super) fn parse_pair_at(
+    node: Node<'_, '_>,
+    ns: Option<&str>,
+    local: &str,
+) -> Option<(f64, f64)> {
+    parse_pair(child(node, ns, local).and_then(|n| n.text()))
+}
+
+/// Parse ISO-8601 timestamps, preserving explicit offsets (`Z`, `+01:00`) or IANA
+/// annotations. Zone-less timestamps are interpreted as UTC.
+pub(super) fn safe_iso(text: Option<&str>) -> Option<jiff::ZonedDateTime> {
+    luracs_domain::datetime::parse_lenient(text?)
+}
+
+pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
+    let mut extra = String::new();
+    if xml.contains("<DHS:") && !xml.contains("xmlns:DHS") {
+        extra.push_str("xmlns:DHS=\"");
+        extra.push_str(DHS);
+        extra.push_str("\" ");
     }
-    Array1::from_vec(result)
+    if xml.contains("<n42:") && !xml.contains("xmlns:n42") {
+        extra.push_str("xmlns:n42=\"");
+        extra.push_str(N42);
+        extra.push_str("\" ");
+    }
+    if extra.is_empty() {
+        Cow::Borrowed(xml)
+    } else {
+        Cow::Owned(xml.replacen(
+            "<RadInstrumentData ",
+            &format!("<RadInstrumentData {extra}"),
+            1,
+        ))
+    }
+}
+
+pub(super) fn str_to_bool(s: &str) -> Option<bool> {
+    match s.to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }

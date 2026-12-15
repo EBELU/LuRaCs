@@ -16,12 +16,6 @@ use luracs_core::{
     RunManagerEvent, SpectrogramManager, SpectrumManager,
 };
 
-enum StdinInput {
-    Line(String),
-    #[cfg_attr(not(feature = "repl"), allow(dead_code))]
-    Eof,
-}
-
 struct HeadlessUi {
     engine: ScriptEngine,
     stdin_rx: std::sync::mpsc::Receiver<StdinInput>,
@@ -30,193 +24,10 @@ struct HeadlessUi {
     exit_requested: bool,
 }
 
-impl HeadlessUi {
-    const fn new(
-        stdin_rx: std::sync::mpsc::Receiver<StdinInput>,
-        ack_tx: Option<std::sync::mpsc::Sender<()>>,
-    ) -> Self {
-        Self {
-            engine: ScriptEngine::headless(),
-            stdin_rx,
-            ack_tx,
-            pending_commands: Vec::new(),
-            exit_requested: false,
-        }
-    }
-
-    fn poll_stdin(&mut self, core: &AppCore) -> bool {
-        let mut handled_any = false;
-        while let Ok(item) = self.stdin_rx.try_recv() {
-            match item {
-                StdinInput::Line(line) => {
-                    handled_any = true;
-                    let out = self.engine.eval(&line, core);
-                    if out.clear_requested {
-                        print!("\x1B[2J\x1B[1;1H");
-                    }
-                    for l in out.lines {
-                        println!("{l}");
-                    }
-                    self.pending_commands.extend(out.commands);
-                    if out.exit_requested {
-                        self.exit_requested = true;
-                    }
-                    if let Some(ack) = &self.ack_tx {
-                        let _ = ack.send(());
-                    }
-                }
-                StdinInput::Eof => {
-                    self.exit_requested = true;
-                }
-            }
-        }
-        handled_any
-    }
-}
-
-impl Frontend for HeadlessUi {
-    fn handle_events(&mut self, _core: &AppCore, events: &[AppEvent]) {
-        for ev in events {
-            match ev {
-                AppEvent::Io(IoManagerEvent::StatusMessage(msg)) => println!("{msg}"),
-                AppEvent::Io(IoManagerEvent::Error { title, message })
-                | AppEvent::Run(RunManagerEvent::GpsError { title, message }) => {
-                    eprintln!("{title}: {message}");
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn drain_commands(&mut self) -> Vec<AppCommand> {
-        std::mem::take(&mut self.pending_commands)
-    }
-}
-
-#[cfg(feature = "repl")]
-mod repl {
-    use std::sync::{Arc, RwLock};
-
-    use rustyline::Context;
-    use rustyline::Helper;
-    use rustyline::completion::{Completer, Pair};
-    use rustyline::error::ReadlineError;
-    use rustyline::highlight::Highlighter;
-    use rustyline::hint::Hinter;
-    use rustyline::validate::Validator;
-
-    use super::{CompletionSnapshot, ScriptEngine, StdinInput};
-
-    pub struct ReplHelper {
-        pub engine: ScriptEngine,
-        pub snapshot: Arc<RwLock<CompletionSnapshot>>,
-    }
-
-    impl Completer for ReplHelper {
-        type Candidate = Pair;
-
-        fn complete(
-            &self,
-            line: &str,
-            pos: usize,
-            _ctx: &Context<'_>,
-        ) -> rustyline::Result<(usize, Vec<Pair>)> {
-            let prefix = &line[..pos];
-            let matches = {
-                let guard = self
-                    .snapshot
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                self.engine.complete_with(prefix, &guard)
-            };
-
-            let start = prefix.rfind(char::is_whitespace).map_or(0, |i| i + 1);
-            let single = matches.len() == 1;
-            let pairs = matches
-                .into_iter()
-                .map(|full| {
-                    let tail = full.get(start..).unwrap_or(&full);
-                    let display = tail.to_string();
-                    let replacement = if single {
-                        format!("{tail} ")
-                    } else {
-                        tail.to_string()
-                    };
-                    Pair {
-                        display,
-                        replacement,
-                    }
-                })
-                .collect();
-            Ok((start, pairs))
-        }
-    }
-
-    impl Hinter for ReplHelper {
-        type Hint = String;
-    }
-
-    impl Highlighter for ReplHelper {}
-    impl Validator for ReplHelper {}
-    impl Helper for ReplHelper {}
-
-    pub fn spawn_repl_thread(
-        stdin_tx: std::sync::mpsc::Sender<StdinInput>,
-        ack_rx: std::sync::mpsc::Receiver<()>,
-        snapshot: Arc<RwLock<CompletionSnapshot>>,
-    ) {
-        std::thread::spawn(move || {
-            let mut rl = match rustyline::Editor::new() {
-                Ok(ed) => ed,
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed to initialize rustyline editor");
-                    drop(stdin_tx.send(StdinInput::Eof));
-                    return;
-                }
-            };
-            rl.set_helper(Some(ReplHelper {
-                engine: ScriptEngine::new(),
-                snapshot,
-            }));
-
-            loop {
-                match rl.readline("luracs> ") {
-                    Ok(line) => {
-                        if !line.trim().is_empty() {
-                            drop(rl.add_history_entry(&line));
-                        }
-                        if stdin_tx.send(StdinInput::Line(line)).is_err() {
-                            break;
-                        }
-                        if ack_rx.recv().is_err() {
-                            break;
-                        }
-                    }
-                    Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
-                        drop(stdin_tx.send(StdinInput::Eof));
-                        break;
-                    }
-                    Err(err) => {
-                        tracing::warn!("Headless REPL error: {err}");
-                        drop(stdin_tx.send(StdinInput::Eof));
-                        break;
-                    }
-                }
-            }
-        });
-    }
-}
-
-fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        let stdin = std::io::stdin();
-        for line in stdin.lock().lines().map_while(Result::ok) {
-            if stdin_tx.send(StdinInput::Line(line)).is_err() {
-                break;
-            }
-        }
-    });
+enum StdinInput {
+    Line(String),
+    #[cfg_attr(not(feature = "repl"), allow(dead_code))]
+    Eof,
 }
 
 /// Installs a process-wide Ctrl+C handler and runs the headless event loop until it fires.
@@ -295,6 +106,195 @@ pub fn run_headless(
     frontend.on_shutdown();
     core.shutdown();
     Ok(())
+}
+
+fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            if stdin_tx.send(StdinInput::Line(line)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+impl HeadlessUi {
+    const fn new(
+        stdin_rx: std::sync::mpsc::Receiver<StdinInput>,
+        ack_tx: Option<std::sync::mpsc::Sender<()>>,
+    ) -> Self {
+        Self {
+            engine: ScriptEngine::headless(),
+            stdin_rx,
+            ack_tx,
+            pending_commands: Vec::new(),
+            exit_requested: false,
+        }
+    }
+
+    fn poll_stdin(&mut self, core: &AppCore) -> bool {
+        let mut handled_any = false;
+        while let Ok(item) = self.stdin_rx.try_recv() {
+            match item {
+                StdinInput::Line(line) => {
+                    handled_any = true;
+                    let out = self.engine.eval(&line, core);
+                    if out.clear_requested {
+                        print!("\x1B[2J\x1B[1;1H");
+                    }
+                    for l in out.lines {
+                        println!("{l}");
+                    }
+                    self.pending_commands.extend(out.commands);
+                    if out.exit_requested {
+                        self.exit_requested = true;
+                    }
+                    if let Some(ack) = &self.ack_tx {
+                        let _ = ack.send(());
+                    }
+                }
+                StdinInput::Eof => {
+                    self.exit_requested = true;
+                }
+            }
+        }
+        handled_any
+    }
+}
+
+impl Frontend for HeadlessUi {
+    fn drain_commands(&mut self) -> Vec<AppCommand> {
+        std::mem::take(&mut self.pending_commands)
+    }
+
+    fn handle_events(&mut self, _core: &AppCore, events: &[AppEvent]) {
+        for ev in events {
+            match ev {
+                AppEvent::Io(IoManagerEvent::StatusMessage(msg)) => println!("{msg}"),
+                AppEvent::Io(IoManagerEvent::Error { title, message })
+                | AppEvent::Run(RunManagerEvent::GpsError { title, message }) => {
+                    eprintln!("{title}: {message}");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(feature = "repl")]
+mod repl {
+    use std::sync::{Arc, RwLock};
+
+    use rustyline::Context;
+    use rustyline::Helper;
+    use rustyline::completion::{Completer, Pair};
+    use rustyline::error::ReadlineError;
+    use rustyline::highlight::Highlighter;
+    use rustyline::hint::Hinter;
+    use rustyline::validate::Validator;
+
+    use super::{CompletionSnapshot, ScriptEngine, StdinInput};
+
+    pub struct ReplHelper {
+        pub engine: ScriptEngine,
+        pub snapshot: Arc<RwLock<CompletionSnapshot>>,
+    }
+
+    pub fn spawn_repl_thread(
+        stdin_tx: std::sync::mpsc::Sender<StdinInput>,
+        ack_rx: std::sync::mpsc::Receiver<()>,
+        snapshot: Arc<RwLock<CompletionSnapshot>>,
+    ) {
+        std::thread::spawn(move || {
+            let mut rl = match rustyline::Editor::new() {
+                Ok(ed) => ed,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to initialize rustyline editor");
+                    drop(stdin_tx.send(StdinInput::Eof));
+                    return;
+                }
+            };
+            rl.set_helper(Some(ReplHelper {
+                engine: ScriptEngine::new(),
+                snapshot,
+            }));
+
+            loop {
+                match rl.readline("luracs> ") {
+                    Ok(line) => {
+                        if !line.trim().is_empty() {
+                            drop(rl.add_history_entry(&line));
+                        }
+                        if stdin_tx.send(StdinInput::Line(line)).is_err() {
+                            break;
+                        }
+                        if ack_rx.recv().is_err() {
+                            break;
+                        }
+                    }
+                    Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
+                        drop(stdin_tx.send(StdinInput::Eof));
+                        break;
+                    }
+                    Err(err) => {
+                        tracing::warn!("Headless REPL error: {err}");
+                        drop(stdin_tx.send(StdinInput::Eof));
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    impl Completer for ReplHelper {
+        type Candidate = Pair;
+
+        fn complete(
+            &self,
+            line: &str,
+            pos: usize,
+            _ctx: &Context<'_>,
+        ) -> rustyline::Result<(usize, Vec<Pair>)> {
+            let prefix = &line[..pos];
+            let matches = {
+                let guard = self
+                    .snapshot
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.engine.complete_with(prefix, &guard)
+            };
+
+            let start = prefix.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+            let single = matches.len() == 1;
+            let pairs = matches
+                .into_iter()
+                .map(|full| {
+                    let tail = full.get(start..).unwrap_or(&full);
+                    let display = tail.to_string();
+                    let replacement = if single {
+                        format!("{tail} ")
+                    } else {
+                        tail.to_string()
+                    };
+                    Pair {
+                        display,
+                        replacement,
+                    }
+                })
+                .collect();
+            Ok((start, pairs))
+        }
+    }
+    impl Helper for ReplHelper {}
+
+    impl Highlighter for ReplHelper {}
+
+    impl Hinter for ReplHelper {
+        type Hint = String;
+    }
+    impl Validator for ReplHelper {}
 }
 
 #[cfg(all(test, feature = "repl"))]

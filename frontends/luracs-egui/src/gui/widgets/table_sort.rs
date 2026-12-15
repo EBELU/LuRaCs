@@ -12,35 +12,6 @@ pub enum SortDir {
     Desc,
 }
 
-impl SortDir {
-    /// Flip between ascending and descending.
-    #[must_use]
-    pub const fn toggle(self) -> Self {
-        match self {
-            Self::Asc => Self::Desc,
-            Self::Desc => Self::Asc,
-        }
-    }
-
-    /// Apply this direction to a natural (ascending) [`Ordering`].
-    #[must_use]
-    pub const fn apply(self, ord: Ordering) -> Ordering {
-        match self {
-            Self::Asc => ord,
-            Self::Desc => ord.reverse(),
-        }
-    }
-
-    /// Visual arrow indicator suffix for the active sort column header.
-    #[must_use]
-    pub const fn arrow(self) -> &'static str {
-        match self {
-            Self::Asc => " ↑",
-            Self::Desc => " ↓",
-        }
-    }
-}
-
 /// Active sort column and direction for a table with column key type `C`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortState<C> {
@@ -48,72 +19,49 @@ pub struct SortState<C> {
     pub dir: SortDir,
 }
 
-impl<C: Copy + PartialEq> SortState<C> {
-    /// Create a new [`SortState`] with the given default column and direction.
-    #[must_use]
-    pub const fn new(column: C, dir: SortDir) -> Self {
-        Self { column, dir }
-    }
+/// Compare two booleans (`false < true` in ascending order).
+#[must_use]
+pub fn cmp_bool(a: bool, b: bool, dir: SortDir) -> Ordering {
+    dir.apply(a.cmp(&b))
+}
 
-    /// Clicking the active column toggles its direction; clicking another column
-    /// activates it in ascending order.
-    pub fn toggle(&mut self, column: C) {
-        if self.column == column {
-            self.dir = self.dir.toggle();
+/// Natural, case-insensitive comparison of two non-missing strings.
+///
+/// Compares contiguous ASCII digit runs by numeric value (without overflow)
+/// and non-digit characters case-insensitively.
+fn cmp_natural_ci(mut a: &str, mut b: &str) -> Ordering {
+    while !a.is_empty() && !b.is_empty() {
+        let a_digit = a.as_bytes()[0].is_ascii_digit();
+        let b_digit = b.as_bytes()[0].is_ascii_digit();
+        if a_digit && b_digit {
+            let a_end = a
+                .bytes()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(a.len());
+            let b_end = b
+                .bytes()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(b.len());
+            let a_num = a[..a_end].trim_start_matches('0');
+            let b_num = b[..b_end].trim_start_matches('0');
+            let ord = a_num.len().cmp(&b_num.len()).then_with(|| a_num.cmp(b_num));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            a = &a[a_end..];
+            b = &b[b_end..];
         } else {
-            self.column = column;
-            self.dir = SortDir::Asc;
+            let ca = a.chars().next().unwrap();
+            let cb = b.chars().next().unwrap();
+            let ord = ca.to_lowercase().cmp(cb.to_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            a = &a[ca.len_utf8()..];
+            b = &b[cb.len_utf8()..];
         }
     }
-
-    /// Render a clickable, frameless bold column header cell with a fixed `8×10px`
-    /// arrow slot reserved even when inactive (eliminating column width jitter),
-    /// painting a vector up/down arrow beside the active sort column.
-    ///
-    /// Returns `true` if the user clicked the header (updating `self`).
-    pub fn header(&mut self, ui: &mut egui::Ui, column: C, label: &str) -> bool {
-        let is_active = self.column == column;
-        let clicked = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let resp = ui
-                    .add(egui::Button::new(egui::RichText::new(label).strong()).frame(false))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let (rect, arrow_resp) =
-                    ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
-                if is_active {
-                    let c = rect.center();
-                    let dx = 3.5;
-                    let dy = 2.5;
-                    let pts = match self.dir {
-                        SortDir::Asc => vec![
-                            egui::pos2(c.x, c.y - dy),
-                            egui::pos2(c.x + dx, c.y + dy),
-                            egui::pos2(c.x - dx, c.y + dy),
-                        ],
-                        SortDir::Desc => vec![
-                            egui::pos2(c.x - dx, c.y - dy),
-                            egui::pos2(c.x + dx, c.y - dy),
-                            egui::pos2(c.x, c.y + dy),
-                        ],
-                    };
-                    let color = ui.visuals().strong_text_color();
-                    ui.painter()
-                        .add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-                }
-                resp.clicked()
-                    || arrow_resp
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-            })
-            .inner;
-        if clicked {
-            self.toggle(column);
-            true
-        } else {
-            false
-        }
-    }
+    a.len().cmp(&b.len())
 }
 
 /// Compare two optional finite `f64` values, always placing `None` and non-finite
@@ -173,49 +121,101 @@ pub fn cmp_str_ci(a: &str, b: &str, dir: SortDir) -> Ordering {
     }
 }
 
-/// Natural, case-insensitive comparison of two non-missing strings.
-///
-/// Compares contiguous ASCII digit runs by numeric value (without overflow)
-/// and non-digit characters case-insensitively.
-fn cmp_natural_ci(mut a: &str, mut b: &str) -> Ordering {
-    while !a.is_empty() && !b.is_empty() {
-        let a_digit = a.as_bytes()[0].is_ascii_digit();
-        let b_digit = b.as_bytes()[0].is_ascii_digit();
-        if a_digit && b_digit {
-            let a_end = a
-                .bytes()
-                .position(|c| !c.is_ascii_digit())
-                .unwrap_or(a.len());
-            let b_end = b
-                .bytes()
-                .position(|c| !c.is_ascii_digit())
-                .unwrap_or(b.len());
-            let a_num = a[..a_end].trim_start_matches('0');
-            let b_num = b[..b_end].trim_start_matches('0');
-            let ord = a_num.len().cmp(&b_num.len()).then_with(|| a_num.cmp(b_num));
-            if ord != Ordering::Equal {
-                return ord;
-            }
-            a = &a[a_end..];
-            b = &b[b_end..];
-        } else {
-            let ca = a.chars().next().unwrap();
-            let cb = b.chars().next().unwrap();
-            let ord = ca.to_lowercase().cmp(cb.to_lowercase());
-            if ord != Ordering::Equal {
-                return ord;
-            }
-            a = &a[ca.len_utf8()..];
-            b = &b[cb.len_utf8()..];
+impl SortDir {
+    /// Apply this direction to a natural (ascending) [`Ordering`].
+    #[must_use]
+    pub const fn apply(self, ord: Ordering) -> Ordering {
+        match self {
+            Self::Asc => ord,
+            Self::Desc => ord.reverse(),
         }
     }
-    a.len().cmp(&b.len())
+
+    /// Visual arrow indicator suffix for the active sort column header.
+    #[must_use]
+    pub const fn arrow(self) -> &'static str {
+        match self {
+            Self::Asc => " ↑",
+            Self::Desc => " ↓",
+        }
+    }
+
+    /// Flip between ascending and descending.
+    #[must_use]
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Asc => Self::Desc,
+            Self::Desc => Self::Asc,
+        }
+    }
 }
 
-/// Compare two booleans (`false < true` in ascending order).
-#[must_use]
-pub fn cmp_bool(a: bool, b: bool, dir: SortDir) -> Ordering {
-    dir.apply(a.cmp(&b))
+impl<C: Copy + PartialEq> SortState<C> {
+    /// Render a clickable, frameless bold column header cell with a fixed `8×10px`
+    /// arrow slot reserved even when inactive (eliminating column width jitter),
+    /// painting a vector up/down arrow beside the active sort column.
+    ///
+    /// Returns `true` if the user clicked the header (updating `self`).
+    pub fn header(&mut self, ui: &mut egui::Ui, column: C, label: &str) -> bool {
+        let is_active = self.column == column;
+        let clicked = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let resp = ui
+                    .add(egui::Button::new(egui::RichText::new(label).strong()).frame(false))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (rect, arrow_resp) =
+                    ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
+                if is_active {
+                    let c = rect.center();
+                    let dx = 3.5;
+                    let dy = 2.5;
+                    let pts = match self.dir {
+                        SortDir::Asc => vec![
+                            egui::pos2(c.x, c.y - dy),
+                            egui::pos2(c.x + dx, c.y + dy),
+                            egui::pos2(c.x - dx, c.y + dy),
+                        ],
+                        SortDir::Desc => vec![
+                            egui::pos2(c.x - dx, c.y - dy),
+                            egui::pos2(c.x + dx, c.y - dy),
+                            egui::pos2(c.x, c.y + dy),
+                        ],
+                    };
+                    let color = ui.visuals().strong_text_color();
+                    ui.painter()
+                        .add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+                }
+                resp.clicked()
+                    || arrow_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+            })
+            .inner;
+        if clicked {
+            self.toggle(column);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Create a new [`SortState`] with the given default column and direction.
+    #[must_use]
+    pub const fn new(column: C, dir: SortDir) -> Self {
+        Self { column, dir }
+    }
+
+    /// Clicking the active column toggles its direction; clicking another column
+    /// activates it in ascending order.
+    pub fn toggle(&mut self, column: C) {
+        if self.column == column {
+            self.dir = self.dir.toggle();
+        } else {
+            self.column = column;
+            self.dir = SortDir::Asc;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -226,19 +226,6 @@ mod tests {
     enum Col {
         Name,
         Value,
-    }
-
-    #[test]
-    fn sort_state_toggle_switches_column_and_direction() {
-        let mut s = SortState::new(Col::Name, SortDir::Asc);
-        assert_eq!(s.dir.arrow(), " ↑");
-
-        s.toggle(Col::Name);
-        assert_eq!(s, SortState::new(Col::Name, SortDir::Desc));
-        assert_eq!(s.dir.arrow(), " ↓");
-
-        s.toggle(Col::Value);
-        assert_eq!(s, SortState::new(Col::Value, SortDir::Asc));
     }
 
     #[test]
@@ -271,17 +258,23 @@ mod tests {
 
     #[test]
     fn cmp_str_ci_sorts_roi_numbers_naturally_in_both_directions() {
-        let mut rois = ["ROI_10", "ROI_2", "ROI_0", "ROI_19", "ROI_1", "ROI_20", "ROI_3"];
+        let mut rois = [
+            "ROI_10", "ROI_2", "ROI_0", "ROI_19", "ROI_1", "ROI_20", "ROI_3",
+        ];
         rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Asc));
         assert_eq!(
             rois,
-            ["ROI_0", "ROI_1", "ROI_2", "ROI_3", "ROI_10", "ROI_19", "ROI_20"]
+            [
+                "ROI_0", "ROI_1", "ROI_2", "ROI_3", "ROI_10", "ROI_19", "ROI_20"
+            ]
         );
 
         rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Desc));
         assert_eq!(
             rois,
-            ["ROI_20", "ROI_19", "ROI_10", "ROI_3", "ROI_2", "ROI_1", "ROI_0"]
+            [
+                "ROI_20", "ROI_19", "ROI_10", "ROI_3", "ROI_2", "ROI_1", "ROI_0"
+            ]
         );
     }
 
@@ -328,5 +321,18 @@ mod tests {
             (active_width - inactive_width).abs() < 0.5,
             "active header width ({active_width}) differed from inactive ({inactive_width})"
         );
+    }
+
+    #[test]
+    fn sort_state_toggle_switches_column_and_direction() {
+        let mut s = SortState::new(Col::Name, SortDir::Asc);
+        assert_eq!(s.dir.arrow(), " ↑");
+
+        s.toggle(Col::Name);
+        assert_eq!(s, SortState::new(Col::Name, SortDir::Desc));
+        assert_eq!(s.dir.arrow(), " ↓");
+
+        s.toggle(Col::Value);
+        assert_eq!(s, SortState::new(Col::Value, SortDir::Asc));
     }
 }

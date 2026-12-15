@@ -11,16 +11,157 @@ use crate::tokens::{
     StatusColors, SurfaceColors, TextColors, Tokens, TypeTokens, readable_on, resolve_tokens,
 };
 
-fn tokens_storage_id() -> Id {
-    Id::unique("luracs_ui_theme::active_tokens")
+/// Custom color palette input for synthesizing Craft [`Tokens`] from user or legacy themes
+/// (e.g., LuRaCs `ThemeDefinition` palettes such as Catppuccin).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomColors {
+    pub background: Color32,
+    pub surface: Color32,
+    pub surface_raised: Color32,
+    pub text: Color32,
+    pub text_muted: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub border: Color32,
+    pub error: Color32,
+    pub warning: Color32,
+    pub success: Color32,
+}
+
+/// Apply [`Tokens`] and `font_size` to `ctx` across both `Theme::Dark` and `Theme::Light` slots.
+///
+/// Configures crisp zero-shadow visuals, Craft spacing, thin scrollbars, typography styles, and
+/// caches the active [`Tokens`] in `ctx` temp data for retrieval via [`tokens_from_ctx`].
+pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32) {
+    let mut active = *tokens;
+    active.typography = TypeTokens::from_base(font_size);
+
+    let visuals = build_visuals(&active);
+    let typo = active.typography;
+    let sz = active.size;
+
+    let mut scroll = ScrollStyle::thin();
+    scroll.floating = true;
+    scroll.bar_width = 6.0;
+    scroll.handle_min_length = 20.0;
+    scroll.bar_inner_margin = 2.0;
+    scroll.bar_outer_margin = 2.0;
+
+    for theme in [Theme::Dark, Theme::Light] {
+        ctx.style_mut_of(theme, |style| {
+            style.visuals = visuals.clone();
+            style.spacing.item_spacing = egui::vec2(sz.gap_sm, sz.gap_sm);
+            style.spacing.button_padding = egui::vec2(sz.pad_md, sz.gap_xs);
+            style.spacing.interact_size = egui::vec2(40.0, sz.control_height);
+            style.spacing.window_margin = Margin::same(margin_i8(sz.pad_md));
+            style.spacing.menu_margin = Margin::same(margin_i8(sz.pad_sm));
+            style.spacing.indent = 16.0;
+            style.spacing.scroll = scroll;
+
+            style
+                .text_styles
+                .insert(TextStyle::Small, FontId::proportional(typo.small));
+            style
+                .text_styles
+                .insert(TextStyle::Body, FontId::proportional(typo.body));
+            style
+                .text_styles
+                .insert(TextStyle::Button, FontId::proportional(typo.body));
+            style
+                .text_styles
+                .insert(TextStyle::Heading, FontId::proportional(typo.heading));
+            style
+                .text_styles
+                .insert(TextStyle::Monospace, FontId::monospace(typo.mono));
+        });
+    }
+
+    ctx.set_theme(if active.dark_mode {
+        ThemePreference::Dark
+    } else {
+        ThemePreference::Light
+    });
+
+    ctx.data_mut(|data| {
+        data.insert_temp(tokens_storage_id(), active);
+    });
+}
+
+/// Build crisp, zero-shadow `egui::Visuals` from [`Tokens`].
+#[must_use]
+pub fn build_visuals(tokens: &Tokens) -> Visuals {
+    let c = &tokens.colors;
+    let s = &tokens.shape;
+    let control_cr = corner_radius(s.control_radius);
+    let floating_cr = corner_radius(s.floating_radius);
+
+    let mut v = if tokens.dark_mode {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+    v.dark_mode = tokens.dark_mode;
+
+    v.panel_fill = c.surface.panel;
+    v.window_fill = c.surface.panel;
+    v.faint_bg_color = c.surface.darker;
+    v.extreme_bg_color = c.surface.field;
+    v.weak_text_color = Some(c.text.muted);
+
+    v.window_stroke = Stroke::new(s.stroke_width, c.line.border);
+    v.window_shadow = Shadow::NONE;
+    v.popup_shadow = Shadow::NONE;
+    v.window_corner_radius = floating_cr;
+    v.menu_corner_radius = floating_cr;
+
+    v.override_text_color = Some(c.text.primary);
+    v.hyperlink_color = c.accent.accent;
+    v.warn_fg_color = c.status.warning;
+    v.error_fg_color = c.status.error;
+
+    v.selection.bg_fill = c.accent.selected;
+    v.selection.stroke = Stroke::new(s.stroke_width, c.accent.accent);
+
+    v.widgets.noninteractive.bg_fill = c.surface.panel;
+    v.widgets.noninteractive.weak_bg_fill = c.surface.panel;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(s.stroke_width, c.line.divider);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
+    v.widgets.noninteractive.corner_radius = control_cr;
+    v.widgets.noninteractive.expansion = 0.0;
+
+    v.widgets.inactive.bg_fill = c.surface.button;
+    v.widgets.inactive.weak_bg_fill = c.surface.button;
+    v.widgets.inactive.bg_stroke = Stroke::new(s.stroke_width, c.line.button_edge);
+    v.widgets.inactive.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
+    v.widgets.inactive.corner_radius = control_cr;
+    v.widgets.inactive.expansion = 0.0;
+
+    v.widgets.hovered.bg_fill = c.state.hover;
+    v.widgets.hovered.weak_bg_fill = c.state.hover;
+    v.widgets.hovered.bg_stroke = Stroke::new(s.stroke_width, c.accent.accent);
+    v.widgets.hovered.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
+    v.widgets.hovered.corner_radius = control_cr;
+    v.widgets.hovered.expansion = 0.0;
+
+    v.widgets.active.bg_fill = c.state.pressed;
+    v.widgets.active.weak_bg_fill = c.state.pressed;
+    v.widgets.active.bg_stroke = Stroke::new(s.stroke_width, c.accent.strong);
+    v.widgets.active.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
+    v.widgets.active.corner_radius = control_cr;
+    v.widgets.active.expansion = 0.0;
+
+    v.widgets.open.bg_fill = c.state.hover;
+    v.widgets.open.weak_bg_fill = c.state.hover;
+    v.widgets.open.bg_stroke = Stroke::new(s.stroke_width, c.accent.accent);
+    v.widgets.open.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
+    v.widgets.open.corner_radius = control_cr;
+    v.widgets.open.expansion = 0.0;
+
+    v
 }
 
 const fn corner_radius(radius: f32) -> CornerRadius {
     CornerRadius::same(radius.clamp(0.0, 255.0).round() as u8)
-}
-
-const fn margin_i8(value: f32) -> i8 {
-    value.clamp(i8::MIN as f32, i8::MAX as f32).round() as i8
 }
 
 /// Linearly blend two sRGB colors by `t` in `[0.0, 1.0]`.
@@ -37,21 +178,17 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(mix(ar, br), mix(ag, bg), mix(ab, bb))
 }
 
-/// Custom color palette input for synthesizing Craft [`Tokens`] from user or legacy themes
-/// (e.g., LuRaCs `ThemeDefinition` palettes such as Catppuccin).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CustomColors {
-    pub background: Color32,
-    pub surface: Color32,
-    pub surface_raised: Color32,
-    pub text: Color32,
-    pub text_muted: Color32,
-    pub accent: Color32,
-    pub accent_hover: Color32,
-    pub border: Color32,
-    pub error: Color32,
-    pub warning: Color32,
-    pub success: Color32,
+const fn margin_i8(value: f32) -> i8 {
+    value.clamp(i8::MIN as f32, i8::MAX as f32).round() as i8
+}
+
+/// Retrieve the active [`Tokens`] stored in `ctx`, falling back to
+/// `resolve_tokens(Scheme::Flat, Brightness::MediumDark)` if [`apply_tokens_to_ctx`]
+/// has not been called yet.
+#[must_use]
+pub fn tokens_from_ctx(ctx: &egui::Context) -> Tokens {
+    ctx.data(|data| data.get_temp::<Tokens>(tokens_storage_id()))
+        .unwrap_or_else(|| resolve_tokens(Scheme::Flat, Brightness::MediumDark))
 }
 
 /// Synthesize a complete Craft [`Tokens`] set from custom theme colors while preserving
@@ -130,143 +267,6 @@ pub fn tokens_from_custom_colors(scheme: Scheme, dark_mode: bool, custom: Custom
     }
 }
 
-/// Build crisp, zero-shadow `egui::Visuals` from [`Tokens`].
-#[must_use]
-pub fn build_visuals(tokens: &Tokens) -> Visuals {
-    let c = &tokens.colors;
-    let s = &tokens.shape;
-    let control_cr = corner_radius(s.control_radius);
-    let floating_cr = corner_radius(s.floating_radius);
-
-    let mut v = if tokens.dark_mode {
-        Visuals::dark()
-    } else {
-        Visuals::light()
-    };
-    v.dark_mode = tokens.dark_mode;
-
-    v.panel_fill = c.surface.panel;
-    v.window_fill = c.surface.panel;
-    v.faint_bg_color = c.surface.darker;
-    v.extreme_bg_color = c.surface.field;
-    v.weak_text_color = Some(c.text.muted);
-
-    v.window_stroke = Stroke::new(s.stroke_width, c.line.border);
-    v.window_shadow = Shadow::NONE;
-    v.popup_shadow = Shadow::NONE;
-    v.window_corner_radius = floating_cr;
-    v.menu_corner_radius = floating_cr;
-
-    v.override_text_color = Some(c.text.primary);
-    v.hyperlink_color = c.accent.accent;
-    v.warn_fg_color = c.status.warning;
-    v.error_fg_color = c.status.error;
-
-    v.selection.bg_fill = c.accent.selected;
-    v.selection.stroke = Stroke::new(s.stroke_width, c.accent.accent);
-
-    v.widgets.noninteractive.bg_fill = c.surface.panel;
-    v.widgets.noninteractive.weak_bg_fill = c.surface.panel;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(s.stroke_width, c.line.divider);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
-    v.widgets.noninteractive.corner_radius = control_cr;
-    v.widgets.noninteractive.expansion = 0.0;
-
-    v.widgets.inactive.bg_fill = c.surface.button;
-    v.widgets.inactive.weak_bg_fill = c.surface.button;
-    v.widgets.inactive.bg_stroke = Stroke::new(s.stroke_width, c.line.button_edge);
-    v.widgets.inactive.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
-    v.widgets.inactive.corner_radius = control_cr;
-    v.widgets.inactive.expansion = 0.0;
-
-    v.widgets.hovered.bg_fill = c.state.hover;
-    v.widgets.hovered.weak_bg_fill = c.state.hover;
-    v.widgets.hovered.bg_stroke = Stroke::new(s.stroke_width, c.accent.accent);
-    v.widgets.hovered.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
-    v.widgets.hovered.corner_radius = control_cr;
-    v.widgets.hovered.expansion = 0.0;
-
-    v.widgets.active.bg_fill = c.state.pressed;
-    v.widgets.active.weak_bg_fill = c.state.pressed;
-    v.widgets.active.bg_stroke = Stroke::new(s.stroke_width, c.accent.strong);
-    v.widgets.active.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
-    v.widgets.active.corner_radius = control_cr;
-    v.widgets.active.expansion = 0.0;
-
-    v.widgets.open.bg_fill = c.state.hover;
-    v.widgets.open.weak_bg_fill = c.state.hover;
-    v.widgets.open.bg_stroke = Stroke::new(s.stroke_width, c.accent.accent);
-    v.widgets.open.fg_stroke = Stroke::new(s.stroke_width, c.text.primary);
-    v.widgets.open.corner_radius = control_cr;
-    v.widgets.open.expansion = 0.0;
-
-    v
-}
-
-/// Apply [`Tokens`] and `font_size` to `ctx` across both `Theme::Dark` and `Theme::Light` slots.
-///
-/// Configures crisp zero-shadow visuals, Craft spacing, thin scrollbars, typography styles, and
-/// caches the active [`Tokens`] in `ctx` temp data for retrieval via [`tokens_from_ctx`].
-pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32) {
-    let mut active = *tokens;
-    active.typography = TypeTokens::from_base(font_size);
-
-    let visuals = build_visuals(&active);
-    let typo = active.typography;
-    let sz = active.size;
-
-    let mut scroll = ScrollStyle::thin();
-    scroll.floating = true;
-    scroll.bar_width = 6.0;
-    scroll.handle_min_length = 20.0;
-    scroll.bar_inner_margin = 2.0;
-    scroll.bar_outer_margin = 2.0;
-
-    for theme in [Theme::Dark, Theme::Light] {
-        ctx.style_mut_of(theme, |style| {
-            style.visuals = visuals.clone();
-            style.spacing.item_spacing = egui::vec2(sz.gap_sm, sz.gap_sm);
-            style.spacing.button_padding = egui::vec2(sz.pad_md, sz.gap_xs);
-            style.spacing.interact_size = egui::vec2(40.0, sz.control_height);
-            style.spacing.window_margin = Margin::same(margin_i8(sz.pad_md));
-            style.spacing.menu_margin = Margin::same(margin_i8(sz.pad_sm));
-            style.spacing.indent = 16.0;
-            style.spacing.scroll = scroll;
-
-            style
-                .text_styles
-                .insert(TextStyle::Small, FontId::proportional(typo.small));
-            style
-                .text_styles
-                .insert(TextStyle::Body, FontId::proportional(typo.body));
-            style
-                .text_styles
-                .insert(TextStyle::Button, FontId::proportional(typo.body));
-            style
-                .text_styles
-                .insert(TextStyle::Heading, FontId::proportional(typo.heading));
-            style
-                .text_styles
-                .insert(TextStyle::Monospace, FontId::monospace(typo.mono));
-        });
-    }
-
-    ctx.set_theme(if active.dark_mode {
-        ThemePreference::Dark
-    } else {
-        ThemePreference::Light
-    });
-
-    ctx.data_mut(|data| {
-        data.insert_temp(tokens_storage_id(), active);
-    });
-}
-
-/// Retrieve the active [`Tokens`] stored in `ctx`, falling back to
-/// `resolve_tokens(Scheme::Flat, Brightness::MediumDark)` if [`apply_tokens_to_ctx`]
-/// has not been called yet.
-#[must_use]
-pub fn tokens_from_ctx(ctx: &egui::Context) -> Tokens {
-    ctx.data(|data| data.get_temp::<Tokens>(tokens_storage_id()))
-        .unwrap_or_else(|| resolve_tokens(Scheme::Flat, Brightness::MediumDark))
+fn tokens_storage_id() -> Id {
+    Id::unique("luracs_ui_theme::active_tokens")
 }

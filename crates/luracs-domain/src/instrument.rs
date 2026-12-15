@@ -61,13 +61,6 @@ pub struct GenericInstrument {
     pub remark: String,
 }
 
-impl GenericInstrument {
-    /// Python's `get_copy` → `.clone()`.
-    pub fn get_copy(&self) -> Self {
-        self.clone()
-    }
-}
-
 // ---------------------------------------------------------------------------
 // UniqueInstrument
 // ---------------------------------------------------------------------------
@@ -88,6 +81,13 @@ pub struct UniqueInstrument {
     pub generic: GenericInstrument,
 }
 
+impl GenericInstrument {
+    /// Python's `get_copy` → `.clone()`.
+    pub fn get_copy(&self) -> Self {
+        self.clone()
+    }
+}
+
 impl UniqueInstrument {
     /// Mirrors Python's `UniqueInstrument('Name', **template.get_copy().__dict__)`.
     pub fn from_template(name: impl Into<String>, template: &GenericInstrument) -> Self {
@@ -105,6 +105,7 @@ impl UniqueInstrument {
 
 impl Deref for UniqueInstrument {
     type Target = GenericInstrument;
+
     fn deref(&self) -> &Self::Target {
         &self.generic
     }

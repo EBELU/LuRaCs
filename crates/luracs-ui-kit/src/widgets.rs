@@ -8,6 +8,39 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 
+/// Compact semantic pill badge.
+#[derive(Clone, Debug)]
+pub struct Badge {
+    text: String,
+    tone: BadgeTone,
+}
+
+/// Semantic tone for [`Badge`] and status indicators.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BadgeTone {
+    #[default]
+    Neutral,
+    Accent,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Crisp 1 px hairline divider using `tokens.colors.line.divider`.
+#[derive(Clone, Copy, Debug)]
+pub struct Divider {
+    axis: DividerAxis,
+    thickness: f32,
+    length: Option<f32>,
+}
+
+/// Orientation of a Craft [`Divider`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DividerAxis {
+    Horizontal,
+    Vertical,
+}
+
 /// Flat Craft icon (or icon + label) button with zero raw imgui borders.
 #[derive(Clone, Debug)]
 pub struct IconButton {
@@ -21,26 +54,163 @@ pub struct IconButton {
     enabled: bool,
 }
 
-impl IconButton {
-    /// Create a new icon button with default size (`28.0 px`).
+/// Clean flat Craft segmented pill control for mode / preset selection.
+#[derive(Clone, Copy, Debug)]
+pub struct Segmented {
+    id: Id,
+    height: Option<f32>,
+}
+
+impl Badge {
+    /// Create a neutral badge with `text`.
     #[must_use]
-    pub const fn new(icon: IconId) -> Self {
+    pub fn new(text: impl Into<String>) -> Self {
         Self {
-            icon,
-            label: None,
-            active: false,
-            danger: false,
-            accent: false,
-            size: 28.0,
-            tooltip: None,
-            enabled: true,
+            text: text.into(),
+            tone: BadgeTone::Neutral,
         }
     }
 
-    /// Attach an optional text label beside the icon.
+    /// Render the badge into `ui`.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let font = FontId::proportional(tokens.typography.small);
+        let (bg, fg) = self.tone.colors(&tokens);
+
+        let galley = ui
+            .painter()
+            .layout_no_wrap(self.text.clone(), font.clone(), fg);
+        let pad_x = tokens.size.pad_sm + 2.0;
+        let height = (galley.size().y + 6.0).max(18.0);
+        let size = Vec2::new(2.0f32.mul_add(pad_x, galley.size().x), height);
+
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &self.text)
+        });
+        if ui.is_rect_visible(rect) {
+            let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
+            ui.painter().rect_filled(rect, cr, bg);
+            ui.painter()
+                .text(rect.center(), Align2::CENTER_CENTER, self.text, font, fg);
+        }
+        response
+    }
+
+    /// Set the semantic tone of the badge.
     #[must_use]
-    pub fn label(mut self, label: impl Into<String>) -> Self {
-        self.label = Some(label.into());
+    pub const fn tone(mut self, tone: BadgeTone) -> Self {
+        self.tone = tone;
+        self
+    }
+}
+
+impl BadgeTone {
+    /// Resolve `(background, foreground)` colors from the active Craft tokens.
+    #[must_use]
+    pub fn colors(self, tokens: &luracs_ui_theme::Tokens) -> (Color32, Color32) {
+        match self {
+            Self::Neutral => (tokens.colors.surface.button, tokens.colors.text.muted),
+            Self::Accent => (
+                tokens.colors.accent.accent.gamma_multiply(0.18),
+                tokens.colors.accent.accent,
+            ),
+            Self::Success => (
+                tokens.colors.status.success.gamma_multiply(0.18),
+                tokens.colors.status.success,
+            ),
+            Self::Warning => (
+                tokens.colors.status.warning.gamma_multiply(0.18),
+                tokens.colors.status.warning,
+            ),
+            Self::Error => (
+                tokens.colors.status.error.gamma_multiply(0.18),
+                tokens.colors.status.error,
+            ),
+        }
+    }
+}
+
+impl Divider {
+    /// Create a horizontal hairline divider.
+    #[must_use]
+    pub const fn horizontal() -> Self {
+        Self {
+            axis: DividerAxis::Horizontal,
+            thickness: 1.0,
+            length: None,
+        }
+    }
+
+    /// Override explicit divider length along its main axis (useful for single-line
+    /// vertical dividers inside scrollable or wrapping horizontal rows).
+    #[must_use]
+    pub const fn length(mut self, length: f32) -> Self {
+        self.length = Some(length);
+        self
+    }
+
+    /// Render the divider into `ui`.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let thickness = self.thickness.max(1.0);
+        match self.axis {
+            DividerAxis::Horizontal => {
+                // Anchor to the parent's horizontal available range (matching `egui::Separator`)
+                // while allocating zero horizontal width so auto-sizing windows never inflate and
+                // centered layouts (`ui.vertical_centered`) never overflow past the right edge.
+                let avail_x = ui.available_rect_before_wrap().x_range();
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(0.0, thickness), Sense::hover());
+                let paint_rect = Rect::from_x_y_ranges(avail_x, rect.y_range());
+                if ui.is_rect_visible(paint_rect) {
+                    ui.painter().rect_filled(
+                        paint_rect,
+                        CornerRadius::ZERO,
+                        tokens.colors.line.divider,
+                    );
+                }
+                response
+            }
+            DividerAxis::Vertical => {
+                let h = self
+                    .length
+                    .unwrap_or_else(|| ui.available_height())
+                    .max(1.0);
+                let size = Vec2::new(thickness, h);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::ZERO, tokens.colors.line.divider);
+                }
+                response
+            }
+        }
+    }
+
+    /// Override line thickness in logical points (default `1.0 px`).
+    #[must_use]
+    pub const fn thickness(mut self, thickness: f32) -> Self {
+        self.thickness = thickness;
+        self
+    }
+
+    /// Create a vertical hairline divider.
+    #[must_use]
+    pub const fn vertical() -> Self {
+        Self {
+            axis: DividerAxis::Vertical,
+            thickness: 1.0,
+            length: None,
+        }
+    }
+}
+
+impl IconButton {
+    /// Style the button with primary accent emphasis.
+    #[must_use]
+    pub const fn accent(mut self, accent: bool) -> Self {
+        self.accent = accent;
         self
     }
 
@@ -58,32 +228,33 @@ impl IconButton {
         self
     }
 
-    /// Style the button with primary accent emphasis.
-    #[must_use]
-    pub const fn accent(mut self, accent: bool) -> Self {
-        self.accent = accent;
-        self
-    }
-
-    /// Set button height (and square width when no label is set).
-    #[must_use]
-    pub const fn size(mut self, size: f32) -> Self {
-        self.size = size;
-        self
-    }
-
-    /// Attach a hover tooltip.
-    #[must_use]
-    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
-        self.tooltip = Some(tooltip.into());
-        self
-    }
-
     /// Enable or disable interaction.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
+    }
+
+    /// Attach an optional text label beside the icon.
+    #[must_use]
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Create a new icon button with default size (`28.0 px`).
+    #[must_use]
+    pub const fn new(icon: IconId) -> Self {
+        Self {
+            icon,
+            label: None,
+            active: false,
+            danger: false,
+            accent: false,
+            size: 28.0,
+            tooltip: None,
+            enabled: true,
+        }
     }
 
     /// Render the button into `ui`.
@@ -172,7 +343,8 @@ impl IconButton {
                 (Color32::TRANSPARENT, tokens.colors.text.muted)
             };
 
-            let cr = CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
+            let cr =
+                CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
             if bg != Color32::TRANSPARENT {
                 ui.painter().rect_filled(rect, cr, bg);
             }
@@ -202,16 +374,30 @@ impl IconButton {
 
         response
     }
-}
 
-/// Clean flat Craft segmented pill control for mode / preset selection.
-#[derive(Clone, Copy, Debug)]
-pub struct Segmented {
-    id: Id,
-    height: Option<f32>,
+    /// Set button height (and square width when no label is set).
+    #[must_use]
+    pub const fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Attach a hover tooltip.
+    #[must_use]
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
 }
 
 impl Segmented {
+    /// Override control height (defaults to `tokens.size.control_height`).
+    #[must_use]
+    pub const fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
     /// Create a new segmented control keyed by `id_salt`.
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
@@ -219,13 +405,6 @@ impl Segmented {
             id: Id::unique(id_salt),
             height: None,
         }
-    }
-
-    /// Override control height (defaults to `tokens.size.control_height`).
-    #[must_use]
-    pub const fn height(mut self, height: f32) -> Self {
-        self.height = Some(height);
-        self
     }
 
     /// Render the segmented control, mutating `current` when the user clicks an option.
@@ -334,183 +513,5 @@ impl Segmented {
             overall_resp.mark_changed();
         }
         overall_resp
-    }
-}
-
-/// Semantic tone for [`Badge`] and status indicators.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum BadgeTone {
-    #[default]
-    Neutral,
-    Accent,
-    Success,
-    Warning,
-    Error,
-}
-
-impl BadgeTone {
-    /// Resolve `(background, foreground)` colors from the active Craft tokens.
-    #[must_use]
-    pub fn colors(self, tokens: &luracs_ui_theme::Tokens) -> (Color32, Color32) {
-        match self {
-            Self::Neutral => (tokens.colors.surface.button, tokens.colors.text.muted),
-            Self::Accent => (
-                tokens.colors.accent.accent.gamma_multiply(0.18),
-                tokens.colors.accent.accent,
-            ),
-            Self::Success => (
-                tokens.colors.status.success.gamma_multiply(0.18),
-                tokens.colors.status.success,
-            ),
-            Self::Warning => (
-                tokens.colors.status.warning.gamma_multiply(0.18),
-                tokens.colors.status.warning,
-            ),
-            Self::Error => (
-                tokens.colors.status.error.gamma_multiply(0.18),
-                tokens.colors.status.error,
-            ),
-        }
-    }
-}
-
-/// Compact semantic pill badge.
-#[derive(Clone, Debug)]
-pub struct Badge {
-    text: String,
-    tone: BadgeTone,
-}
-
-impl Badge {
-    /// Create a neutral badge with `text`.
-    #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            tone: BadgeTone::Neutral,
-        }
-    }
-
-    /// Set the semantic tone of the badge.
-    #[must_use]
-    pub const fn tone(mut self, tone: BadgeTone) -> Self {
-        self.tone = tone;
-        self
-    }
-
-    /// Render the badge into `ui`.
-    pub fn show(self, ui: &mut Ui) -> Response {
-        let tokens = tokens_from_ctx(ui.ctx());
-        let font = FontId::proportional(tokens.typography.small);
-        let (bg, fg) = self.tone.colors(&tokens);
-
-        let galley = ui
-            .painter()
-            .layout_no_wrap(self.text.clone(), font.clone(), fg);
-        let pad_x = tokens.size.pad_sm + 2.0;
-        let height = (galley.size().y + 6.0).max(18.0);
-        let size = Vec2::new(2.0f32.mul_add(pad_x, galley.size().x), height);
-
-        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), &self.text)
-        });
-        if ui.is_rect_visible(rect) {
-            let cr = CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
-            ui.painter().rect_filled(rect, cr, bg);
-            ui.painter()
-                .text(rect.center(), Align2::CENTER_CENTER, self.text, font, fg);
-        }
-        response
-    }
-}
-
-/// Orientation of a Craft [`Divider`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DividerAxis {
-    Horizontal,
-    Vertical,
-}
-
-/// Crisp 1 px hairline divider using `tokens.colors.line.divider`.
-#[derive(Clone, Copy, Debug)]
-pub struct Divider {
-    axis: DividerAxis,
-    thickness: f32,
-    length: Option<f32>,
-}
-
-impl Divider {
-    /// Create a horizontal hairline divider.
-    #[must_use]
-    pub const fn horizontal() -> Self {
-        Self {
-            axis: DividerAxis::Horizontal,
-            thickness: 1.0,
-            length: None,
-        }
-    }
-
-    /// Create a vertical hairline divider.
-    #[must_use]
-    pub const fn vertical() -> Self {
-        Self {
-            axis: DividerAxis::Vertical,
-            thickness: 1.0,
-            length: None,
-        }
-    }
-
-    /// Override line thickness in logical points (default `1.0 px`).
-    #[must_use]
-    pub const fn thickness(mut self, thickness: f32) -> Self {
-        self.thickness = thickness;
-        self
-    }
-
-    /// Override explicit divider length along its main axis (useful for single-line
-    /// vertical dividers inside scrollable or wrapping horizontal rows).
-    #[must_use]
-    pub const fn length(mut self, length: f32) -> Self {
-        self.length = Some(length);
-        self
-    }
-
-    /// Render the divider into `ui`.
-    pub fn show(self, ui: &mut Ui) -> Response {
-        let tokens = tokens_from_ctx(ui.ctx());
-        let thickness = self.thickness.max(1.0);
-        match self.axis {
-            DividerAxis::Horizontal => {
-                // Anchor to the parent's horizontal available range (matching `egui::Separator`)
-                // while allocating zero horizontal width so auto-sizing windows never inflate and
-                // centered layouts (`ui.vertical_centered`) never overflow past the right edge.
-                let avail_x = ui.available_rect_before_wrap().x_range();
-                let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(0.0, thickness), Sense::hover());
-                let paint_rect = Rect::from_x_y_ranges(avail_x, rect.y_range());
-                if ui.is_rect_visible(paint_rect) {
-                    ui.painter().rect_filled(
-                        paint_rect,
-                        CornerRadius::ZERO,
-                        tokens.colors.line.divider,
-                    );
-                }
-                response
-            }
-            DividerAxis::Vertical => {
-                let h = self
-                    .length
-                    .unwrap_or_else(|| ui.available_height())
-                    .max(1.0);
-                let size = Vec2::new(thickness, h);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-                if ui.is_rect_visible(rect) {
-                    ui.painter()
-                        .rect_filled(rect, CornerRadius::ZERO, tokens.colors.line.divider);
-                }
-                response
-            }
-        }
     }
 }

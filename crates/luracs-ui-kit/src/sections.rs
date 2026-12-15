@@ -8,6 +8,15 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use crate::icons::{IconId, paint_icon};
 
+/// Craft collapsible inspector section with vector chevron, uppercase header, and hairline rule.
+#[derive(Clone, Debug)]
+pub struct Section {
+    id: Id,
+    title: String,
+    default_open: bool,
+    show_divider: bool,
+}
+
 /// Output returned by [`Section::show`].
 #[derive(Debug)]
 pub struct SectionResponse<R> {
@@ -19,30 +28,13 @@ pub struct SectionResponse<R> {
     pub body_returned: Option<R>,
 }
 
-/// Craft collapsible inspector section with vector chevron, uppercase header, and hairline rule.
-#[derive(Clone, Debug)]
-pub struct Section {
+/// Vertical container for a stack of Craft [`Section`]s with consistent spacing.
+#[derive(Clone, Copy, Debug)]
+pub struct SectionStack {
     id: Id,
-    title: String,
-    default_open: bool,
-    show_divider: bool,
 }
 
 impl Section {
-    /// Create a collapsible section keyed by `id_salt` with display `title`.
-    #[must_use]
-    pub fn new(
-        id_salt: impl std::hash::Hash + std::fmt::Debug,
-        title: impl Into<String>,
-    ) -> Self {
-        Self {
-            id: Id::unique(id_salt),
-            title: title.into(),
-            default_open: true,
-            show_divider: true,
-        }
-    }
-
     /// Set whether the section starts expanded on first frame (default `true`).
     #[must_use]
     pub const fn default_open(mut self, open: bool) -> Self {
@@ -57,12 +49,19 @@ impl Section {
         self
     }
 
+    /// Create a collapsible section keyed by `id_salt` with display `title`.
+    #[must_use]
+    pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, title: impl Into<String>) -> Self {
+        Self {
+            id: Id::unique(id_salt),
+            title: title.into(),
+            default_open: true,
+            show_divider: true,
+        }
+    }
+
     /// Render the section into `ui`.
-    pub fn show<R>(
-        self,
-        ui: &mut Ui,
-        add_body: impl FnOnce(&mut Ui) -> R,
-    ) -> SectionResponse<R> {
+    pub fn show<R>(self, ui: &mut Ui, add_body: impl FnOnce(&mut Ui) -> R) -> SectionResponse<R> {
         let tokens = tokens_from_ctx(ui.ctx());
         let state_id = ui.make_persistent_id(self.id).with("craft_section_open");
         let mut open = ui
@@ -73,11 +72,8 @@ impl Section {
         if self.show_divider {
             let (line_rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
             if ui.is_rect_visible(line_rect) {
-                ui.painter().rect_filled(
-                    line_rect,
-                    CornerRadius::ZERO,
-                    tokens.colors.line.divider,
-                );
+                ui.painter()
+                    .rect_filled(line_rect, CornerRadius::ZERO, tokens.colors.line.divider);
             }
         }
 
@@ -157,12 +153,6 @@ impl Section {
             body_returned,
         }
     }
-}
-
-/// Vertical container for a stack of Craft [`Section`]s with consistent spacing.
-#[derive(Clone, Copy, Debug)]
-pub struct SectionStack {
-    id: Id,
 }
 
 impl SectionStack {

@@ -20,39 +20,6 @@ pub(super) enum DrawMode {
     Both,
 }
 
-impl DrawMode {
-    pub(super) const fn from_flags(pen: bool, brush: bool) -> Self {
-        match (pen, brush) {
-            (true, false) => Self::Pen,
-            (false, true) => Self::Brush,
-            _ => Self::Both, // covers (true, true) and the defensive (false, false)
-        }
-    }
-
-    pub(super) const fn to_flags(self) -> (bool, bool) {
-        match self {
-            Self::Pen => (true, false),
-            Self::Brush => (false, true),
-            Self::Both => (true, true),
-        }
-    }
-}
-
-// ===========================================================================
-// ColourScheme presentation
-// ===========================================================================
-//
-// The exact variant names come from `luracs_core::theme::ColorScheme`. Assumed here
-// to match the Python `ColorSchemes` values: LibreOffice / Matplotlib /
-// Catppuccin. Adjust if your enum differs.
-pub(super) const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
-    [
-        (ColorScheme::LibreOffice, "LibreOffice"),
-        (ColorScheme::Mpl, "Matplotlib"),
-        (ColorScheme::Catppuccin, "Catppuccin"),
-    ]
-}
-
 // ===========================================================================
 // Draft
 // ===========================================================================
@@ -111,6 +78,39 @@ pub(super) struct SettingsDraft {
     pub(super) logging_catch_exceptions: bool,
     pub(super) logging_write_to_file: bool,
     pub(super) logging_write_to_console: bool,
+}
+
+// ===========================================================================
+// ColourScheme presentation
+// ===========================================================================
+//
+// The exact variant names come from `luracs_core::theme::ColorScheme`. Assumed here
+// to match the Python `ColorSchemes` values: LibreOffice / Matplotlib /
+// Catppuccin. Adjust if your enum differs.
+pub(super) const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
+    [
+        (ColorScheme::LibreOffice, "LibreOffice"),
+        (ColorScheme::Mpl, "Matplotlib"),
+        (ColorScheme::Catppuccin, "Catppuccin"),
+    ]
+}
+
+impl DrawMode {
+    pub(super) const fn from_flags(pen: bool, brush: bool) -> Self {
+        match (pen, brush) {
+            (true, false) => Self::Pen,
+            (false, true) => Self::Brush,
+            _ => Self::Both, // covers (true, true) and the defensive (false, false)
+        }
+    }
+
+    pub(super) const fn to_flags(self) -> (bool, bool) {
+        match self {
+            Self::Pen => (true, false),
+            Self::Brush => (false, true),
+            Self::Both => (true, true),
+        }
+    }
 }
 
 impl SettingsDraft {

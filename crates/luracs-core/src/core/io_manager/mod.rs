@@ -30,6 +30,20 @@ use luracs_io::{
 };
 
 // ---------------------------------------------------------------------------
+// IOManager
+// ---------------------------------------------------------------------------
+
+pub struct IoManager {
+    pub file_index: FileIndex,
+    pub importer: Importer,
+    pub exporter: Exporter,
+    pub unique_instrument_library: InstrumentLibrary,
+    pub generic_instrument_library: InstrumentLibrary,
+    unique_instrument_library_dir: PathBuf,
+    events: VecDeque<IoManagerEvent>,
+}
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -60,20 +74,6 @@ pub enum IoManagerError {
 }
 
 pub type Result<T> = std::result::Result<T, IoManagerError>;
-
-// ---------------------------------------------------------------------------
-// IOManager
-// ---------------------------------------------------------------------------
-
-pub struct IoManager {
-    pub file_index: FileIndex,
-    pub importer: Importer,
-    pub exporter: Exporter,
-    pub unique_instrument_library: InstrumentLibrary,
-    pub generic_instrument_library: InstrumentLibrary,
-    unique_instrument_library_dir: PathBuf,
-    events: VecDeque<IoManagerEvent>,
-}
 
 /// Build the four library save callbacks (spectrum, ROI, unique, generic).
 pub fn library_save_fns(paths: &Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
@@ -121,45 +121,54 @@ pub fn library_save_fns(paths: &Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
 }
 
 impl IoManager {
-    /// Construct an [`IoManager`] from application [`Settings`].
-    pub fn from_settings(settings: &Settings) -> Self {
-        let (spectrum_save, roi_save, unique_save, generic_save) =
-            library_save_fns(&settings.paths);
-        Self::new(
-            &settings.paths.appdata,
-            settings.paths.last_opened_dir.clone(),
-            settings.plotting.tabbed_spectrum_view,
-            spectrum_save,
-            roi_save,
-            unique_save,
-            generic_save,
-        )
-    }
+    fn apply_to_instruments(
+        &mut self,
+        target_key: &str,
+        include_all_of_model: bool,
+        mut f: impl FnMut(&mut InstrumentLibrary, &str),
+    ) {
+        let model_matching = |lib: &InstrumentLibrary, model: &str| -> Vec<String> {
+            lib.get_instrument_names()
+                .into_iter()
+                .filter(|k| {
+                    lib.get_instrument_by_name(k)
+                        .is_some_and(|i| i.model() == model)
+                })
+                .collect()
+        };
 
-    pub fn new(
-        appdata: &Path,
-        last_opened_dir: PathBuf,
-        tabbed_spectrum_view: bool,
-        spectrum_save: SaveFn,
-        roi_save: SaveFn,
-        unique_instrument_save: SaveFn,
-        generic_instrument_save: SaveFn,
-    ) -> Self {
-        let file_index = FileIndex::new(
-            appdata,
-            spectrum_save,
-            roi_save,
-            unique_instrument_save,
-            generic_instrument_save,
-        );
-        Self {
-            file_index,
-            importer: Importer::new(last_opened_dir.clone(), tabbed_spectrum_view),
-            exporter: Exporter::new(last_opened_dir),
-            unique_instrument_library: InstrumentLibrary::new(LibraryKind::Unique),
-            generic_instrument_library: InstrumentLibrary::new(LibraryKind::Generic),
-            unique_instrument_library_dir: appdata.join("unique_instrument_library"),
-            events: VecDeque::new(),
+        if let Some(instr) = self
+            .unique_instrument_library
+            .get_instrument_by_name(target_key)
+        {
+            let model = instr.model().to_string();
+            let u_keys = if include_all_of_model {
+                model_matching(&self.unique_instrument_library, &model)
+            } else {
+                vec![target_key.to_string()]
+            };
+            for k in &u_keys {
+                f(&mut self.unique_instrument_library, k);
+            }
+            if include_all_of_model {
+                let g_keys = model_matching(&self.generic_instrument_library, &model);
+                for k in &g_keys {
+                    f(&mut self.generic_instrument_library, k);
+                }
+            }
+        } else if let Some(instr) = self
+            .generic_instrument_library
+            .get_instrument_by_name(target_key)
+        {
+            let model = instr.model().to_string();
+            let g_keys = if include_all_of_model {
+                model_matching(&self.generic_instrument_library, &model)
+            } else {
+                vec![target_key.to_string()]
+            };
+            for k in &g_keys {
+                f(&mut self.generic_instrument_library, k);
+            }
         }
     }
 
@@ -192,157 +201,19 @@ impl IoManager {
         }
     }
 
-    pub fn import_data_library(&mut self, zip_path: &Path, appdata: &Path) {
-        match self.importer.do_import_library(zip_path, appdata) {
-            Ok(()) => {
-                tracing::info!(path = %zip_path.display(), "Imported data library");
-                self.emit(IoManagerEvent::StatusMessage(
-                    "Imported data library".into(),
-                ));
-            }
-            Err(e) => {
-                tracing::error!(path = %zip_path.display(), error = %e, "Library import failed");
-                self.emit(IoManagerEvent::StatusMessage(format!(
-                    "Library import failed: {e}"
-                )));
-            }
-        }
-    }
-
-    pub fn import_driver_files(&self, files: &[PathBuf], library_dir: &Path) {
-        if let Err(e) = std::fs::create_dir_all(library_dir) {
-            tracing::error!("Could not create driver library: {e}");
-            return;
-        }
-        for src in files {
-            if !src.is_file() {
-                continue;
-            }
-            let Some(file_name) = src.file_name() else {
-                continue;
-            };
-            let dst = library_dir.join(file_name);
-            if let Err(e) = std::fs::copy(src, &dst) {
-                tracing::error!("Could not copy {}: {e}", src.display());
-            }
-        }
-    }
-
-    /// Drain startup file-index events and populate the instrument libraries.
-    pub fn load_indexed_instruments(&mut self) {
-        for ev in self.file_index.drain_events() {
-            if let FileIndexEvent::ItemAdded { which, path } = ev {
-                match which {
-                    IndexKind::UniqueInstrument => {
-                        if let Some(p) = self
-                            .file_index
-                            .unique_instrument
-                            .get(&path)
-                            .and_then(|f| f.as_xml())
-                        {
-                            let key = path.to_string_lossy().into_owned();
-                            drop(
-                                self.unique_instrument_library
-                                    .set_instrument_from_parser(&key, p),
-                            );
-                        }
-                    }
-                    IndexKind::GenericInstrument => {
-                        if let Some(p) = self
-                            .file_index
-                            .generic_instrument
-                            .get(&path)
-                            .and_then(|f| f.as_xml())
-                        {
-                            let key = path.to_string_lossy().into_owned();
-                            drop(
-                                self.generic_instrument_library
-                                    .set_instrument_from_parser(&key, p),
-                            );
-                        }
-                    }
-                    IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
-                }
-            }
-        }
-    }
-
-    /// React to file-index and spectrum instrument events.
-    pub fn handle_event(&mut self, event: &AppEvent) {
-        match event {
-            AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) => match which {
-                IndexKind::UniqueInstrument => {
-                    if let Some(p) = self
-                        .file_index
-                        .unique_instrument
-                        .get(path)
-                        .and_then(|f| f.as_xml())
-                    {
-                        let key = path.to_string_lossy().into_owned();
-                        drop(
-                            self.unique_instrument_library
-                                .set_instrument_from_parser(&key, p),
-                        );
-                    }
-                }
-                IndexKind::GenericInstrument => {
-                    if let Some(p) = self
-                        .file_index
-                        .generic_instrument
-                        .get(path)
-                        .and_then(|f| f.as_xml())
-                    {
-                        let key = path.to_string_lossy().into_owned();
-                        drop(
-                            self.generic_instrument_library
-                                .set_instrument_from_parser(&key, p),
-                        );
-                    }
-                }
-                IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
-            },
-            AppEvent::Spectrum(SpectrumManagerEvent::InstrumentDiscovered(instr)) => {
-                if self
-                    .unique_instrument_library
-                    .get_instrument_by_name(&instr.name)
-                    .is_some()
-                {
-                    return;
-                }
-                if let Err(e) = std::fs::create_dir_all(&self.unique_instrument_library_dir) {
-                    tracing::warn!("create unique_instrument_library_dir failed: {e}");
-                    return;
-                }
-                let file_path = self
-                    .unique_instrument_library_dir
-                    .join(&instr.name)
-                    .with_extension("xml");
-                let mut dummy = Spectrum::new(1, "Dummy");
-                dummy.instrument = Some(Arc::new((**instr).clone()));
-                if let Err(e) = luracs_io::N42Writer::new(
-                    &dummy,
-                    &file_path,
-                    luracs_io::WriteOptions {
-                        export_spectrum: false,
-                        export_rois: false,
-                        export_instrument: true,
-                        comment: None,
-                    },
-                )
-                .and_then(|w| w.write_out())
-                {
-                    tracing::warn!(instrument = %instr.name, "persist instrument failed: {e}");
-                    return;
-                }
-                if let Err(e) = self.unique_instrument_library.set_raw(
-                    file_path.to_string_lossy().into_owned(),
-                    Instrument::Unique((**instr).clone()),
-                ) {
-                    tracing::warn!(instrument = %instr.name, "register instrument failed: {e}");
-                }
-            }
-            _ => {}
-        }
+    /// Construct an [`IoManager`] from application [`Settings`].
+    pub fn from_settings(settings: &Settings) -> Self {
+        let (spectrum_save, roi_save, unique_save, generic_save) =
+            library_save_fns(&settings.paths);
+        Self::new(
+            &settings.paths.appdata,
+            settings.paths.last_opened_dir.clone(),
+            settings.plotting.tabbed_spectrum_view,
+            spectrum_save,
+            roi_save,
+            unique_save,
+            generic_save,
+        )
     }
 
     /// Execute an [`AppCommand`] targeting file indexing, persistence, or instrument libraries.
@@ -552,54 +423,183 @@ impl IoManager {
         }
     }
 
-    fn apply_to_instruments(
-        &mut self,
-        target_key: &str,
-        include_all_of_model: bool,
-        mut f: impl FnMut(&mut InstrumentLibrary, &str),
-    ) {
-        let model_matching = |lib: &InstrumentLibrary, model: &str| -> Vec<String> {
-            lib.get_instrument_names()
-                .into_iter()
-                .filter(|k| {
-                    lib.get_instrument_by_name(k)
-                        .is_some_and(|i| i.model() == model)
-                })
-                .collect()
-        };
-
-        if let Some(instr) = self
-            .unique_instrument_library
-            .get_instrument_by_name(target_key)
-        {
-            let model = instr.model().to_string();
-            let u_keys = if include_all_of_model {
-                model_matching(&self.unique_instrument_library, &model)
-            } else {
-                vec![target_key.to_string()]
-            };
-            for k in &u_keys {
-                f(&mut self.unique_instrument_library, k);
-            }
-            if include_all_of_model {
-                let g_keys = model_matching(&self.generic_instrument_library, &model);
-                for k in &g_keys {
-                    f(&mut self.generic_instrument_library, k);
+    /// React to file-index and spectrum instrument events.
+    pub fn handle_event(&mut self, event: &AppEvent) {
+        match event {
+            AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) => match which {
+                IndexKind::UniqueInstrument => {
+                    if let Some(p) = self
+                        .file_index
+                        .unique_instrument
+                        .get(path)
+                        .and_then(|f| f.as_xml())
+                    {
+                        let key = path.to_string_lossy().into_owned();
+                        drop(
+                            self.unique_instrument_library
+                                .set_instrument_from_parser(&key, p),
+                        );
+                    }
+                }
+                IndexKind::GenericInstrument => {
+                    if let Some(p) = self
+                        .file_index
+                        .generic_instrument
+                        .get(path)
+                        .and_then(|f| f.as_xml())
+                    {
+                        let key = path.to_string_lossy().into_owned();
+                        drop(
+                            self.generic_instrument_library
+                                .set_instrument_from_parser(&key, p),
+                        );
+                    }
+                }
+                IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
+            },
+            AppEvent::Spectrum(SpectrumManagerEvent::InstrumentDiscovered(instr)) => {
+                if self
+                    .unique_instrument_library
+                    .get_instrument_by_name(&instr.name)
+                    .is_some()
+                {
+                    return;
+                }
+                if let Err(e) = std::fs::create_dir_all(&self.unique_instrument_library_dir) {
+                    tracing::warn!("create unique_instrument_library_dir failed: {e}");
+                    return;
+                }
+                let file_path = self
+                    .unique_instrument_library_dir
+                    .join(&instr.name)
+                    .with_extension("xml");
+                let mut dummy = Spectrum::new(1, "Dummy");
+                dummy.instrument = Some(Arc::new((**instr).clone()));
+                if let Err(e) = luracs_io::N42Writer::new(
+                    &dummy,
+                    &file_path,
+                    luracs_io::WriteOptions {
+                        export_spectrum: false,
+                        export_rois: false,
+                        export_instrument: true,
+                        comment: None,
+                    },
+                )
+                .and_then(|w| w.write_out())
+                {
+                    tracing::warn!(instrument = %instr.name, "persist instrument failed: {e}");
+                    return;
+                }
+                if let Err(e) = self.unique_instrument_library.set_raw(
+                    file_path.to_string_lossy().into_owned(),
+                    Instrument::Unique((**instr).clone()),
+                ) {
+                    tracing::warn!(instrument = %instr.name, "register instrument failed: {e}");
                 }
             }
-        } else if let Some(instr) = self
-            .generic_instrument_library
-            .get_instrument_by_name(target_key)
-        {
-            let model = instr.model().to_string();
-            let g_keys = if include_all_of_model {
-                model_matching(&self.generic_instrument_library, &model)
-            } else {
-                vec![target_key.to_string()]
-            };
-            for k in &g_keys {
-                f(&mut self.generic_instrument_library, k);
+            _ => {}
+        }
+    }
+
+    pub fn import_data_library(&mut self, zip_path: &Path, appdata: &Path) {
+        match self.importer.do_import_library(zip_path, appdata) {
+            Ok(()) => {
+                tracing::info!(path = %zip_path.display(), "Imported data library");
+                self.emit(IoManagerEvent::StatusMessage(
+                    "Imported data library".into(),
+                ));
             }
+            Err(e) => {
+                tracing::error!(path = %zip_path.display(), error = %e, "Library import failed");
+                self.emit(IoManagerEvent::StatusMessage(format!(
+                    "Library import failed: {e}"
+                )));
+            }
+        }
+    }
+
+    pub fn import_driver_files(&self, files: &[PathBuf], library_dir: &Path) {
+        if let Err(e) = std::fs::create_dir_all(library_dir) {
+            tracing::error!("Could not create driver library: {e}");
+            return;
+        }
+        for src in files {
+            if !src.is_file() {
+                continue;
+            }
+            let Some(file_name) = src.file_name() else {
+                continue;
+            };
+            let dst = library_dir.join(file_name);
+            if let Err(e) = std::fs::copy(src, &dst) {
+                tracing::error!("Could not copy {}: {e}", src.display());
+            }
+        }
+    }
+
+    /// Drain startup file-index events and populate the instrument libraries.
+    pub fn load_indexed_instruments(&mut self) {
+        for ev in self.file_index.drain_events() {
+            if let FileIndexEvent::ItemAdded { which, path } = ev {
+                match which {
+                    IndexKind::UniqueInstrument => {
+                        if let Some(p) = self
+                            .file_index
+                            .unique_instrument
+                            .get(&path)
+                            .and_then(|f| f.as_xml())
+                        {
+                            let key = path.to_string_lossy().into_owned();
+                            drop(
+                                self.unique_instrument_library
+                                    .set_instrument_from_parser(&key, p),
+                            );
+                        }
+                    }
+                    IndexKind::GenericInstrument => {
+                        if let Some(p) = self
+                            .file_index
+                            .generic_instrument
+                            .get(&path)
+                            .and_then(|f| f.as_xml())
+                        {
+                            let key = path.to_string_lossy().into_owned();
+                            drop(
+                                self.generic_instrument_library
+                                    .set_instrument_from_parser(&key, p),
+                            );
+                        }
+                    }
+                    IndexKind::Spectrum | IndexKind::Spectrogram | IndexKind::Roi => {}
+                }
+            }
+        }
+    }
+
+    pub fn new(
+        appdata: &Path,
+        last_opened_dir: PathBuf,
+        tabbed_spectrum_view: bool,
+        spectrum_save: SaveFn,
+        roi_save: SaveFn,
+        unique_instrument_save: SaveFn,
+        generic_instrument_save: SaveFn,
+    ) -> Self {
+        let file_index = FileIndex::new(
+            appdata,
+            spectrum_save,
+            roi_save,
+            unique_instrument_save,
+            generic_instrument_save,
+        );
+        Self {
+            file_index,
+            importer: Importer::new(last_opened_dir.clone(), tabbed_spectrum_view),
+            exporter: Exporter::new(last_opened_dir),
+            unique_instrument_library: InstrumentLibrary::new(LibraryKind::Unique),
+            generic_instrument_library: InstrumentLibrary::new(LibraryKind::Generic),
+            unique_instrument_library_dir: appdata.join("unique_instrument_library"),
+            events: VecDeque::new(),
         }
     }
 }

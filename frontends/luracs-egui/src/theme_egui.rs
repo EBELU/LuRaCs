@@ -8,45 +8,47 @@ use luracs_ui_theme::{
     resolve_tokens_with_density, tokens_from_custom_colors,
 };
 
-pub trait ToEguiColor {
-    fn to_egui(self) -> egui::Color32;
-}
-
-impl ToEguiColor for Color {
-    fn to_egui(self) -> egui::Color32 {
-        egui::Color32::from_rgba_unmultiplied(self.r, self.g, self.b, self.a)
-    }
+/// Canonical Craft appearance configuration derived from `luracs_core::settings::Theme`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CraftAppearance {
+    pub scheme: Scheme,
+    pub brightness: Option<Brightness>,
+    pub density: Density,
 }
 
 pub trait FromEguiColor {
     fn to_domain(self) -> Color;
 }
 
-impl FromEguiColor for egui::Color32 {
-    fn to_domain(self) -> Color {
-        let [r, g, b, a] = self.to_srgba_unmultiplied();
-        Color::from_rgba_unmultiplied(r, g, b, a)
-    }
+pub trait ResolvedPlotColorsExt {
+    fn apply_to(&self, plot: &mut rsplot::Plot1D);
+}
+
+pub trait ToEguiColor {
+    fn to_egui(self) -> egui::Color32;
 }
 
 pub trait ToEguiStroke {
     fn to_egui(self) -> egui::Stroke;
 }
 
-impl ToEguiStroke for Stroke {
-    fn to_egui(self) -> egui::Stroke {
-        egui::Stroke::new(self.width, self.color.to_egui())
-    }
-}
-
-pub trait ResolvedPlotColorsExt {
-    fn apply_to(&self, plot: &mut rsplot::Plot1D);
-}
-
-impl ResolvedPlotColorsExt for ResolvedPlotColors {
-    fn apply_to(&self, plot: &mut rsplot::Plot1D) {
-        apply_plot_colors(self, plot);
-    }
+/// Apply `appearance` and `font_size` to `ctx`, using `theme_def` when
+/// `appearance.brightness` is `None` or the resolved Craft palette when a
+/// brightness override is set.
+pub fn apply_appearance(
+    ctx: &egui::Context,
+    theme_def: &ThemeDefinition,
+    appearance: CraftAppearance,
+    font_size: f32,
+) {
+    let tokens = appearance.brightness.map_or_else(
+        || {
+            tokens_from_theme_with_scheme(theme_def, appearance.scheme)
+                .with_density(appearance.density)
+        },
+        |tone| resolve_tokens_with_density(appearance.scheme, tone, appearance.density),
+    );
+    apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 
 /// Apply a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
@@ -60,41 +62,37 @@ pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D)
     plot.set_background_colors(colors.background.to_egui(), colors.background.to_egui());
 }
 
-/// Canonical Craft appearance configuration derived from `luracs_core::settings::Theme`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CraftAppearance {
-    pub scheme: Scheme,
-    pub brightness: Option<Brightness>,
-    pub density: Density,
+/// Apply persisted Craft appearance and font size from `theme_settings`
+/// together with `theme_def` to `ctx` on application startup.
+pub fn apply_startup_theme(
+    ctx: &egui::Context,
+    theme_def: &ThemeDefinition,
+    theme_settings: &luracs_core::settings::Theme,
+) {
+    apply_appearance(
+        ctx,
+        theme_def,
+        CraftAppearance::from_theme_settings(theme_settings),
+        theme_settings.font_size as f32,
+    );
 }
 
-impl CraftAppearance {
-    /// Parse a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
-    #[must_use]
-    pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
-        Self {
-            scheme: parse_craft_scheme(theme.craft_scheme.as_deref()),
-            brightness: parse_craft_brightness(theme.craft_brightness.as_deref()),
-            density: parse_craft_density(theme.craft_density.as_deref()),
-        }
-    }
-
-    /// Persist this [`CraftAppearance`] back into [`luracs_core::settings::Theme`].
-    pub fn write_to_theme_settings(&self, theme: &mut luracs_core::settings::Theme) {
-        theme.craft_scheme = Some(format_craft_scheme(self.scheme).to_owned());
-        theme.craft_brightness = format_craft_brightness(self.brightness).map(str::to_owned);
-        theme.craft_density = Some(format_craft_density(self.density).to_owned());
-    }
-}
-
-/// Parse a persisted Craft surface scheme string (`"flat"` | `"quiet"`), defaulting to
-/// [`Scheme::Flat`] when absent or unrecognised.
+/// Format an optional Craft [`Brightness`] override for persistence in `settings.json`.
 #[must_use]
-pub fn parse_craft_scheme(raw: Option<&str>) -> Scheme {
-    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("quiet") => Scheme::Quiet,
-        _ => Scheme::Flat,
+pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&'static str> {
+    match brightness {
+        Some(Brightness::Dark) => Some("dark"),
+        Some(Brightness::MediumDark) => Some("medium_dark"),
+        Some(Brightness::MediumLight) => Some("medium_light"),
+        Some(Brightness::Light) => Some("light"),
+        None => None,
     }
+}
+
+/// Format a Craft UI [`Density`] for persistence in `settings.json`.
+#[must_use]
+pub const fn format_craft_density(density: Density) -> &'static str {
+    density.slug()
 }
 
 /// Format a Craft surface [`Scheme`] for persistence in `settings.json`.
@@ -119,18 +117,6 @@ pub fn parse_craft_brightness(raw: Option<&str>) -> Option<Brightness> {
     }
 }
 
-/// Format an optional Craft [`Brightness`] override for persistence in `settings.json`.
-#[must_use]
-pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&'static str> {
-    match brightness {
-        Some(Brightness::Dark) => Some("dark"),
-        Some(Brightness::MediumDark) => Some("medium_dark"),
-        Some(Brightness::MediumLight) => Some("medium_light"),
-        Some(Brightness::Light) => Some("light"),
-        None => None,
-    }
-}
-
 /// Parse a persisted Craft UI density string (`"compact"` | `"comfortable"`), defaulting to
 /// [`Density::Comfortable`] when absent or unrecognised.
 #[must_use]
@@ -141,44 +127,14 @@ pub fn parse_craft_density(raw: Option<&str>) -> Density {
     }
 }
 
-/// Format a Craft UI [`Density`] for persistence in `settings.json`.
+/// Parse a persisted Craft surface scheme string (`"flat"` | `"quiet"`), defaulting to
+/// [`Scheme::Flat`] when absent or unrecognised.
 #[must_use]
-pub const fn format_craft_density(density: Density) -> &'static str {
-    density.slug()
-}
-
-/// Apply `appearance` and `font_size` to `ctx`, using `theme_def` when
-/// `appearance.brightness` is `None` or the resolved Craft palette when a
-/// brightness override is set.
-pub fn apply_appearance(
-    ctx: &egui::Context,
-    theme_def: &ThemeDefinition,
-    appearance: CraftAppearance,
-    font_size: f32,
-) {
-    let tokens = appearance.brightness.map_or_else(
-        || {
-            tokens_from_theme_with_scheme(theme_def, appearance.scheme)
-                .with_density(appearance.density)
-        },
-        |tone| resolve_tokens_with_density(appearance.scheme, tone, appearance.density),
-    );
-    apply_tokens_to_ctx(ctx, &tokens, font_size);
-}
-
-/// Apply persisted Craft appearance and font size from `theme_settings`
-/// together with `theme_def` to `ctx` on application startup.
-pub fn apply_startup_theme(
-    ctx: &egui::Context,
-    theme_def: &ThemeDefinition,
-    theme_settings: &luracs_core::settings::Theme,
-) {
-    apply_appearance(
-        ctx,
-        theme_def,
-        CraftAppearance::from_theme_settings(theme_settings),
-        theme_settings.font_size as f32,
-    );
+pub fn parse_craft_scheme(raw: Option<&str>) -> Scheme {
+    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("quiet") => Scheme::Quiet,
+        _ => Scheme::Flat,
+    }
 }
 
 /// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`] using an explicit [`Scheme`].
@@ -205,47 +161,55 @@ pub fn tokens_from_theme_with_scheme(theme: &ThemeDefinition, scheme: Scheme) ->
     )
 }
 
+impl ToEguiColor for Color {
+    fn to_egui(self) -> egui::Color32 {
+        egui::Color32::from_rgba_unmultiplied(self.r, self.g, self.b, self.a)
+    }
+}
+
+impl CraftAppearance {
+    /// Parse a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
+    #[must_use]
+    pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
+        Self {
+            scheme: parse_craft_scheme(theme.craft_scheme.as_deref()),
+            brightness: parse_craft_brightness(theme.craft_brightness.as_deref()),
+            density: parse_craft_density(theme.craft_density.as_deref()),
+        }
+    }
+
+    /// Persist this [`CraftAppearance`] back into [`luracs_core::settings::Theme`].
+    pub fn write_to_theme_settings(&self, theme: &mut luracs_core::settings::Theme) {
+        theme.craft_scheme = Some(format_craft_scheme(self.scheme).to_owned());
+        theme.craft_brightness = format_craft_brightness(self.brightness).map(str::to_owned);
+        theme.craft_density = Some(format_craft_density(self.density).to_owned());
+    }
+}
+
+impl ResolvedPlotColorsExt for ResolvedPlotColors {
+    fn apply_to(&self, plot: &mut rsplot::Plot1D) {
+        apply_plot_colors(self, plot);
+    }
+}
+
+impl ToEguiStroke for Stroke {
+    fn to_egui(self) -> egui::Stroke {
+        egui::Stroke::new(self.width, self.color.to_egui())
+    }
+}
+
+impl FromEguiColor for egui::Color32 {
+    fn to_domain(self) -> Color {
+        let [r, g, b, a] = self.to_srgba_unmultiplied();
+        Color::from_rgba_unmultiplied(r, g, b, a)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use luracs_core::theme::{catppuccin_latte, catppuccin_mocha};
     use luracs_ui_theme::tokens_from_ctx;
-
-    #[test]
-    fn color_and_stroke_roundtrip_between_domain_and_egui() {
-        let opaque = Color::from_rgb(12, 34, 56);
-        assert_eq!(opaque.to_egui().to_domain(), opaque);
-
-        // Translucent colors undergo 8-bit premultiply/unpremultiply in egui::Color32,
-        // so each RGB channel stays within 1 step of the original (not darkened by a/255).
-        let translucent = Color::from_rgba_unmultiplied(120, 180, 240, 128);
-        let rt = translucent.to_egui().to_domain();
-        assert_eq!(rt.a, 128);
-        assert!(rt.r.abs_diff(translucent.r) <= 1);
-        assert!(rt.g.abs_diff(translucent.g) <= 1);
-        assert!(rt.b.abs_diff(translucent.b) <= 1);
-
-        let stroke = Stroke::new(1.5, Color::RED).to_egui();
-        assert_eq!(stroke.width, 1.5);
-        assert_eq!(stroke.color, Color::RED.to_egui());
-    }
-
-    #[test]
-    fn build_visuals_reflects_dark_and_light_theme_variants() {
-        let dark = catppuccin_mocha();
-        let dark_v =
-            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&dark, Scheme::Flat));
-        assert!(dark_v.dark_mode);
-        assert_eq!(dark_v.panel_fill, dark.colors.background.to_egui());
-        assert_eq!(dark_v.override_text_color, Some(dark.colors.text.to_egui()));
-        assert_eq!(dark_v.error_fg_color, dark.colors.error.to_egui());
-
-        let light = catppuccin_latte();
-        let light_v =
-            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&light, Scheme::Flat));
-        assert!(!light_v.dark_mode);
-        assert_eq!(light_v.panel_fill, light.colors.background.to_egui());
-    }
 
     #[test]
     fn apply_appearance_populates_craft_tokens_zero_shadow_and_thin_scrollbars() {
@@ -257,7 +221,10 @@ mod tests {
         assert!(tokens.dark_mode);
         assert_eq!(tokens.scheme, Scheme::Flat);
         assert_eq!(tokens.density, Density::Comfortable);
-        assert_eq!(tokens.colors.surface.panel, dark.colors.background.to_egui());
+        assert_eq!(
+            tokens.colors.surface.panel,
+            dark.colors.background.to_egui()
+        );
         assert_eq!(tokens.colors.accent.accent, dark.colors.accent.to_egui());
         assert_eq!(tokens.typography.body, 14.0);
 
@@ -301,7 +268,10 @@ mod tests {
         assert!(!tokens.dark_mode);
         assert_eq!(tokens.scheme, Scheme::Quiet);
         assert_eq!(tokens.density, Density::Compact);
-        assert_eq!(tokens.colors.surface.panel, light.colors.background.to_egui());
+        assert_eq!(
+            tokens.colors.surface.panel,
+            light.colors.background.to_egui()
+        );
 
         // Brightness override applies resolved Craft palette regardless of ThemeDefinition.
         let override_light = CraftAppearance {
@@ -318,9 +288,48 @@ mod tests {
     }
 
     #[test]
+    fn build_visuals_reflects_dark_and_light_theme_variants() {
+        let dark = catppuccin_mocha();
+        let dark_v =
+            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&dark, Scheme::Flat));
+        assert!(dark_v.dark_mode);
+        assert_eq!(dark_v.panel_fill, dark.colors.background.to_egui());
+        assert_eq!(dark_v.override_text_color, Some(dark.colors.text.to_egui()));
+        assert_eq!(dark_v.error_fg_color, dark.colors.error.to_egui());
+
+        let light = catppuccin_latte();
+        let light_v =
+            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&light, Scheme::Flat));
+        assert!(!light_v.dark_mode);
+        assert_eq!(light_v.panel_fill, light.colors.background.to_egui());
+    }
+
+    #[test]
+    fn color_and_stroke_roundtrip_between_domain_and_egui() {
+        let opaque = Color::from_rgb(12, 34, 56);
+        assert_eq!(opaque.to_egui().to_domain(), opaque);
+
+        // Translucent colors undergo 8-bit premultiply/unpremultiply in egui::Color32,
+        // so each RGB channel stays within 1 step of the original (not darkened by a/255).
+        let translucent = Color::from_rgba_unmultiplied(120, 180, 240, 128);
+        let rt = translucent.to_egui().to_domain();
+        assert_eq!(rt.a, 128);
+        assert!(rt.r.abs_diff(translucent.r) <= 1);
+        assert!(rt.g.abs_diff(translucent.g) <= 1);
+        assert!(rt.b.abs_diff(translucent.b) <= 1);
+
+        let stroke = Stroke::new(1.5, Color::RED).to_egui();
+        assert_eq!(stroke.width, 1.5);
+        assert_eq!(stroke.color, Color::RED.to_egui());
+    }
+
+    #[test]
     fn craft_appearance_settings_roundtrip_and_startup_restore() {
         for scheme in Scheme::ALL {
-            assert_eq!(parse_craft_scheme(Some(format_craft_scheme(scheme))), scheme);
+            assert_eq!(
+                parse_craft_scheme(Some(format_craft_scheme(scheme))),
+                scheme
+            );
         }
         assert_eq!(parse_craft_scheme(None), Scheme::Flat);
         assert_eq!(parse_craft_scheme(Some("unknown")), Scheme::Flat);
@@ -356,10 +365,7 @@ mod tests {
         assert_eq!(theme_cfg.craft_scheme.as_deref(), Some("quiet"));
         assert_eq!(theme_cfg.craft_brightness.as_deref(), Some("medium_dark"));
         assert_eq!(theme_cfg.craft_density.as_deref(), Some("compact"));
-        assert_eq!(
-            CraftAppearance::from_theme_settings(&theme_cfg),
-            appearance
-        );
+        assert_eq!(CraftAppearance::from_theme_settings(&theme_cfg), appearance);
 
         // Startup restoration: Quiet + MediumDark + Compact
         let dark_def = catppuccin_mocha();

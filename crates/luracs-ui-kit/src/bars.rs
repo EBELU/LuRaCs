@@ -9,6 +9,13 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use crate::widgets::BadgeTone;
 
+/// Crisp Craft chrome bar with hairline edge divider.
+#[derive(Clone, Copy, Debug)]
+pub struct Bar {
+    id: Id,
+    kind: BarKind,
+}
+
 /// Semantic kind of a Craft [`Bar`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BarKind {
@@ -20,23 +27,23 @@ pub enum BarKind {
     Status,
 }
 
-/// Crisp Craft chrome bar with hairline edge divider.
-#[derive(Clone, Copy, Debug)]
-pub struct Bar {
-    id: Id,
-    kind: BarKind,
+/// Compact status pill with an optional colored indicator dot and text.
+#[derive(Clone, Debug)]
+pub struct StatusPill {
+    text: String,
+    dot: Option<Color32>,
+    tone: Option<BadgeTone>,
+    clickable: bool,
+}
+
+/// Compact label + monospace value readout for [`BarKind::Status`] bars.
+#[derive(Clone, Debug)]
+pub struct StatusReadout {
+    label: String,
+    value: String,
 }
 
 impl Bar {
-    /// Create a new chrome bar with the given `id_salt` and [`BarKind`].
-    #[must_use]
-    pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, kind: BarKind) -> Self {
-        Self {
-            id: Id::unique(id_salt),
-            kind,
-        }
-    }
-
     /// Resolve the nominal height for this bar kind from the active tokens.
     #[must_use]
     pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
@@ -72,12 +79,17 @@ impl Bar {
         }
     }
 
+    /// Create a new chrome bar with the given `id_salt` and [`BarKind`].
+    #[must_use]
+    pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, kind: BarKind) -> Self {
+        Self {
+            id: Id::unique(id_salt),
+            kind,
+        }
+    }
+
     /// Render the bar into `ui` and invoke `add_contents` in a horizontally centered row.
-    pub fn show<R>(
-        self,
-        ui: &mut Ui,
-        add_contents: impl FnOnce(&mut Ui) -> R,
-    ) -> InnerResponse<R> {
+    pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
         let tokens = tokens_from_ctx(ui.ctx());
         let height = self.height(&tokens);
         let width = ui.available_width().max(1.0);
@@ -105,7 +117,10 @@ impl Bar {
         let pad_x = tokens.size.pad_md;
         let inner_rect = Rect::from_min_max(
             Pos2::new(rect.left() + pad_x, rect.top() + 1.0),
-            Pos2::new((rect.right() - pad_x).max(rect.left() + pad_x), rect.bottom() - 1.0),
+            Pos2::new(
+                (rect.right() - pad_x).max(rect.left() + pad_x),
+                rect.bottom() - 1.0,
+            ),
         );
 
         let mut child_ui = ui.new_child(
@@ -121,100 +136,12 @@ impl Bar {
     }
 }
 
-/// Compact label + monospace value readout for [`BarKind::Status`] bars.
-#[derive(Clone, Debug)]
-pub struct StatusReadout {
-    label: String,
-    value: String,
-}
-
-impl StatusReadout {
-    /// Create a status readout with `label` and monospace `value`.
-    #[must_use]
-    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            value: value.into(),
-        }
-    }
-
-    /// Render the readout into `ui`.
-    pub fn show(self, ui: &mut Ui) -> Response {
-        let tokens = tokens_from_ctx(ui.ctx());
-        let label_font = FontId::proportional(tokens.typography.small);
-        let value_font = FontId::monospace(tokens.typography.small);
-
-        let label_galley = ui.painter().layout_no_wrap(
-            self.label.clone(),
-            label_font.clone(),
-            tokens.colors.text.muted,
-        );
-        let value_galley = ui.painter().layout_no_wrap(
-            self.value.clone(),
-            value_font.clone(),
-            tokens.colors.text.primary,
-        );
-
-        let gap = if self.label.is_empty() {
-            0.0
-        } else {
-            tokens.size.gap_xs
-        };
-        let width = label_galley.size().x + gap + value_galley.size().x;
-        let height = label_galley.size().y.max(value_galley.size().y).max(16.0);
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-        response.widget_info(|| {
-            let text = if self.label.is_empty() {
-                self.value.clone()
-            } else {
-                format!("{}: {}", self.label, self.value)
-            };
-            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text)
-        });
-
-        if ui.is_rect_visible(rect) {
-            let cy = rect.center().y;
-            if !self.label.is_empty() {
-                ui.painter().text(
-                    Pos2::new(rect.left(), cy),
-                    Align2::LEFT_CENTER,
-                    self.label,
-                    label_font,
-                    tokens.colors.text.muted,
-                );
-            }
-            ui.painter().text(
-                Pos2::new(rect.left() + label_galley.size().x + gap, cy),
-                Align2::LEFT_CENTER,
-                self.value,
-                value_font,
-                tokens.colors.text.primary,
-            );
-        }
-
-        response
-    }
-}
-
-/// Compact status pill with an optional colored indicator dot and text.
-#[derive(Clone, Debug)]
-pub struct StatusPill {
-    text: String,
-    dot: Option<Color32>,
-    tone: Option<BadgeTone>,
-    clickable: bool,
-}
-
 impl StatusPill {
-    /// Create a status pill with `text` and no dot.
+    /// Make the pill clickable with subtle hover/pressed background feedback.
     #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            dot: None,
-            tone: None,
-            clickable: false,
-        }
+    pub const fn clickable(mut self, clickable: bool) -> Self {
+        self.clickable = clickable;
+        self
     }
 
     /// Set an explicit indicator dot color.
@@ -224,18 +151,15 @@ impl StatusPill {
         self
     }
 
-    /// Set a semantic [`BadgeTone`] for the pill background and dot.
+    /// Create a status pill with `text` and no dot.
     #[must_use]
-    pub const fn tone(mut self, tone: BadgeTone) -> Self {
-        self.tone = Some(tone);
-        self
-    }
-
-    /// Make the pill clickable with subtle hover/pressed background feedback.
-    #[must_use]
-    pub const fn clickable(mut self, clickable: bool) -> Self {
-        self.clickable = clickable;
-        self
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            dot: None,
+            tone: None,
+            clickable: false,
+        }
     }
 
     /// Render the status pill into `ui`.
@@ -324,6 +248,81 @@ impl StatusPill {
                 self.text,
                 font,
                 fg,
+            );
+        }
+
+        response
+    }
+
+    /// Set a semantic [`BadgeTone`] for the pill background and dot.
+    #[must_use]
+    pub const fn tone(mut self, tone: BadgeTone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+}
+
+impl StatusReadout {
+    /// Create a status readout with `label` and monospace `value`.
+    #[must_use]
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Render the readout into `ui`.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let tokens = tokens_from_ctx(ui.ctx());
+        let label_font = FontId::proportional(tokens.typography.small);
+        let value_font = FontId::monospace(tokens.typography.small);
+
+        let label_galley = ui.painter().layout_no_wrap(
+            self.label.clone(),
+            label_font.clone(),
+            tokens.colors.text.muted,
+        );
+        let value_galley = ui.painter().layout_no_wrap(
+            self.value.clone(),
+            value_font.clone(),
+            tokens.colors.text.primary,
+        );
+
+        let gap = if self.label.is_empty() {
+            0.0
+        } else {
+            tokens.size.gap_xs
+        };
+        let width = label_galley.size().x + gap + value_galley.size().x;
+        let height = label_galley.size().y.max(value_galley.size().y).max(16.0);
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        response.widget_info(|| {
+            let text = if self.label.is_empty() {
+                self.value.clone()
+            } else {
+                format!("{}: {}", self.label, self.value)
+            };
+            egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text)
+        });
+
+        if ui.is_rect_visible(rect) {
+            let cy = rect.center().y;
+            if !self.label.is_empty() {
+                ui.painter().text(
+                    Pos2::new(rect.left(), cy),
+                    Align2::LEFT_CENTER,
+                    self.label,
+                    label_font,
+                    tokens.colors.text.muted,
+                );
+            }
+            ui.painter().text(
+                Pos2::new(rect.left() + label_galley.size().x + gap, cy),
+                Align2::LEFT_CENTER,
+                self.value,
+                value_font,
+                tokens.colors.text.primary,
             );
         }
 

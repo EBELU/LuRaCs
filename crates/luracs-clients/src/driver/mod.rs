@@ -19,10 +19,109 @@ use crate::device_wrapper_base::{
 use crate::devices::DeviceKind;
 use crate::gps::GpsData;
 use crate::link::LinkError;
-pub use helpers::{
-    HvRampingGuard, compute_dead_time_pct, scale_dose_rate_to_micro_sv_per_hour,
-};
+pub use helpers::{HvRampingGuard, compute_dead_time_pct, scale_dose_rate_to_micro_sv_per_hour};
 pub use rate_estimator::CpsEstimator;
+
+/// Clean protocol driver interface.
+#[async_trait]
+pub trait DeviceDriver: Send + Sync {
+    /// Apply a single hardware setting by [`SettingDescriptor::id`].
+    ///
+    /// Default implementation routes standard HV/amplifier and calibration IDs
+    /// to [`Self::hv_control`] and [`Self::set_calibration`].
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("hv_enabled", SettingValue::Bool(enabled)) => match self.hv_control() {
+                Some(hv) => hv.set_hv_enabled(enabled).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("hv_volts", SettingValue::Float(v)) => match self.hv_control() {
+                Some(hv) => hv.set_hv(v).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("fine_gain", SettingValue::Float(g)) => match self.hv_control() {
+                Some(hv) => hv.set_fine_gain(g).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("lld", SettingValue::Float(v)) => match self.hv_control() {
+                Some(hv) => hv.set_lld(v).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("lld", SettingValue::Int(v)) => match self.hv_control() {
+                Some(hv) => hv.set_lld(v as f64).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("uld", SettingValue::Float(v)) => match self.hv_control() {
+                Some(hv) => hv.set_uld(v).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("uld", SettingValue::Int(v)) => match self.hv_control() {
+                Some(hv) => hv.set_uld(v as f64).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("calibration", SettingValue::CalibrationPoly(coeffs)) => {
+                self.set_calibration(&coeffs).await
+            }
+            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
+        }
+    }
+
+    /// Access to HV control interface if supported by this instrument.
+    fn hv_control(&self) -> Option<&dyn HvControl> {
+        None
+    }
+
+    /// Device metadata (name, model, channel count, etc.).
+    fn info(&self) -> DeviceInfo;
+
+    // --- State Recovery ---
+
+    /// Called by the `DeviceRunner` after the underlying `DeviceLink` successfully
+    /// reconnects. Re-syncs sequence numbers, re-enables acquisition, etc.
+    async fn on_reconnect(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    /// Optional GPS data if the instrument has an onboard GPS receiver
+    /// (e.g. Detective X, IdentiFinder).
+    async fn read_gps(&self) -> Option<GpsData> {
+        None
+    }
+
+    // --- Core Telemetry I/O ---
+
+    /// Retrieve the latest real-time measurements (CPS, Dose Rate).
+    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError>;
+
+    /// Read current hardware setting values (keyed by [`SettingDescriptor::id`]).
+    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        Ok(HashMap::new())
+    }
+
+    /// Retrieve the current spectrum.
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError>;
+
+    /// Retrieve the latest status package (battery, temperature, voltage).
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError>;
+
+    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    async fn set_calibration(&self, _coeffs: &[f64]) -> Result<(), DeviceError> {
+        Err(DeviceError::NotSupported("calibration write"))
+    }
+
+    // --- Lifecycle and Acquisition Hooks ---
+
+    async fn start_acquisition(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
 
 /// Errors arising during protocol parsing or command processing.
 #[derive(Debug, Error)]
@@ -53,6 +152,45 @@ pub struct DeviceInfo {
     pub connection_type: ConnectionType,
     pub supported_settings: Vec<SupportedSetting>,
     pub settings_schema: Vec<SettingDescriptor>,
+}
+
+// ---------------------------------------------------------------------------
+// Example concrete driver (skeleton)
+// ---------------------------------------------------------------------------
+
+/// Bare-minimum concrete `DeviceDriver`, useful as a test driver and template.
+pub struct DummyDevice {
+    name: String,
+    connection: ConnectionType,
+    connected_timestamp: f64,
+}
+
+/// Control interface for instruments with adjustable High Voltage and Analog Front-End
+/// (e.g. digiBase, digiDART).
+#[async_trait]
+pub trait HvControl: Send + Sync {
+    async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError>;
+    async fn set_hv(&self, volts: f64) -> Result<(), DeviceError>;
+
+    async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError>;
+    async fn set_lld(&self, lld: f64) -> Result<(), DeviceError>;
+    async fn set_uld(&self, uld: f64) -> Result<(), DeviceError>;
+}
+
+/// Build a polynomial energy calibration [`SettingDescriptor`].
+#[must_use]
+pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
+    let mut default_coeffs = vec![0.0; degree + 1];
+    if default_coeffs.len() > 1 {
+        default_coeffs[1] = 1.0;
+    }
+    SettingDescriptor {
+        id: "calibration",
+        group: "Calibration",
+        label: "Energy Calibration",
+        kind: SettingKind::CalibrationPoly { degree },
+        default_value: SettingValue::CalibrationPoly(default_coeffs),
+    }
 }
 
 /// Build the standard HV & Amplifier [`SettingDescriptor`] list with hardware-specific ranges.
@@ -121,145 +259,6 @@ pub fn hv_and_amp_schema(
     ]
 }
 
-/// Build a polynomial energy calibration [`SettingDescriptor`].
-#[must_use]
-pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
-    let mut default_coeffs = vec![0.0; degree + 1];
-    if default_coeffs.len() > 1 {
-        default_coeffs[1] = 1.0;
-    }
-    SettingDescriptor {
-        id: "calibration",
-        group: "Calibration",
-        label: "Energy Calibration",
-        kind: SettingKind::CalibrationPoly { degree },
-        default_value: SettingValue::CalibrationPoly(default_coeffs),
-    }
-}
-
-/// Control interface for instruments with adjustable High Voltage and Analog Front-End
-/// (e.g. digiBase, digiDART).
-#[async_trait]
-pub trait HvControl: Send + Sync {
-    async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError>;
-    async fn set_hv(&self, volts: f64) -> Result<(), DeviceError>;
-    async fn set_lld(&self, lld: f64) -> Result<(), DeviceError>;
-    async fn set_uld(&self, uld: f64) -> Result<(), DeviceError>;
-    async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError>;
-}
-
-/// Clean protocol driver interface.
-#[async_trait]
-pub trait DeviceDriver: Send + Sync {
-    /// Device metadata (name, model, channel count, etc.).
-    fn info(&self) -> DeviceInfo;
-
-    // --- Core Telemetry I/O ---
-
-    /// Retrieve the latest real-time measurements (CPS, Dose Rate).
-    async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError>;
-
-    /// Retrieve the latest status package (battery, temperature, voltage).
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError>;
-
-    /// Retrieve the current spectrum.
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError>;
-
-    /// Optional GPS data if the instrument has an onboard GPS receiver
-    /// (e.g. Detective X, IdentiFinder).
-    async fn read_gps(&self) -> Option<GpsData> {
-        None
-    }
-
-    // --- State Recovery ---
-
-    /// Called by the `DeviceRunner` after the underlying `DeviceLink` successfully
-    /// reconnects. Re-syncs sequence numbers, re-enables acquisition, etc.
-    async fn on_reconnect(&self) -> Result<(), DeviceError> {
-        Ok(())
-    }
-
-    // --- Lifecycle and Acquisition Hooks ---
-
-    async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        Ok(())
-    }
-
-    async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        Ok(())
-    }
-
-    async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        Ok(())
-    }
-
-    async fn set_calibration(&self, _coeffs: &[f64]) -> Result<(), DeviceError> {
-        Err(DeviceError::NotSupported("calibration write"))
-    }
-
-    /// Access to HV control interface if supported by this instrument.
-    fn hv_control(&self) -> Option<&dyn HvControl> {
-        None
-    }
-
-    /// Read current hardware setting values (keyed by [`SettingDescriptor::id`]).
-    async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        Ok(HashMap::new())
-    }
-
-    /// Apply a single hardware setting by [`SettingDescriptor::id`].
-    ///
-    /// Default implementation routes standard HV/amplifier and calibration IDs
-    /// to [`Self::hv_control`] and [`Self::set_calibration`].
-    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
-        match (id, value) {
-            ("hv_enabled", SettingValue::Bool(enabled)) => match self.hv_control() {
-                Some(hv) => hv.set_hv_enabled(enabled).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("hv_volts", SettingValue::Float(v)) => match self.hv_control() {
-                Some(hv) => hv.set_hv(v).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("fine_gain", SettingValue::Float(g)) => match self.hv_control() {
-                Some(hv) => hv.set_fine_gain(g).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("lld", SettingValue::Float(v)) => match self.hv_control() {
-                Some(hv) => hv.set_lld(v).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("lld", SettingValue::Int(v)) => match self.hv_control() {
-                Some(hv) => hv.set_lld(v as f64).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("uld", SettingValue::Float(v)) => match self.hv_control() {
-                Some(hv) => hv.set_uld(v).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("uld", SettingValue::Int(v)) => match self.hv_control() {
-                Some(hv) => hv.set_uld(v as f64).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("calibration", SettingValue::CalibrationPoly(coeffs)) => {
-                self.set_calibration(&coeffs).await
-            }
-            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Example concrete driver (skeleton)
-// ---------------------------------------------------------------------------
-
-/// Bare-minimum concrete `DeviceDriver`, useful as a test driver and template.
-pub struct DummyDevice {
-    name: String,
-    connection: ConnectionType,
-    connected_timestamp: f64,
-}
-
 impl DummyDevice {
     #[must_use]
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
@@ -296,16 +295,16 @@ impl DeviceDriver for DummyDevice {
         })
     }
 
-    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        Ok(WrappedStatusPackage {
+    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        Ok(WrappedSpectrumPackage {
+            y_axis: Array1::zeros(1024),
             timestamp: self.connected_timestamp,
             ..Default::default()
         })
     }
 
-    async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        Ok(WrappedSpectrumPackage {
-            y_axis: Array1::zeros(1024),
+    async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+        Ok(WrappedStatusPackage {
             timestamp: self.connected_timestamp,
             ..Default::default()
         })
@@ -317,22 +316,6 @@ mod tests {
     use super::*;
 
     struct MinimalDriver(DeviceInfo);
-
-    #[async_trait]
-    impl DeviceDriver for MinimalDriver {
-        fn info(&self) -> DeviceInfo {
-            self.0.clone()
-        }
-        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
-            Err(DeviceError::NotSupported("realtime"))
-        }
-        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-            Err(DeviceError::NotSupported("status"))
-        }
-        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-            Err(DeviceError::NotSupported("spectrum"))
-        }
-    }
 
     #[tokio::test]
     async fn test_device_driver_default_methods() {
@@ -374,5 +357,21 @@ mod tests {
         assert!(dev.read_status().await.is_ok());
         assert!(dev.read_spectrum().await.is_ok());
         assert!(dev.set_calibration(&[0.0, 1.0]).await.is_err());
+    }
+
+    #[async_trait]
+    impl DeviceDriver for MinimalDriver {
+        fn info(&self) -> DeviceInfo {
+            self.0.clone()
+        }
+        async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
+            Err(DeviceError::NotSupported("realtime"))
+        }
+        async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+            Err(DeviceError::NotSupported("spectrum"))
+        }
+        async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+            Err(DeviceError::NotSupported("status"))
+        }
     }
 }

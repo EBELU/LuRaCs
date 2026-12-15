@@ -36,200 +36,6 @@ pub struct RealTimeValuesTab {
     pub dr_buffers: HashMap<String, Vec<f64>>,
 }
 
-impl RealTimeValuesTab {
-    pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
-        let (cps_plot, dr_plot) = render_state.map_or((None, None), |rs| {
-            // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
-            // and spectrogram (0x2001/0x2002) plot ids.
-            let mut cps_plot = Plot1D::new(rs, 0x3001);
-            apply_default_y_margins(&mut cps_plot);
-            cps_plot.set_auto_reset_zoom(false);
-            cps_plot.set_graph_x_label("Time [s]");
-            cps_plot.set_graph_y_label("CPS", YAxis::Left);
-            cps_plot.plot_mut().x_inverted = true;
-            cps_plot.set_x_min_pos(Some(0.0));
-            cps_plot.set_interaction_mode(PlotInteractionMode::Select);
-
-            let mut dr_plot = Plot1D::new(rs, 0x3002);
-            apply_default_y_margins(&mut dr_plot);
-            dr_plot.set_auto_reset_zoom(false);
-            dr_plot.set_graph_x_label("Time [s]");
-            dr_plot.set_graph_y_label("Dose Rate [μSv/h]", YAxis::Left);
-            dr_plot.plot_mut().x_inverted = true;
-            dr_plot.set_x_min_pos(Some(0.0));
-            dr_plot.set_interaction_mode(PlotInteractionMode::Select);
-
-            cps_plot
-                .plot_mut()
-                .set_scroll_zoom_axes_override(Some((false, false)));
-            cps_plot
-                .plot_mut()
-                .set_pan_axes_override(Some((false, false)));
-
-            dr_plot
-                .plot_mut()
-                .set_scroll_zoom_axes_override(Some((false, false)));
-            dr_plot
-                .plot_mut()
-                .set_pan_axes_override(Some((false, false)));
-
-            (Some(cps_plot), Some(dr_plot))
-        });
-
-        Self::with_plots(cps_plot, dr_plot, scheme)
-    }
-    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
-        if let Some(plot) = &mut self.cps_plot {
-            colors.apply_to(plot);
-        }
-        if let Some(plot) = &mut self.dr_plot {
-            colors.apply_to(plot);
-        }
-    }
-    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
-        self.color_rotator = ColorRotator::new(scheme);
-        self.colors.clear();
-    }
-    pub fn device_connected(&mut self, name: &str) {
-        self.ensure_color(name);
-        self.cps_buffers.entry(name.to_string()).or_default();
-        self.dr_buffers.entry(name.to_string()).or_default();
-    }
-    pub fn device_removed(&mut self, name: &str) {
-        self.colors.remove(name);
-        self.cps_buffers.remove(name);
-        self.dr_buffers.remove(name);
-    }
-    pub fn update_buffers(&mut self, name: &str, cps: Vec<f64>, dr: Vec<f64>) {
-        self.ensure_color(name);
-        self.cps_buffers.insert(name.to_string(), cps);
-        self.dr_buffers.insert(name.to_string(), dr);
-    }
-    pub fn render(&mut self, ui: &mut egui::Ui, show_mean_lines: bool, settings: &Settings) {
-        let queue_len = settings.real_time.values_buffer_length;
-        let dt = settings.scanning.update_loop_delay_s;
-        let x_max = queue_len as f64 * dt;
-
-        // X axis: time-ago, i.e. [(n-1)*dt, ..., dt, 0]. Oldest value at
-        // index 0 (left edge after X inversion), newest at index n-1
-        // (right edge).
-        let x_axis: Vec<f64> = (0..queue_len)
-            .map(|i| (queue_len - 1 - i) as f64 * dt)
-            .collect();
-
-        // Ensure every device with a buffer has a color (safety net in case
-        // an update arrived before its `DeviceConnected` event was drained).
-        // `collect()` releases the immutable borrow on `self` before `ensure_color(&mut self)`.
-        #[allow(clippy::needless_collect)]
-        for name in self.cps_buffers.keys().cloned().collect::<Vec<_>>() {
-            self.ensure_color(&name);
-        }
-        #[allow(clippy::needless_collect)]
-        for name in self.dr_buffers.keys().cloned().collect::<Vec<_>>() {
-            self.ensure_color(&name);
-        }
-
-        // Shared Y limits across all devices with ±15% padding.
-        let (cps_lo, cps_hi) = padded_y_bounds_from_iter(
-            self.cps_buffers
-                .values()
-                .flat_map(|b| b.iter().copied())
-                .filter(|v| v.is_finite())
-                .map(|v| v.max(-1.0)),
-            false,
-        )
-        .unwrap_or_else(|| padded_y_bounds(0.0, 1.0, false).unwrap());
-        let (dr_lo, dr_hi) = padded_y_bounds_from_iter(
-            self.dr_buffers
-                .values()
-                .flat_map(|b| b.iter().copied())
-                .filter(|v| v.is_finite())
-                .map(|v| v.max(-1.0)),
-            false,
-        )
-        .unwrap_or_else(|| padded_y_bounds(0.0, 0.01, false).unwrap());
-
-        // Pin the view. X is fixed (0..x_max) so the scroll window is
-        // stable; Y auto-fits the data each frame with ±15% padding.
-        if let Some(plot) = &mut self.cps_plot {
-            plot.plot_mut().limits = (0.0, x_max, cps_lo, cps_hi);
-        }
-        if let Some(plot) = &mut self.dr_plot {
-            plot.plot_mut().limits = (0.0, x_max, dr_lo, dr_hi);
-        }
-
-        // Split borrows so the closures can each take a disjoint field.
-        let cps_plot = &mut self.cps_plot;
-        let dr_plot = &mut self.dr_plot;
-        let colors = &self.colors;
-        let cps_bufs = &self.cps_buffers;
-        let dr_bufs = &self.dr_buffers;
-
-        // Two plots share ~2/3 of the row; table gets the remaining ~1/3.
-        Split::horizontal("realtime_values_split")
-            .resizable(true)
-            .pane(
-                SizeSpec::Fraction {
-                    ratio: 0.66,
-                    min: 300.0,
-                    max: None,
-                },
-                ScrollMode::None,
-                |ui| {
-                    Split::horizontal("realtime_plots_split")
-                        .resizable(true)
-                        .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
-                            if let Some(plot) = cps_plot {
-                                draw_strip_plot(
-                                    plot,
-                                    &x_axis,
-                                    cps_bufs,
-                                    colors,
-                                    show_mean_lines,
-                                    ui,
-                                );
-                            }
-                        })
-                        .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
-                            if let Some(plot) = dr_plot {
-                                draw_strip_plot(
-                                    plot,
-                                    &x_axis,
-                                    dr_bufs,
-                                    colors,
-                                    show_mean_lines,
-                                    ui,
-                                );
-                            }
-                        })
-                        .show(ui);
-                },
-            )
-            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
-                draw_table(cps_bufs, dr_bufs, ui);
-            })
-            .show(ui);
-    }
-    fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
-        Self {
-            cps_plot,
-            dr_plot,
-            colors: HashMap::new(),
-            color_rotator: ColorRotator::new(scheme),
-            cps_buffers: HashMap::new(),
-            dr_buffers: HashMap::new(),
-        }
-    }
-    fn ensure_color(&mut self, name: &str) -> Color32 {
-        if let Some(&c) = self.colors.get(name) {
-            return c;
-        }
-        let c = self.color_rotator.next_color().to_egui();
-        self.colors.insert(name.to_string(), c);
-        c
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------
@@ -345,6 +151,201 @@ fn format_cell(v: f64, decimals: usize) -> String {
         format!("{:.*}", decimals, v)
     } else {
         MISSING_VALUE.into()
+    }
+}
+
+impl RealTimeValuesTab {
+    pub fn device_connected(&mut self, name: &str) {
+        self.ensure_color(name);
+        self.cps_buffers.entry(name.to_string()).or_default();
+        self.dr_buffers.entry(name.to_string()).or_default();
+    }
+    pub fn device_removed(&mut self, name: &str) {
+        self.colors.remove(name);
+        self.cps_buffers.remove(name);
+        self.dr_buffers.remove(name);
+    }
+    fn ensure_color(&mut self, name: &str) -> Color32 {
+        if let Some(&c) = self.colors.get(name) {
+            return c;
+        }
+        let c = self.color_rotator.next_color().to_egui();
+        self.colors.insert(name.to_string(), c);
+        c
+    }
+
+    pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
+        let (cps_plot, dr_plot) = render_state.map_or((None, None), |rs| {
+            // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
+            // and spectrogram (0x2001/0x2002) plot ids.
+            let mut cps_plot = Plot1D::new(rs, 0x3001);
+            apply_default_y_margins(&mut cps_plot);
+            cps_plot.set_auto_reset_zoom(false);
+            cps_plot.set_graph_x_label("Time [s]");
+            cps_plot.set_graph_y_label("CPS", YAxis::Left);
+            cps_plot.plot_mut().x_inverted = true;
+            cps_plot.set_x_min_pos(Some(0.0));
+            cps_plot.set_interaction_mode(PlotInteractionMode::Select);
+
+            let mut dr_plot = Plot1D::new(rs, 0x3002);
+            apply_default_y_margins(&mut dr_plot);
+            dr_plot.set_auto_reset_zoom(false);
+            dr_plot.set_graph_x_label("Time [s]");
+            dr_plot.set_graph_y_label("Dose Rate [μSv/h]", YAxis::Left);
+            dr_plot.plot_mut().x_inverted = true;
+            dr_plot.set_x_min_pos(Some(0.0));
+            dr_plot.set_interaction_mode(PlotInteractionMode::Select);
+
+            cps_plot
+                .plot_mut()
+                .set_scroll_zoom_axes_override(Some((false, false)));
+            cps_plot
+                .plot_mut()
+                .set_pan_axes_override(Some((false, false)));
+
+            dr_plot
+                .plot_mut()
+                .set_scroll_zoom_axes_override(Some((false, false)));
+            dr_plot
+                .plot_mut()
+                .set_pan_axes_override(Some((false, false)));
+
+            (Some(cps_plot), Some(dr_plot))
+        });
+
+        Self::with_plots(cps_plot, dr_plot, scheme)
+    }
+    pub fn render(&mut self, ui: &mut egui::Ui, show_mean_lines: bool, settings: &Settings) {
+        let queue_len = settings.real_time.values_buffer_length;
+        let dt = settings.scanning.update_loop_delay_s;
+        let x_max = queue_len as f64 * dt;
+
+        // X axis: time-ago, i.e. [(n-1)*dt, ..., dt, 0]. Oldest value at
+        // index 0 (left edge after X inversion), newest at index n-1
+        // (right edge).
+        let x_axis: Vec<f64> = (0..queue_len)
+            .map(|i| (queue_len - 1 - i) as f64 * dt)
+            .collect();
+
+        // Ensure every device with a buffer has a color (safety net in case
+        // an update arrived before its `DeviceConnected` event was drained).
+        // `collect()` releases the immutable borrow on `self` before `ensure_color(&mut self)`.
+        #[allow(clippy::needless_collect)]
+        for name in self.cps_buffers.keys().cloned().collect::<Vec<_>>() {
+            self.ensure_color(&name);
+        }
+        #[allow(clippy::needless_collect)]
+        for name in self.dr_buffers.keys().cloned().collect::<Vec<_>>() {
+            self.ensure_color(&name);
+        }
+
+        // Shared Y limits across all devices with ±15% padding.
+        let (cps_lo, cps_hi) = padded_y_bounds_from_iter(
+            self.cps_buffers
+                .values()
+                .flat_map(|b| b.iter().copied())
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(-1.0)),
+            false,
+        )
+        .unwrap_or_else(|| padded_y_bounds(0.0, 1.0, false).unwrap());
+        let (dr_lo, dr_hi) = padded_y_bounds_from_iter(
+            self.dr_buffers
+                .values()
+                .flat_map(|b| b.iter().copied())
+                .filter(|v| v.is_finite())
+                .map(|v| v.max(-1.0)),
+            false,
+        )
+        .unwrap_or_else(|| padded_y_bounds(0.0, 0.01, false).unwrap());
+
+        // Pin the view. X is fixed (0..x_max) so the scroll window is
+        // stable; Y auto-fits the data each frame with ±15% padding.
+        if let Some(plot) = &mut self.cps_plot {
+            plot.plot_mut().limits = (0.0, x_max, cps_lo, cps_hi);
+        }
+        if let Some(plot) = &mut self.dr_plot {
+            plot.plot_mut().limits = (0.0, x_max, dr_lo, dr_hi);
+        }
+
+        // Split borrows so the closures can each take a disjoint field.
+        let cps_plot = &mut self.cps_plot;
+        let dr_plot = &mut self.dr_plot;
+        let colors = &self.colors;
+        let cps_bufs = &self.cps_buffers;
+        let dr_bufs = &self.dr_buffers;
+
+        // Two plots share ~2/3 of the row; table gets the remaining ~1/3.
+        Split::horizontal("realtime_values_split")
+            .resizable(true)
+            .pane(
+                SizeSpec::Fraction {
+                    ratio: 0.66,
+                    min: 300.0,
+                    max: None,
+                },
+                ScrollMode::None,
+                |ui| {
+                    Split::horizontal("realtime_plots_split")
+                        .resizable(true)
+                        .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
+                            if let Some(plot) = cps_plot {
+                                draw_strip_plot(
+                                    plot,
+                                    &x_axis,
+                                    cps_bufs,
+                                    colors,
+                                    show_mean_lines,
+                                    ui,
+                                );
+                            }
+                        })
+                        .pane(SizeSpec::Fill { min: 0.0 }, ScrollMode::None, |ui| {
+                            if let Some(plot) = dr_plot {
+                                draw_strip_plot(
+                                    plot,
+                                    &x_axis,
+                                    dr_bufs,
+                                    colors,
+                                    show_mean_lines,
+                                    ui,
+                                );
+                            }
+                        })
+                        .show(ui);
+                },
+            )
+            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                draw_table(cps_bufs, dr_bufs, ui);
+            })
+            .show(ui);
+    }
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.cps_plot {
+            colors.apply_to(plot);
+        }
+        if let Some(plot) = &mut self.dr_plot {
+            colors.apply_to(plot);
+        }
+    }
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.color_rotator = ColorRotator::new(scheme);
+        self.colors.clear();
+    }
+    pub fn update_buffers(&mut self, name: &str, cps: Vec<f64>, dr: Vec<f64>) {
+        self.ensure_color(name);
+        self.cps_buffers.insert(name.to_string(), cps);
+        self.dr_buffers.insert(name.to_string(), dr);
+    }
+    fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
+        Self {
+            cps_plot,
+            dr_plot,
+            colors: HashMap::new(),
+            color_rotator: ColorRotator::new(scheme),
+            cps_buffers: HashMap::new(),
+            dr_buffers: HashMap::new(),
+        }
     }
 }
 

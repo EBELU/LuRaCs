@@ -13,6 +13,27 @@ use eframe::egui;
 use luracs_core::{ImportFilter, Importer, initial_dialog_dir};
 use rfd::FileDialog;
 
+/// Lightweight single-slot async dialog receiver for windows and widgets.
+pub struct PendingFileSlot<T> {
+    rx: Option<mpsc::Receiver<T>>,
+}
+
+/// Build an `rfd::FileDialog` for exporting a zipped data library.
+pub fn build_export_library_dialog(last_opened_dir: &Path) -> FileDialog {
+    FileDialog::new()
+        .set_directory(initial_dialog_dir(last_opened_dir))
+        .set_title("Export zipped data library")
+        .add_filter("Zip file", &["zip"])
+}
+
+/// Build an `rfd::FileDialog` for importing a zipped data library.
+pub fn build_import_library_dialog(last_opened_dir: &Path) -> FileDialog {
+    FileDialog::new()
+        .set_directory(initial_dialog_dir(last_opened_dir))
+        .set_title("Import zipped data library")
+        .add_filter("Zip file", &["zip"])
+}
+
 /// Build an `rfd::FileDialog` pre-configured for `filter` and `importer.last_opened_dir`.
 pub fn build_pick_files_dialog(importer: &Importer, filter: ImportFilter) -> FileDialog {
     let mut dlg = FileDialog::new()
@@ -41,44 +62,24 @@ pub fn pick_file(importer: &Importer, filter: ImportFilter) -> Option<(PathBuf, 
     Some((path, filter))
 }
 
-/// Build an `rfd::FileDialog` for importing a zipped data library.
-pub fn build_import_library_dialog(last_opened_dir: &Path) -> FileDialog {
-    FileDialog::new()
-        .set_directory(initial_dialog_dir(last_opened_dir))
-        .set_title("Import zipped data library")
-        .add_filter("Zip file", &["zip"])
-}
-
-/// Build an `rfd::FileDialog` for exporting a zipped data library.
-pub fn build_export_library_dialog(last_opened_dir: &Path) -> FileDialog {
-    FileDialog::new()
-        .set_directory(initial_dialog_dir(last_opened_dir))
-        .set_title("Export zipped data library")
-        .add_filter("Zip file", &["zip"])
-}
-
-/// Lightweight single-slot async dialog receiver for windows and widgets.
-pub struct PendingFileSlot<T> {
-    rx: Option<mpsc::Receiver<T>>,
-}
-
-impl<T> Default for PendingFileSlot<T> {
-    fn default() -> Self {
-        Self { rx: None }
-    }
-}
-
 impl<T> PendingFileSlot<T> {
-    pub const fn new() -> Self {
-        Self { rx: None }
-    }
-
     pub const fn is_pending(&self) -> bool {
         self.rx.is_some()
+    }
+
+    pub const fn new() -> Self {
+        Self { rx: None }
     }
 }
 
 impl<T: Send + 'static> PendingFileSlot<T> {
+    #[cfg(test)]
+    pub fn set_ready_for_test(&mut self, val: T) {
+        let (tx, rx) = mpsc::channel();
+        drop(tx.send(val));
+        self.rx = Some(rx);
+    }
+
     pub fn spawn(&mut self, ctx: &egui::Context, run: impl FnOnce() -> T + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
@@ -87,13 +88,6 @@ impl<T: Send + 'static> PendingFileSlot<T> {
             drop(tx.send(res));
             ctx.request_repaint();
         });
-        self.rx = Some(rx);
-    }
-
-    #[cfg(test)]
-    pub fn set_ready_for_test(&mut self, val: T) {
-        let (tx, rx) = mpsc::channel();
-        drop(tx.send(val));
         self.rx = Some(rx);
     }
 
@@ -110,6 +104,12 @@ impl<T: Send + 'static> PendingFileSlot<T> {
                 None
             }
         }
+    }
+}
+
+impl<T> Default for PendingFileSlot<T> {
+    fn default() -> Self {
+        Self { rx: None }
     }
 }
 

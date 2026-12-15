@@ -14,6 +14,16 @@ use crate::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument
 use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
 
 // ---------------------------------------------------------------------------
+// Instrument
+// ---------------------------------------------------------------------------
+
+/// Either instrument kind. Replaces Python's `UniqueInstrument | GenericInstrument`.
+pub enum InstrumentRef<'a> {
+    Unique(&'a UniqueInstrument),
+    Generic(&'a GenericInstrument),
+}
+
+// ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
@@ -26,47 +36,6 @@ pub enum SaveError {
 }
 
 pub type SaveResult<T> = std::result::Result<T, SaveError>;
-
-// ---------------------------------------------------------------------------
-// Spectrum
-// ---------------------------------------------------------------------------
-
-/// Write `spectrum` to `<library>/<spectrum.name>.xml`.
-///
-/// The `.xml` extension is appended by `N42Writer::write_out`; the stem is
-/// what the caller passes.
-pub fn save_spectrum_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<PathBuf> {
-    std::fs::create_dir_all(library)?;
-    let stem = library.join(&spectrum.name);
-    let new_file = stem.with_extension("xml");
-
-    N42Writer::new(spectrum, &stem, WriteOptions::default())?.write_out()?;
-
-    tracing::debug!(path = %new_file.display(), "spectrum saved to library");
-    Ok(new_file)
-}
-
-// ---------------------------------------------------------------------------
-// Instrument
-// ---------------------------------------------------------------------------
-
-/// Either instrument kind. Replaces Python's `UniqueInstrument | GenericInstrument`.
-pub enum InstrumentRef<'a> {
-    Unique(&'a UniqueInstrument),
-    Generic(&'a GenericInstrument),
-}
-
-impl<'a> From<&'a UniqueInstrument> for InstrumentRef<'a> {
-    fn from(u: &'a UniqueInstrument) -> Self {
-        Self::Unique(u)
-    }
-}
-
-impl<'a> From<&'a GenericInstrument> for InstrumentRef<'a> {
-    fn from(g: &'a GenericInstrument) -> Self {
-        Self::Generic(g)
-    }
-}
 
 /// Write an instrument to its library as a stub XML file.
 ///
@@ -141,6 +110,37 @@ pub fn save_rois_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<P
 
     tracing::debug!(path = %new_file.display(), "ROIs saved to library");
     Ok(new_file)
+}
+
+// ---------------------------------------------------------------------------
+// Spectrum
+// ---------------------------------------------------------------------------
+
+/// Write `spectrum` to `<library>/<spectrum.name>.xml`.
+///
+/// The `.xml` extension is appended by `N42Writer::write_out`; the stem is
+/// what the caller passes.
+pub fn save_spectrum_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<PathBuf> {
+    std::fs::create_dir_all(library)?;
+    let stem = library.join(&spectrum.name);
+    let new_file = stem.with_extension("xml");
+
+    N42Writer::new(spectrum, &stem, WriteOptions::default())?.write_out()?;
+
+    tracing::debug!(path = %new_file.display(), "spectrum saved to library");
+    Ok(new_file)
+}
+
+impl<'a> From<&'a GenericInstrument> for InstrumentRef<'a> {
+    fn from(g: &'a GenericInstrument) -> Self {
+        Self::Generic(g)
+    }
+}
+
+impl<'a> From<&'a UniqueInstrument> for InstrumentRef<'a> {
+    fn from(u: &'a UniqueInstrument) -> Self {
+        Self::Unique(u)
+    }
 }
 
 #[cfg(test)]

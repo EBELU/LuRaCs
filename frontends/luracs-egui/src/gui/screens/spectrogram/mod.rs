@@ -28,8 +28,9 @@ use luracs_domain::Edge;
 
 use helpers::{epoch_to_local_string, format_dose, format_duration, format_duration_secs};
 
-pub(super) const ROI_GRAB_PX: f32 = 6.0;
 pub(super) const MIN_SG_ROI_WIDTH: f64 = 1e-3;
+
+pub(super) const ROI_GRAB_PX: f32 = 6.0;
 pub(super) const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
 
 #[derive(Debug, Clone)]
@@ -37,16 +38,6 @@ pub struct AddRoiDialogState {
     pub low: String,
     pub high: String,
     pub alias: String,
-}
-
-impl Default for AddRoiDialogState {
-    fn default() -> Self {
-        Self {
-            low: "600".to_string(),
-            high: "720".to_string(),
-            alias: String::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -58,18 +49,13 @@ pub struct EditRoiDialogState {
     pub error: Option<String>,
 }
 
-impl EditRoiDialogState {
-    fn from_roi(roi: &SpectrogramRoi) -> Self {
-        let lo = roi.e_region.0.min(roi.e_region.1);
-        let hi = roi.e_region.0.max(roi.e_region.1);
-        Self {
-            tag: roi.tag.clone(),
-            alias: roi.alias.clone(),
-            low: format!("{lo:.2}"),
-            high: format!("{hi:.2}"),
-            error: None,
-        }
-    }
+pub struct ExportDialogState {
+    pub db_name: String,
+    pub spectrum_name: String,
+    pub remark: String,
+    /// `None` → export the accumulated spectrum; `Some((lo, hi))` → export
+    /// rows `lo..hi` (reversed-row space, `0` = newest).
+    pub row_range: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,12 +63,6 @@ struct SavedLutState {
     lut_state: HistogramLutState,
     lut_auto: bool,
     initialized: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SgRoiPlot {
-    Bar,
-    Waterfall,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,81 +88,10 @@ enum SgRoiInteraction {
     },
 }
 
-impl SgRoiInteraction {
-    const fn is_active(&self) -> bool {
-        !matches!(self, Self::Idle)
-    }
-    const fn plot(&self) -> Option<SgRoiPlot> {
-        match self {
-            Self::Idle => None,
-            Self::Creating { plot, .. }
-            | Self::DraggingEdge { plot, .. }
-            | Self::DraggingRegion { plot, .. } => Some(*plot),
-        }
-    }
-    fn live_override_for(&self, tag: &str) -> Option<(f64, f64)> {
-        match self {
-            Self::DraggingEdge {
-                tag: active_tag,
-                current_region,
-                ..
-            }
-            | Self::DraggingRegion {
-                tag: active_tag,
-                current_region,
-                ..
-            } if active_tag == tag => Some(*current_region),
-            _ => None,
-        }
-    }
-    const fn active_range(&self) -> Option<(f64, f64)> {
-        match self {
-            Self::Idle => None,
-            Self::Creating {
-                start_x, current_x, ..
-            } => Some((start_x.min(*current_x), start_x.max(*current_x))),
-            Self::DraggingEdge { current_region, .. }
-            | Self::DraggingRegion { current_region, .. } => Some(*current_region),
-        }
-    }
-}
-
-// ===========================================================================
-// Dialog state
-// ===========================================================================
-
-pub struct StartDialogState {
-    pub devices: Vec<String>,
-    pub device: String,
-    pub db_name: String,
-    pub interval: f64,
-    pub channel_truncation: usize,
-}
-
-impl StartDialogState {
-    fn new(devices: Vec<String>) -> Self {
-        let default_name = format!(
-            "Spectrogram_{}",
-            luracs_domain::datetime::now().strftime("%Y-%m-%dT%H:%M:%S")
-        );
-        let device = devices.first().cloned().unwrap_or_default();
-        Self {
-            devices,
-            device,
-            db_name: default_name,
-            interval: 1.0,
-            channel_truncation: 1,
-        }
-    }
-}
-
-pub struct ExportDialogState {
-    pub db_name: String,
-    pub spectrum_name: String,
-    pub remark: String,
-    /// `None` → export the accumulated spectrum; `Some((lo, hi))` → export
-    /// rows `lo..hi` (reversed-row space, `0` = newest).
-    pub row_range: Option<(usize, usize)>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SgRoiPlot {
+    Bar,
+    Waterfall,
 }
 
 // ===========================================================================
@@ -244,17 +153,145 @@ pub struct SpectrogramScreen {
     pub last_lut_rect: egui::Rect,
 }
 
-impl SpectrogramScreen {
-    #[must_use]
-    pub const fn lut_auto(&self) -> bool {
-        self.lut_auto
+// ===========================================================================
+// Dialog state
+// ===========================================================================
+
+pub struct StartDialogState {
+    pub devices: Vec<String>,
+    pub device: String,
+    pub db_name: String,
+    pub interval: f64,
+    pub channel_truncation: usize,
+}
+
+impl Default for AddRoiDialogState {
+    fn default() -> Self {
+        Self {
+            low: "600".to_string(),
+            high: "720".to_string(),
+            alias: String::new(),
+        }
+    }
+}
+
+impl EditRoiDialogState {
+    fn from_roi(roi: &SpectrogramRoi) -> Self {
+        let lo = roi.e_region.0.min(roi.e_region.1);
+        let hi = roi.e_region.0.max(roi.e_region.1);
+        Self {
+            tag: roi.tag.clone(),
+            alias: roi.alias.clone(),
+            low: format!("{lo:.2}"),
+            high: format!("{hi:.2}"),
+            error: None,
+        }
+    }
+}
+
+impl SgRoiInteraction {
+    const fn active_range(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::Idle => None,
+            Self::Creating {
+                start_x, current_x, ..
+            } => Some((start_x.min(*current_x), start_x.max(*current_x))),
+            Self::DraggingEdge { current_region, .. }
+            | Self::DraggingRegion { current_region, .. } => Some(*current_region),
+        }
     }
 
-    pub fn set_lut_auto(&mut self, auto: bool) {
-        self.lut_auto = auto;
-        if auto {
-            self.lut_state.auto_level();
-            self.lut_dirty = true;
+    const fn is_active(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+    fn live_override_for(&self, tag: &str) -> Option<(f64, f64)> {
+        match self {
+            Self::DraggingEdge {
+                tag: active_tag,
+                current_region,
+                ..
+            }
+            | Self::DraggingRegion {
+                tag: active_tag,
+                current_region,
+                ..
+            } if active_tag == tag => Some(*current_region),
+            _ => None,
+        }
+    }
+    const fn plot(&self) -> Option<SgRoiPlot> {
+        match self {
+            Self::Idle => None,
+            Self::Creating { plot, .. }
+            | Self::DraggingEdge { plot, .. }
+            | Self::DraggingRegion { plot, .. } => Some(*plot),
+        }
+    }
+}
+
+impl SpectrogramScreen {
+    #[cfg(test)]
+    fn apply_lut_data(&mut self, samples: &[f64], max_val: f32) -> bool {
+        helpers::apply_lut_data(
+            &mut self.lut_state,
+            &mut self.lut_auto,
+            &mut self.lut_initialized,
+            samples,
+            max_val,
+        )
+    }
+    fn build_info_text(&self, p: &WrappedSpectrogramData) -> String {
+        let (dose, dose_unit) = format_dose(p.estimated_dose);
+        let start = epoch_to_local_string(p.start_date);
+        let duration = format_duration(p.duration);
+
+        let total = format!(
+            "Database:\n  {}\n\
+             Instrument: {}\n\
+             Start Date: {}\n\
+             Duration: {}\n\
+             Estimated Dose: {:.3} {}\n\
+             Time Interval: {}s\n\
+             Spectrum Concat Factor: {}\n\
+             Spectrum Channels: {}",
+            p.db_name,
+            p.instrument,
+            start,
+            duration,
+            dose,
+            dose_unit,
+            p.save_interval,
+            p.concat,
+            p.spect_channels,
+        );
+
+        if self.time_selector_enabled && !p.spectrogram.is_empty() {
+            let n_rows = p.spectrogram.len();
+            let (lo, hi) = self.normalise_selector(n_rows);
+            // Reversed-row space: `0` is newest, `n_rows - 1` is oldest.
+            // Half-open `[lo, hi)`: oldest included row is `hi - 1`, newest is `lo`.
+            let oldest_rev = hi.saturating_sub(1).min(n_rows - 1);
+            let newest_rev = lo.min(n_rows - 1);
+            let start_ts = p
+                .timestamp_deque
+                .get(n_rows - 1 - oldest_rev)
+                .copied()
+                .unwrap_or(0.0);
+            let stop_ts = p
+                .timestamp_deque
+                .get(n_rows - 1 - newest_rev)
+                .copied()
+                .unwrap_or(0.0);
+            let duration = hi.saturating_sub(lo) as f64 * p.save_interval;
+            format!(
+                "{}\n\n= Time Selector =\nDuration: {}\n{} -> {}",
+                total,
+                format_duration_secs(duration),
+                epoch_to_local_string(start_ts),
+                epoch_to_local_string(stop_ts),
+            )
+        } else {
+            total
         }
     }
 
@@ -266,6 +303,17 @@ impl SpectrogramScreen {
             || self.edit_roi_dialog.is_some()
             || self.pending_clear_rois_confirm
             || self.pending_message.is_some()
+    }
+    fn is_paused(&self, spectrogram_manager: &SpectrogramManager) -> bool {
+        self.selected_spectrogram
+            .as_deref()
+            .and_then(|name| spectrogram_manager.get_spectrogram(name))
+            .is_some_and(|sp| sp.paused)
+    }
+
+    #[must_use]
+    pub const fn lut_auto(&self) -> bool {
+        self.lut_auto
     }
 
     pub fn new(render_state: Option<&RenderState>) -> Self {
@@ -336,60 +384,19 @@ impl SpectrogramScreen {
             last_lut_rect: egui::Rect::NOTHING,
         }
     }
-    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
-        if let Some(plot) = &mut self.bar_plot {
-            colors.apply_to(plot);
-        }
-        if let Some(plot) = &mut self.waterfall_plot {
-            colors.apply_to(plot);
-        }
-    }
-    /// Persist the outgoing spectrogram's LUT state and restore (or initialize at
-    /// zoom-fit + Auto) the newly selected spectrogram's LUT state.
-    fn sync_active_lut_state(&mut self, spectrogram_manager: &SpectrogramManager) {
-        self.lut_states
-            .retain(|k, _| spectrogram_manager.spectrogram_registry.contains(k));
-        if self.active_lut_spectrogram == self.selected_spectrogram {
-            return;
-        }
-        if let Some(prev) = self.active_lut_spectrogram.take()
-            && spectrogram_manager.spectrogram_registry.contains(&prev)
-        {
-            self.lut_states.insert(
-                prev,
-                SavedLutState {
-                    lut_state: self.lut_state.clone(),
-                    lut_auto: self.lut_auto,
-                    initialized: self.lut_initialized,
-                },
-            );
-        }
-        if let Some(next) = self.selected_spectrogram.clone() {
-            if let Some(saved) = self.lut_states.remove(&next) {
-                self.lut_state = saved.lut_state;
-                self.lut_auto = saved.lut_auto;
-                self.lut_initialized = saved.initialized;
-            } else {
-                let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
-                lut_state.auto_level();
-                lut_state.auto_range();
-                self.lut_state = lut_state;
-                self.lut_auto = true;
-                self.lut_initialized = false;
+    fn normalise_selector(&self, n_rows: usize) -> (usize, usize) {
+        let max = n_rows as f64;
+        let a = self.selector_range.0.round().clamp(0.0, max) as usize;
+        let b = self.selector_range.1.round().clamp(0.0, max) as usize;
+        let (lo, mut hi) = (a.min(b), a.max(b));
+        if hi == lo && n_rows > 0 {
+            if hi < n_rows {
+                hi += 1;
+            } else if lo > 0 {
+                return (lo - 1, hi);
             }
-            self.lut_dirty = true;
-            self.active_lut_spectrogram = Some(next);
         }
-    }
-    #[cfg(test)]
-    fn apply_lut_data(&mut self, samples: &[f64], max_val: f32) -> bool {
-        helpers::apply_lut_data(
-            &mut self.lut_state,
-            &mut self.lut_auto,
-            &mut self.lut_initialized,
-            samples,
-            max_val,
-        )
+        (lo, hi)
     }
     pub fn render(
         &mut self,
@@ -722,12 +729,6 @@ impl SpectrogramScreen {
             });
         });
     }
-    fn is_paused(&self, spectrogram_manager: &SpectrogramManager) -> bool {
-        self.selected_spectrogram
-            .as_deref()
-            .and_then(|name| spectrogram_manager.get_spectrogram(name))
-            .is_some_and(|sp| sp.paused)
-    }
     fn render_info_pane(
         &self,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -748,72 +749,74 @@ impl SpectrogramScreen {
                 .interactive(false),
         );
     }
-    fn build_info_text(&self, p: &WrappedSpectrogramData) -> String {
-        let (dose, dose_unit) = format_dose(p.estimated_dose);
-        let start = epoch_to_local_string(p.start_date);
-        let duration = format_duration(p.duration);
-
-        let total = format!(
-            "Database:\n  {}\n\
-             Instrument: {}\n\
-             Start Date: {}\n\
-             Duration: {}\n\
-             Estimated Dose: {:.3} {}\n\
-             Time Interval: {}s\n\
-             Spectrum Concat Factor: {}\n\
-             Spectrum Channels: {}",
-            p.db_name,
-            p.instrument,
-            start,
-            duration,
-            dose,
-            dose_unit,
-            p.save_interval,
-            p.concat,
-            p.spect_channels,
-        );
-
-        if self.time_selector_enabled && !p.spectrogram.is_empty() {
-            let n_rows = p.spectrogram.len();
-            let (lo, hi) = self.normalise_selector(n_rows);
-            // Reversed-row space: `0` is newest, `n_rows - 1` is oldest.
-            // Half-open `[lo, hi)`: oldest included row is `hi - 1`, newest is `lo`.
-            let oldest_rev = hi.saturating_sub(1).min(n_rows - 1);
-            let newest_rev = lo.min(n_rows - 1);
-            let start_ts = p
-                .timestamp_deque
-                .get(n_rows - 1 - oldest_rev)
-                .copied()
-                .unwrap_or(0.0);
-            let stop_ts = p
-                .timestamp_deque
-                .get(n_rows - 1 - newest_rev)
-                .copied()
-                .unwrap_or(0.0);
-            let duration = hi.saturating_sub(lo) as f64 * p.save_interval;
-            format!(
-                "{}\n\n= Time Selector =\nDuration: {}\n{} -> {}",
-                total,
-                format_duration_secs(duration),
-                epoch_to_local_string(start_ts),
-                epoch_to_local_string(stop_ts),
-            )
-        } else {
-            total
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.bar_plot {
+            colors.apply_to(plot);
+        }
+        if let Some(plot) = &mut self.waterfall_plot {
+            colors.apply_to(plot);
         }
     }
-    fn normalise_selector(&self, n_rows: usize) -> (usize, usize) {
-        let max = n_rows as f64;
-        let a = self.selector_range.0.round().clamp(0.0, max) as usize;
-        let b = self.selector_range.1.round().clamp(0.0, max) as usize;
-        let (lo, mut hi) = (a.min(b), a.max(b));
-        if hi == lo && n_rows > 0 {
-            if hi < n_rows {
-                hi += 1;
-            } else if lo > 0 {
-                return (lo - 1, hi);
-            }
+
+    pub fn set_lut_auto(&mut self, auto: bool) {
+        self.lut_auto = auto;
+        if auto {
+            self.lut_state.auto_level();
+            self.lut_dirty = true;
         }
-        (lo, hi)
+    }
+    /// Persist the outgoing spectrogram's LUT state and restore (or initialize at
+    /// zoom-fit + Auto) the newly selected spectrogram's LUT state.
+    fn sync_active_lut_state(&mut self, spectrogram_manager: &SpectrogramManager) {
+        self.lut_states
+            .retain(|k, _| spectrogram_manager.spectrogram_registry.contains(k));
+        if self.active_lut_spectrogram == self.selected_spectrogram {
+            return;
+        }
+        if let Some(prev) = self.active_lut_spectrogram.take()
+            && spectrogram_manager.spectrogram_registry.contains(&prev)
+        {
+            self.lut_states.insert(
+                prev,
+                SavedLutState {
+                    lut_state: self.lut_state.clone(),
+                    lut_auto: self.lut_auto,
+                    initialized: self.lut_initialized,
+                },
+            );
+        }
+        if let Some(next) = self.selected_spectrogram.clone() {
+            if let Some(saved) = self.lut_states.remove(&next) {
+                self.lut_state = saved.lut_state;
+                self.lut_auto = saved.lut_auto;
+                self.lut_initialized = saved.initialized;
+            } else {
+                let mut lut_state = HistogramLutState::new_with_stops(GradientPreset::Viridis, 4);
+                lut_state.auto_level();
+                lut_state.auto_range();
+                self.lut_state = lut_state;
+                self.lut_auto = true;
+                self.lut_initialized = false;
+            }
+            self.lut_dirty = true;
+            self.active_lut_spectrogram = Some(next);
+        }
+    }
+}
+
+impl StartDialogState {
+    fn new(devices: Vec<String>) -> Self {
+        let default_name = format!(
+            "Spectrogram_{}",
+            luracs_domain::datetime::now().strftime("%Y-%m-%dT%H:%M:%S")
+        );
+        let device = devices.first().cloned().unwrap_or_default();
+        Self {
+            devices,
+            device,
+            db_name: default_name,
+            interval: 1.0,
+            channel_truncation: 1,
+        }
     }
 }

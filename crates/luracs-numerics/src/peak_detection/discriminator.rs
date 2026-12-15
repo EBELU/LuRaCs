@@ -20,67 +20,35 @@ use crate::helpers::{median, searchsorted_left};
 #[cfg(test)]
 use super::signal_utils::estimate_linear_baseline;
 
-/// Minimum number of channels required in a candidate or refined ROI.
-const MIN_ROI_CHANNELS: usize = 4;
-/// Maximum allowed refined ROI width as a fraction of the full spectrum length.
-const MAX_ROI_SPECTRUM_FRACTION: f64 = 0.25;
-/// Half-width of refined ROI in units of fitted Gaussian `σ`.
-const ROI_HALF_WIDTH_SIGMA: f64 = 2.5;
-/// Extra channels added to each side of `μ ± 2.5σ` (matches `NewRoi::bkg_est_channels = 3`).
-const ROI_EDGE_PADDING_CHANNELS: usize = 3;
-/// Maximum fraction of the narrower ROI allowed to overlap an already-accepted ROI.
-const MAX_OVERLAP_FRACTION: f64 = 0.5;
-/// Reference effective trial count `N_0` for look-elsewhere deviance scaling
-/// (~1k-channel scintillator regime; `N_eff <= N_0` incurs zero trial penalty).
-const LOOK_ELSEWHERE_N0: f64 = 60.0;
-
-// Concave-up (`b2 >= 0`) Compton-slope continuum rescue thresholds.
-const CONCAVE_MIN_WINDOW_FLOOR_CH: f64 = 12.0;
-const CONCAVE_MIN_WINDOW_CAP_CH: f64 = 28.0;
-const CONCAVE_MIN_BASELINE: f64 = 80.0;
-const CONCAVE_MIN_REL_SLOPE: f64 = 0.45;
-
-// Singlet acceptance thresholds.
-const SINGLET_MAX_SE_SIGMA_REL: f64 = 0.35;
-const SINGLET_MIN_SIGMA_CH: f64 = 0.60;
-const SINGLET_MIN_CONTRAST_RATIO: f64 = 0.05;
-const SINGLET_HIGH_SNR_CONTRAST_BYPASS: f64 = 5.0;
 /// Maximum deviance margin by which `H0_step` (4-parameter downward `erfc` Compton edge)
 /// must match or beat `H1` (5-parameter Gaussian) to reject a candidate as a pure step.
 const COMPTON_STEP_MIN_MARGIN: f64 = 0.0;
+const CONCAVE_MIN_BASELINE: f64 = 80.0;
+const CONCAVE_MIN_REL_SLOPE: f64 = 0.45;
+const CONCAVE_MIN_WINDOW_CAP_CH: f64 = 28.0;
 
-#[derive(Default)]
-struct RejectionCounts {
-    sanity: usize,
-    fit_failed: usize,
-    bad_fit: usize,
-    duplicate: usize,
-    // Granular breakdown of `bad_fit` for structured telemetry.
-    lld_ramp: usize,
-    deviance: usize,
-    currie_snr: usize,
-    corridor: usize,
-    contrast: usize,
-    compton_edge: usize,
-    refined_deviance: usize,
-    roi_bounds: usize,
-}
+// Concave-up (`b2 >= 0`) Compton-slope continuum rescue thresholds.
+const CONCAVE_MIN_WINDOW_FLOOR_CH: f64 = 12.0;
+/// Reference effective trial count `N_0` for look-elsewhere deviance scaling
+/// (~1k-channel scintillator regime; `N_eff <= N_0` incurs zero trial penalty).
+const LOOK_ELSEWHERE_N0: f64 = 60.0;
+/// Maximum fraction of the narrower ROI allowed to overlap an already-accepted ROI.
+const MAX_OVERLAP_FRACTION: f64 = 0.5;
+/// Maximum allowed refined ROI width as a fraction of the full spectrum length.
+const MAX_ROI_SPECTRUM_FRACTION: f64 = 0.25;
 
-impl RejectionCounts {
-    fn format_summary(&self, total_candidates: usize, accepted: usize) -> String {
-        format!(
-            "\n--- Peak Search ---\n\
-             Peak Candidates: {total_candidates}\n\
-             Accepted: {accepted}\n\
-             Rejections by criteria:\n\
-             \x20 Sanity Check: {}\n\
-             \x20 Fit Failed: {}\n\
-             \x20 Bad Fit: {}\n\
-             \x20 Duplicate: {}",
-            self.sanity, self.fit_failed, self.bad_fit, self.duplicate,
-        )
-    }
-}
+/// Minimum number of channels required in a candidate or refined ROI.
+const MIN_ROI_CHANNELS: usize = 4;
+/// Extra channels added to each side of `μ ± 2.5σ` (matches `NewRoi::bkg_est_channels = 3`).
+const ROI_EDGE_PADDING_CHANNELS: usize = 3;
+/// Half-width of refined ROI in units of fitted Gaussian `σ`.
+const ROI_HALF_WIDTH_SIGMA: f64 = 2.5;
+const SINGLET_HIGH_SNR_CONTRAST_BYPASS: f64 = 5.0;
+
+// Singlet acceptance thresholds.
+const SINGLET_MAX_SE_SIGMA_REL: f64 = 0.35;
+const SINGLET_MIN_CONTRAST_RATIO: f64 = 0.05;
+const SINGLET_MIN_SIGMA_CH: f64 = 0.60;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct EvaluatedCandidate {
@@ -99,17 +67,6 @@ pub(super) struct EvaluatedCandidate {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ValidatedPeak {
-    score: f64,
-    mu_x: f64,
-    sig_x: f64,
-    dx_c: f64,
-    pair_id: Option<usize>,
-    is_sub_sparrow: bool,
-    min_lo: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy)]
 struct RawRoi {
     left: usize,
     centre: usize,
@@ -120,238 +77,153 @@ struct RawRoi {
     min_lo: Option<usize>,
 }
 
-/// Walk outward from the local apex near `centre` and clip at surrounding valleys,
-/// returning `(lo, clipped_l, apex, hi, s_seed)`.
-fn valley_clip_and_seed(
+#[derive(Default)]
+struct RejectionCounts {
+    sanity: usize,
+    fit_failed: usize,
+    bad_fit: usize,
+    duplicate: usize,
+    // Granular breakdown of `bad_fit` for structured telemetry.
+    lld_ramp: usize,
+    deviance: usize,
+    currie_snr: usize,
+    corridor: usize,
+    contrast: usize,
+    compton_edge: usize,
+    refined_deviance: usize,
+    roi_bounds: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedPeak {
+    score: f64,
+    mu_x: f64,
+    sig_x: f64,
+    dx_c: f64,
+    pair_id: Option<usize>,
+    is_sub_sparrow: bool,
+    min_lo: Option<usize>,
+}
+
+/// Deduplicate validated peaks strongest-first, construct `μ ± 2.5σ + pad` ROIs,
+/// split overlapping adjacent ROIs at their valley (or midpoint for sub-Sparrow blends),
+/// and enforce final bounds and overlap invariants.
+fn build_and_split_rois(
+    spectrum_x: &[f64],
     y_sm3: &[f64],
-    y_sm5: &[f64],
-    left_in: usize,
-    centre_in: usize,
-    right_in: usize,
-    sigma_hint: Option<f64>,
-) -> (usize, bool, usize, usize, f64) {
-    let n = y_sm3.len();
-    let y_sm = if right_in.saturating_sub(left_in) < 20 {
-        y_sm3
-    } else {
-        y_sm5
-    };
-
-    let ap_rad = sigma_hint.map_or(3, |s| (0.8 * s).ceil().max(1.0) as usize);
-    let ap_lo = centre_in.saturating_sub(ap_rad).max(left_in);
-    let ap_hi = (centre_in + ap_rad).min(right_in).min(n - 1);
-    // Only shift `apex` away from slope-invariant `centre_in` if `y_sm` has a genuine
-    // interior local maximum (prevents sliding up a steep downward Compton continuum!).
-    let mut apex = centre_in.clamp(left_in, right_in.min(n - 1));
-    let mut best_local_max = f64::NEG_INFINITY;
-    for idx in ap_lo..=ap_hi {
-        if idx > 0
-            && idx + 1 < n
-            && y_sm[idx] > y_sm[idx - 1]
-            && y_sm[idx] >= y_sm[idx + 1]
-            && y_sm[idx] > best_local_max
-        {
-            best_local_max = y_sm[idx];
-            apex = idx;
-        }
-    }
-    if sigma_hint.is_none() && !best_local_max.is_finite() {
-        apex = ap_lo
-            + y_sm[ap_lo..=ap_hi]
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .map_or(0, |(off, _)| off);
-    }
-    let y_ap = y_sm[apex];
-
-    let min_valley_dist = sigma_hint.map_or(2, |s| (1.4 * s).ceil() as usize).max(2);
-
-    let clip_walk = |lo_bound: usize, hi_bound: usize| -> (usize, bool, usize, bool) {
-        let mut vmin_l = y_ap;
-        let mut imin_l = apex;
-        let mut rmax_l = y_ap;
-        let mut rise_l = 0usize;
-        let mut found_turn_l = false;
-        let mut i = apex;
-        while i > lo_bound {
-            i -= 1;
-            let yi = y_sm[i];
-            if apex.saturating_sub(imin_l) >= min_valley_dist {
-                let prom = (y_ap - vmin_l).max(1.0);
-                let noise_step = 4.5 * vmin_l.abs().max(1.0).sqrt();
-                let thresh_strict = vmin_l + noise_step.max(0.25 * prom);
-                let thresh_crest = vmin_l + noise_step.max(0.04 * prom);
-                if rmax_l > thresh_crest && yi < rmax_l {
-                    found_turn_l = true;
-                    break;
-                }
-                if yi <= vmin_l {
-                    vmin_l = yi;
-                    imin_l = i;
-                    rmax_l = yi;
-                    rise_l = 0;
-                    continue;
-                }
-                rmax_l = rmax_l.max(yi);
-                if i == lo_bound && i > 0 && rmax_l > thresh_crest && y_sm[i - 1] < rmax_l {
-                    found_turn_l = true;
-                    break;
-                }
-                if yi > thresh_strict {
-                    rise_l += 1;
-                    if rise_l >= 2 {
-                        found_turn_l = true;
-                        break;
-                    }
-                } else {
-                    rise_l = 0;
-                }
-            } else if yi <= vmin_l {
-                vmin_l = yi;
-                imin_l = i;
-                rmax_l = yi;
-                rise_l = 0;
+    mut validated: Vec<ValidatedPeak>,
+    rejections: &mut RejectionCounts,
+) -> Vec<(usize, usize, usize)> {
+    let n = spectrum_x.len();
+    validated.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let mut kept: Vec<ValidatedPeak> = Vec::with_capacity(validated.len());
+    for pk in validated {
+        let is_dup = kept.iter().any(|k| {
+            if pk.pair_id.is_some() && pk.pair_id == k.pair_id {
+                return false;
             }
-        }
-        let clipped_l = apex.saturating_sub(imin_l) >= min_valley_dist && found_turn_l;
-        let out_l = if clipped_l { imin_l } else { lo_bound };
-
-        let mut vmin_r = y_ap;
-        let mut imin_r = apex;
-        let mut rmax_r = y_ap;
-        let mut rise_r = 0usize;
-        let mut found_turn_r = false;
-        let hi_lim = hi_bound.min(n - 1);
-        for (idx, &yi) in y_sm.iter().enumerate().take(hi_lim + 1).skip(apex + 1) {
-            if imin_r.saturating_sub(apex) >= min_valley_dist {
-                let prom = (y_ap - vmin_r).max(1.0);
-                let noise_step = 4.5 * vmin_r.abs().max(1.0).sqrt();
-                let thresh_strict = vmin_r + noise_step.max(0.25 * prom);
-                let thresh_crest = vmin_r + noise_step.max(0.04 * prom);
-                if rmax_r > thresh_crest && yi < rmax_r {
-                    found_turn_r = true;
-                    break;
-                }
-                if yi <= vmin_r {
-                    vmin_r = yi;
-                    imin_r = idx;
-                    rmax_r = yi;
-                    rise_r = 0;
-                    continue;
-                }
-                rmax_r = rmax_r.max(yi);
-                if idx == hi_lim && idx + 1 < n && rmax_r > thresh_crest && y_sm[idx + 1] < rmax_r {
-                    found_turn_r = true;
-                    break;
-                }
-                if yi > thresh_strict {
-                    rise_r += 1;
-                    if rise_r >= 2 {
-                        found_turn_r = true;
-                        break;
-                    }
-                } else {
-                    rise_r = 0;
-                }
-            } else if yi <= vmin_r {
-                vmin_r = yi;
-                imin_r = idx;
-                rmax_r = yi;
-                rise_r = 0;
-            }
-        }
-        let clipped_r = imin_r.saturating_sub(apex) >= min_valley_dist && found_turn_r;
-        let out_r = if clipped_r { imin_r } else { hi_lim };
-        (out_l, clipped_l, out_r, clipped_r)
-    };
-
-    let (mut lo, mut clipped_l, mut hi, clipped_r) = clip_walk(left_in, right_in);
-
-    let s_seed = sigma_hint.unwrap_or_else(|| {
-        let foot_walk = (hi.saturating_sub(lo) / 2).clamp(15, 90);
-        let l_lim = apex.saturating_sub(foot_walk).max(lo);
-        let r_lim = (apex + foot_walk).min(hi);
-
-        let mut l_foot = apex;
-        let mut l_min = y_sm5[apex];
-        let mut j = apex;
-        while j > l_lim {
-            j -= 1;
-            let v = y_sm5[j];
-            if v <= l_min {
-                l_min = v;
-                l_foot = j;
-            } else if apex.saturating_sub(l_foot) >= 2
-                && v > 2.5f64.mul_add(l_min.abs().max(1.0).sqrt(), l_min)
-            {
-                break;
-            }
-        }
-
-        let mut r_foot = apex;
-        let mut r_min = y_sm5[apex];
-        for (idx, &v) in y_sm5.iter().enumerate().take(r_lim + 1).skip(apex + 1) {
-            if v <= r_min {
-                r_min = v;
-                r_foot = idx;
-            } else if r_foot.saturating_sub(apex) >= 2
-                && v > 2.5f64.mul_add(r_min.abs().max(1.0).sqrt(), r_min)
-            {
-                break;
-            }
-        }
-
-        let bl_idx = if l_foot < apex { l_foot } else { l_lim };
-        let br_idx = if r_foot > apex { r_foot } else { r_lim };
-        let base_l = y_sm[bl_idx];
-        let base_r = y_sm[br_idx];
-        let base_ap = if br_idx > bl_idx {
-            let t = (apex - bl_idx) as f64 / (br_idx - bl_idx) as f64;
-            t.mul_add(base_r - base_l, base_l)
+            let tol = (1.9 * pk.sig_x.min(k.sig_x)).max(2.2 * pk.dx_c.min(k.dx_c));
+            (pk.mu_x - k.mu_x).abs() <= tol
+        });
+        if is_dup {
+            rejections.duplicate += 1;
         } else {
-            0.5 * (base_l + base_r)
+            kept.push(pk);
+        }
+    }
+    kept.sort_by(|a, b| a.mu_x.total_cmp(&b.mu_x));
+
+    let last_idx = n - 1;
+    let mut raw_rois: Vec<RawRoi> = kept
+        .iter()
+        .map(|pk| {
+            let centre = searchsorted_left(spectrum_x, pk.mu_x).min(last_idx);
+            let left =
+                searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(-pk.sig_x, pk.mu_x))
+                    .saturating_sub(ROI_EDGE_PADDING_CHANNELS)
+                    .min(centre.saturating_sub(1));
+            let right =
+                searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(pk.sig_x, pk.mu_x))
+                    .saturating_add(ROI_EDGE_PADDING_CHANNELS)
+                    .max((centre + 1).min(last_idx))
+                    .min(last_idx);
+            RawRoi {
+                left,
+                centre,
+                right,
+                pair_id: pk.pair_id,
+                is_sub_sparrow: pk.is_sub_sparrow,
+                mu_x: pk.mu_x,
+                min_lo: pk.min_lo,
+            }
+        })
+        .collect();
+
+    for k in 0..raw_rois.len().saturating_sub(1) {
+        let a = raw_rois[k];
+        let b = raw_rois[k + 1];
+        if a.right <= b.left {
+            continue;
+        }
+        if b.centre < a.centre + 2 {
+            continue;
+        }
+
+        let same_sub_sparrow =
+            a.pair_id.is_some() && a.pair_id == b.pair_id && a.is_sub_sparrow && b.is_sub_sparrow;
+        let split_m = if same_sub_sparrow {
+            searchsorted_left(spectrum_x, 0.5 * (a.mu_x + b.mu_x)).clamp(a.centre + 1, b.centre - 1)
+        } else {
+            let v = a.centre
+                + 1
+                + y_sm3[a.centre + 1..b.centre]
+                    .iter()
+                    .enumerate()
+                    .min_by(|x1, x2| x1.1.total_cmp(x2.1))
+                    .map_or(0, |(off, _)| off);
+            v.clamp(a.centre + 1, b.centre - 1)
         };
-        let half_h = 0.5 * (y_ap - base_ap).max(0.5);
-        let mut l_hm = apex;
-        while l_hm > bl_idx && y_sm[l_hm] - base_ap > half_h {
-            l_hm -= 1;
-        }
-        let mut r_hm = apex;
-        while r_hm < br_idx && y_sm[r_hm] - base_ap > half_h {
-            r_hm += 1;
-        }
-        let fwhm = (r_hm.saturating_sub(l_hm) as f64).max(1.8);
-        let d_min = (apex.saturating_sub(bl_idx))
-            .min(br_idx.saturating_sub(apex))
-            .max(1) as f64;
-        (fwhm.min(2.8 * d_min) / FWHM_PER_SIGMA).clamp(0.75, 24.0)
-    });
 
-    let target_hw = (2.8 * s_seed).ceil() as usize + 2;
-    let min_hw = (2.5 * s_seed).ceil() as usize + 2;
-
-    if !clipped_l {
-        if apex.saturating_sub(lo) < min_hw {
-            let exp_l = apex.saturating_sub(target_hw);
-            let (nl, ncl, _, _) = clip_walk(exp_l, hi);
-            lo = nl;
-            clipped_l = ncl;
-        } else if apex.saturating_sub(lo) > target_hw + 2 {
-            lo = apex.saturating_sub(target_hw);
-        }
+        let new_r1 = (split_m + 1).min(last_idx);
+        let new_l2 = split_m;
+        let new_l1 = a.left.min(new_r1.saturating_sub(MIN_ROI_CHANNELS));
+        let new_r2 = b.right.max((new_l2 + MIN_ROI_CHANNELS).min(last_idx));
+        raw_rois[k].left = new_l1;
+        raw_rois[k].right = new_r1;
+        raw_rois[k + 1].left = new_l2;
+        raw_rois[k + 1].right = new_r2;
     }
-    if !clipped_r {
-        if hi.saturating_sub(apex) < min_hw {
-            let exp_r = (apex + target_hw).min(n - 1);
-            let (_, _, nr, _) = clip_walk(lo, exp_r);
-            hi = nr;
-        } else if hi.saturating_sub(apex) > target_hw + 2 {
-            hi = (apex + target_hw).min(n - 1);
+
+    // Prevent `μ - 2.5σ - 3` from extending leftward past an unaccepted spike/LLD valley
+    // when no accepted left-neighbor ROI already clipped `left`.
+    for k in 0..raw_rois.len() {
+        let roi = raw_rois[k];
+        if let Some(lo_val) = roi.min_lo
+            && lo_val > roi.left
+            && lo_val < roi.centre
+            && (k == 0 || raw_rois[k - 1].right <= roi.left)
+        {
+            raw_rois[k].left = lo_val;
         }
     }
 
-    (lo, clipped_l, apex, hi, s_seed)
+    let max_width = ((n as f64 * MAX_ROI_SPECTRUM_FRACTION).ceil() as usize).max(MIN_ROI_CHANNELS);
+    let mut accepted_fits: Vec<(usize, usize, usize)> = Vec::with_capacity(raw_rois.len());
+    for roi in raw_rois {
+        let (l, c, r) = (roi.left, roi.centre, roi.right);
+        let w = r.saturating_sub(l);
+        if !(l < c && c < r && r < n && w >= MIN_ROI_CHANNELS && w <= max_width) {
+            rejections.bad_fit += 1;
+            rejections.roi_bounds += 1;
+            continue;
+        }
+        if overlaps_accepted_roi(&accepted_fits, l, r) {
+            rejections.duplicate += 1;
+            continue;
+        }
+        accepted_fits.push((l, c, r));
+    }
+    accepted_fits
 }
 
 #[expect(
@@ -399,177 +271,6 @@ pub(super) fn compute_currie_snr(
             area / (var_pk * bkg_infl).max(1e-6).sqrt()
         }
     }
-}
-
-fn overlaps_accepted_roi(
-    accepted_fits: &[(usize, usize, usize)],
-    left: usize,
-    right: usize,
-) -> bool {
-    accepted_fits.iter().any(|&(al, _, ar)| {
-        let inter = ar.min(right).saturating_sub(al.max(left));
-        let min_w = (ar - al).min(right - left).max(1);
-        (inter as f64 / min_w as f64) > MAX_OVERLAP_FRACTION
-    })
-}
-
-/// Shared eligibility check for nested concave-up (`b2 >= 0`) Compton-slope continuum rescue.
-#[inline]
-fn is_concave_continuum_eligible(
-    mode: LossMode<'_>,
-    window_len: usize,
-    sigma_ch: f64,
-    b0: f64,
-    b1: f64,
-    du: f64,
-) -> bool {
-    let min_win = (3.5 * sigma_ch)
-        .ceil()
-        .clamp(CONCAVE_MIN_WINDOW_FLOOR_CH, CONCAVE_MIN_WINDOW_CAP_CH) as usize;
-    mode.is_poisson()
-        && window_len >= min_win
-        && b0 >= CONCAVE_MIN_BASELINE
-        && b1.abs() * du >= CONCAVE_MIN_REL_SLOPE * b0
-}
-
-/// Attempt nested concave-up (`b2 > 0`) continuum rescue on steep high-count Compton slopes,
-/// returning `(c0_q, fit_q, dc_q, snr_q)` when `dc_q > dc_cur`.
-fn try_concave_continuum_upgrade(
-    u: &[f64],
-    yw: &[f64],
-    s_seed: f64,
-    sig_bounds: (f64, f64),
-    dc_cur: f64,
-) -> Option<(f64, SingleFit, f64, f64)> {
-    let (c0_q, fit_q, b2_q) = fit_concave_continuum_rescue(u, yw, s_seed, sig_bounds)?;
-    let dc_q = (c0_q - fit_q.loss).max(0.0);
-    if b2_q <= 0.0 || dc_q <= dc_cur {
-        return None;
-    }
-    let snr_q = compute_currie_snr(
-        u,
-        fit_q.b0,
-        fit_q.b1,
-        b2_q,
-        fit_q.amp,
-        fit_q.mu_u,
-        fit_q.sigma_u,
-        LossMode::PoissonCash,
-    );
-    Some((c0_q, fit_q, dc_q, snr_q))
-}
-
-/// Test whether a candidate window with a downward left-to-right drop is explained
-/// as well as or better by a 5-parameter downward `erfc` step (`H0_step`) than by
-/// the 5-parameter Gaussian peak model (`H1`), rejecting pure Compton-edge artifacts.
-fn is_compton_edge_step(
-    u: &[f64],
-    yw: &[f64],
-    ev: &EvaluatedCandidate,
-    sigma_exp: Option<f64>,
-    mode: LossMode<'_>,
-) -> bool {
-    let n = yw.len();
-    if n < 8 {
-        return false;
-    }
-    let edge = 3.min((n / 4).max(1));
-    let y_lo = yw[..edge].iter().sum::<f64>() / edge as f64;
-    let y_hi = yw[n - edge..].iter().sum::<f64>() / edge as f64;
-    let drop_req = 3.0 * y_hi.abs().max(1.0).sqrt();
-    if y_lo - y_hi < drop_req {
-        return false;
-    }
-
-    let du = (u[n - 1] - u[0]).max(4.0);
-    let sigma_seed = sigma_exp.unwrap_or(ev.fit.sigma_u);
-    let Some(c_step) = fit_step_continuum(u, yw, sigma_seed, (0.50, (0.42 * du).max(0.6)), mode)
-    else {
-        return false;
-    };
-    c_step <= ev.fit.loss + COMPTON_STEP_MIN_MARGIN
-}
-
-/// Re-evaluate singlet deviance on the candidate's own refined `μ ± 2.5σ + pad_ch` ROI
-/// (`[l_raw..=r_raw]` clamped to `[ev.lo..=ev.hi]`) when Pass 1's initial seed window was
-/// wider than the emitted ROI, so outer channels discarded from the ROI cannot artificially
-/// inflate `ΔC` past `dc_min`.
-fn refined_singlet_deviance(
-    spectrum_x: &[f64],
-    u: &mut [f64],
-    yw: &[f64],
-    inv_var_full: Option<&[f64]>,
-    ev: &EvaluatedCandidate,
-    s_exp: Option<f64>,
-    dc_min: f64,
-) -> f64 {
-    let last_idx = spectrum_x.len() - 1;
-    let c_idx = searchsorted_left(spectrum_x, ev.mu_x).min(last_idx);
-    let s_ref = s_exp.unwrap_or(ev.fit.sigma_u);
-    let pad_ch = ROI_EDGE_PADDING_CHANNELS.max((0.40 * s_ref).ceil() as usize);
-    let l_raw = searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(-ev.sig_x, ev.mu_x))
-        .saturating_sub(pad_ch)
-        .min(c_idx.saturating_sub(1))
-        .max(ev.lo);
-    let r_raw = searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(ev.sig_x, ev.mu_x))
-        .saturating_add(pad_ch)
-        .max((c_idx + 1).min(last_idx))
-        .min(last_idx)
-        .min(ev.hi);
-
-    if (l_raw == ev.lo && r_raw == ev.hi) || r_raw.saturating_sub(l_raw) < MIN_ROI_CHANNELS {
-        return ev.dc;
-    }
-
-    let sub_lo = l_raw - ev.lo;
-    let sub_hi = r_raw - ev.lo;
-    // Re-center `u_r` in place around the midpoint of `[l_raw..=r_raw]` so `u_r[0] < 0 < u_r[last]`
-    // holds even when `ev.apex` was displaced from `ev.mu_x`, preserving affine `x`-invariance.
-    let u_mid = 0.5 * (u[sub_lo] + u[sub_hi]);
-    let u_r = &mut u[sub_lo..=sub_hi];
-    for slot in &mut *u_r {
-        *slot -= u_mid;
-    }
-    let y_r = &yw[sub_lo..=sub_hi];
-    let mode_r = inv_var_full.map_or(LossMode::PoissonCash, |iv| {
-        LossMode::GaussianWls(&iv[l_raw..=r_raw])
-    });
-
-    let (_, _, c0_r) = fit_null_continuum(u_r, y_r, mode_r);
-    if !c0_r.is_finite() {
-        return 0.0;
-    }
-    let du_r = (u_r[u_r.len() - 1] - u_r[0]).max(4.0);
-    let sig_lo = 0.50_f64.max(0.5 * ev.fit.sigma_u);
-    let sig_hi = (1.5 * ev.fit.sigma_u)
-        .min((0.42 * du_r).max(0.6))
-        .max(sig_lo);
-    let fit_r = fit_single_gaussian(u_r, y_r, ev.fit.sigma_u, (sig_lo, sig_hi), mode_r);
-    if !fit_r.loss.is_finite() || fit_r.amp <= 0.0 || !fit_r.sigma_u.is_finite() {
-        return 0.0;
-    }
-
-    let mut dc_r = (c0_r - fit_r.loss).max(0.0);
-    if dc_r < dc_min
-        && is_concave_continuum_eligible(
-            mode_r,
-            y_r.len(),
-            ev.fit.sigma_u,
-            fit_r.b0,
-            fit_r.b1,
-            du_r,
-        )
-    {
-        let sig_hi_q = (1.5 * ev.fit.sigma_u)
-            .min((0.40 * du_r).max(0.6))
-            .max(sig_lo);
-        if let Some((_, _, dc_q, _)) =
-            try_concave_continuum_upgrade(u_r, y_r, ev.fit.sigma_u, (sig_lo, sig_hi_q), dc_r)
-        {
-            dc_r = dc_q;
-        }
-    }
-    dc_r
 }
 
 /// Internal entry point accepting full [`CandidateRegion`] metadata and [`PeakFinderConfig`].
@@ -1006,125 +707,66 @@ pub(super) fn discriminate_candidates(
     (accepted_fits, log_info, Some(resolution_summary))
 }
 
-/// Deduplicate validated peaks strongest-first, construct `μ ± 2.5σ + pad` ROIs,
-/// split overlapping adjacent ROIs at their valley (or midpoint for sub-Sparrow blends),
-/// and enforce final bounds and overlap invariants.
-fn build_and_split_rois(
-    spectrum_x: &[f64],
-    y_sm3: &[f64],
-    mut validated: Vec<ValidatedPeak>,
-    rejections: &mut RejectionCounts,
-) -> Vec<(usize, usize, usize)> {
-    let n = spectrum_x.len();
-    validated.sort_by(|a, b| b.score.total_cmp(&a.score));
-    let mut kept: Vec<ValidatedPeak> = Vec::with_capacity(validated.len());
-    for pk in validated {
-        let is_dup = kept.iter().any(|k| {
-            if pk.pair_id.is_some() && pk.pair_id == k.pair_id {
-                return false;
-            }
-            let tol = (1.9 * pk.sig_x.min(k.sig_x)).max(2.2 * pk.dx_c.min(k.dx_c));
-            (pk.mu_x - k.mu_x).abs() <= tol
-        });
-        if is_dup {
-            rejections.duplicate += 1;
-        } else {
-            kept.push(pk);
-        }
+/// Test whether a candidate window with a downward left-to-right drop is explained
+/// as well as or better by a 5-parameter downward `erfc` step (`H0_step`) than by
+/// the 5-parameter Gaussian peak model (`H1`), rejecting pure Compton-edge artifacts.
+fn is_compton_edge_step(
+    u: &[f64],
+    yw: &[f64],
+    ev: &EvaluatedCandidate,
+    sigma_exp: Option<f64>,
+    mode: LossMode<'_>,
+) -> bool {
+    let n = yw.len();
+    if n < 8 {
+        return false;
     }
-    kept.sort_by(|a, b| a.mu_x.total_cmp(&b.mu_x));
-
-    let last_idx = n - 1;
-    let mut raw_rois: Vec<RawRoi> = kept
-        .iter()
-        .map(|pk| {
-            let centre = searchsorted_left(spectrum_x, pk.mu_x).min(last_idx);
-            let left =
-                searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(-pk.sig_x, pk.mu_x))
-                    .saturating_sub(ROI_EDGE_PADDING_CHANNELS)
-                    .min(centre.saturating_sub(1));
-            let right =
-                searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(pk.sig_x, pk.mu_x))
-                    .saturating_add(ROI_EDGE_PADDING_CHANNELS)
-                    .max((centre + 1).min(last_idx))
-                    .min(last_idx);
-            RawRoi {
-                left,
-                centre,
-                right,
-                pair_id: pk.pair_id,
-                is_sub_sparrow: pk.is_sub_sparrow,
-                mu_x: pk.mu_x,
-                min_lo: pk.min_lo,
-            }
-        })
-        .collect();
-
-    for k in 0..raw_rois.len().saturating_sub(1) {
-        let a = raw_rois[k];
-        let b = raw_rois[k + 1];
-        if a.right <= b.left {
-            continue;
-        }
-        if b.centre < a.centre + 2 {
-            continue;
-        }
-
-        let same_sub_sparrow =
-            a.pair_id.is_some() && a.pair_id == b.pair_id && a.is_sub_sparrow && b.is_sub_sparrow;
-        let split_m = if same_sub_sparrow {
-            searchsorted_left(spectrum_x, 0.5 * (a.mu_x + b.mu_x)).clamp(a.centre + 1, b.centre - 1)
-        } else {
-            let v = a.centre
-                + 1
-                + y_sm3[a.centre + 1..b.centre]
-                    .iter()
-                    .enumerate()
-                    .min_by(|x1, x2| x1.1.total_cmp(x2.1))
-                    .map_or(0, |(off, _)| off);
-            v.clamp(a.centre + 1, b.centre - 1)
-        };
-
-        let new_r1 = (split_m + 1).min(last_idx);
-        let new_l2 = split_m;
-        let new_l1 = a.left.min(new_r1.saturating_sub(MIN_ROI_CHANNELS));
-        let new_r2 = b.right.max((new_l2 + MIN_ROI_CHANNELS).min(last_idx));
-        raw_rois[k].left = new_l1;
-        raw_rois[k].right = new_r1;
-        raw_rois[k + 1].left = new_l2;
-        raw_rois[k + 1].right = new_r2;
+    let edge = 3.min((n / 4).max(1));
+    let y_lo = yw[..edge].iter().sum::<f64>() / edge as f64;
+    let y_hi = yw[n - edge..].iter().sum::<f64>() / edge as f64;
+    let drop_req = 3.0 * y_hi.abs().max(1.0).sqrt();
+    if y_lo - y_hi < drop_req {
+        return false;
     }
 
-    // Prevent `μ - 2.5σ - 3` from extending leftward past an unaccepted spike/LLD valley
-    // when no accepted left-neighbor ROI already clipped `left`.
-    for k in 0..raw_rois.len() {
-        let roi = raw_rois[k];
-        if let Some(lo_val) = roi.min_lo
-            && lo_val > roi.left
-            && lo_val < roi.centre
-            && (k == 0 || raw_rois[k - 1].right <= roi.left)
-        {
-            raw_rois[k].left = lo_val;
-        }
-    }
+    let du = (u[n - 1] - u[0]).max(4.0);
+    let sigma_seed = sigma_exp.unwrap_or(ev.fit.sigma_u);
+    let Some(c_step) = fit_step_continuum(u, yw, sigma_seed, (0.50, (0.42 * du).max(0.6)), mode)
+    else {
+        return false;
+    };
+    c_step <= ev.fit.loss + COMPTON_STEP_MIN_MARGIN
+}
 
-    let max_width = ((n as f64 * MAX_ROI_SPECTRUM_FRACTION).ceil() as usize).max(MIN_ROI_CHANNELS);
-    let mut accepted_fits: Vec<(usize, usize, usize)> = Vec::with_capacity(raw_rois.len());
-    for roi in raw_rois {
-        let (l, c, r) = (roi.left, roi.centre, roi.right);
-        let w = r.saturating_sub(l);
-        if !(l < c && c < r && r < n && w >= MIN_ROI_CHANNELS && w <= max_width) {
-            rejections.bad_fit += 1;
-            rejections.roi_bounds += 1;
-            continue;
-        }
-        if overlaps_accepted_roi(&accepted_fits, l, r) {
-            rejections.duplicate += 1;
-            continue;
-        }
-        accepted_fits.push((l, c, r));
-    }
-    accepted_fits
+/// Shared eligibility check for nested concave-up (`b2 >= 0`) Compton-slope continuum rescue.
+#[inline]
+fn is_concave_continuum_eligible(
+    mode: LossMode<'_>,
+    window_len: usize,
+    sigma_ch: f64,
+    b0: f64,
+    b1: f64,
+    du: f64,
+) -> bool {
+    let min_win = (3.5 * sigma_ch)
+        .ceil()
+        .clamp(CONCAVE_MIN_WINDOW_FLOOR_CH, CONCAVE_MIN_WINDOW_CAP_CH) as usize;
+    mode.is_poisson()
+        && window_len >= min_win
+        && b0 >= CONCAVE_MIN_BASELINE
+        && b1.abs() * du >= CONCAVE_MIN_REL_SLOPE * b0
+}
+
+fn overlaps_accepted_roi(
+    accepted_fits: &[(usize, usize, usize)],
+    left: usize,
+    right: usize,
+) -> bool {
+    accepted_fits.iter().any(|&(al, _, ar)| {
+        let inter = ar.min(right).saturating_sub(al.max(left));
+        let min_w = (ar - al).min(right - left).max(1);
+        (inter as f64 / min_w as f64) > MAX_OVERLAP_FRACTION
+    })
 }
 
 /// Validate candidate `(left, centre, right)` ROIs using joint Cash Poisson MLE,
@@ -1154,18 +796,420 @@ pub fn peak_discriminator(
     Ok((accepted, log_info))
 }
 
+/// Re-evaluate singlet deviance on the candidate's own refined `μ ± 2.5σ + pad_ch` ROI
+/// (`[l_raw..=r_raw]` clamped to `[ev.lo..=ev.hi]`) when Pass 1's initial seed window was
+/// wider than the emitted ROI, so outer channels discarded from the ROI cannot artificially
+/// inflate `ΔC` past `dc_min`.
+fn refined_singlet_deviance(
+    spectrum_x: &[f64],
+    u: &mut [f64],
+    yw: &[f64],
+    inv_var_full: Option<&[f64]>,
+    ev: &EvaluatedCandidate,
+    s_exp: Option<f64>,
+    dc_min: f64,
+) -> f64 {
+    let last_idx = spectrum_x.len() - 1;
+    let c_idx = searchsorted_left(spectrum_x, ev.mu_x).min(last_idx);
+    let s_ref = s_exp.unwrap_or(ev.fit.sigma_u);
+    let pad_ch = ROI_EDGE_PADDING_CHANNELS.max((0.40 * s_ref).ceil() as usize);
+    let l_raw = searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(-ev.sig_x, ev.mu_x))
+        .saturating_sub(pad_ch)
+        .min(c_idx.saturating_sub(1))
+        .max(ev.lo);
+    let r_raw = searchsorted_left(spectrum_x, ROI_HALF_WIDTH_SIGMA.mul_add(ev.sig_x, ev.mu_x))
+        .saturating_add(pad_ch)
+        .max((c_idx + 1).min(last_idx))
+        .min(last_idx)
+        .min(ev.hi);
+
+    if (l_raw == ev.lo && r_raw == ev.hi) || r_raw.saturating_sub(l_raw) < MIN_ROI_CHANNELS {
+        return ev.dc;
+    }
+
+    let sub_lo = l_raw - ev.lo;
+    let sub_hi = r_raw - ev.lo;
+    // Re-center `u_r` in place around the midpoint of `[l_raw..=r_raw]` so `u_r[0] < 0 < u_r[last]`
+    // holds even when `ev.apex` was displaced from `ev.mu_x`, preserving affine `x`-invariance.
+    let u_mid = 0.5 * (u[sub_lo] + u[sub_hi]);
+    let u_r = &mut u[sub_lo..=sub_hi];
+    for slot in &mut *u_r {
+        *slot -= u_mid;
+    }
+    let y_r = &yw[sub_lo..=sub_hi];
+    let mode_r = inv_var_full.map_or(LossMode::PoissonCash, |iv| {
+        LossMode::GaussianWls(&iv[l_raw..=r_raw])
+    });
+
+    let (_, _, c0_r) = fit_null_continuum(u_r, y_r, mode_r);
+    if !c0_r.is_finite() {
+        return 0.0;
+    }
+    let du_r = (u_r[u_r.len() - 1] - u_r[0]).max(4.0);
+    let sig_lo = 0.50_f64.max(0.5 * ev.fit.sigma_u);
+    let sig_hi = (1.5 * ev.fit.sigma_u)
+        .min((0.42 * du_r).max(0.6))
+        .max(sig_lo);
+    let fit_r = fit_single_gaussian(u_r, y_r, ev.fit.sigma_u, (sig_lo, sig_hi), mode_r);
+    if !fit_r.loss.is_finite() || fit_r.amp <= 0.0 || !fit_r.sigma_u.is_finite() {
+        return 0.0;
+    }
+
+    let mut dc_r = (c0_r - fit_r.loss).max(0.0);
+    if dc_r < dc_min
+        && is_concave_continuum_eligible(
+            mode_r,
+            y_r.len(),
+            ev.fit.sigma_u,
+            fit_r.b0,
+            fit_r.b1,
+            du_r,
+        )
+    {
+        let sig_hi_q = (1.5 * ev.fit.sigma_u)
+            .min((0.40 * du_r).max(0.6))
+            .max(sig_lo);
+        if let Some((_, _, dc_q, _)) =
+            try_concave_continuum_upgrade(u_r, y_r, ev.fit.sigma_u, (sig_lo, sig_hi_q), dc_r)
+        {
+            dc_r = dc_q;
+        }
+    }
+    dc_r
+}
+
+/// Attempt nested concave-up (`b2 > 0`) continuum rescue on steep high-count Compton slopes,
+/// returning `(c0_q, fit_q, dc_q, snr_q)` when `dc_q > dc_cur`.
+fn try_concave_continuum_upgrade(
+    u: &[f64],
+    yw: &[f64],
+    s_seed: f64,
+    sig_bounds: (f64, f64),
+    dc_cur: f64,
+) -> Option<(f64, SingleFit, f64, f64)> {
+    let (c0_q, fit_q, b2_q) = fit_concave_continuum_rescue(u, yw, s_seed, sig_bounds)?;
+    let dc_q = (c0_q - fit_q.loss).max(0.0);
+    if b2_q <= 0.0 || dc_q <= dc_cur {
+        return None;
+    }
+    let snr_q = compute_currie_snr(
+        u,
+        fit_q.b0,
+        fit_q.b1,
+        b2_q,
+        fit_q.amp,
+        fit_q.mu_u,
+        fit_q.sigma_u,
+        LossMode::PoissonCash,
+    );
+    Some((c0_q, fit_q, dc_q, snr_q))
+}
+
+/// Walk outward from the local apex near `centre` and clip at surrounding valleys,
+/// returning `(lo, clipped_l, apex, hi, s_seed)`.
+fn valley_clip_and_seed(
+    y_sm3: &[f64],
+    y_sm5: &[f64],
+    left_in: usize,
+    centre_in: usize,
+    right_in: usize,
+    sigma_hint: Option<f64>,
+) -> (usize, bool, usize, usize, f64) {
+    let n = y_sm3.len();
+    let y_sm = if right_in.saturating_sub(left_in) < 20 {
+        y_sm3
+    } else {
+        y_sm5
+    };
+
+    let ap_rad = sigma_hint.map_or(3, |s| (0.8 * s).ceil().max(1.0) as usize);
+    let ap_lo = centre_in.saturating_sub(ap_rad).max(left_in);
+    let ap_hi = (centre_in + ap_rad).min(right_in).min(n - 1);
+    // Only shift `apex` away from slope-invariant `centre_in` if `y_sm` has a genuine
+    // interior local maximum (prevents sliding up a steep downward Compton continuum!).
+    let mut apex = centre_in.clamp(left_in, right_in.min(n - 1));
+    let mut best_local_max = f64::NEG_INFINITY;
+    for idx in ap_lo..=ap_hi {
+        if idx > 0
+            && idx + 1 < n
+            && y_sm[idx] > y_sm[idx - 1]
+            && y_sm[idx] >= y_sm[idx + 1]
+            && y_sm[idx] > best_local_max
+        {
+            best_local_max = y_sm[idx];
+            apex = idx;
+        }
+    }
+    if sigma_hint.is_none() && !best_local_max.is_finite() {
+        apex = ap_lo
+            + y_sm[ap_lo..=ap_hi]
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map_or(0, |(off, _)| off);
+    }
+    let y_ap = y_sm[apex];
+
+    let min_valley_dist = sigma_hint.map_or(2, |s| (1.4 * s).ceil() as usize).max(2);
+
+    let clip_walk = |lo_bound: usize, hi_bound: usize| -> (usize, bool, usize, bool) {
+        let mut vmin_l = y_ap;
+        let mut imin_l = apex;
+        let mut rmax_l = y_ap;
+        let mut rise_l = 0usize;
+        let mut found_turn_l = false;
+        let mut i = apex;
+        while i > lo_bound {
+            i -= 1;
+            let yi = y_sm[i];
+            if apex.saturating_sub(imin_l) >= min_valley_dist {
+                let prom = (y_ap - vmin_l).max(1.0);
+                let noise_step = 4.5 * vmin_l.abs().max(1.0).sqrt();
+                let thresh_strict = vmin_l + noise_step.max(0.25 * prom);
+                let thresh_crest = vmin_l + noise_step.max(0.04 * prom);
+                if rmax_l > thresh_crest && yi < rmax_l {
+                    found_turn_l = true;
+                    break;
+                }
+                if yi <= vmin_l {
+                    vmin_l = yi;
+                    imin_l = i;
+                    rmax_l = yi;
+                    rise_l = 0;
+                    continue;
+                }
+                rmax_l = rmax_l.max(yi);
+                if i == lo_bound && i > 0 && rmax_l > thresh_crest && y_sm[i - 1] < rmax_l {
+                    found_turn_l = true;
+                    break;
+                }
+                if yi > thresh_strict {
+                    rise_l += 1;
+                    if rise_l >= 2 {
+                        found_turn_l = true;
+                        break;
+                    }
+                } else {
+                    rise_l = 0;
+                }
+            } else if yi <= vmin_l {
+                vmin_l = yi;
+                imin_l = i;
+                rmax_l = yi;
+                rise_l = 0;
+            }
+        }
+        let clipped_l = apex.saturating_sub(imin_l) >= min_valley_dist && found_turn_l;
+        let out_l = if clipped_l { imin_l } else { lo_bound };
+
+        let mut vmin_r = y_ap;
+        let mut imin_r = apex;
+        let mut rmax_r = y_ap;
+        let mut rise_r = 0usize;
+        let mut found_turn_r = false;
+        let hi_lim = hi_bound.min(n - 1);
+        for (idx, &yi) in y_sm.iter().enumerate().take(hi_lim + 1).skip(apex + 1) {
+            if imin_r.saturating_sub(apex) >= min_valley_dist {
+                let prom = (y_ap - vmin_r).max(1.0);
+                let noise_step = 4.5 * vmin_r.abs().max(1.0).sqrt();
+                let thresh_strict = vmin_r + noise_step.max(0.25 * prom);
+                let thresh_crest = vmin_r + noise_step.max(0.04 * prom);
+                if rmax_r > thresh_crest && yi < rmax_r {
+                    found_turn_r = true;
+                    break;
+                }
+                if yi <= vmin_r {
+                    vmin_r = yi;
+                    imin_r = idx;
+                    rmax_r = yi;
+                    rise_r = 0;
+                    continue;
+                }
+                rmax_r = rmax_r.max(yi);
+                if idx == hi_lim && idx + 1 < n && rmax_r > thresh_crest && y_sm[idx + 1] < rmax_r {
+                    found_turn_r = true;
+                    break;
+                }
+                if yi > thresh_strict {
+                    rise_r += 1;
+                    if rise_r >= 2 {
+                        found_turn_r = true;
+                        break;
+                    }
+                } else {
+                    rise_r = 0;
+                }
+            } else if yi <= vmin_r {
+                vmin_r = yi;
+                imin_r = idx;
+                rmax_r = yi;
+                rise_r = 0;
+            }
+        }
+        let clipped_r = imin_r.saturating_sub(apex) >= min_valley_dist && found_turn_r;
+        let out_r = if clipped_r { imin_r } else { hi_lim };
+        (out_l, clipped_l, out_r, clipped_r)
+    };
+
+    let (mut lo, mut clipped_l, mut hi, clipped_r) = clip_walk(left_in, right_in);
+
+    let s_seed = sigma_hint.unwrap_or_else(|| {
+        let foot_walk = (hi.saturating_sub(lo) / 2).clamp(15, 90);
+        let l_lim = apex.saturating_sub(foot_walk).max(lo);
+        let r_lim = (apex + foot_walk).min(hi);
+
+        let mut l_foot = apex;
+        let mut l_min = y_sm5[apex];
+        let mut j = apex;
+        while j > l_lim {
+            j -= 1;
+            let v = y_sm5[j];
+            if v <= l_min {
+                l_min = v;
+                l_foot = j;
+            } else if apex.saturating_sub(l_foot) >= 2
+                && v > 2.5f64.mul_add(l_min.abs().max(1.0).sqrt(), l_min)
+            {
+                break;
+            }
+        }
+
+        let mut r_foot = apex;
+        let mut r_min = y_sm5[apex];
+        for (idx, &v) in y_sm5.iter().enumerate().take(r_lim + 1).skip(apex + 1) {
+            if v <= r_min {
+                r_min = v;
+                r_foot = idx;
+            } else if r_foot.saturating_sub(apex) >= 2
+                && v > 2.5f64.mul_add(r_min.abs().max(1.0).sqrt(), r_min)
+            {
+                break;
+            }
+        }
+
+        let bl_idx = if l_foot < apex { l_foot } else { l_lim };
+        let br_idx = if r_foot > apex { r_foot } else { r_lim };
+        let base_l = y_sm[bl_idx];
+        let base_r = y_sm[br_idx];
+        let base_ap = if br_idx > bl_idx {
+            let t = (apex - bl_idx) as f64 / (br_idx - bl_idx) as f64;
+            t.mul_add(base_r - base_l, base_l)
+        } else {
+            0.5 * (base_l + base_r)
+        };
+        let half_h = 0.5 * (y_ap - base_ap).max(0.5);
+        let mut l_hm = apex;
+        while l_hm > bl_idx && y_sm[l_hm] - base_ap > half_h {
+            l_hm -= 1;
+        }
+        let mut r_hm = apex;
+        while r_hm < br_idx && y_sm[r_hm] - base_ap > half_h {
+            r_hm += 1;
+        }
+        let fwhm = (r_hm.saturating_sub(l_hm) as f64).max(1.8);
+        let d_min = (apex.saturating_sub(bl_idx))
+            .min(br_idx.saturating_sub(apex))
+            .max(1) as f64;
+        (fwhm.min(2.8 * d_min) / FWHM_PER_SIGMA).clamp(0.75, 24.0)
+    });
+
+    let target_hw = (2.8 * s_seed).ceil() as usize + 2;
+    let min_hw = (2.5 * s_seed).ceil() as usize + 2;
+
+    if !clipped_l {
+        if apex.saturating_sub(lo) < min_hw {
+            let exp_l = apex.saturating_sub(target_hw);
+            let (nl, ncl, _, _) = clip_walk(exp_l, hi);
+            lo = nl;
+            clipped_l = ncl;
+        } else if apex.saturating_sub(lo) > target_hw + 2 {
+            lo = apex.saturating_sub(target_hw);
+        }
+    }
+    if !clipped_r {
+        if hi.saturating_sub(apex) < min_hw {
+            let exp_r = (apex + target_hw).min(n - 1);
+            let (_, _, nr, _) = clip_walk(lo, exp_r);
+            hi = nr;
+        } else if hi.saturating_sub(apex) > target_hw + 2 {
+            hi = (apex + target_hw).min(n - 1);
+        }
+    }
+
+    (lo, clipped_l, apex, hi, s_seed)
+}
+
+impl RejectionCounts {
+    fn format_summary(&self, total_candidates: usize, accepted: usize) -> String {
+        format!(
+            "\n--- Peak Search ---\n\
+             Peak Candidates: {total_candidates}\n\
+             Accepted: {accepted}\n\
+             Rejections by criteria:\n\
+             \x20 Sanity Check: {}\n\
+             \x20 Fit Failed: {}\n\
+             \x20 Bad Fit: {}\n\
+             \x20 Duplicate: {}",
+            self.sanity, self.fit_failed, self.bad_fit, self.duplicate,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::peak_search::PeakFinderError;
     use super::*;
 
     #[test]
-    fn linear_baseline_recovers_exact_slope_and_intercept() {
-        let x: Vec<f64> = (0..20).map(|i| (i as f64).mul_add(2.0, 100.0)).collect();
-        let y: Vec<f64> = x.iter().map(|&xi| 1.5f64.mul_add(xi, 40.0)).collect();
-        let (slope, intercept) = estimate_linear_baseline(&x, &y);
-        assert!((slope - 1.5).abs() < 1e-10);
-        assert!((intercept - 40.0).abs() < 1e-10);
+    fn compton_edge_step_null_rejects_pure_step_and_preserves_peak_on_step() {
+        let n = 256usize;
+        let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
+
+        // Approximate erfc-shaped downward Compton edge at ch 90 (step = 400 -> 40, sigma = 4.0)
+        // plus a real photopeak sitting on a downward step at ch 180 (step = 200 -> 40, peak = 350).
+        let erfc_half = |z: f64| -> f64 {
+            0.5 * super::super::cash_solver::erfc_approx(z * std::f64::consts::FRAC_1_SQRT_2)
+        };
+
+        let y: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let edge_step = 360.0 * erfc_half((xi - 90.0) / 4.0);
+                let peak_step = 160.0 * erfc_half((xi - 180.0) / 4.0);
+                let real_peak = 350.0 * (-0.5 * ((xi - 180.0) / 4.0).powi(2)).exp();
+                (40.0 + edge_step + peak_step + real_peak).round()
+            })
+            .collect();
+
+        let cands = [
+            // Candidate placed directly on the pure Compton-edge knee
+            CandidateRegion {
+                left: 72,
+                centre: 86,
+                right: 108,
+                sigma_est: Some(4.0),
+                sigma_pred: Some(4.0),
+            },
+            // Candidate on the genuine photopeak sitting atop a step
+            CandidateRegion {
+                left: 162,
+                centre: 180,
+                right: 198,
+                sigma_est: Some(4.0),
+                sigma_pred: Some(4.0),
+            },
+        ];
+
+        let (accepted, _, _) =
+            discriminate_candidates(&y, &x, &cands, &PeakFinderConfig::default());
+        assert!(
+            accepted.iter().all(|&(_, c, _)| c.abs_diff(86) > 10),
+            "pure Compton edge near ch 86..90 must be rejected by H0_step, got {accepted:?}"
+        );
+        assert!(
+            accepted.iter().any(|&(_, c, _)| c.abs_diff(180) <= 2),
+            "genuine photopeak on a downward step at ch 180 must be preserved, got {accepted:?}"
+        );
     }
 
     #[test]
@@ -1182,46 +1226,6 @@ mod tests {
         let (accepted, log) = peak_discriminator(&y, &x, &candidates).unwrap();
         assert_eq!(accepted.len(), 1);
         assert!(log.contains("Duplicate: 1"));
-    }
-
-    #[test]
-    fn peak_discriminator_validates_nan_length_and_monotonicity() {
-        let x: Vec<f64> = (0..64).map(|i| i as f64).collect();
-        let y = vec![50.0; 64];
-        let cands = [(15, 30, 45)];
-
-        assert_eq!(
-            peak_discriminator(&y, &x[..63], &cands),
-            Err(PeakFinderError::LengthMismatch {
-                y_len: 64,
-                x_len: 63,
-            })
-        );
-
-        let mut x_nan = x.clone();
-        x_nan[30] = f64::NAN;
-        assert_eq!(
-            peak_discriminator(&y, &x_nan, &cands),
-            Err(PeakFinderError::NonFiniteInput {
-                field: "spectrum_x",
-            })
-        );
-
-        let mut y_inf = y.clone();
-        y_inf[30] = f64::INFINITY;
-        assert_eq!(
-            peak_discriminator(&y_inf, &x, &cands),
-            Err(PeakFinderError::NonFiniteInput {
-                field: "spectrum_y",
-            })
-        );
-
-        let mut x_dup = x;
-        x_dup[30] = x_dup[29];
-        assert_eq!(
-            peak_discriminator(&y, &x_dup, &cands),
-            Err(PeakFinderError::NonMonotonicX)
-        );
     }
 
     #[test]
@@ -1284,6 +1288,15 @@ mod tests {
             2,
             "expected both extrapolated high-energy doublet components rescued, got {high_e_centres:?} (all={accepted:?}, res={res_opt:?}, log={log})"
         );
+    }
+
+    #[test]
+    fn linear_baseline_recovers_exact_slope_and_intercept() {
+        let x: Vec<f64> = (0..20).map(|i| (i as f64).mul_add(2.0, 100.0)).collect();
+        let y: Vec<f64> = x.iter().map(|&xi| 1.5f64.mul_add(xi, 40.0)).collect();
+        let (slope, intercept) = estimate_linear_baseline(&x, &y);
+        assert!((slope - 1.5).abs() < 1e-10);
+        assert!((intercept - 40.0).abs() < 1e-10);
     }
 
     #[test]
@@ -1451,74 +1464,6 @@ mod tests {
     }
 
     #[test]
-    fn refined_deviance_recenters_offset_apex_and_preserves_broad_scintillator_sidebands() {
-        use super::super::peak_search::{PeakFinderConfig, find_peaks_with_config};
-
-        // 1. Offset apex reproducer: small ripple at ch 505 sets `ev.apex = 505` (with wide
-        // multiscale `sigma_est = 7.0`), while a clean 8σ Gaussian (`amp = 42, σ = 1.6`) sits at
-        // ch 518. `refined_singlet_deviance` slices `[511..=525]` (`u = [+6..=+20]` relative to
-        // `ev.apex`) and must re-center `u_r` around `u_mid` rather than `ev.apex`.
-        let n1 = 1_000usize;
-        let x1: Vec<f64> = (0..n1).map(|i| (i as f64).mul_add(1.5, 10.0)).collect();
-        let mut y1 = vec![20.0_f64; n1];
-        y1[504] = 22.0;
-        y1[505] = 24.0;
-        y1[506] = 22.0;
-        for (i, slot) in y1.iter_mut().enumerate().take(528).skip(508) {
-            let z = (i as f64 - 518.0) / 1.6;
-            *slot = 42.0_f64.mul_add((-0.5 * z * z).exp(), *slot).round();
-        }
-        let offset_cand = [CandidateRegion {
-            left: 490,
-            centre: 505,
-            right: 535,
-            sigma_est: Some(7.0),
-            sigma_pred: None,
-        }];
-        let (accepted, _, _) =
-            discriminate_candidates(&y1, &x1, &offset_cand, &PeakFinderConfig::default());
-        assert_eq!(
-            accepted.len(),
-            1,
-            "8σ peak at ch 518 with offset apex ch 505 must be accepted, got {accepted:?}"
-        );
-        assert!(accepted[0].1.abs_diff(518) <= 1);
-
-        // 2. Broad scintillator peak (N_eff <= 60, σ = 15.5 ch, ΔC ≈ 22.3, Currie ≈ 4.4) must not
-        // lose baseline sideband support in `refined_singlet_deviance`.
-        let n2 = 1_024usize;
-        let x2: Vec<f64> = (0..n2).map(|i| (i as f64).mul_add(3.0, 5.0)).collect();
-        let mut y2 = vec![20.0_f64; n2];
-        y2[..8].fill(0.0);
-        for &(mu_ch, amp, sig) in &[
-            (90.0_f64, 550.0_f64, 6.5_f64),
-            (280.0, 480.0, 9.5),
-            (540.0, 420.0, 12.5),
-            // High-E broad peak at ch 850 (σ = 15.5 ch): Pass-1 ΔC ≈ 22.3 >= 20.25 on N_eff <= 60
-            (850.0, 6.6, 15.5),
-        ] {
-            let lo = (mu_ch as usize).saturating_sub((5.0 * sig).ceil() as usize);
-            let hi = ((mu_ch as usize) + (5.0 * sig).ceil() as usize).min(n2 - 1);
-            for (i, slot) in y2.iter_mut().enumerate().take(hi + 1).skip(lo) {
-                let z = (i as f64 - mu_ch) / sig;
-                *slot = amp.mul_add((-0.5 * z * z).exp(), *slot);
-            }
-        }
-        for yi in &mut y2 {
-            *yi = yi.round();
-        }
-        let res_broad = find_peaks_with_config(&y2, &x2, &PeakFinderConfig::default()).unwrap();
-        assert!(
-            res_broad
-                .peaks
-                .iter()
-                .any(|&(_, c, _)| c.abs_diff(850) <= 3),
-            "expected broad σ=15.5 ch peak at ch 850 on N_eff<=60 scintillator to be retained, got {:?}",
-            res_broad.peaks
-        );
-    }
-
-    #[test]
     fn pass2_concave_continuum_rescue_recovers_steep_slope_peak_in_neff_gap() {
         // 16,384-channel spectrum at default sensitivity_sigma = 4.0:
         // base_dc_min = 20.25, currie_min = 4.2, look-elsewhere dc_min ≈ 26.8.
@@ -1590,54 +1535,110 @@ mod tests {
     }
 
     #[test]
-    fn compton_edge_step_null_rejects_pure_step_and_preserves_peak_on_step() {
-        let n = 256usize;
-        let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    fn peak_discriminator_validates_nan_length_and_monotonicity() {
+        let x: Vec<f64> = (0..64).map(|i| i as f64).collect();
+        let y = vec![50.0; 64];
+        let cands = [(15, 30, 45)];
 
-        // Approximate erfc-shaped downward Compton edge at ch 90 (step = 400 -> 40, sigma = 4.0)
-        // plus a real photopeak sitting on a downward step at ch 180 (step = 200 -> 40, peak = 350).
-        let erfc_half = |z: f64| -> f64 {
-            0.5 * super::super::cash_solver::erfc_approx(z * std::f64::consts::FRAC_1_SQRT_2)
-        };
-
-        let y: Vec<f64> = x
-            .iter()
-            .map(|&xi| {
-                let edge_step = 360.0 * erfc_half((xi - 90.0) / 4.0);
-                let peak_step = 160.0 * erfc_half((xi - 180.0) / 4.0);
-                let real_peak = 350.0 * (-0.5 * ((xi - 180.0) / 4.0).powi(2)).exp();
-                (40.0 + edge_step + peak_step + real_peak).round()
+        assert_eq!(
+            peak_discriminator(&y, &x[..63], &cands),
+            Err(PeakFinderError::LengthMismatch {
+                y_len: 64,
+                x_len: 63,
             })
-            .collect();
-
-        let cands = [
-            // Candidate placed directly on the pure Compton-edge knee
-            CandidateRegion {
-                left: 72,
-                centre: 86,
-                right: 108,
-                sigma_est: Some(4.0),
-                sigma_pred: Some(4.0),
-            },
-            // Candidate on the genuine photopeak sitting atop a step
-            CandidateRegion {
-                left: 162,
-                centre: 180,
-                right: 198,
-                sigma_est: Some(4.0),
-                sigma_pred: Some(4.0),
-            },
-        ];
-
-        let (accepted, _, _) =
-            discriminate_candidates(&y, &x, &cands, &PeakFinderConfig::default());
-        assert!(
-            accepted.iter().all(|&(_, c, _)| c.abs_diff(86) > 10),
-            "pure Compton edge near ch 86..90 must be rejected by H0_step, got {accepted:?}"
         );
+
+        let mut x_nan = x.clone();
+        x_nan[30] = f64::NAN;
+        assert_eq!(
+            peak_discriminator(&y, &x_nan, &cands),
+            Err(PeakFinderError::NonFiniteInput {
+                field: "spectrum_x",
+            })
+        );
+
+        let mut y_inf = y.clone();
+        y_inf[30] = f64::INFINITY;
+        assert_eq!(
+            peak_discriminator(&y_inf, &x, &cands),
+            Err(PeakFinderError::NonFiniteInput {
+                field: "spectrum_y",
+            })
+        );
+
+        let mut x_dup = x;
+        x_dup[30] = x_dup[29];
+        assert_eq!(
+            peak_discriminator(&y, &x_dup, &cands),
+            Err(PeakFinderError::NonMonotonicX)
+        );
+    }
+
+    #[test]
+    fn refined_deviance_recenters_offset_apex_and_preserves_broad_scintillator_sidebands() {
+        use super::super::peak_search::{PeakFinderConfig, find_peaks_with_config};
+
+        // 1. Offset apex reproducer: small ripple at ch 505 sets `ev.apex = 505` (with wide
+        // multiscale `sigma_est = 7.0`), while a clean 8σ Gaussian (`amp = 42, σ = 1.6`) sits at
+        // ch 518. `refined_singlet_deviance` slices `[511..=525]` (`u = [+6..=+20]` relative to
+        // `ev.apex`) and must re-center `u_r` around `u_mid` rather than `ev.apex`.
+        let n1 = 1_000usize;
+        let x1: Vec<f64> = (0..n1).map(|i| (i as f64).mul_add(1.5, 10.0)).collect();
+        let mut y1 = vec![20.0_f64; n1];
+        y1[504] = 22.0;
+        y1[505] = 24.0;
+        y1[506] = 22.0;
+        for (i, slot) in y1.iter_mut().enumerate().take(528).skip(508) {
+            let z = (i as f64 - 518.0) / 1.6;
+            *slot = 42.0_f64.mul_add((-0.5 * z * z).exp(), *slot).round();
+        }
+        let offset_cand = [CandidateRegion {
+            left: 490,
+            centre: 505,
+            right: 535,
+            sigma_est: Some(7.0),
+            sigma_pred: None,
+        }];
+        let (accepted, _, _) =
+            discriminate_candidates(&y1, &x1, &offset_cand, &PeakFinderConfig::default());
+        assert_eq!(
+            accepted.len(),
+            1,
+            "8σ peak at ch 518 with offset apex ch 505 must be accepted, got {accepted:?}"
+        );
+        assert!(accepted[0].1.abs_diff(518) <= 1);
+
+        // 2. Broad scintillator peak (N_eff <= 60, σ = 15.5 ch, ΔC ≈ 22.3, Currie ≈ 4.4) must not
+        // lose baseline sideband support in `refined_singlet_deviance`.
+        let n2 = 1_024usize;
+        let x2: Vec<f64> = (0..n2).map(|i| (i as f64).mul_add(3.0, 5.0)).collect();
+        let mut y2 = vec![20.0_f64; n2];
+        y2[..8].fill(0.0);
+        for &(mu_ch, amp, sig) in &[
+            (90.0_f64, 550.0_f64, 6.5_f64),
+            (280.0, 480.0, 9.5),
+            (540.0, 420.0, 12.5),
+            // High-E broad peak at ch 850 (σ = 15.5 ch): Pass-1 ΔC ≈ 22.3 >= 20.25 on N_eff <= 60
+            (850.0, 6.6, 15.5),
+        ] {
+            let lo = (mu_ch as usize).saturating_sub((5.0 * sig).ceil() as usize);
+            let hi = ((mu_ch as usize) + (5.0 * sig).ceil() as usize).min(n2 - 1);
+            for (i, slot) in y2.iter_mut().enumerate().take(hi + 1).skip(lo) {
+                let z = (i as f64 - mu_ch) / sig;
+                *slot = amp.mul_add((-0.5 * z * z).exp(), *slot);
+            }
+        }
+        for yi in &mut y2 {
+            *yi = yi.round();
+        }
+        let res_broad = find_peaks_with_config(&y2, &x2, &PeakFinderConfig::default()).unwrap();
         assert!(
-            accepted.iter().any(|&(_, c, _)| c.abs_diff(180) <= 2),
-            "genuine photopeak on a downward step at ch 180 must be preserved, got {accepted:?}"
+            res_broad
+                .peaks
+                .iter()
+                .any(|&(_, c, _)| c.abs_diff(850) <= 3),
+            "expected broad σ=15.5 ch peak at ch 850 on N_eff<=60 scintillator to be retained, got {:?}",
+            res_broad.peaks
         );
     }
 }

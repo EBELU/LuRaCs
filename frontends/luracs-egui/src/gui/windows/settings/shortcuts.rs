@@ -4,6 +4,24 @@ use eframe::egui;
 
 use super::SettingsDialog;
 
+const fn is_function_key(key: egui::Key) -> bool {
+    matches!(
+        key,
+        egui::Key::F1
+            | egui::Key::F2
+            | egui::Key::F3
+            | egui::Key::F4
+            | egui::Key::F5
+            | egui::Key::F6
+            | egui::Key::F7
+            | egui::Key::F8
+            | egui::Key::F9
+            | egui::Key::F10
+            | egui::Key::F11
+            | egui::Key::F12
+    )
+}
+
 impl SettingsDialog {
     pub(super) fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
         use luracs_core::command_registry::{CommandCategory, CommandRegistry};
@@ -68,10 +86,8 @@ impl SettingsDialog {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let has_overrides = !keymap.overrides().is_empty();
-                let reset_resp = ui.add_enabled(
-                    has_overrides,
-                    egui::Button::new("Reset All Shortcuts"),
-                );
+                let reset_resp =
+                    ui.add_enabled(has_overrides, egui::Button::new("Reset All Shortcuts"));
                 if reset_resp.clicked() {
                     keymap.reset_all();
                     self.draft.keybindings = keymap.overrides().clone();
@@ -133,9 +149,8 @@ impl SettingsDialog {
         let narrow = ui.available_width() < 520.0;
         let mut changed = false;
         let mut pill_clicked_this_frame = false;
-        let control_cr = egui::CornerRadius::same(
-            tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
-        );
+        let control_cr =
+            egui::CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
 
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = tokens.size.gap_xs;
@@ -203,8 +218,7 @@ impl SettingsDialog {
                                         let names: Vec<&str> = conflicts
                                             .iter()
                                             .map(|id| {
-                                                CommandRegistry::find(id)
-                                                    .map_or(*id, |s| s.label)
+                                                CommandRegistry::find(id).map_or(*id, |s| s.label)
                                             })
                                             .collect();
                                         let tooltip =
@@ -223,15 +237,15 @@ impl SettingsDialog {
                                         "Unbound".to_owned()
                                     };
                                     let mut btn = egui::Button::new(
-                                        egui::RichText::new(&pill_text)
-                                            .monospace()
-                                            .color(if is_capturing {
+                                        egui::RichText::new(&pill_text).monospace().color(
+                                            if is_capturing {
                                                 tokens.colors.text.on_accent
                                             } else if effective.is_some() {
                                                 tokens.colors.text.primary
                                             } else {
                                                 tokens.colors.text.muted
-                                            }),
+                                            },
+                                        ),
                                     );
                                     if is_capturing {
                                         btn = btn.fill(tokens.colors.accent.accent);
@@ -252,10 +266,8 @@ impl SettingsDialog {
                                                     .tone(tone)
                                                     .show(ui);
                                             }
-                                            ui.add(
-                                                egui::Label::new(spec.label).truncate(),
-                                            )
-                                            .on_hover_text(spec.id);
+                                            ui.add(egui::Label::new(spec.label).truncate())
+                                                .on_hover_text(spec.id);
                                         },
                                     );
                                 },
@@ -284,22 +296,4 @@ impl SettingsDialog {
             self.draft.keybindings = keymap.overrides().clone();
         }
     }
-}
-
-const fn is_function_key(key: egui::Key) -> bool {
-    matches!(
-        key,
-        egui::Key::F1
-            | egui::Key::F2
-            | egui::Key::F3
-            | egui::Key::F4
-            | egui::Key::F5
-            | egui::Key::F6
-            | egui::Key::F7
-            | egui::Key::F8
-            | egui::Key::F9
-            | egui::Key::F10
-            | egui::Key::F11
-            | egui::Key::F12
-    )
 }

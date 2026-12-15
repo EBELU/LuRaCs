@@ -12,27 +12,17 @@ pub struct CancelToken {
     parents: Vec<watch::Receiver<bool>>,
 }
 
-impl CancelToken {
-    /// Create a new uncancelled root token.
-    #[must_use]
-    pub fn new() -> Self {
-        let (tx, rx) = watch::channel(false);
-        Self {
-            tx: Arc::new(tx),
-            rx,
-            parents: Vec::new(),
-        }
+async fn wait_for_true(mut rx: watch::Receiver<bool>) {
+    if rx.wait_for(|&v| v).await.is_err() {
+        // Sender dropped without cancelling; this watcher can never become true.
+        std::future::pending::<()>().await;
     }
+}
 
+impl CancelToken {
     /// Trigger cancellation on this token and all derived child tokens.
     pub fn cancel(&self) {
         self.tx.send_replace(true);
-    }
-
-    /// Returns `true` if this token or any ancestor has been cancelled.
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        *self.rx.borrow() || self.parents.iter().any(|p| *p.borrow())
     }
 
     /// Resolves immediately if already cancelled, otherwise awaits cancellation.
@@ -47,9 +37,7 @@ impl CancelToken {
         let mut watchers = Vec::with_capacity(1 + self.parents.len());
         watchers.push(self.rx.clone());
         watchers.extend(self.parents.iter().cloned());
-        let futs = watchers
-            .into_iter()
-            .map(|rx| Box::pin(wait_for_true(rx)));
+        let futs = watchers.into_iter().map(|rx| Box::pin(wait_for_true(rx)));
         drop(futures_util::future::select_all(futs).await);
     }
 
@@ -67,18 +55,28 @@ impl CancelToken {
             parents,
         }
     }
+
+    /// Returns `true` if this token or any ancestor has been cancelled.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        *self.rx.borrow() || self.parents.iter().any(|p| *p.borrow())
+    }
+
+    /// Create a new uncancelled root token.
+    #[must_use]
+    pub fn new() -> Self {
+        let (tx, rx) = watch::channel(false);
+        Self {
+            tx: Arc::new(tx),
+            rx,
+            parents: Vec::new(),
+        }
+    }
 }
 
 impl Default for CancelToken {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-async fn wait_for_true(mut rx: watch::Receiver<bool>) {
-    if rx.wait_for(|&v| v).await.is_err() {
-        // Sender dropped without cancelling; this watcher can never become true.
-        std::future::pending::<()>().await;
     }
 }
 

@@ -23,19 +23,35 @@ pub use policy::{BackoffStrategy, ReconnectLimit, ReconnectPolicy};
 pub use tcp::TcpLink;
 pub use usb::UsbLink;
 
-/// Current state of the physical communication link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkStatus {
-    /// Actively connected and ready for I/O.
-    Connected,
-    /// Establishing initial connection.
-    Connecting,
-    /// Actively attempting reconnection after link drop.
-    Reconnecting { attempt: u32, next_retry: Duration },
-    /// Link cleanly closed / stopped.
-    Disconnected,
-    /// Unrecoverable failure.
-    Failed(String),
+/// Unified interface for physical communication channels (USB, BLE, Network, Mock).
+#[async_trait]
+pub trait DeviceLink: Send + Sync {
+    /// Human-readable descriptor of the link (e.g. `"USB:0483:f123:12345"`, `"BLE:Radiacode-1234"`).
+    fn address_name(&self) -> &str;
+
+    /// Close and release the underlying device resources.
+    async fn close(&self) -> Result<(), LinkError>;
+
+    /// Explicitly reconnect the link according to policy, observing `cancel`.
+    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError>;
+
+    /// Transport's reconnection policy.
+    fn reconnect_policy(&self) -> &ReconnectPolicy;
+
+    /// Receive raw bytes from the device with a timeout.
+    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError>;
+
+    /// Send raw bytes to the device.
+    async fn send(&self, data: &[u8]) -> Result<(), LinkError>;
+
+    /// Current connection status.
+    fn status(&self) -> LinkStatus;
+
+    /// Half-duplex transaction: send request and await response.
+    async fn transaction(&self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        self.send(request).await?;
+        self.recv(timeout).await
+    }
 }
 
 /// Errors occurring at the link / transport level.
@@ -60,6 +76,56 @@ pub enum LinkError {
     Fatal(String),
 }
 
+/// Current state of the physical communication link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkStatus {
+    /// Actively connected and ready for I/O.
+    Connected,
+    /// Establishing initial connection.
+    Connecting,
+    /// Actively attempting reconnection after link drop.
+    Reconnecting { attempt: u32, next_retry: Duration },
+    /// Link cleanly closed / stopped.
+    Disconnected,
+    /// Unrecoverable failure.
+    Failed(String),
+}
+
+#[async_trait]
+impl<T: DeviceLink + ?Sized> DeviceLink for Arc<T> {
+    fn address_name(&self) -> &str {
+        (**self).address_name()
+    }
+
+    async fn close(&self) -> Result<(), LinkError> {
+        (**self).close().await
+    }
+
+    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
+        (**self).reconnect(cancel).await
+    }
+
+    fn reconnect_policy(&self) -> &ReconnectPolicy {
+        (**self).reconnect_policy()
+    }
+
+    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        (**self).recv(timeout).await
+    }
+
+    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+        (**self).send(data).await
+    }
+
+    fn status(&self) -> LinkStatus {
+        (**self).status()
+    }
+
+    async fn transaction(&self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, LinkError> {
+        (**self).transaction(request, timeout).await
+    }
+}
+
 impl LinkError {
     /// True if an automatic reconnect or retry can potentially resolve the problem.
     #[must_use]
@@ -71,72 +137,6 @@ impl LinkError {
     }
 }
 
-/// Unified interface for physical communication channels (USB, BLE, Network, Mock).
-#[async_trait]
-pub trait DeviceLink: Send + Sync {
-    /// Human-readable descriptor of the link (e.g. `"USB:0483:f123:12345"`, `"BLE:Radiacode-1234"`).
-    fn address_name(&self) -> &str;
-
-    /// Current connection status.
-    fn status(&self) -> LinkStatus;
-
-    /// Transport's reconnection policy.
-    fn reconnect_policy(&self) -> &ReconnectPolicy;
-
-    /// Send raw bytes to the device.
-    async fn send(&self, data: &[u8]) -> Result<(), LinkError>;
-
-    /// Receive raw bytes from the device with a timeout.
-    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError>;
-
-    /// Half-duplex transaction: send request and await response.
-    async fn transaction(&self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        self.send(request).await?;
-        self.recv(timeout).await
-    }
-
-    /// Explicitly reconnect the link according to policy, observing `cancel`.
-    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError>;
-
-    /// Close and release the underlying device resources.
-    async fn close(&self) -> Result<(), LinkError>;
-}
-
-#[async_trait]
-impl<T: DeviceLink + ?Sized> DeviceLink for Arc<T> {
-    fn address_name(&self) -> &str {
-        (**self).address_name()
-    }
-
-    fn status(&self) -> LinkStatus {
-        (**self).status()
-    }
-
-    fn reconnect_policy(&self) -> &ReconnectPolicy {
-        (**self).reconnect_policy()
-    }
-
-    async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-        (**self).send(data).await
-    }
-
-    async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        (**self).recv(timeout).await
-    }
-
-    async fn transaction(&self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        (**self).transaction(request, timeout).await
-    }
-
-    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
-        (**self).reconnect(cancel).await
-    }
-
-    async fn close(&self) -> Result<(), LinkError> {
-        (**self).close().await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,32 +145,6 @@ mod tests {
     struct DummyTransactionLink {
         policy: ReconnectPolicy,
         sent: Mutex<Vec<Vec<u8>>>,
-    }
-
-    #[async_trait]
-    impl DeviceLink for DummyTransactionLink {
-        fn address_name(&self) -> &str {
-            "dummy"
-        }
-        fn status(&self) -> LinkStatus {
-            LinkStatus::Connected
-        }
-        fn reconnect_policy(&self) -> &ReconnectPolicy {
-            &self.policy
-        }
-        async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-            self.sent.lock().unwrap().push(data.to_vec());
-            Ok(())
-        }
-        async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
-            Ok(b"pong".to_vec())
-        }
-        async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
-            Ok(())
-        }
-        async fn close(&self) -> Result<(), LinkError> {
-            Ok(())
-        }
     }
 
     #[tokio::test]
@@ -191,5 +165,31 @@ mod tests {
         assert!(!LinkError::NotFound("x".into()).is_recoverable());
         assert!(!LinkError::PermissionDenied("x".into()).is_recoverable());
         assert!(!LinkError::Fatal("x".into()).is_recoverable());
+    }
+
+    #[async_trait]
+    impl DeviceLink for DummyTransactionLink {
+        fn address_name(&self) -> &str {
+            "dummy"
+        }
+        async fn close(&self) -> Result<(), LinkError> {
+            Ok(())
+        }
+        async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn reconnect_policy(&self) -> &ReconnectPolicy {
+            &self.policy
+        }
+        async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
+            Ok(b"pong".to_vec())
+        }
+        async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+            self.sent.lock().unwrap().push(data.to_vec());
+            Ok(())
+        }
+        fn status(&self) -> LinkStatus {
+            LinkStatus::Connected
+        }
     }
 }

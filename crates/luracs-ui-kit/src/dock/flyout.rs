@@ -25,6 +25,16 @@ pub(super) struct ActiveFlyout<K> {
     pub(super) tab: K,
 }
 
+fn find_tab_mut<'a, K: PartialEq>(node: &'a mut DockNode<K>, target: &K) -> Option<&'a mut K> {
+    match node {
+        DockNode::Empty => None,
+        DockNode::Leaf { tabs, .. } => tabs.iter_mut().find(|t| *t == target),
+        DockNode::Split { first, second, .. } => {
+            find_tab_mut(first, target).or_else(|| find_tab_mut(second, target))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_collapsed_strip<K, V>(
     ui: &mut Ui,
@@ -191,7 +201,10 @@ where
             let header_h = TabStrip::height_for_tokens(tokens).min(panel_rect.height());
             let header_rect = Rect::from_min_size(
                 Pos2::new(panel_rect.left() + 1.0, panel_rect.top() + 1.0),
-                Vec2::new((panel_rect.width() - 2.0).max(1.0), (header_h - 1.0).max(1.0)),
+                Vec2::new(
+                    (panel_rect.width() - 2.0).max(1.0),
+                    (header_h - 1.0).max(1.0),
+                ),
             );
             ui.painter().rect_filled(
                 header_rect,
@@ -228,10 +241,8 @@ where
                 );
             }
             let title_max_w = (header_ui.available_width() - 52.0).max(16.0);
-            let (title_rect, _) = header_ui.allocate_exact_size(
-                Vec2::new(title_max_w, header_rect.height()),
-                Sense::hover(),
-            );
+            let (title_rect, _) = header_ui
+                .allocate_exact_size(Vec2::new(title_max_w, header_rect.height()), Sense::hover());
             header_ui.painter().with_clip_rect(title_rect).text(
                 Pos2::new(title_rect.left(), title_rect.center().y),
                 egui::Align2::LEFT_CENTER,
@@ -299,11 +310,8 @@ where
                     Pos2::new(panel_rect.left() + 4.0, panel_rect.bottom()),
                 ),
             };
-            let resize_resp = ui.interact(
-                resize_hit_rect,
-                area_id.with("resize_edge"),
-                Sense::drag(),
-            );
+            let resize_resp =
+                ui.interact(resize_hit_rect, area_id.with("resize_edge"), Sense::drag());
             if resize_resp.hovered() || resize_resp.dragged() {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
                 let edge_x = match flyout.side {
@@ -356,14 +364,4 @@ where
     }
 
     close_flyout
-}
-
-fn find_tab_mut<'a, K: PartialEq>(node: &'a mut DockNode<K>, target: &K) -> Option<&'a mut K> {
-    match node {
-        DockNode::Empty => None,
-        DockNode::Leaf { tabs, .. } => tabs.iter_mut().find(|t| *t == target),
-        DockNode::Split { first, second, .. } => {
-            find_tab_mut(first, target).or_else(|| find_tab_mut(second, target))
-        }
-    }
 }

@@ -30,6 +30,11 @@ pub enum SavgolError {
 
 pub type SavgolResult<T> = std::result::Result<T, SavgolError>;
 
+#[inline]
+fn factorial(n: usize) -> u64 {
+    (1..=n as u64).product()
+}
+
 /// Compute Savitzky-Golay correlation coefficients.
 ///
 /// `coeffs[j]` are the weights applied to samples `[i..i + window_length)`
@@ -84,11 +89,6 @@ pub fn savgol_coeffs(
     }
 
     Ok(coeffs)
-}
-
-#[inline]
-fn factorial(n: usize) -> u64 {
-    (1..=n as u64).product()
 }
 
 /// Apply a Savitzky-Golay filter using `mode="reflect"` boundary padding.

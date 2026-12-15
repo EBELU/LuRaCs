@@ -13,19 +13,17 @@ pub struct NetworkWindow {
     pub use_gps: bool,
 }
 
-impl Default for NetworkWindow {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl NetworkWindow {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            address: String::new(),
-            kind: NetworkDeviceKind::DetectiveX,
-            use_gps: false,
+    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
+        let trimmed = self.address.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(ConnectionCommand::Network {
+                address: trimmed.to_string(),
+                kind: self.kind,
+                use_gps: self.use_gps,
+            })
         }
     }
 
@@ -39,16 +37,12 @@ impl NetworkWindow {
         !self.address.trim().is_empty()
     }
 
-    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
-        let trimmed = self.address.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(ConnectionCommand::Network {
-                address: trimmed.to_string(),
-                kind: self.kind,
-                use_gps: self.use_gps,
-            })
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            address: String::new(),
+            kind: NetworkDeviceKind::DetectiveX,
+            use_gps: false,
         }
     }
 
@@ -90,5 +84,11 @@ impl NetworkWindow {
             .add_enabled(self.is_valid(), egui::Button::new("Connect"))
             .clicked();
         (cancel_clicked, connect_clicked)
+    }
+}
+
+impl Default for NetworkWindow {
+    fn default() -> Self {
+        Self::new()
     }
 }

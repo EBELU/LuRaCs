@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use eframe::egui;
 use crate::gui::GuiActionQueue;
+use eframe::egui;
 use luracs_clients::{
     DeviceCommand, DeviceInfo, DeviceKind, DeviceState, SettingDescriptor, SettingKind,
     SettingValue,
@@ -22,47 +22,6 @@ pub struct DeviceSettingsDraft {
     pub last_synced_version: u64,
     pub requested_initial_refresh: bool,
     pub local_note: Option<String>,
-}
-
-impl DeviceSettingsDraft {
-    /// Ensure every descriptor in `schema` has an entry in `self.values`,
-    /// updating from hardware readback whenever a newer snapshot version arrives.
-    pub fn sync_with(
-        &mut self,
-        dev: &DeviceInfo,
-        hw_snapshot: Option<(u64, &HashMap<String, SettingValue>)>,
-        live_voltage: Option<f64>,
-    ) {
-        for desc in &dev.settings_schema {
-            self.values
-                .entry(desc.id.to_string())
-                .or_insert_with(|| desc.default_value.clone());
-        }
-        if let Some((version, hw)) = hw_snapshot
-            && version > self.last_synced_version
-            && !hw.is_empty()
-        {
-            for (k, v) in hw {
-                self.values.insert(k.clone(), v.clone());
-            }
-            self.last_synced_version = version;
-        } else if self.last_synced_version == 0
-            && let Some(v) = live_voltage.filter(|v| v.is_finite() && *v >= 0.0)
-        {
-            if let Some(SettingValue::Float(cur)) = self.values.get_mut("hv_volts")
-                && *cur == 0.0
-                && v > 0.0
-            {
-                *cur = v;
-            }
-            if let Some(SettingValue::Bool(enabled)) = self.values.get_mut("hv_enabled")
-                && !*enabled
-                && v > 1.0
-            {
-                *enabled = true;
-            }
-        }
-    }
 }
 
 fn device_kind_label(kind: &DeviceKind) -> String {
@@ -399,5 +358,46 @@ fn render_setting_row(
             ui.end_row();
         }
         _ => {}
+    }
+}
+
+impl DeviceSettingsDraft {
+    /// Ensure every descriptor in `schema` has an entry in `self.values`,
+    /// updating from hardware readback whenever a newer snapshot version arrives.
+    pub fn sync_with(
+        &mut self,
+        dev: &DeviceInfo,
+        hw_snapshot: Option<(u64, &HashMap<String, SettingValue>)>,
+        live_voltage: Option<f64>,
+    ) {
+        for desc in &dev.settings_schema {
+            self.values
+                .entry(desc.id.to_string())
+                .or_insert_with(|| desc.default_value.clone());
+        }
+        if let Some((version, hw)) = hw_snapshot
+            && version > self.last_synced_version
+            && !hw.is_empty()
+        {
+            for (k, v) in hw {
+                self.values.insert(k.clone(), v.clone());
+            }
+            self.last_synced_version = version;
+        } else if self.last_synced_version == 0
+            && let Some(v) = live_voltage.filter(|v| v.is_finite() && *v >= 0.0)
+        {
+            if let Some(SettingValue::Float(cur)) = self.values.get_mut("hv_volts")
+                && *cur == 0.0
+                && v > 0.0
+            {
+                *cur = v;
+            }
+            if let Some(SettingValue::Bool(enabled)) = self.values.get_mut("hv_enabled")
+                && !*enabled
+                && v > 1.0
+            {
+                *enabled = true;
+            }
+        }
     }
 }

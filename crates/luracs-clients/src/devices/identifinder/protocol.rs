@@ -6,9 +6,20 @@ use serde::Deserialize;
 
 pub const DEFAULT_CHANNELS: usize = 1024;
 
-pub mod endpoints {
-    pub const API: &str = "/virtualPha/api/";
-    pub const SIGNALR: &str = "/virtualPha/signalR";
+#[derive(Debug, Deserialize, Default)]
+pub struct MiscDto {
+    #[serde(rename = "AcquisitionMode")]
+    pub acquisition_mode: Option<String>,
+    #[serde(rename = "Location")]
+    pub location: Option<String>,
+    #[serde(rename = "LiveTime")]
+    pub live_time: Option<serde_json::Value>,
+    #[serde(rename = "RealTime")]
+    pub real_time: Option<serde_json::Value>,
+    #[serde(rename = "DoseRate")]
+    pub dose_rate: Option<serde_json::Value>,
+    #[serde(rename = "GammaRate")]
+    pub gamma_rate: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,49 +38,6 @@ pub struct SignalRPayload {
     pub misc: Option<MiscDto>,
     #[serde(rename = "Spectrum")]
     pub spectrum: Option<Vec<f64>>,
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub struct MiscDto {
-    #[serde(rename = "AcquisitionMode")]
-    pub acquisition_mode: Option<String>,
-    #[serde(rename = "Location")]
-    pub location: Option<String>,
-    #[serde(rename = "LiveTime")]
-    pub live_time: Option<serde_json::Value>,
-    #[serde(rename = "RealTime")]
-    pub real_time: Option<serde_json::Value>,
-    #[serde(rename = "DoseRate")]
-    pub dose_rate: Option<serde_json::Value>,
-    #[serde(rename = "GammaRate")]
-    pub gamma_rate: Option<serde_json::Value>,
-}
-
-/// Parse a single SSE (`data: {...}`) or raw SignalR JSON line into all successful payloads.
-#[must_use]
-pub fn parse_stream_line(line: &str) -> Vec<SignalRPayload> {
-    let text = line.trim();
-    let json_str = if let Some(rest) = text.strip_prefix("data:") {
-        rest.trim()
-    } else if text.starts_with('{') {
-        text
-    } else {
-        return Vec::new();
-    };
-
-    if json_str.is_empty() {
-        return Vec::new();
-    }
-
-    let Ok(msg) = serde_json::from_str::<SignalRMessage>(json_str) else {
-        return Vec::new();
-    };
-
-    msg.messages
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|p| p.success)
-        .collect()
 }
 
 /// Extract a leading floating-point value (including scientific notation) and the trimmed unit suffix.
@@ -127,30 +95,6 @@ fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
     Some((val, unit))
 }
 
-/// Parse seconds from `"54.0 s"`, `"54.0 S"`, `"1.5 min"`, `"500 ms"`, `"0.5 h"`, or a JSON number.
-#[must_use]
-pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
-    match val {
-        None | Some(serde_json::Value::Null) => 0.0,
-        Some(serde_json::Value::Number(n)) => n.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0),
-        Some(serde_json::Value::String(s)) => {
-            let Some((num, unit)) = extract_float_and_unit(s) else {
-                return 0.0;
-            };
-            let factor = match unit.to_ascii_lowercase().as_str() {
-                "" | "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
-                "ms" | "msec" | "msecs" | "millisecond" | "milliseconds" => 1e-3,
-                "min" | "mins" | "minute" | "minutes" | "m" => 60.0,
-                "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
-                _ => 1.0,
-            };
-            let result = num * factor;
-            if result.is_finite() { result } else { 0.0 }
-        }
-        Some(_) => 0.0,
-    }
-}
-
 /// Extract a leading floating-point value (including scientific notation) and normalize SI
 /// dose-rate units (`nSv/h`, `µSv/h`, `mSv/h`, `Sv/h`) to `µSv/h` and count-rate units
 /// (`cps`, `kcps`, `Mcps`, `cpm`) to `cps`.
@@ -178,4 +122,60 @@ pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
         }
         Some(_) => 0.0,
     }
+}
+
+/// Parse seconds from `"54.0 s"`, `"54.0 S"`, `"1.5 min"`, `"500 ms"`, `"0.5 h"`, or a JSON number.
+#[must_use]
+pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
+    match val {
+        None | Some(serde_json::Value::Null) => 0.0,
+        Some(serde_json::Value::Number(n)) => n.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0),
+        Some(serde_json::Value::String(s)) => {
+            let Some((num, unit)) = extract_float_and_unit(s) else {
+                return 0.0;
+            };
+            let factor = match unit.to_ascii_lowercase().as_str() {
+                "" | "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+                "ms" | "msec" | "msecs" | "millisecond" | "milliseconds" => 1e-3,
+                "min" | "mins" | "minute" | "minutes" | "m" => 60.0,
+                "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+                _ => 1.0,
+            };
+            let result = num * factor;
+            if result.is_finite() { result } else { 0.0 }
+        }
+        Some(_) => 0.0,
+    }
+}
+
+/// Parse a single SSE (`data: {...}`) or raw SignalR JSON line into all successful payloads.
+#[must_use]
+pub fn parse_stream_line(line: &str) -> Vec<SignalRPayload> {
+    let text = line.trim();
+    let json_str = if let Some(rest) = text.strip_prefix("data:") {
+        rest.trim()
+    } else if text.starts_with('{') {
+        text
+    } else {
+        return Vec::new();
+    };
+
+    if json_str.is_empty() {
+        return Vec::new();
+    }
+
+    let Ok(msg) = serde_json::from_str::<SignalRMessage>(json_str) else {
+        return Vec::new();
+    };
+
+    msg.messages
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.success)
+        .collect()
+}
+
+pub mod endpoints {
+    pub const API: &str = "/virtualPha/api/";
+    pub const SIGNALR: &str = "/virtualPha/signalR";
 }

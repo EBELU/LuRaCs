@@ -15,6 +15,19 @@ pub struct UsbDeviceInfo {
     pub is_priority: bool,
 }
 
+/// Identify a BLE radiation detector from its advertised device name.
+#[must_use]
+pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
+    let lower = device_name.to_ascii_lowercase();
+    if lower.contains("radiacode") {
+        Some(DeviceKind::Radiacode)
+    } else if lower.contains("raysid") {
+        Some(DeviceKind::Raysid)
+    } else {
+        None
+    }
+}
+
 /// Identify a USB radiation detector from its USB VID/PID, falling back to product name.
 #[must_use]
 pub fn identify_usb_device(
@@ -42,16 +55,16 @@ pub fn identify_usb_device(
     }
 }
 
-/// Identify a BLE radiation detector from its advertised device name.
+/// Enumerate connected USB devices synchronously, returning an empty list on error.
 #[must_use]
-pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
-    let lower = device_name.to_ascii_lowercase();
-    if lower.contains("radiacode") {
-        Some(DeviceKind::Radiacode)
-    } else if lower.contains("raysid") {
-        Some(DeviceKind::Raysid)
-    } else {
-        None
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub fn scan_usb_devices() -> Vec<UsbDeviceInfo> {
+    match try_scan_usb_devices() {
+        Ok(list) => list,
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to enumerate USB devices");
+            Vec::new()
+        }
     }
 }
 
@@ -70,9 +83,10 @@ pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
         for dev in list {
             let vendor_id = dev.vendor_id();
             let product_id = dev.product_id();
-            let product = dev
-                .product_string()
-                .map_or_else(|| format!("USB {vendor_id:04x}:{product_id:04x}"), str::to_string);
+            let product = dev.product_string().map_or_else(
+                || format!("USB {vendor_id:04x}:{product_id:04x}"),
+                str::to_string,
+            );
             let serial = dev.serial_number().map(str::to_string);
             let detected_kind = identify_usb_device(vendor_id, product_id, &product);
             let is_priority = detected_kind.is_some()
@@ -99,22 +113,19 @@ pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
     }
 }
 
-/// Enumerate connected USB devices synchronously, returning an empty list on error.
-#[must_use]
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub fn scan_usb_devices() -> Vec<UsbDeviceInfo> {
-    match try_scan_usb_devices() {
-        Ok(list) => list,
-        Err(err) => {
-            tracing::warn!(error = %err, "Failed to enumerate USB devices");
-            Vec::new()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identify_ble_device_matches_known_names_and_rejects_unknown() {
+        assert_eq!(
+            identify_ble_device("RadiaCode-102"),
+            Some(DeviceKind::Radiacode)
+        );
+        assert_eq!(identify_ble_device("RaySID-01"), Some(DeviceKind::Raysid));
+        assert_eq!(identify_ble_device("UnknownBLE"), None);
+    }
 
     #[test]
     fn identify_usb_device_matches_vid_pid_and_name_fallback() {
@@ -147,15 +158,5 @@ mod tests {
             Some(DeviceKind::DigiDart)
         );
         assert_eq!(identify_usb_device(0x1234, 0x5678, "USB Keyboard"), None);
-    }
-
-    #[test]
-    fn identify_ble_device_matches_known_names_and_rejects_unknown() {
-        assert_eq!(
-            identify_ble_device("RadiaCode-102"),
-            Some(DeviceKind::Radiacode)
-        );
-        assert_eq!(identify_ble_device("RaySID-01"), Some(DeviceKind::Raysid));
-        assert_eq!(identify_ble_device("UnknownBLE"), None);
     }
 }

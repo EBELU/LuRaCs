@@ -4,9 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::gui::chrome::{
-    StatusLevel, StatusMessage, render_footer_bar, render_status_strip,
-};
+use crate::gui::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::layout::UiMetrics;
 use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
@@ -21,12 +19,14 @@ use luracs_domain::CountField;
 use luracs_numerics::ResolutionSignature;
 use luracs_numerics::calibration::physics_models::resolution::lookup as lookup_resolution;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ResolutionPlotMode {
-    #[default]
-    FwhmVsE,
-    ResVsE,
-    ResVsInvSqrtE,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResPeakCol {
+    Roi,
+    Spectrum,
+    Nuclide,
+    Energy,
+    Fwhm,
+    Resolution,
 }
 
 #[derive(Debug, Clone)]
@@ -41,14 +41,12 @@ struct ResolutionPeakRow {
     resolution: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResPeakCol {
-    Roi,
-    Spectrum,
-    Nuclide,
-    Energy,
-    Fwhm,
-    Resolution,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResolutionPlotMode {
+    #[default]
+    FwhmVsE,
+    ResVsE,
+    ResVsInvSqrtE,
 }
 
 pub struct ResolutionWindow {
@@ -68,104 +66,49 @@ pub struct ResolutionWindow {
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
+pub(super) fn count_matching_instruments(
+    io_manager: &IoManager,
+    target_key: &str,
+    include_all_of_model: bool,
+) -> usize {
+    let count_in = |lib: &luracs_core::InstrumentLibrary, model: &str| -> usize {
+        lib.get_instrument_names()
+            .into_iter()
+            .filter(|k| {
+                lib.get_instrument_by_name(k)
+                    .is_some_and(|i| i.model() == model)
+            })
+            .count()
+    };
+    io_manager
+        .unique_instrument_library
+        .get_instrument_by_name(target_key)
+        .map_or_else(
+            || {
+                io_manager
+                    .generic_instrument_library
+                    .get_instrument_by_name(target_key)
+                    .map_or(0, |instr| {
+                        if include_all_of_model {
+                            count_in(&io_manager.generic_instrument_library, instr.model())
+                        } else {
+                            1
+                        }
+                    })
+            },
+            |instr| {
+                if include_all_of_model {
+                    let model = instr.model();
+                    count_in(&io_manager.unique_instrument_library, model)
+                        + count_in(&io_manager.generic_instrument_library, model)
+                } else {
+                    1
+                }
+            },
+        )
+}
+
 impl ResolutionWindow {
-    #[must_use]
-    pub fn new(render_state: Option<&RenderState>) -> Self {
-        let plot = render_state.map(|rs| {
-            let mut plot = Plot1D::new(rs, 0x3003);
-            apply_default_y_margins(&mut plot);
-            plot.set_graph_x_label("E [keV]");
-            plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
-            plot
-        });
-        Self {
-            sort: SortState::new(ResPeakCol::Energy, SortDir::Asc),
-            selected_peaks: HashSet::new(),
-            selected_instrument: String::new(),
-            plot_mode: ResolutionPlotMode::FwhmVsE,
-            energy_points: Vec::new(),
-            fwhm_points: Vec::new(),
-            resolution_points: Vec::new(),
-            params: Vec::new(),
-            fit_band: None,
-            result_text: String::new(),
-            status_level: StatusLevel::Info,
-            status_msg: String::new(),
-            plot,
-            gui_actions: crate::gui::GuiActionQueue::new(),
-        }
-    }
-    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
-        if let Some(plot) = &mut self.plot {
-            colors.apply_to(plot);
-        }
-    }
-    fn prepare_frame(
-        &mut self,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-    ) -> (Vec<ResolutionPeakRow>, Vec<String>) {
-        let peaks = Self::collect_peaks(spectrum_manager);
-        let mut instruments = io_manager.unique_instrument_library.get_instrument_names();
-        instruments.extend(io_manager.generic_instrument_library.get_instrument_names());
-        if self.selected_instrument.is_empty()
-            && let Some(first) = instruments.first()
-        {
-            self.selected_instrument = first.clone();
-        }
-        (peaks, instruments)
-    }
-
-    fn render_body(
-        &mut self,
-        ui: &mut egui::Ui,
-        peaks: &[ResolutionPeakRow],
-        instruments: &[String],
-        do_calc: &mut bool,
-    ) {
-        self.render_peaks_table(ui, peaks);
-        luracs_ui_kit::Divider::horizontal().show(ui);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Instrument:");
-            luracs_ui_kit::CraftSelect::new("res_instr_combo", &self.selected_instrument).show(
-                ui,
-                |ui| {
-                    for k in instruments {
-                        luracs_ui_kit::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_instrument,
-                            k.clone(),
-                            k,
-                        );
-                    }
-                },
-            );
-            if ui.button("Calculate").clicked() {
-                *do_calc = true;
-            }
-        });
-
-        self.render_plot_mode_bar(ui);
-
-        if !self.result_text.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Result fn:");
-                ui.monospace(&self.result_text);
-            });
-        }
-
-        let plot_h = ui.available_height().max(180.0);
-        let plot_w = ui.available_width().max(1.0);
-        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
-            if let Some(plot) = &mut self.plot {
-                plot.show(ui);
-            } else {
-                ui.allocate_space(egui::vec2(plot_w, plot_h));
-            }
-        });
-    }
-
     fn apply_actions(
         &mut self,
         io_manager: &IoManager,
@@ -184,134 +127,32 @@ impl ResolutionWindow {
             self.assign_to_instruments(io_manager, true);
         }
     }
-
-    /// Renders the resolution panel inline inside a docked tab or container.
-    /// Returns `true` if the user clicked the Close button.
-    pub fn render_contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_manager: &SpectrumManager,
-        io_manager: &IoManager,
-        allow_close: bool,
-    ) -> bool {
-        let (peaks, instruments) = self.prepare_frame(spectrum_manager, io_manager);
-
-        let mut close_requested = false;
-        let mut do_calc = false;
-        let mut do_assign_one = false;
-        let mut do_assign_model = false;
-
-        let status_text = self.status_msg.clone();
-        let status = (!status_text.is_empty()).then_some(StatusMessage {
-            level: self.status_level,
-            text: &status_text,
-        });
-
-        egui::Panel::bottom(ui.make_persistent_id("resolution_dock_footer"))
-            .resizable(false)
-            .show(ui, |ui| {
-                let metrics = UiMetrics::from_ui(ui);
-                if let Some(status) = status {
-                    render_status_strip(ui, status);
-                    if !status.text.is_empty() {
-                        ui.add_space(metrics.gap.y * 0.5);
-                    }
-                }
-                render_footer_bar(
-                    ui,
-                    |_| {},
-                    |ui| {
-                        if allow_close && ui.button("Close").clicked() {
-                            close_requested = true;
-                        }
-                        if ui.button("Assign to Instrument Model").clicked() {
-                            do_assign_model = true;
-                        }
-                        if ui.button("Assign to Selected Instrument").clicked() {
-                            do_assign_one = true;
-                        }
-                    },
-                );
-            });
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("resolution_dock_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.render_body(ui, &peaks, &instruments, &mut do_calc);
-                    });
-            });
-
-        self.apply_actions(
-            io_manager,
-            &peaks,
-            do_calc,
-            do_assign_one,
-            do_assign_model,
-        );
-        close_requested
-    }
-
-    fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {
-        let mut out = Vec::new();
-        for (spec_name, spec) in &spectrum_manager.spectrum_registry {
-            for roi in spec.rois.values() {
-                let Some(energy_kev) = roi
-                    .get_count_data(CountField::Mu, false)
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                else {
-                    continue;
-                };
-                let Some(fwhm_kev) = roi
-                    .get_count_data(CountField::Fwhm, false)
-                    .filter(|v| v.is_finite() && *v > 0.0)
-                else {
-                    continue;
-                };
-                let fwhm_err_kev = roi
-                    .get_count_data(CountField::FwhmErr, false)
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .unwrap_or(0.0);
-                let nuclide = roi
-                    .emission
-                    .as_ref()
-                    .and_then(|em| em.parent_nuclide)
-                    .map_or_else(|| MISSING_VALUE.to_string(), |n| n.to_string());
-                let spectrum = if roi.spectrum.is_empty() {
-                    spec_name.clone()
-                } else {
-                    roi.spectrum.clone()
-                };
-                out.push(ResolutionPeakRow {
-                    tag: format!("{spectrum}::{}", roi.tag),
-                    roi_alias: roi.alias.clone(),
-                    spectrum,
-                    nuclide,
-                    energy_kev,
-                    fwhm_kev,
-                    fwhm_err_kev,
-                    resolution: fwhm_kev / energy_kev,
-                });
-            }
+    fn assign_to_instruments(&mut self, io_manager: &IoManager, include_all_of_model: bool) {
+        if self.params.is_empty() {
+            self.set_status(StatusLevel::Warning, "Calculate a resolution fit first.");
+            return;
         }
-        out.sort_by(|a, b| {
-            a.spectrum
-                .cmp(&b.spectrum)
-                .then_with(|| a.energy_kev.total_cmp(&b.energy_kev))
-                .then_with(|| a.tag.cmp(&b.tag))
-        });
-        out
-    }
-    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
-        self.status_level = level;
-        self.status_msg = msg.into();
-    }
-    fn clear_status(&mut self) {
-        self.status_level = StatusLevel::Info;
-        self.status_msg.clear();
+        let target_key = self.selected_instrument.clone();
+        let count = count_matching_instruments(io_manager, &target_key, include_all_of_model);
+        if count > 0 {
+            self.gui_actions
+                .push_cmd(luracs_core::AppCommand::SetInstrumentResolution {
+                    instrument_name: target_key,
+                    include_all_of_model,
+                    params: self.params.clone(),
+                    energies: self.energy_points.clone(),
+                    fwhms: self.fwhm_points.clone(),
+                });
+        }
+        let level = if count == 0 {
+            StatusLevel::Warning
+        } else {
+            StatusLevel::Info
+        };
+        self.set_status(
+            level,
+            format!("Assigned resolution curve to {count} instrument(s)."),
+        );
     }
     fn calculate(&mut self, peaks: &[ResolutionPeakRow]) {
         self.energy_points.clear();
@@ -373,6 +214,103 @@ impl ResolutionWindow {
             }
         }
         self.rebuild_plot();
+    }
+    fn clear_status(&mut self) {
+        self.status_level = StatusLevel::Info;
+        self.status_msg.clear();
+    }
+
+    fn collect_peaks(spectrum_manager: &SpectrumManager) -> Vec<ResolutionPeakRow> {
+        let mut out = Vec::new();
+        for (spec_name, spec) in &spectrum_manager.spectrum_registry {
+            for roi in spec.rois.values() {
+                let Some(energy_kev) = roi
+                    .get_count_data(CountField::Mu, false)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                else {
+                    continue;
+                };
+                let Some(fwhm_kev) = roi
+                    .get_count_data(CountField::Fwhm, false)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                else {
+                    continue;
+                };
+                let fwhm_err_kev = roi
+                    .get_count_data(CountField::FwhmErr, false)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(0.0);
+                let nuclide = roi
+                    .emission
+                    .as_ref()
+                    .and_then(|em| em.parent_nuclide)
+                    .map_or_else(|| MISSING_VALUE.to_string(), |n| n.to_string());
+                let spectrum = if roi.spectrum.is_empty() {
+                    spec_name.clone()
+                } else {
+                    roi.spectrum.clone()
+                };
+                out.push(ResolutionPeakRow {
+                    tag: format!("{spectrum}::{}", roi.tag),
+                    roi_alias: roi.alias.clone(),
+                    spectrum,
+                    nuclide,
+                    energy_kev,
+                    fwhm_kev,
+                    fwhm_err_kev,
+                    resolution: fwhm_kev / energy_kev,
+                });
+            }
+        }
+        out.sort_by(|a, b| {
+            a.spectrum
+                .cmp(&b.spectrum)
+                .then_with(|| a.energy_kev.total_cmp(&b.energy_kev))
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
+        out
+    }
+
+    #[must_use]
+    pub fn new(render_state: Option<&RenderState>) -> Self {
+        let plot = render_state.map(|rs| {
+            let mut plot = Plot1D::new(rs, 0x3003);
+            apply_default_y_margins(&mut plot);
+            plot.set_graph_x_label("E [keV]");
+            plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
+            plot
+        });
+        Self {
+            sort: SortState::new(ResPeakCol::Energy, SortDir::Asc),
+            selected_peaks: HashSet::new(),
+            selected_instrument: String::new(),
+            plot_mode: ResolutionPlotMode::FwhmVsE,
+            energy_points: Vec::new(),
+            fwhm_points: Vec::new(),
+            resolution_points: Vec::new(),
+            params: Vec::new(),
+            fit_band: None,
+            result_text: String::new(),
+            status_level: StatusLevel::Info,
+            status_msg: String::new(),
+            plot,
+            gui_actions: crate::gui::GuiActionQueue::new(),
+        }
+    }
+    fn prepare_frame(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+    ) -> (Vec<ResolutionPeakRow>, Vec<String>) {
+        let peaks = Self::collect_peaks(spectrum_manager);
+        let mut instruments = io_manager.unique_instrument_library.get_instrument_names();
+        instruments.extend(io_manager.generic_instrument_library.get_instrument_names());
+        if self.selected_instrument.is_empty()
+            && let Some(first) = instruments.first()
+        {
+            self.selected_instrument = first.clone();
+        }
+        (peaks, instruments)
     }
     fn rebuild_plot(&mut self) {
         let Some(plot) = &mut self.plot else {
@@ -468,32 +406,119 @@ impl ResolutionWindow {
         }
         plot.set_auto_reset_zoom(true);
     }
-    fn assign_to_instruments(&mut self, io_manager: &IoManager, include_all_of_model: bool) {
-        if self.params.is_empty() {
-            self.set_status(StatusLevel::Warning, "Calculate a resolution fit first.");
-            return;
+
+    fn render_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        peaks: &[ResolutionPeakRow],
+        instruments: &[String],
+        do_calc: &mut bool,
+    ) {
+        self.render_peaks_table(ui, peaks);
+        luracs_ui_kit::Divider::horizontal().show(ui);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Instrument:");
+            luracs_ui_kit::CraftSelect::new("res_instr_combo", &self.selected_instrument).show(
+                ui,
+                |ui| {
+                    for k in instruments {
+                        luracs_ui_kit::CraftSelect::option_value(
+                            ui,
+                            &mut self.selected_instrument,
+                            k.clone(),
+                            k,
+                        );
+                    }
+                },
+            );
+            if ui.button("Calculate").clicked() {
+                *do_calc = true;
+            }
+        });
+
+        self.render_plot_mode_bar(ui);
+
+        if !self.result_text.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Result fn:");
+                ui.monospace(&self.result_text);
+            });
         }
-        let target_key = self.selected_instrument.clone();
-        let count = count_matching_instruments(io_manager, &target_key, include_all_of_model);
-        if count > 0 {
-            self.gui_actions
-                .push_cmd(luracs_core::AppCommand::SetInstrumentResolution {
-                    instrument_name: target_key,
-                    include_all_of_model,
-                    params: self.params.clone(),
-                    energies: self.energy_points.clone(),
-                    fwhms: self.fwhm_points.clone(),
-                });
-        }
-        let level = if count == 0 {
-            StatusLevel::Warning
-        } else {
-            StatusLevel::Info
-        };
-        self.set_status(
-            level,
-            format!("Assigned resolution curve to {count} instrument(s)."),
-        );
+
+        let plot_h = ui.available_height().max(180.0);
+        let plot_w = ui.available_width().max(1.0);
+        ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
+            if let Some(plot) = &mut self.plot {
+                plot.show(ui);
+            } else {
+                ui.allocate_space(egui::vec2(plot_w, plot_h));
+            }
+        });
+    }
+
+    /// Renders the resolution panel inline inside a docked tab or container.
+    /// Returns `true` if the user clicked the Close button.
+    pub fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        spectrum_manager: &SpectrumManager,
+        io_manager: &IoManager,
+        allow_close: bool,
+    ) -> bool {
+        let (peaks, instruments) = self.prepare_frame(spectrum_manager, io_manager);
+
+        let mut close_requested = false;
+        let mut do_calc = false;
+        let mut do_assign_one = false;
+        let mut do_assign_model = false;
+
+        let status_text = self.status_msg.clone();
+        let status = (!status_text.is_empty()).then_some(StatusMessage {
+            level: self.status_level,
+            text: &status_text,
+        });
+
+        egui::Panel::bottom(ui.make_persistent_id("resolution_dock_footer"))
+            .resizable(false)
+            .show(ui, |ui| {
+                let metrics = UiMetrics::from_ui(ui);
+                if let Some(status) = status {
+                    render_status_strip(ui, status);
+                    if !status.text.is_empty() {
+                        ui.add_space(metrics.gap.y * 0.5);
+                    }
+                }
+                render_footer_bar(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if allow_close && ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                        if ui.button("Assign to Instrument Model").clicked() {
+                            do_assign_model = true;
+                        }
+                        if ui.button("Assign to Selected Instrument").clicked() {
+                            do_assign_one = true;
+                        }
+                    },
+                );
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("resolution_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_body(ui, &peaks, &instruments, &mut do_calc);
+                    });
+            });
+
+        self.apply_actions(io_manager, &peaks, do_calc, do_assign_one, do_assign_model);
+        close_requested
     }
     fn render_peaks_table(&mut self, ui: &mut egui::Ui, peaks: &[ResolutionPeakRow]) {
         ui.label("Peaks:");
@@ -570,234 +595,20 @@ impl ResolutionWindow {
             }
         });
     }
-}
-
-pub(super) fn count_matching_instruments(
-    io_manager: &IoManager,
-    target_key: &str,
-    include_all_of_model: bool,
-) -> usize {
-    let count_in = |lib: &luracs_core::InstrumentLibrary, model: &str| -> usize {
-        lib.get_instrument_names()
-            .into_iter()
-            .filter(|k| {
-                lib.get_instrument_by_name(k)
-                    .is_some_and(|i| i.model() == model)
-            })
-            .count()
-    };
-    io_manager
-        .unique_instrument_library
-        .get_instrument_by_name(target_key)
-        .map_or_else(
-            || {
-                io_manager
-                    .generic_instrument_library
-                    .get_instrument_by_name(target_key)
-                    .map_or(0, |instr| {
-                        if include_all_of_model {
-                            count_in(&io_manager.generic_instrument_library, instr.model())
-                        } else {
-                            1
-                        }
-                    })
-            },
-            |instr| {
-                if include_all_of_model {
-                    let model = instr.model();
-                    count_in(&io_manager.unique_instrument_library, model)
-                        + count_in(&io_manager.generic_instrument_library, model)
-                } else {
-                    1
-                }
-            },
-        )
+    pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        if let Some(plot) = &mut self.plot {
+            colors.apply_to(plot);
+        }
+    }
+    fn set_status(&mut self, level: StatusLevel, msg: impl Into<String>) {
+        self.status_level = level;
+        self.status_msg = msg.into();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_resolution_fit_and_r_squared() {
-        let energies = [100.0_f64, 500.0, 1000.0, 1500.0];
-        let k_true = 1.8_f64;
-        let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
-        let fit = luracs_core::fit_resolution_curve(
-            ResolutionSignature::KOverSqrtE,
-            &energies,
-            &res_obs,
-            None,
-        )
-        .unwrap();
-        let k_fit = fit.params[0];
-        assert!((k_fit - k_true).abs() < 1e-6);
-        assert!((fit.r_squared - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn test_resolution_window_kittest_workflow() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
-        use luracs_core::theme::ColorScheme;
-        use luracs_core::{ForegroundInput, NewRoi};
-        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
-        use luracs_numerics::FitType;
-        use ndarray::Array1;
-        use std::path::Path;
-
-        let dir = std::env::temp_dir().join("luracs_test_res_win");
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let mut sm = SpectrumManager::new(
-            ColorScheme::default(),
-            dir.clone(),
-            Path::new(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../resources/nuclide_data"
-            )),
-        )
-        .unwrap();
-        sm.create_spectrum("ResSpec", 100, None, false).unwrap();
-        let y: Array1<f64> = (0..100)
-            .map(|i| {
-                let d = i as f64 - 50.0;
-                300.0f64.mul_add((-0.5 * d * d / 9.0).exp(), 10.0)
-            })
-            .collect();
-        sm.set_foreground_spectrum(
-            "ResSpec",
-            ForegroundInput::Raw(SpectrumData {
-                y_axis: y,
-                channels: 100,
-                total_counts: 1000,
-                live_time: 10.0,
-                real_time: Some(10.0),
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            }),
-        )
-        .unwrap();
-
-        let mut roi = NewRoi::new(40.0, 60.0);
-        roi.alias = Some("Peak50".into());
-        roi.fit_type = FitType::Gaussian;
-        let mut roi_mgr = luracs_core::RoiManager::new();
-        let tag = roi_mgr.add_roi(roi);
-        roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
-        let collected = ResolutionWindow::collect_peaks(&sm);
-        assert_eq!(collected.len(), 1);
-        assert_eq!(collected[0].roi_alias, "Peak50");
-        assert_eq!(collected[0].spectrum, "ResSpec");
-        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
-        let mut io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
-        let g = GenericInstrument {
-            model: "ResGeneric".into(),
-            ..GenericInstrument::default()
-        };
-        io.generic_instrument_library
-            .add_instrument(luracs_core::Instrument::Generic(g.clone()))
-            .unwrap();
-        let u = UniqueInstrument::from_template("ResUnique", &g);
-        io.unique_instrument_library
-            .add_instrument(luracs_core::Instrument::Unique(u))
-            .unwrap();
-
-        let mut harness = Harness::builder()
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, sm, io, closed): &mut (ResolutionWindow, SpectrumManager, IoManager, bool)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    if !*closed && w.render_contents(ui, sm, io, true) {
-                        *closed = true;
-                    }
-                },
-                (ResolutionWindow::new(None), sm, io, false),
-            );
-
-        harness.run();
-
-        // No peaks selected -> status_msg
-        harness.get_by_label("Calculate").click();
-        harness.run();
-        assert_eq!(
-            harness.state().0.status_msg,
-            "Select at least one fitted peak."
-        );
-
-        // No fit yet -> Assign warns
-        harness
-            .get_by_label("Assign to Selected Instrument")
-            .click();
-        harness.run();
-        assert_eq!(
-            harness.state().0.status_msg,
-            "Calculate a resolution fit first."
-        );
-
-        // Calculate using synthetic ResolutionPeakRows + exercise plot modes + assign
-        let peaks = vec![
-            ResolutionPeakRow {
-                tag: "t1".into(),
-                roi_alias: "P1".into(),
-                spectrum: "ResSpec".into(),
-                nuclide: "Cs-137".into(),
-                energy_kev: 661.66,
-                fwhm_kev: 45.0,
-                fwhm_err_kev: 1.0,
-                resolution: 45.0 / 661.66,
-            },
-            ResolutionPeakRow {
-                tag: "t2".into(),
-                roi_alias: "P2".into(),
-                spectrum: "ResSpec".into(),
-                nuclide: "K-40".into(),
-                energy_kev: 1460.8,
-                fwhm_kev: 66.0,
-                fwhm_err_kev: 1.5,
-                resolution: 66.0 / 1460.8,
-            },
-        ];
-        {
-            let w = &mut harness.state_mut().0;
-            w.selected_peaks.insert("t1".into());
-            w.selected_peaks.insert("t2".into());
-            w.calculate(&peaks);
-        }
-        harness.run();
-        assert!(harness.state().0.result_text.contains("SQRT(E)"));
-
-        harness.get_by_label("R / E").click();
-        harness.run();
-        harness.get_by_label("R / (1 / √(E))").click();
-        harness.run();
-
-        harness
-            .get_by_label("Assign to Selected Instrument")
-            .click();
-        harness.run();
-        harness.get_by_label("Assign to Instrument Model").click();
-        harness.run();
-        assert!(
-            harness
-                .state()
-                .0
-                .status_msg
-                .starts_with("Assigned resolution curve")
-        );
-
-        harness.get_by_label("Close").click();
-        harness.run();
-        assert!(harness.state().3);
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
 
     #[test]
     fn resolution_footer_buttons_visible_at_default_and_min_size() {
@@ -910,5 +721,186 @@ mod tests {
 
             drop(std::fs::remove_dir_all(&dir));
         }
+    }
+
+    #[test]
+    fn test_resolution_fit_and_r_squared() {
+        let energies = [100.0_f64, 500.0, 1000.0, 1500.0];
+        let k_true = 1.8_f64;
+        let res_obs: Vec<f64> = energies.iter().map(|e| k_true / e.sqrt()).collect();
+        let fit = luracs_core::fit_resolution_curve(
+            ResolutionSignature::KOverSqrtE,
+            &energies,
+            &res_obs,
+            None,
+        )
+        .unwrap();
+        let k_fit = fit.params[0];
+        assert!((k_fit - k_true).abs() < 1e-6);
+        assert!((fit.r_squared - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_resolution_window_kittest_workflow() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use luracs_core::theme::ColorScheme;
+        use luracs_core::{ForegroundInput, NewRoi};
+        use luracs_domain::{GenericInstrument, SpectrumData, UniqueInstrument};
+        use luracs_numerics::FitType;
+        use ndarray::Array1;
+        use std::path::Path;
+
+        let dir = std::env::temp_dir().join("luracs_test_res_win");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        sm.create_spectrum("ResSpec", 100, None, false).unwrap();
+        let y: Array1<f64> = (0..100)
+            .map(|i| {
+                let d = i as f64 - 50.0;
+                300.0f64.mul_add((-0.5 * d * d / 9.0).exp(), 10.0)
+            })
+            .collect();
+        sm.set_foreground_spectrum(
+            "ResSpec",
+            ForegroundInput::Raw(SpectrumData {
+                y_axis: y,
+                channels: 100,
+                total_counts: 1000,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            }),
+        )
+        .unwrap();
+
+        let mut roi = NewRoi::new(40.0, 60.0);
+        roi.alias = Some("Peak50".into());
+        roi.fit_type = FitType::Gaussian;
+        let mut roi_mgr = luracs_core::RoiManager::new();
+        let tag = roi_mgr.add_roi(roi);
+        roi_mgr.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
+        let collected = ResolutionWindow::collect_peaks(&sm);
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].roi_alias, "Peak50");
+        assert_eq!(collected[0].spectrum, "ResSpec");
+        let noop = || -> luracs_core::SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let g = GenericInstrument {
+            model: "ResGeneric".into(),
+            ..GenericInstrument::default()
+        };
+        io.generic_instrument_library
+            .add_instrument(luracs_core::Instrument::Generic(g.clone()))
+            .unwrap();
+        let u = UniqueInstrument::from_template("ResUnique", &g);
+        io.unique_instrument_library
+            .add_instrument(luracs_core::Instrument::Unique(u))
+            .unwrap();
+
+        let mut harness = Harness::builder()
+            .with_accessibility_check(false)
+            .build_ui_state(
+            |ui, (w, sm, io, closed): &mut (ResolutionWindow, SpectrumManager, IoManager, bool)| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                if !*closed && w.render_contents(ui, sm, io, true) {
+                    *closed = true;
+                }
+            },
+            (ResolutionWindow::new(None), sm, io, false),
+        );
+
+        harness.run();
+
+        // No peaks selected -> status_msg
+        harness.get_by_label("Calculate").click();
+        harness.run();
+        assert_eq!(
+            harness.state().0.status_msg,
+            "Select at least one fitted peak."
+        );
+
+        // No fit yet -> Assign warns
+        harness
+            .get_by_label("Assign to Selected Instrument")
+            .click();
+        harness.run();
+        assert_eq!(
+            harness.state().0.status_msg,
+            "Calculate a resolution fit first."
+        );
+
+        // Calculate using synthetic ResolutionPeakRows + exercise plot modes + assign
+        let peaks = vec![
+            ResolutionPeakRow {
+                tag: "t1".into(),
+                roi_alias: "P1".into(),
+                spectrum: "ResSpec".into(),
+                nuclide: "Cs-137".into(),
+                energy_kev: 661.66,
+                fwhm_kev: 45.0,
+                fwhm_err_kev: 1.0,
+                resolution: 45.0 / 661.66,
+            },
+            ResolutionPeakRow {
+                tag: "t2".into(),
+                roi_alias: "P2".into(),
+                spectrum: "ResSpec".into(),
+                nuclide: "K-40".into(),
+                energy_kev: 1460.8,
+                fwhm_kev: 66.0,
+                fwhm_err_kev: 1.5,
+                resolution: 66.0 / 1460.8,
+            },
+        ];
+        {
+            let w = &mut harness.state_mut().0;
+            w.selected_peaks.insert("t1".into());
+            w.selected_peaks.insert("t2".into());
+            w.calculate(&peaks);
+        }
+        harness.run();
+        assert!(harness.state().0.result_text.contains("SQRT(E)"));
+
+        harness.get_by_label("R / E").click();
+        harness.run();
+        harness.get_by_label("R / (1 / √(E))").click();
+        harness.run();
+
+        harness
+            .get_by_label("Assign to Selected Instrument")
+            .click();
+        harness.run();
+        harness.get_by_label("Assign to Instrument Model").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .0
+                .status_msg
+                .starts_with("Assigned resolution curve")
+        );
+
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().3);
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

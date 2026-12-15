@@ -8,95 +8,6 @@
 //! Units are descriptive labels only (no dimensional analysis or conversion); the
 //! result of arithmetic is labelled [`Unit::ONE`].
 
-use ricemath_uncertain::Uncertain;
-
-/// Descriptive unit label attached to a [`Quantity`] (e.g. `"keV"`, `"cm"`, `"Bq.g^-1"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Unit(pub &'static str);
-
-impl Unit {
-    /// Dimensionless / unlabelled.
-    pub const ONE: Self = Self("");
-
-    /// The label text (empty for dimensionless).
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        self.0
-    }
-}
-
-/// Nominal value and standard uncertainty of a [`Quantity`].
-#[derive(Debug, Clone)]
-pub struct Value(Uncertain);
-
-impl Value {
-    /// Best estimate.
-    #[must_use]
-    pub fn mean(&self) -> f64 {
-        self.0.nominal()
-    }
-
-    /// 1σ standard uncertainty.
-    #[must_use]
-    pub fn std_dev(&self) -> f64 {
-        self.0.std_dev()
-    }
-
-    /// The underlying correlation-tracking value.
-    #[must_use]
-    pub const fn uncertain(&self) -> &Uncertain {
-        &self.0
-    }
-}
-
-/// Value ± 1σ uncertainty with a unit label.
-#[derive(Debug, Clone)]
-pub struct Quantity {
-    /// Nominal value and propagated uncertainty.
-    pub value: Value,
-    /// Descriptive unit label.
-    pub unit: Unit,
-}
-
-impl Quantity {
-    /// An independent measurement `mean ± std_dev`.
-    ///
-    /// A negative `std_dev` is taken as its magnitude and a `NaN` one as `0.0`.
-    #[must_use]
-    pub fn new(mean: f64, std_dev: f64, unit: Unit) -> Self {
-        let sigma = if std_dev.is_nan() { 0.0 } else { std_dev.abs() };
-        let value = Uncertain::new(mean, sigma).unwrap_or_else(|_| Uncertain::exact(mean));
-        Self {
-            value: Value(value),
-            unit,
-        }
-    }
-
-    /// A constant with no uncertainty.
-    #[must_use]
-    pub fn exact(mean: f64, unit: Unit) -> Self {
-        Self {
-            value: Value(Uncertain::exact(mean)),
-            unit,
-        }
-    }
-
-    const fn from_uncertain(value: Uncertain) -> Self {
-        Self {
-            value: Value(value),
-            unit: Unit::ONE,
-        }
-    }
-}
-
-impl PartialEq for Quantity {
-    fn eq(&self, other: &Self) -> bool {
-        self.unit == other.unit
-            && self.value.mean() == other.value.mean()
-            && self.value.std_dev() == other.value.std_dev()
-    }
-}
-
 macro_rules! impl_op {
     ($trait:ident, $method:ident, $op:tt) => {
         impl std::ops::$trait<&Quantity> for &Quantity {
@@ -126,6 +37,95 @@ macro_rules! impl_op {
     };
 }
 
+use ricemath_uncertain::Uncertain;
+
+/// Value ± 1σ uncertainty with a unit label.
+#[derive(Debug, Clone)]
+pub struct Quantity {
+    /// Nominal value and propagated uncertainty.
+    pub value: Value,
+    /// Descriptive unit label.
+    pub unit: Unit,
+}
+
+/// Descriptive unit label attached to a [`Quantity`] (e.g. `"keV"`, `"cm"`, `"Bq.g^-1"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Unit(pub &'static str);
+
+/// Nominal value and standard uncertainty of a [`Quantity`].
+#[derive(Debug, Clone)]
+pub struct Value(Uncertain);
+
+impl Quantity {
+    /// A constant with no uncertainty.
+    #[must_use]
+    pub fn exact(mean: f64, unit: Unit) -> Self {
+        Self {
+            value: Value(Uncertain::exact(mean)),
+            unit,
+        }
+    }
+
+    const fn from_uncertain(value: Uncertain) -> Self {
+        Self {
+            value: Value(value),
+            unit: Unit::ONE,
+        }
+    }
+
+    /// An independent measurement `mean ± std_dev`.
+    ///
+    /// A negative `std_dev` is taken as its magnitude and a `NaN` one as `0.0`.
+    #[must_use]
+    pub fn new(mean: f64, std_dev: f64, unit: Unit) -> Self {
+        let sigma = if std_dev.is_nan() { 0.0 } else { std_dev.abs() };
+        let value = Uncertain::new(mean, sigma).unwrap_or_else(|_| Uncertain::exact(mean));
+        Self {
+            value: Value(value),
+            unit,
+        }
+    }
+}
+
+impl PartialEq for Quantity {
+    fn eq(&self, other: &Self) -> bool {
+        self.unit == other.unit
+            && self.value.mean() == other.value.mean()
+            && self.value.std_dev() == other.value.std_dev()
+    }
+}
+
+impl Unit {
+    /// Dimensionless / unlabelled.
+    pub const ONE: Self = Self("");
+
+    /// The label text (empty for dimensionless).
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        self.0
+    }
+}
+
+impl Value {
+    /// Best estimate.
+    #[must_use]
+    pub fn mean(&self) -> f64 {
+        self.0.nominal()
+    }
+
+    /// 1σ standard uncertainty.
+    #[must_use]
+    pub fn std_dev(&self) -> f64 {
+        self.0.std_dev()
+    }
+
+    /// The underlying correlation-tracking value.
+    #[must_use]
+    pub const fn uncertain(&self) -> &Uncertain {
+        &self.0
+    }
+}
+
 impl_op!(Add, add, +);
 impl_op!(Sub, sub, -);
 impl_op!(Mul, mul, *);
@@ -134,17 +134,6 @@ impl_op!(Div, div, /);
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn new_and_accessors() {
-        let q = Quantity::new(661.657, 0.003, Unit("keV"));
-        assert_eq!(q.value.mean(), 661.657);
-        assert_eq!(q.value.std_dev(), 0.003);
-        assert_eq!(q.unit.label(), "keV");
-        assert_eq!(Quantity::new(1.0, -0.5, Unit::ONE).value.std_dev(), 0.5);
-        assert_eq!(Quantity::new(1.0, f64::NAN, Unit::ONE).value.std_dev(), 0.0);
-        assert_eq!(Quantity::exact(2.0, Unit::ONE).value.std_dev(), 0.0);
-    }
 
     #[test]
     fn arithmetic_tracks_correlation() {
@@ -164,5 +153,16 @@ mod tests {
         // Owned / mixed operand forms compile and agree.
         let q = a / b;
         assert!((q.value.mean() - 10.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn new_and_accessors() {
+        let q = Quantity::new(661.657, 0.003, Unit("keV"));
+        assert_eq!(q.value.mean(), 661.657);
+        assert_eq!(q.value.std_dev(), 0.003);
+        assert_eq!(q.unit.label(), "keV");
+        assert_eq!(Quantity::new(1.0, -0.5, Unit::ONE).value.std_dev(), 0.5);
+        assert_eq!(Quantity::new(1.0, f64::NAN, Unit::ONE).value.std_dev(), 0.0);
+        assert_eq!(Quantity::exact(2.0, Unit::ONE).value.std_dev(), 0.0);
     }
 }

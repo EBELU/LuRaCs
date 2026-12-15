@@ -10,91 +10,6 @@ use super::helpers::{
 use super::{DHS, N42, ParsedData, XmlParser, XmlParserResult};
 
 impl XmlParser {
-    pub(super) fn parse_raysid(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
-        let mut data = ParsedData::new(name.to_string());
-
-        data.instrument_id = get_descendant_text(root, Some(N42), "RadInstrumentIdentifier")
-            .or_else(|| {
-                descendant(root, Some(N42), "RadInstrumentInformation")
-                    .and_then(|n| n.attribute("id"))
-                    .map(String::from)
-            });
-        data.instrument_model = get_descendant_text(root, Some(N42), "RadInstrumentModelName");
-        data.instrument_class_code = get_descendant_text(root, Some(N42), "RadInstrumentClassCode");
-        data.remark = get_descendant_text(root, Some(N42), "Remark");
-
-        // Calibration is a degree-3 polynomial fit to energy boundary values.
-        if let Some(ec) = descendant(root, Some(N42), "EnergyCalibration")
-            && let Some(ebv) = child(ec, Some(N42), "EnergyBoundaryValues")
-            && let Some(text) = ebv.text()
-        {
-            let b = parse_array(text);
-            let xs: Vec<f64> = (0..b.len())
-                .filter(|&i| b[i] > 0.0)
-                .map(|i| i as f64)
-                .collect();
-            let ys: Vec<f64> = (0..b.len()).filter(|&i| b[i] > 0.0).map(|i| b[i]).collect();
-            if xs.len() > 3 {
-                let pf = polyfit_weighted(&xs, &ys, None, 3, false)?;
-                data.calibration = Some(pf.coefficients);
-            }
-        }
-
-        // `<DHS:Raysid>` sits at the root level in Raysid N42 exports (check `meas` as fallback).
-        // Unprefixed children inside `<DHS:Raysid>` inherit the default `N42` namespace.
-        let root_dose = child(root, Some(DHS), "Raysid")
-            .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
-            .and_then(|n| n.text())
-            .and_then(|t| t.trim().parse().ok());
-
-        for meas in descendants(root, Some(N42), "RadMeasurement") {
-            let code = get_text(meas, Some(N42), "MeasurementClassCode").unwrap_or_default();
-            let kind = if code.to_lowercase().contains("foreground") {
-                "fg"
-            } else {
-                "bg"
-            };
-
-            let Some(spec) = child(meas, Some(N42), "Spectrum") else {
-                continue;
-            };
-
-            let y = get_text(spec, Some(N42), "ChannelData")
-                .map(|t| parse_array(&t))
-                .unwrap_or_else(|| Array1::zeros(0));
-
-            let live = parse_iso8601_duration(
-                child(spec, Some(N42), "LiveTimeDuration").and_then(|n| n.text()),
-            );
-            let real = parse_iso8601_duration(
-                child(meas, Some(N42), "RealTimeDuration").and_then(|n| n.text()),
-            );
-
-            let dose = child(meas, Some(DHS), "Raysid")
-                .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
-                .and_then(|n| n.text())
-                .and_then(|t| t.trim().parse().ok())
-                .or(root_dose);
-
-            let sd = build_spectrum(
-                y,
-                live,
-                real,
-                dose,
-                safe_iso(child(meas, Some(N42), "StartDateTime").and_then(|n| n.text())),
-                safe_iso(child(meas, Some(N42), "EndDateTime").and_then(|n| n.text())),
-                spec.attribute("id").map(String::from),
-            );
-
-            if kind == "fg" {
-                data.foreground = Some(sd);
-            } else {
-                data.background = Some(sd);
-            }
-        }
-        Ok(data)
-    }
-
     // -----------------------------------------------------------------------
     // RadiaCode
     // -----------------------------------------------------------------------
@@ -199,6 +114,90 @@ impl XmlParser {
         Ok(data)
     }
 
+    pub(super) fn parse_raysid(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
+        let mut data = ParsedData::new(name.to_string());
+
+        data.instrument_id = get_descendant_text(root, Some(N42), "RadInstrumentIdentifier")
+            .or_else(|| {
+                descendant(root, Some(N42), "RadInstrumentInformation")
+                    .and_then(|n| n.attribute("id"))
+                    .map(String::from)
+            });
+        data.instrument_model = get_descendant_text(root, Some(N42), "RadInstrumentModelName");
+        data.instrument_class_code = get_descendant_text(root, Some(N42), "RadInstrumentClassCode");
+        data.remark = get_descendant_text(root, Some(N42), "Remark");
+
+        // Calibration is a degree-3 polynomial fit to energy boundary values.
+        if let Some(ec) = descendant(root, Some(N42), "EnergyCalibration")
+            && let Some(ebv) = child(ec, Some(N42), "EnergyBoundaryValues")
+            && let Some(text) = ebv.text()
+        {
+            let b = parse_array(text);
+            let xs: Vec<f64> = (0..b.len())
+                .filter(|&i| b[i] > 0.0)
+                .map(|i| i as f64)
+                .collect();
+            let ys: Vec<f64> = (0..b.len()).filter(|&i| b[i] > 0.0).map(|i| b[i]).collect();
+            if xs.len() > 3 {
+                let pf = polyfit_weighted(&xs, &ys, None, 3, false)?;
+                data.calibration = Some(pf.coefficients);
+            }
+        }
+
+        // `<DHS:Raysid>` sits at the root level in Raysid N42 exports (check `meas` as fallback).
+        // Unprefixed children inside `<DHS:Raysid>` inherit the default `N42` namespace.
+        let root_dose = child(root, Some(DHS), "Raysid")
+            .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
+            .and_then(|n| n.text())
+            .and_then(|t| t.trim().parse().ok());
+
+        for meas in descendants(root, Some(N42), "RadMeasurement") {
+            let code = get_text(meas, Some(N42), "MeasurementClassCode").unwrap_or_default();
+            let kind = if code.to_lowercase().contains("foreground") {
+                "fg"
+            } else {
+                "bg"
+            };
+
+            let Some(spec) = child(meas, Some(N42), "Spectrum") else {
+                continue;
+            };
+
+            let y = get_text(spec, Some(N42), "ChannelData")
+                .map(|t| parse_array(&t))
+                .unwrap_or_else(|| Array1::zeros(0));
+
+            let live = parse_iso8601_duration(
+                child(spec, Some(N42), "LiveTimeDuration").and_then(|n| n.text()),
+            );
+            let real = parse_iso8601_duration(
+                child(meas, Some(N42), "RealTimeDuration").and_then(|n| n.text()),
+            );
+
+            let dose = child(meas, Some(DHS), "Raysid")
+                .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
+                .and_then(|n| n.text())
+                .and_then(|t| t.trim().parse().ok())
+                .or(root_dose);
+
+            let sd = build_spectrum(
+                y,
+                live,
+                real,
+                dose,
+                safe_iso(child(meas, Some(N42), "StartDateTime").and_then(|n| n.text())),
+                safe_iso(child(meas, Some(N42), "EndDateTime").and_then(|n| n.text())),
+                spec.attribute("id").map(String::from),
+            );
+
+            if kind == "fg" {
+                data.foreground = Some(sd);
+            } else {
+                data.background = Some(sd);
+            }
+        }
+        Ok(data)
+    }
     // -----------------------------------------------------------------------
     // N42 (with LuRaCs extensions)
     // -----------------------------------------------------------------------

@@ -39,6 +39,26 @@ use luracs_domain::UniqueInstrument;
 use luracs_domain::{Spectrum, SpectrumData};
 use luracs_io::N42Error;
 
+/// What `set_foreground_spectrum` accepts.
+pub enum ForegroundInput {
+    Wrapped(WrappedSpectrumPackage),
+    Raw(SpectrumData),
+}
+
+pub type Result<T> = std::result::Result<T, SpectrumManagerError>;
+
+// ---------------------------------------------------------------------------
+// SpectrumManager
+// ---------------------------------------------------------------------------
+
+pub struct SpectrumManager {
+    pub color_rotation: ColorRotator,
+    pub spectrum_registry: HashMap<String, Spectrum>,
+    pub nuclide_library: NuclideLibrary,
+    pub unique_instrument_library_dir: PathBuf,
+    events: VecDeque<SpectrumManagerEvent>,
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -71,8 +91,6 @@ pub enum SpectrumManagerError {
     Io(#[from] std::io::Error),
 }
 
-pub type Result<T> = std::result::Result<T, SpectrumManagerError>;
-
 // ---------------------------------------------------------------------------
 // Wrapped spectrum (device output)
 // ---------------------------------------------------------------------------
@@ -102,25 +120,80 @@ pub fn spectrum_data_from_wrapped(
     }
 }
 
-/// What `set_foreground_spectrum` accepts.
-pub enum ForegroundInput {
-    Wrapped(WrappedSpectrumPackage),
-    Raw(SpectrumData),
-}
-
-// ---------------------------------------------------------------------------
-// SpectrumManager
-// ---------------------------------------------------------------------------
-
-pub struct SpectrumManager {
-    pub color_rotation: ColorRotator,
-    pub spectrum_registry: HashMap<String, Spectrum>,
-    pub nuclide_library: NuclideLibrary,
-    pub unique_instrument_library_dir: PathBuf,
-    events: VecDeque<SpectrumManagerEvent>,
-}
-
 impl SpectrumManager {
+    pub fn calibrate_spectrum(&mut self, name: &str, coeffs: Vec<f64>) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(name) else {
+            return Err(SpectrumManagerError::NotFound(name.to_string()));
+        };
+        spec.apply_calibration(coeffs);
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
+        Ok(())
+    }
+    pub fn clear_background(&mut self, name: &str) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(name) else {
+            return Err(SpectrumManagerError::NotFound(name.to_string()));
+        };
+        spec.background = None;
+        self.emit(SpectrumManagerEvent::BackgroundRemoved(
+            name.to_string(),
+            "bkg".to_string(),
+        ));
+        Ok(())
+    }
+    pub fn clear_spectrum_instrument(&mut self, spectrum_name: &str) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(spectrum_name) else {
+            return Err(SpectrumManagerError::NotFound(spectrum_name.to_string()));
+        };
+        spec.instrument = None;
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(
+            spectrum_name.to_string(),
+        ));
+        Ok(())
+    }
+    /// Create a new spectrum under `name`. Returns `true` on success,
+    /// `false` if the name already exists (matching Python's return value).
+    pub fn create_spectrum(
+        &mut self,
+        name: &str,
+        channels: usize,
+        device: Option<&str>,
+        load_calibration_from_instrument: bool,
+    ) -> Result<bool> {
+        if self.spectrum_registry.contains_key(name) {
+            return Ok(false);
+        }
+
+        let mut new_spect = Spectrum::new(channels, name.to_string());
+        new_spect.connection = device.map(str::to_string);
+
+        // Assign foreground and background colors.
+        let (fg_clr, bkg_clr) = self.color_rotation.get_color_pair();
+        new_spect.color_foreground = fg_clr;
+        new_spect.color_background = bkg_clr;
+
+        self.spectrum_registry.insert(name.to_string(), new_spect);
+        self.emit(SpectrumManagerEvent::SpectrumCreated(name.to_string()));
+
+        // Attach instrument-provided calibration if desired.
+        if load_calibration_from_instrument {
+            let coeffs_opt = self
+                .spectrum_registry
+                .get(name)
+                .and_then(|s| s.instrument.as_ref())
+                .and_then(|u| u.calibration_coefficients.clone());
+            if let Some(coeffs) = coeffs_opt {
+                self.calibrate_spectrum(name, coeffs)?;
+            }
+        }
+        Ok(true)
+    }
+    pub fn drain_events(&mut self) -> Vec<SpectrumManagerEvent> {
+        self.events.drain(..).collect()
+    }
+    fn emit(&mut self, ev: SpectrumManagerEvent) {
+        self.events.push_back(ev);
+    }
+
     /// Construct a [`SpectrumManager`] from application [`Settings`].
     pub fn from_settings(settings: &Settings) -> Result<Self> {
         Self::new(
@@ -129,49 +202,14 @@ impl SpectrumManager {
             &settings.paths.nuclide_data,
         )
     }
-
-    pub fn new(
-        color_scheme: ColorScheme,
-        unique_instrument_library_dir: PathBuf,
-        nuclide_data_dir: &Path,
-    ) -> Result<Self> {
-        Ok(Self {
-            color_rotation: ColorRotator::new(color_scheme),
-            spectrum_registry: HashMap::new(),
-            nuclide_library: NuclideLibrary::from_embedded_with_dir(nuclide_data_dir)?,
-            unique_instrument_library_dir,
-            events: VecDeque::new(),
-        })
+    pub const fn get_spectra_dict(&self) -> &HashMap<String, Spectrum> {
+        &self.spectrum_registry
     }
-    pub fn drain_events(&mut self) -> Vec<SpectrumManagerEvent> {
-        self.events.drain(..).collect()
+    pub(crate) const fn get_spectra_dict_mut(&mut self) -> &mut HashMap<String, Spectrum> {
+        &mut self.spectrum_registry
     }
-    /// Ingest an incoming application event or command.
-    pub fn handle_event(&mut self, event: &AppEvent, load_calibration: bool) {
-        match event {
-            AppEvent::Run(RunManagerEvent::DeviceSpectrumRequested {
-                device_name,
-                channels,
-                connection,
-            }) => {
-                if let Err(e) =
-                    self.create_spectrum(device_name, *channels, Some(connection), load_calibration)
-                {
-                    tracing::warn!(device = %device_name, "create_spectrum failed: {e}");
-                }
-            }
-            AppEvent::Run(RunManagerEvent::DeviceSpectrumRemovalRequested { name }) => {
-                self.remove_spectrum(name);
-            }
-            AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
-                if let Err(e) =
-                    self.set_foreground_spectrum(name, ForegroundInput::Wrapped(data.clone()))
-                {
-                    tracing::warn!(device = %name, "set_foreground_spectrum failed: {e}");
-                }
-            }
-            _ => {}
-        }
+    pub fn get_spectrum(&self, name: &str) -> Option<&Spectrum> {
+        self.spectrum_registry.get(name)
     }
 
     pub fn handle_command(&mut self, cmd: &AppCommand, load_calibration: bool) {
@@ -284,259 +322,31 @@ impl SpectrumManager {
             _ => {}
         }
     }
-    /// Create a new spectrum under `name`. Returns `true` on success,
-    /// `false` if the name already exists (matching Python's return value).
-    pub fn create_spectrum(
-        &mut self,
-        name: &str,
-        channels: usize,
-        device: Option<&str>,
-        load_calibration_from_instrument: bool,
-    ) -> Result<bool> {
-        if self.spectrum_registry.contains_key(name) {
-            return Ok(false);
-        }
-
-        let mut new_spect = Spectrum::new(channels, name.to_string());
-        new_spect.connection = device.map(str::to_string);
-
-        // Assign foreground and background colors.
-        let (fg_clr, bkg_clr) = self.color_rotation.get_color_pair();
-        new_spect.color_foreground = fg_clr;
-        new_spect.color_background = bkg_clr;
-
-        self.spectrum_registry.insert(name.to_string(), new_spect);
-        self.emit(SpectrumManagerEvent::SpectrumCreated(name.to_string()));
-
-        // Attach instrument-provided calibration if desired.
-        if load_calibration_from_instrument {
-            let coeffs_opt = self
-                .spectrum_registry
-                .get(name)
-                .and_then(|s| s.instrument.as_ref())
-                .and_then(|u| u.calibration_coefficients.clone());
-            if let Some(coeffs) = coeffs_opt {
-                self.calibrate_spectrum(name, coeffs)?;
-            }
-        }
-        Ok(true)
-    }
-    /// Replace the spectrum under `name`, preserving its connection,
-    /// instrument, and colors from the existing entry.
-    pub fn set_spectrum(&mut self, name: &str, mut spectrum: Spectrum) -> Result<()> {
-        let Some(old) = self.spectrum_registry.get(name) else {
-            return Err(SpectrumManagerError::NotFound(name.to_string()));
-        };
-        spectrum.connection = old.connection.clone();
-        spectrum.instrument = old.instrument.clone();
-        spectrum.color_foreground = old.color_foreground;
-        spectrum.color_background = old.color_background;
-        self.spectrum_registry.insert(name.to_string(), spectrum);
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
-        Ok(())
-    }
-    pub fn set_foreground_spectrum(&mut self, name: &str, data: ForegroundInput) -> Result<()> {
-        if !self.spectrum_registry.contains_key(name) {
-            return Err(SpectrumManagerError::NotFound(name.to_string()));
-        }
-
-        let (new_spectrum, calib_coeff) = match data {
-            ForegroundInput::Wrapped(WrappedSpectrumPackage {
-                y_axis,
-                live_time,
-                real_time,
-                calib_coeff,
-                ..
+    /// Ingest an incoming application event or command.
+    pub fn handle_event(&mut self, event: &AppEvent, load_calibration: bool) {
+        match event {
+            AppEvent::Run(RunManagerEvent::DeviceSpectrumRequested {
+                device_name,
+                channels,
+                connection,
             }) => {
-                let duration = real_time.unwrap_or(live_time);
-                let end = datetime::now();
-                let start = datetime::minus_secs(&end, duration);
-                let total: f64 = y_axis.iter().sum();
-                let channels = y_axis.len();
-                let avg_cps = Some(total / live_time.max(1.0));
-                (
-                    SpectrumData {
-                        y_axis,
-                        channels,
-                        total_counts: total.max(0.0) as u64,
-                        live_time,
-                        real_time,
-                        avg_dose_rate: None,
-                        avg_cps,
-                        start_date: Some(start),
-                        end_date: Some(end),
-                        spectrum_name: Some(name.to_string()),
-                        instrument: None,
-                    },
-                    calib_coeff,
-                )
+                if let Err(e) =
+                    self.create_spectrum(device_name, *channels, Some(connection), load_calibration)
+                {
+                    tracing::warn!(device = %device_name, "create_spectrum failed: {e}");
+                }
             }
-            ForegroundInput::Raw(sd) => (sd, None),
-        };
-
-        let needs_calibration = {
-            let spec = self.spectrum_registry.get(name).unwrap();
-            !spec.calibrated && calib_coeff.is_some()
-        };
-
-        if let Some(spec) = self.spectrum_registry.get_mut(name) {
-            spec.set_foreground(new_spectrum, None);
-        }
-
-        if needs_calibration && let Some(cal) = calib_coeff {
-            self.calibrate_spectrum(name, cal)?;
-        }
-
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
-        Ok(())
-    }
-    pub fn set_background_spectrum(
-        &mut self,
-        foreground_name: &str,
-        spectrum_data: SpectrumData,
-    ) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(foreground_name) else {
-            return Err(SpectrumManagerError::NotFound(foreground_name.to_string()));
-        };
-        let axis_len = spectrum_data.y_axis.len();
-        if spectrum_data.channels != spec.channels || axis_len != spec.channels {
-            return Err(SpectrumManagerError::ChannelMismatch {
-                spectrum: foreground_name.to_string(),
-                expected: spec.channels,
-                got: if spectrum_data.channels != spec.channels {
-                    spectrum_data.channels
-                } else {
-                    axis_len
-                },
-            });
-        }
-        spec.set_background(spectrum_data, None);
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(
-            foreground_name.to_string(),
-        ));
-        Ok(())
-    }
-    pub fn clear_background(&mut self, name: &str) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(name) else {
-            return Err(SpectrumManagerError::NotFound(name.to_string()));
-        };
-        spec.background = None;
-        self.emit(SpectrumManagerEvent::BackgroundRemoved(
-            name.to_string(),
-            "bkg".to_string(),
-        ));
-        Ok(())
-    }
-    pub fn remove_spectrum(&mut self, name: &str) {
-        if self.spectrum_registry.remove(name).is_some() {
-            self.emit(SpectrumManagerEvent::SpectrumRemoved(name.to_string()));
-        }
-    }
-    pub fn rename_spectrum(&mut self, current_name: &str, new_name: &str) -> Result<()> {
-        let Some(mut spectrum) = self.spectrum_registry.remove(current_name) else {
-            return Err(SpectrumManagerError::NotFound(current_name.to_string()));
-        };
-        spectrum.name = new_name.to_string();
-        self.spectrum_registry
-            .insert(new_name.to_string(), spectrum);
-
-        // Match Python's post-rename signal sequence:
-        //   removed(current) → created(new) → updated(new) → renamed(old -> new)
-        self.emit(SpectrumManagerEvent::SpectrumRemoved(
-            current_name.to_string(),
-        ));
-        self.emit(SpectrumManagerEvent::SpectrumCreated(new_name.to_string()));
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(new_name.to_string()));
-        self.emit(SpectrumManagerEvent::SpectrumRenamed {
-            old_name: current_name.to_string(),
-            new_name: new_name.to_string(),
-        });
-        Ok(())
-    }
-    pub fn calibrate_spectrum(&mut self, name: &str, coeffs: Vec<f64>) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(name) else {
-            return Err(SpectrumManagerError::NotFound(name.to_string()));
-        };
-        spec.apply_calibration(coeffs);
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
-        Ok(())
-    }
-    pub fn set_color(&mut self, name: &str, fg_bkg: &str, color: Color) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(name) else {
-            return Err(SpectrumManagerError::NotFound(name.to_string()));
-        };
-        if fg_bkg.eq_ignore_ascii_case("foreground") {
-            spec.color_foreground = color;
-        } else {
-            spec.color_background = color;
-        }
-        self.emit(SpectrumManagerEvent::ColorUpdated(name.to_string()));
-        Ok(())
-    }
-    pub fn update_visibility(&mut self, name: &str, state: bool) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(name) else {
-            return Err(SpectrumManagerError::NotFound(name.to_string()));
-        };
-        spec.show_in_plot = state;
-        self.emit(SpectrumManagerEvent::VisibilityChanged(
-            name.to_string(),
-            state,
-        ));
-        Ok(())
-    }
-    pub fn get_spectrum(&self, name: &str) -> Option<&Spectrum> {
-        self.spectrum_registry.get(name)
-    }
-    pub const fn get_spectra_dict(&self) -> &HashMap<String, Spectrum> {
-        &self.spectrum_registry
-    }
-    pub(crate) const fn get_spectra_dict_mut(&mut self) -> &mut HashMap<String, Spectrum> {
-        &mut self.spectrum_registry
-    }
-    pub fn set_spectrum_instrument(
-        &mut self,
-        spectrum_name: &str,
-        instrument: UniqueInstrument,
-    ) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(spectrum_name) else {
-            return Err(SpectrumManagerError::NotFound(spectrum_name.to_string()));
-        };
-        spec.instrument = Some(Arc::new(instrument));
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(
-            spectrum_name.to_string(),
-        ));
-        Ok(())
-    }
-    pub fn clear_spectrum_instrument(&mut self, spectrum_name: &str) -> Result<()> {
-        let Some(spec) = self.spectrum_registry.get_mut(spectrum_name) else {
-            return Err(SpectrumManagerError::NotFound(spectrum_name.to_string()));
-        };
-        spec.instrument = None;
-        self.emit(SpectrumManagerEvent::SpectrumUpdated(
-            spectrum_name.to_string(),
-        ));
-        Ok(())
-    }
-    /// Clear `instrument` from every spectrum that currently references the
-    /// removed instrument. Compares by `name` (see module-level caveat).
-    pub fn remove_instrument_from_spectra(&mut self, removed_name: &str) {
-        let to_update: Vec<String> = self
-            .spectrum_registry
-            .iter()
-            .filter(|(_, s)| {
-                s.instrument
-                    .as_ref()
-                    .map(|u| u.name == removed_name)
-                    .unwrap_or(false)
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-
-        for name in to_update {
-            if let Some(spec) = self.spectrum_registry.get_mut(&name) {
-                spec.instrument = None;
+            AppEvent::Run(RunManagerEvent::DeviceSpectrumRemovalRequested { name }) => {
+                self.remove_spectrum(name);
             }
-            self.emit(SpectrumManagerEvent::SpectrumUpdated(name));
+            AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
+                if let Err(e) =
+                    self.set_foreground_spectrum(name, ForegroundInput::Wrapped(data.clone()))
+                {
+                    tracing::warn!(device = %name, "set_foreground_spectrum failed: {e}");
+                }
+            }
+            _ => {}
         }
     }
     pub fn import_spectrum(
@@ -624,8 +434,199 @@ impl SpectrumManager {
         };
         self.set_background_spectrum(spectrum_name, fg)
     }
-    fn emit(&mut self, ev: SpectrumManagerEvent) {
-        self.events.push_back(ev);
+
+    pub fn new(
+        color_scheme: ColorScheme,
+        unique_instrument_library_dir: PathBuf,
+        nuclide_data_dir: &Path,
+    ) -> Result<Self> {
+        Ok(Self {
+            color_rotation: ColorRotator::new(color_scheme),
+            spectrum_registry: HashMap::new(),
+            nuclide_library: NuclideLibrary::from_embedded_with_dir(nuclide_data_dir)?,
+            unique_instrument_library_dir,
+            events: VecDeque::new(),
+        })
+    }
+    /// Clear `instrument` from every spectrum that currently references the
+    /// removed instrument. Compares by `name` (see module-level caveat).
+    pub fn remove_instrument_from_spectra(&mut self, removed_name: &str) {
+        let to_update: Vec<String> = self
+            .spectrum_registry
+            .iter()
+            .filter(|(_, s)| {
+                s.instrument
+                    .as_ref()
+                    .map(|u| u.name == removed_name)
+                    .unwrap_or(false)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        for name in to_update {
+            if let Some(spec) = self.spectrum_registry.get_mut(&name) {
+                spec.instrument = None;
+            }
+            self.emit(SpectrumManagerEvent::SpectrumUpdated(name));
+        }
+    }
+    pub fn remove_spectrum(&mut self, name: &str) {
+        if self.spectrum_registry.remove(name).is_some() {
+            self.emit(SpectrumManagerEvent::SpectrumRemoved(name.to_string()));
+        }
+    }
+    pub fn rename_spectrum(&mut self, current_name: &str, new_name: &str) -> Result<()> {
+        let Some(mut spectrum) = self.spectrum_registry.remove(current_name) else {
+            return Err(SpectrumManagerError::NotFound(current_name.to_string()));
+        };
+        spectrum.name = new_name.to_string();
+        self.spectrum_registry
+            .insert(new_name.to_string(), spectrum);
+
+        // Match Python's post-rename signal sequence:
+        //   removed(current) → created(new) → updated(new) → renamed(old -> new)
+        self.emit(SpectrumManagerEvent::SpectrumRemoved(
+            current_name.to_string(),
+        ));
+        self.emit(SpectrumManagerEvent::SpectrumCreated(new_name.to_string()));
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(new_name.to_string()));
+        self.emit(SpectrumManagerEvent::SpectrumRenamed {
+            old_name: current_name.to_string(),
+            new_name: new_name.to_string(),
+        });
+        Ok(())
+    }
+    pub fn set_background_spectrum(
+        &mut self,
+        foreground_name: &str,
+        spectrum_data: SpectrumData,
+    ) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(foreground_name) else {
+            return Err(SpectrumManagerError::NotFound(foreground_name.to_string()));
+        };
+        let axis_len = spectrum_data.y_axis.len();
+        if spectrum_data.channels != spec.channels || axis_len != spec.channels {
+            return Err(SpectrumManagerError::ChannelMismatch {
+                spectrum: foreground_name.to_string(),
+                expected: spec.channels,
+                got: if spectrum_data.channels != spec.channels {
+                    spectrum_data.channels
+                } else {
+                    axis_len
+                },
+            });
+        }
+        spec.set_background(spectrum_data, None);
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(
+            foreground_name.to_string(),
+        ));
+        Ok(())
+    }
+    pub fn set_color(&mut self, name: &str, fg_bkg: &str, color: Color) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(name) else {
+            return Err(SpectrumManagerError::NotFound(name.to_string()));
+        };
+        if fg_bkg.eq_ignore_ascii_case("foreground") {
+            spec.color_foreground = color;
+        } else {
+            spec.color_background = color;
+        }
+        self.emit(SpectrumManagerEvent::ColorUpdated(name.to_string()));
+        Ok(())
+    }
+    pub fn set_foreground_spectrum(&mut self, name: &str, data: ForegroundInput) -> Result<()> {
+        if !self.spectrum_registry.contains_key(name) {
+            return Err(SpectrumManagerError::NotFound(name.to_string()));
+        }
+
+        let (new_spectrum, calib_coeff) = match data {
+            ForegroundInput::Wrapped(WrappedSpectrumPackage {
+                y_axis,
+                live_time,
+                real_time,
+                calib_coeff,
+                ..
+            }) => {
+                let duration = real_time.unwrap_or(live_time);
+                let end = datetime::now();
+                let start = datetime::minus_secs(&end, duration);
+                let total: f64 = y_axis.iter().sum();
+                let channels = y_axis.len();
+                let avg_cps = Some(total / live_time.max(1.0));
+                (
+                    SpectrumData {
+                        y_axis,
+                        channels,
+                        total_counts: total.max(0.0) as u64,
+                        live_time,
+                        real_time,
+                        avg_dose_rate: None,
+                        avg_cps,
+                        start_date: Some(start),
+                        end_date: Some(end),
+                        spectrum_name: Some(name.to_string()),
+                        instrument: None,
+                    },
+                    calib_coeff,
+                )
+            }
+            ForegroundInput::Raw(sd) => (sd, None),
+        };
+
+        let needs_calibration = {
+            let spec = self.spectrum_registry.get(name).unwrap();
+            !spec.calibrated && calib_coeff.is_some()
+        };
+
+        if let Some(spec) = self.spectrum_registry.get_mut(name) {
+            spec.set_foreground(new_spectrum, None);
+        }
+
+        if needs_calibration && let Some(cal) = calib_coeff {
+            self.calibrate_spectrum(name, cal)?;
+        }
+
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
+        Ok(())
+    }
+    /// Replace the spectrum under `name`, preserving its connection,
+    /// instrument, and colors from the existing entry.
+    pub fn set_spectrum(&mut self, name: &str, mut spectrum: Spectrum) -> Result<()> {
+        let Some(old) = self.spectrum_registry.get(name) else {
+            return Err(SpectrumManagerError::NotFound(name.to_string()));
+        };
+        spectrum.connection = old.connection.clone();
+        spectrum.instrument = old.instrument.clone();
+        spectrum.color_foreground = old.color_foreground;
+        spectrum.color_background = old.color_background;
+        self.spectrum_registry.insert(name.to_string(), spectrum);
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
+        Ok(())
+    }
+    pub fn set_spectrum_instrument(
+        &mut self,
+        spectrum_name: &str,
+        instrument: UniqueInstrument,
+    ) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(spectrum_name) else {
+            return Err(SpectrumManagerError::NotFound(spectrum_name.to_string()));
+        };
+        spec.instrument = Some(Arc::new(instrument));
+        self.emit(SpectrumManagerEvent::SpectrumUpdated(
+            spectrum_name.to_string(),
+        ));
+        Ok(())
+    }
+    pub fn update_visibility(&mut self, name: &str, state: bool) -> Result<()> {
+        let Some(spec) = self.spectrum_registry.get_mut(name) else {
+            return Err(SpectrumManagerError::NotFound(name.to_string()));
+        };
+        spec.show_in_plot = state;
+        self.emit(SpectrumManagerEvent::VisibilityChanged(
+            name.to_string(),
+            state,
+        ));
+        Ok(())
     }
 }
 

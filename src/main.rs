@@ -240,6 +240,22 @@ fn dispatch_cli_args(
 }
 
 // ---------------------------------------------------------------------------
+// Bootstrap helpers
+// ---------------------------------------------------------------------------
+
+// Reads/creates the real per-user settings under $HOME.
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn load_settings(headless: bool) -> Result<SharedSettings, Box<dyn std::error::Error>> {
+    let mut settings = Settings::new()?;
+    if let Err(e) = settings.load() {
+        // First run is not an error; but a corrupt file should surface.
+        tracing::warn!("Settings load warning: {e}");
+    }
+    settings.headless = headless;
+    Ok(Arc::new(RwLock::new(settings)))
+}
+
+// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
@@ -311,93 +327,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Bootstrap helpers
-// ---------------------------------------------------------------------------
-
-// Reads/creates the real per-user settings under $HOME.
-#[cfg_attr(coverage_nightly, coverage(off))]
-fn load_settings(headless: bool) -> Result<SharedSettings, Box<dyn std::error::Error>> {
-    let mut settings = Settings::new()?;
-    if let Err(e) = settings.load() {
-        // First run is not an error; but a corrupt file should surface.
-        tracing::warn!("Settings load warning: {e}");
-    }
-    settings.headless = headless;
-    Ok(Arc::new(RwLock::new(settings)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use luracs_core::settings::{PathOverrides, Paths};
-
-    fn test_settings(tag: &str) -> (SharedSettings, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("luracs_test_main_{tag}"));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-        let paths = Paths::with_overrides(
-            PathOverrides::new()
-                .base(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
-                .config(dir.join("cfg"))
-                .appdata(dir.join("app"))
-                .last_opened_dir(dir.clone()),
-        )
-        .unwrap();
-        let settings = Settings::builder()
-            .headless(true)
-            .paths(paths)
-            .build()
-            .unwrap();
-        (Arc::new(RwLock::new(settings)), dir)
-    }
-
-    #[test]
-    fn test_cli_parsing() {
-        let cli = Cli::try_parse_from([
-            "LuRaCs",
-            "--headless",
-            "--debug",
-            "--roi",
-            "10",
-            "20",
-            "--roi",
-            "30",
-            "40",
-            "--ble",
-            "RadiaCode-102",
-            "--nw",
-            "10.0.0.1",
-            "--map_url",
-            "https://tiles/{z}/{x}/{y}.pbf",
-            "--serial_gps",
-            "Mock",
-        ])
-        .unwrap();
-        assert!(cli.headless);
-        assert!(cli.debug);
-        assert_eq!(cli.roi, Some(vec![10.0, 20.0, 30.0, 40.0]));
-        assert_eq!(cli.bluetooth, Some(vec!["RadiaCode-102".to_string()]));
-        assert_eq!(cli.network, Some(vec!["10.0.0.1".to_string()]));
-        assert_eq!(cli.serial_gps.as_deref(), Some("Mock"));
-        assert!(cli.map_file.is_none());
-
-        // --roi requires exactly two values
-        assert!(Cli::try_parse_from(["LuRaCs", "--roi", "1"]).is_err());
-        // Kebab-case spellings are accepted too
-        let kebab = Cli::try_parse_from([
-            "LuRaCs",
-            "--map-file",
-            "tiles.pmtiles",
-            "--serial-gps",
-            "/dev/ttyUSB0",
-            "--clear-local-cache",
-        ])
-        .unwrap();
-        assert_eq!(kebab.map_file, Some(PathBuf::from("tiles.pmtiles")));
-        assert_eq!(kebab.serial_gps.as_deref(), Some("/dev/ttyUSB0"));
-        assert!(kebab.clear_local_cache);
-    }
 
     #[test]
     fn test_bootstrap_helpers_dispatch_cli_and_shutdown() {
@@ -453,5 +386,72 @@ mod tests {
         assert!(shared.read_settings().paths.settings_file.exists());
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_cli_parsing() {
+        let cli = Cli::try_parse_from([
+            "LuRaCs",
+            "--headless",
+            "--debug",
+            "--roi",
+            "10",
+            "20",
+            "--roi",
+            "30",
+            "40",
+            "--ble",
+            "RadiaCode-102",
+            "--nw",
+            "10.0.0.1",
+            "--map_url",
+            "https://tiles/{z}/{x}/{y}.pbf",
+            "--serial_gps",
+            "Mock",
+        ])
+        .unwrap();
+        assert!(cli.headless);
+        assert!(cli.debug);
+        assert_eq!(cli.roi, Some(vec![10.0, 20.0, 30.0, 40.0]));
+        assert_eq!(cli.bluetooth, Some(vec!["RadiaCode-102".to_string()]));
+        assert_eq!(cli.network, Some(vec!["10.0.0.1".to_string()]));
+        assert_eq!(cli.serial_gps.as_deref(), Some("Mock"));
+        assert!(cli.map_file.is_none());
+
+        // --roi requires exactly two values
+        assert!(Cli::try_parse_from(["LuRaCs", "--roi", "1"]).is_err());
+        // Kebab-case spellings are accepted too
+        let kebab = Cli::try_parse_from([
+            "LuRaCs",
+            "--map-file",
+            "tiles.pmtiles",
+            "--serial-gps",
+            "/dev/ttyUSB0",
+            "--clear-local-cache",
+        ])
+        .unwrap();
+        assert_eq!(kebab.map_file, Some(PathBuf::from("tiles.pmtiles")));
+        assert_eq!(kebab.serial_gps.as_deref(), Some("/dev/ttyUSB0"));
+        assert!(kebab.clear_local_cache);
+    }
+
+    fn test_settings(tag: &str) -> (SharedSettings, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("luracs_test_main_{tag}"));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = Settings::builder()
+            .headless(true)
+            .paths(paths)
+            .build()
+            .unwrap();
+        (Arc::new(RwLock::new(settings)), dir)
     }
 }

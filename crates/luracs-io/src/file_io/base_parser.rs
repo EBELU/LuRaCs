@@ -28,18 +28,18 @@ pub trait SpectrumParser {
     /// the trait stays zero-cost.
     type Error;
 
-    /// Produce a fully populated `Spectrum`. The only required method.
-    fn get_spectrum(&self) -> Result<Spectrum, Self::Error>;
+    /// Default: no instrument. Matches the Python ABC returning `None`.
+    fn get_instrument(&self) -> Option<ParsedInstrument> {
+        None
+    }
 
     /// Default: no ROIs. Parsers that extract ROI metadata override this.
     fn get_rois(&self) -> Result<Vec<Roi>, Self::Error> {
         Ok(Vec::new())
     }
 
-    /// Default: no instrument. Matches the Python ABC returning `None`.
-    fn get_instrument(&self) -> Option<ParsedInstrument> {
-        None
-    }
+    /// Produce a fully populated `Spectrum`. The only required method.
+    fn get_spectrum(&self) -> Result<Spectrum, Self::Error>;
 }
 
 #[cfg(test)]
@@ -47,12 +47,6 @@ mod tests {
     use super::*;
 
     struct DummyParser;
-    impl SpectrumParser for DummyParser {
-        type Error = ();
-        fn get_spectrum(&self) -> Result<Spectrum, ()> {
-            Ok(Spectrum::new(4, "dummy"))
-        }
-    }
 
     #[test]
     fn test_spectrum_parser_defaults() {
@@ -60,5 +54,13 @@ mod tests {
         assert_eq!(p.get_spectrum().unwrap().channels, 4);
         assert!(p.get_rois().unwrap().is_empty());
         assert!(p.get_instrument().is_none());
+    }
+
+    impl SpectrumParser for DummyParser {
+        type Error = ();
+
+        fn get_spectrum(&self) -> Result<Spectrum, ()> {
+            Ok(Spectrum::new(4, "dummy"))
+        }
     }
 }

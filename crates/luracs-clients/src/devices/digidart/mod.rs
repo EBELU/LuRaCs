@@ -13,6 +13,12 @@ pub use protocol::{EP_IN, EP_OUT, PRODUCT_ID, VENDOR_ID};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{DeviceLink, UsbLink};
 
+/// Construct a `DigiDartDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+#[must_use]
+pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiDartDriver {
+    DigiDartDriver::new(link, name)
+}
+
 /// Connect to an ORTEC digiDART over native async USB.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn open_usb(serial: Option<&str>) -> Result<DigiDartDriver, DeviceError> {
@@ -21,12 +27,6 @@ pub async fn open_usb(serial: Option<&str>) -> Result<DigiDartDriver, DeviceErro
     let driver = DigiDartDriver::new(Arc::new(link), name);
     driver.on_reconnect().await?;
     Ok(driver)
-}
-
-/// Construct a `DigiDartDriver` from any existing `DeviceLink` (e.g. `MockLink`).
-#[must_use]
-pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiDartDriver {
-    DigiDartDriver::new(link, name)
 }
 
 #[cfg(test)]

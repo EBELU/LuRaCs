@@ -14,7 +14,69 @@ use luracs_domain::{
 use luracs_numerics::{BkgType, FitType};
 
 const GRAB_PX: f32 = 6.0;
+
+const MAX_NUCLIDE_COMBO_ITEMS: usize = 200;
 const MIN_ROI_WIDTH: f64 = 1e-3;
+
+fn apply_drag(
+    roi_manager: &RoiManager,
+    view: &RoiViewState,
+    data_x: f64,
+    commands: &mut Vec<luracs_core::AppCommand>,
+) {
+    match &view.interaction {
+        RoiInteraction::DraggingEdge { tag, edge } => {
+            if let Some(roi) = roi_manager.get_roi(tag) {
+                let mut b = roi.roi_bound;
+                match edge {
+                    Edge::Lower => b.0 = data_x.min(b.1 - MIN_ROI_WIDTH),
+                    Edge::Upper => b.1 = data_x.max(b.0 + MIN_ROI_WIDTH),
+                }
+                commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
+                    tag: tag.clone(),
+                    bounds: b,
+                    refit: false,
+                });
+            }
+        }
+        RoiInteraction::DraggingRegion {
+            tag,
+            grab_x,
+            initial_bound,
+        } => {
+            let delta = data_x - grab_x;
+            let width = initial_bound.1 - initial_bound.0;
+            let new_lo = (initial_bound.0 + delta).max(0.0);
+            commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
+                tag: tag.clone(),
+                bounds: (new_lo, new_lo + width),
+                refit: false,
+            });
+        }
+        _ => {}
+    }
+}
+
+fn best_emission_for_roi(nuclide: NuclideView<'_>, target_energy: f64) -> Option<Emission> {
+    let id = nuclide.id();
+    let emissions = nuclide.emissions();
+    let pick_closest = |photon_only: bool| -> Option<Emission> {
+        emissions
+            .iter()
+            .copied()
+            .filter(|e| !photon_only || e.is_photon())
+            .filter(|e| e.energy_kev.value.is_finite())
+            .min_by(|a, b| {
+                (a.energy_kev.value - target_energy)
+                    .abs()
+                    .total_cmp(&(b.energy_kev.value - target_energy).abs())
+            })
+            .map(|e| e.to_emission(id))
+    };
+    pick_closest(true)
+        .or_else(|| pick_closest(false))
+        .or_else(|| emissions.first().map(|e| e.to_emission(id)))
+}
 
 /// Draw and handle interaction for all ROIs visible in `plot_area`.
 #[allow(clippy::too_many_arguments)]
@@ -93,8 +155,6 @@ pub fn draw_rois(
     events
 }
 
-const MAX_NUCLIDE_COMBO_ITEMS: usize = 200;
-
 fn emission_energy_kev(em: &Emission) -> Option<f64> {
     em.energy_kev
         .as_ref()
@@ -120,25 +180,124 @@ fn format_emission_label(em: &Emission) -> String {
     }
 }
 
-fn best_emission_for_roi(nuclide: NuclideView<'_>, target_energy: f64) -> Option<Emission> {
-    let id = nuclide.id();
-    let emissions = nuclide.emissions();
-    let pick_closest = |photon_only: bool| -> Option<Emission> {
-        emissions
-            .iter()
-            .copied()
-            .filter(|e| !photon_only || e.is_photon())
-            .filter(|e| e.energy_kev.value.is_finite())
-            .min_by(|a, b| {
-                (a.energy_kev.value - target_energy)
-                    .abs()
-                    .total_cmp(&(b.energy_kev.value - target_energy).abs())
-            })
-            .map(|e| e.to_emission(id))
+#[allow(clippy::too_many_arguments)]
+fn handle_roi_pointer(
+    ui: &Ui,
+    plot_response: &egui::Response,
+    plot_area: Rect,
+    roi_manager: &RoiManager,
+    is_visible: &impl Fn(&Roi) -> bool,
+    view: &mut RoiViewState,
+    x_to_px: &impl Fn(f64) -> f32,
+    px_to_x: &impl Fn(f32) -> f64,
+    editable: bool,
+    events: &mut Vec<RoiEvent>,
+    commands: &mut Vec<luracs_core::AppCommand>,
+) -> (Option<String>, Option<(String, Edge)>) {
+    let mut hovered_tag: Option<String> = None;
+    let mut hovered_edge: Option<(String, Edge)> = None;
+
+    let Some(pointer) = plot_response.hover_pos() else {
+        return (hovered_tag, hovered_edge);
     };
-    pick_closest(true)
-        .or_else(|| pick_closest(false))
-        .or_else(|| emissions.first().map(|e| e.to_emission(id)))
+    if !plot_area.contains(pointer) {
+        return (hovered_tag, hovered_edge);
+    }
+
+    let hit = hit_test_rois(roi_manager.registry(), is_visible, x_to_px, pointer.x);
+    if let Some((ref tag, edge_opt, _)) = hit {
+        hovered_tag = Some(tag.clone());
+        if let Some(edge) = edge_opt {
+            hovered_edge = Some((tag.clone(), edge));
+        }
+    }
+
+    if !editable {
+        return (hovered_tag, hovered_edge);
+    }
+
+    update_cursor_icon(ui, &view.interaction, &hit);
+
+    // Use `press_origin` rather than `interact_pointer_pos`: by the time egui
+    // crosses its ~6px drag threshold, the current pointer has often already
+    // moved beyond `GRAB_PX` (6px) from the edge.
+    if plot_response.drag_started_by(egui::PointerButton::Primary)
+        && !view.interaction.is_active()
+        && let Some(press_pos) = ui
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| plot_response.interact_pointer_pos())
+        && plot_area.contains(press_pos)
+    {
+        start_roi_drag(
+            ui,
+            plot_response,
+            press_pos,
+            roi_manager,
+            is_visible,
+            view,
+            x_to_px,
+            px_to_x,
+            events,
+            commands,
+        );
+    }
+
+    if plot_response.clicked_by(egui::PointerButton::Primary) && !view.interaction.is_active() {
+        match &hit {
+            Some((tag, _, _)) => {
+                commands.push(luracs_core::AppCommand::SelectRoi(Some(tag.clone())));
+                events.push(RoiEvent::Selected(tag.clone()));
+            }
+            None => {
+                if roi_manager.selected_roi().is_some() {
+                    commands.push(luracs_core::AppCommand::SelectRoi(None));
+                    events.push(RoiEvent::Deselected);
+                }
+            }
+        }
+    }
+
+    if plot_response.secondary_clicked()
+        && let Some((tag, _, _)) = &hit
+        && let Some(roi) = roi_manager.get_roi(tag)
+    {
+        view.interaction = RoiInteraction::Editing { tag: tag.clone() };
+        view.edit_draft = Some(RoiEditDraft::from_roi(roi));
+    }
+
+    (hovered_tag, hovered_edge)
+}
+
+/// Returns `(tag, edge_if_near_border, movable)`.
+/// Edges take priority over interior hits so narrow ROIs remain resizable.
+fn hit_test_rois(
+    registry: &HashMap<String, Roi>,
+    is_visible: &impl Fn(&Roi) -> bool,
+    x_to_px: &impl Fn(f64) -> f32,
+    px_x: f32,
+) -> Option<(String, Option<Edge>, bool)> {
+    let mut interior_hit: Option<(String, bool)> = None;
+
+    for roi in registry.values().filter(|r| is_visible(r)) {
+        let lo_px = x_to_px(roi.roi_bound.0);
+        let hi_px = x_to_px(roi.roi_bound.1);
+
+        let dist_lo = (px_x - lo_px).abs();
+        let dist_hi = (px_x - hi_px).abs();
+        if dist_lo <= GRAB_PX || dist_hi <= GRAB_PX {
+            let edge = if dist_lo <= dist_hi {
+                Edge::Lower
+            } else {
+                Edge::Upper
+            };
+            return Some((roi.tag.clone(), Some(edge), roi.movable));
+        }
+        if interior_hit.is_none() && px_x > lo_px && px_x < hi_px {
+            interior_hit = Some((roi.tag.clone(), roi.movable));
+        }
+    }
+
+    interior_hit.map(|(tag, movable)| (tag, None, movable))
 }
 
 fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
@@ -160,21 +319,106 @@ fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
     compact.contains(&q_compact)
 }
 
-fn sorted_emissions_for_nuclide(nuclide: NuclideView<'_>) -> Vec<Emission> {
-    let id = nuclide.id();
-    let mut list: Vec<Emission> = nuclide
-        .emissions()
-        .into_iter()
-        .map(|e| e.to_emission(id))
-        .collect();
-    list.sort_by(|a, b| {
-        let pa = usize::from(!a.is_photon());
-        let pb = usize::from(!b.is_photon());
-        let ea = emission_energy_kev(a).unwrap_or(f64::INFINITY);
-        let eb = emission_energy_kev(b).unwrap_or(f64::INFINITY);
-        pa.cmp(&pb).then_with(|| ea.total_cmp(&eb))
-    });
-    list
+fn render_roi_bands(
+    painter: &egui::Painter,
+    plot_area: Rect,
+    roi_manager: &RoiManager,
+    is_visible: &impl Fn(&Roi) -> bool,
+    view: &RoiViewState,
+    hovered_edge: Option<&(String, Edge)>,
+    x_to_px: &impl Fn(f64) -> f32,
+) {
+    let top = plot_area.top();
+    let bot = plot_area.bottom();
+    let selected_tag = roi_manager.selected_roi();
+    let active_edge = match &view.interaction {
+        RoiInteraction::DraggingEdge { tag, edge } => Some((tag.as_str(), *edge)),
+        _ => None,
+    };
+
+    for roi in roi_manager.registry().values().filter(|r| is_visible(r)) {
+        let (lo, hi) = roi.roi_bound;
+        let lo_px = x_to_px(lo);
+        let hi_px = x_to_px(hi);
+
+        let tokens = luracs_ui_theme::tokens_from_ctx(painter.ctx());
+        let is_selected = selected_tag == Some(roi.tag.as_str());
+        let line_color = if tokens.dark_mode {
+            if is_selected {
+                Color32::YELLOW
+            } else {
+                Color32::from_rgb(255, 200, 0)
+            }
+        } else if is_selected {
+            tokens.colors.accent.strong
+        } else {
+            tokens.colors.status.warning
+        };
+        let base_width = if is_selected { 1.5 } else { 1.0 };
+
+        use crate::theme_egui::ToEguiColor;
+        let group_fill = roi_manager.get_roi_color(&roi.tag).to_egui();
+        let fill_color = if is_selected || group_fill == Color32::TRANSPARENT {
+            line_color.gamma_multiply(if is_selected { 0.14 } else { 0.07 })
+        } else {
+            group_fill
+        };
+
+        painter.rect_filled(
+            Rect::from_min_max(egui::pos2(lo_px, top), egui::pos2(hi_px, bot)),
+            0.0,
+            fill_color,
+        );
+
+        let highlight_color = Color32::from_rgb(100, 220, 255);
+        let lo_highlighted = roi.movable
+            && (active_edge == Some((roi.tag.as_str(), Edge::Lower))
+                || hovered_edge == Some(&(roi.tag.clone(), Edge::Lower)));
+        let hi_highlighted = roi.movable
+            && (active_edge == Some((roi.tag.as_str(), Edge::Upper))
+                || hovered_edge == Some(&(roi.tag.clone(), Edge::Upper)));
+
+        let lo_stroke = Stroke::new(
+            if lo_highlighted { 2.5 } else { base_width },
+            if lo_highlighted {
+                highlight_color
+            } else {
+                line_color
+            },
+        );
+        let hi_stroke = Stroke::new(
+            if hi_highlighted { 2.5 } else { base_width },
+            if hi_highlighted {
+                highlight_color
+            } else {
+                line_color
+            },
+        );
+
+        painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], lo_stroke);
+        painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], hi_stroke);
+    }
+
+    if let RoiInteraction::Creating { start_x, current_x } = &view.interaction {
+        let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
+        let lo_px = x_to_px(lo);
+        let hi_px = x_to_px(hi);
+        let preview_color = Color32::from_rgb(100, 220, 255);
+        painter.rect_filled(
+            Rect::from_min_max(egui::pos2(lo_px, top), egui::pos2(hi_px, bot)),
+            0.0,
+            preview_color.gamma_multiply(0.18),
+        );
+        let preview_stroke = Stroke::new(1.5, preview_color);
+        painter.line_segment(
+            [egui::pos2(lo_px, top), egui::pos2(lo_px, bot)],
+            preview_stroke,
+        );
+        painter.line_segment(
+            [egui::pos2(hi_px, top), egui::pos2(hi_px, bot)],
+            preview_stroke,
+        );
+    }
 }
 
 fn render_roi_edit_modal(
@@ -238,27 +482,27 @@ fn render_roi_edit_modal(
                         FitType::None => "None",
                     };
                     luracs_ui_kit::CraftSelect::new("roi_edit_fit_type", fit_type_label)
-                    .width(160.0)
-                    .show(ui, |ui| {
-                        luracs_ui_kit::CraftSelect::option_value(
-                            ui,
-                            &mut draft.fit_type,
-                            FitType::Gaussian,
-                            "Gaussian",
-                        );
-                        luracs_ui_kit::CraftSelect::option_value(
-                            ui,
-                            &mut draft.fit_type,
-                            FitType::SkewedGaussian,
-                            "Skewed Gaussian",
-                        );
-                        luracs_ui_kit::CraftSelect::option_value(
-                            ui,
-                            &mut draft.fit_type,
-                            FitType::None,
-                            "None",
-                        );
-                    });
+                        .width(160.0)
+                        .show(ui, |ui| {
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
+                                &mut draft.fit_type,
+                                FitType::Gaussian,
+                                "Gaussian",
+                            );
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
+                                &mut draft.fit_type,
+                                FitType::SkewedGaussian,
+                                "Skewed Gaussian",
+                            );
+                            luracs_ui_kit::CraftSelect::option_value(
+                                ui,
+                                &mut draft.fit_type,
+                                FitType::None,
+                                "None",
+                            );
+                        });
                     ui.end_row();
 
                     ui.label("Background:");
@@ -553,158 +797,65 @@ fn render_roi_edit_modal(
     }
 }
 
-fn update_active_drag(
-    plot_response: &egui::Response,
-    roi_manager: &RoiManager,
-    view: &mut RoiViewState,
-    px_to_x: &impl Fn(f32) -> f64,
-    events: &mut Vec<RoiEvent>,
-    commands: &mut Vec<luracs_core::AppCommand>,
-) {
-    if plot_response.dragged_by(egui::PointerButton::Primary)
-        && let Some(pointer) = plot_response.interact_pointer_pos()
-    {
-        let data_x = px_to_x(pointer.x);
-        if data_x.is_finite() {
-            if let RoiInteraction::Creating { current_x, .. } = &mut view.interaction {
-                *current_x = data_x;
+fn render_roi_tooltip(plot_response: &egui::Response, roi: &Roi, editable: bool) {
+    let emission_line = roi
+        .emission
+        .as_ref()
+        .map(|e| {
+            let nuclide = e
+                .parent_nuclide
+                .as_ref()
+                .map(|n| n.to_name())
+                .unwrap_or_default();
+            let energy = e
+                .energy_kev
+                .as_ref()
+                .map(|q| format!("{:.1} keV", q.value.mean()))
+                .unwrap_or_default();
+            format!("Nuclide: {nuclide} {energy}").trim().to_string()
+        })
+        .unwrap_or_default();
+
+    egui::Tooltip::for_widget(plot_response)
+        .at_pointer()
+        .show(|ui| {
+            let header = if roi.alias.is_empty() {
+                format!("ROI: {:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
             } else {
-                apply_drag(roi_manager, view, data_x, commands);
+                format!(
+                    "ROI: {} ({:.1} - {:.1} keV)",
+                    roi.alias, roi.roi_bound.0, roi.roi_bound.1
+                )
+            };
+            ui.label(header);
+            if !emission_line.is_empty() {
+                ui.label(emission_line);
             }
-        }
-    }
-
-    if plot_response.drag_stopped() {
-        match &view.interaction {
-            RoiInteraction::DraggingEdge { tag, .. }
-            | RoiInteraction::DraggingRegion { tag, .. } => {
-                events.push(RoiEvent::SettingsUpdated(tag.clone()));
-            }
-            RoiInteraction::Creating { start_x, current_x } => {
-                let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
-                if hi - lo >= MIN_ROI_WIDTH {
-                    events.push(RoiEvent::CreateRequested { lo, hi });
+            if editable {
+                if roi.movable {
+                    ui.weak("Drag edges to resize • Drag inside to move • Right-click to edit");
+                } else {
+                    ui.weak("Position locked • Right-click to edit");
                 }
             }
-            RoiInteraction::Idle | RoiInteraction::Editing { .. } => {}
-        }
-        view.interaction = RoiInteraction::Idle;
-    }
+        });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_roi_pointer(
-    ui: &Ui,
-    plot_response: &egui::Response,
-    plot_area: Rect,
-    roi_manager: &RoiManager,
-    is_visible: &impl Fn(&Roi) -> bool,
-    view: &mut RoiViewState,
-    x_to_px: &impl Fn(f64) -> f32,
-    px_to_x: &impl Fn(f32) -> f64,
-    editable: bool,
-    events: &mut Vec<RoiEvent>,
-    commands: &mut Vec<luracs_core::AppCommand>,
-) -> (Option<String>, Option<(String, Edge)>) {
-    let mut hovered_tag: Option<String> = None;
-    let mut hovered_edge: Option<(String, Edge)> = None;
-
-    let Some(pointer) = plot_response.hover_pos() else {
-        return (hovered_tag, hovered_edge);
-    };
-    if !plot_area.contains(pointer) {
-        return (hovered_tag, hovered_edge);
-    }
-
-    let hit = hit_test_rois(roi_manager.registry(), is_visible, x_to_px, pointer.x);
-    if let Some((ref tag, edge_opt, _)) = hit {
-        hovered_tag = Some(tag.clone());
-        if let Some(edge) = edge_opt {
-            hovered_edge = Some((tag.clone(), edge));
-        }
-    }
-
-    if !editable {
-        return (hovered_tag, hovered_edge);
-    }
-
-    update_cursor_icon(ui, &view.interaction, &hit);
-
-    // Use `press_origin` rather than `interact_pointer_pos`: by the time egui
-    // crosses its ~6px drag threshold, the current pointer has often already
-    // moved beyond `GRAB_PX` (6px) from the edge.
-    if plot_response.drag_started_by(egui::PointerButton::Primary)
-        && !view.interaction.is_active()
-        && let Some(press_pos) = ui
-            .input(|i| i.pointer.press_origin())
-            .or_else(|| plot_response.interact_pointer_pos())
-        && plot_area.contains(press_pos)
-    {
-        start_roi_drag(
-            ui,
-            plot_response,
-            press_pos,
-            roi_manager,
-            is_visible,
-            view,
-            x_to_px,
-            px_to_x,
-            events,
-            commands,
-        );
-    }
-
-    if plot_response.clicked_by(egui::PointerButton::Primary) && !view.interaction.is_active() {
-        match &hit {
-            Some((tag, _, _)) => {
-                commands.push(luracs_core::AppCommand::SelectRoi(Some(tag.clone())));
-                events.push(RoiEvent::Selected(tag.clone()));
-            }
-            None => {
-                if roi_manager.selected_roi().is_some() {
-                    commands.push(luracs_core::AppCommand::SelectRoi(None));
-                    events.push(RoiEvent::Deselected);
-                }
-            }
-        }
-    }
-
-    if plot_response.secondary_clicked()
-        && let Some((tag, _, _)) = &hit
-        && let Some(roi) = roi_manager.get_roi(tag)
-    {
-        view.interaction = RoiInteraction::Editing { tag: tag.clone() };
-        view.edit_draft = Some(RoiEditDraft::from_roi(roi));
-    }
-
-    (hovered_tag, hovered_edge)
-}
-
-fn update_cursor_icon(
-    ui: &Ui,
-    interaction: &RoiInteraction,
-    hit: &Option<(String, Option<Edge>, bool)>,
-) {
-    match interaction {
-        RoiInteraction::DraggingEdge { .. } => {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        RoiInteraction::DraggingRegion { .. } => {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        }
-        RoiInteraction::Creating { .. } => {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        }
-        _ => match hit {
-            Some((_, Some(_), true)) => {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            Some((_, None, true)) => {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            }
-            _ => {}
-        },
-    }
+fn sorted_emissions_for_nuclide(nuclide: NuclideView<'_>) -> Vec<Emission> {
+    let id = nuclide.id();
+    let mut list: Vec<Emission> = nuclide
+        .emissions()
+        .into_iter()
+        .map(|e| e.to_emission(id))
+        .collect();
+    list.sort_by(|a, b| {
+        let pa = usize::from(!a.is_photon());
+        let pb = usize::from(!b.is_photon());
+        let ea = emission_energy_kev(a).unwrap_or(f64::INFINITY);
+        let eb = emission_energy_kev(b).unwrap_or(f64::INFINITY);
+        pa.cmp(&pb).then_with(|| ea.total_cmp(&eb))
+    });
+    list
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -776,226 +927,279 @@ fn start_roi_drag(
     }
 }
 
-fn render_roi_bands(
-    painter: &egui::Painter,
-    plot_area: Rect,
+fn update_active_drag(
+    plot_response: &egui::Response,
     roi_manager: &RoiManager,
-    is_visible: &impl Fn(&Roi) -> bool,
-    view: &RoiViewState,
-    hovered_edge: Option<&(String, Edge)>,
-    x_to_px: &impl Fn(f64) -> f32,
-) {
-    let top = plot_area.top();
-    let bot = plot_area.bottom();
-    let selected_tag = roi_manager.selected_roi();
-    let active_edge = match &view.interaction {
-        RoiInteraction::DraggingEdge { tag, edge } => Some((tag.as_str(), *edge)),
-        _ => None,
-    };
-
-    for roi in roi_manager.registry().values().filter(|r| is_visible(r)) {
-        let (lo, hi) = roi.roi_bound;
-        let lo_px = x_to_px(lo);
-        let hi_px = x_to_px(hi);
-
-        let tokens = luracs_ui_theme::tokens_from_ctx(painter.ctx());
-        let is_selected = selected_tag == Some(roi.tag.as_str());
-        let line_color = if tokens.dark_mode {
-            if is_selected {
-                Color32::YELLOW
-            } else {
-                Color32::from_rgb(255, 200, 0)
-            }
-        } else if is_selected {
-            tokens.colors.accent.strong
-        } else {
-            tokens.colors.status.warning
-        };
-        let base_width = if is_selected { 1.5 } else { 1.0 };
-
-        use crate::theme_egui::ToEguiColor;
-        let group_fill = roi_manager.get_roi_color(&roi.tag).to_egui();
-        let fill_color = if is_selected || group_fill == Color32::TRANSPARENT {
-            line_color.gamma_multiply(if is_selected { 0.14 } else { 0.07 })
-        } else {
-            group_fill
-        };
-
-        painter.rect_filled(
-            Rect::from_min_max(egui::pos2(lo_px, top), egui::pos2(hi_px, bot)),
-            0.0,
-            fill_color,
-        );
-
-        let highlight_color = Color32::from_rgb(100, 220, 255);
-        let lo_highlighted = roi.movable
-            && (active_edge == Some((roi.tag.as_str(), Edge::Lower))
-                || hovered_edge == Some(&(roi.tag.clone(), Edge::Lower)));
-        let hi_highlighted = roi.movable
-            && (active_edge == Some((roi.tag.as_str(), Edge::Upper))
-                || hovered_edge == Some(&(roi.tag.clone(), Edge::Upper)));
-
-        let lo_stroke = Stroke::new(
-            if lo_highlighted { 2.5 } else { base_width },
-            if lo_highlighted {
-                highlight_color
-            } else {
-                line_color
-            },
-        );
-        let hi_stroke = Stroke::new(
-            if hi_highlighted { 2.5 } else { base_width },
-            if hi_highlighted {
-                highlight_color
-            } else {
-                line_color
-            },
-        );
-
-        painter.line_segment([egui::pos2(lo_px, top), egui::pos2(lo_px, bot)], lo_stroke);
-        painter.line_segment([egui::pos2(hi_px, top), egui::pos2(hi_px, bot)], hi_stroke);
-    }
-
-    if let RoiInteraction::Creating { start_x, current_x } = &view.interaction {
-        let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
-        let lo_px = x_to_px(lo);
-        let hi_px = x_to_px(hi);
-        let preview_color = Color32::from_rgb(100, 220, 255);
-        painter.rect_filled(
-            Rect::from_min_max(egui::pos2(lo_px, top), egui::pos2(hi_px, bot)),
-            0.0,
-            preview_color.gamma_multiply(0.18),
-        );
-        let preview_stroke = Stroke::new(1.5, preview_color);
-        painter.line_segment(
-            [egui::pos2(lo_px, top), egui::pos2(lo_px, bot)],
-            preview_stroke,
-        );
-        painter.line_segment(
-            [egui::pos2(hi_px, top), egui::pos2(hi_px, bot)],
-            preview_stroke,
-        );
-    }
-}
-
-fn render_roi_tooltip(plot_response: &egui::Response, roi: &Roi, editable: bool) {
-    let emission_line = roi
-        .emission
-        .as_ref()
-        .map(|e| {
-            let nuclide = e
-                .parent_nuclide
-                .as_ref()
-                .map(|n| n.to_name())
-                .unwrap_or_default();
-            let energy = e
-                .energy_kev
-                .as_ref()
-                .map(|q| format!("{:.1} keV", q.value.mean()))
-                .unwrap_or_default();
-            format!("Nuclide: {nuclide} {energy}").trim().to_string()
-        })
-        .unwrap_or_default();
-
-    egui::Tooltip::for_widget(plot_response)
-        .at_pointer()
-        .show(|ui| {
-            let header = if roi.alias.is_empty() {
-                format!("ROI: {:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1)
-            } else {
-                format!(
-                    "ROI: {} ({:.1} - {:.1} keV)",
-                    roi.alias, roi.roi_bound.0, roi.roi_bound.1
-                )
-            };
-            ui.label(header);
-            if !emission_line.is_empty() {
-                ui.label(emission_line);
-            }
-            if editable {
-                if roi.movable {
-                    ui.weak("Drag edges to resize • Drag inside to move • Right-click to edit");
-                } else {
-                    ui.weak("Position locked • Right-click to edit");
-                }
-            }
-        });
-}
-
-/// Returns `(tag, edge_if_near_border, movable)`.
-/// Edges take priority over interior hits so narrow ROIs remain resizable.
-fn hit_test_rois(
-    registry: &HashMap<String, Roi>,
-    is_visible: &impl Fn(&Roi) -> bool,
-    x_to_px: &impl Fn(f64) -> f32,
-    px_x: f32,
-) -> Option<(String, Option<Edge>, bool)> {
-    let mut interior_hit: Option<(String, bool)> = None;
-
-    for roi in registry.values().filter(|r| is_visible(r)) {
-        let lo_px = x_to_px(roi.roi_bound.0);
-        let hi_px = x_to_px(roi.roi_bound.1);
-
-        let dist_lo = (px_x - lo_px).abs();
-        let dist_hi = (px_x - hi_px).abs();
-        if dist_lo <= GRAB_PX || dist_hi <= GRAB_PX {
-            let edge = if dist_lo <= dist_hi {
-                Edge::Lower
-            } else {
-                Edge::Upper
-            };
-            return Some((roi.tag.clone(), Some(edge), roi.movable));
-        }
-        if interior_hit.is_none() && px_x > lo_px && px_x < hi_px {
-            interior_hit = Some((roi.tag.clone(), roi.movable));
-        }
-    }
-
-    interior_hit.map(|(tag, movable)| (tag, None, movable))
-}
-
-fn apply_drag(
-    roi_manager: &RoiManager,
-    view: &RoiViewState,
-    data_x: f64,
+    view: &mut RoiViewState,
+    px_to_x: &impl Fn(f32) -> f64,
+    events: &mut Vec<RoiEvent>,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
-    match &view.interaction {
-        RoiInteraction::DraggingEdge { tag, edge } => {
-            if let Some(roi) = roi_manager.get_roi(tag) {
-                let mut b = roi.roi_bound;
-                match edge {
-                    Edge::Lower => b.0 = data_x.min(b.1 - MIN_ROI_WIDTH),
-                    Edge::Upper => b.1 = data_x.max(b.0 + MIN_ROI_WIDTH),
-                }
-                commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
-                    tag: tag.clone(),
-                    bounds: b,
-                    refit: false,
-                });
+    if plot_response.dragged_by(egui::PointerButton::Primary)
+        && let Some(pointer) = plot_response.interact_pointer_pos()
+    {
+        let data_x = px_to_x(pointer.x);
+        if data_x.is_finite() {
+            if let RoiInteraction::Creating { current_x, .. } = &mut view.interaction {
+                *current_x = data_x;
+            } else {
+                apply_drag(roi_manager, view, data_x, commands);
             }
         }
-        RoiInteraction::DraggingRegion {
-            tag,
-            grab_x,
-            initial_bound,
-        } => {
-            let delta = data_x - grab_x;
-            let width = initial_bound.1 - initial_bound.0;
-            let new_lo = (initial_bound.0 + delta).max(0.0);
-            commands.push(luracs_core::AppCommand::SetRoiBoundRaw {
-                tag: tag.clone(),
-                bounds: (new_lo, new_lo + width),
-                refit: false,
-            });
+    }
+
+    if plot_response.drag_stopped() {
+        match &view.interaction {
+            RoiInteraction::DraggingEdge { tag, .. }
+            | RoiInteraction::DraggingRegion { tag, .. } => {
+                events.push(RoiEvent::SettingsUpdated(tag.clone()));
+            }
+            RoiInteraction::Creating { start_x, current_x } => {
+                let (lo, hi) = (start_x.min(*current_x), start_x.max(*current_x));
+                if hi - lo >= MIN_ROI_WIDTH {
+                    events.push(RoiEvent::CreateRequested { lo, hi });
+                }
+            }
+            RoiInteraction::Idle | RoiInteraction::Editing { .. } => {}
         }
-        _ => {}
+        view.interaction = RoiInteraction::Idle;
+    }
+}
+
+fn update_cursor_icon(
+    ui: &Ui,
+    interaction: &RoiInteraction,
+    hit: &Option<(String, Option<Edge>, bool)>,
+) {
+    match interaction {
+        RoiInteraction::DraggingEdge { .. } => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        RoiInteraction::DraggingRegion { .. } => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        RoiInteraction::Creating { .. } => {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        _ => match hit {
+            Some((_, Some(_), true)) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            Some((_, None, true)) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            _ => {}
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn collect_shape_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        let mut texts = Vec::new();
+        fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        visit(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for cs in shapes {
+            visit(&cs.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn count_line_strokes(shapes: &[egui::epaint::ClippedShape], stroke: Stroke) -> usize {
+        shapes
+            .iter()
+            .filter(|cs| matches!(&cs.shape, egui::Shape::LineSegment { stroke: s, .. } if *s == stroke))
+            .count()
+    }
+
+    #[test]
+    fn edit_roi_modal_escape_cancels_without_mutating() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let mut mgr = RoiManager::default();
+        let mut spec = luracs_core::NewRoi::new(100.0, 200.0);
+        spec.alias = Some("OriginalAlias".into());
+        let tag = mgr.add_roi(spec);
+        let original_roi = mgr.get_roi(&tag).unwrap().clone();
+
+        let view = RoiViewState {
+            interaction: RoiInteraction::Editing { tag: tag.clone() },
+            edit_draft: Some(RoiEditDraft::from_roi(&original_roi)),
+            ..Default::default()
+        };
+
+        struct State {
+            mgr: RoiManager,
+            lib: NuclideLibrary,
+            view: RoiViewState,
+            events: Vec<RoiEvent>,
+            commands: Vec<luracs_core::AppCommand>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    let plot_area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+                    let resp = ui.allocate_rect(plot_area, egui::Sense::click_and_drag());
+                    let ev = draw_rois(
+                        ui,
+                        &resp,
+                        plot_area,
+                        &state.mgr,
+                        &state.lib,
+                        None,
+                        &mut state.view,
+                        |x| x as f32,
+                        f64::from,
+                        true,
+                        &mut state.commands,
+                    );
+                    state.events.extend(ev);
+                },
+                State {
+                    mgr,
+                    lib: NuclideLibrary::empty(),
+                    view,
+                    events: Vec::new(),
+                    commands: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert!(harness.query_by_label("Edit ROI").is_some());
+
+        // Attempt to drag the modal title bar; modal must remain non-movable.
+        let before_rect = harness.get_by_label("Edit ROI").rect();
+        let start = before_rect.center();
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(start));
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let drag_to = start + egui::vec2(80.0, 60.0);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(drag_to));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: drag_to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        let after_rect = harness.get_by_label("Edit ROI").rect();
+        assert!(
+            (after_rect.min - before_rect.min).length() < 1.0,
+            "Edit ROI modal must be non-movable: before={before_rect:?}, after={after_rect:?}"
+        );
+
+        // Mutate draft fields (including Movable checkbox) then press Escape.
+        if let Some(draft) = harness.state_mut().view.edit_draft.as_mut() {
+            draft.alias = "MutatedAlias".into();
+            draft.roi_bound = (120.0, 220.0);
+        }
+        harness.get_by_label("Movable").click();
+        harness.step();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(false),
+            "clicking Movable must stage the toggled value directly on RoiEditDraft"
+        );
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+
+        assert!(
+            harness.state().view.edit_draft.is_none(),
+            "Escape should close Edit ROI modal"
+        );
+        assert!(
+            harness.state().commands.is_empty(),
+            "Escape must not emit mutating commands: {:?}",
+            harness.state().commands
+        );
+        assert!(
+            harness.state().events.is_empty(),
+            "Escape must not emit ROI events: {:?}",
+            harness.state().events
+        );
+        assert_eq!(
+            harness.state().mgr.get_roi(&tag).unwrap().alias,
+            "OriginalAlias"
+        );
+        assert_eq!(
+            harness.state().mgr.get_roi(&tag).unwrap().roi_bound,
+            (100.0, 200.0)
+        );
+        assert_eq!(
+            harness.state().mgr.get_roi(&tag).unwrap().movable,
+            original_roi.movable
+        );
+
+        // Re-open the modal for the same tag, toggle Movable, clear `edit_draft` externally
+        // (bypassing the Cancel/Apply buttons), then re-open again: `draft.movable` must
+        // reset cleanly to the ROI's actual `movable` flag without stale ctx.data leaks.
+        harness.state_mut().view.interaction = RoiInteraction::Editing { tag: tag.clone() };
+        harness.state_mut().view.edit_draft = Some(RoiEditDraft::from_roi(&original_roi));
+        harness.run();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(true)
+        );
+        harness.get_by_label("Movable").click();
+        harness.step();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(false)
+        );
+
+        // External clear (e.g., spectrum switch or ROI refresh).
+        harness.state_mut().view.edit_draft = None;
+        harness.state_mut().view.interaction = RoiInteraction::Idle;
+        harness.step();
+
+        // Re-open for the same tag: movable must be back to `original_roi.movable` (`true`).
+        harness.state_mut().view.interaction = RoiInteraction::Editing { tag };
+        harness.state_mut().view.edit_draft = Some(RoiEditDraft::from_roi(&original_roi));
+        harness.run();
+        assert_eq!(
+            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
+            Some(original_roi.movable),
+            "re-opening edit_draft for the same tag after external clear must not leak stale movable state"
+        );
+    }
+
+    fn has_line_stroke(shapes: &[egui::epaint::ClippedShape], stroke: Stroke) -> bool {
+        count_line_strokes(shapes, stroke) > 0
+    }
+
+    fn has_rect_fill(shapes: &[egui::epaint::ClippedShape], color: Color32) -> bool {
+        shapes.iter().any(|cs| match &cs.shape {
+            egui::Shape::Rect(r) => r.fill == color,
+            _ => false,
+        })
+    }
 
     fn make_roi(tag: &str, lo: f64, hi: f64, movable: bool, owner: Option<&str>) -> Roi {
         Roi {
@@ -1017,114 +1221,6 @@ mod tests {
             weighting: luracs_core::RoiWeighting::Unweighted,
             owner_spectrum: owner.map(str::to_string),
         }
-    }
-
-    #[test]
-    fn test_hit_test_rois_and_apply_drag() {
-        let mut reg = HashMap::new();
-        reg.insert(
-            "r1".to_string(),
-            make_roi("r1", 100.0, 200.0, true, Some("s1")),
-        );
-        reg.insert(
-            "r2".to_string(),
-            make_roi("r2", 300.0, 400.0, false, Some("s2")),
-        );
-
-        let visible_s1 = |r: &Roi| r.owner_spectrum.as_deref() == Some("s1");
-        let x_to_px = |x: f64| x as f32;
-
-        // Lower edge hit
-        assert_eq!(
-            hit_test_rois(&reg, &visible_s1, &x_to_px, 102.0),
-            Some(("r1".to_string(), Some(Edge::Lower), true))
-        );
-        // Upper edge hit
-        assert_eq!(
-            hit_test_rois(&reg, &visible_s1, &x_to_px, 198.0),
-            Some(("r1".to_string(), Some(Edge::Upper), true))
-        );
-        // Interior hit
-        assert_eq!(
-            hit_test_rois(&reg, &visible_s1, &x_to_px, 150.0),
-            Some(("r1".to_string(), None, true))
-        );
-        // Filtered out ROI not hit
-        assert_eq!(hit_test_rois(&reg, &visible_s1, &x_to_px, 350.0), None);
-        // Miss
-        assert_eq!(hit_test_rois(&reg, &visible_s1, &x_to_px, 50.0), None);
-
-        // Narrow ROI (both edges within GRAB_PX): closer edge wins
-        let mut narrow = HashMap::new();
-        narrow.insert("n".to_string(), make_roi("n", 100.0, 104.0, true, None));
-        assert_eq!(
-            hit_test_rois(&narrow, &|_| true, &x_to_px, 103.5),
-            Some(("n".to_string(), Some(Edge::Upper), true))
-        );
-        assert_eq!(
-            hit_test_rois(&narrow, &|_| true, &x_to_px, 100.5),
-            Some(("n".to_string(), Some(Edge::Lower), true))
-        );
-
-        // apply_drag tests
-        let mut mgr = RoiManager::default();
-        let mut spec = luracs_core::NewRoi::new(100.0, 200.0);
-        spec.owner_spectrum = Some("s1".to_string());
-        spec.emission = Some(Emission::annihilation());
-        let tag = mgr.add_roi(spec);
-
-        fn apply_test_drag(mgr: &mut RoiManager, view: &RoiViewState, x: f64) {
-            let mut cmds = Vec::new();
-            apply_drag(mgr, view, x, &mut cmds);
-            for cmd in cmds {
-                if let luracs_core::AppCommand::SetRoiBoundRaw { tag, bounds, .. } = cmd {
-                    mgr.set_roi_bound_raw(&tag, bounds);
-                }
-            }
-        }
-
-        let view_lo = RoiViewState {
-            interaction: RoiInteraction::DraggingEdge {
-                tag: tag.clone(),
-                edge: Edge::Lower,
-            },
-            ..Default::default()
-        };
-        apply_test_drag(&mut mgr, &view_lo, 120.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (120.0, 200.0));
-
-        let view_hi = RoiViewState {
-            interaction: RoiInteraction::DraggingEdge {
-                tag: tag.clone(),
-                edge: Edge::Upper,
-            },
-            ..Default::default()
-        };
-        apply_test_drag(&mut mgr, &view_hi, 250.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (120.0, 250.0));
-
-        let view_reg = RoiViewState {
-            interaction: RoiInteraction::DraggingRegion {
-                tag: tag.clone(),
-                grab_x: 150.0,
-                initial_bound: (120.0, 250.0),
-            },
-            ..Default::default()
-        };
-        apply_test_drag(&mut mgr, &view_reg, 170.0);
-        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (140.0, 270.0));
-
-        // Clamping to MIN_ROI_WIDTH (1e-3) on both edges
-        apply_test_drag(&mut mgr, &view_lo, 500.0);
-        assert_eq!(
-            mgr.get_roi(&tag).unwrap().roi_bound,
-            (270.0 - MIN_ROI_WIDTH, 270.0)
-        );
-        apply_test_drag(&mut mgr, &view_hi, 10.0);
-        assert_eq!(
-            mgr.get_roi(&tag).unwrap().roi_bound,
-            (270.0 - MIN_ROI_WIDTH, 270.0)
-        );
     }
 
     fn run_draw_frame(
@@ -1169,41 +1265,226 @@ mod tests {
         (events, out)
     }
 
-    fn collect_shape_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-        let mut texts = Vec::new();
-        fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
-            match shape {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-                egui::Shape::Vec(v) => {
-                    for s in v {
-                        visit(s, out);
-                    }
-                }
-                _ => {}
+    #[test]
+    fn test_draw_rois_active_edge_and_locked_roi() {
+        let hl_stroke = Stroke::new(2.5, Color32::from_rgb(100, 220, 255));
+        let screen = Some(Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(500.0, 300.0),
+        ));
+
+        // 1. Locked ROI (movable = false): hovering lower or upper edge must NOT highlight
+        let mut mgr_locked = RoiManager::default();
+        let mut spec_locked = luracs_core::NewRoi::new(50.0, 150.0);
+        spec_locked.movable = false;
+        mgr_locked.add_roi(spec_locked);
+        let mut view_locked = RoiViewState::default();
+        let ctx_locked = egui::Context::default();
+        drop(run_draw_frame(
+            &ctx_locked,
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            &mut mgr_locked,
+            None,
+            &mut view_locked,
+            true,
+        ));
+        for edge_x in [50.0, 150.0] {
+            let (_, out) = run_draw_frame(
+                &ctx_locked,
+                egui::RawInput {
+                    screen_rect: screen,
+                    events: vec![egui::Event::PointerMoved(egui::pos2(edge_x, 150.0))],
+                    ..Default::default()
+                },
+                &mut mgr_locked,
+                None,
+                &mut view_locked,
+                true,
+            );
+            assert_eq!(count_line_strokes(&out.shapes, hl_stroke), 0);
+        }
+
+        // 2. Active DraggingEdge while pointer is inside interior (no hovered_edge):
+        //    must set ResizeHorizontal cursor and highlight ONLY the dragged edge.
+        let mut mgr = RoiManager::default();
+        let tag = mgr.add_roi(luracs_core::NewRoi::new(100.0, 200.0));
+        let ctx = egui::Context::default();
+        let mut view = RoiViewState::default();
+        drop(run_draw_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            &mut mgr,
+            None,
+            &mut view,
+            true,
+        ));
+
+        for edge in [Edge::Lower, Edge::Upper] {
+            view.interaction = RoiInteraction::DraggingEdge {
+                tag: tag.clone(),
+                edge,
+            };
+            let (_, out) = run_draw_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: screen,
+                    events: vec![egui::Event::PointerMoved(egui::pos2(150.0, 150.0))],
+                    ..Default::default()
+                },
+                &mut mgr,
+                None,
+                &mut view,
+                true,
+            );
+            assert_eq!(
+                out.platform_output.cursor_icon,
+                egui::CursorIcon::ResizeHorizontal
+            );
+            assert_eq!(count_line_strokes(&out.shapes, hl_stroke), 1);
+        }
+        // 3. Fast outward edge drag (> GRAB_PX in one step) still catches edge via press_origin
+        let mut mgr_fast = RoiManager::default();
+        let tag_fast = mgr_fast.add_roi(luracs_core::NewRoi::new(100.0, 200.0));
+        let ctx_fast = egui::Context::default();
+        let mut view_fast = RoiViewState::default();
+        drop(run_draw_frame(
+            &ctx_fast,
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            &mut mgr_fast,
+            None,
+            &mut view_fast,
+            true,
+        ));
+        drop(run_draw_frame(
+            &ctx_fast,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(99.0, 150.0)),
+                    egui::Event::PointerButton {
+                        pos: egui::pos2(99.0, 150.0),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            &mut mgr_fast,
+            None,
+            &mut view_fast,
+            true,
+        ));
+        // Move 19px left in a single frame (well past GRAB_PX = 6px)
+        drop(run_draw_frame(
+            &ctx_fast,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerMoved(egui::pos2(80.0, 150.0))],
+                ..Default::default()
+            },
+            &mut mgr_fast,
+            None,
+            &mut view_fast,
+            true,
+        ));
+        assert!(matches!(
+            view_fast.interaction,
+            RoiInteraction::DraggingEdge {
+                edge: Edge::Lower,
+                ..
             }
-        }
-        for cs in shapes {
-            visit(&cs.shape, &mut texts);
-        }
-        texts
-    }
+        ));
+        assert_eq!(
+            mgr_fast.get_roi(&tag_fast).unwrap().roi_bound,
+            (80.0, 200.0)
+        );
 
-    fn has_rect_fill(shapes: &[egui::epaint::ClippedShape], color: Color32) -> bool {
-        shapes.iter().any(|cs| match &cs.shape {
-            egui::Shape::Rect(r) => r.fill == color,
-            _ => false,
-        })
-    }
-
-    fn has_line_stroke(shapes: &[egui::epaint::ClippedShape], stroke: Stroke) -> bool {
-        count_line_strokes(shapes, stroke) > 0
-    }
-
-    fn count_line_strokes(shapes: &[egui::epaint::ClippedShape], stroke: Stroke) -> usize {
-        shapes
-            .iter()
-            .filter(|cs| matches!(&cs.shape, egui::Shape::LineSegment { stroke: s, .. } if *s == stroke))
-            .count()
+        // 4. Shift+drag state (`Creating`) renders preview and emits `CreateRequested` on release
+        let mut mgr_shift = RoiManager::default();
+        let ctx_shift = egui::Context::default();
+        let mut view_shift = RoiViewState::default();
+        drop(run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        ));
+        drop(run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(120.0, 150.0)),
+                    egui::Event::PointerButton {
+                        pos: egui::pos2(120.0, 150.0),
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        ));
+        view_shift.interaction = RoiInteraction::Creating {
+            start_x: 120.0,
+            current_x: 150.0,
+        };
+        let (_, out_creating) = run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerMoved(egui::pos2(180.0, 150.0))],
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        );
+        assert_eq!(
+            out_creating.platform_output.cursor_icon,
+            egui::CursorIcon::Crosshair
+        );
+        let (ev_shift, _) = run_draw_frame(
+            &ctx_shift,
+            egui::RawInput {
+                screen_rect: screen,
+                events: vec![egui::Event::PointerButton {
+                    pos: egui::pos2(180.0, 150.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            &mut mgr_shift,
+            None,
+            &mut view_shift,
+            true,
+        );
+        assert!(matches!(
+            ev_shift.as_slice(),
+            [RoiEvent::CreateRequested { lo, hi }] if (*lo - 120.0).abs() < 1e-6 && (*hi - 180.0).abs() < 1e-6
+        ));
     }
 
     #[test]
@@ -1606,225 +1887,111 @@ mod tests {
     }
 
     #[test]
-    fn test_draw_rois_active_edge_and_locked_roi() {
-        let hl_stroke = Stroke::new(2.5, Color32::from_rgb(100, 220, 255));
-        let screen = Some(Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(500.0, 300.0),
-        ));
+    fn test_hit_test_rois_and_apply_drag() {
+        let mut reg = HashMap::new();
+        reg.insert(
+            "r1".to_string(),
+            make_roi("r1", 100.0, 200.0, true, Some("s1")),
+        );
+        reg.insert(
+            "r2".to_string(),
+            make_roi("r2", 300.0, 400.0, false, Some("s2")),
+        );
 
-        // 1. Locked ROI (movable = false): hovering lower or upper edge must NOT highlight
-        let mut mgr_locked = RoiManager::default();
-        let mut spec_locked = luracs_core::NewRoi::new(50.0, 150.0);
-        spec_locked.movable = false;
-        mgr_locked.add_roi(spec_locked);
-        let mut view_locked = RoiViewState::default();
-        let ctx_locked = egui::Context::default();
-        drop(run_draw_frame(
-            &ctx_locked,
-            egui::RawInput {
-                screen_rect: screen,
-                ..Default::default()
-            },
-            &mut mgr_locked,
-            None,
-            &mut view_locked,
-            true,
-        ));
-        for edge_x in [50.0, 150.0] {
-            let (_, out) = run_draw_frame(
-                &ctx_locked,
-                egui::RawInput {
-                    screen_rect: screen,
-                    events: vec![egui::Event::PointerMoved(egui::pos2(edge_x, 150.0))],
-                    ..Default::default()
-                },
-                &mut mgr_locked,
-                None,
-                &mut view_locked,
-                true,
-            );
-            assert_eq!(count_line_strokes(&out.shapes, hl_stroke), 0);
-        }
+        let visible_s1 = |r: &Roi| r.owner_spectrum.as_deref() == Some("s1");
+        let x_to_px = |x: f64| x as f32;
 
-        // 2. Active DraggingEdge while pointer is inside interior (no hovered_edge):
-        //    must set ResizeHorizontal cursor and highlight ONLY the dragged edge.
+        // Lower edge hit
+        assert_eq!(
+            hit_test_rois(&reg, &visible_s1, &x_to_px, 102.0),
+            Some(("r1".to_string(), Some(Edge::Lower), true))
+        );
+        // Upper edge hit
+        assert_eq!(
+            hit_test_rois(&reg, &visible_s1, &x_to_px, 198.0),
+            Some(("r1".to_string(), Some(Edge::Upper), true))
+        );
+        // Interior hit
+        assert_eq!(
+            hit_test_rois(&reg, &visible_s1, &x_to_px, 150.0),
+            Some(("r1".to_string(), None, true))
+        );
+        // Filtered out ROI not hit
+        assert_eq!(hit_test_rois(&reg, &visible_s1, &x_to_px, 350.0), None);
+        // Miss
+        assert_eq!(hit_test_rois(&reg, &visible_s1, &x_to_px, 50.0), None);
+
+        // Narrow ROI (both edges within GRAB_PX): closer edge wins
+        let mut narrow = HashMap::new();
+        narrow.insert("n".to_string(), make_roi("n", 100.0, 104.0, true, None));
+        assert_eq!(
+            hit_test_rois(&narrow, &|_| true, &x_to_px, 103.5),
+            Some(("n".to_string(), Some(Edge::Upper), true))
+        );
+        assert_eq!(
+            hit_test_rois(&narrow, &|_| true, &x_to_px, 100.5),
+            Some(("n".to_string(), Some(Edge::Lower), true))
+        );
+
+        // apply_drag tests
         let mut mgr = RoiManager::default();
-        let tag = mgr.add_roi(luracs_core::NewRoi::new(100.0, 200.0));
-        let ctx = egui::Context::default();
-        let mut view = RoiViewState::default();
-        drop(run_draw_frame(
-            &ctx,
-            egui::RawInput {
-                screen_rect: screen,
-                ..Default::default()
-            },
-            &mut mgr,
-            None,
-            &mut view,
-            true,
-        ));
+        let mut spec = luracs_core::NewRoi::new(100.0, 200.0);
+        spec.owner_spectrum = Some("s1".to_string());
+        spec.emission = Some(Emission::annihilation());
+        let tag = mgr.add_roi(spec);
 
-        for edge in [Edge::Lower, Edge::Upper] {
-            view.interaction = RoiInteraction::DraggingEdge {
-                tag: tag.clone(),
-                edge,
-            };
-            let (_, out) = run_draw_frame(
-                &ctx,
-                egui::RawInput {
-                    screen_rect: screen,
-                    events: vec![egui::Event::PointerMoved(egui::pos2(150.0, 150.0))],
-                    ..Default::default()
-                },
-                &mut mgr,
-                None,
-                &mut view,
-                true,
-            );
-            assert_eq!(
-                out.platform_output.cursor_icon,
-                egui::CursorIcon::ResizeHorizontal
-            );
-            assert_eq!(count_line_strokes(&out.shapes, hl_stroke), 1);
-        }
-        // 3. Fast outward edge drag (> GRAB_PX in one step) still catches edge via press_origin
-        let mut mgr_fast = RoiManager::default();
-        let tag_fast = mgr_fast.add_roi(luracs_core::NewRoi::new(100.0, 200.0));
-        let ctx_fast = egui::Context::default();
-        let mut view_fast = RoiViewState::default();
-        drop(run_draw_frame(
-            &ctx_fast,
-            egui::RawInput {
-                screen_rect: screen,
-                ..Default::default()
-            },
-            &mut mgr_fast,
-            None,
-            &mut view_fast,
-            true,
-        ));
-        drop(run_draw_frame(
-            &ctx_fast,
-            egui::RawInput {
-                screen_rect: screen,
-                events: vec![
-                    egui::Event::PointerMoved(egui::pos2(99.0, 150.0)),
-                    egui::Event::PointerButton {
-                        pos: egui::pos2(99.0, 150.0),
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: Default::default(),
-                    },
-                ],
-                ..Default::default()
-            },
-            &mut mgr_fast,
-            None,
-            &mut view_fast,
-            true,
-        ));
-        // Move 19px left in a single frame (well past GRAB_PX = 6px)
-        drop(run_draw_frame(
-            &ctx_fast,
-            egui::RawInput {
-                screen_rect: screen,
-                events: vec![egui::Event::PointerMoved(egui::pos2(80.0, 150.0))],
-                ..Default::default()
-            },
-            &mut mgr_fast,
-            None,
-            &mut view_fast,
-            true,
-        ));
-        assert!(matches!(
-            view_fast.interaction,
-            RoiInteraction::DraggingEdge {
-                edge: Edge::Lower,
-                ..
+        fn apply_test_drag(mgr: &mut RoiManager, view: &RoiViewState, x: f64) {
+            let mut cmds = Vec::new();
+            apply_drag(mgr, view, x, &mut cmds);
+            for cmd in cmds {
+                if let luracs_core::AppCommand::SetRoiBoundRaw { tag, bounds, .. } = cmd {
+                    mgr.set_roi_bound_raw(&tag, bounds);
+                }
             }
-        ));
-        assert_eq!(
-            mgr_fast.get_roi(&tag_fast).unwrap().roi_bound,
-            (80.0, 200.0)
-        );
+        }
 
-        // 4. Shift+drag state (`Creating`) renders preview and emits `CreateRequested` on release
-        let mut mgr_shift = RoiManager::default();
-        let ctx_shift = egui::Context::default();
-        let mut view_shift = RoiViewState::default();
-        drop(run_draw_frame(
-            &ctx_shift,
-            egui::RawInput {
-                screen_rect: screen,
-                ..Default::default()
+        let view_lo = RoiViewState {
+            interaction: RoiInteraction::DraggingEdge {
+                tag: tag.clone(),
+                edge: Edge::Lower,
             },
-            &mut mgr_shift,
-            None,
-            &mut view_shift,
-            true,
-        ));
-        drop(run_draw_frame(
-            &ctx_shift,
-            egui::RawInput {
-                screen_rect: screen,
-                events: vec![
-                    egui::Event::PointerMoved(egui::pos2(120.0, 150.0)),
-                    egui::Event::PointerButton {
-                        pos: egui::pos2(120.0, 150.0),
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: Default::default(),
-                    },
-                ],
-                ..Default::default()
-            },
-            &mut mgr_shift,
-            None,
-            &mut view_shift,
-            true,
-        ));
-        view_shift.interaction = RoiInteraction::Creating {
-            start_x: 120.0,
-            current_x: 150.0,
+            ..Default::default()
         };
-        let (_, out_creating) = run_draw_frame(
-            &ctx_shift,
-            egui::RawInput {
-                screen_rect: screen,
-                events: vec![egui::Event::PointerMoved(egui::pos2(180.0, 150.0))],
-                ..Default::default()
+        apply_test_drag(&mut mgr, &view_lo, 120.0);
+        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (120.0, 200.0));
+
+        let view_hi = RoiViewState {
+            interaction: RoiInteraction::DraggingEdge {
+                tag: tag.clone(),
+                edge: Edge::Upper,
             },
-            &mut mgr_shift,
-            None,
-            &mut view_shift,
-            true,
-        );
+            ..Default::default()
+        };
+        apply_test_drag(&mut mgr, &view_hi, 250.0);
+        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (120.0, 250.0));
+
+        let view_reg = RoiViewState {
+            interaction: RoiInteraction::DraggingRegion {
+                tag: tag.clone(),
+                grab_x: 150.0,
+                initial_bound: (120.0, 250.0),
+            },
+            ..Default::default()
+        };
+        apply_test_drag(&mut mgr, &view_reg, 170.0);
+        assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (140.0, 270.0));
+
+        // Clamping to MIN_ROI_WIDTH (1e-3) on both edges
+        apply_test_drag(&mut mgr, &view_lo, 500.0);
         assert_eq!(
-            out_creating.platform_output.cursor_icon,
-            egui::CursorIcon::Crosshair
+            mgr.get_roi(&tag).unwrap().roi_bound,
+            (270.0 - MIN_ROI_WIDTH, 270.0)
         );
-        let (ev_shift, _) = run_draw_frame(
-            &ctx_shift,
-            egui::RawInput {
-                screen_rect: screen,
-                events: vec![egui::Event::PointerButton {
-                    pos: egui::pos2(180.0, 150.0),
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: Default::default(),
-                }],
-                ..Default::default()
-            },
-            &mut mgr_shift,
-            None,
-            &mut view_shift,
-            true,
+        apply_test_drag(&mut mgr, &view_hi, 10.0);
+        assert_eq!(
+            mgr.get_roi(&tag).unwrap().roi_bound,
+            (270.0 - MIN_ROI_WIDTH, 270.0)
         );
-        assert!(matches!(
-            ev_shift.as_slice(),
-            [RoiEvent::CreateRequested { lo, hi }] if (*lo - 120.0).abs() < 1e-6 && (*hi - 180.0).abs() < 1e-6
-        ));
     }
 
     #[test]
@@ -1883,177 +2050,5 @@ mod tests {
 
         let label = format_emission_label(&em_hi);
         assert!(label.contains("661.66 keV") && label.contains("85.10%") && label.contains('γ'));
-    }
-
-    #[test]
-    fn edit_roi_modal_escape_cancels_without_mutating() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
-
-        let mut mgr = RoiManager::default();
-        let mut spec = luracs_core::NewRoi::new(100.0, 200.0);
-        spec.alias = Some("OriginalAlias".into());
-        let tag = mgr.add_roi(spec);
-        let original_roi = mgr.get_roi(&tag).unwrap().clone();
-
-        let view = RoiViewState {
-            interaction: RoiInteraction::Editing { tag: tag.clone() },
-            edit_draft: Some(RoiEditDraft::from_roi(&original_roi)),
-            ..Default::default()
-        };
-
-        struct State {
-            mgr: RoiManager,
-            lib: NuclideLibrary,
-            view: RoiViewState,
-            events: Vec<RoiEvent>,
-            commands: Vec<luracs_core::AppCommand>,
-        }
-
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(800.0, 600.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, state: &mut State| {
-                    let plot_area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
-                    let resp = ui.allocate_rect(plot_area, egui::Sense::click_and_drag());
-                    let ev = draw_rois(
-                        ui,
-                        &resp,
-                        plot_area,
-                        &state.mgr,
-                        &state.lib,
-                        None,
-                        &mut state.view,
-                        |x| x as f32,
-                        f64::from,
-                        true,
-                        &mut state.commands,
-                    );
-                    state.events.extend(ev);
-                },
-                State {
-                    mgr,
-                    lib: NuclideLibrary::empty(),
-                    view,
-                    events: Vec::new(),
-                    commands: Vec::new(),
-                },
-            );
-
-        harness.run();
-        assert!(harness.query_by_label("Edit ROI").is_some());
-
-        // Attempt to drag the modal title bar; modal must remain non-movable.
-        let before_rect = harness.get_by_label("Edit ROI").rect();
-        let start = before_rect.center();
-        harness
-            .input_mut()
-            .events
-            .push(egui::Event::PointerMoved(start));
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: start,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        let drag_to = start + egui::vec2(80.0, 60.0);
-        harness
-            .input_mut()
-            .events
-            .push(egui::Event::PointerMoved(drag_to));
-        harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: drag_to,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        let after_rect = harness.get_by_label("Edit ROI").rect();
-        assert!(
-            (after_rect.min - before_rect.min).length() < 1.0,
-            "Edit ROI modal must be non-movable: before={before_rect:?}, after={after_rect:?}"
-        );
-
-        // Mutate draft fields (including Movable checkbox) then press Escape.
-        if let Some(draft) = harness.state_mut().view.edit_draft.as_mut() {
-            draft.alias = "MutatedAlias".into();
-            draft.roi_bound = (120.0, 220.0);
-        }
-        harness.get_by_label("Movable").click();
-        harness.step();
-        assert_eq!(
-            harness
-                .state()
-                .view
-                .edit_draft
-                .as_ref()
-                .map(|d| d.movable),
-            Some(false),
-            "clicking Movable must stage the toggled value directly on RoiEditDraft"
-        );
-        harness.key_press(egui::Key::Escape);
-        harness.step();
-
-        assert!(
-            harness.state().view.edit_draft.is_none(),
-            "Escape should close Edit ROI modal"
-        );
-        assert!(
-            harness.state().commands.is_empty(),
-            "Escape must not emit mutating commands: {:?}",
-            harness.state().commands
-        );
-        assert!(
-            harness.state().events.is_empty(),
-            "Escape must not emit ROI events: {:?}",
-            harness.state().events
-        );
-        assert_eq!(
-            harness.state().mgr.get_roi(&tag).unwrap().alias,
-            "OriginalAlias"
-        );
-        assert_eq!(
-            harness.state().mgr.get_roi(&tag).unwrap().roi_bound,
-            (100.0, 200.0)
-        );
-        assert_eq!(
-            harness.state().mgr.get_roi(&tag).unwrap().movable,
-            original_roi.movable
-        );
-
-        // Re-open the modal for the same tag, toggle Movable, clear `edit_draft` externally
-        // (bypassing the Cancel/Apply buttons), then re-open again: `draft.movable` must
-        // reset cleanly to the ROI's actual `movable` flag without stale ctx.data leaks.
-        harness.state_mut().view.interaction = RoiInteraction::Editing { tag: tag.clone() };
-        harness.state_mut().view.edit_draft = Some(RoiEditDraft::from_roi(&original_roi));
-        harness.run();
-        assert_eq!(
-            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
-            Some(true)
-        );
-        harness.get_by_label("Movable").click();
-        harness.step();
-        assert_eq!(
-            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
-            Some(false)
-        );
-
-        // External clear (e.g., spectrum switch or ROI refresh).
-        harness.state_mut().view.edit_draft = None;
-        harness.state_mut().view.interaction = RoiInteraction::Idle;
-        harness.step();
-
-        // Re-open for the same tag: movable must be back to `original_roi.movable` (`true`).
-        harness.state_mut().view.interaction = RoiInteraction::Editing { tag };
-        harness.state_mut().view.edit_draft = Some(RoiEditDraft::from_roi(&original_roi));
-        harness.run();
-        assert_eq!(
-            harness.state().view.edit_draft.as_ref().map(|d| d.movable),
-            Some(original_roi.movable),
-            "re-opening edit_draft for the same tag after external clear must not leak stale movable state"
-        );
     }
 }

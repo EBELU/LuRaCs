@@ -27,136 +27,6 @@ impl SpectrogramScreen {
             row_range,
         });
     }
-    pub(super) fn render_start_dialog(
-        &mut self,
-        commands: &mut Vec<SpectrogramCommand>,
-        ui: &egui::Ui,
-    ) {
-        let Some(mut dialog) = self.start_dialog.take() else {
-            return;
-        };
-        // App fills the device list when it detects the dialog is open;
-        // see the App-side handler for that plumbing.
-
-        let outcome = ModalShell::new("sg_start_dialog", "Start Spectrogram")
-            .primary_label("OK")
-            .cancel_label(Some("Cancel"))
-            .show(ui, |ui| {
-                let em =
-                    (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-                form_grid(ui, "sg_start_grid", 2, |ui| {
-                    ui.label("Instrument:");
-                    luracs_ui_kit::CraftSelect::new("sg_start_device", &dialog.device).show(
-                        ui,
-                        |ui| {
-                            for d in &dialog.devices {
-                                luracs_ui_kit::CraftSelect::option_value(
-                                    ui,
-                                    &mut dialog.device,
-                                    d.clone(),
-                                    d,
-                                );
-                            }
-                        },
-                    );
-                    ui.end_row();
-
-                    ui.label("File name:");
-                    ui.text_edit_singleline(&mut dialog.db_name);
-                    ui.end_row();
-
-                    ui.label("Interval (s):");
-                    luracs_ui_kit::NumberField::new(&mut dialog.interval)
-                        .id_salt("sg_start_interval")
-                        .speed(0.1)
-                        .range(0.001..=1_000_000.0)
-                        .width(110.0 * em)
-                        .show(ui);
-                    ui.end_row();
-
-                    ui.label("Channel trunc:");
-                    ui.horizontal(|ui| {
-                        for &v in &[1usize, 2, 4, 8] {
-                            ui.radio_value(&mut dialog.channel_truncation, v, v.to_string());
-                        }
-                    });
-                    ui.end_row();
-                });
-            });
-
-        let keep_open = match outcome {
-            ModalOutcome::Confirmed => {
-                if !dialog.device.is_empty() {
-                    commands.push(SpectrogramCommand::Start {
-                        db_name: dialog.db_name.replace(':', "-"),
-                        device: dialog.device.clone(),
-                        interval: dialog.interval,
-                        channel_truncation: dialog.channel_truncation,
-                    });
-                    false
-                } else {
-                    true
-                }
-            }
-            ModalOutcome::Cancelled => false,
-            ModalOutcome::None => true,
-        };
-
-        if keep_open {
-            self.start_dialog = Some(dialog);
-        }
-    }
-    pub(super) fn render_export_dialog(
-        &mut self,
-        commands: &mut Vec<SpectrogramCommand>,
-        ui: &egui::Ui,
-    ) {
-        let Some(mut dialog) = self.export_dialog.take() else {
-            return;
-        };
-
-        let outcome = ModalShell::new("sg_export_dialog", "Export Spectrum from Spectrogram")
-            .primary_label("OK")
-            .cancel_label(Some("Cancel"))
-            .show(ui, |ui| {
-                form_grid(ui, "sg_export_grid", 2, |ui| {
-                    ui.label("Name:");
-                    ui.text_edit_singleline(&mut dialog.spectrum_name);
-                    ui.end_row();
-                    ui.label("Remark:");
-                    ui.text_edit_singleline(&mut dialog.remark);
-                    ui.end_row();
-                });
-            });
-
-        let keep_open = match outcome {
-            ModalOutcome::Confirmed => {
-                if dialog.spectrum_name.trim().is_empty() {
-                    self.pending_message = Some("Invalid name".into());
-                } else if let Some(range) = dialog.row_range {
-                    commands.push(SpectrogramCommand::ExportSelection {
-                        db_name: dialog.db_name.clone(),
-                        spectrum_name: dialog.spectrum_name.clone(),
-                        remark: dialog.remark.clone(),
-                        row_range: range,
-                    });
-                } else {
-                    commands.push(SpectrogramCommand::ExportAccumulated {
-                        db_name: dialog.db_name.clone(),
-                        spectrum_name: dialog.spectrum_name.clone(),
-                        remark: dialog.remark.clone(),
-                    });
-                }
-                false
-            }
-            ModalOutcome::Cancelled => false,
-            ModalOutcome::None => true,
-        };
-
-        if keep_open {
-            self.export_dialog = Some(dialog);
-        }
-    }
     pub(super) fn render_add_roi_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
@@ -218,6 +88,33 @@ impl SpectrogramScreen {
 
         if keep_open {
             self.add_roi_dialog = Some(dialog);
+        }
+    }
+    pub(super) fn render_confirm_clear_rois(
+        &mut self,
+        _spectrogram_manager: &SpectrogramManager,
+        commands: &mut Vec<SpectrogramCommand>,
+        ui: &egui::Ui,
+    ) {
+        if !self.pending_clear_rois_confirm {
+            return;
+        }
+        let outcome = ModalShell::new("sg_clear_rois_confirm", "Clear ROIs")
+            .destructive(true)
+            .primary_label("Yes")
+            .cancel_label(Some("No"))
+            .show(ui, |ui| {
+                ui.label("Clear all spectrogram ROIs?");
+            });
+        match outcome {
+            ModalOutcome::Confirmed => {
+                commands.push(SpectrogramCommand::ClearRois);
+                self.pending_clear_rois_confirm = false;
+            }
+            ModalOutcome::Cancelled => {
+                self.pending_clear_rois_confirm = false;
+            }
+            ModalOutcome::None => {}
         }
     }
     pub(super) fn render_edit_roi_dialog(&mut self, ui: &egui::Ui) {
@@ -309,31 +206,55 @@ impl SpectrogramScreen {
             self.edit_roi_dialog = Some(dialog);
         }
     }
-    pub(super) fn render_confirm_clear_rois(
+    pub(super) fn render_export_dialog(
         &mut self,
-        _spectrogram_manager: &SpectrogramManager,
         commands: &mut Vec<SpectrogramCommand>,
         ui: &egui::Ui,
     ) {
-        if !self.pending_clear_rois_confirm {
+        let Some(mut dialog) = self.export_dialog.take() else {
             return;
-        }
-        let outcome = ModalShell::new("sg_clear_rois_confirm", "Clear ROIs")
-            .destructive(true)
-            .primary_label("Yes")
-            .cancel_label(Some("No"))
+        };
+
+        let outcome = ModalShell::new("sg_export_dialog", "Export Spectrum from Spectrogram")
+            .primary_label("OK")
+            .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
-                ui.label("Clear all spectrogram ROIs?");
+                form_grid(ui, "sg_export_grid", 2, |ui| {
+                    ui.label("Name:");
+                    ui.text_edit_singleline(&mut dialog.spectrum_name);
+                    ui.end_row();
+                    ui.label("Remark:");
+                    ui.text_edit_singleline(&mut dialog.remark);
+                    ui.end_row();
+                });
             });
-        match outcome {
+
+        let keep_open = match outcome {
             ModalOutcome::Confirmed => {
-                commands.push(SpectrogramCommand::ClearRois);
-                self.pending_clear_rois_confirm = false;
+                if dialog.spectrum_name.trim().is_empty() {
+                    self.pending_message = Some("Invalid name".into());
+                } else if let Some(range) = dialog.row_range {
+                    commands.push(SpectrogramCommand::ExportSelection {
+                        db_name: dialog.db_name.clone(),
+                        spectrum_name: dialog.spectrum_name.clone(),
+                        remark: dialog.remark.clone(),
+                        row_range: range,
+                    });
+                } else {
+                    commands.push(SpectrogramCommand::ExportAccumulated {
+                        db_name: dialog.db_name.clone(),
+                        spectrum_name: dialog.spectrum_name.clone(),
+                        remark: dialog.remark.clone(),
+                    });
+                }
+                false
             }
-            ModalOutcome::Cancelled => {
-                self.pending_clear_rois_confirm = false;
-            }
-            ModalOutcome::None => {}
+            ModalOutcome::Cancelled => false,
+            ModalOutcome::None => true,
+        };
+
+        if keep_open {
+            self.export_dialog = Some(dialog);
         }
     }
 
@@ -349,6 +270,85 @@ impl SpectrogramScreen {
             });
         if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
             self.pending_message = None;
+        }
+    }
+    pub(super) fn render_start_dialog(
+        &mut self,
+        commands: &mut Vec<SpectrogramCommand>,
+        ui: &egui::Ui,
+    ) {
+        let Some(mut dialog) = self.start_dialog.take() else {
+            return;
+        };
+        // App fills the device list when it detects the dialog is open;
+        // see the App-side handler for that plumbing.
+
+        let outcome = ModalShell::new("sg_start_dialog", "Start Spectrogram")
+            .primary_label("OK")
+            .cancel_label(Some("Cancel"))
+            .show(ui, |ui| {
+                let em =
+                    (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+                form_grid(ui, "sg_start_grid", 2, |ui| {
+                    ui.label("Instrument:");
+                    luracs_ui_kit::CraftSelect::new("sg_start_device", &dialog.device).show(
+                        ui,
+                        |ui| {
+                            for d in &dialog.devices {
+                                luracs_ui_kit::CraftSelect::option_value(
+                                    ui,
+                                    &mut dialog.device,
+                                    d.clone(),
+                                    d,
+                                );
+                            }
+                        },
+                    );
+                    ui.end_row();
+
+                    ui.label("File name:");
+                    ui.text_edit_singleline(&mut dialog.db_name);
+                    ui.end_row();
+
+                    ui.label("Interval (s):");
+                    luracs_ui_kit::NumberField::new(&mut dialog.interval)
+                        .id_salt("sg_start_interval")
+                        .speed(0.1)
+                        .range(0.001..=1_000_000.0)
+                        .width(110.0 * em)
+                        .show(ui);
+                    ui.end_row();
+
+                    ui.label("Channel trunc:");
+                    ui.horizontal(|ui| {
+                        for &v in &[1usize, 2, 4, 8] {
+                            ui.radio_value(&mut dialog.channel_truncation, v, v.to_string());
+                        }
+                    });
+                    ui.end_row();
+                });
+            });
+
+        let keep_open = match outcome {
+            ModalOutcome::Confirmed => {
+                if !dialog.device.is_empty() {
+                    commands.push(SpectrogramCommand::Start {
+                        db_name: dialog.db_name.replace(':', "-"),
+                        device: dialog.device.clone(),
+                        interval: dialog.interval,
+                        channel_truncation: dialog.channel_truncation,
+                    });
+                    false
+                } else {
+                    true
+                }
+            }
+            ModalOutcome::Cancelled => false,
+            ModalOutcome::None => true,
+        };
+
+        if keep_open {
+            self.start_dialog = Some(dialog);
         }
     }
 }

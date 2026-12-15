@@ -23,6 +23,32 @@ use super::fit_result::{
 use super::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{polyval, searchsorted_left};
 
+const DEFAULT_FIT_TOLERANCE: f64 = 1e-10;
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+const FIT_MAX_ITERATIONS: usize = 200;
+const SQRT_2PI: f64 = 2.506_628_274_631_000_7;
+
+type BackgroundFitResult = (Option<Vec<f64>>, Option<DMatrix<f64>>, usize);
+
+struct ComposedRoiModel {
+    model: Model<f64>,
+    peaks: Vec<PeakHandle>,
+    continuum: ContinuumHandle,
+}
+
+enum ContinuumHandle {
+    None,
+    Linear(Polynomial),
+    Quadratic(Quadratic),
+    Stepped(Polynomial, ErfcStep),
+}
+
+type ExtractedContinuum = (Option<Vec<f64>>, Option<DMatrix<f64>>, usize, Option<f64>);
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -47,15 +73,7 @@ pub enum FitError {
 
 pub type FitterResult<T> = std::result::Result<T, FitError>;
 
-// ---------------------------------------------------------------------------
-// Options, Request & Outcome
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct RoiFitOutcome {
-    pub fits: Vec<Fit>,
-    pub converged: bool,
-}
+type InitialGuesses = (Vec<(f64, f64, f64)>, Vec<(f64, f64)>);
 
 #[derive(Debug, Clone, Copy)]
 pub struct PeakFitOptions {
@@ -72,20 +90,23 @@ pub struct PeakFitOptions {
     pub sigma_prior: Option<(f64, f64)>,
 }
 
-impl Default for PeakFitOptions {
-    fn default() -> Self {
-        Self {
-            fit_type: FitType::Gaussian,
-            weighting: RoiWeighting::Unweighted,
-            scale_covar_chi2: true,
-            bkg_type: BkgType::Linear,
-            bkg_est_channels: 3,
-            continuum_mode: ContinuumMode::Joint,
-            max_iter: FIT_MAX_ITERATIONS,
-            tolerance: DEFAULT_FIT_TOLERANCE,
-            sigma_prior: None,
-        }
-    }
+// ---------------------------------------------------------------------------
+// Composable model builder
+// ---------------------------------------------------------------------------
+
+enum PeakHandle {
+    Gaussian(Gaussian),
+    Bortel(Bortel),
+}
+
+// ---------------------------------------------------------------------------
+// Options, Request & Outcome
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct RoiFitOutcome {
+    pub fits: Vec<Fit>,
+    pub converged: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -98,13 +119,287 @@ pub struct RoiFitRequest<'a> {
     pub options: PeakFitOptions,
 }
 
+/// Convert descending polynomial coefficients `[c_n, ..., c_0]` to pivoted
+/// ascending coefficients `[p0, p1, ...]` around `x0`.
+fn descending_to_pivoted(desc: &[f64], x0: f64) -> Vec<f64> {
+    match desc {
+        [c1, c0] => vec![c1.mul_add(x0, *c0), *c1],
+        [c2, c1, c0] => vec![
+            c2.mul_add(x0, *c1).mul_add(x0, *c0),
+            (2.0 * c2).mul_add(x0, *c1),
+            *c2,
+        ],
+        [c0] => vec![*c0],
+        _ => vec![0.0],
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Entry point
+// Per-peak accounting & uncertainty propagation
 // ---------------------------------------------------------------------------
 
-const FIT_MAX_ITERATIONS: usize = 200;
-const DEFAULT_FIT_TOLERANCE: f64 = 1e-10;
-const SQRT_2PI: f64 = 2.506_628_274_631_000_7;
+#[allow(clippy::too_many_arguments)]
+fn evaluate_fitted_peaks(
+    fit_type: FitType,
+    x_axis: &[f64],
+    y_axis: &[f64],
+    y_axis_uncert: &[f64],
+    x_region: &[f64],
+    bounds: &[(f64, f64)],
+    peak_flat: &[f64],
+    peak_arity: usize,
+    param_cov: &DMatrix<f64>,
+    bkg_coeffs: Option<&[f64]>,
+    bkg_cov: Option<&DMatrix<f64>>,
+    poly_order: usize,
+    cov_is_pivoted: bool,
+    x_mid: f64,
+    step_val: Option<f64>,
+    bkg_est_channels: usize,
+    region_bounds: (f64, f64),
+    quality: FitQuality,
+) -> Vec<Fit> {
+    let (region_min, region_max) = region_bounds;
+    let n_peaks = peak_flat.len() / peak_arity;
+    let mut results = Vec::with_capacity(n_peaks);
+
+    let continuum = match (bkg_coeffs, step_val) {
+        (Some(bc), Some(step)) if bc.len() >= 2 => ContinuumShape::Stepped {
+            linear_coeffs: [bc[0], bc[1]],
+            step,
+            center: peak_flat[1],
+            sigma: peak_flat[2].max(1e-9),
+        },
+        (Some(bc), _) if !bc.is_empty() => ContinuumShape::Polynomial {
+            coeffs: bc.to_vec(),
+        },
+        _ => ContinuumShape::None,
+    };
+
+    for (i, &(bl, bu)) in bounds.iter().take(n_peaks).enumerate() {
+        let lower = bl.min(bu);
+        let upper = bl.max(bu);
+
+        let i0 = searchsorted_left(x_axis, lower);
+        let i1 = searchsorted_left(x_axis, upper);
+        let x_peak = &x_axis[i0..i1];
+        let y_peak = &y_axis[i0..i1];
+
+        let base = i * peak_arity;
+        let peak_slice = &peak_flat[base..base + peak_arity];
+        let errs: Vec<f64> = (0..peak_arity)
+            .map(|k| param_cov[(base + k, base + k)].max(0.0).sqrt())
+            .collect();
+
+        let peak = match fit_type {
+            FitType::SkewedGaussian => PeakShape::SkewedGaussian {
+                area: peak_slice[0],
+                area_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+                tau: peak_slice[3],
+                tau_err: errs[3],
+            },
+            FitType::Gaussian | FitType::None => PeakShape::Gaussian {
+                amplitude: peak_slice[0],
+                amplitude_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+            },
+        };
+
+        let g_arr = peak.eval(x_region);
+        let peak_area: f64 = g_arr.iter().sum();
+
+        // Gradient of peak_area = sum(g_arr) w.r.t. peak_slice
+        let mut grad = DVector::zeros(peak_arity);
+        match fit_type {
+            FitType::Gaussian | FitType::None => {
+                let a = peak_slice[0];
+                let mu = peak_slice[1];
+                let s = peak_slice[2];
+                let inv_s = 1.0 / s;
+                for (&gi, &xi) in g_arr.iter().zip(x_region.iter()) {
+                    let z = (xi - mu) * inv_s;
+                    grad[0] += gi / a;
+                    grad[1] = (gi * z).mul_add(inv_s, grad[1]);
+                    grad[2] = (gi * z * z).mul_add(inv_s, grad[2]);
+                }
+            }
+            FitType::SkewedGaussian => {
+                let mut vals_buf = vec![0.0; x_region.len()];
+                let mut jac_buf = vec![0.0; x_region.len() * 4];
+                let bortel = Bortel::new("b_");
+                bortel.eval_and_jacobian_into(x_region, peak_slice, &mut vals_buf, &mut jac_buf);
+                let m = x_region.len();
+                for k in 0..4 {
+                    grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
+                }
+            }
+        }
+
+        let peak_cov: DMatrix<f64> = param_cov
+            .view((base, base), (peak_arity, peak_arity))
+            .into_owned();
+        let peak_var = (grad.transpose() * &peak_cov * &grad)[(0, 0)];
+        let peak_std = peak_var.max(0.0).sqrt();
+
+        // G, B, N — raw-data sums over the peak window.
+        let g_total: f64 = y_peak.iter().sum();
+        let b_total: f64 = continuum.eval(x_peak).iter().sum();
+        let n_net = g_total - b_total;
+
+        let n_var_stat: f64 = y_axis_uncert[i0..i1].iter().map(|u| u * u).sum();
+        let g_var = n_var_stat;
+
+        let b_var: f64 = match (bkg_coeffs, bkg_cov) {
+            (Some(_), Some(pc)) => {
+                let n_pk = x_peak.len();
+                if cov_is_pivoted {
+                    let mut g_bkg = DVector::zeros(poly_order + 1);
+                    for &xv in x_peak {
+                        let u = xv - x_mid;
+                        let mut pow = 1.0;
+                        for k in 0..=poly_order {
+                            g_bkg[k] += pow;
+                            pow *= u;
+                        }
+                    }
+                    (g_bkg.transpose() * pc * &g_bkg)[(0, 0)]
+                } else {
+                    let mut xp = DMatrix::zeros(n_pk, poly_order + 1);
+                    for ii in 0..n_pk {
+                        for k in 0..=poly_order {
+                            xp[(ii, k)] = x_peak[ii].powi((poly_order - k) as i32);
+                        }
+                    }
+                    let bkg_peak_cov = &xp * pc * xp.transpose();
+                    let ones = DVector::from_element(n_pk, 1.0);
+                    (ones.transpose() * bkg_peak_cov * &ones)[(0, 0)]
+                }
+            }
+            _ => 0.0,
+        };
+
+        let n_uncert = (n_var_stat + b_var).max(0.0).sqrt();
+        let g_err = g_var.max(0.0).sqrt();
+
+        results.push(Fit {
+            region_lower: Some(region_min),
+            region_upper: Some(region_max),
+            lower,
+            upper,
+            peak,
+            continuum: continuum.clone(),
+            quality,
+            bkg_est_channels: bkg_est_channels as i32,
+            g: g_total,
+            b: b_total,
+            n: n_net,
+            peak_area,
+            g_err,
+            b_err: b_var.max(0.0).sqrt(),
+            n_err: n_uncert,
+            peak_area_err: peak_std,
+        });
+    }
+
+    results
+}
+
+fn extract_peaks_and_cov(
+    spec: &ComposedRoiModel,
+    report: &FitReport<f64>,
+    x_region: &[f64],
+    use_joint_continuum: bool,
+    flank_bkg: Option<&[f64]>,
+    flank_poly_cov: Option<&DMatrix<f64>>,
+    poly_order: usize,
+) -> FitterResult<(Vec<f64>, DMatrix<f64>)> {
+    let mut all_names: Vec<String> = Vec::new();
+    let mut flat: Vec<f64> = Vec::new();
+
+    for handle in &spec.peaks {
+        for name in handle.param_names() {
+            let val = report
+                .value(name.as_str())
+                .map_err(|_| FitError::NonPhysical("missing parameter"))?;
+            flat.push(val);
+            all_names.push(name);
+        }
+    }
+
+    let name_refs: Vec<&str> = all_names.iter().map(String::as_str).collect();
+    let mut cov = sub_covariance(report, &name_refs).unwrap_or_else(|| {
+        let mut diag = DMatrix::zeros(flat.len(), flat.len());
+        for (i, name) in all_names.iter().enumerate() {
+            let se = report.stderr(name.as_str()).unwrap_or(0.0);
+            diag[(i, i)] = se * se;
+        }
+        diag
+    });
+
+    // In FlankLocked mode, propagate the flank background covariance into the peak covariance
+    // using the exact compiled rslmfit tape Jacobian (supports both Gaussian and SkewedGaussian).
+    if !use_joint_continuum && let (Some(_), Some(pc)) = (flank_bkg, flank_poly_cov) {
+        cov = propagate_background_covariance(spec, report, x_region, &cov, pc, poly_order)?;
+    }
+
+    Ok((flat, cov))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_and_subtract_background(
+    x_axis: &[f64],
+    y_axis: &[f64],
+    y_axis_uncert: &[f64],
+    uncert_floor: f64,
+    region_min: f64,
+    region_max: f64,
+    x_region: &[f64],
+    y_region: &mut [f64],
+    bkg_type: BkgType,
+    bkg_est_channels: usize,
+) -> FitterResult<BackgroundFitResult> {
+    let order = match bkg_type {
+        BkgType::None => return Ok((None, None, 0)),
+        BkgType::Linear | BkgType::Stepped => 1,
+        BkgType::Quadratic => 2,
+    };
+
+    let i_low = searchsorted_left(x_axis, region_min);
+    let i_high = searchsorted_left(x_axis, region_max);
+
+    let ext_low = (i_low + bkg_est_channels).min(x_axis.len());
+    let ext_high = if i_high >= bkg_est_channels {
+        i_high - bkg_est_channels
+    } else {
+        i_high
+    }
+    .min(x_axis.len().saturating_sub(1));
+
+    let n_flank = (ext_low - i_low) + (i_high.saturating_sub(ext_high));
+    let mut xs = Vec::with_capacity(n_flank);
+    let mut ys = Vec::with_capacity(n_flank);
+    let mut ws = Vec::with_capacity(n_flank);
+
+    for idx in (i_low..ext_low).chain(ext_high..i_high) {
+        xs.push(x_axis[idx]);
+        ys.push(y_axis[idx]);
+        ws.push(1.0 / y_axis_uncert[idx].max(uncert_floor));
+    }
+
+    let poly = polyfit_weighted(&xs, &ys, Some(&ws), order, false)?;
+    for (yi, &xi) in y_region.iter_mut().zip(x_region.iter()) {
+        *yi -= polyval(&poly.coefficients, xi);
+    }
+
+    Ok((Some(poly.coefficients), Some(poly.covariance), order))
+}
 
 pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     let x_axis = req.x_axis;
@@ -449,60 +744,341 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     })
 }
 
+fn initial_peak_guesses(
+    x_region: &[f64],
+    y_net_region: &[f64],
+    y_gross_region: &[f64],
+    bounds: &[(f64, f64)],
+) -> FitterResult<InitialGuesses> {
+    let mut windows: Vec<(f64, f64, usize, usize)> = Vec::with_capacity(bounds.len());
+    for &(l, u) in bounds {
+        let lower = l.min(u);
+        let upper = l.max(u);
+        let pk_lo = searchsorted_left(x_region, lower);
+        let pk_hi = searchsorted_left(x_region, upper);
+        if pk_lo < pk_hi {
+            windows.push((lower, upper, pk_lo, pk_hi));
+        }
+    }
+    if windows.is_empty() {
+        return Err(FitError::InvalidInitialParams);
+    }
+
+    let dx_reg = if x_region.len() >= 2 {
+        ((x_region[x_region.len() - 1] - x_region[0]) / ((x_region.len() - 1) as f64)).max(1e-12)
+    } else {
+        1.0
+    };
+    let min_sigma = (0.25 * dx_reg).max(1e-9);
+
+    let mut guesses: Vec<(f64, f64, f64)> = Vec::with_capacity(windows.len());
+    let mut active_bounds: Vec<(f64, f64)> = Vec::with_capacity(windows.len());
+
+    for (idx_w, &(lower, upper, pk_lo, pk_hi)) in windows.iter().enumerate() {
+        let span = upper - lower;
+        if span <= 0.0 || !span.is_finite() {
+            return Err(FitError::InvalidInitialParams);
+        }
+
+        let x_peak = &x_region[pk_lo..pk_hi];
+        let y_peak = &y_net_region[pk_lo..pk_hi];
+        let y_gross = &y_gross_region[pk_lo..pk_hi];
+        let n_pk = x_peak.len();
+
+        let this_mid = 0.5 * (lower + upper);
+        let shared_left = windows.iter().enumerate().any(|(j, &(ol, ou, _, _))| {
+            j != idx_w && 0.5 * (ol + ou) < this_mid && ou >= 1.5f64.mul_add(-dx_reg, lower)
+        });
+        let shared_right = windows.iter().enumerate().any(|(j, &(ol, ou, _, _))| {
+            j != idx_w && 0.5 * (ol + ou) > this_mid && ol <= 1.5f64.mul_add(dx_reg, upper)
+        });
+
+        let (amax_idx, &amax) = y_peak
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .ok_or(FitError::InvalidInitialParams)?;
+
+        let boundary_trapped =
+            n_pk >= 3 && ((shared_left && amax_idx <= 1) || (shared_right && amax_idx + 2 >= n_pk));
+
+        let (a0, mu0, s0) = if boundary_trapped {
+            let c_lo = usize::from(shared_left).min(n_pk - 1);
+            let c_hi = n_pk.saturating_sub(usize::from(shared_right)).max(c_lo + 1);
+            let (mut wx_sum, mut w_sum) = (0.0_f64, 0.0_f64);
+            for (&xi, &yi) in x_peak[c_lo..c_hi].iter().zip(y_peak[c_lo..c_hi].iter()) {
+                let w = yi.max(0.0);
+                wx_sum = w.mul_add(xi, wx_sum);
+                w_sum += w;
+            }
+            let raw_mu = if w_sum > 0.0 {
+                wx_sum / w_sum
+            } else {
+                this_mid
+            };
+            let mu_seeded = raw_mu.clamp(
+                0.20f64.mul_add(span, lower),
+                (-0.20f64).mul_add(span, upper),
+            );
+            let near_idx = searchsorted_left(x_peak, mu_seeded).min(n_pk - 1);
+            let gross_prom = y_gross.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - y_gross.iter().copied().fold(f64::INFINITY, f64::min);
+            let a_seeded = y_peak[near_idx].max(0.45 * amax).max(0.25 * gross_prom);
+            (a_seeded, mu_seeded, span / 4.0)
+        } else {
+            let max_gross = y_gross.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let min_gross = y_gross.iter().copied().fold(f64::INFINITY, f64::min);
+            let a_net = if amax > 1e-8 {
+                amax
+            } else if max_gross > 1e-8 && (max_gross - min_gross) > 1e-8 {
+                0.5 * (max_gross - min_gross)
+            } else {
+                amax
+            };
+            let sigma_guess = if shared_left || shared_right {
+                span / 4.5
+            } else {
+                span / 6.0
+            };
+            (a_net, x_peak[amax_idx], sigma_guess)
+        };
+
+        let sigma0 = s0.max(min_sigma);
+        if !a0.is_finite() || a0 < 1e-8 || !mu0.is_finite() || !sigma0.is_finite() || sigma0 <= 0.0
+        {
+            return Err(FitError::InvalidInitialParams);
+        }
+
+        guesses.push((a0, mu0, sigma0));
+        active_bounds.push((lower, upper));
+    }
+
+    Ok((guesses, active_bounds))
+}
+
+/// Convert pivoted ascending coefficients `[p0, p1, ...]` around `x0` back to
+/// descending polynomial coefficients `[c_n, ..., c_0]` for `polyval`.
+fn pivoted_to_descending(piv: &[f64], x0: f64) -> Vec<f64> {
+    match piv {
+        [p0, p1] => vec![*p1, (-p1).mul_add(x0, *p0)],
+        [p0, p1, p2] => vec![
+            *p2,
+            (-2.0 * p2).mul_add(x0, *p1),
+            p2.mul_add(x0 * x0, (-p1).mul_add(x0, *p0)),
+        ],
+        [p0] => vec![*p0],
+        _ => vec![0.0],
+    }
+}
+
+fn prepare_fit_data(
+    fg_y_axis: &[f64],
+    fg_live_time: f64,
+    bg_y_axis: Option<&[f64]>,
+    bg_live_time: Option<f64>,
+) -> (Vec<f64>, Vec<f64>) {
+    match (bg_y_axis, bg_live_time) {
+        (Some(bg), Some(bg_lt)) if fg_live_time > 0.0 && bg_lt > 0.0 => {
+            let scale = fg_live_time / bg_lt;
+            let scale_sq = scale * scale;
+            let y: Vec<f64> = fg_y_axis
+                .iter()
+                .zip(bg.iter())
+                .map(|(&f, &b)| b.mul_add(-scale, f))
+                .collect();
+            let u: Vec<f64> = fg_y_axis
+                .iter()
+                .zip(bg.iter())
+                .map(|(&f, &b)| b.max(0.0).mul_add(scale_sq, f.max(0.0)).sqrt())
+                .collect();
+            (y, u)
+        }
+        _ => {
+            let y = fg_y_axis.to_vec();
+            let u: Vec<f64> = y.iter().map(|v| v.max(0.0).sqrt()).collect();
+            (y, u)
+        }
+    }
+}
+
+fn propagate_background_covariance(
+    spec: &ComposedRoiModel,
+    report: &FitReport<f64>,
+    x_region: &[f64],
+    cov: &DMatrix<f64>,
+    pc: &DMatrix<f64>,
+    poly_order: usize,
+) -> FitterResult<DMatrix<f64>> {
+    // Compile an unconstrained copy of the peak-only model at the converged parameters
+    // to obtain the exact physical-parameter Jacobian J = ∂f/∂θ.
+    let mut phys_params = spec
+        .model
+        .make_params()
+        .map_err(|_| FitError::NonPhysical("failed to initialize peak model for propagation"))?;
+    for handle in &spec.peaks {
+        for name in handle.param_names() {
+            let val = report.value(name.as_str()).map_err(|_| {
+                FitError::NonPhysical("missing parameter in background propagation")
+            })?;
+            let entry = phys_params
+                .set(name.as_str(), val)
+                .map_err(|_| FitError::NonPhysical("failed to set parameter in propagation"))?;
+            entry.min = f64::NEG_INFINITY;
+            entry.max = f64::INFINITY;
+            entry.vary = true;
+        }
+    }
+    let compiled = spec
+        .model
+        .compile(&phys_params)
+        .map_err(|_| FitError::NonPhysical("failed to compile model for background propagation"))?;
+    let m = x_region.len();
+    let n_p = compiled.n_free();
+    if n_p != cov.nrows() {
+        return Ok(cov.clone());
+    }
+    let mut scratch = EvalScratch::new(&compiled, m);
+    let (_, jac_flat) = compiled
+        .eval_and_jacobian(&mut scratch, x_region, compiled.initial_phi())
+        .map_err(|_| FitError::NonPhysical("jacobian evaluation failed in propagation"))?;
+    let j = DMatrix::from_fn(m, n_p, |r, c| jac_flat[c * m + r]);
+    let jtj = j.transpose() * &j;
+    let svd = jtj.svd(true, true);
+    let (Some(u), Some(vt)) = (svd.u, svd.v_t) else {
+        return Err(FitError::NonPhysical(
+            "singular jacobian in background propagation",
+        ));
+    };
+    let s = svd.singular_values;
+    let tol = s.iter().copied().fold(0.0_f64, f64::max) * 1e-10;
+    let s_inv = DVector::from_iterator(
+        s.len(),
+        s.iter().map(|&sv| if sv > tol { 1.0 / sv } else { 0.0 }),
+    );
+    let jtj_inv = vt.transpose() * DMatrix::from_diagonal(&s_inv) * u.transpose();
+
+    let mut xr = DMatrix::zeros(m, poly_order + 1);
+    for r in 0..m {
+        for k in 0..=poly_order {
+            xr[(r, k)] = x_region[r].powi((poly_order - k) as i32);
+        }
+    }
+
+    let bkg_cov = &xr * pc * xr.transpose();
+    let cov_background = &jtj_inv * j.transpose() * bkg_cov * &j * &jtj_inv;
+    Ok(cov + cov_background)
+}
+
 // ---------------------------------------------------------------------------
-// Composable model builder
+// Data prep, flank seeding, initial guesses
 // ---------------------------------------------------------------------------
 
-enum PeakHandle {
-    Gaussian(Gaussian),
-    Bortel(Bortel),
-}
-
-impl PeakHandle {
-    fn param_names(&self) -> Vec<String> {
-        match self {
-            Self::Gaussian(g) => vec![
-                g.amplitude().as_str().to_owned(),
-                g.center().as_str().to_owned(),
-                g.sigma().as_str().to_owned(),
-            ],
-            Self::Bortel(b) => vec![
-                b.area().as_str().to_owned(),
-                b.center().as_str().to_owned(),
-                b.sigma().as_str().to_owned(),
-                b.tau().as_str().to_owned(),
-            ],
-        }
-    }
-
-    fn center_name(&self) -> String {
-        match self {
-            Self::Gaussian(g) => g.center().as_str().to_owned(),
-            Self::Bortel(b) => b.center().as_str().to_owned(),
-        }
-    }
-
-    fn sigma_name(&self) -> String {
-        match self {
-            Self::Gaussian(g) => g.sigma().as_str().to_owned(),
-            Self::Bortel(b) => b.sigma().as_str().to_owned(),
-        }
+fn region_uncert_floor(u_region: &[f64]) -> f64 {
+    let max_u = u_region
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(0.0_f64, f64::max);
+    if max_u >= 1.0 {
+        1.0
+    } else if max_u > 0.0 {
+        (0.05 * max_u).max(1e-6)
+    } else {
+        1.0
     }
 }
 
-enum ContinuumHandle {
-    None,
-    Linear(Polynomial),
-    Quadratic(Quadratic),
-    Stepped(Polynomial, ErfcStep),
+fn sub_covariance(report: &FitReport<f64>, names: &[&str]) -> Option<DMatrix<f64>> {
+    let cov = &report.covariance;
+    if cov.nrows() == 0 || cov.ncols() == 0 {
+        return None;
+    }
+    let n = names.len();
+    let mut sub = DMatrix::zeros(n, n);
+    let mut indices = Vec::with_capacity(n);
+    for &name in names {
+        let idx = report.param_names.iter().position(|p| p == name)?;
+        indices.push(idx);
+    }
+    for r in 0..n {
+        for c in 0..n {
+            sub[(r, c)] = cov[(indices[r], indices[c])];
+        }
+    }
+    Some(sub)
 }
 
-type ExtractedContinuum = (Option<Vec<f64>>, Option<DMatrix<f64>>, usize, Option<f64>);
+// ---------------------------------------------------------------------------
+// Validation & covariance extraction
+// ---------------------------------------------------------------------------
 
-struct ComposedRoiModel {
-    model: Model<f64>,
-    peaks: Vec<PeakHandle>,
-    continuum: ContinuumHandle,
+fn validate_report(
+    spec: &ComposedRoiModel,
+    report: &FitReport<f64>,
+    x_region: &[f64],
+    region_bounds: (f64, f64),
+    active_bounds: &[(f64, f64)],
+) -> FitterResult<()> {
+    let (region_min, region_max) = region_bounds;
+    let dx_reg = if x_region.len() >= 2 {
+        ((x_region[x_region.len() - 1] - x_region[0]) / ((x_region.len() - 1) as f64)).max(1e-12)
+    } else {
+        1.0
+    };
+    let min_sigma = 0.6 * dx_reg;
+    let max_sigma = 1.5 * (region_max - region_min).max(dx_reg);
+
+    let mut mus = Vec::with_capacity(spec.peaks.len());
+    for (handle, &(lo, hi)) in spec.peaks.iter().zip(active_bounds.iter()) {
+        let names = handle.param_names();
+        let a = report
+            .value(names[0].as_str())
+            .map_err(|_| FitError::NonPhysical("missing amplitude"))?;
+        let mu = report
+            .value(names[1].as_str())
+            .map_err(|_| FitError::NonPhysical("missing center"))?;
+        let sigma = report
+            .value(names[2].as_str())
+            .map_err(|_| FitError::NonPhysical("missing sigma"))?;
+
+        if !a.is_finite() || a <= 0.0 {
+            return Err(FitError::NonPhysical("non-positive amplitude"));
+        }
+        if !mu.is_finite() || mu < region_min || mu > region_max {
+            return Err(FitError::NonPhysical("centroid outside fit region"));
+        }
+        if !sigma.is_finite() || sigma < min_sigma || sigma > max_sigma {
+            return Err(FitError::NonPhysical("non-physical width"));
+        }
+        let margin = 0.25 * (hi - lo).max(dx_reg);
+        if active_bounds.len() > 1 && (mu < lo - margin || mu > hi + margin) {
+            return Err(FitError::NonPhysical("multiplet centroid escaped sub-ROI"));
+        }
+        mus.push(mu);
+    }
+
+    // Reject collapsed multiplet centroids (two peaks merged onto one line)
+    for i in 0..mus.len() {
+        for j in (i + 1)..mus.len() {
+            if (mus[i] - mus[j]).abs() < 0.25 * dx_reg {
+                return Err(FitError::NonPhysical("collapsed multiplet centroids"));
+            }
+        }
+    }
+
+    // Verify finite positive diagonal variances for peak parameters
+    for handle in &spec.peaks {
+        for name in handle.param_names() {
+            let se = report
+                .stderr(name.as_str())
+                .map_err(|_| FitError::NonPhysical("missing covariance"))?;
+            if !se.is_finite() {
+                return Err(FitError::NonPhysical("non-finite parameter stderr"));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 impl ComposedRoiModel {
@@ -557,6 +1133,38 @@ impl ComposedRoiModel {
             model,
             peaks,
             continuum,
+        }
+    }
+
+    fn extract_continuum(&self, report: &FitReport<f64>, x_mid: f64) -> ExtractedContinuum {
+        match &self.continuum {
+            ContinuumHandle::None => (None, None, 0, None),
+            ContinuumHandle::Linear(lin) => {
+                let c0 = report.value(lin.coeff(0)).unwrap_or(0.0);
+                let c1 = report.value(lin.coeff(1)).unwrap_or(0.0);
+                let coeffs = pivoted_to_descending(&[c0, c1], x_mid);
+                let cov = sub_covariance(report, &[lin.coeff(0).as_str(), lin.coeff(1).as_str()]);
+                (Some(coeffs), cov, 1, None)
+            }
+            ContinuumHandle::Quadratic(quad) => {
+                let c0 = report.value(quad.c0()).unwrap_or(0.0);
+                let c1 = report.value(quad.c1()).unwrap_or(0.0);
+                let c2 = report.value(quad.c2()).unwrap_or(0.0);
+                let coeffs = pivoted_to_descending(&[c0, c1, c2], x_mid);
+                let cov = sub_covariance(
+                    report,
+                    &[quad.c0().as_str(), quad.c1().as_str(), quad.c2().as_str()],
+                );
+                (Some(coeffs), cov, 2, None)
+            }
+            ContinuumHandle::Stepped(lin, step) => {
+                let c0 = report.value(lin.coeff(0)).unwrap_or(0.0);
+                let c1 = report.value(lin.coeff(1)).unwrap_or(0.0);
+                let s_val = report.value(step.step()).unwrap_or(0.0);
+                let coeffs = pivoted_to_descending(&[c0, c1], x_mid);
+                let cov = sub_covariance(report, &[lin.coeff(0).as_str(), lin.coeff(1).as_str()]);
+                (Some(coeffs), cov, 1, Some(s_val))
+            }
         }
     }
 
@@ -769,661 +1377,54 @@ impl ComposedRoiModel {
 
         Ok(params)
     }
+}
 
-    fn extract_continuum(&self, report: &FitReport<f64>, x_mid: f64) -> ExtractedContinuum {
-        match &self.continuum {
-            ContinuumHandle::None => (None, None, 0, None),
-            ContinuumHandle::Linear(lin) => {
-                let c0 = report.value(lin.coeff(0)).unwrap_or(0.0);
-                let c1 = report.value(lin.coeff(1)).unwrap_or(0.0);
-                let coeffs = pivoted_to_descending(&[c0, c1], x_mid);
-                let cov = sub_covariance(report, &[lin.coeff(0).as_str(), lin.coeff(1).as_str()]);
-                (Some(coeffs), cov, 1, None)
-            }
-            ContinuumHandle::Quadratic(quad) => {
-                let c0 = report.value(quad.c0()).unwrap_or(0.0);
-                let c1 = report.value(quad.c1()).unwrap_or(0.0);
-                let c2 = report.value(quad.c2()).unwrap_or(0.0);
-                let coeffs = pivoted_to_descending(&[c0, c1, c2], x_mid);
-                let cov = sub_covariance(
-                    report,
-                    &[quad.c0().as_str(), quad.c1().as_str(), quad.c2().as_str()],
-                );
-                (Some(coeffs), cov, 2, None)
-            }
-            ContinuumHandle::Stepped(lin, step) => {
-                let c0 = report.value(lin.coeff(0)).unwrap_or(0.0);
-                let c1 = report.value(lin.coeff(1)).unwrap_or(0.0);
-                let s_val = report.value(step.step()).unwrap_or(0.0);
-                let coeffs = pivoted_to_descending(&[c0, c1], x_mid);
-                let cov = sub_covariance(report, &[lin.coeff(0).as_str(), lin.coeff(1).as_str()]);
-                (Some(coeffs), cov, 1, Some(s_val))
-            }
+impl Default for PeakFitOptions {
+    fn default() -> Self {
+        Self {
+            fit_type: FitType::Gaussian,
+            weighting: RoiWeighting::Unweighted,
+            scale_covar_chi2: true,
+            bkg_type: BkgType::Linear,
+            bkg_est_channels: 3,
+            continuum_mode: ContinuumMode::Joint,
+            max_iter: FIT_MAX_ITERATIONS,
+            tolerance: DEFAULT_FIT_TOLERANCE,
+            sigma_prior: None,
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// Validation & covariance extraction
-// ---------------------------------------------------------------------------
-
-fn validate_report(
-    spec: &ComposedRoiModel,
-    report: &FitReport<f64>,
-    x_region: &[f64],
-    region_bounds: (f64, f64),
-    active_bounds: &[(f64, f64)],
-) -> FitterResult<()> {
-    let (region_min, region_max) = region_bounds;
-    let dx_reg = if x_region.len() >= 2 {
-        ((x_region[x_region.len() - 1] - x_region[0]) / ((x_region.len() - 1) as f64)).max(1e-12)
-    } else {
-        1.0
-    };
-    let min_sigma = 0.6 * dx_reg;
-    let max_sigma = 1.5 * (region_max - region_min).max(dx_reg);
-
-    let mut mus = Vec::with_capacity(spec.peaks.len());
-    for (handle, &(lo, hi)) in spec.peaks.iter().zip(active_bounds.iter()) {
-        let names = handle.param_names();
-        let a = report
-            .value(names[0].as_str())
-            .map_err(|_| FitError::NonPhysical("missing amplitude"))?;
-        let mu = report
-            .value(names[1].as_str())
-            .map_err(|_| FitError::NonPhysical("missing center"))?;
-        let sigma = report
-            .value(names[2].as_str())
-            .map_err(|_| FitError::NonPhysical("missing sigma"))?;
-
-        if !a.is_finite() || a <= 0.0 {
-            return Err(FitError::NonPhysical("non-positive amplitude"));
-        }
-        if !mu.is_finite() || mu < region_min || mu > region_max {
-            return Err(FitError::NonPhysical("centroid outside fit region"));
-        }
-        if !sigma.is_finite() || sigma < min_sigma || sigma > max_sigma {
-            return Err(FitError::NonPhysical("non-physical width"));
-        }
-        let margin = 0.25 * (hi - lo).max(dx_reg);
-        if active_bounds.len() > 1 && (mu < lo - margin || mu > hi + margin) {
-            return Err(FitError::NonPhysical("multiplet centroid escaped sub-ROI"));
-        }
-        mus.push(mu);
-    }
-
-    // Reject collapsed multiplet centroids (two peaks merged onto one line)
-    for i in 0..mus.len() {
-        for j in (i + 1)..mus.len() {
-            if (mus[i] - mus[j]).abs() < 0.25 * dx_reg {
-                return Err(FitError::NonPhysical("collapsed multiplet centroids"));
-            }
+impl PeakHandle {
+    fn center_name(&self) -> String {
+        match self {
+            Self::Gaussian(g) => g.center().as_str().to_owned(),
+            Self::Bortel(b) => b.center().as_str().to_owned(),
         }
     }
 
-    // Verify finite positive diagonal variances for peak parameters
-    for handle in &spec.peaks {
-        for name in handle.param_names() {
-            let se = report
-                .stderr(name.as_str())
-                .map_err(|_| FitError::NonPhysical("missing covariance"))?;
-            if !se.is_finite() {
-                return Err(FitError::NonPhysical("non-finite parameter stderr"));
-            }
+    fn param_names(&self) -> Vec<String> {
+        match self {
+            Self::Gaussian(g) => vec![
+                g.amplitude().as_str().to_owned(),
+                g.center().as_str().to_owned(),
+                g.sigma().as_str().to_owned(),
+            ],
+            Self::Bortel(b) => vec![
+                b.area().as_str().to_owned(),
+                b.center().as_str().to_owned(),
+                b.sigma().as_str().to_owned(),
+                b.tau().as_str().to_owned(),
+            ],
         }
     }
 
-    Ok(())
-}
-
-fn sub_covariance(report: &FitReport<f64>, names: &[&str]) -> Option<DMatrix<f64>> {
-    let cov = &report.covariance;
-    if cov.nrows() == 0 || cov.ncols() == 0 {
-        return None;
-    }
-    let n = names.len();
-    let mut sub = DMatrix::zeros(n, n);
-    let mut indices = Vec::with_capacity(n);
-    for &name in names {
-        let idx = report.param_names.iter().position(|p| p == name)?;
-        indices.push(idx);
-    }
-    for r in 0..n {
-        for c in 0..n {
-            sub[(r, c)] = cov[(indices[r], indices[c])];
+    fn sigma_name(&self) -> String {
+        match self {
+            Self::Gaussian(g) => g.sigma().as_str().to_owned(),
+            Self::Bortel(b) => b.sigma().as_str().to_owned(),
         }
     }
-    Some(sub)
-}
-
-fn extract_peaks_and_cov(
-    spec: &ComposedRoiModel,
-    report: &FitReport<f64>,
-    x_region: &[f64],
-    use_joint_continuum: bool,
-    flank_bkg: Option<&[f64]>,
-    flank_poly_cov: Option<&DMatrix<f64>>,
-    poly_order: usize,
-) -> FitterResult<(Vec<f64>, DMatrix<f64>)> {
-    let mut all_names: Vec<String> = Vec::new();
-    let mut flat: Vec<f64> = Vec::new();
-
-    for handle in &spec.peaks {
-        for name in handle.param_names() {
-            let val = report
-                .value(name.as_str())
-                .map_err(|_| FitError::NonPhysical("missing parameter"))?;
-            flat.push(val);
-            all_names.push(name);
-        }
-    }
-
-    let name_refs: Vec<&str> = all_names.iter().map(String::as_str).collect();
-    let mut cov = sub_covariance(report, &name_refs).unwrap_or_else(|| {
-        let mut diag = DMatrix::zeros(flat.len(), flat.len());
-        for (i, name) in all_names.iter().enumerate() {
-            let se = report.stderr(name.as_str()).unwrap_or(0.0);
-            diag[(i, i)] = se * se;
-        }
-        diag
-    });
-
-    // In FlankLocked mode, propagate the flank background covariance into the peak covariance
-    // using the exact compiled rslmfit tape Jacobian (supports both Gaussian and SkewedGaussian).
-    if !use_joint_continuum && let (Some(_), Some(pc)) = (flank_bkg, flank_poly_cov) {
-        cov = propagate_background_covariance(spec, report, x_region, &cov, pc, poly_order)?;
-    }
-
-    Ok((flat, cov))
-}
-
-fn propagate_background_covariance(
-    spec: &ComposedRoiModel,
-    report: &FitReport<f64>,
-    x_region: &[f64],
-    cov: &DMatrix<f64>,
-    pc: &DMatrix<f64>,
-    poly_order: usize,
-) -> FitterResult<DMatrix<f64>> {
-    // Compile an unconstrained copy of the peak-only model at the converged parameters
-    // to obtain the exact physical-parameter Jacobian J = ∂f/∂θ.
-    let mut phys_params = spec
-        .model
-        .make_params()
-        .map_err(|_| FitError::NonPhysical("failed to initialize peak model for propagation"))?;
-    for handle in &spec.peaks {
-        for name in handle.param_names() {
-            let val = report.value(name.as_str()).map_err(|_| {
-                FitError::NonPhysical("missing parameter in background propagation")
-            })?;
-            let entry = phys_params
-                .set(name.as_str(), val)
-                .map_err(|_| FitError::NonPhysical("failed to set parameter in propagation"))?;
-            entry.min = f64::NEG_INFINITY;
-            entry.max = f64::INFINITY;
-            entry.vary = true;
-        }
-    }
-    let compiled = spec
-        .model
-        .compile(&phys_params)
-        .map_err(|_| FitError::NonPhysical("failed to compile model for background propagation"))?;
-    let m = x_region.len();
-    let n_p = compiled.n_free();
-    if n_p != cov.nrows() {
-        return Ok(cov.clone());
-    }
-    let mut scratch = EvalScratch::new(&compiled, m);
-    let (_, jac_flat) = compiled
-        .eval_and_jacobian(&mut scratch, x_region, compiled.initial_phi())
-        .map_err(|_| FitError::NonPhysical("jacobian evaluation failed in propagation"))?;
-    let j = DMatrix::from_fn(m, n_p, |r, c| jac_flat[c * m + r]);
-    let jtj = j.transpose() * &j;
-    let svd = jtj.svd(true, true);
-    let (Some(u), Some(vt)) = (svd.u, svd.v_t) else {
-        return Err(FitError::NonPhysical(
-            "singular jacobian in background propagation",
-        ));
-    };
-    let s = svd.singular_values;
-    let tol = s.iter().copied().fold(0.0_f64, f64::max) * 1e-10;
-    let s_inv = DVector::from_iterator(
-        s.len(),
-        s.iter().map(|&sv| if sv > tol { 1.0 / sv } else { 0.0 }),
-    );
-    let jtj_inv = vt.transpose() * DMatrix::from_diagonal(&s_inv) * u.transpose();
-
-    let mut xr = DMatrix::zeros(m, poly_order + 1);
-    for r in 0..m {
-        for k in 0..=poly_order {
-            xr[(r, k)] = x_region[r].powi((poly_order - k) as i32);
-        }
-    }
-
-    let bkg_cov = &xr * pc * xr.transpose();
-    let cov_background = &jtj_inv * j.transpose() * bkg_cov * &j * &jtj_inv;
-    Ok(cov + cov_background)
-}
-
-// ---------------------------------------------------------------------------
-// Data prep, flank seeding, initial guesses
-// ---------------------------------------------------------------------------
-
-fn region_uncert_floor(u_region: &[f64]) -> f64 {
-    let max_u = u_region
-        .iter()
-        .copied()
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .fold(0.0_f64, f64::max);
-    if max_u >= 1.0 {
-        1.0
-    } else if max_u > 0.0 {
-        (0.05 * max_u).max(1e-6)
-    } else {
-        1.0
-    }
-}
-
-fn prepare_fit_data(
-    fg_y_axis: &[f64],
-    fg_live_time: f64,
-    bg_y_axis: Option<&[f64]>,
-    bg_live_time: Option<f64>,
-) -> (Vec<f64>, Vec<f64>) {
-    match (bg_y_axis, bg_live_time) {
-        (Some(bg), Some(bg_lt)) if fg_live_time > 0.0 && bg_lt > 0.0 => {
-            let scale = fg_live_time / bg_lt;
-            let scale_sq = scale * scale;
-            let y: Vec<f64> = fg_y_axis
-                .iter()
-                .zip(bg.iter())
-                .map(|(&f, &b)| b.mul_add(-scale, f))
-                .collect();
-            let u: Vec<f64> = fg_y_axis
-                .iter()
-                .zip(bg.iter())
-                .map(|(&f, &b)| b.max(0.0).mul_add(scale_sq, f.max(0.0)).sqrt())
-                .collect();
-            (y, u)
-        }
-        _ => {
-            let y = fg_y_axis.to_vec();
-            let u: Vec<f64> = y.iter().map(|v| v.max(0.0).sqrt()).collect();
-            (y, u)
-        }
-    }
-}
-
-type InitialGuesses = (Vec<(f64, f64, f64)>, Vec<(f64, f64)>);
-
-fn initial_peak_guesses(
-    x_region: &[f64],
-    y_net_region: &[f64],
-    y_gross_region: &[f64],
-    bounds: &[(f64, f64)],
-) -> FitterResult<InitialGuesses> {
-    let mut windows: Vec<(f64, f64, usize, usize)> = Vec::with_capacity(bounds.len());
-    for &(l, u) in bounds {
-        let lower = l.min(u);
-        let upper = l.max(u);
-        let pk_lo = searchsorted_left(x_region, lower);
-        let pk_hi = searchsorted_left(x_region, upper);
-        if pk_lo < pk_hi {
-            windows.push((lower, upper, pk_lo, pk_hi));
-        }
-    }
-    if windows.is_empty() {
-        return Err(FitError::InvalidInitialParams);
-    }
-
-    let dx_reg = if x_region.len() >= 2 {
-        ((x_region[x_region.len() - 1] - x_region[0]) / ((x_region.len() - 1) as f64)).max(1e-12)
-    } else {
-        1.0
-    };
-    let min_sigma = (0.25 * dx_reg).max(1e-9);
-
-    let mut guesses: Vec<(f64, f64, f64)> = Vec::with_capacity(windows.len());
-    let mut active_bounds: Vec<(f64, f64)> = Vec::with_capacity(windows.len());
-
-    for (idx_w, &(lower, upper, pk_lo, pk_hi)) in windows.iter().enumerate() {
-        let span = upper - lower;
-        if span <= 0.0 || !span.is_finite() {
-            return Err(FitError::InvalidInitialParams);
-        }
-
-        let x_peak = &x_region[pk_lo..pk_hi];
-        let y_peak = &y_net_region[pk_lo..pk_hi];
-        let y_gross = &y_gross_region[pk_lo..pk_hi];
-        let n_pk = x_peak.len();
-
-        let this_mid = 0.5 * (lower + upper);
-        let shared_left = windows.iter().enumerate().any(|(j, &(ol, ou, _, _))| {
-            j != idx_w && 0.5 * (ol + ou) < this_mid && ou >= 1.5f64.mul_add(-dx_reg, lower)
-        });
-        let shared_right = windows.iter().enumerate().any(|(j, &(ol, ou, _, _))| {
-            j != idx_w && 0.5 * (ol + ou) > this_mid && ol <= 1.5f64.mul_add(dx_reg, upper)
-        });
-
-        let (amax_idx, &amax) = y_peak
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .ok_or(FitError::InvalidInitialParams)?;
-
-        let boundary_trapped =
-            n_pk >= 3 && ((shared_left && amax_idx <= 1) || (shared_right && amax_idx + 2 >= n_pk));
-
-        let (a0, mu0, s0) = if boundary_trapped {
-            let c_lo = usize::from(shared_left).min(n_pk - 1);
-            let c_hi = n_pk.saturating_sub(usize::from(shared_right)).max(c_lo + 1);
-            let (mut wx_sum, mut w_sum) = (0.0_f64, 0.0_f64);
-            for (&xi, &yi) in x_peak[c_lo..c_hi].iter().zip(y_peak[c_lo..c_hi].iter()) {
-                let w = yi.max(0.0);
-                wx_sum = w.mul_add(xi, wx_sum);
-                w_sum += w;
-            }
-            let raw_mu = if w_sum > 0.0 {
-                wx_sum / w_sum
-            } else {
-                this_mid
-            };
-            let mu_seeded = raw_mu.clamp(
-                0.20f64.mul_add(span, lower),
-                (-0.20f64).mul_add(span, upper),
-            );
-            let near_idx = searchsorted_left(x_peak, mu_seeded).min(n_pk - 1);
-            let gross_prom = y_gross.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-                - y_gross.iter().copied().fold(f64::INFINITY, f64::min);
-            let a_seeded = y_peak[near_idx].max(0.45 * amax).max(0.25 * gross_prom);
-            (a_seeded, mu_seeded, span / 4.0)
-        } else {
-            let max_gross = y_gross.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let min_gross = y_gross.iter().copied().fold(f64::INFINITY, f64::min);
-            let a_net = if amax > 1e-8 {
-                amax
-            } else if max_gross > 1e-8 && (max_gross - min_gross) > 1e-8 {
-                0.5 * (max_gross - min_gross)
-            } else {
-                amax
-            };
-            let sigma_guess = if shared_left || shared_right {
-                span / 4.5
-            } else {
-                span / 6.0
-            };
-            (a_net, x_peak[amax_idx], sigma_guess)
-        };
-
-        let sigma0 = s0.max(min_sigma);
-        if !a0.is_finite() || a0 < 1e-8 || !mu0.is_finite() || !sigma0.is_finite() || sigma0 <= 0.0
-        {
-            return Err(FitError::InvalidInitialParams);
-        }
-
-        guesses.push((a0, mu0, sigma0));
-        active_bounds.push((lower, upper));
-    }
-
-    Ok((guesses, active_bounds))
-}
-
-type BackgroundFitResult = (Option<Vec<f64>>, Option<DMatrix<f64>>, usize);
-
-#[allow(clippy::too_many_arguments)]
-fn fit_and_subtract_background(
-    x_axis: &[f64],
-    y_axis: &[f64],
-    y_axis_uncert: &[f64],
-    uncert_floor: f64,
-    region_min: f64,
-    region_max: f64,
-    x_region: &[f64],
-    y_region: &mut [f64],
-    bkg_type: BkgType,
-    bkg_est_channels: usize,
-) -> FitterResult<BackgroundFitResult> {
-    let order = match bkg_type {
-        BkgType::None => return Ok((None, None, 0)),
-        BkgType::Linear | BkgType::Stepped => 1,
-        BkgType::Quadratic => 2,
-    };
-
-    let i_low = searchsorted_left(x_axis, region_min);
-    let i_high = searchsorted_left(x_axis, region_max);
-
-    let ext_low = (i_low + bkg_est_channels).min(x_axis.len());
-    let ext_high = if i_high >= bkg_est_channels {
-        i_high - bkg_est_channels
-    } else {
-        i_high
-    }
-    .min(x_axis.len().saturating_sub(1));
-
-    let n_flank = (ext_low - i_low) + (i_high.saturating_sub(ext_high));
-    let mut xs = Vec::with_capacity(n_flank);
-    let mut ys = Vec::with_capacity(n_flank);
-    let mut ws = Vec::with_capacity(n_flank);
-
-    for idx in (i_low..ext_low).chain(ext_high..i_high) {
-        xs.push(x_axis[idx]);
-        ys.push(y_axis[idx]);
-        ws.push(1.0 / y_axis_uncert[idx].max(uncert_floor));
-    }
-
-    let poly = polyfit_weighted(&xs, &ys, Some(&ws), order, false)?;
-    for (yi, &xi) in y_region.iter_mut().zip(x_region.iter()) {
-        *yi -= polyval(&poly.coefficients, xi);
-    }
-
-    Ok((Some(poly.coefficients), Some(poly.covariance), order))
-}
-
-/// Convert descending polynomial coefficients `[c_n, ..., c_0]` to pivoted
-/// ascending coefficients `[p0, p1, ...]` around `x0`.
-fn descending_to_pivoted(desc: &[f64], x0: f64) -> Vec<f64> {
-    match desc {
-        [c1, c0] => vec![c1.mul_add(x0, *c0), *c1],
-        [c2, c1, c0] => vec![
-            c2.mul_add(x0, *c1).mul_add(x0, *c0),
-            (2.0 * c2).mul_add(x0, *c1),
-            *c2,
-        ],
-        [c0] => vec![*c0],
-        _ => vec![0.0],
-    }
-}
-
-/// Convert pivoted ascending coefficients `[p0, p1, ...]` around `x0` back to
-/// descending polynomial coefficients `[c_n, ..., c_0]` for `polyval`.
-fn pivoted_to_descending(piv: &[f64], x0: f64) -> Vec<f64> {
-    match piv {
-        [p0, p1] => vec![*p1, (-p1).mul_add(x0, *p0)],
-        [p0, p1, p2] => vec![
-            *p2,
-            (-2.0 * p2).mul_add(x0, *p1),
-            p2.mul_add(x0 * x0, (-p1).mul_add(x0, *p0)),
-        ],
-        [p0] => vec![*p0],
-        _ => vec![0.0],
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Per-peak accounting & uncertainty propagation
-// ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn evaluate_fitted_peaks(
-    fit_type: FitType,
-    x_axis: &[f64],
-    y_axis: &[f64],
-    y_axis_uncert: &[f64],
-    x_region: &[f64],
-    bounds: &[(f64, f64)],
-    peak_flat: &[f64],
-    peak_arity: usize,
-    param_cov: &DMatrix<f64>,
-    bkg_coeffs: Option<&[f64]>,
-    bkg_cov: Option<&DMatrix<f64>>,
-    poly_order: usize,
-    cov_is_pivoted: bool,
-    x_mid: f64,
-    step_val: Option<f64>,
-    bkg_est_channels: usize,
-    region_bounds: (f64, f64),
-    quality: FitQuality,
-) -> Vec<Fit> {
-    let (region_min, region_max) = region_bounds;
-    let n_peaks = peak_flat.len() / peak_arity;
-    let mut results = Vec::with_capacity(n_peaks);
-
-    let continuum = match (bkg_coeffs, step_val) {
-        (Some(bc), Some(step)) if bc.len() >= 2 => ContinuumShape::Stepped {
-            linear_coeffs: [bc[0], bc[1]],
-            step,
-            center: peak_flat[1],
-            sigma: peak_flat[2].max(1e-9),
-        },
-        (Some(bc), _) if !bc.is_empty() => ContinuumShape::Polynomial {
-            coeffs: bc.to_vec(),
-        },
-        _ => ContinuumShape::None,
-    };
-
-    for (i, &(bl, bu)) in bounds.iter().take(n_peaks).enumerate() {
-        let lower = bl.min(bu);
-        let upper = bl.max(bu);
-
-        let i0 = searchsorted_left(x_axis, lower);
-        let i1 = searchsorted_left(x_axis, upper);
-        let x_peak = &x_axis[i0..i1];
-        let y_peak = &y_axis[i0..i1];
-
-        let base = i * peak_arity;
-        let peak_slice = &peak_flat[base..base + peak_arity];
-        let errs: Vec<f64> = (0..peak_arity)
-            .map(|k| param_cov[(base + k, base + k)].max(0.0).sqrt())
-            .collect();
-
-        let peak = match fit_type {
-            FitType::SkewedGaussian => PeakShape::SkewedGaussian {
-                area: peak_slice[0],
-                area_err: errs[0],
-                center: peak_slice[1],
-                center_err: errs[1],
-                sigma: peak_slice[2],
-                sigma_err: errs[2],
-                tau: peak_slice[3],
-                tau_err: errs[3],
-            },
-            FitType::Gaussian | FitType::None => PeakShape::Gaussian {
-                amplitude: peak_slice[0],
-                amplitude_err: errs[0],
-                center: peak_slice[1],
-                center_err: errs[1],
-                sigma: peak_slice[2],
-                sigma_err: errs[2],
-            },
-        };
-
-        let g_arr = peak.eval(x_region);
-        let peak_area: f64 = g_arr.iter().sum();
-
-        // Gradient of peak_area = sum(g_arr) w.r.t. peak_slice
-        let mut grad = DVector::zeros(peak_arity);
-        match fit_type {
-            FitType::Gaussian | FitType::None => {
-                let a = peak_slice[0];
-                let mu = peak_slice[1];
-                let s = peak_slice[2];
-                let inv_s = 1.0 / s;
-                for (&gi, &xi) in g_arr.iter().zip(x_region.iter()) {
-                    let z = (xi - mu) * inv_s;
-                    grad[0] += gi / a;
-                    grad[1] = (gi * z).mul_add(inv_s, grad[1]);
-                    grad[2] = (gi * z * z).mul_add(inv_s, grad[2]);
-                }
-            }
-            FitType::SkewedGaussian => {
-                let mut vals_buf = vec![0.0; x_region.len()];
-                let mut jac_buf = vec![0.0; x_region.len() * 4];
-                let bortel = Bortel::new("b_");
-                bortel.eval_and_jacobian_into(x_region, peak_slice, &mut vals_buf, &mut jac_buf);
-                let m = x_region.len();
-                for k in 0..4 {
-                    grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
-                }
-            }
-        }
-
-        let peak_cov: DMatrix<f64> = param_cov
-            .view((base, base), (peak_arity, peak_arity))
-            .into_owned();
-        let peak_var = (grad.transpose() * &peak_cov * &grad)[(0, 0)];
-        let peak_std = peak_var.max(0.0).sqrt();
-
-        // G, B, N — raw-data sums over the peak window.
-        let g_total: f64 = y_peak.iter().sum();
-        let b_total: f64 = continuum.eval(x_peak).iter().sum();
-        let n_net = g_total - b_total;
-
-        let n_var_stat: f64 = y_axis_uncert[i0..i1].iter().map(|u| u * u).sum();
-        let g_var = n_var_stat;
-
-        let b_var: f64 = match (bkg_coeffs, bkg_cov) {
-            (Some(_), Some(pc)) => {
-                let n_pk = x_peak.len();
-                if cov_is_pivoted {
-                    let mut g_bkg = DVector::zeros(poly_order + 1);
-                    for &xv in x_peak {
-                        let u = xv - x_mid;
-                        let mut pow = 1.0;
-                        for k in 0..=poly_order {
-                            g_bkg[k] += pow;
-                            pow *= u;
-                        }
-                    }
-                    (g_bkg.transpose() * pc * &g_bkg)[(0, 0)]
-                } else {
-                    let mut xp = DMatrix::zeros(n_pk, poly_order + 1);
-                    for ii in 0..n_pk {
-                        for k in 0..=poly_order {
-                            xp[(ii, k)] = x_peak[ii].powi((poly_order - k) as i32);
-                        }
-                    }
-                    let bkg_peak_cov = &xp * pc * xp.transpose();
-                    let ones = DVector::from_element(n_pk, 1.0);
-                    (ones.transpose() * bkg_peak_cov * &ones)[(0, 0)]
-                }
-            }
-            _ => 0.0,
-        };
-
-        let n_uncert = (n_var_stat + b_var).max(0.0).sqrt();
-        let g_err = g_var.max(0.0).sqrt();
-
-        results.push(Fit {
-            region_lower: Some(region_min),
-            region_upper: Some(region_max),
-            lower,
-            upper,
-            peak,
-            continuum: continuum.clone(),
-            quality,
-            bkg_est_channels: bkg_est_channels as i32,
-            g: g_total,
-            b: b_total,
-            n: n_net,
-            peak_area,
-            g_err,
-            b_err: b_var.max(0.0).sqrt(),
-            n_err: n_uncert,
-            peak_area_err: peak_std,
-        });
-    }
-
-    results
 }
 
 // ---------------------------------------------------------------------------
@@ -1591,46 +1592,6 @@ mod tests {
     }
 
     #[test]
-    fn test_narrow_hpge_peak_and_mev_axis_sigma_guess() {
-        let x_ch: Vec<f64> = (0..40).map(f64::from).collect();
-        let sigma_ch = 0.9_f64;
-        let fg_ch: Vec<f64> = x_ch
-            .iter()
-            .map(|&xi| {
-                let z = (xi - 20.0) / sigma_ch;
-                800.0f64.mul_add((-0.5 * z * z).exp(), 15.0)
-            })
-            .collect();
-        let opts = PeakFitOptions {
-            weighting: RoiWeighting::PoissonSigma,
-            scale_covar_chi2: false,
-            bkg_type: BkgType::Linear,
-            bkg_est_channels: 3,
-            ..PeakFitOptions::default()
-        };
-        let out_ch = fit_roi_peaks(&req(&x_ch, &fg_ch, 100.0, None, &[(15.0, 25.0)], opts))
-            .expect("narrow HPGe peak should converge");
-        assert!((out_ch.fits[0].mu() - 20.0).abs() < 0.05);
-        assert!((out_ch.fits[0].sigma() - sigma_ch).abs() < 0.05);
-
-        let dx_mev = 1.8e-4_f64;
-        let x_mev: Vec<f64> = (0..40).map(|i| f64::from(i).mul_add(dx_mev, 0.5)).collect();
-        let mu_mev = x_mev[20];
-        let sigma_mev = sigma_ch * dx_mev;
-        let out_mev = fit_roi_peaks(&req(
-            &x_mev,
-            &fg_ch,
-            100.0,
-            None,
-            &[(x_mev[15], x_mev[25])],
-            opts,
-        ))
-        .expect("MeV-calibrated narrow HPGe peak should converge");
-        assert!((out_mev.fits[0].mu() - mu_mev).abs() < 0.05 * dx_mev);
-        assert!((out_mev.fits[0].sigma() - sigma_mev).abs() < 0.05 * sigma_mev);
-    }
-
-    #[test]
     fn test_high_continuum_peak_with_poisson_weights_and_negative_net_wings() {
         let x: Vec<f64> = (0..60).map(f64::from).collect();
         let offsets = [-55.0_f64, 48.0, -62.0, 58.0, -45.0, 51.0];
@@ -1689,6 +1650,94 @@ mod tests {
     }
 
     #[test]
+    fn test_narrow_hpge_peak_and_mev_axis_sigma_guess() {
+        let x_ch: Vec<f64> = (0..40).map(f64::from).collect();
+        let sigma_ch = 0.9_f64;
+        let fg_ch: Vec<f64> = x_ch
+            .iter()
+            .map(|&xi| {
+                let z = (xi - 20.0) / sigma_ch;
+                800.0f64.mul_add((-0.5 * z * z).exp(), 15.0)
+            })
+            .collect();
+        let opts = PeakFitOptions {
+            weighting: RoiWeighting::PoissonSigma,
+            scale_covar_chi2: false,
+            bkg_type: BkgType::Linear,
+            bkg_est_channels: 3,
+            ..PeakFitOptions::default()
+        };
+        let out_ch = fit_roi_peaks(&req(&x_ch, &fg_ch, 100.0, None, &[(15.0, 25.0)], opts))
+            .expect("narrow HPGe peak should converge");
+        assert!((out_ch.fits[0].mu() - 20.0).abs() < 0.05);
+        assert!((out_ch.fits[0].sigma() - sigma_ch).abs() < 0.05);
+
+        let dx_mev = 1.8e-4_f64;
+        let x_mev: Vec<f64> = (0..40).map(|i| f64::from(i).mul_add(dx_mev, 0.5)).collect();
+        let mu_mev = x_mev[20];
+        let sigma_mev = sigma_ch * dx_mev;
+        let out_mev = fit_roi_peaks(&req(
+            &x_mev,
+            &fg_ch,
+            100.0,
+            None,
+            &[(x_mev[15], x_mev[25])],
+            opts,
+        ))
+        .expect("MeV-calibrated narrow HPGe peak should converge");
+        assert!((out_mev.fits[0].mu() - mu_mev).abs() < 0.05 * dx_mev);
+        assert!((out_mev.fits[0].sigma() - sigma_mev).abs() < 0.05 * sigma_mev);
+    }
+
+    #[test]
+    fn test_poisson_cash_with_background_uses_pg_stat() {
+        let x: Vec<f64> = (620..=700).map(|i| i as f64).collect();
+        // Background measured for 2x live time (scale = 0.5), with some flank bins
+        // slightly exceeding foreground so naive subtraction produces negative bins.
+        let bg: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, _)| if i % 5 == 0 { 16.0 } else { 10.0 })
+            .collect();
+        let fg: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - 661.7) / 2.1;
+                let source = 80.0f64.mul_add((-0.5 * z * z).exp(), 2.0);
+                source + 5.0
+            })
+            .collect();
+
+        let out = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            100.0,
+            Some((&bg, 200.0)),
+            &[(648.0, 676.0)],
+            PeakFitOptions {
+                fit_type: FitType::Gaussian,
+                weighting: RoiWeighting::PoissonCash,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 4,
+                continuum_mode: ContinuumMode::Joint,
+                ..PeakFitOptions::default()
+            },
+        ))
+        .expect("PG-stat ROI fit with background spectrum should converge");
+
+        assert!(out.converged);
+        assert_eq!(out.fits.len(), 1);
+        let fit = &out.fits[0];
+        assert!((fit.mu() - 661.7).abs() < 0.15, "mu={}", fit.mu());
+        assert!((fit.sigma() - 2.1).abs() < 0.15, "sigma={}", fit.sigma());
+        assert!(fit.mu_err().is_finite() && fit.mu_err() > 0.0);
+        assert!(fit.quality.reduced_chisq.is_some());
+        assert!(fit.quality.durbin_watson.is_some());
+        assert!(fit.quality.runs_p_value.is_some());
+    }
+
+    #[test]
     fn test_prepare_fit_data_and_cps_mode_poisson_weights() {
         let fg = [120.0, 250.0, 100.0];
         let bg = [40.0, 60.0, 40.0];
@@ -1723,6 +1772,49 @@ mod tests {
         assert!((out_cps.fits[0].mu() - 25.0).abs() < 0.1);
         assert!((out_cps.fits[0].a() - 0.50).abs() < 0.02);
         assert!((out_cps.fits[0].sigma() - 2.5).abs() < 0.1);
+    }
+
+    #[test]
+    fn test_sigma_map_prior_regularizes_peak_width() {
+        let x: Vec<f64> = (630..=690).map(|i| i as f64).collect();
+        let fg: Vec<f64> = x
+            .iter()
+            .map(|&xi| {
+                let z = (xi - 661.7) / 2.6;
+                60.0f64.mul_add((-0.5 * z * z).exp(), 5.0)
+            })
+            .collect();
+
+        let out_unregularized = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            10.0,
+            None,
+            &[(650.0, 674.0)],
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                ..PeakFitOptions::default()
+            },
+        ))
+        .unwrap();
+
+        let out_prior = fit_roi_peaks(&req(
+            &x,
+            &fg,
+            10.0,
+            None,
+            &[(650.0, 674.0)],
+            PeakFitOptions {
+                weighting: RoiWeighting::PoissonSigma,
+                sigma_prior: Some((2.0, 0.15)),
+                ..PeakFitOptions::default()
+            },
+        ))
+        .unwrap();
+
+        // Tight Gaussian MAP prior centered at 2.0 pulls fitted sigma toward 2.0.
+        assert!(out_prior.fits[0].sigma() < out_unregularized.fits[0].sigma() - 0.1);
+        assert!(out_prior.fits[0].quality.durbin_watson.is_some());
     }
 
     #[test]
@@ -1765,93 +1857,6 @@ mod tests {
                     );
                 }
             }
-        }
-    }
-
-    #[test]
-    fn test_unimodal_sub_sparrow_doublet_seeding_and_stability() {
-        let x: Vec<f64> = (0..160).map(|i| f64::from(i).mul_add(2.5, 900.0)).collect();
-        let sigma = 27.0_f64;
-        let mu1 = 1085.8_f64;
-        let mu2 = 1112.1_f64;
-        let fg: Vec<f64> = x
-            .iter()
-            .map(|&e| {
-                let bkg = (-0.08_f64).mul_add(e - 900.0, 65.0);
-                let g1 = 95.0 * (-0.5 * ((e - mu1) / sigma).powi(2)).exp();
-                let g2 = 85.0 * (-0.5 * ((e - mu2) / sigma).powi(2)).exp();
-                bkg + g1 + g2
-            })
-            .collect();
-
-        let m = searchsorted_left(&x, 0.5 * (mu1 + mu2));
-        let l1 = searchsorted_left(&x, (-2.5_f64).mul_add(sigma, mu1)).saturating_sub(3);
-        let r2 = (searchsorted_left(&x, 2.5_f64.mul_add(sigma, mu2)) + 3).min(x.len() - 1);
-        let bounds = [(x[l1], x[m + 1]), (x[m], x[r2])];
-
-        let out = fit_roi_peaks(&req(
-            &x,
-            &fg,
-            300.0,
-            None,
-            &bounds,
-            PeakFitOptions {
-                weighting: RoiWeighting::PoissonSigma,
-                scale_covar_chi2: false,
-                bkg_type: BkgType::Linear,
-                bkg_est_channels: 3,
-                ..PeakFitOptions::default()
-            },
-        ))
-        .expect("unimodal sub-Sparrow 2-ROI blend should converge");
-
-        assert!(out.converged);
-        assert_eq!(out.fits.len(), 2);
-        let mut mus = [out.fits[0].mu(), out.fits[1].mu()];
-        mus.sort_by(f64::total_cmp);
-        assert!((mus[0] - mu1).abs() < 6.0, "mu0={}", mus[0]);
-        assert!((mus[1] - mu2).abs() < 6.0, "mu1={}", mus[1]);
-        for f in &out.fits {
-            assert!(f.a() > 20.0 && f.a().is_finite());
-            assert!((f.sigma() - sigma).abs() < 8.0, "sigma={}", f.sigma());
-            assert!(f.peak_area_err.is_finite() && f.peak_area_err > 0.0);
-        }
-
-        let mut seed: u64 = 0xDEAD_BEEF_CAFE_1234;
-        let fg_noisy: Vec<f64> = fg
-            .iter()
-            .map(|&lam| {
-                let mut sum = 0.0_f64;
-                for _ in 0..6 {
-                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                    sum += ((seed >> 33) as f64) / ((1u64 << 31) as f64);
-                }
-                let z = (sum - 3.0) * std::f64::consts::SQRT_2;
-                z.mul_add(lam.sqrt(), lam).max(1.0)
-            })
-            .collect();
-
-        let out_noisy = fit_roi_peaks(&req(
-            &x,
-            &fg_noisy,
-            300.0,
-            None,
-            &bounds,
-            PeakFitOptions {
-                weighting: RoiWeighting::PoissonSigma,
-                scale_covar_chi2: true,
-                bkg_type: BkgType::Linear,
-                bkg_est_channels: 3,
-                ..PeakFitOptions::default()
-            },
-        ))
-        .expect("noisy sub-Sparrow blend should remain stable");
-        assert_eq!(out_noisy.fits.len(), 2);
-        for f in &out_noisy.fits {
-            assert!(f.a() > 10.0 && f.a().is_finite());
-            assert!(f.mu() >= x[l1] && f.mu() <= x[r2]);
-            assert!(f.sigma() > 12.0 && f.sigma() < 45.0);
-            assert!(f.peak_area_err.is_finite() && f.peak_area_err > 0.0);
         }
     }
 
@@ -1955,93 +1960,89 @@ mod tests {
     }
 
     #[test]
-    fn test_poisson_cash_with_background_uses_pg_stat() {
-        let x: Vec<f64> = (620..=700).map(|i| i as f64).collect();
-        // Background measured for 2x live time (scale = 0.5), with some flank bins
-        // slightly exceeding foreground so naive subtraction produces negative bins.
-        let bg: Vec<f64> = x
-            .iter()
-            .enumerate()
-            .map(|(i, _)| if i % 5 == 0 { 16.0 } else { 10.0 })
-            .collect();
+    fn test_unimodal_sub_sparrow_doublet_seeding_and_stability() {
+        let x: Vec<f64> = (0..160).map(|i| f64::from(i).mul_add(2.5, 900.0)).collect();
+        let sigma = 27.0_f64;
+        let mu1 = 1085.8_f64;
+        let mu2 = 1112.1_f64;
         let fg: Vec<f64> = x
             .iter()
-            .map(|&xi| {
-                let z = (xi - 661.7) / 2.1;
-                let source = 80.0f64.mul_add((-0.5 * z * z).exp(), 2.0);
-                source + 5.0
+            .map(|&e| {
+                let bkg = (-0.08_f64).mul_add(e - 900.0, 65.0);
+                let g1 = 95.0 * (-0.5 * ((e - mu1) / sigma).powi(2)).exp();
+                let g2 = 85.0 * (-0.5 * ((e - mu2) / sigma).powi(2)).exp();
+                bkg + g1 + g2
             })
             .collect();
+
+        let m = searchsorted_left(&x, 0.5 * (mu1 + mu2));
+        let l1 = searchsorted_left(&x, (-2.5_f64).mul_add(sigma, mu1)).saturating_sub(3);
+        let r2 = (searchsorted_left(&x, 2.5_f64.mul_add(sigma, mu2)) + 3).min(x.len() - 1);
+        let bounds = [(x[l1], x[m + 1]), (x[m], x[r2])];
 
         let out = fit_roi_peaks(&req(
             &x,
             &fg,
-            100.0,
-            Some((&bg, 200.0)),
-            &[(648.0, 676.0)],
+            300.0,
+            None,
+            &bounds,
             PeakFitOptions {
-                fit_type: FitType::Gaussian,
-                weighting: RoiWeighting::PoissonCash,
+                weighting: RoiWeighting::PoissonSigma,
                 scale_covar_chi2: false,
                 bkg_type: BkgType::Linear,
-                bkg_est_channels: 4,
-                continuum_mode: ContinuumMode::Joint,
+                bkg_est_channels: 3,
                 ..PeakFitOptions::default()
             },
         ))
-        .expect("PG-stat ROI fit with background spectrum should converge");
+        .expect("unimodal sub-Sparrow 2-ROI blend should converge");
 
         assert!(out.converged);
-        assert_eq!(out.fits.len(), 1);
-        let fit = &out.fits[0];
-        assert!((fit.mu() - 661.7).abs() < 0.15, "mu={}", fit.mu());
-        assert!((fit.sigma() - 2.1).abs() < 0.15, "sigma={}", fit.sigma());
-        assert!(fit.mu_err().is_finite() && fit.mu_err() > 0.0);
-        assert!(fit.quality.reduced_chisq.is_some());
-        assert!(fit.quality.durbin_watson.is_some());
-        assert!(fit.quality.runs_p_value.is_some());
-    }
+        assert_eq!(out.fits.len(), 2);
+        let mut mus = [out.fits[0].mu(), out.fits[1].mu()];
+        mus.sort_by(f64::total_cmp);
+        assert!((mus[0] - mu1).abs() < 6.0, "mu0={}", mus[0]);
+        assert!((mus[1] - mu2).abs() < 6.0, "mu1={}", mus[1]);
+        for f in &out.fits {
+            assert!(f.a() > 20.0 && f.a().is_finite());
+            assert!((f.sigma() - sigma).abs() < 8.0, "sigma={}", f.sigma());
+            assert!(f.peak_area_err.is_finite() && f.peak_area_err > 0.0);
+        }
 
-    #[test]
-    fn test_sigma_map_prior_regularizes_peak_width() {
-        let x: Vec<f64> = (630..=690).map(|i| i as f64).collect();
-        let fg: Vec<f64> = x
+        let mut seed: u64 = 0xDEAD_BEEF_CAFE_1234;
+        let fg_noisy: Vec<f64> = fg
             .iter()
-            .map(|&xi| {
-                let z = (xi - 661.7) / 2.6;
-                60.0f64.mul_add((-0.5 * z * z).exp(), 5.0)
+            .map(|&lam| {
+                let mut sum = 0.0_f64;
+                for _ in 0..6 {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    sum += ((seed >> 33) as f64) / ((1u64 << 31) as f64);
+                }
+                let z = (sum - 3.0) * std::f64::consts::SQRT_2;
+                z.mul_add(lam.sqrt(), lam).max(1.0)
             })
             .collect();
 
-        let out_unregularized = fit_roi_peaks(&req(
+        let out_noisy = fit_roi_peaks(&req(
             &x,
-            &fg,
-            10.0,
+            &fg_noisy,
+            300.0,
             None,
-            &[(650.0, 674.0)],
+            &bounds,
             PeakFitOptions {
                 weighting: RoiWeighting::PoissonSigma,
+                scale_covar_chi2: true,
+                bkg_type: BkgType::Linear,
+                bkg_est_channels: 3,
                 ..PeakFitOptions::default()
             },
         ))
-        .unwrap();
-
-        let out_prior = fit_roi_peaks(&req(
-            &x,
-            &fg,
-            10.0,
-            None,
-            &[(650.0, 674.0)],
-            PeakFitOptions {
-                weighting: RoiWeighting::PoissonSigma,
-                sigma_prior: Some((2.0, 0.15)),
-                ..PeakFitOptions::default()
-            },
-        ))
-        .unwrap();
-
-        // Tight Gaussian MAP prior centered at 2.0 pulls fitted sigma toward 2.0.
-        assert!(out_prior.fits[0].sigma() < out_unregularized.fits[0].sigma() - 0.1);
-        assert!(out_prior.fits[0].quality.durbin_watson.is_some());
+        .expect("noisy sub-Sparrow blend should remain stable");
+        assert_eq!(out_noisy.fits.len(), 2);
+        for f in &out_noisy.fits {
+            assert!(f.a() > 10.0 && f.a().is_finite());
+            assert!(f.mu() >= x[l1] && f.mu() <= x[r2]);
+            assert!(f.sigma() > 12.0 && f.sigma() < 45.0);
+            assert!(f.peak_area_err.is_finite() && f.peak_area_err > 0.0);
+        }
     }
 }

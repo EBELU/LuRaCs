@@ -10,6 +10,7 @@
 //!   the 511-keV ones) — matching the Python loader, not `Emission::annihilation()`.
 //! - Missing `"Emissions"` is treated as empty.
 //!
+
 // Deviation from Python:
 // - `Daughters` entries are `[decay_mode, daughter_name, branching]`.
 //   The Python loader built `(decay_mode, daughter_name, branching)` triples
@@ -75,6 +76,99 @@ pub enum NuclideLoadError {
 
 pub type NuclideLoadResult<T> = std::result::Result<T, NuclideLoadError>;
 
+fn get_f64(value: &Value, field: &'static str, path: &Path) -> NuclideLoadResult<f64> {
+    match value.get(field) {
+        Some(Value::Number(n)) => n.as_f64().ok_or_else(|| NuclideLoadError::InvalidValue {
+            path: path.to_path_buf(),
+            field,
+            reason: format!("number {n} is not representable as f64"),
+        }),
+        Some(other) => Err(NuclideLoadError::WrongType {
+            path: path.to_path_buf(),
+            field,
+            actual: type_name(other),
+        }),
+        None => Err(NuclideLoadError::MissingField {
+            path: path.to_path_buf(),
+            field,
+        }),
+    }
+}
+
+fn get_pair(value: &Value, field: &'static str, path: &Path) -> NuclideLoadResult<(f64, f64)> {
+    let arr = match value.get(field) {
+        Some(Value::Array(a)) => a,
+        Some(other) => {
+            return Err(NuclideLoadError::WrongType {
+                path: path.to_path_buf(),
+                field,
+                actual: type_name(other),
+            });
+        }
+        None => {
+            return Err(NuclideLoadError::MissingField {
+                path: path.to_path_buf(),
+                field,
+            });
+        }
+    };
+    if arr.len() != 2 {
+        return Err(NuclideLoadError::InvalidValue {
+            path: path.to_path_buf(),
+            field,
+            reason: format!("expected 2 elements, got {}", arr.len()),
+        });
+    }
+    let mean = arr[0].as_f64().ok_or_else(|| NuclideLoadError::WrongType {
+        path: path.to_path_buf(),
+        field,
+        actual: type_name(&arr[0]),
+    })?;
+    let std_dev = arr[1].as_f64().ok_or_else(|| NuclideLoadError::WrongType {
+        path: path.to_path_buf(),
+        field,
+        actual: type_name(&arr[1]),
+    })?;
+    Ok((mean, std_dev))
+}
+
+// ---------------------------------------------------------------------------
+// JSON helpers
+// ---------------------------------------------------------------------------
+
+fn get_str<'a>(value: &'a Value, field: &'static str, path: &Path) -> NuclideLoadResult<&'a str> {
+    match value.get(field) {
+        Some(Value::String(s)) => Ok(s.as_str()),
+        Some(other) => Err(NuclideLoadError::WrongType {
+            path: path.to_path_buf(),
+            field,
+            actual: type_name(other),
+        }),
+        None => Err(NuclideLoadError::MissingField {
+            path: path.to_path_buf(),
+            field,
+        }),
+    }
+}
+
+/// `np.isclose(x, 511)` with default `rtol=1e-05, atol=1e-08`.
+fn is_annihilation_energy(e: f64) -> bool {
+    const RTOL: f64 = 1e-05;
+    const ATOL: f64 = 1e-08;
+    (e - 511.0).abs() <= RTOL.mul_add(511.0, ATOL)
+}
+
+/// Load every JSON file matching `pattern` as a `Nuclide`.
+/// Load every JSON nuclide override matching `pattern`.
+pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<CustomNuclide>> {
+    let paths = match_glob_paths(pattern).map_err(NuclideLoadError::Glob)?;
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        out.push(nuclide_from_file(&path)?);
+    }
+    Ok(out)
+}
+
 /// Look up an element by symbol (`"Cs"`) or English name (`"Caesium"`),
 /// case-insensitively. `mendeleev::Element` has no `FromStr` / `from_symbol`
 /// in the 0.8.x line, so we scan `Element::iter()`.
@@ -126,42 +220,18 @@ pub fn match_glob_paths(pattern: &str) -> Result<Vec<PathBuf>, String> {
     Ok(matched)
 }
 
-fn wildcard_match(pat: &str, text: &str) -> bool {
-    let p: Vec<char> = pat.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let (mut star, mut match_ti) = (None, 0usize);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            match_ti = ti;
-            pi += 1;
-        } else if let Some(s) = star {
-            pi = s + 1;
-            match_ti += 1;
-            ti = match_ti;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-/// Load every JSON file matching `pattern` as a `Nuclide`.
-/// Load every JSON nuclide override matching `pattern`.
-pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<CustomNuclide>> {
-    let paths = match_glob_paths(pattern).map_err(NuclideLoadError::Glob)?;
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        out.push(nuclide_from_file(&path)?);
-    }
-    Ok(out)
+fn missing_or_wrong(value: &Value, field: &'static str, path: &Path) -> NuclideLoadError {
+    value.get(field).map_or_else(
+        || NuclideLoadError::MissingField {
+            path: path.to_path_buf(),
+            field,
+        },
+        |other| NuclideLoadError::WrongType {
+            path: path.to_path_buf(),
+            field,
+            actual: type_name(other),
+        },
+    )
 }
 
 pub fn nuclide_from_file(path: &Path) -> NuclideLoadResult<CustomNuclide> {
@@ -304,102 +374,6 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     })
 }
 
-/// `np.isclose(x, 511)` with default `rtol=1e-05, atol=1e-08`.
-fn is_annihilation_energy(e: f64) -> bool {
-    const RTOL: f64 = 1e-05;
-    const ATOL: f64 = 1e-08;
-    (e - 511.0).abs() <= RTOL.mul_add(511.0, ATOL)
-}
-
-// ---------------------------------------------------------------------------
-// JSON helpers
-// ---------------------------------------------------------------------------
-
-fn get_str<'a>(value: &'a Value, field: &'static str, path: &Path) -> NuclideLoadResult<&'a str> {
-    match value.get(field) {
-        Some(Value::String(s)) => Ok(s.as_str()),
-        Some(other) => Err(NuclideLoadError::WrongType {
-            path: path.to_path_buf(),
-            field,
-            actual: type_name(other),
-        }),
-        None => Err(NuclideLoadError::MissingField {
-            path: path.to_path_buf(),
-            field,
-        }),
-    }
-}
-
-fn get_f64(value: &Value, field: &'static str, path: &Path) -> NuclideLoadResult<f64> {
-    match value.get(field) {
-        Some(Value::Number(n)) => n.as_f64().ok_or_else(|| NuclideLoadError::InvalidValue {
-            path: path.to_path_buf(),
-            field,
-            reason: format!("number {n} is not representable as f64"),
-        }),
-        Some(other) => Err(NuclideLoadError::WrongType {
-            path: path.to_path_buf(),
-            field,
-            actual: type_name(other),
-        }),
-        None => Err(NuclideLoadError::MissingField {
-            path: path.to_path_buf(),
-            field,
-        }),
-    }
-}
-
-fn get_pair(value: &Value, field: &'static str, path: &Path) -> NuclideLoadResult<(f64, f64)> {
-    let arr = match value.get(field) {
-        Some(Value::Array(a)) => a,
-        Some(other) => {
-            return Err(NuclideLoadError::WrongType {
-                path: path.to_path_buf(),
-                field,
-                actual: type_name(other),
-            });
-        }
-        None => {
-            return Err(NuclideLoadError::MissingField {
-                path: path.to_path_buf(),
-                field,
-            });
-        }
-    };
-    if arr.len() != 2 {
-        return Err(NuclideLoadError::InvalidValue {
-            path: path.to_path_buf(),
-            field,
-            reason: format!("expected 2 elements, got {}", arr.len()),
-        });
-    }
-    let mean = arr[0].as_f64().ok_or_else(|| NuclideLoadError::WrongType {
-        path: path.to_path_buf(),
-        field,
-        actual: type_name(&arr[0]),
-    })?;
-    let std_dev = arr[1].as_f64().ok_or_else(|| NuclideLoadError::WrongType {
-        path: path.to_path_buf(),
-        field,
-        actual: type_name(&arr[1]),
-    })?;
-    Ok((mean, std_dev))
-}
-
-fn missing_or_wrong(value: &Value, field: &'static str, path: &Path) -> NuclideLoadError {
-    value.get(field).map_or_else(
-        || NuclideLoadError::MissingField {
-            path: path.to_path_buf(),
-            field,
-        },
-        |other| NuclideLoadError::WrongType {
-            path: path.to_path_buf(),
-            field,
-            actual: type_name(other),
-        },
-    )
-}
-
 const fn type_name(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
@@ -411,95 +385,37 @@ const fn type_name(value: &Value) -> &'static str {
     }
 }
 
+fn wildcard_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut match_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn valid_nuclide_json() -> Value {
-        json!({
-            "Nuclide": "Cs-137",
-            "Element": "Cesium",
-            "citation_ref": "ENSDF",
-            "Half-life (s)": [9.49e8, 1.0e6],
-            "Specific activity (Bq/g)": [3.21e12, 1.0e10],
-            "Daughters": [["(B-)", "Ba-137m", 0.944]],
-            "Emissions": [
-                {
-                    "Energy (keV)": 661.657,
-                    "Energy error (keV)": 0.003,
-                    "I (%)": 85.1,
-                    "I error (%)": 0.2,
-                    "Type": "gamma",
-                    "Origin": "nuclear decay"
-                },
-                {
-                    "Energy (keV)": 511.0,
-                    "Energy error (keV)": 0.0,
-                    "I (%)": 1.0,
-                    "I error (%)": 0.1,
-                    "Type": "gamma",
-                    "Origin": "annih."
-                },
-                {
-                    "Energy (keV)": 100.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "beta-",
-                    "Origin": "unknown"
-                },
-                {
-                    "Energy (keV)": 200.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "beta+",
-                    "Origin": "decay"
-                },
-                {
-                    "Energy (keV)": 300.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "alpha",
-                    "Origin": "decay"
-                },
-                {
-                    "Energy (keV)": 32.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "x-ray",
-                    "Origin": "decay"
-                },
-                {
-                    "Energy (keV)": 624.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "ce",
-                    "Origin": "decay"
-                },
-                {
-                    "Energy (keV)": 400.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "annihilation",
-                    "Origin": "annihilation"
-                },
-                {
-                    "Energy (keV)": 50.0,
-                    "Energy error (keV)": 0.1,
-                    "I (%)": 2.0,
-                    "I error (%)": 0.1,
-                    "Type": "mystery",
-                    "Origin": "decay"
-                }
-            ]
-        })
-    }
 
     #[test]
     fn test_load_nuclide_data_and_file_errors() {
@@ -630,5 +546,90 @@ mod tests {
             .unwrap()
             .remove("Energy (keV)");
         assert!(nuclide_from_json(&v, p).is_err());
+    }
+
+    fn valid_nuclide_json() -> Value {
+        json!({
+            "Nuclide": "Cs-137",
+            "Element": "Cesium",
+            "citation_ref": "ENSDF",
+            "Half-life (s)": [9.49e8, 1.0e6],
+            "Specific activity (Bq/g)": [3.21e12, 1.0e10],
+            "Daughters": [["(B-)", "Ba-137m", 0.944]],
+            "Emissions": [
+                {
+                    "Energy (keV)": 661.657,
+                    "Energy error (keV)": 0.003,
+                    "I (%)": 85.1,
+                    "I error (%)": 0.2,
+                    "Type": "gamma",
+                    "Origin": "nuclear decay"
+                },
+                {
+                    "Energy (keV)": 511.0,
+                    "Energy error (keV)": 0.0,
+                    "I (%)": 1.0,
+                    "I error (%)": 0.1,
+                    "Type": "gamma",
+                    "Origin": "annih."
+                },
+                {
+                    "Energy (keV)": 100.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "beta-",
+                    "Origin": "unknown"
+                },
+                {
+                    "Energy (keV)": 200.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "beta+",
+                    "Origin": "decay"
+                },
+                {
+                    "Energy (keV)": 300.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "alpha",
+                    "Origin": "decay"
+                },
+                {
+                    "Energy (keV)": 32.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "x-ray",
+                    "Origin": "decay"
+                },
+                {
+                    "Energy (keV)": 624.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "ce",
+                    "Origin": "decay"
+                },
+                {
+                    "Energy (keV)": 400.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "annihilation",
+                    "Origin": "annihilation"
+                },
+                {
+                    "Energy (keV)": 50.0,
+                    "Energy error (keV)": 0.1,
+                    "I (%)": 2.0,
+                    "I error (%)": 0.1,
+                    "Type": "mystery",
+                    "Origin": "decay"
+                }
+            ]
+        })
     }
 }

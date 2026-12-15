@@ -29,15 +29,57 @@ pub struct UsbWindow {
     pub(super) error_message: Option<String>,
 }
 
-impl Default for UsbWindow {
-    fn default() -> Self {
-        Self::new()
-    }
+async fn scan_usb_devices() -> Result<Vec<UsbScannedDevice>, String> {
+    let list = tokio::task::spawn_blocking(luracs_clients::usb_scan::try_scan_usb_devices)
+        .await
+        .map_err(|e| format!("USB scan task failed: {e}"))??;
+
+    Ok(list
+        .into_iter()
+        .map(|dev| UsbScannedDevice {
+            vendor_id: dev.vendor_id,
+            product_id: dev.product_id,
+            serial: dev.serial,
+            product: dev.product,
+            bus_id: dev.bus_id,
+            device_address: dev.device_address,
+            is_priority: dev.is_priority,
+        })
+        .collect())
+}
+
+pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDevice> {
+    devices.sort_by(|a, b| {
+        b.is_priority.cmp(&a.is_priority).then_with(|| {
+            a.product
+                .to_ascii_lowercase()
+                .cmp(&b.product.to_ascii_lowercase())
+        })
+    });
+    devices
 }
 
 impl UsbWindow {
     /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [460.0, 360.0];
+
+    pub(crate) fn can_connect(&self) -> bool {
+        self.selected_idx
+            .and_then(|i| self.devices.get(i))
+            .is_some()
+    }
+
+    pub(crate) fn error_message(&self) -> Option<&str> {
+        self.error_message.as_deref()
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.devices.is_empty()
+    }
+
+    pub(crate) const fn is_scanning(&self) -> bool {
+        self.scanning
+    }
 
     #[must_use]
     pub const fn new() -> Self {
@@ -50,51 +92,22 @@ impl UsbWindow {
             error_message: None,
         }
     }
-    pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
-        self.devices.clear();
-        self.selected_idx = None;
-        self.error_message = None;
-        self.scanning = true;
 
-        let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
-        let ctx_clone = ctx.clone();
-
-        handle.spawn(async move {
-            let res = scan_usb_devices().await;
-            drop(tx.send(res));
-            ctx_clone.request_repaint();
-        });
-    }
-
-    pub(crate) fn error_message(&self) -> Option<&str> {
-        self.error_message.as_deref()
-    }
-
-    pub(crate) const fn is_scanning(&self) -> bool {
-        self.scanning
-    }
-
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.devices.is_empty()
-    }
-
-    pub(crate) fn can_connect(&self) -> bool {
-        self.selected_idx
-            .and_then(|i| self.devices.get(i))
-            .is_some()
-    }
-
-    pub(crate) fn selected_command(&self) -> Option<ConnectionCommand> {
-        self.selected_idx
-            .and_then(|i| self.devices.get(i))
-            .map(|dev| ConnectionCommand::Usb {
-                vendor_id: dev.vendor_id,
-                product_id: dev.product_id,
-                serial: dev.serial.clone(),
-                product: dev.product.clone(),
-                kind: self.selected_kind,
-            })
+    pub(crate) fn poll_scan(&mut self) {
+        if let Some(rx) = &self.rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.scanning = false;
+            self.rx = None;
+            match res {
+                Ok(devs) => {
+                    self.devices = sort_usb_devices(devs);
+                }
+                Err(err) => {
+                    self.error_message = Some(err);
+                }
+            }
+        }
     }
 
     pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
@@ -166,50 +179,37 @@ impl UsbWindow {
         (cancel_clicked, connect_clicked)
     }
 
-    pub(crate) fn poll_scan(&mut self) {
-        if let Some(rx) = &self.rx
-            && let Ok(res) = rx.try_recv()
-        {
-            self.scanning = false;
-            self.rx = None;
-            match res {
-                Ok(devs) => {
-                    self.devices = sort_usb_devices(devs);
-                }
-                Err(err) => {
-                    self.error_message = Some(err);
-                }
-            }
-        }
+    pub(crate) fn selected_command(&self) -> Option<ConnectionCommand> {
+        self.selected_idx
+            .and_then(|i| self.devices.get(i))
+            .map(|dev| ConnectionCommand::Usb {
+                vendor_id: dev.vendor_id,
+                product_id: dev.product_id,
+                serial: dev.serial.clone(),
+                product: dev.product.clone(),
+                kind: self.selected_kind,
+            })
+    }
+    pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
+        self.devices.clear();
+        self.selected_idx = None;
+        self.error_message = None;
+        self.scanning = true;
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        let ctx_clone = ctx.clone();
+
+        handle.spawn(async move {
+            let res = scan_usb_devices().await;
+            drop(tx.send(res));
+            ctx_clone.request_repaint();
+        });
     }
 }
 
-pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDevice> {
-    devices.sort_by(|a, b| {
-        b.is_priority.cmp(&a.is_priority).then_with(|| {
-            a.product
-                .to_ascii_lowercase()
-                .cmp(&b.product.to_ascii_lowercase())
-        })
-    });
-    devices
-}
-
-async fn scan_usb_devices() -> Result<Vec<UsbScannedDevice>, String> {
-    let list = tokio::task::spawn_blocking(luracs_clients::usb_scan::try_scan_usb_devices)
-        .await
-        .map_err(|e| format!("USB scan task failed: {e}"))??;
-
-    Ok(list
-        .into_iter()
-        .map(|dev| UsbScannedDevice {
-            vendor_id: dev.vendor_id,
-            product_id: dev.product_id,
-            serial: dev.serial,
-            product: dev.product,
-            bus_id: dev.bus_id,
-            device_address: dev.device_address,
-            is_priority: dev.is_priority,
-        })
-        .collect())
+impl Default for UsbWindow {
+    fn default() -> Self {
+        Self::new()
+    }
 }

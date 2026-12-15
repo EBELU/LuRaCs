@@ -18,35 +18,34 @@ use textplots::{Chart, ColorPlot, Shape};
 
 const MAX_EXEC_DEPTH: usize = 8;
 
-/// Execution environment for [`ScriptEngine`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ScriptContext {
-    /// Interactive or scripted headless CLI (`luracs-headless`).
-    #[default]
-    Headless,
-    /// Embedded console tab inside the `egui` frontend (`luracs-egui`).
-    GuiConsole,
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum CliDeviceKind {
+    #[value(name = "detective_x")]
+    DetectiveX,
+    #[value(name = "identifinder", alias = "identifinder400")]
+    Identifinder,
 }
 
-/// Result of evaluating one command line or script file.
-#[derive(Debug, Default)]
-pub struct ScriptOutput {
-    pub lines: Vec<String>,
-    pub commands: Vec<AppCommand>,
-    pub clear_requested: bool,
-    pub exit_requested: bool,
+/// Snapshot of runtime `&AppCore` values used for tab completion.
+#[derive(Debug, Default, Clone)]
+pub struct CompletionSnapshot {
+    pub devices: Vec<String>,
+    pub spectra: Vec<String>,
+    pub rois: Vec<String>,
+    pub spectrograms: Vec<String>,
+    pub themes: Vec<String>,
 }
 
-impl ScriptOutput {
-    fn line(&mut self, msg: impl Into<String>) {
-        self.lines.push(msg.into());
-    }
-
-    fn push_multiline(&mut self, text: &str) {
-        for line in text.trim_end_matches('\n').lines() {
-            self.lines.push(line.to_string());
-        }
-    }
+#[derive(Subcommand, Debug)]
+enum ConnectTarget {
+    /// Connect a mock device
+    Mock,
+    /// Connect a network device
+    Network {
+        addr: String,
+        #[arg(value_enum, default_value_t = CliDeviceKind::DetectiveX)]
+        kind: CliDeviceKind,
+    },
 }
 
 #[derive(Parser, Debug)]
@@ -140,42 +139,38 @@ enum ConsoleCmd {
     Exec { script_path: String },
 }
 
-impl ConsoleCmd {
-    /// Returns `Some(reason)` if this command may only run in [`ScriptContext::Headless`].
-    const fn headless_only_reason(&self) -> Option<&'static str> {
-        match self {
-            Self::Plot { .. } => Some("terminal plots are only supported in headless mode"),
-            _ => None,
-        }
-    }
+#[derive(Subcommand, Debug)]
+enum DeviceCmd {
+    /// Scan for hardware devices
+    Scan {
+        #[command(subcommand)]
+        target: ScanTarget,
+    },
+    /// Connect a device
+    Connect {
+        #[command(subcommand)]
+        target: ConnectTarget,
+    },
+    /// Disconnect a device by name
+    Disconnect {
+        name: String,
+        #[arg(long)]
+        remove_spectrum: bool,
+    },
+}
 
-    /// Returns `Some(reason)` if this command may only run in [`ScriptContext::GuiConsole`].
-    const fn gui_only_reason(&self) -> Option<&'static str> {
-        match self {
-            Self::Theme { .. } => Some("themes are only supported in the GUI"),
-            _ => None,
-        }
-    }
-
-    fn check_context(&self, ctx: ScriptContext) -> Result<(), String> {
-        match ctx {
-            ScriptContext::GuiConsole => {
-                if let Some(reason) = self.headless_only_reason() {
-                    return Err(format!(
-                        "Command is not available in the GUI console (headless only: {reason})."
-                    ));
-                }
-            }
-            ScriptContext::Headless => {
-                if let Some(reason) = self.gui_only_reason() {
-                    return Err(format!(
-                        "Command is not available in headless mode (GUI only: {reason})."
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
+#[derive(Subcommand, Debug)]
+enum GpsCmd {
+    /// Connect a mock GPS source
+    Mock,
+    /// Connect a serial GPS source
+    Serial {
+        port: String,
+        #[arg(default_value_t = 9600)]
+        baud: u32,
+    },
+    /// Disconnect GPS
+    Disconnect,
 }
 
 #[derive(Subcommand, Debug)]
@@ -209,72 +204,35 @@ enum RoiCmd {
     },
 }
 
-#[derive(ValueEnum, Clone, Copy, Debug)]
-enum ToggleState {
-    #[value(alias = "true", alias = "1")]
-    On,
-    #[value(alias = "false", alias = "0")]
-    Off,
-}
-
-#[derive(Subcommand, Debug)]
-enum DeviceCmd {
-    /// Scan for hardware devices
-    Scan {
-        #[command(subcommand)]
-        target: ScanTarget,
-    },
-    /// Connect a device
-    Connect {
-        #[command(subcommand)]
-        target: ConnectTarget,
-    },
-    /// Disconnect a device by name
-    Disconnect {
-        name: String,
-        #[arg(long)]
-        remove_spectrum: bool,
-    },
-}
-
 #[derive(Subcommand, Debug)]
 enum ScanTarget {
     /// Scan USB for connected devices
     Usb,
 }
 
-#[derive(Subcommand, Debug)]
-enum ConnectTarget {
-    /// Connect a mock device
-    Mock,
-    /// Connect a network device
-    Network {
-        addr: String,
-        #[arg(value_enum, default_value_t = CliDeviceKind::DetectiveX)]
-        kind: CliDeviceKind,
-    },
+/// Execution environment for [`ScriptEngine`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScriptContext {
+    /// Interactive or scripted headless CLI (`luracs-headless`).
+    #[default]
+    Headless,
+    /// Embedded console tab inside the `egui` frontend (`luracs-egui`).
+    GuiConsole,
 }
 
-#[derive(ValueEnum, Clone, Copy, Debug)]
-enum CliDeviceKind {
-    #[value(name = "detective_x")]
-    DetectiveX,
-    #[value(name = "identifinder", alias = "identifinder400")]
-    Identifinder,
+/// Typed CLI DSL and script-file evaluator for LuRaCs.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ScriptEngine {
+    context: ScriptContext,
 }
 
-#[derive(Subcommand, Debug)]
-enum GpsCmd {
-    /// Connect a mock GPS source
-    Mock,
-    /// Connect a serial GPS source
-    Serial {
-        port: String,
-        #[arg(default_value_t = 9600)]
-        baud: u32,
-    },
-    /// Disconnect GPS
-    Disconnect,
+/// Result of evaluating one command line or script file.
+#[derive(Debug, Default)]
+pub struct ScriptOutput {
+    pub lines: Vec<String>,
+    pub commands: Vec<AppCommand>,
+    pub clear_requested: bool,
+    pub exit_requested: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -296,370 +254,12 @@ enum SpectrogramCmd {
     Close { db_name: String },
 }
 
-/// Snapshot of runtime `&AppCore` values used for tab completion.
-#[derive(Debug, Default, Clone)]
-pub struct CompletionSnapshot {
-    pub devices: Vec<String>,
-    pub spectra: Vec<String>,
-    pub rois: Vec<String>,
-    pub spectrograms: Vec<String>,
-    pub themes: Vec<String>,
-}
-
-impl CompletionSnapshot {
-    /// Capture current completion candidates from `&AppCore`.
-    #[must_use]
-    pub fn from_core(core: &AppCore) -> Self {
-        let mut spectra: Vec<String> = core
-            .spectrum_manager()
-            .spectrum_registry
-            .keys()
-            .cloned()
-            .collect();
-        spectra.sort();
-
-        let mut rois: Vec<String> = core.roi_manager().registry().keys().cloned().collect();
-        rois.sort();
-
-        let mut spectrograms: Vec<String> = core
-            .spectrogram_manager()
-            .spectrogram_registry
-            .iter()
-            .cloned()
-            .collect();
-        spectrograms.sort();
-
-        let themes = core.theme_manager().map_or_else(Vec::new, |tm| {
-            tm.registry().names().map(str::to_string).collect()
-        });
-
-        Self {
-            devices: core.run_manager().list_devices(),
-            spectra,
-            rois,
-            spectrograms,
-            themes,
-        }
-    }
-}
-
-/// Typed CLI DSL and script-file evaluator for LuRaCs.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ScriptEngine {
-    context: ScriptContext,
-}
-
-impl ScriptEngine {
-    /// Create a [`ScriptEngine`] defaulting to [`ScriptContext::Headless`].
-    #[must_use]
-    pub const fn new() -> Self {
-        Self::with_context(ScriptContext::Headless)
-    }
-
-    /// Create a [`ScriptEngine`] for headless CLI execution.
-    #[must_use]
-    pub const fn headless() -> Self {
-        Self::with_context(ScriptContext::Headless)
-    }
-
-    /// Create a [`ScriptEngine`] for the embedded GUI console tab.
-    #[must_use]
-    pub const fn gui_console() -> Self {
-        Self::with_context(ScriptContext::GuiConsole)
-    }
-
-    /// Create a [`ScriptEngine`] bound to a specific [`ScriptContext`].
-    #[must_use]
-    pub const fn with_context(context: ScriptContext) -> Self {
-        Self { context }
-    }
-
-    /// Return the [`ScriptContext`] this engine evaluates under.
-    #[must_use]
-    pub const fn context(&self) -> ScriptContext {
-        self.context
-    }
-
-    /// Evaluate a single input line against `&AppCore`.
-    pub fn eval(&self, line: &str, core: &AppCore) -> ScriptOutput {
-        self.eval_with_depth(line, core, 0)
-    }
-
-    /// Return matching command, subcommand, flag, or runtime argument completions for `prefix`.
-    pub fn complete(&self, prefix: &str, core: &AppCore) -> Vec<String> {
-        self.complete_with(prefix, &CompletionSnapshot::from_core(core))
-    }
-
-    /// Return matching completions for `prefix` using a pre-captured [`CompletionSnapshot`].
-    pub fn complete_with(&self, prefix: &str, snapshot: &CompletionSnapshot) -> Vec<String> {
-        let trimmed = prefix.trim_start();
-        let has_trailing_space = prefix.ends_with(' ');
-        let Ok(tokens) = tokenize(trimmed) else {
-            return Vec::new();
-        };
-
-        let partial = if has_trailing_space {
-            ""
-        } else {
-            tokens.last().map_or("", String::as_str)
-        };
-        let completed_tokens = if has_trailing_space || tokens.is_empty() {
-            &tokens[..]
-        } else {
-            &tokens[..tokens.len() - 1]
-        };
-
-        let root = ConsoleCli::command();
-        let mut cmd = &root;
-        let mut path: Vec<&str> = Vec::new();
-        let mut positional_idx = 0usize;
-
-        for tok in completed_tokens {
-            if let Some(sub) = find_subcommand(cmd, tok) {
-                cmd = sub;
-                path.push(cmd.get_name());
-                positional_idx = 0;
-            } else if !tok.starts_with('-') {
-                positional_idx += 1;
-            }
-        }
-
-        let mut candidates: Vec<String> = Vec::new();
-
-        if positional_idx == 0 {
-            for sub in cmd.get_subcommands() {
-                if !sub.is_hide_set() {
-                    candidates.push(sub.get_name().to_string());
-                    for alias in sub.get_visible_aliases() {
-                        candidates.push(alias.to_string());
-                    }
-                }
-            }
-            if cmd.get_subcommands().any(|s| !s.is_hide_set())
-                && !cmd.is_disable_help_subcommand_set()
-            {
-                candidates.push("help".to_string());
-            }
-        }
-
-        if partial.starts_with('-') {
-            for arg in cmd.get_arguments() {
-                if let Some(long) = arg.get_long() {
-                    candidates.push(format!("--{long}"));
-                }
-            }
-        }
-
-        candidates.extend(dynamic_candidates(&path, positional_idx, snapshot));
-
-        let prefix_base = if has_trailing_space {
-            trimmed.to_string()
-        } else if let Some(pos) = trimmed.rfind(char::is_whitespace) {
-            trimmed[..=pos].to_string()
-        } else {
-            String::new()
-        };
-
-        candidates
-            .into_iter()
-            .filter(|c| c.starts_with(partial))
-            .map(|c| format!("{prefix_base}{c}"))
-            .collect()
-    }
-
-    fn eval_with_depth(&self, line: &str, core: &AppCore, depth: usize) -> ScriptOutput {
-        let mut out = ScriptOutput::default();
-        let tokens = match tokenize(line) {
-            Ok(t) => t,
-            Err(e) => {
-                out.line(format!("Parse error: {e}"));
-                return out;
-            }
-        };
-        if tokens.is_empty() {
-            return out;
-        }
-
-        let cli = match ConsoleCli::try_parse_from(&tokens) {
-            Ok(cli) => cli,
-            Err(err) => {
-                let text = err.render().to_string();
-                match err.kind() {
-                    ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-                        out.push_multiline(&text);
-                    }
-                    _ => {
-                        out.push_multiline(&text);
-                    }
-                }
-                return out;
-            }
-        };
-
-        if let Err(msg) = cli.command.check_context(self.context) {
-            tracing::debug!(context = ?self.context, "Script command rejected for context");
-            out.line(msg);
-            return out;
-        }
-
-        tracing::debug!(command = ?cli.command, context = ?self.context, "Executing script command");
-        match cli.command {
-            ConsoleCmd::Clear => out.clear_requested = true,
-            ConsoleCmd::Exit => {
-                out.line("Shutting down…");
-                out.exit_requested = true;
-            }
-            ConsoleCmd::Start => {
-                out.commands.push(AppCommand::StartAcquisitionAll);
-                out.line("Started acquisition on all devices.");
-            }
-            ConsoleCmd::Stop => {
-                out.commands.push(AppCommand::StopAcquisitionAll);
-                out.line("Stopped acquisition on all devices.");
-            }
-            ConsoleCmd::Reset => {
-                out.commands.push(AppCommand::ResetAllSpectra);
-                out.line("Reset spectra on all devices.");
-            }
-            ConsoleCmd::Devices => list_devices(core, &mut out),
-            ConsoleCmd::Spectra => list_spectra(core, &mut out),
-            ConsoleCmd::Rois => list_rois(core, &mut out),
-            ConsoleCmd::List { target } => match target {
-                ListTarget::Devices => list_devices(core, &mut out),
-                ListTarget::Spectra => list_spectra(core, &mut out),
-                ListTarget::Rois => list_rois(core, &mut out),
-                ListTarget::Spectrograms => list_spectrograms(core, &mut out),
-            },
-            ConsoleCmd::Roi { action } => handle_roi(action, &mut out),
-            ConsoleCmd::Device { action } => handle_device(action, &mut out),
-            ConsoleCmd::Gps { action } => handle_gps(action, &mut out),
-            ConsoleCmd::Spectrogram { action } => handle_spectrogram(action, &mut out),
-            ConsoleCmd::Index { scope } => {
-                if scope == "all" {
-                    out.commands.push(AppCommand::RunFileIndex);
-                    out.line("Triggered file index refresh.");
-                } else {
-                    out.line("Usage: index [all]");
-                }
-            }
-            ConsoleCmd::Theme { name } => {
-                out.commands
-                    .push(AppCommand::SetTheme { name: name.clone() });
-                out.line(format!("Requested theme '{name}'."));
-            }
-            ConsoleCmd::Plot {
-                target,
-                emin,
-                emax,
-                log,
-                cps,
-            } => handle_plot(&target, emin, emax, log, cps, core, &mut out),
-            ConsoleCmd::Commands { filter } => list_commands(filter.as_deref(), &mut out),
-            ConsoleCmd::Exec { script_path } => {
-                self.handle_exec(&script_path, core, depth, &mut out);
-            }
-        }
-
-        out
-    }
-
-    fn handle_exec(&self, raw_path: &str, core: &AppCore, depth: usize, out: &mut ScriptOutput) {
-        if depth >= MAX_EXEC_DEPTH {
-            tracing::warn!(path = %raw_path, depth, "Script exec exceeded max recursion depth");
-            out.line(format!(
-                "exec: max recursion depth ({MAX_EXEC_DEPTH}) exceeded"
-            ));
-            return;
-        }
-
-        let candidate = Path::new(raw_path);
-        let resolved = if candidate.is_file() {
-            candidate.to_path_buf()
-        } else {
-            let appdata_path = core.settings.read_settings().paths.appdata.join(candidate);
-            if appdata_path.is_file() {
-                appdata_path
-            } else {
-                tracing::warn!(path = %raw_path, "Script file not found");
-                out.line(format!("exec: file not found: {raw_path}"));
-                return;
-            }
-        };
-
-        let content = match std::fs::read_to_string(&resolved) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(path = %resolved.display(), error = %e, "Failed to read script file");
-                out.line(format!("exec: failed to read {}: {e}", resolved.display()));
-                return;
-            }
-        };
-
-        tracing::info!(path = %resolved.display(), depth, "Executing script file");
-
-        out.line(format!("Executing {}…", resolved.display()));
-        for (idx, line) in content.lines().enumerate() {
-            let step = self.eval_with_depth(line, core, depth + 1);
-            for l in step.lines {
-                out.line(format!("  [{}:{}] {l}", resolved.display(), idx + 1));
-            }
-            out.commands.extend(step.commands);
-            out.clear_requested |= step.clear_requested;
-            out.exit_requested |= step.exit_requested;
-            if out.exit_requested {
-                break;
-            }
-        }
-    }
-}
-
-/// Shell-like tokenizer backed by `shlex`, supporting quotes, escapes, and `#` comments.
-pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
-    let stripped = strip_unquoted_comment(line);
-    shlex::split(stripped).ok_or_else(|| "unclosed quote or trailing backslash".to_string())
-}
-
-fn strip_unquoted_comment(line: &str) -> &str {
-    let mut quote: Option<char> = None;
-    let mut prev_whitespace = true;
-    let mut escaped = false;
-
-    for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
-            prev_whitespace = false;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == q {
-                    quote = None;
-                } else if ch == '\\' && q == '"' {
-                    escaped = true;
-                }
-                prev_whitespace = false;
-            }
-            None => match ch {
-                '#' if prev_whitespace => return &line[..idx],
-                '\'' | '"' => {
-                    quote = Some(ch);
-                    prev_whitespace = false;
-                }
-                '\\' => {
-                    escaped = true;
-                    prev_whitespace = false;
-                }
-                c if c.is_whitespace() => prev_whitespace = true,
-                _ => prev_whitespace = false,
-            },
-        }
-    }
-    line
-}
-
-fn find_subcommand<'a>(cmd: &'a clap::Command, token: &str) -> Option<&'a clap::Command> {
-    cmd.get_subcommands()
-        .find(|sub| sub.get_name() == token || sub.get_all_aliases().any(|a| a == token))
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum ToggleState {
+    #[value(alias = "true", alias = "1")]
+    On,
+    #[value(alias = "false", alias = "0")]
+    Off,
 }
 
 fn dynamic_candidates(
@@ -700,142 +300,9 @@ fn dynamic_candidates(
     }
 }
 
-fn list_commands(filter: Option<&str>, out: &mut ScriptOutput) {
-    let matches: Vec<_> = filter.map(str::trim).filter(|f| !f.is_empty()).map_or_else(
-        || CommandRegistry::all().iter().collect(),
-        |query| {
-            CommandCategory::parse(query).map_or_else(
-                || {
-                    let needle = query.to_ascii_lowercase();
-                    CommandRegistry::all()
-                        .iter()
-                        .filter(|spec| {
-                            spec.id.to_ascii_lowercase().contains(&needle)
-                                || spec.label.to_ascii_lowercase().contains(&needle)
-                                || spec.category.label().to_ascii_lowercase().contains(&needle)
-                        })
-                        .collect()
-                },
-                |cat| CommandRegistry::by_category(cat).collect(),
-            )
-        },
-    );
-
-    if matches.is_empty() {
-        let query = filter.unwrap_or_default().trim();
-        out.line(format!("(no matching commands for '{query}')"));
-        return;
-    }
-
-    for spec in matches {
-        let shortcut = spec
-            .shortcut
-            .map_or_else(String::new, |s| format!(" ({s})"));
-        out.line(format!(
-            "{:<30} [{:<11}] {}{}",
-            spec.id,
-            spec.category.label(),
-            spec.label,
-            shortcut
-        ));
-    }
-}
-
-fn list_devices(core: &AppCore, out: &mut ScriptOutput) {
-    let devices = core.run_manager().list_devices();
-    if devices.is_empty() {
-        out.line("(no devices connected)");
-    } else {
-        out.line(devices.join(", "));
-    }
-}
-
-fn list_spectra(core: &AppCore, out: &mut ScriptOutput) {
-    let mut names: Vec<&String> = core.spectrum_manager().spectrum_registry.keys().collect();
-    names.sort();
-    if names.is_empty() {
-        out.line("(no spectra loaded)");
-    } else {
-        out.line(
-            names
-                .into_iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
-}
-
-fn list_rois(core: &AppCore, out: &mut ScriptOutput) {
-    let mut tags: Vec<&String> = core.roi_manager().registry().keys().collect();
-    tags.sort();
-    if tags.is_empty() {
-        out.line("(no ROIs defined)");
-    } else {
-        out.line(
-            tags.into_iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
-}
-
-fn list_spectrograms(core: &AppCore, out: &mut ScriptOutput) {
-    let mut names: Vec<&String> = core
-        .spectrogram_manager()
-        .spectrogram_registry
-        .iter()
-        .collect();
-    names.sort();
-    if names.is_empty() {
-        out.line("(no spectrograms open)");
-    } else {
-        out.line(
-            names
-                .into_iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
-}
-
-fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
-    match action {
-        RoiCmd::Add { lo, hi, alias } => {
-            let (lo, hi) = (lo.min(hi), lo.max(hi));
-            let mut spec = NewRoi::new(lo, hi);
-            spec.alias = alias;
-            out.commands.push(AppCommand::AddAndFitRoi(Box::new(spec)));
-            out.line(format!("Queued ROI [{lo}, {hi}]."));
-        }
-        RoiCmd::Remove { tag } => {
-            out.commands
-                .push(AppCommand::RemoveRoi { tag: tag.clone() });
-            out.line(format!("Queued removal of ROI '{tag}'."));
-        }
-        RoiCmd::Clear => {
-            out.commands.push(AppCommand::ClearAllRois);
-            out.line("Cleared all ROIs.");
-        }
-        RoiCmd::Fit { tag } => {
-            out.commands.push(AppCommand::FitRoi {
-                tag: tag.clone(),
-                update_all: true,
-            });
-            out.line(format!("Queued fit for ROI '{tag}'."));
-        }
-        RoiCmd::Cps { state } => {
-            let enabled = matches!(state, ToggleState::On);
-            out.commands.push(AppCommand::SetRoiCps(enabled));
-            out.line(if enabled {
-                "ROI CPS mode enabled."
-            } else {
-                "ROI CPS mode disabled."
-            });
-        }
-    }
+fn find_subcommand<'a>(cmd: &'a clap::Command, token: &str) -> Option<&'a clap::Command> {
+    cmd.get_subcommands()
+        .find(|sub| sub.get_name() == token || sub.get_all_aliases().any(|a| a == token))
 }
 
 fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
@@ -908,45 +375,6 @@ fn handle_gps(action: GpsCmd, out: &mut ScriptOutput) {
         GpsCmd::Disconnect => {
             out.commands.push(AppCommand::DisconnectGps);
             out.line("Disconnected GPS.");
-        }
-    }
-}
-
-fn handle_spectrogram(action: SpectrogramCmd, out: &mut ScriptOutput) {
-    match action {
-        SpectrogramCmd::Start {
-            db_name,
-            device,
-            interval_s,
-            channel_truncation,
-        } => {
-            out.commands.push(AppCommand::StartSpectrogram {
-                db_name: db_name.clone(),
-                device: device.clone(),
-                interval: interval_s,
-                channel_truncation,
-            });
-            out.line(format!("Starting spectrogram '{db_name}' for '{device}'…"));
-        }
-        SpectrogramCmd::Pause { db_name } => {
-            out.commands.push(AppCommand::SetSpectrogramPaused {
-                name: db_name.clone(),
-                paused: true,
-            });
-            out.line(format!("Paused spectrogram '{db_name}'."));
-        }
-        SpectrogramCmd::Resume { db_name } => {
-            out.commands.push(AppCommand::SetSpectrogramPaused {
-                name: db_name.clone(),
-                paused: false,
-            });
-            out.line(format!("Resumed spectrogram '{db_name}'."));
-        }
-        SpectrogramCmd::Close { db_name } => {
-            out.commands.push(AppCommand::CloseSpectrogram {
-                name: db_name.clone(),
-            });
-            out.line(format!("Closed spectrogram '{db_name}'."));
         }
     }
 }
@@ -1071,6 +499,578 @@ fn handle_plot(
     out.push_multiline(&rendered);
 }
 
+fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
+    match action {
+        RoiCmd::Add { lo, hi, alias } => {
+            let (lo, hi) = (lo.min(hi), lo.max(hi));
+            let mut spec = NewRoi::new(lo, hi);
+            spec.alias = alias;
+            out.commands.push(AppCommand::AddAndFitRoi(Box::new(spec)));
+            out.line(format!("Queued ROI [{lo}, {hi}]."));
+        }
+        RoiCmd::Remove { tag } => {
+            out.commands
+                .push(AppCommand::RemoveRoi { tag: tag.clone() });
+            out.line(format!("Queued removal of ROI '{tag}'."));
+        }
+        RoiCmd::Clear => {
+            out.commands.push(AppCommand::ClearAllRois);
+            out.line("Cleared all ROIs.");
+        }
+        RoiCmd::Fit { tag } => {
+            out.commands.push(AppCommand::FitRoi {
+                tag: tag.clone(),
+                update_all: true,
+            });
+            out.line(format!("Queued fit for ROI '{tag}'."));
+        }
+        RoiCmd::Cps { state } => {
+            let enabled = matches!(state, ToggleState::On);
+            out.commands.push(AppCommand::SetRoiCps(enabled));
+            out.line(if enabled {
+                "ROI CPS mode enabled."
+            } else {
+                "ROI CPS mode disabled."
+            });
+        }
+    }
+}
+
+fn handle_spectrogram(action: SpectrogramCmd, out: &mut ScriptOutput) {
+    match action {
+        SpectrogramCmd::Start {
+            db_name,
+            device,
+            interval_s,
+            channel_truncation,
+        } => {
+            out.commands.push(AppCommand::StartSpectrogram {
+                db_name: db_name.clone(),
+                device: device.clone(),
+                interval: interval_s,
+                channel_truncation,
+            });
+            out.line(format!("Starting spectrogram '{db_name}' for '{device}'…"));
+        }
+        SpectrogramCmd::Pause { db_name } => {
+            out.commands.push(AppCommand::SetSpectrogramPaused {
+                name: db_name.clone(),
+                paused: true,
+            });
+            out.line(format!("Paused spectrogram '{db_name}'."));
+        }
+        SpectrogramCmd::Resume { db_name } => {
+            out.commands.push(AppCommand::SetSpectrogramPaused {
+                name: db_name.clone(),
+                paused: false,
+            });
+            out.line(format!("Resumed spectrogram '{db_name}'."));
+        }
+        SpectrogramCmd::Close { db_name } => {
+            out.commands.push(AppCommand::CloseSpectrogram {
+                name: db_name.clone(),
+            });
+            out.line(format!("Closed spectrogram '{db_name}'."));
+        }
+    }
+}
+
+fn list_commands(filter: Option<&str>, out: &mut ScriptOutput) {
+    let matches: Vec<_> = filter.map(str::trim).filter(|f| !f.is_empty()).map_or_else(
+        || CommandRegistry::all().iter().collect(),
+        |query| {
+            CommandCategory::parse(query).map_or_else(
+                || {
+                    let needle = query.to_ascii_lowercase();
+                    CommandRegistry::all()
+                        .iter()
+                        .filter(|spec| {
+                            spec.id.to_ascii_lowercase().contains(&needle)
+                                || spec.label.to_ascii_lowercase().contains(&needle)
+                                || spec.category.label().to_ascii_lowercase().contains(&needle)
+                        })
+                        .collect()
+                },
+                |cat| CommandRegistry::by_category(cat).collect(),
+            )
+        },
+    );
+
+    if matches.is_empty() {
+        let query = filter.unwrap_or_default().trim();
+        out.line(format!("(no matching commands for '{query}')"));
+        return;
+    }
+
+    for spec in matches {
+        let shortcut = spec
+            .shortcut
+            .map_or_else(String::new, |s| format!(" ({s})"));
+        out.line(format!(
+            "{:<30} [{:<11}] {}{}",
+            spec.id,
+            spec.category.label(),
+            spec.label,
+            shortcut
+        ));
+    }
+}
+
+fn list_devices(core: &AppCore, out: &mut ScriptOutput) {
+    let devices = core.run_manager().list_devices();
+    if devices.is_empty() {
+        out.line("(no devices connected)");
+    } else {
+        out.line(devices.join(", "));
+    }
+}
+
+fn list_rois(core: &AppCore, out: &mut ScriptOutput) {
+    let mut tags: Vec<&String> = core.roi_manager().registry().keys().collect();
+    tags.sort();
+    if tags.is_empty() {
+        out.line("(no ROIs defined)");
+    } else {
+        out.line(
+            tags.into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+fn list_spectra(core: &AppCore, out: &mut ScriptOutput) {
+    let mut names: Vec<&String> = core.spectrum_manager().spectrum_registry.keys().collect();
+    names.sort();
+    if names.is_empty() {
+        out.line("(no spectra loaded)");
+    } else {
+        out.line(
+            names
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+fn list_spectrograms(core: &AppCore, out: &mut ScriptOutput) {
+    let mut names: Vec<&String> = core
+        .spectrogram_manager()
+        .spectrogram_registry
+        .iter()
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        out.line("(no spectrograms open)");
+    } else {
+        out.line(
+            names
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+fn strip_unquoted_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut prev_whitespace = true;
+    let mut escaped = false;
+
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            prev_whitespace = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else if ch == '\\' && q == '"' {
+                    escaped = true;
+                }
+                prev_whitespace = false;
+            }
+            None => match ch {
+                '#' if prev_whitespace => return &line[..idx],
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    prev_whitespace = false;
+                }
+                '\\' => {
+                    escaped = true;
+                    prev_whitespace = false;
+                }
+                c if c.is_whitespace() => prev_whitespace = true,
+                _ => prev_whitespace = false,
+            },
+        }
+    }
+    line
+}
+
+/// Shell-like tokenizer backed by `shlex`, supporting quotes, escapes, and `#` comments.
+pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
+    let stripped = strip_unquoted_comment(line);
+    shlex::split(stripped).ok_or_else(|| "unclosed quote or trailing backslash".to_string())
+}
+
+impl CompletionSnapshot {
+    /// Capture current completion candidates from `&AppCore`.
+    #[must_use]
+    pub fn from_core(core: &AppCore) -> Self {
+        let mut spectra: Vec<String> = core
+            .spectrum_manager()
+            .spectrum_registry
+            .keys()
+            .cloned()
+            .collect();
+        spectra.sort();
+
+        let mut rois: Vec<String> = core.roi_manager().registry().keys().cloned().collect();
+        rois.sort();
+
+        let mut spectrograms: Vec<String> = core
+            .spectrogram_manager()
+            .spectrogram_registry
+            .iter()
+            .cloned()
+            .collect();
+        spectrograms.sort();
+
+        let themes = core.theme_manager().map_or_else(Vec::new, |tm| {
+            tm.registry().names().map(str::to_string).collect()
+        });
+
+        Self {
+            devices: core.run_manager().list_devices(),
+            spectra,
+            rois,
+            spectrograms,
+            themes,
+        }
+    }
+}
+
+impl ConsoleCmd {
+    fn check_context(&self, ctx: ScriptContext) -> Result<(), String> {
+        match ctx {
+            ScriptContext::GuiConsole => {
+                if let Some(reason) = self.headless_only_reason() {
+                    return Err(format!(
+                        "Command is not available in the GUI console (headless only: {reason})."
+                    ));
+                }
+            }
+            ScriptContext::Headless => {
+                if let Some(reason) = self.gui_only_reason() {
+                    return Err(format!(
+                        "Command is not available in headless mode (GUI only: {reason})."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns `Some(reason)` if this command may only run in [`ScriptContext::GuiConsole`].
+    const fn gui_only_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Theme { .. } => Some("themes are only supported in the GUI"),
+            _ => None,
+        }
+    }
+
+    /// Returns `Some(reason)` if this command may only run in [`ScriptContext::Headless`].
+    const fn headless_only_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Plot { .. } => Some("terminal plots are only supported in headless mode"),
+            _ => None,
+        }
+    }
+}
+
+impl ScriptEngine {
+    /// Return matching command, subcommand, flag, or runtime argument completions for `prefix`.
+    pub fn complete(&self, prefix: &str, core: &AppCore) -> Vec<String> {
+        self.complete_with(prefix, &CompletionSnapshot::from_core(core))
+    }
+
+    /// Return matching completions for `prefix` using a pre-captured [`CompletionSnapshot`].
+    pub fn complete_with(&self, prefix: &str, snapshot: &CompletionSnapshot) -> Vec<String> {
+        let trimmed = prefix.trim_start();
+        let has_trailing_space = prefix.ends_with(' ');
+        let Ok(tokens) = tokenize(trimmed) else {
+            return Vec::new();
+        };
+
+        let partial = if has_trailing_space {
+            ""
+        } else {
+            tokens.last().map_or("", String::as_str)
+        };
+        let completed_tokens = if has_trailing_space || tokens.is_empty() {
+            &tokens[..]
+        } else {
+            &tokens[..tokens.len() - 1]
+        };
+
+        let root = ConsoleCli::command();
+        let mut cmd = &root;
+        let mut path: Vec<&str> = Vec::new();
+        let mut positional_idx = 0usize;
+
+        for tok in completed_tokens {
+            if let Some(sub) = find_subcommand(cmd, tok) {
+                cmd = sub;
+                path.push(cmd.get_name());
+                positional_idx = 0;
+            } else if !tok.starts_with('-') {
+                positional_idx += 1;
+            }
+        }
+
+        let mut candidates: Vec<String> = Vec::new();
+
+        if positional_idx == 0 {
+            for sub in cmd.get_subcommands() {
+                if !sub.is_hide_set() {
+                    candidates.push(sub.get_name().to_string());
+                    for alias in sub.get_visible_aliases() {
+                        candidates.push(alias.to_string());
+                    }
+                }
+            }
+            if cmd.get_subcommands().any(|s| !s.is_hide_set())
+                && !cmd.is_disable_help_subcommand_set()
+            {
+                candidates.push("help".to_string());
+            }
+        }
+
+        if partial.starts_with('-') {
+            for arg in cmd.get_arguments() {
+                if let Some(long) = arg.get_long() {
+                    candidates.push(format!("--{long}"));
+                }
+            }
+        }
+
+        candidates.extend(dynamic_candidates(&path, positional_idx, snapshot));
+
+        let prefix_base = if has_trailing_space {
+            trimmed.to_string()
+        } else if let Some(pos) = trimmed.rfind(char::is_whitespace) {
+            trimmed[..=pos].to_string()
+        } else {
+            String::new()
+        };
+
+        candidates
+            .into_iter()
+            .filter(|c| c.starts_with(partial))
+            .map(|c| format!("{prefix_base}{c}"))
+            .collect()
+    }
+
+    /// Return the [`ScriptContext`] this engine evaluates under.
+    #[must_use]
+    pub const fn context(&self) -> ScriptContext {
+        self.context
+    }
+
+    /// Evaluate a single input line against `&AppCore`.
+    pub fn eval(&self, line: &str, core: &AppCore) -> ScriptOutput {
+        self.eval_with_depth(line, core, 0)
+    }
+
+    fn eval_with_depth(&self, line: &str, core: &AppCore, depth: usize) -> ScriptOutput {
+        let mut out = ScriptOutput::default();
+        let tokens = match tokenize(line) {
+            Ok(t) => t,
+            Err(e) => {
+                out.line(format!("Parse error: {e}"));
+                return out;
+            }
+        };
+        if tokens.is_empty() {
+            return out;
+        }
+
+        let cli = match ConsoleCli::try_parse_from(&tokens) {
+            Ok(cli) => cli,
+            Err(err) => {
+                let text = err.render().to_string();
+                match err.kind() {
+                    ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                        out.push_multiline(&text);
+                    }
+                    _ => {
+                        out.push_multiline(&text);
+                    }
+                }
+                return out;
+            }
+        };
+
+        if let Err(msg) = cli.command.check_context(self.context) {
+            tracing::debug!(context = ?self.context, "Script command rejected for context");
+            out.line(msg);
+            return out;
+        }
+
+        tracing::debug!(command = ?cli.command, context = ?self.context, "Executing script command");
+        match cli.command {
+            ConsoleCmd::Clear => out.clear_requested = true,
+            ConsoleCmd::Exit => {
+                out.line("Shutting down…");
+                out.exit_requested = true;
+            }
+            ConsoleCmd::Start => {
+                out.commands.push(AppCommand::StartAcquisitionAll);
+                out.line("Started acquisition on all devices.");
+            }
+            ConsoleCmd::Stop => {
+                out.commands.push(AppCommand::StopAcquisitionAll);
+                out.line("Stopped acquisition on all devices.");
+            }
+            ConsoleCmd::Reset => {
+                out.commands.push(AppCommand::ResetAllSpectra);
+                out.line("Reset spectra on all devices.");
+            }
+            ConsoleCmd::Devices => list_devices(core, &mut out),
+            ConsoleCmd::Spectra => list_spectra(core, &mut out),
+            ConsoleCmd::Rois => list_rois(core, &mut out),
+            ConsoleCmd::List { target } => match target {
+                ListTarget::Devices => list_devices(core, &mut out),
+                ListTarget::Spectra => list_spectra(core, &mut out),
+                ListTarget::Rois => list_rois(core, &mut out),
+                ListTarget::Spectrograms => list_spectrograms(core, &mut out),
+            },
+            ConsoleCmd::Roi { action } => handle_roi(action, &mut out),
+            ConsoleCmd::Device { action } => handle_device(action, &mut out),
+            ConsoleCmd::Gps { action } => handle_gps(action, &mut out),
+            ConsoleCmd::Spectrogram { action } => handle_spectrogram(action, &mut out),
+            ConsoleCmd::Index { scope } => {
+                if scope == "all" {
+                    out.commands.push(AppCommand::RunFileIndex);
+                    out.line("Triggered file index refresh.");
+                } else {
+                    out.line("Usage: index [all]");
+                }
+            }
+            ConsoleCmd::Theme { name } => {
+                out.commands
+                    .push(AppCommand::SetTheme { name: name.clone() });
+                out.line(format!("Requested theme '{name}'."));
+            }
+            ConsoleCmd::Plot {
+                target,
+                emin,
+                emax,
+                log,
+                cps,
+            } => handle_plot(&target, emin, emax, log, cps, core, &mut out),
+            ConsoleCmd::Commands { filter } => list_commands(filter.as_deref(), &mut out),
+            ConsoleCmd::Exec { script_path } => {
+                self.handle_exec(&script_path, core, depth, &mut out);
+            }
+        }
+
+        out
+    }
+
+    /// Create a [`ScriptEngine`] for the embedded GUI console tab.
+    #[must_use]
+    pub const fn gui_console() -> Self {
+        Self::with_context(ScriptContext::GuiConsole)
+    }
+
+    fn handle_exec(&self, raw_path: &str, core: &AppCore, depth: usize, out: &mut ScriptOutput) {
+        if depth >= MAX_EXEC_DEPTH {
+            tracing::warn!(path = %raw_path, depth, "Script exec exceeded max recursion depth");
+            out.line(format!(
+                "exec: max recursion depth ({MAX_EXEC_DEPTH}) exceeded"
+            ));
+            return;
+        }
+
+        let candidate = Path::new(raw_path);
+        let resolved = if candidate.is_file() {
+            candidate.to_path_buf()
+        } else {
+            let appdata_path = core.settings.read_settings().paths.appdata.join(candidate);
+            if appdata_path.is_file() {
+                appdata_path
+            } else {
+                tracing::warn!(path = %raw_path, "Script file not found");
+                out.line(format!("exec: file not found: {raw_path}"));
+                return;
+            }
+        };
+
+        let content = match std::fs::read_to_string(&resolved) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(path = %resolved.display(), error = %e, "Failed to read script file");
+                out.line(format!("exec: failed to read {}: {e}", resolved.display()));
+                return;
+            }
+        };
+
+        tracing::info!(path = %resolved.display(), depth, "Executing script file");
+
+        out.line(format!("Executing {}…", resolved.display()));
+        for (idx, line) in content.lines().enumerate() {
+            let step = self.eval_with_depth(line, core, depth + 1);
+            for l in step.lines {
+                out.line(format!("  [{}:{}] {l}", resolved.display(), idx + 1));
+            }
+            out.commands.extend(step.commands);
+            out.clear_requested |= step.clear_requested;
+            out.exit_requested |= step.exit_requested;
+            if out.exit_requested {
+                break;
+            }
+        }
+    }
+
+    /// Create a [`ScriptEngine`] for headless CLI execution.
+    #[must_use]
+    pub const fn headless() -> Self {
+        Self::with_context(ScriptContext::Headless)
+    }
+
+    /// Create a [`ScriptEngine`] defaulting to [`ScriptContext::Headless`].
+    #[must_use]
+    pub const fn new() -> Self {
+        Self::with_context(ScriptContext::Headless)
+    }
+
+    /// Create a [`ScriptEngine`] bound to a specific [`ScriptContext`].
+    #[must_use]
+    pub const fn with_context(context: ScriptContext) -> Self {
+        Self { context }
+    }
+}
+
+impl ScriptOutput {
+    fn line(&mut self, msg: impl Into<String>) {
+        self.lines.push(msg.into());
+    }
+
+    fn push_multiline(&mut self, text: &str) {
+        for line in text.trim_end_matches('\n').lines() {
+            self.lines.push(line.to_string());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1127,182 +1127,6 @@ mod tests {
             None,
             Arc::new(LogBuffer::new(32)),
         )
-    }
-
-    #[test]
-    fn test_tokenize_quotes_comments_and_errors() {
-        assert_eq!(
-            tokenize("roi add 10 20 --alias \"Cs 137\" # comment").unwrap(),
-            vec!["roi", "add", "10", "20", "--alias", "Cs 137"]
-        );
-        assert!(tokenize("# full comment").unwrap().is_empty());
-        assert!(tokenize("roi add \"unclosed").is_err());
-    }
-
-    #[test]
-    fn test_script_engine_commands_completion_and_exec() {
-        let dir = std::env::temp_dir().join("luracs_test_script_engine");
-        let mut core = make_test_core(&dir);
-        let engine = ScriptEngine::new();
-
-        let help_out = engine.eval("help", &core);
-        assert!(help_out.lines.iter().any(|l| l.contains("Commands:")));
-        let roi_help = engine.eval("help roi", &core);
-        assert!(roi_help.lines.iter().any(|l| l.contains("roi")));
-        assert!(!engine.eval("unknown_cmd", &core).lines.is_empty());
-
-        assert!(engine.eval("clear", &core).clear_requested);
-        assert!(engine.eval("quit", &core).exit_requested);
-
-        let roi_out = engine.eval("roi add 50 100 --alias PeakA", &core);
-        assert!(matches!(
-            roi_out.commands.as_slice(),
-            [AppCommand::AddAndFitRoi(_)]
-        ));
-        core.step_with_commands(roi_out.commands);
-        assert!(engine.eval("rois", &core).lines[0].contains("ROI_0"));
-
-        assert!(matches!(
-            engine.eval("start", &core).commands.as_slice(),
-            [AppCommand::StartAcquisitionAll]
-        ));
-        assert!(matches!(
-            engine.eval("gps mock", &core).commands.as_slice(),
-            [AppCommand::ConnectMockGps]
-        ));
-        assert!(matches!(
-            engine
-                .eval("spectrogram start sg0 dev0 2.0 1", &core)
-                .commands
-                .as_slice(),
-            [AppCommand::StartSpectrogram { .. }]
-        ));
-        let gui_engine = ScriptEngine::gui_console();
-        let headless_theme_out = engine.eval("theme catppuccin-mocha", &core);
-        assert!(headless_theme_out.commands.is_empty());
-        assert!(headless_theme_out.lines[0].contains("GUI only"));
-        assert!(matches!(
-            gui_engine
-                .eval("theme catppuccin-mocha", &core)
-                .commands
-                .as_slice(),
-            [AppCommand::SetTheme { .. }]
-        ));
-
-        // Autocomplete derived from clap Command + runtime core
-        assert!(engine.complete("sp", &core).contains(&"spectra".into()));
-        assert!(engine.complete("roi ", &core).contains(&"roi add".into()));
-        assert_eq!(
-            engine.complete("roi fit R", &core),
-            vec!["roi fit ROI_0".to_string()]
-        );
-
-        // exec script file
-        let script_path = dir.join("test.luracs");
-        std::fs::write(
-            &script_path,
-            "# comment\n\nroi cps on\ntheme light-catppuccin\n",
-        )
-        .unwrap();
-        let exec_out = gui_engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
-        assert_eq!(exec_out.commands.len(), 2);
-        let headless_exec_out = engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
-        assert_eq!(headless_exec_out.commands.len(), 1);
-        assert!(
-            headless_exec_out
-                .lines
-                .iter()
-                .any(|l| l.contains("GUI only"))
-        );
-
-        core.shutdown();
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
-    #[test]
-    fn test_script_context_constructors() {
-        let headless = ScriptEngine::headless();
-        assert_eq!(headless.context(), ScriptContext::Headless);
-
-        let gui = ScriptEngine::gui_console();
-        assert_eq!(gui.context(), ScriptContext::GuiConsole);
-
-        let cmd = ConsoleCmd::Start;
-        assert!(cmd.check_context(ScriptContext::Headless).is_ok());
-        assert!(cmd.check_context(ScriptContext::GuiConsole).is_ok());
-    }
-
-    #[test]
-    fn test_plot_command_headless_and_gui_rejection() {
-        use luracs_domain::{Spectrum, SpectrumData};
-        use ndarray::Array1;
-
-        let dir = std::env::temp_dir().join("luracs_test_script_plot");
-
-        let mut spec = Spectrum::new(8, "TestSpec");
-        let y = Array1::from_vec(vec![1.0, 4.0, 12.0, 30.0, 18.0, 7.0, 2.0, 1.0]);
-        spec.foreground = Some(SpectrumData {
-            y_axis: y,
-            channels: 8,
-            total_counts: 75,
-            live_time: 10.0,
-            real_time: None,
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: None,
-            instrument: None,
-        });
-
-        let mut spec2 = Spectrum::new(8, "SecondSpec");
-        let y2 = Array1::from_vec(vec![2.0, 6.0, 10.0, 14.0, 9.0, 4.0, 2.0, 1.0]);
-        spec2.foreground = Some(SpectrumData {
-            y_axis: y2,
-            channels: 8,
-            total_counts: 48,
-            live_time: 5.0,
-            real_time: None,
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: None,
-            instrument: None,
-        });
-        let mut core = make_test_core_with_spectra(
-            &dir,
-            vec![("TestSpec".into(), spec), ("SecondSpec".into(), spec2)],
-        );
-
-        let headless = ScriptEngine::headless();
-        let out = headless.eval("plot TestSpec --Emin 1 --Emax 6 --log --cps", &core);
-        assert!(out.lines.len() > 2);
-        assert!(out.lines[0].contains("TestSpec"));
-        assert!(out.lines[0].contains("cps, log10"));
-        assert!(
-            out.lines[1..]
-                .iter()
-                .any(|l| l.chars().any(|c| ('\u{2801}'..='\u{28FF}').contains(&c))),
-            "expected non-empty braille plot points, got:\n{}",
-            out.lines.join("\n")
-        );
-
-        let all_out = headless.eval("plot all", &core);
-        assert!(all_out.lines.len() > 2);
-        assert!(all_out.lines[0].contains("SecondSpec"));
-        assert!(all_out.lines[0].contains("TestSpec"));
-
-        let gui = ScriptEngine::gui_console();
-        let gui_out = gui.eval("plot TestSpec", &core);
-        assert!(gui_out.lines[0].contains("headless only"));
-
-        let completions = headless.complete("plot ", &core);
-        assert!(completions.contains(&"plot all".into()));
-        assert!(completions.contains(&"plot TestSpec".into()));
-
-        core.shutdown();
-        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -1407,5 +1231,181 @@ mod tests {
 
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_plot_command_headless_and_gui_rejection() {
+        use luracs_domain::{Spectrum, SpectrumData};
+        use ndarray::Array1;
+
+        let dir = std::env::temp_dir().join("luracs_test_script_plot");
+
+        let mut spec = Spectrum::new(8, "TestSpec");
+        let y = Array1::from_vec(vec![1.0, 4.0, 12.0, 30.0, 18.0, 7.0, 2.0, 1.0]);
+        spec.foreground = Some(SpectrumData {
+            y_axis: y,
+            channels: 8,
+            total_counts: 75,
+            live_time: 10.0,
+            real_time: None,
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        });
+
+        let mut spec2 = Spectrum::new(8, "SecondSpec");
+        let y2 = Array1::from_vec(vec![2.0, 6.0, 10.0, 14.0, 9.0, 4.0, 2.0, 1.0]);
+        spec2.foreground = Some(SpectrumData {
+            y_axis: y2,
+            channels: 8,
+            total_counts: 48,
+            live_time: 5.0,
+            real_time: None,
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        });
+        let mut core = make_test_core_with_spectra(
+            &dir,
+            vec![("TestSpec".into(), spec), ("SecondSpec".into(), spec2)],
+        );
+
+        let headless = ScriptEngine::headless();
+        let out = headless.eval("plot TestSpec --Emin 1 --Emax 6 --log --cps", &core);
+        assert!(out.lines.len() > 2);
+        assert!(out.lines[0].contains("TestSpec"));
+        assert!(out.lines[0].contains("cps, log10"));
+        assert!(
+            out.lines[1..]
+                .iter()
+                .any(|l| l.chars().any(|c| ('\u{2801}'..='\u{28FF}').contains(&c))),
+            "expected non-empty braille plot points, got:\n{}",
+            out.lines.join("\n")
+        );
+
+        let all_out = headless.eval("plot all", &core);
+        assert!(all_out.lines.len() > 2);
+        assert!(all_out.lines[0].contains("SecondSpec"));
+        assert!(all_out.lines[0].contains("TestSpec"));
+
+        let gui = ScriptEngine::gui_console();
+        let gui_out = gui.eval("plot TestSpec", &core);
+        assert!(gui_out.lines[0].contains("headless only"));
+
+        let completions = headless.complete("plot ", &core);
+        assert!(completions.contains(&"plot all".into()));
+        assert!(completions.contains(&"plot TestSpec".into()));
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_script_context_constructors() {
+        let headless = ScriptEngine::headless();
+        assert_eq!(headless.context(), ScriptContext::Headless);
+
+        let gui = ScriptEngine::gui_console();
+        assert_eq!(gui.context(), ScriptContext::GuiConsole);
+
+        let cmd = ConsoleCmd::Start;
+        assert!(cmd.check_context(ScriptContext::Headless).is_ok());
+        assert!(cmd.check_context(ScriptContext::GuiConsole).is_ok());
+    }
+
+    #[test]
+    fn test_script_engine_commands_completion_and_exec() {
+        let dir = std::env::temp_dir().join("luracs_test_script_engine");
+        let mut core = make_test_core(&dir);
+        let engine = ScriptEngine::new();
+
+        let help_out = engine.eval("help", &core);
+        assert!(help_out.lines.iter().any(|l| l.contains("Commands:")));
+        let roi_help = engine.eval("help roi", &core);
+        assert!(roi_help.lines.iter().any(|l| l.contains("roi")));
+        assert!(!engine.eval("unknown_cmd", &core).lines.is_empty());
+
+        assert!(engine.eval("clear", &core).clear_requested);
+        assert!(engine.eval("quit", &core).exit_requested);
+
+        let roi_out = engine.eval("roi add 50 100 --alias PeakA", &core);
+        assert!(matches!(
+            roi_out.commands.as_slice(),
+            [AppCommand::AddAndFitRoi(_)]
+        ));
+        core.step_with_commands(roi_out.commands);
+        assert!(engine.eval("rois", &core).lines[0].contains("ROI_0"));
+
+        assert!(matches!(
+            engine.eval("start", &core).commands.as_slice(),
+            [AppCommand::StartAcquisitionAll]
+        ));
+        assert!(matches!(
+            engine.eval("gps mock", &core).commands.as_slice(),
+            [AppCommand::ConnectMockGps]
+        ));
+        assert!(matches!(
+            engine
+                .eval("spectrogram start sg0 dev0 2.0 1", &core)
+                .commands
+                .as_slice(),
+            [AppCommand::StartSpectrogram { .. }]
+        ));
+        let gui_engine = ScriptEngine::gui_console();
+        let headless_theme_out = engine.eval("theme catppuccin-mocha", &core);
+        assert!(headless_theme_out.commands.is_empty());
+        assert!(headless_theme_out.lines[0].contains("GUI only"));
+        assert!(matches!(
+            gui_engine
+                .eval("theme catppuccin-mocha", &core)
+                .commands
+                .as_slice(),
+            [AppCommand::SetTheme { .. }]
+        ));
+
+        // Autocomplete derived from clap Command + runtime core
+        assert!(engine.complete("sp", &core).contains(&"spectra".into()));
+        assert!(engine.complete("roi ", &core).contains(&"roi add".into()));
+        assert_eq!(
+            engine.complete("roi fit R", &core),
+            vec!["roi fit ROI_0".to_string()]
+        );
+
+        // exec script file
+        let script_path = dir.join("test.luracs");
+        std::fs::write(
+            &script_path,
+            "# comment\n\nroi cps on\ntheme light-catppuccin\n",
+        )
+        .unwrap();
+        let exec_out = gui_engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
+        assert_eq!(exec_out.commands.len(), 2);
+        let headless_exec_out = engine.eval(&format!("exec \"{}\"", script_path.display()), &core);
+        assert_eq!(headless_exec_out.commands.len(), 1);
+        assert!(
+            headless_exec_out
+                .lines
+                .iter()
+                .any(|l| l.contains("GUI only"))
+        );
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_tokenize_quotes_comments_and_errors() {
+        assert_eq!(
+            tokenize("roi add 10 20 --alias \"Cs 137\" # comment").unwrap(),
+            vec!["roi", "add", "10", "20", "--alias", "Cs 137"]
+        );
+        assert!(tokenize("# full comment").unwrap().is_empty());
+        assert!(tokenize("roi add \"unclosed").is_err());
     }
 }

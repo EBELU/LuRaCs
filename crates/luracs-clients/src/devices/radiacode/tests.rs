@@ -12,83 +12,50 @@ use crate::runner::DeviceRunner;
 use crate::runner::events::DeviceEvent;
 
 #[test]
-fn test_encode_request() {
-    let req = encode_request(Command::SetExchange as u16, 3, &[0x01, 0xff, 0x12, 0xff]);
-    // Expected:
-    // [4 bytes len]: 4 + 4 = 8 = [0x08, 0x00, 0x00, 0x00]
-    // [2 bytes cmd]: 0x0007 = [0x07, 0x00]
-    // [1 byte 0x00]: [0x00]
-    // [1 byte seq]: 0x80 | (3 % 32) = 0x83 = [0x83]
-    // [4 bytes args]: [0x01, 0xff, 0x12, 0xff]
-    assert_eq!(
-        req,
-        vec![
-            0x08, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x83, 0x01, 0xff, 0x12, 0xff
-        ]
-    );
-}
+fn test_decode_data_buf() {
+    let mut buf = Vec::new();
 
-#[tokio::test]
-async fn test_execute_transaction_and_virtual_string() {
-    let mock = MockLink::usb_mock("MOCK:Radiacode");
+    // 1. Record 1: RealTimeData (eid=0, gid=0)
+    buf.push(1); // seq
+    buf.push(0); // eid
+    buf.push(0); // gid
+    buf.extend_from_slice(&(100i32).to_le_bytes()); // ts_offset = 100 * 10ms = 1s
 
-    // Queue response for RD_VIRT_STRING (0x0826)
-    // Response framing:
-    // [4 bytes len]: 4 (header) + 8 (retcode + flen) + 4 (data "TEST") = 16
-    // [header]: cmd=0x0826, 0x00, seq=0x81 (for seq=1)
-    // [retcode]: 1 (u32 LE)
-    // [flen]: 4 (u32 LE)
-    // [data]: b"TEST"
-    let mut resp = Vec::new();
-    resp.extend_from_slice(&(16u32).to_le_bytes()); // len
-    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
-    resp.push(0x00);
-    resp.push(0x81); // seq 1
-    resp.extend_from_slice(&(1u32).to_le_bytes()); // retcode = 1
-    resp.extend_from_slice(&(4u32).to_le_bytes()); // flen = 4
-    resp.extend_from_slice(b"TEST");
+    // RealTime payload: count_rate=45.2, dose_rate=0.12, err_cp=15 (1.5%), err_dr=20 (2.0%), flags=0, rt_flags=0
+    buf.extend_from_slice(&(45.2f32).to_le_bytes());
+    buf.extend_from_slice(&(0.12f32).to_le_bytes());
+    buf.extend_from_slice(&(15u16).to_le_bytes());
+    buf.extend_from_slice(&(20u16).to_le_bytes());
+    buf.extend_from_slice(&(0u16).to_le_bytes());
+    buf.push(0);
 
-    mock.push_incoming(resp);
+    // 2. Record 2: RareData (eid=0, gid=3)
+    buf.push(2); // seq
+    buf.push(0); // eid
+    buf.push(3); // gid
+    buf.extend_from_slice(&(100i32).to_le_bytes());
 
-    let res = read_virtual_string(
-        &mock,
-        1,
-        VirtualString::SerialNumber as u32,
-        Duration::from_millis(500),
-    )
-    .await
-    .unwrap();
+    // RareData payload: duration=3600, dose=12.34, temp=4250 ((4250-2000)/100 = 22.5 C), charge=8500 (85%), flags=0
+    buf.extend_from_slice(&(3600u32).to_le_bytes());
+    buf.extend_from_slice(&(12.34f32).to_le_bytes());
+    buf.extend_from_slice(&(4250u16).to_le_bytes());
+    buf.extend_from_slice(&(8500u16).to_le_bytes());
+    buf.extend_from_slice(&(0u16).to_le_bytes());
 
-    assert_eq!(res, b"TEST");
-}
+    let (rt, status) = decode_data_buf(&buf, 1000.0);
 
-#[tokio::test]
-async fn test_write_virtual_string() {
-    let mock = MockLink::usb_mock("MOCK:Radiacode");
+    let rt = rt.expect("expected RealTimeData");
+    assert!((rt.cps - 45.2).abs() < 1e-4);
+    assert!((rt.dr - 1200.0).abs() < 1e-2); // 0.12 * 1e4
+    assert!((rt.cps_error - 1.5).abs() < 1e-4);
+    assert!((rt.dr_error - 2.0).abs() < 1e-4);
+    assert!((rt.timestamp - 1001.0).abs() < 1e-4);
 
-    // Queue response for WR_VIRT_STRING (0x0827)
-    // [4 bytes len]: 4 (header) + 4 (retcode) = 8
-    // [header]: cmd=0x0827, 0x00, seq=0x82 (seq=2)
-    // [retcode]: 1 (u32 LE)
-    let mut resp = Vec::new();
-    resp.extend_from_slice(&(8u32).to_le_bytes());
-    resp.extend_from_slice(&(Command::WrVirtString as u16).to_le_bytes());
-    resp.push(0x00);
-    resp.push(0x82);
-    resp.extend_from_slice(&(1u32).to_le_bytes());
-
-    mock.push_incoming(resp);
-
-    let res = write_virtual_string(
-        &mock,
-        2,
-        VirtualString::Spectrum as u32,
-        &[],
-        Duration::from_millis(500),
-    )
-    .await;
-
-    assert!(res.is_ok());
+    let status = status.expect("expected RareData");
+    assert_eq!(status.battery, Some(85));
+    assert!((status.temperature - 22.5).abs() < 1e-4);
+    assert!((status.total_dose - 12.34).abs() < 1e-4);
+    assert_eq!(status.total_uptime, 3600.0);
 }
 
 #[test]
@@ -147,162 +114,201 @@ fn test_decode_spectrum_v1_compression() {
 }
 
 #[test]
-fn test_decode_data_buf() {
-    let mut buf = Vec::new();
-
-    // 1. Record 1: RealTimeData (eid=0, gid=0)
-    buf.push(1); // seq
-    buf.push(0); // eid
-    buf.push(0); // gid
-    buf.extend_from_slice(&(100i32).to_le_bytes()); // ts_offset = 100 * 10ms = 1s
-
-    // RealTime payload: count_rate=45.2, dose_rate=0.12, err_cp=15 (1.5%), err_dr=20 (2.0%), flags=0, rt_flags=0
-    buf.extend_from_slice(&(45.2f32).to_le_bytes());
-    buf.extend_from_slice(&(0.12f32).to_le_bytes());
-    buf.extend_from_slice(&(15u16).to_le_bytes());
-    buf.extend_from_slice(&(20u16).to_le_bytes());
-    buf.extend_from_slice(&(0u16).to_le_bytes());
-    buf.push(0);
-
-    // 2. Record 2: RareData (eid=0, gid=3)
-    buf.push(2); // seq
-    buf.push(0); // eid
-    buf.push(3); // gid
-    buf.extend_from_slice(&(100i32).to_le_bytes());
-
-    // RareData payload: duration=3600, dose=12.34, temp=4250 ((4250-2000)/100 = 22.5 C), charge=8500 (85%), flags=0
-    buf.extend_from_slice(&(3600u32).to_le_bytes());
-    buf.extend_from_slice(&(12.34f32).to_le_bytes());
-    buf.extend_from_slice(&(4250u16).to_le_bytes());
-    buf.extend_from_slice(&(8500u16).to_le_bytes());
-    buf.extend_from_slice(&(0u16).to_le_bytes());
-
-    let (rt, status) = decode_data_buf(&buf, 1000.0);
-
-    let rt = rt.expect("expected RealTimeData");
-    assert!((rt.cps - 45.2).abs() < 1e-4);
-    assert!((rt.dr - 1200.0).abs() < 1e-2); // 0.12 * 1e4
-    assert!((rt.cps_error - 1.5).abs() < 1e-4);
-    assert!((rt.dr_error - 2.0).abs() < 1e-4);
-    assert!((rt.timestamp - 1001.0).abs() < 1e-4);
-
-    let status = status.expect("expected RareData");
-    assert_eq!(status.battery, Some(85));
-    assert!((status.temperature - 22.5).abs() < 1e-4);
-    assert!((status.total_dose - 12.34).abs() < 1e-4);
-    assert_eq!(status.total_uptime, 3600.0);
-}
-
-#[tokio::test]
-async fn test_radiacode_driver_read_realtime_and_status() {
-    let mock = Arc::new(MockLink::usb_mock("MOCK:Radiacode"));
-    let driver = from_link(mock.clone(), "Test RadiaCode");
-
-    // Prepare simulated DATA_BUF response
-    let mut data_buf = Vec::new();
-    // RealTimeData record
-    data_buf.push(1);
-    data_buf.push(0);
-    data_buf.push(0);
-    data_buf.extend_from_slice(&(0i32).to_le_bytes());
-    data_buf.extend_from_slice(&(23.5f32).to_le_bytes());
-    data_buf.extend_from_slice(&(0.08f32).to_le_bytes());
-    data_buf.extend_from_slice(&(10u16).to_le_bytes());
-    data_buf.extend_from_slice(&(12u16).to_le_bytes());
-    data_buf.extend_from_slice(&(0u16).to_le_bytes());
-    data_buf.push(0);
-
-    // RareData record
-    data_buf.push(2);
-    data_buf.push(0);
-    data_buf.push(3);
-    data_buf.extend_from_slice(&(0i32).to_le_bytes());
-    data_buf.extend_from_slice(&(7200u32).to_le_bytes());
-    data_buf.extend_from_slice(&(5.5f32).to_le_bytes());
-    data_buf.extend_from_slice(&(4500u16).to_le_bytes()); // 25.0 C
-    data_buf.extend_from_slice(&(9200u16).to_le_bytes()); // 92%
-    data_buf.extend_from_slice(&(0u16).to_le_bytes());
-
-    // Wrap in RD_VIRT_STRING response
-    let mut resp = Vec::new();
-    let flen = data_buf.len() as u32;
-    let packet_len = 4 + 8 + flen;
-    resp.extend_from_slice(&packet_len.to_le_bytes());
-    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
-    resp.push(0x00);
-    resp.push(0x80); // seq 0
-    resp.extend_from_slice(&(1u32).to_le_bytes()); // retcode = 1
-    resp.extend_from_slice(&flen.to_le_bytes());
-    resp.extend_from_slice(&data_buf);
-
-    mock.push_incoming(resp);
-
-    let rt = driver.read_realtime().await.unwrap();
-    assert!((rt.cps - 23.5).abs() < 1e-4);
-
-    let status = driver.read_status().await.unwrap();
-    assert_eq!(status.battery, Some(92));
-    assert!((status.temperature - 25.0).abs() < 1e-4);
-    assert_eq!(status.total_uptime, 7200.0);
-}
-
-#[tokio::test]
-async fn test_radiacode_runner_integration() {
-    let mock = Arc::new(MockLink::usb_mock("MOCK:Radiacode"));
-    let driver = from_link(mock.clone(), "Runner RadiaCode");
-
-    // Prepare simulated DATA_BUF response
-    let mut data_buf = Vec::new();
-    data_buf.push(1);
-    data_buf.push(0);
-    data_buf.push(0);
-    data_buf.extend_from_slice(&(0i32).to_le_bytes());
-    data_buf.extend_from_slice(&(55.0f32).to_le_bytes());
-    data_buf.extend_from_slice(&(0.2f32).to_le_bytes());
-    data_buf.extend_from_slice(&(5u16).to_le_bytes());
-    data_buf.extend_from_slice(&(8u16).to_le_bytes());
-    data_buf.extend_from_slice(&(0u16).to_le_bytes());
-    data_buf.push(0);
-
-    let flen = data_buf.len() as u32;
-    let mut resp = Vec::new();
-    resp.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
-    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
-    resp.push(0x00);
-    resp.push(0x80);
-    resp.extend_from_slice(&(1u32).to_le_bytes());
-    resp.extend_from_slice(&flen.to_le_bytes());
-    resp.extend_from_slice(&data_buf);
-
-    mock.push_incoming(resp);
-
-    let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let config = std::sync::Arc::new(std::sync::RwLock::new(crate::PollConfig {
-        update_loop_delay: 0.05,
-        spectrum_update_delay: 0.5,
-    }));
-
-    let handle = DeviceRunner::spawn(
-        Box::new(driver),
-        Box::new((*mock).clone()),
-        events_tx,
-        config,
+fn test_encode_request() {
+    let req = encode_request(Command::SetExchange as u16, 3, &[0x01, 0xff, 0x12, 0xff]);
+    // Expected:
+    // [4 bytes len]: 4 + 4 = 8 = [0x08, 0x00, 0x00, 0x00]
+    // [2 bytes cmd]: 0x0007 = [0x07, 0x00]
+    // [1 byte 0x00]: [0x00]
+    // [1 byte seq]: 0x80 | (3 % 32) = 0x83 = [0x83]
+    // [4 bytes args]: [0x01, 0xff, 0x12, 0xff]
+    assert_eq!(
+        req,
+        vec![
+            0x08, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x83, 0x01, 0xff, 0x12, 0xff
+        ]
     );
+}
 
-    // We should receive telemetry events
-    let mut got_realtime = false;
-    for _ in 0..10 {
-        if let Ok(Some(DeviceEvent::RealTimeUpdated { data, .. })) =
-            tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-        {
-            assert!((data.cps - 55.0).abs() < 1e-4);
-            got_realtime = true;
-            break;
-        }
+#[tokio::test]
+async fn test_execute_transaction_and_virtual_string() {
+    let mock = MockLink::usb_mock("MOCK:Radiacode");
+
+    // Queue response for RD_VIRT_STRING (0x0826)
+    // Response framing:
+    // [4 bytes len]: 4 (header) + 8 (retcode + flen) + 4 (data "TEST") = 16
+    // [header]: cmd=0x0826, 0x00, seq=0x81 (for seq=1)
+    // [retcode]: 1 (u32 LE)
+    // [flen]: 4 (u32 LE)
+    // [data]: b"TEST"
+    let mut resp = Vec::new();
+    resp.extend_from_slice(&(16u32).to_le_bytes()); // len
+    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+    resp.push(0x00);
+    resp.push(0x81); // seq 1
+    resp.extend_from_slice(&(1u32).to_le_bytes()); // retcode = 1
+    resp.extend_from_slice(&(4u32).to_le_bytes()); // flen = 4
+    resp.extend_from_slice(b"TEST");
+
+    mock.push_incoming(resp);
+
+    let res = read_virtual_string(
+        &mock,
+        1,
+        VirtualString::SerialNumber as u32,
+        Duration::from_millis(500),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(res, b"TEST");
+}
+
+#[test]
+fn test_radiacode_charge_level_clamps_without_u8_wrap() {
+    for charge in [25_600u16, 30_000u16, u16::MAX] {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&[1, 0, 3]); // seq=1, eid=0, gid=3 (RareData)
+        buf.extend_from_slice(&0i32.to_le_bytes());
+        buf.extend_from_slice(&100u32.to_le_bytes()); // duration
+        buf.extend_from_slice(&1.0f32.to_le_bytes()); // dose
+        buf.extend_from_slice(&4000u16.to_le_bytes()); // temp
+        buf.extend_from_slice(&charge.to_le_bytes()); // charge_level >= 25600
+        buf.extend_from_slice(&0u16.to_le_bytes()); // flags
+
+        let (_rt, status) = decode_data_buf(&buf, 100.0);
+        let st = status.expect("expected RareData");
+        assert_eq!(
+            st.battery,
+            Some(100),
+            "charge_level={charge} must clamp to 100%"
+        );
     }
+}
 
-    assert!(got_realtime, "expected real-time telemetry from runner");
-    handle.abort();
+#[tokio::test]
+async fn test_radiacode_clears_partial_rx_buf_on_timeout_and_recv_error() {
+    use super::protocol::execute_transaction_buffered;
+    use crate::driver::DeviceError;
+    use crate::link::LinkError;
+
+    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-partial"));
+    let mut rx_buf = Vec::new();
+
+    // 1. Push a partial body (declares 12 bytes, only delivers 4 header + 2 body bytes),
+    // then next recv times out -> rx_buf must be cleared.
+    let mut partial = Vec::new();
+    partial.extend_from_slice(&12u32.to_le_bytes());
+    partial.extend_from_slice(&[0xAA, 0xBB]);
+    mock.push_incoming(partial);
+
+    let err = execute_transaction_buffered(
+        mock.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        0,
+        &[],
+        Duration::from_millis(20),
+    )
+    .await;
+    assert!(matches!(err, Err(DeviceError::Link(LinkError::Timeout(_)))));
+    assert!(rx_buf.is_empty(), "rx_buf must be cleared on timeout");
+
+    // 2. Subsequent transaction with a valid frame must succeed cleanly.
+    let mut valid = Vec::new();
+    valid.extend_from_slice(&6u32.to_le_bytes());
+    valid.extend_from_slice(&(Command::GetStatus as u16).to_le_bytes());
+    valid.push(0x00);
+    valid.push(0x81); // seq 1
+    valid.extend_from_slice(&[0x12, 0x34]);
+    mock.push_incoming(valid);
+
+    let resp = execute_transaction_buffered(
+        mock.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        1,
+        &[],
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resp, vec![0x12, 0x34]);
+    assert!(rx_buf.is_empty());
+
+    // 3. Partial header bytes in rx_buf followed by recv error must also clear rx_buf.
+    rx_buf.extend_from_slice(&[0xDE, 0xAD]);
+    mock.set_fail_next_recv(Some(LinkError::Transient("usb glitch".into())));
+    let err2 = execute_transaction_buffered(
+        mock.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        2,
+        &[],
+        Duration::from_millis(50),
+    )
+    .await;
+    assert!(matches!(
+        err2,
+        Err(DeviceError::Link(LinkError::Transient(_)))
+    ));
+    assert!(rx_buf.is_empty(), "rx_buf must be cleared on recv error");
+}
+
+#[tokio::test]
+async fn test_radiacode_coalesced_frames_preserved() {
+    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-coalesced"));
+    let driver = from_link(mock.clone(), "RC-coalesced");
+
+    let make_vs_reply = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut resp = Vec::new();
+        resp.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        resp.push(0x00);
+        resp.push(0x80 | seq);
+        resp.extend_from_slice(&(1u32).to_le_bytes());
+        resp.extend_from_slice(&flen.to_le_bytes());
+        resp.extend_from_slice(payload);
+        resp
+    };
+
+    // Push two complete replies coalesced into a single incoming USB/BLE chunk
+    let mut combined = make_vs_reply(0, b"SpecFormatVersion=1\n");
+    combined.extend_from_slice(&make_vs_reply(1, b"RC-103-999\0"));
+    mock.push_incoming(combined);
+
+    let cfg = driver.read_configuration().await.unwrap();
+    assert_eq!(cfg, "SpecFormatVersion=1\n");
+
+    let serial = driver.read_serial_number().await.unwrap();
+    assert_eq!(serial, "RC-103-999");
+}
+
+#[test]
+fn test_radiacode_decode_counts_v1_overflow_and_channel_cap() {
+    use crate::driver::DeviceError;
+
+    // 1. i32 overflow: last = i32::MAX, then delta = +1
+    let mut payload = vec![0u8; 16];
+    payload.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
+    payload.extend_from_slice(&i32::MAX.to_le_bytes());
+    payload.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
+    payload.extend_from_slice(&1i32.to_le_bytes());
+    assert!(matches!(
+        decode_spectrum(&payload, 1),
+        Err(DeviceError::Protocol(_))
+    ));
+
+    // 2. Channel cap (> 4096 channels)
+    let mut huge = vec![0u8; 16];
+    // 2 chunks of 3000 zero counts (vlen = 0) = 6000 > 4096
+    huge.extend_from_slice(&(3000u16 << 4).to_le_bytes());
+    huge.extend_from_slice(&(3000u16 << 4).to_le_bytes());
+    assert!(matches!(
+        decode_spectrum(&huge, 1),
+        Err(DeviceError::Protocol(_))
+    ));
 }
 
 #[tokio::test]
@@ -386,73 +392,57 @@ async fn test_radiacode_driver_methods_and_protocol_errors() {
     );
 }
 
-#[test]
-fn test_radiacode_v1_eof_errors_and_data_buf_records() {
-    // v1 EOF errors for vlen 1..=5 and unsupported vlen=6
-    for vlen in 1..=6u8 {
-        let mut hdr = vec![0u8; 16];
-        let u16_hdr = (1u16 << 4) | u16::from(vlen);
-        hdr.extend_from_slice(&u16_hdr.to_le_bytes());
-        assert!(decode_spectrum(&hdr, 1).is_err());
-    }
+#[tokio::test]
+async fn test_radiacode_driver_read_realtime_and_status() {
+    let mock = Arc::new(MockLink::usb_mock("MOCK:Radiacode"));
+    let driver = from_link(mock.clone(), "Test RadiaCode");
 
-    // decode_data_buf record types: gid=1 (8B), gid=2 (16B), gid=6 (6B), gid=7 (4B), gid=8 (6B),
-    // eid=1 gid=1 (samples=1 -> 6+8B), and unknown record
-    let mut buf = Vec::new();
-    for (eid, gid, len) in [
-        (0u8, 1u8, 8usize),
-        (0, 2, 16),
-        (0, 6, 6),
-        (0, 7, 4),
-        (0, 8, 6),
-    ] {
-        buf.extend_from_slice(&[0, eid, gid, 0, 0, 0, 0]);
-        buf.extend(std::iter::repeat_n(0u8, len));
-    }
-    buf.extend_from_slice(&[0, 1, 1, 0, 0, 0, 0]);
-    buf.extend_from_slice(&1u16.to_le_bytes()); // 1 sample
-    buf.extend_from_slice(&100u32.to_le_bytes());
-    buf.extend(std::iter::repeat_n(0u8, 8));
-    buf.extend_from_slice(&[0, 99, 99, 0, 0, 0, 0]); // unknown -> break
-    let (rt, st) = decode_data_buf(&buf, 100.0);
-    assert!(rt.is_none());
-    assert!(st.is_none());
+    // Prepare simulated DATA_BUF response
+    let mut data_buf = Vec::new();
+    // RealTimeData record
+    data_buf.push(1);
+    data_buf.push(0);
+    data_buf.push(0);
+    data_buf.extend_from_slice(&(0i32).to_le_bytes());
+    data_buf.extend_from_slice(&(23.5f32).to_le_bytes());
+    data_buf.extend_from_slice(&(0.08f32).to_le_bytes());
+    data_buf.extend_from_slice(&(10u16).to_le_bytes());
+    data_buf.extend_from_slice(&(12u16).to_le_bytes());
+    data_buf.extend_from_slice(&(0u16).to_le_bytes());
+    data_buf.push(0);
 
-    // Valid v1 spectrum with vlen=4 (24-bit signed delta) and vlen=5 (32-bit signed delta)
-    let mut spec_v4 = vec![0u8; 16];
-    spec_v4.extend_from_slice(&((1u16 << 4) | 1u16).to_le_bytes());
-    spec_v4.push(100);
-    spec_v4.extend_from_slice(&((1u16 << 4) | 4u16).to_le_bytes());
-    spec_v4.extend_from_slice(&[0xFE, 0xFF, 0xFF]); // -2 in 24-bit little-endian two's complement
-    assert_eq!(decode_spectrum(&spec_v4, 1).unwrap().counts, vec![100, 98]);
+    // RareData record
+    data_buf.push(2);
+    data_buf.push(0);
+    data_buf.push(3);
+    data_buf.extend_from_slice(&(0i32).to_le_bytes());
+    data_buf.extend_from_slice(&(7200u32).to_le_bytes());
+    data_buf.extend_from_slice(&(5.5f32).to_le_bytes());
+    data_buf.extend_from_slice(&(4500u16).to_le_bytes()); // 25.0 C
+    data_buf.extend_from_slice(&(9200u16).to_le_bytes()); // 92%
+    data_buf.extend_from_slice(&(0u16).to_le_bytes());
 
-    let mut spec_v5 = vec![0u8; 16];
-    spec_v5.extend_from_slice(&((1u16 << 4) | 1u16).to_le_bytes());
-    spec_v5.push(100);
-    spec_v5.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
-    spec_v5.extend_from_slice(&(-50i32).to_le_bytes());
-    assert_eq!(decode_spectrum(&spec_v5, 1).unwrap().counts, vec![100, 50]);
+    // Wrap in RD_VIRT_STRING response
+    let mut resp = Vec::new();
+    let flen = data_buf.len() as u32;
+    let packet_len = 4 + 8 + flen;
+    resp.extend_from_slice(&packet_len.to_le_bytes());
+    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+    resp.push(0x00);
+    resp.push(0x80); // seq 0
+    resp.extend_from_slice(&(1u32).to_le_bytes()); // retcode = 1
+    resp.extend_from_slice(&flen.to_le_bytes());
+    resp.extend_from_slice(&data_buf);
 
-    // Truncated data_buf records hit `break` cleanly for every eid/gid arm
-    for (eid, gid) in [
-        (0u8, 1u8),
-        (0, 2),
-        (0, 3),
-        (0, 4),
-        (0, 5),
-        (0, 6),
-        (0, 7),
-        (0, 8),
-        (0, 9),
-        (1, 1),
-        (1, 2),
-        (1, 3),
-    ] {
-        let short = [0, eid, gid, 0, 0, 0, 0, 1];
-        let (r, s) = decode_data_buf(&short, 1.0);
-        assert!(r.is_none());
-        assert!(s.is_none());
-    }
+    mock.push_incoming(resp);
+
+    let rt = driver.read_realtime().await.unwrap();
+    assert!((rt.cps - 23.5).abs() < 1e-4);
+
+    let status = driver.read_status().await.unwrap();
+    assert_eq!(status.battery, Some(92));
+    assert!((status.temperature - 25.0).abs() < 1e-4);
+    assert_eq!(status.total_uptime, 7200.0);
 }
 
 #[tokio::test]
@@ -591,81 +581,62 @@ async fn test_radiacode_rejects_oversized_packet_len() {
 }
 
 #[tokio::test]
-async fn test_radiacode_coalesced_frames_preserved() {
-    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-coalesced"));
-    let driver = from_link(mock.clone(), "RC-coalesced");
+async fn test_radiacode_runner_integration() {
+    let mock = Arc::new(MockLink::usb_mock("MOCK:Radiacode"));
+    let driver = from_link(mock.clone(), "Runner RadiaCode");
 
-    let make_vs_reply = |seq: u8, payload: &[u8]| -> Vec<u8> {
-        let flen = payload.len() as u32;
-        let mut resp = Vec::new();
-        resp.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
-        resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
-        resp.push(0x00);
-        resp.push(0x80 | seq);
-        resp.extend_from_slice(&(1u32).to_le_bytes());
-        resp.extend_from_slice(&flen.to_le_bytes());
-        resp.extend_from_slice(payload);
-        resp
-    };
+    // Prepare simulated DATA_BUF response
+    let mut data_buf = Vec::new();
+    data_buf.push(1);
+    data_buf.push(0);
+    data_buf.push(0);
+    data_buf.extend_from_slice(&(0i32).to_le_bytes());
+    data_buf.extend_from_slice(&(55.0f32).to_le_bytes());
+    data_buf.extend_from_slice(&(0.2f32).to_le_bytes());
+    data_buf.extend_from_slice(&(5u16).to_le_bytes());
+    data_buf.extend_from_slice(&(8u16).to_le_bytes());
+    data_buf.extend_from_slice(&(0u16).to_le_bytes());
+    data_buf.push(0);
 
-    // Push two complete replies coalesced into a single incoming USB/BLE chunk
-    let mut combined = make_vs_reply(0, b"SpecFormatVersion=1\n");
-    combined.extend_from_slice(&make_vs_reply(1, b"RC-103-999\0"));
-    mock.push_incoming(combined);
+    let flen = data_buf.len() as u32;
+    let mut resp = Vec::new();
+    resp.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+    resp.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+    resp.push(0x00);
+    resp.push(0x80);
+    resp.extend_from_slice(&(1u32).to_le_bytes());
+    resp.extend_from_slice(&flen.to_le_bytes());
+    resp.extend_from_slice(&data_buf);
 
-    let cfg = driver.read_configuration().await.unwrap();
-    assert_eq!(cfg, "SpecFormatVersion=1\n");
+    mock.push_incoming(resp);
 
-    let serial = driver.read_serial_number().await.unwrap();
-    assert_eq!(serial, "RC-103-999");
-}
+    let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let config = std::sync::Arc::new(std::sync::RwLock::new(crate::PollConfig {
+        update_loop_delay: 0.05,
+        spectrum_update_delay: 0.5,
+    }));
 
-#[test]
-fn test_radiacode_decode_counts_v1_overflow_and_channel_cap() {
-    use crate::driver::DeviceError;
+    let handle = DeviceRunner::spawn(
+        Box::new(driver),
+        Box::new((*mock).clone()),
+        events_tx,
+        config,
+    );
 
-    // 1. i32 overflow: last = i32::MAX, then delta = +1
-    let mut payload = vec![0u8; 16];
-    payload.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
-    payload.extend_from_slice(&i32::MAX.to_le_bytes());
-    payload.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
-    payload.extend_from_slice(&1i32.to_le_bytes());
-    assert!(matches!(
-        decode_spectrum(&payload, 1),
-        Err(DeviceError::Protocol(_))
-    ));
-
-    // 2. Channel cap (> 4096 channels)
-    let mut huge = vec![0u8; 16];
-    // 2 chunks of 3000 zero counts (vlen = 0) = 6000 > 4096
-    huge.extend_from_slice(&(3000u16 << 4).to_le_bytes());
-    huge.extend_from_slice(&(3000u16 << 4).to_le_bytes());
-    assert!(matches!(
-        decode_spectrum(&huge, 1),
-        Err(DeviceError::Protocol(_))
-    ));
-}
-
-#[test]
-fn test_radiacode_charge_level_clamps_without_u8_wrap() {
-    for charge in [25_600u16, 30_000u16, u16::MAX] {
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&[1, 0, 3]); // seq=1, eid=0, gid=3 (RareData)
-        buf.extend_from_slice(&0i32.to_le_bytes());
-        buf.extend_from_slice(&100u32.to_le_bytes()); // duration
-        buf.extend_from_slice(&1.0f32.to_le_bytes()); // dose
-        buf.extend_from_slice(&4000u16.to_le_bytes()); // temp
-        buf.extend_from_slice(&charge.to_le_bytes()); // charge_level >= 25600
-        buf.extend_from_slice(&0u16.to_le_bytes()); // flags
-
-        let (_rt, status) = decode_data_buf(&buf, 100.0);
-        let st = status.expect("expected RareData");
-        assert_eq!(
-            st.battery,
-            Some(100),
-            "charge_level={charge} must clamp to 100%"
-        );
+    // We should receive telemetry events
+    let mut got_realtime = false;
+    for _ in 0..10 {
+        if let Ok(Some(DeviceEvent::RealTimeUpdated { data, .. })) =
+            tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+        {
+            assert!((data.cps - 55.0).abs() < 1e-4);
+            got_realtime = true;
+            break;
+        }
     }
+
+    assert!(got_realtime, "expected real-time telemetry from runner");
+    handle.abort();
 }
 
 #[tokio::test]
@@ -712,71 +683,100 @@ async fn test_radiacode_set_calibration_rejects_non_finite_and_spectrum_channel_
     ));
 }
 
+#[test]
+fn test_radiacode_v1_eof_errors_and_data_buf_records() {
+    // v1 EOF errors for vlen 1..=5 and unsupported vlen=6
+    for vlen in 1..=6u8 {
+        let mut hdr = vec![0u8; 16];
+        let u16_hdr = (1u16 << 4) | u16::from(vlen);
+        hdr.extend_from_slice(&u16_hdr.to_le_bytes());
+        assert!(decode_spectrum(&hdr, 1).is_err());
+    }
+
+    // decode_data_buf record types: gid=1 (8B), gid=2 (16B), gid=6 (6B), gid=7 (4B), gid=8 (6B),
+    // eid=1 gid=1 (samples=1 -> 6+8B), and unknown record
+    let mut buf = Vec::new();
+    for (eid, gid, len) in [
+        (0u8, 1u8, 8usize),
+        (0, 2, 16),
+        (0, 6, 6),
+        (0, 7, 4),
+        (0, 8, 6),
+    ] {
+        buf.extend_from_slice(&[0, eid, gid, 0, 0, 0, 0]);
+        buf.extend(std::iter::repeat_n(0u8, len));
+    }
+    buf.extend_from_slice(&[0, 1, 1, 0, 0, 0, 0]);
+    buf.extend_from_slice(&1u16.to_le_bytes()); // 1 sample
+    buf.extend_from_slice(&100u32.to_le_bytes());
+    buf.extend(std::iter::repeat_n(0u8, 8));
+    buf.extend_from_slice(&[0, 99, 99, 0, 0, 0, 0]); // unknown -> break
+    let (rt, st) = decode_data_buf(&buf, 100.0);
+    assert!(rt.is_none());
+    assert!(st.is_none());
+
+    // Valid v1 spectrum with vlen=4 (24-bit signed delta) and vlen=5 (32-bit signed delta)
+    let mut spec_v4 = vec![0u8; 16];
+    spec_v4.extend_from_slice(&((1u16 << 4) | 1u16).to_le_bytes());
+    spec_v4.push(100);
+    spec_v4.extend_from_slice(&((1u16 << 4) | 4u16).to_le_bytes());
+    spec_v4.extend_from_slice(&[0xFE, 0xFF, 0xFF]); // -2 in 24-bit little-endian two's complement
+    assert_eq!(decode_spectrum(&spec_v4, 1).unwrap().counts, vec![100, 98]);
+
+    let mut spec_v5 = vec![0u8; 16];
+    spec_v5.extend_from_slice(&((1u16 << 4) | 1u16).to_le_bytes());
+    spec_v5.push(100);
+    spec_v5.extend_from_slice(&((1u16 << 4) | 5u16).to_le_bytes());
+    spec_v5.extend_from_slice(&(-50i32).to_le_bytes());
+    assert_eq!(decode_spectrum(&spec_v5, 1).unwrap().counts, vec![100, 50]);
+
+    // Truncated data_buf records hit `break` cleanly for every eid/gid arm
+    for (eid, gid) in [
+        (0u8, 1u8),
+        (0, 2),
+        (0, 3),
+        (0, 4),
+        (0, 5),
+        (0, 6),
+        (0, 7),
+        (0, 8),
+        (0, 9),
+        (1, 1),
+        (1, 2),
+        (1, 3),
+    ] {
+        let short = [0, eid, gid, 0, 0, 0, 0, 1];
+        let (r, s) = decode_data_buf(&short, 1.0);
+        assert!(r.is_none());
+        assert!(s.is_none());
+    }
+}
+
 #[tokio::test]
-async fn test_radiacode_clears_partial_rx_buf_on_timeout_and_recv_error() {
-    use super::protocol::execute_transaction_buffered;
-    use crate::driver::DeviceError;
-    use crate::link::LinkError;
+async fn test_write_virtual_string() {
+    let mock = MockLink::usb_mock("MOCK:Radiacode");
 
-    let mock = Arc::new(MockLink::usb_mock("MOCK:RC-partial"));
-    let mut rx_buf = Vec::new();
+    // Queue response for WR_VIRT_STRING (0x0827)
+    // [4 bytes len]: 4 (header) + 4 (retcode) = 8
+    // [header]: cmd=0x0827, 0x00, seq=0x82 (seq=2)
+    // [retcode]: 1 (u32 LE)
+    let mut resp = Vec::new();
+    resp.extend_from_slice(&(8u32).to_le_bytes());
+    resp.extend_from_slice(&(Command::WrVirtString as u16).to_le_bytes());
+    resp.push(0x00);
+    resp.push(0x82);
+    resp.extend_from_slice(&(1u32).to_le_bytes());
 
-    // 1. Push a partial body (declares 12 bytes, only delivers 4 header + 2 body bytes),
-    // then next recv times out -> rx_buf must be cleared.
-    let mut partial = Vec::new();
-    partial.extend_from_slice(&12u32.to_le_bytes());
-    partial.extend_from_slice(&[0xAA, 0xBB]);
-    mock.push_incoming(partial);
+    mock.push_incoming(resp);
 
-    let err = execute_transaction_buffered(
-        mock.as_ref(),
-        &mut rx_buf,
-        Command::GetStatus as u16,
-        0,
-        &[],
-        Duration::from_millis(20),
-    )
-    .await;
-    assert!(matches!(err, Err(DeviceError::Link(LinkError::Timeout(_)))));
-    assert!(rx_buf.is_empty(), "rx_buf must be cleared on timeout");
-
-    // 2. Subsequent transaction with a valid frame must succeed cleanly.
-    let mut valid = Vec::new();
-    valid.extend_from_slice(&6u32.to_le_bytes());
-    valid.extend_from_slice(&(Command::GetStatus as u16).to_le_bytes());
-    valid.push(0x00);
-    valid.push(0x81); // seq 1
-    valid.extend_from_slice(&[0x12, 0x34]);
-    mock.push_incoming(valid);
-
-    let resp = execute_transaction_buffered(
-        mock.as_ref(),
-        &mut rx_buf,
-        Command::GetStatus as u16,
-        1,
-        &[],
-        Duration::from_millis(50),
-    )
-    .await
-    .unwrap();
-    assert_eq!(resp, vec![0x12, 0x34]);
-    assert!(rx_buf.is_empty());
-
-    // 3. Partial header bytes in rx_buf followed by recv error must also clear rx_buf.
-    rx_buf.extend_from_slice(&[0xDE, 0xAD]);
-    mock.set_fail_next_recv(Some(LinkError::Transient("usb glitch".into())));
-    let err2 = execute_transaction_buffered(
-        mock.as_ref(),
-        &mut rx_buf,
-        Command::GetStatus as u16,
+    let res = write_virtual_string(
+        &mock,
         2,
+        VirtualString::Spectrum as u32,
         &[],
-        Duration::from_millis(50),
+        Duration::from_millis(500),
     )
     .await;
-    assert!(matches!(
-        err2,
-        Err(DeviceError::Link(LinkError::Transient(_)))
-    ));
-    assert!(rx_buf.is_empty(), "rx_buf must be cleared on recv error");
+
+    assert!(res.is_ok());
 }

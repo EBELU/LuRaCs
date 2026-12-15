@@ -28,6 +28,62 @@
 use luracs_domain::{Color, Stroke};
 use serde::{Deserialize, Serialize};
 
+/// Catppuccin Latte accent palette.
+const CATPPUCCIN: [Color; 7] = [
+    Color::from_rgb(0x1e, 0x66, 0xf5), // #1e66f5 blue
+    Color::from_rgb(0xfe, 0x64, 0x0b), // #fe640b peach
+    Color::from_rgb(0x40, 0xa0, 0x2b), // #40a02b green
+    Color::from_rgb(0xe6, 0x45, 0x53), // #e64553 red
+    Color::from_rgb(0x88, 0x39, 0xef), // #8839ef mauve
+    Color::from_rgb(0x17, 0x92, 0x99), // #179299 teal
+    Color::from_rgb(0xea, 0x76, 0xcb), // #ea76cb pink
+];
+
+/// LibreOffice chart preset.
+const LIBREOFFICE: [Color; 6] = [
+    Color::from_rgb(0x00, 0x45, 0x86), // #004586
+    Color::from_rgb(0xff, 0x42, 0x0e), // #ff420e
+    Color::from_rgb(0xff, 0xd3, 0x20), // #ffd320
+    Color::from_rgb(0x57, 0x9d, 0x1c), // #579d1c
+    Color::from_rgb(0x7e, 0x00, 0x21), // #7e0021
+    Color::from_rgb(0x83, 0xca, 0xff), // #83caff
+];
+
+// ---------------------------------------------------------------------------
+// Palettes (identical hex values to the Python)
+// ---------------------------------------------------------------------------
+
+/// Matplotlib tab10-style — first six.
+const MPL: [Color; 6] = [
+    Color::from_rgb(0x1f, 0x77, 0xb4), // #1f77b4
+    Color::from_rgb(0xff, 0x7f, 0x0e), // #ff7f0e
+    Color::from_rgb(0x2c, 0xa0, 0x2c), // #2ca02c
+    Color::from_rgb(0xd6, 0x27, 0x28), // #d62728
+    Color::from_rgb(0x94, 0x67, 0xbd), // #9467bd
+    Color::from_rgb(0x8c, 0x56, 0x4b), // #8c564b
+];
+
+// ===========================================================================
+// ColorRotator
+// ===========================================================================
+
+pub struct ColorRotator {
+    palette: &'static [Color],
+    width: f32,
+    index: usize,
+}
+
+// ===========================================================================
+// ColorScheme
+// ===========================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorScheme {
+    Mpl,
+    LibreOffice,
+    Catppuccin,
+}
+
 // ===========================================================================
 // Hue shift
 // ===========================================================================
@@ -76,18 +132,78 @@ pub fn shift_hue(color: Color, degrees: f32) -> Color {
     Color::from_rgba_unmultiplied(to_u8(nr), to_u8(ng), to_u8(nb), color.a)
 }
 
-// ===========================================================================
-// ColorScheme
-// ===========================================================================
+impl ColorRotator {
+    /// Construct from a custom palette. Useful for tests or user-supplied
+    /// colour lists; the built-in schemes go through `new`.
+    pub const fn from_palette(palette: &'static [Color], width: f32) -> Self {
+        Self {
+            palette,
+            width,
+            index: 0,
+        }
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ColorScheme {
-    Mpl,
-    LibreOffice,
-    Catppuccin,
+    /// Next colour plus a hue-shifted companion (default shift is 15°,
+    /// matching Python).
+    pub fn get_color_pair(&mut self) -> (Color, Color) {
+        self.get_color_pair_with(15.0)
+    }
+
+    /// Next colour plus a hue-shifted companion with an explicit shift.
+    pub fn get_color_pair_with(&mut self, hue_shift_degrees: f32) -> (Color, Color) {
+        let first = self.next_color();
+        let second = shift_hue(first, hue_shift_degrees);
+        (first, second)
+    }
+
+    // ---- Diagnostics ---------------------------------------------------
+
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Construct a rotator from a named scheme. `width` is the default
+    /// stroke width used by `next_stroke(None)`.
+    pub const fn new(scheme: ColorScheme) -> Self {
+        Self {
+            palette: scheme.palette(),
+            width: 2.0,
+            index: 0,
+        }
+    }
+
+    /// Advance and return the next colour.
+    pub const fn next_color(&mut self) -> Color {
+        let c = self.palette[self.index % self.palette.len()];
+        self.index += 1;
+        c
+    }
+
+    /// Advance and return a `Stroke` (colour + width) for direct use in
+    /// drawing calls. `width` overrides the rotator's configured width for
+    /// this call only.
+    pub fn next_stroke(&mut self, width: Option<f32>) -> Stroke {
+        Stroke::new(width.unwrap_or(self.width), self.next_color())
+    }
+
+    pub const fn palette_len(&self) -> usize {
+        self.palette.len()
+    }
+
+    /// Return to the start of the palette.
+    pub const fn reset(&mut self) {
+        self.index = 0;
+    }
+
+    pub const fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
 }
 
 impl ColorScheme {
+    pub const ALL: &'static [Self] = &[Self::Mpl, Self::LibreOffice, Self::Catppuccin];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Mpl => "mpl",
@@ -103,8 +219,6 @@ impl ColorScheme {
             Self::Catppuccin => &CATPPUCCIN,
         }
     }
-
-    pub const ALL: &'static [Self] = &[Self::Mpl, Self::LibreOffice, Self::Catppuccin];
 }
 
 /// Python's default when `colors is None` is `MPL`.
@@ -130,120 +244,6 @@ impl std::str::FromStr for ColorScheme {
             "catppuccin" | "catppuccin-latte" | "catppuccin_latte" => Ok(Self::Catppuccin),
             other => Err(format!("invalid color scheme: {other:?}")),
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Palettes (identical hex values to the Python)
-// ---------------------------------------------------------------------------
-
-/// Matplotlib tab10-style — first six.
-const MPL: [Color; 6] = [
-    Color::from_rgb(0x1f, 0x77, 0xb4), // #1f77b4
-    Color::from_rgb(0xff, 0x7f, 0x0e), // #ff7f0e
-    Color::from_rgb(0x2c, 0xa0, 0x2c), // #2ca02c
-    Color::from_rgb(0xd6, 0x27, 0x28), // #d62728
-    Color::from_rgb(0x94, 0x67, 0xbd), // #9467bd
-    Color::from_rgb(0x8c, 0x56, 0x4b), // #8c564b
-];
-
-/// LibreOffice chart preset.
-const LIBREOFFICE: [Color; 6] = [
-    Color::from_rgb(0x00, 0x45, 0x86), // #004586
-    Color::from_rgb(0xff, 0x42, 0x0e), // #ff420e
-    Color::from_rgb(0xff, 0xd3, 0x20), // #ffd320
-    Color::from_rgb(0x57, 0x9d, 0x1c), // #579d1c
-    Color::from_rgb(0x7e, 0x00, 0x21), // #7e0021
-    Color::from_rgb(0x83, 0xca, 0xff), // #83caff
-];
-
-/// Catppuccin Latte accent palette.
-const CATPPUCCIN: [Color; 7] = [
-    Color::from_rgb(0x1e, 0x66, 0xf5), // #1e66f5 blue
-    Color::from_rgb(0xfe, 0x64, 0x0b), // #fe640b peach
-    Color::from_rgb(0x40, 0xa0, 0x2b), // #40a02b green
-    Color::from_rgb(0xe6, 0x45, 0x53), // #e64553 red
-    Color::from_rgb(0x88, 0x39, 0xef), // #8839ef mauve
-    Color::from_rgb(0x17, 0x92, 0x99), // #179299 teal
-    Color::from_rgb(0xea, 0x76, 0xcb), // #ea76cb pink
-];
-
-// ===========================================================================
-// ColorRotator
-// ===========================================================================
-
-pub struct ColorRotator {
-    palette: &'static [Color],
-    width: f32,
-    index: usize,
-}
-
-impl ColorRotator {
-    /// Construct a rotator from a named scheme. `width` is the default
-    /// stroke width used by `next_stroke(None)`.
-    pub const fn new(scheme: ColorScheme) -> Self {
-        Self {
-            palette: scheme.palette(),
-            width: 2.0,
-            index: 0,
-        }
-    }
-
-    /// Construct from a custom palette. Useful for tests or user-supplied
-    /// colour lists; the built-in schemes go through `new`.
-    pub const fn from_palette(palette: &'static [Color], width: f32) -> Self {
-        Self {
-            palette,
-            width,
-            index: 0,
-        }
-    }
-
-    pub const fn with_width(mut self, width: f32) -> Self {
-        self.width = width;
-        self
-    }
-
-    /// Advance and return the next colour.
-    pub const fn next_color(&mut self) -> Color {
-        let c = self.palette[self.index % self.palette.len()];
-        self.index += 1;
-        c
-    }
-
-    /// Advance and return a `Stroke` (colour + width) for direct use in
-    /// drawing calls. `width` overrides the rotator's configured width for
-    /// this call only.
-    pub fn next_stroke(&mut self, width: Option<f32>) -> Stroke {
-        Stroke::new(width.unwrap_or(self.width), self.next_color())
-    }
-
-    /// Next colour plus a hue-shifted companion (default shift is 15°,
-    /// matching Python).
-    pub fn get_color_pair(&mut self) -> (Color, Color) {
-        self.get_color_pair_with(15.0)
-    }
-
-    /// Next colour plus a hue-shifted companion with an explicit shift.
-    pub fn get_color_pair_with(&mut self, hue_shift_degrees: f32) -> (Color, Color) {
-        let first = self.next_color();
-        let second = shift_hue(first, hue_shift_degrees);
-        (first, second)
-    }
-
-    /// Return to the start of the palette.
-    pub const fn reset(&mut self) {
-        self.index = 0;
-    }
-
-    // ---- Diagnostics ---------------------------------------------------
-
-    pub const fn index(&self) -> usize {
-        self.index
-    }
-
-    pub const fn palette_len(&self) -> usize {
-        self.palette.len()
     }
 }
 
