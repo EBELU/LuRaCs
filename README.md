@@ -99,17 +99,20 @@ cargo run --release
 # Run the headless CLI
 cargo run --release -- --headless
 
-# Run the test suite
+# Run the test suite (including doctests)
 cargo test --workspace
+
+# Build API documentation
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 ### Mobile (Android)
 See [frontends/luracs-mobile/README.md](frontends/luracs-mobile/README.md) for Android SDK/NDK, JDK, and Node.js prerequisites and build commands (`./build-android.sh`, `./build-android.sh install`).
 
 ## Documentation
-LuRaCs documentation can be found [here](resources/docs/documentation/Welcome.md) or under the *Help* / *Documentation* view in the open program.
+LuRaCs user documentation can be found [here](resources/docs/documentation/Welcome.md) or under the *Help* / *Documentation* view in the open program.
 
-The full reference manual can be found [here](https://github.com/EBELU/LuRaCs-UserManual).
+The full reference manual can be found [here](https://github.com/EBELU/LuRaCs-UserManual), and the system architecture maps live in [docs/architecture.md](docs/architecture.md).
 
 ## Licence
 The LuRaCs source code is licensed under the GPL-3.0 license (see [LICENSE](LICENSE)).
