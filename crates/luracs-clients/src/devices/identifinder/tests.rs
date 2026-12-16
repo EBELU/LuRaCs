@@ -474,3 +474,16 @@ fn test_parse_stream_line() {
     // Keepalive / non-JSON ignored
     assert!(parse_stream_line(": keepalive").is_empty());
 }
+
+mod prop_tests {
+    use super::super::protocol::{parse_seconds, parse_stream_line};
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_identifinder_protocol_parsers_never_panic(line in ".*") {
+            drop(parse_stream_line(&line));
+            let _ = parse_seconds(Some(&serde_json::Value::String(line)));
+        }
+    }
+}

@@ -475,3 +475,29 @@ impl MockHttpServer {
         }
     }
 }
+
+mod prop_tests {
+    use super::super::normalize_base_url;
+    use super::super::protocol::parse_iso_duration;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_detective_x_iso_duration_round_trip(
+            h in 0_u32..24_u32,
+            m in 0_u32..60_u32,
+            s in 0_u32..60_u32,
+        ) {
+            let iso = format!("PT{h}H{m}M{s}S");
+            let parsed = parse_iso_duration(&iso).unwrap();
+            let expected = f64::from(h * 3600 + m * 60 + s);
+            prop_assert!((parsed - expected).abs() < 1e-9);
+        }
+
+        #[test]
+        fn prop_detective_x_parsers_never_panic(s in ".*") {
+            drop(parse_iso_duration(&s));
+            drop(normalize_base_url(&s));
+        }
+    }
+}
