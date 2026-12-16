@@ -287,7 +287,97 @@ mod tests {
 
         let view = NuclideView::Custom(&decoded);
         assert_eq!(view.id(), cs137);
+        assert_eq!(view.element(), Element::Cs);
+        assert_eq!(view.source(), DataSource::Ensdf);
+        assert_eq!(view.citation(), "ENSDF");
+        assert_eq!(view.half_life_s(), decoded.half_life_s);
+        assert_eq!(
+            view.specific_activity_bq_per_g(),
+            decoded.specific_activity_bq_per_g
+        );
+        assert!(view.as_embedded().is_none());
+        assert_eq!(view.emission_count(), 3);
         assert!(view.has_photons());
         assert!(view.has_emission_kind(EmissionKind::Gamma));
+        assert!(!view.has_emission_kind(EmissionKind::Alpha));
+
+        // Custom emissions() skips entries without energy_kev (empty) and keeps em + ann.
+        let summaries = view.emissions();
+        assert_eq!(summaries.len(), 2);
+        assert!(summaries[0].is_photon());
+        let converted = summaries[0].to_emission(cs137);
+        assert_eq!(converted.parent_nuclide, Some(cs137));
+        assert!(converted.is_photon());
+
+        let daughters = view.daughters();
+        assert_eq!(daughters, vec![(ba137m, "IT", 94.6)]);
+    }
+
+    #[test]
+    fn test_embedded_nuclide_view_methods() {
+        let cs137 = NuclideId::from_name("Cs-137").unwrap();
+        let rec = iridium::DecayDb::all()
+            .get(cs137)
+            .expect("Cs-137 must exist in embedded DecayDb");
+        let view = NuclideView::Embedded(rec);
+
+        assert_eq!(view.id(), cs137);
+        assert_eq!(view.element(), Element::Cs);
+        let _ = view.source();
+        let _ = view.citation();
+        assert!(view.half_life_s().value > 0.0);
+        assert!(view.specific_activity_bq_per_g().value > 0.0);
+        assert!(view.as_embedded().is_some());
+        assert_eq!(view.emission_count(), view.emissions().len());
+        let _ = view.has_photons();
+        let _ = view.has_emission_kind(EmissionKind::BetaMinus);
+        assert!(!view.daughters().is_empty());
+
+        // Also check an embedded nuclide with photon emissions (Ba-137m).
+        let ba137m = NuclideId::from_name("Ba-137m").unwrap();
+        let ba_view = NuclideView::Embedded(iridium::DecayDb::all().get(ba137m).unwrap());
+        assert!(ba_view.has_photons());
+        assert!(ba_view.has_emission_kind(EmissionKind::Gamma));
+        assert!(ba_view.emissions().iter().any(|e| e.is_photon()));
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_emission_summary_to_emission_preserves_values(
+                energy in 0.0_f64..10_000.0_f64,
+                energy_unc in prop::option::of(0.0_f64..100.0_f64),
+                intensity in 0.0_f64..100.0_f64,
+                intensity_unc in prop::option::of(0.0_f64..10.0_f64),
+                kind_idx in 0_usize..4_usize,
+            ) {
+                let kind = match kind_idx {
+                    0 => Some(EmissionKind::Gamma),
+                    1 => Some(EmissionKind::XRay),
+                    2 => Some(EmissionKind::Alpha),
+                    _ => None,
+                };
+                let summary = EmissionSummary {
+                    energy_kev: Uncertain { value: energy, uncertainty: energy_unc },
+                    intensity_pct: Uncertain { value: intensity, uncertainty: intensity_unc },
+                    kind,
+                };
+                let parent = NuclideId::from_name("Co-60").unwrap();
+                let em = summary.to_emission(parent);
+
+                prop_assert_eq!(em.parent_nuclide, Some(parent));
+                prop_assert_eq!(em.is_photon(), summary.is_photon());
+                prop_assert_eq!(em.r#type, kind);
+                let e_q = em.energy_kev.unwrap();
+                prop_assert!((e_q.value.mean() - energy).abs() < 1e-12);
+                prop_assert!((e_q.value.std_dev() - energy_unc.unwrap_or(0.0)).abs() < 1e-12);
+                let i_q = em.intensity_percent.unwrap();
+                prop_assert!((i_q.value.mean() - intensity).abs() < 1e-12);
+                prop_assert!((i_q.value.std_dev() - intensity_unc.unwrap_or(0.0)).abs() < 1e-12);
+            }
+        }
     }
 }
