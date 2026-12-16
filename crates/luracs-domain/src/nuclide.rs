@@ -1,32 +1,31 @@
+//! Nuclide decay records, discrete emission lines, and zero-copy database views.
+
 use iridium::{DataSource, Element, EmissionKind, NuclideId, NuclideRecordRef, Uncertain};
 use luracs_numerics::Quantity;
 use serde::{Deserialize, Serialize};
 
 use super::quantity_helper::{kev, opt_quantity_serde, percent};
 
-// ---------------------------------------------------------------------------
-// Emission (owned, deserializable ROI attachment)
-// ---------------------------------------------------------------------------
-
+/// Owned, serializable discrete radiation emission attached to a [`crate::Roi`] or [`CustomNuclide`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Emission {
-    /// `None` for placeholder / annihilation emissions, where there is no
-    /// single parent nuclide.
+    /// Parent nuclide identifier, or `None` for placeholder and 511 keV annihilation lines.
     pub parent_nuclide: Option<NuclideId>,
 
-    /// Energy in keV, with uncertainty folded in.
+    /// Emission energy in `keV` with propagated uncertainty.
     #[serde(with = "opt_quantity_serde::kev")]
     pub energy_kev: Option<Quantity>,
 
-    /// Intensity as percent, with uncertainty folded in.
+    /// Emission intensity in percent (`%`) with propagated uncertainty.
     #[serde(with = "opt_quantity_serde::percent")]
     pub intensity_percent: Option<Quantity>,
 
+    /// Radiation kind (e.g., gamma, X-ray, annihilation, alpha).
     pub r#type: Option<EmissionKind>,
 }
 
 impl Emission {
-    /// Placeholder equivalent to Python's `EmptyEmission`.
+    /// Creates an empty placeholder emission with all fields set to `None`.
     pub const fn empty() -> Self {
         Self {
             parent_nuclide: None,
@@ -36,7 +35,17 @@ impl Emission {
         }
     }
 
-    /// Equivalent to Python's `AnnihilationEmission`.
+    /// Creates a standard 511 keV positron-annihilation photon emission (`100 ± 1 %`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_domain::Emission;
+    ///
+    /// let ann = Emission::annihilation();
+    /// assert!(ann.is_annihilation());
+    /// assert!(ann.is_photon());
+    /// ```
     pub fn annihilation() -> Self {
         Self {
             parent_nuclide: None,
@@ -46,33 +55,35 @@ impl Emission {
         }
     }
 
-    /// True if this emission is a photon (`Gamma`, `XRay`, or `Annihilation`).
+    /// Returns `true` if this emission is a photon (`Gamma`, `XRay`, or `Annihilation`).
     pub fn is_photon(&self) -> bool {
         self.r#type.is_some_and(EmissionKind::is_photon)
     }
 
-    /// True if this emission is a 511 keV annihilation line.
+    /// Returns `true` if this emission is a 511 keV annihilation line.
     pub fn is_annihilation(&self) -> bool {
         self.r#type == Some(EmissionKind::Annihilation)
     }
 }
 
-// ---------------------------------------------------------------------------
-// EmissionSummary (lightweight Copy view across embedded & custom nuclides)
-// ---------------------------------------------------------------------------
-
+/// Lightweight [`Copy`] summary of a single emission line shared by embedded and custom nuclides.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EmissionSummary {
+    /// Emission energy in `keV` with optional 1-sigma uncertainty.
     pub energy_kev: Uncertain<f64>,
+    /// Emission intensity in percent (`%`) with optional 1-sigma uncertainty.
     pub intensity_pct: Uncertain<f64>,
+    /// Radiation kind, if known.
     pub kind: Option<EmissionKind>,
 }
 
 impl EmissionSummary {
+    /// Returns `true` if this emission is a photon (`Gamma`, `XRay`, or `Annihilation`).
     pub fn is_photon(self) -> bool {
         self.kind.is_some_and(EmissionKind::is_photon)
     }
 
+    /// Converts this summary into an owned [`Emission`] attributed to `parent`.
     pub fn to_emission(self, parent: NuclideId) -> Emission {
         Emission {
             parent_nuclide: Some(parent),
@@ -91,43 +102,43 @@ impl EmissionSummary {
     }
 }
 
-// ---------------------------------------------------------------------------
-// CustomNuclide (optional runtime JSON override on top of iridium::DecayDb)
-// ---------------------------------------------------------------------------
-
+/// User-defined or runtime-loaded nuclide record overriding the embedded `iridium::DecayDb`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomNuclide {
     /// Canonical nuclide identifier from `iridium`.
     pub nuclide: NuclideId,
 
-    /// Chemical element from `iridium::Element`.
+    /// Chemical element of this nuclide.
     pub element: Element,
 
+    /// Decay daughters as `(daughter_id, decay_mode, branching_pct)` tuples.
     pub daughters: Vec<(NuclideId, String, f64)>,
 
-    /// Half-life with optional uncertainty (seconds).
+    /// Half-life in seconds (`s`) with optional uncertainty.
     pub half_life_s: Uncertain<f64>,
 
-    /// Specific activity with optional uncertainty (Bq/g).
+    /// Specific activity in becquerels per gram (`Bq/g`) with optional uncertainty.
     pub specific_activity_bq_per_g: Uncertain<f64>,
 
+    /// Literature or database citation string (e.g., `"ENSDF"`).
     pub citation_ref: String,
 
+    /// Discrete radiation emission lines for this nuclide.
     #[serde(default)]
     pub emissions: Vec<Emission>,
 }
 
-// ---------------------------------------------------------------------------
-// NuclideView (zero-copy facade over iridium::NuclideRecordRef & CustomNuclide)
-// ---------------------------------------------------------------------------
-
+/// Zero-copy facade unifying embedded `iridium::NuclideRecordRef` entries and [`CustomNuclide`] overrides.
 #[derive(Debug, Clone, Copy)]
 pub enum NuclideView<'a> {
+    /// Record borrowed from the embedded `iridium` decay database.
     Embedded(NuclideRecordRef<'a>),
+    /// Record borrowed from a runtime [`CustomNuclide`] override.
     Custom(&'a CustomNuclide),
 }
 
 impl<'a> NuclideView<'a> {
+    /// Returns the canonical nuclide identifier.
     pub const fn id(&self) -> NuclideId {
         match self {
             Self::Embedded(rec) => rec.id(),
@@ -135,6 +146,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the chemical element of the nuclide.
     pub const fn element(&self) -> Element {
         match self {
             Self::Embedded(rec) => rec.id().element(),
@@ -142,6 +154,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the nuclear data source (`DataSource::Ensdf` for custom overrides).
     pub const fn source(&self) -> DataSource {
         match self {
             Self::Embedded(rec) => rec.source(),
@@ -149,6 +162,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the citation reference string for this record.
     pub fn citation(&self) -> &'a str {
         match self {
             Self::Embedded(rec) => rec.citation(),
@@ -156,6 +170,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the half-life in seconds (`s`) with optional uncertainty.
     pub const fn half_life_s(&self) -> Uncertain<f64> {
         match self {
             Self::Embedded(rec) => rec.half_life_s(),
@@ -163,6 +178,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the specific activity in `Bq/g` with optional uncertainty.
     pub const fn specific_activity_bq_per_g(&self) -> Uncertain<f64> {
         match self {
             Self::Embedded(rec) => rec.specific_activity_bq_per_g(),
@@ -170,6 +186,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the underlying embedded record if this view is [`Self::Embedded`].
     pub const fn as_embedded(&self) -> Option<NuclideRecordRef<'a>> {
         match self {
             Self::Embedded(rec) => Some(*rec),
@@ -177,6 +194,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns the total number of stored emission entries.
     pub fn emission_count(&self) -> usize {
         match self {
             Self::Embedded(rec) => rec.emissions().len(),
@@ -184,6 +202,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns `true` if the nuclide has at least one photon emission line.
     pub fn has_photons(&self) -> bool {
         match self {
             Self::Embedded(rec) => rec.has_photons(),
@@ -191,6 +210,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
+    /// Returns `true` if the nuclide has at least one emission of the given `kind`.
     pub fn has_emission_kind(&self, kind: EmissionKind) -> bool {
         match self {
             Self::Embedded(rec) => rec.has_emission_kind(kind),
@@ -198,7 +218,9 @@ impl<'a> NuclideView<'a> {
         }
     }
 
-    /// Return all discrete emission lines as lightweight [`EmissionSummary`] values.
+    /// Returns all discrete emission lines as lightweight [`EmissionSummary`] values.
+    ///
+    /// For [`Self::Custom`] records, placeholder entries without an energy are omitted.
     pub fn emissions(&self) -> Vec<EmissionSummary> {
         match self {
             Self::Embedded(rec) => rec
@@ -227,7 +249,7 @@ impl<'a> NuclideView<'a> {
         }
     }
 
-    /// Return decay daughters as `(daughter_id, mode_str, branching_pct)`.
+    /// Returns decay daughters as `(daughter_id, mode_str, branching_pct)` tuples.
     pub fn daughters(&self) -> Vec<(NuclideId, &'a str, f64)> {
         match self {
             Self::Embedded(rec) => rec

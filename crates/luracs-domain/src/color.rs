@@ -1,59 +1,81 @@
+//! UI-independent color and stroke primitives for plot and overlay styling.
+
 use serde::{Deserialize, Serialize};
 
-/// Plain RGBA8 color independent of any UI toolkit.
+/// Unmultiplied 8-bit sRGBA color independent of any UI toolkit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Color {
+    /// Red channel intensity (`0..=255`).
     pub r: u8,
+    /// Green channel intensity (`0..=255`).
     pub g: u8,
+    /// Blue channel intensity (`0..=255`).
     pub b: u8,
+    /// Opacity alpha channel (`0` = fully transparent, `255` = fully opaque).
     pub a: u8,
 }
 
 impl Color {
+    /// Fully transparent black (`rgba(0, 0, 0, 0)`).
     pub const TRANSPARENT: Self = Self::from_rgba_unmultiplied(0, 0, 0, 0);
+    /// Opaque black (`rgb(0, 0, 0)`).
     pub const BLACK: Self = Self::from_rgb(0, 0, 0);
+    /// Opaque white (`rgb(255, 255, 255)`).
     pub const WHITE: Self = Self::from_rgb(255, 255, 255);
+    /// Opaque red (`rgb(255, 0, 0)`).
     pub const RED: Self = Self::from_rgb(255, 0, 0);
+    /// Opaque green (`rgb(0, 255, 0)`).
     pub const GREEN: Self = Self::from_rgb(0, 255, 0);
+    /// Opaque blue (`rgb(0, 0, 255)`).
     pub const BLUE: Self = Self::from_rgb(0, 0, 255);
 
+    /// Creates an opaque color with alpha set to `255`.
     pub const fn from_rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
 
+    /// Creates a color from unmultiplied RGBA8 channel values.
     pub const fn from_rgba_unmultiplied(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
 
+    /// Returns the red channel intensity (`0..=255`).
     pub const fn r(self) -> u8 {
         self.r
     }
 
+    /// Returns the green channel intensity (`0..=255`).
     pub const fn g(self) -> u8 {
         self.g
     }
 
+    /// Returns the blue channel intensity (`0..=255`).
     pub const fn b(self) -> u8 {
         self.b
     }
 
+    /// Returns the alpha channel opacity (`0..=255`).
     pub const fn a(self) -> u8 {
         self.a
     }
 
+    /// Returns the color channels in `[r, g, b, a]` order.
     pub const fn to_array(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
 }
 
-/// Stroke specification (width + color) independent of any UI toolkit.
+/// Line stroke specification (width and color) independent of any UI toolkit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
+    /// Line thickness in logical pixels.
     pub width: f32,
+    /// Stroke color.
     pub color: Color,
 }
 
 impl Stroke {
+    /// Creates a stroke with the given logical pixel `width` and `color`.
     pub const fn new(width: f32, color: Color) -> Self {
         Self { width, color }
     }

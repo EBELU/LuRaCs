@@ -1,4 +1,4 @@
-//! Time-zone aware date/time helpers shared by every LuRaCs crate.
+//! Time-zone aware date/time helpers shared by every `LuRaCs` crate.
 //!
 //! All persisted and in-memory instants are [`ZonedDateTime`]s so that the UTC
 //! offset (or IANA zone) they were recorded in survives round-trips through
@@ -6,7 +6,7 @@
 //!
 //! - **Parsing** preserves an explicit offset (`+01:00`, `Z`) or IANA annotation.
 //!   Strings without any zone information are interpreted as **UTC** (the
-//!   convention of every file format LuRaCs reads).
+//!   convention of every file format `LuRaCs` reads).
 //! - **Wall-clock "now" and device/Unix timestamps** are expressed in the
 //!   **system time zone**.
 //! - **Writing** RFC 3339 always includes the numeric offset.
@@ -19,13 +19,16 @@ use jiff::tz::TimeZone;
 
 pub use jiff::ZonedDateTime;
 
-/// Current instant in the system time zone.
+/// Returns the current instant in the system time zone.
 #[must_use]
 pub fn now() -> ZonedDateTime {
     ZonedDateTime::now()
 }
 
-/// `dt` shifted back by `secs` seconds (saturates to `dt` if out of range).
+/// Returns `dt` shifted earlier by `secs` seconds.
+///
+/// Saturates back to `dt` if `secs` is non-finite or the resulting timestamp is
+/// out of range.
 #[must_use]
 pub fn minus_secs(dt: &ZonedDateTime, secs: f64) -> ZonedDateTime {
     if !secs.is_finite() {
@@ -37,7 +40,7 @@ pub fn minus_secs(dt: &ZonedDateTime, secs: f64) -> ZonedDateTime {
     .unwrap_or_else(|_| dt.clone())
 }
 
-/// Build a [`ZonedDateTime`] in the system time zone from Unix seconds.
+/// Builds a [`ZonedDateTime`] in the system time zone from Unix seconds.
 #[must_use]
 pub fn from_unix_secs(secs: i64) -> Option<ZonedDateTime> {
     Timestamp::from_second(secs)
@@ -45,7 +48,9 @@ pub fn from_unix_secs(secs: i64) -> Option<ZonedDateTime> {
         .map(|ts| ts.to_zoned_datetime(TimeZone::system()))
 }
 
-/// Build a [`ZonedDateTime`] in the system time zone from fractional Unix seconds.
+/// Builds a [`ZonedDateTime`] in the system time zone from fractional Unix seconds.
+///
+/// Returns `None` if `secs` is non-finite or outside the representable nanosecond range.
 #[must_use]
 pub fn from_unix_secs_f64(secs: f64) -> Option<ZonedDateTime> {
     if !secs.is_finite() {
@@ -60,7 +65,7 @@ pub fn from_unix_secs_f64(secs: f64) -> Option<ZonedDateTime> {
         .map(|ts| ts.to_zoned_datetime(TimeZone::system()))
 }
 
-/// Build a [`ZonedDateTime`] in the system time zone from Unix milliseconds.
+/// Builds a [`ZonedDateTime`] in the system time zone from Unix milliseconds.
 #[must_use]
 pub fn from_unix_millis(ms: i64) -> Option<ZonedDateTime> {
     Timestamp::from_millisecond(ms)
@@ -68,48 +73,56 @@ pub fn from_unix_millis(ms: i64) -> Option<ZonedDateTime> {
         .map(|ts| ts.to_zoned_datetime(TimeZone::system()))
 }
 
-/// Unix seconds (with sub-second fraction) of `dt`.
+/// Returns the Unix timestamp of `dt` in seconds, including sub-second precision.
 #[must_use]
 pub fn to_unix_secs_f64(dt: &ZonedDateTime) -> f64 {
     let ts = dt.timestamp();
     f64::from(ts.subsec_nanosecond()).mul_add(1e-9, ts.as_second() as f64)
 }
 
-/// Re-express `dt` in the system time zone (same instant).
+/// Converts `dt` to the system time zone while preserving the same instant.
 #[must_use]
 pub fn to_system_tz(dt: &ZonedDateTime) -> ZonedDateTime {
     dt.with_time_zone(TimeZone::system())
 }
 
-/// Format as RFC 3339 with an explicit numeric offset (`2026-01-02T03:04:05+01:00`).
+/// Formats `dt` as an RFC 3339 string with an explicit numeric offset (`2026-01-02T03:04:05+01:00`).
 #[must_use]
 pub fn to_rfc3339(dt: &ZonedDateTime) -> String {
     dt.timestamp().display_with_offset(dt.offset()).to_string()
 }
 
-/// Format `dt` in the **system time zone** as `YYYY-MM-DD HH:MM:SS` (for display / editing).
+/// Formats `dt` in the system time zone as `YYYY-MM-DD HH:MM:SS` for display or editing.
 #[must_use]
 pub fn to_local_string(dt: &ZonedDateTime) -> String {
     to_system_tz(dt).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-/// Parse an ISO-8601 / RFC 3339 / RFC 9557 date-time, preserving its zone.
+/// Parses an ISO-8601, RFC 3339, or RFC 9557 date-time string, preserving its zone.
 ///
-/// Accepts `2026-01-02T03:04:05Z`, `...+01:00`, `...+01:00[Europe/Stockholm]`
+/// Accepts `2026-01-02T03:04:05Z`, `...+01:00`, `...+01:00[Europe/Stockholm]`,
 /// and zone-less `2026-01-02T03:04:05[.fff]` (interpreted as UTC).
+///
+/// # Examples
+///
+/// ```
+/// use luracs_domain::datetime::{parse_lenient, to_rfc3339};
+///
+/// let dt = parse_lenient("2026-03-04T10:00:00+01:00").unwrap();
+/// assert_eq!(to_rfc3339(&dt), "2026-03-04T10:00:00+01:00");
+/// ```
 #[must_use]
 pub fn parse_lenient(text: &str) -> Option<ZonedDateTime> {
     parse_lenient_in(text, &TimeZone::UTC)
 }
 
-/// Like [`parse_lenient`] but zone-less inputs (e.g. user-typed `2026-01-02 03:04:05`)
-/// are interpreted in the **system time zone**.
+/// Parses a date-time string like [`parse_lenient`], interpreting zone-less inputs in the system time zone.
 #[must_use]
 pub fn parse_local(text: &str) -> Option<ZonedDateTime> {
     parse_lenient_in(text, &TimeZone::system())
 }
 
-/// Parse a date-time, using `default_tz` when the text carries no offset or zone.
+/// Parses a date-time string, falling back to `default_tz` when no offset or zone is present.
 #[must_use]
 pub fn parse_lenient_in(text: &str, default_tz: &TimeZone) -> Option<ZonedDateTime> {
     let s = text.trim();
@@ -129,8 +142,10 @@ pub fn parse_lenient_in(text: &str, default_tz: &TimeZone) -> Option<ZonedDateTi
     tz.to_zoned_datetime(civil).ok()
 }
 
-/// `serde` adapters that write RFC 9557 and read any string accepted by [`parse_lenient`]
-/// (so libraries written before the zone-aware migration, which stored `...Z`, still load).
+/// `serde` adapters that write RFC 9557 strings and read any string accepted by [`parse_lenient`].
+///
+/// Accepting lenient inputs ensures persisted libraries written with legacy `...Z`
+/// timestamps continue to deserialize cleanly.
 pub mod serde_zoned {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -140,26 +155,38 @@ pub mod serde_zoned {
         parse_lenient(s).ok_or_else(|| E::custom(format!("invalid date-time `{s}`")))
     }
 
-    /// Adapter for a plain `ZonedDateTime` field.
+    /// `serde` adapter for a required [`ZonedDateTime`] field.
     pub mod required {
         use super::*;
 
-        /// Serialize as an RFC 9557 string.
+        /// Serializes a [`ZonedDateTime`] as an RFC 9557 string.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the underlying serializer fails.
         pub fn serialize<S: Serializer>(v: &ZonedDateTime, s: S) -> Result<S::Ok, S::Error> {
             s.collect_str(v)
         }
 
-        /// Deserialize from any lenient ISO-8601 string.
+        /// Deserializes a [`ZonedDateTime`] from any string accepted by [`parse_lenient`].
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the input is not a string or cannot be parsed as a date-time.
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<ZonedDateTime, D::Error> {
             parse(&String::deserialize(d)?)
         }
     }
 
-    /// Adapter for an `Option<ZonedDateTime>` field.
+    /// `serde` adapter for an `Option<ZonedDateTime>` field.
     pub mod optional {
         use super::*;
 
-        /// Serialize as an RFC 9557 string or `null`.
+        /// Serializes an optional [`ZonedDateTime`] as an RFC 9557 string or `null`.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the underlying serializer fails.
         pub fn serialize<S: Serializer>(
             v: &Option<ZonedDateTime>,
             s: S,
@@ -170,7 +197,11 @@ pub mod serde_zoned {
             }
         }
 
-        /// Deserialize from a lenient ISO-8601 string or `null`.
+        /// Deserializes an optional [`ZonedDateTime`] from a lenient ISO-8601 string or `null`.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the input is neither `null` nor a valid date-time string.
         pub fn deserialize<'de, D: Deserializer<'de>>(
             d: D,
         ) -> Result<Option<ZonedDateTime>, D::Error> {
@@ -180,16 +211,24 @@ pub mod serde_zoned {
         }
     }
 
-    /// Adapter for a `Vec<ZonedDateTime>` field.
+    /// `serde` adapter for a `Vec<ZonedDateTime>` field.
     pub mod vec {
         use super::*;
 
-        /// Serialize as an array of RFC 9557 strings.
+        /// Serializes a slice of [`ZonedDateTime`] values as a sequence of RFC 9557 strings.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the underlying serializer fails.
         pub fn serialize<S: Serializer>(v: &[ZonedDateTime], s: S) -> Result<S::Ok, S::Error> {
             s.collect_seq(v.iter().map(ToString::to_string))
         }
 
-        /// Deserialize from an array of lenient ISO-8601 strings.
+        /// Deserializes a `Vec<ZonedDateTime>` from a sequence of lenient ISO-8601 strings.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error if the input is not a sequence of strings or any element fails to parse.
         pub fn deserialize<'de, D: Deserializer<'de>>(
             d: D,
         ) -> Result<Vec<ZonedDateTime>, D::Error> {

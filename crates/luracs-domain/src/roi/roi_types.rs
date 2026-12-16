@@ -1,3 +1,5 @@
+//! Core region-of-interest ([`Roi`]) model and addressable fit/count metrics ([`CountField`]).
+
 #[cfg(test)]
 use std::str::FromStr;
 
@@ -5,60 +7,99 @@ use crate::nuclide::Emission;
 use luracs_numerics::{BkgType, Fit, FitType, RoiWeighting};
 use serde::{Deserialize, Serialize};
 
+/// Region of interest on a gamma-ray spectrum, including fit configuration and results.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Roi {
+    /// Unique identifier for this ROI within its parent spectrum.
     pub tag: String,
+    /// Human-readable display label (e.g., `"Cs-137"`).
     pub alias: String,
+    /// Name of the spectrum this ROI belongs to.
     pub spectrum: String,
+    /// Peak integration bounds `(lower, upper)` in x-axis units (channel or `keV`).
     pub roi_bound: (f64, f64),
+    /// Extended fitting region bounds `(lower, upper)` in x-axis units (channel or `keV`).
     pub region_bound: (f64, f64),
+    /// Peak profile model used when fitting this ROI.
     pub fit_type: FitType,
+    /// Continuum background model subtracted under the peak.
     pub bkg_type: BkgType,
+    /// Number of channels on each side of the ROI used to estimate the background.
     pub bkg_est_channels: i32,
+    /// Most recent peak fit result, or `None` if unfitted.
     pub fit: Option<Fit>,
+    /// Gross integrated counts within [`Self::roi_bound`].
     pub roi_counts: f64,
+    /// Acquisition live time in seconds (`s`) used for `counts/s` normalization.
     pub live_time: f64,
+    /// Optional nuclide emission line assigned to this ROI.
     pub emission: Option<Emission>,
+    /// Extensible key-value metadata preserved across serialization.
     pub meta: serde_json::Map<String, serde_json::Value>,
+    /// Whether overlapping regions should be merged into a multiplet fit.
     pub merge: bool,
+    /// Whether the ROI bounds may be dragged interactively in the plot.
     pub movable: bool,
+    /// Statistical weighting scheme applied during peak fitting.
     #[serde(default)]
     pub weighting: RoiWeighting,
+    /// Optional owning spectrum name when an ROI is projected onto another spectrum.
     pub owner_spectrum: Option<String>,
 }
 
-/// Fields `get_count_data` can address. Using an enum kills the runtime
-/// `ValueError("Invalid field")` branch at compile time.
+/// Typed selector for scalar quantities readable via [`Roi::get_count_data`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CountField {
+    /// Gross integrated counts inside `roi_bound`.
     RoiCounts,
-    // Scaled by live time when cps == true
+    /// Fitted peak amplitude (`A`).
     A,
+    /// 1-sigma uncertainty of the fitted peak amplitude (`A_err`).
     AErr,
+    /// Fitted gross area (`G`).
     G,
+    /// 1-sigma uncertainty of the fitted gross area (`G_err`).
     GErr,
+    /// Fitted background area (`B`).
     B,
+    /// 1-sigma uncertainty of the fitted background area (`B_err`).
     BErr,
+    /// Fitted net peak area (`N = G - B`).
     N,
+    /// 1-sigma uncertainty of the fitted net peak area (`N_err`).
     NErr,
+    /// Analytical integral of the fitted peak shape (`peak_area`).
     PeakArea,
+    /// 1-sigma uncertainty of [`Self::PeakArea`] (`peak_area_err`).
     PeakAreaErr,
-    // Not scaled (channel-space quantities)
+    /// Fitted peak centroid (`mu`) in x-axis units.
     Mu,
+    /// 1-sigma uncertainty of [`Self::Mu`] (`mu_err`).
     MuErr,
+    /// Fitted Gaussian standard deviation (`sigma`) in x-axis units.
     Sigma,
+    /// 1-sigma uncertainty of [`Self::Sigma`] (`sigma_err`).
     SigmaErr,
+    /// Fitted full width at half maximum (`fwhm`) in x-axis units.
     Fwhm,
+    /// 1-sigma uncertainty of [`Self::Fwhm`] (`fwhm_err`).
     FwhmErr,
+    /// Lower bound of the fitted ROI (`lower`) in x-axis units.
     Lower,
+    /// Upper bound of the fitted ROI (`upper`) in x-axis units.
     Upper,
+    /// Lower bound of the full fitting region (`region_lower`) in x-axis units.
     RegionLower,
+    /// Upper bound of the full fitting region (`region_upper`) in x-axis units.
     RegionUpper,
+    /// Reduced chi-squared goodness-of-fit statistic (`reduced_chisq`).
     ReducedChisq,
+    /// Chi-squared goodness-of-fit p-value (`p_value`).
     PValue,
 }
 
 impl CountField {
+    /// Returns `true` if this field is a count quantity that divides by `live_time` when `cps` is requested.
     pub const fn is_count(self) -> bool {
         use CountField::*;
         matches!(
@@ -102,8 +143,43 @@ impl std::str::FromStr for CountField {
 }
 
 impl Roi {
-    /// Returns `None` when there is nothing meaningful to return
-    /// (cps requested but live_time is zero, or fit-dependent field with no fit).
+    /// Returns the requested [`CountField`] value, optionally normalized to `counts/s`.
+    ///
+    /// When `cps` is `true`, count-valued fields (those where [`CountField::is_count`]
+    /// is `true`) are divided by [`Self::live_time`]. Returns `None` if `cps` is `true`
+    /// and `live_time == 0.0`, or if a fit-dependent field is requested when [`Self::fit`]
+    /// (or the specific optional statistic) is `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_domain::{CountField, Roi};
+    /// use luracs_numerics::{BkgType, FitType, RoiWeighting};
+    ///
+    /// let roi = Roi {
+    ///     tag: "r1".to_string(),
+    ///     alias: "Cs-137".to_string(),
+    ///     spectrum: "sample".to_string(),
+    ///     roi_bound: (640.0, 680.0),
+    ///     region_bound: (600.0, 720.0),
+    ///     fit_type: FitType::Gaussian,
+    ///     bkg_type: BkgType::Linear,
+    ///     bkg_est_channels: 3,
+    ///     fit: None,
+    ///     roi_counts: 200.0,
+    ///     live_time: 10.0,
+    ///     emission: None,
+    ///     meta: serde_json::Map::new(),
+    ///     merge: false,
+    ///     movable: true,
+    ///     weighting: RoiWeighting::PoissonSigma,
+    ///     owner_spectrum: None,
+    /// };
+    ///
+    /// assert_eq!(roi.get_count_data(CountField::RoiCounts, false), Some(200.0));
+    /// assert_eq!(roi.get_count_data(CountField::RoiCounts, true), Some(20.0));
+    /// assert_eq!(roi.get_count_data(CountField::Mu, false), None);
+    /// ```
     pub fn get_count_data(&self, field: CountField, cps: bool) -> Option<f64> {
         if cps && self.live_time == 0.0 {
             return None;
