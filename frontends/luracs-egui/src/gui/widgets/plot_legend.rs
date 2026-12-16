@@ -142,10 +142,13 @@ pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry])
 
 /// Place a legend box of `size` inside the top-right corner of `plot_area` with `margin`.
 fn compute_legend_rect(plot_area: Rect, size: Vec2, margin: f32) -> Rect {
-    let min_x = plot_area.left() + margin;
-    let max_x = (plot_area.right() - margin - size.x).max(min_x);
-    let min_y = plot_area.top() + margin;
-    let max_y = (plot_area.bottom() - margin - size.y).max(min_y);
+    let eff_margin = margin
+        .max(0.0)
+        .min(0.5 * plot_area.width().min(plot_area.height()).max(0.0));
+    let min_x = plot_area.left() + eff_margin;
+    let max_x = (plot_area.right() - eff_margin - size.x).max(min_x);
+    let min_y = plot_area.top() + eff_margin;
+    let max_y = (plot_area.bottom() - eff_margin - size.y).max(min_y);
     Rect::from_min_size(Pos2::new(max_x, min_y.min(max_y)), size).intersect(plot_area)
 }
 
@@ -181,5 +184,27 @@ mod tests {
             draw_plot_legend(ui, area, &entries);
         });
         harness.run();
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_compute_legend_rect_always_stays_inside_plot_area(
+                left in -500.0_f32..500.0_f32,
+                top in -500.0_f32..500.0_f32,
+                plot_w in 10.0_f32..1000.0_f32,
+                plot_h in 10.0_f32..1000.0_f32,
+                box_w in 1.0_f32..400.0_f32,
+                box_h in 1.0_f32..400.0_f32,
+                margin in 0.0_f32..20.0_f32,
+            ) {
+                let plot = Rect::from_min_size(Pos2::new(left, top), Vec2::new(plot_w, plot_h));
+                let rect = compute_legend_rect(plot, Vec2::new(box_w, box_h), margin);
+                prop_assert!(plot.contains_rect(rect));
+            }
+        }
     }
 }

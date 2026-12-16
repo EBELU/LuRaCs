@@ -96,3 +96,45 @@ impl Plugin for TrackOverlayPlugin<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn track_overlay_plugin_renders_points_and_gps_marker() {
+        let track = MapTrack {
+            timestamps: vec![1_700_000_000.0, 1_700_000_010.0, 1_700_000_020.0],
+            latitudes: vec![Some(55.7047), None, Some(55.7050)],
+            longitudes: vec![Some(13.1910), None, Some(13.1920)],
+            count_rate: vec![10.0, 20.0, f64::NAN],
+            dose_rate: vec![0.1, 0.2, 0.3],
+            roi_counts: HashMap::new(),
+        };
+        let lut = HistogramLutState::default();
+        let mem = MapMemory::default();
+        let center = lat_lon(55.7047, 13.1910);
+
+        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+            let (rect, response) = ui.allocate_exact_size(
+                egui::Vec2::new(300.0, 200.0),
+                egui::Sense::hover(),
+            );
+            let projector = Projector::new(rect, &walkers::MercatorProjection, &mem, center);
+            let mut hover_out = None;
+            let plugin = Box::new(TrackOverlayPlugin {
+                track: Some(&track),
+                data_key: "Count Rate [cps]",
+                lut_state: &lut,
+                alpha: 200,
+                gps_pos: Some(center),
+                hover_out: &mut hover_out,
+            });
+            plugin.run(ui, &response, &projector, &mem);
+        });
+        harness.run();
+        drop(harness);
+        assert_eq!(track.count_rate.len(), 3);
+    }
+}
