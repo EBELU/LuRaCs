@@ -1,3 +1,5 @@
+//! Serial GPS receiver discovery and connection window.
+
 use eframe::egui;
 
 use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
@@ -5,24 +7,28 @@ use crate::gui::events::ConnectionCommand;
 use crate::gui::layout::UiMetrics;
 use crate::gui::widgets::form_grid::form_grid;
 
-// ---------------------------------------------------------------------------
-// Serial GPS Connection Window
-// ---------------------------------------------------------------------------
-
 const BAUD_RATES: [u32; 8] = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
+/// Discovered host serial port entry displayed in [`SerialGpsWindow`].
 #[derive(Debug, Clone)]
 pub struct SerialPortEntry {
+    /// OS device path or port name (e.g. `/dev/ttyUSB0` or `COM3`).
     pub port_name: String,
+    /// Human-readable adapter description (USB product, Bluetooth, PCI, or Serial).
     pub description: String,
 }
 
+/// Floating viewport for selecting a serial port and baud rate to connect a GPS receiver.
 pub struct SerialGpsWindow {
+    /// Whether the serial GPS viewport is currently open.
     pub open: bool,
+    /// Selected or manually entered serial port path.
     pub port: String,
+    /// Configured serial baud rate in bits per second (default `4800`).
     pub baud_rate: u32,
     pub(super) ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
+    /// Outbox of GUI actions emitted when connecting or disconnecting GPS.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -33,6 +39,7 @@ impl Default for SerialGpsWindow {
 }
 
 impl SerialGpsWindow {
+    /// Creates a closed [`SerialGpsWindow`] defaulting to 4800 baud.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -45,11 +52,13 @@ impl SerialGpsWindow {
         }
     }
 
+    /// Opens the viewport and refreshes the list of available OS serial ports.
     pub fn open_and_scan(&mut self) {
         self.open = true;
         self.refresh_ports();
     }
 
+    /// Re-enumerates host serial ports via `serialport::available_ports`.
     pub fn refresh_ports(&mut self) {
         self.error_message = None;
         match serialport::available_ports() {
@@ -81,6 +90,7 @@ impl SerialGpsWindow {
         }
     }
 
+    /// Renders the serial GPS connection viewport; no-ops when [`Self::open`] is `false`.
     pub fn render(&mut self, ui: &egui::Ui, gps_connected: bool) {
         if !self.open {
             return;

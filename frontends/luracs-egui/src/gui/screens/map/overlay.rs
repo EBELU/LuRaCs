@@ -1,3 +1,5 @@
+//! `walkers` plugin rendering radiation track points, hover coordinates, and the live GPS marker.
+
 use eframe::egui::{self, Color32};
 use egui_histogram_lut::HistogramLutState;
 use walkers::{MapMemory, Plugin, Position, Projector, lat_lon};

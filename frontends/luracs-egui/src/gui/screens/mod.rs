@@ -1,3 +1,5 @@
+//! Primary workspace screens: spectrum plot, spectrogram waterfall, geographic map, and guided measurement.
+
 mod map;
 mod measure;
 pub mod plot;

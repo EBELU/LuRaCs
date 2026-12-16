@@ -26,6 +26,7 @@ use luracs_core::settings::Settings;
 use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_numerics::nanmean;
 
+/// Bottom tab rendering live count-rate (CPS) and dose-rate (μSv/h) strip charts.
 pub struct RealTimeValuesTab {
     cps_plot: Option<Plot1D>,
     dr_plot: Option<Plot1D>,
@@ -34,12 +35,14 @@ pub struct RealTimeValuesTab {
     colors: HashMap<String, Color32>,
     color_rotator: ColorRotator,
 
-    /// Current buffer per device. Populated by `update_buffers`.
+    /// Count-rate history buffers (counts/s) keyed by detector name.
     pub cps_buffers: HashMap<String, Vec<f64>>,
+    /// Dose-rate history buffers (μSv/h) keyed by detector name.
     pub dr_buffers: HashMap<String, Vec<f64>>,
 }
 
 impl RealTimeValuesTab {
+    /// Creates a new [`RealTimeValuesTab`] with retained CPS and dose-rate `Plot1D` widgets.
     pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
         let (cps_plot, dr_plot) = render_state.map_or((None, None), |rs| {
             // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
@@ -81,6 +84,7 @@ impl RealTimeValuesTab {
 
         Self::with_plots(cps_plot, dr_plot, scheme)
     }
+    /// Applies updated plot colors to the retained CPS and dose-rate plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.cps_plot {
             colors.apply_to(plot);
@@ -89,25 +93,40 @@ impl RealTimeValuesTab {
             colors.apply_to(plot);
         }
     }
+
+    /// Switches the per-device line color palette and clears cached color assignments.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();
     }
+
+    /// Initializes empty CPS and dose-rate buffers and assigns a line color for `name`.
     pub fn device_connected(&mut self, name: &str) {
         self.ensure_color(name);
         self.cps_buffers.entry(name.to_string()).or_default();
         self.dr_buffers.entry(name.to_string()).or_default();
     }
+
+    /// Drops cached color and time-series buffers when detector `name` disconnects.
     pub fn device_removed(&mut self, name: &str) {
         self.colors.remove(name);
         self.cps_buffers.remove(name);
         self.dr_buffers.remove(name);
     }
+
+    /// Replaces the CPS (counts/s) and dose-rate (μSv/h) history buffers for detector `name`.
     pub fn update_buffers(&mut self, name: &str, cps: Vec<f64>, dr: Vec<f64>) {
         self.ensure_color(name);
         self.cps_buffers.insert(name.to_string(), cps);
         self.dr_buffers.insert(name.to_string(), dr);
     }
+
+    /// Renders the side-by-side CPS and dose-rate strip charts and summary statistics table.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if computing fallback Y-axis padding for finite default ranges fails
+    /// (infallible in practice).
     pub fn render(&mut self, ui: &mut egui::Ui, show_mean_lines: bool, settings: &Settings) {
         let queue_len = settings.real_time.values_buffer_length;
         let dt = settings.scanning.update_loop_delay_s;

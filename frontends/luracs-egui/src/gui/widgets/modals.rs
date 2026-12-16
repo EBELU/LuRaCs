@@ -1,59 +1,42 @@
 //! Centralized, viewport-scoped modal stack.
 //!
-//! Modals live in `App::modal_stack: Vec<Modal>`. Each `Modal` carries a
-//! `target: ViewportId` — the window that will render it. This lets future
-//! child viewports (Data Library, Gamma Tools) own their modal layer
-//! without cross-contamination.
+//! Modals live in [`crate::Gui::modal_stack`]. Each [`Modal`] carries a
+//! `target: ViewportId` identifying which window renders it, keeping child
+//! viewports isolated from the main window.
 //!
-//! # Rendering contract
+//! Only the topmost modal matching a viewport is drawn each frame via
+//! [`render_modals_in_stack`]; earlier modals for that viewport remain queued.
 //!
-//! The end of every viewport's `ui` closure is:
+//! # Examples
 //!
-//! ```ignore
-//! crate::gui::modals::render_modals_for(self, egui::ViewportId::ROOT, ui);
 //! ```
+//! use eframe::egui::ViewportId;
+//! use luracs_egui::gui::modals::{InfoModal, Modal, ModalKind, has_modal_in_stack};
 //!
-//! Only modals whose `target == my_viewport_id` are drawn, and only the
-//! topmost one at a time (the rest queue). Pushing is immediate — any widget
-//! can do `app.modal_stack.push(Modal::root(ModalKind::Info { .. }))`
-//! without knowing who will render it.
-//!
-//! # Confirmation actions
-//!
-//! `ConfirmAction` is an enum for common cases (menu items, lifecycle
-//! actions), with a `Custom(Box<dyn FnOnce>)` escape hatch for one-offs.
-//! The closure is `FnOnce` because confirming consumes it; it doesn't hold
-//! a reference to `App`, so calling it while `App` is `&mut` is safe.
-//!
-//! # Scope
-//!
-//! The stack is entirely on the UI thread. No `Send` bounds, no locks, no
-//! channels. A future async-driven modal (e.g. "device disconnecting…")
-//! would need one of those, but at that point the modal isn't a confirm /
-//! info popup — it's a status widget, and belongs in the widget that owns
-//! the operation.
+//! let stack = vec![Modal::root(ModalKind::Info(InfoModal::new("Notice", "Saved.")))];
+//! assert!(has_modal_in_stack(&stack, ViewportId::ROOT));
+//! ```
 
 use eframe::egui;
 use eframe::egui::ViewportId;
 
 use crate::gui::chrome::{ModalOutcome as ShellModalOutcome, ModalShell};
 
-// ===========================================================================
-// Modal
-// ===========================================================================
-
+/// A queued modal dialog targeted at a specific `egui::ViewportId`.
 pub struct Modal {
-    /// Which window renders this modal.
+    /// Viewport that will render this modal.
     pub target: ViewportId,
+    /// Modal dialog variant and payload.
     pub kind: ModalKind,
 }
 
 impl Modal {
+    /// Creates a modal targeted at `target`.
     pub const fn new(target: ViewportId, kind: ModalKind) -> Self {
         Self { target, kind }
     }
 
-    /// Convenience for the main window.
+    /// Creates a modal targeted at the main window (`ViewportId::ROOT`).
     pub const fn root(kind: ModalKind) -> Self {
         Self {
             target: ViewportId::ROOT,
@@ -62,23 +45,26 @@ impl Modal {
     }
 }
 
-// ===========================================================================
-// Kinds
-// ===========================================================================
-
+/// Supported modal dialog variants.
 pub enum ModalKind {
+    /// Confirmation prompt with OK/Cancel actions.
     Confirm(ConfirmModal),
+    /// Informational alert with a single OK button.
     Info(InfoModal),
 }
 
+/// Confirmation dialog carrying a single-use [`ConfirmAction`].
 pub struct ConfirmModal {
+    /// Dialog window title.
     pub title: String,
+    /// Explanatory body text shown to the user.
     pub message: String,
     /// `None` after the user confirms (consumed once).
     action: Option<ConfirmAction>,
 }
 
 impl ConfirmModal {
+    /// Creates a confirmation modal that yields `action` when accepted.
     pub fn new(
         title: impl Into<String>,
         message: impl Into<String>,
@@ -92,12 +78,16 @@ impl ConfirmModal {
     }
 }
 
+/// Informational modal dialog with a single dismissal button.
 pub struct InfoModal {
+    /// Dialog window title.
     pub title: String,
+    /// Informational body text shown to the user.
     pub message: String,
 }
 
 impl InfoModal {
+    /// Creates an informational modal dialog.
     pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -106,36 +96,35 @@ impl InfoModal {
     }
 }
 
-// ===========================================================================
-// Confirm actions
-// ===========================================================================
-
+/// Action returned when a [`ConfirmModal`] is accepted.
 #[derive(Debug)]
 pub enum ConfirmAction {
-    /// `AppCommand::ResetAllSpectra`.
+    /// Resets accumulated spectra on all connected detectors (`AppCommand::ResetAllSpectra`).
     ResetAllSpectra,
-    /// `AppCommand::DisconnectAllDevices`.
+    /// Disconnects all active detectors (`AppCommand::DisconnectAllDevices`).
     DisconnectAll,
-    /// `AppCommand::ClearAllRois`.
+    /// Clears all spectrum ROIs (`AppCommand::ClearAllRois`).
     ClearAllRois,
-    /// Enter Si-mode. Dispatched via `Gui::set_si_mode(true)`.
+    /// Enters simplified Si-mode via [`crate::Gui::set_si_mode`].
     EnterSiMode,
-    /// Exit Si-mode. Dispatched via `Gui::set_si_mode(false)`.
+    /// Exits simplified Si-mode via [`crate::Gui::set_si_mode`].
     ExitSiMode,
-    /// The user clicked Cancel in the settings dialog with pending
-    /// unapplied changes and confirmed the discard prompt.
+    /// Discards unapplied changes in the settings dialog and closes it.
     DiscardSettingsChanges,
-    /// Load an online map tile source with an unrecognised `{z}/{x}/{y}` pattern.
+    /// Loads an online map tile source with an unrecognised `{z}/{x}/{y}` pattern.
     MapOnlineSource {
+        /// Tile URL template to configure.
         url: String,
+        /// Whether the URL serves vector tiles (`true`) or raster tiles (`false`).
         is_vector: bool,
+        /// `egui` context used to wake the map renderer.
         ctx: egui::Context,
     },
-    /// Confirm changing detector on `MeasureScreen` (resets recorded data).
+    /// Changes the active detector on `MeasureScreen`, resetting recorded data.
     MeasureChangeDetector(String),
-    /// Confirm starting a measurement with no time limit.
+    /// Starts a measurement without a preset time limit.
     MeasureStartWithoutTimeLimit,
-    /// Confirm clearing the active measurement.
+    /// Clears the active measurement in `MeasureScreen`.
     MeasureClear,
 }
 
@@ -206,14 +195,12 @@ fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
     }
 }
 
-// ===========================================================================
-// Per-viewport rendering
-// ===========================================================================
-
+/// Returns `true` if `stack` contains at least one modal targeted at `viewport`.
 pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
     stack.iter().any(|m| m.target == viewport)
 }
 
+/// Renders the topmost modal in `stack` matching `viewport` and returns its confirmed action, if any.
 pub fn render_modals_in_stack(
     ui: &egui::Ui,
     stack: &mut Vec<Modal>,

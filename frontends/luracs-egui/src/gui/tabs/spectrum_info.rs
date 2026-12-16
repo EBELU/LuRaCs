@@ -21,8 +21,10 @@ enum SpectrumInfoCol {
     Instrument,
 }
 
+/// Bottom tab displaying loaded foreground/background spectra with visibility and color controls.
 pub struct SpectrumInfoTab {
     sort: SortState<SpectrumInfoCol>,
+    /// Outbox of GUI actions emitted by spectrum row controls.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -33,6 +35,7 @@ impl Default for SpectrumInfoTab {
 }
 
 impl SpectrumInfoTab {
+    /// Creates a new [`SpectrumInfoTab`] sorted ascending by spectrum name.
     pub const fn new() -> Self {
         Self {
             sort: SortState::new(SpectrumInfoCol::Spectrum, SortDir::Asc),
@@ -40,6 +43,7 @@ impl SpectrumInfoTab {
         }
     }
 
+    /// Renders the sortable spectrum summary table and empty-state prompt.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

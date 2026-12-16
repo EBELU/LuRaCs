@@ -48,7 +48,9 @@ enum ResPeakCol {
     Resolution,
 }
 
+/// Floating window for fitting detector energy resolution (FWHM vs. energy) curves.
 pub struct ResolutionWindow {
+    /// Whether the resolution viewport is currently open.
     pub open: bool,
     sort: SortState<ResPeakCol>,
     selected_peaks: HashSet<String>,
@@ -63,10 +65,12 @@ pub struct ResolutionWindow {
     status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
+    /// Outbox of GUI actions emitted when resolution parameters are assigned to instruments.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl ResolutionWindow {
+    /// Creates a closed [`ResolutionWindow`] with an optional `wgpu`-backed resolution plot.
     #[must_use]
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
@@ -94,14 +98,20 @@ impl ResolutionWindow {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
+
+    /// Marks the resolution viewport as open.
     pub const fn open(&mut self) {
         self.open = true;
     }
+
+    /// Applies updated plot colors to the resolution curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
     }
+
+    /// Renders the resolution viewport; no-ops when [`Self::open`] is `false`.
     pub fn render(
         &mut self,
         ui: &egui::Ui,

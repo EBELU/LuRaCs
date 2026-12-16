@@ -1,13 +1,13 @@
+//! Third-party detector driver library manager dialog.
+
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell, StatusMessage, ViewportShell, WindowPolicy};
 
-// ---------------------------------------------------------------------------
-// DriverLibraryDialog (port of luracs/gui/dialogs/driver_library_dialog.py)
-// ---------------------------------------------------------------------------
-
+/// Floating viewport listing installed third-party driver files with delete confirmation.
 #[derive(Debug, Default)]
 pub struct DriverLibraryDialog {
+    /// Whether the driver library viewport is currently open.
     pub open: bool,
     pub(super) drivers: Vec<std::path::PathBuf>,
     pub(super) selected: Option<usize>,
@@ -17,6 +17,7 @@ pub struct DriverLibraryDialog {
 }
 
 impl DriverLibraryDialog {
+    /// Creates a closed [`DriverLibraryDialog`] with empty driver state.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -28,6 +29,8 @@ impl DriverLibraryDialog {
             error_message: None,
         }
     }
+
+    /// Opens the viewport and clears cached selection and directory state to force a reload.
     pub fn open(&mut self) {
         self.open = true;
         self.selected = None;
@@ -35,6 +38,8 @@ impl DriverLibraryDialog {
         self.pending_delete = None;
         self.error_message = None;
     }
+
+    /// Renders the driver library viewport for `drivers_dir`; no-ops when [`Self::open`] is `false`.
     pub fn render(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
         if !self.open {
             return;

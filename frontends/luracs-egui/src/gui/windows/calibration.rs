@@ -37,23 +37,27 @@ enum CalRowCol {
     Difference,
 }
 
+/// Floating window for polynomial energy calibration fitting and assignment.
 pub struct CalibrationWindow {
+    /// Whether the calibration viewport is currently open.
     pub open: bool,
     sort: SortState<CalRowCol>,
     selected_spectrum: String,
     rows: Vec<CalibrationRow>,
     poly_degree: usize,
-    /// Ascending order `[a0, a1, a2, a3]`, matching Python's `poly_spin_list`.
+    /// Ascending order `[a0, a1, a2, a3]`.
     poly_coeffs_asc: [f64; 4],
     ref_channels: Vec<f64>,
     ref_energies: Vec<f64>,
     status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
+    /// Outbox of GUI actions emitted when calibration coefficients are applied.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl CalibrationWindow {
+    /// Creates a closed [`CalibrationWindow`] with an optional `wgpu`-backed calibration plot.
     #[must_use]
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
@@ -78,15 +82,20 @@ impl CalibrationWindow {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
+
+    /// Marks the calibration viewport as open.
     pub const fn open(&mut self) {
         self.open = true;
     }
+
+    /// Applies updated plot colors to the calibration curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
     }
-    /// Return coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
+
+    /// Returns polynomial coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
     #[must_use]
     pub fn coeffs_high_first(&self) -> Vec<f64> {
         self.poly_coeffs_asc[..=self.poly_degree]
@@ -95,6 +104,8 @@ impl CalibrationWindow {
             .rev()
             .collect()
     }
+
+    /// Renders the calibration viewport; no-ops when [`Self::open`] is `false`.
     pub fn render(
         &mut self,
         ui: &egui::Ui,

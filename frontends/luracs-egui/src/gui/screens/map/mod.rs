@@ -1,7 +1,5 @@
-//! Map screen powered by `walkers` (native egui Slippy Map with raster,
-//! MVT vector, and `.pmtiles` support — no WebEngine required).
-//!
-//! Ported from `luracs/gui/mapping.py`.
+//! Map screen powered by `walkers` (native `egui` Slippy Map with raster,
+//! MVT vector, and `.pmtiles` support — no `WebEngine` required).
 
 mod overlay;
 #[cfg(test)]
@@ -54,6 +52,7 @@ enum PendingMapFileOp {
     ExportGeoJson(Value),
 }
 
+/// Geographic map screen rendering radiation tracks, GPS position, and color-scale LUT controls.
 pub struct MapScreen {
     map_state: MapMemory,
     tiles: Option<ActiveTiles>,
@@ -71,6 +70,7 @@ pub struct MapScreen {
 
     gps_connected: bool,
     latest_gps: Option<GpsData>,
+    /// Whether the map automatically centers on incoming valid GPS fixes.
     pub track_current_location: bool,
     last_move_to_current: Option<Instant>,
 
@@ -86,6 +86,7 @@ impl Default for MapScreen {
 }
 
 impl MapScreen {
+    /// Creates a new [`MapScreen`] centered on Lund/Malmö with default Viridis LUT levels.
     #[must_use]
     pub fn new() -> Self {
         let mut map_state = MapMemory::default();
@@ -121,6 +122,7 @@ impl MapScreen {
             pending_file_op: None,
         }
     }
+    /// Registers a track slot when a spectrogram logger starts.
     pub fn on_spectrogram_added(&mut self, name: &str) {
         if !self.track_names.iter().any(|n| n == name) {
             self.track_names.push(name.to_string());
@@ -130,6 +132,8 @@ impl MapScreen {
             self.selected_track = name.to_string();
         }
     }
+
+    /// Removes the track associated with a closed spectrogram logger.
     pub fn on_spectrogram_closed(&mut self, name: &str) {
         self.track_names.retain(|n| n != name);
         self.tracks.remove(name);
@@ -137,16 +141,22 @@ impl MapScreen {
             self.selected_track = self.track_names.first().cloned().unwrap_or_default();
         }
     }
+
+    /// Adds a spectrogram ROI as a selectable color-mapping data channel.
     pub fn on_roi_added(&mut self, roi: &SpectrogramRoi) {
         if !self.data_kinds.iter().any(|(_, k)| k == &roi.tag) {
             self.data_kinds.push((roi.alias.clone(), roi.tag.clone()));
         }
     }
+
+    /// Updates the display label of an existing spectrogram ROI data channel.
     pub fn on_roi_updated(&mut self, roi: &SpectrogramRoi) {
         if let Some((label, _)) = self.data_kinds.iter_mut().find(|(_, k)| k == &roi.tag) {
             *label = roi.alias.clone();
         }
     }
+
+    /// Removes a deleted spectrogram ROI from selectable channels and track payloads.
     pub fn on_roi_removed(&mut self, tag: &str) {
         self.data_kinds.retain(|(_, k)| k != tag);
         if self.selected_data_key == tag {
@@ -156,6 +166,8 @@ impl MapScreen {
             track.roi_counts.remove(tag);
         }
     }
+
+    /// Replaces the track points for `logger_name` from a freshly published [`MappingBuffer`].
     pub fn on_map_buffer_updated(&mut self, logger_name: &str, buffer: &MappingBuffer) {
         self.on_spectrogram_added(logger_name);
         let track = MapTrack::from_mapping_buffer(buffer);
@@ -164,12 +176,16 @@ impl MapScreen {
             self.recompute_auto_levels();
         }
     }
+
+    /// Updates GPS connection state and clears the cached fix on disconnect.
     pub fn on_gps_connection(&mut self, connected: bool) {
         self.gps_connected = connected;
         if !connected {
             self.latest_gps = None;
         }
     }
+
+    /// Stores the latest GPS fix and optionally pans the map when tracking is enabled.
     pub fn on_gps_updated(&mut self, data: &GpsData, max_rate_s: f64) {
         self.latest_gps = Some(data.clone());
         if self.track_current_location
@@ -185,6 +201,8 @@ impl MapScreen {
             }
         }
     }
+
+    /// Centers the map on the latest valid GPS fix, if available.
     pub fn move_to_current(&mut self) {
         if let Some(gps) = &self.latest_gps
             && gps.valid
@@ -193,6 +211,8 @@ impl MapScreen {
             self.map_state.center_at(lat_lon(lat, lon));
         }
     }
+
+    /// Centers the map on the first valid coordinate of the selected track.
     pub fn move_to_start(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {
             return;
@@ -204,6 +224,8 @@ impl MapScreen {
             }
         }
     }
+
+    /// Centers the map on the last valid coordinate of the selected track.
     pub fn move_to_end(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {
             return;
@@ -215,6 +237,8 @@ impl MapScreen {
             }
         }
     }
+
+    /// Configures an HTTP Slippy Map tile source (raster or MVT vector).
     pub fn set_online_source(&mut self, url: &str, is_vector: bool, ctx: &egui::Context) {
         let source = CustomUrlSource {
             template: url.to_string(),
@@ -228,6 +252,8 @@ impl MapScreen {
             .trim_end_matches("/{z}/{x}/{y}.pbf")
             .to_string();
     }
+
+    /// Configures an offline `.pmtiles` archive as the active map tile source.
     pub fn set_offline_pmtiles(&mut self, path: &Path, ctx: &egui::Context) {
         let style = if pmtiles_is_vector(path) {
             offline_vector_style()
@@ -245,6 +271,12 @@ impl MapScreen {
             .unwrap_or("offline.pmtiles")
             .to_string();
     }
+
+    /// Imports a radiation track from a `GeoJSON` or CSV file and selects it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if `path` cannot be read or fails to parse as a valid track file.
     pub fn import_track_from_file(&mut self, path: &Path) -> Result<(), String> {
         let track = MapTrack::import_from_file(path)?;
         let name = path
@@ -258,12 +290,16 @@ impl MapScreen {
         self.recompute_auto_levels();
         Ok(())
     }
+
+    /// Serializes the currently selected track to `GeoJSON`, returning `(track_name, geojson)`.
     pub fn selected_track_geojson(&self) -> Option<(String, serde_json::Value)> {
         let track_name = self.selected_track.clone();
         self.tracks
             .get(&track_name)
             .map(|track| (track_name, track.to_geojson()))
     }
+
+    /// Renders the map toolbar, canvas, and histogram LUT sidebar, returning toolbar button clicks.
     pub fn render_screen(
         &mut self,
         ui: &mut egui::Ui,
@@ -449,7 +485,7 @@ impl MapScreen {
             action_export_geojson,
         )
     }
-    /// Render the map screen along with its online-map dialog and file dialogs.
+    /// Renders the map screen along with its online-map and file dialogs.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

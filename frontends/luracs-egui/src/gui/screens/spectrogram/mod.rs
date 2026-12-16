@@ -32,10 +32,14 @@ pub(super) const ROI_GRAB_PX: f32 = 6.0;
 pub(super) const MIN_SG_ROI_WIDTH: f64 = 1e-3;
 pub(super) const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
 
+/// Form state for the "Add Spectrogram ROI" modal dialog.
 #[derive(Debug, Clone)]
 pub struct AddRoiDialogState {
+    /// Lower energy bound input text in keV.
     pub low: String,
+    /// Upper energy bound input text in keV.
     pub high: String,
+    /// Optional human-readable ROI alias.
     pub alias: String,
 }
 
@@ -49,12 +53,18 @@ impl Default for AddRoiDialogState {
     }
 }
 
+/// Form state for the "Edit Spectrogram ROI" modal dialog.
 #[derive(Debug, Clone)]
 pub struct EditRoiDialogState {
+    /// Stable internal ROI tag being edited.
     pub tag: String,
+    /// Editable ROI alias.
     pub alias: String,
+    /// Editable lower energy bound text in keV.
     pub low: String,
+    /// Editable upper energy bound text in keV.
     pub high: String,
+    /// Validation error message shown inline when parsing fails.
     pub error: Option<String>,
 }
 
@@ -147,15 +157,17 @@ impl SgRoiInteraction {
     }
 }
 
-// ===========================================================================
-// Dialog state
-// ===========================================================================
-
+/// Form state for the "Start Spectrogram" modal dialog.
 pub struct StartDialogState {
+    /// Available connected detector names.
     pub devices: Vec<String>,
+    /// Selected detector name.
     pub device: String,
+    /// Target spectrogram SQLite database name.
     pub db_name: String,
+    /// Integration interval per row in seconds.
     pub interval: f64,
+    /// Channel truncation factor (`1` = full resolution).
     pub channel_truncation: usize,
 }
 
@@ -176,42 +188,50 @@ impl StartDialogState {
     }
 }
 
+/// Form state for the "Export Spectrogram to Spectrum" modal dialog.
 pub struct ExportDialogState {
+    /// Source spectrogram database name.
     pub db_name: String,
+    /// Target spectrum display name.
     pub spectrum_name: String,
+    /// Free-form remark saved with the exported spectrum.
     pub remark: String,
-    /// `None` → export the accumulated spectrum; `Some((lo, hi))` → export
-    /// rows `lo..hi` (reversed-row space, `0` = newest).
+    /// `None` exports the accumulated spectrum; `Some((lo, hi))` exports rows `lo..hi` in reversed-row space (`0` = newest).
     pub row_range: Option<(usize, usize)>,
 }
 
-// ===========================================================================
-// Screen state
-// ===========================================================================
-
+/// Primary spectrogram workspace screen with bar spectrum, waterfall image, LUT, and ROI overlays.
 pub struct SpectrogramScreen {
-    // Selection / display
+    /// Currently selected spectrogram database name.
     pub selected_spectrogram: Option<String>,
+    /// Whether visual updates to the bar plot and waterfall image are frozen.
     pub pause_visual: bool,
+    /// Whether the horizontal time-slice selector band is active on the waterfall.
     pub time_selector_enabled: bool,
+    /// Whether acquisition gap break lines are drawn on the waterfall.
     pub show_break_lines: bool,
+    /// Whether the waterfall Y axis displays calendar dates alongside timestamps.
     pub show_date_on_y: bool,
     /// Reversed-row index range selected by the time selector.
     pub selector_range: (f64, f64),
 
-    // Dialogs & ROI interaction
+    /// Active "Start Spectrogram" modal state, if open.
     pub start_dialog: Option<StartDialogState>,
+    /// Active "Export Spectrogram" modal state, if open.
     pub export_dialog: Option<ExportDialogState>,
+    /// Active "Add ROI" modal state, if open.
     pub add_roi_dialog: Option<AddRoiDialogState>,
+    /// Active "Edit ROI" modal state, if open.
     pub edit_roi_dialog: Option<EditRoiDialogState>,
+    /// Tag of the currently selected spectrogram ROI, if any.
     pub selected_roi: Option<String>,
     roi_interaction: SgRoiInteraction,
 
-    // Modals
+    /// Whether the "Clear all ROIs" confirmation modal is open.
     pub pending_clear_rois_confirm: bool,
+    /// Pending informational notice displayed as a modal, if any.
     pub pending_message: Option<String>,
 
-    // Retained plots
     bar_plot: Option<Plot1D>,
     waterfall_plot: Option<Plot1D>,
     x_sync: SyncAxes,
@@ -235,6 +255,7 @@ pub struct SpectrogramScreen {
     lut_dirty: bool,
     active_lut_spectrogram: Option<String>,
     lut_states: HashMap<String, SavedLutState>,
+    /// Outbox of GUI actions emitted by spectrogram controls and dialogs.
     pub gui_actions: GuiActionQueue,
     #[doc(hidden)]
     pub last_bar_rect: egui::Rect,
@@ -245,6 +266,7 @@ pub struct SpectrogramScreen {
 }
 
 impl SpectrogramScreen {
+    /// Returns `true` if any spectrogram dialog or confirmation modal is currently open.
     #[must_use]
     pub const fn has_open_modal(&self) -> bool {
         self.start_dialog.is_some()
@@ -255,6 +277,7 @@ impl SpectrogramScreen {
             || self.pending_message.is_some()
     }
 
+    /// Creates a new [`SpectrogramScreen`] with retained bar and waterfall `Plot1D` widgets.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let (bar_plot, waterfall_plot) = render_state.map_or((None, None), |rs| {
             // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
@@ -324,6 +347,7 @@ impl SpectrogramScreen {
             last_lut_rect: egui::Rect::NOTHING,
         }
     }
+    /// Applies updated plot colors to the retained bar and waterfall plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.bar_plot {
             colors.apply_to(plot);
@@ -379,6 +403,7 @@ impl SpectrogramScreen {
             max_val,
         )
     }
+    /// Renders the spectrogram toolbar, bar/waterfall plots, histogram LUT, and any open modals.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

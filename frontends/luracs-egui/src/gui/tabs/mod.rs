@@ -1,3 +1,5 @@
+//! Bottom-dock tabs for spectrum metadata, ROIs, live time series, detectors, isotopics, console, and logs.
+
 mod console;
 mod detectors;
 mod isotopics;

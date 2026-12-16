@@ -5,12 +5,16 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 /// A single series entry rendered in a plot legend overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendEntry {
+    /// Display label rendered next to the color swatch.
     pub label: String,
+    /// Line swatch color.
     pub color: Color32,
+    /// Whether the swatch is drawn dashed (`true`) or solid (`false`).
     pub dashed: bool,
 }
 
 impl LegendEntry {
+    /// Creates a solid-line legend entry.
     pub fn solid(label: impl Into<String>, color: Color32) -> Self {
         Self {
             label: label.into(),
@@ -19,6 +23,7 @@ impl LegendEntry {
         }
     }
 
+    /// Creates a dashed-line legend entry.
     pub fn dashed(label: impl Into<String>, color: Color32) -> Self {
         Self {
             label: label.into(),
@@ -28,7 +33,7 @@ impl LegendEntry {
     }
 }
 
-/// Paint a compact, semi-transparent legend box in the top-right corner of `plot_area`.
+/// Paints a compact, semi-transparent legend box in the top-right corner of `plot_area`.
 ///
 /// No-ops when `entries` is empty or `plot_area` is too small to hold a readable badge.
 pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry]) {

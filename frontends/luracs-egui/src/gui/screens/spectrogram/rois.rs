@@ -1,3 +1,5 @@
+//! Interactive ROI band rendering, drag resizing, and creation overlays for [`SpectrogramScreen`].
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

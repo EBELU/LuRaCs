@@ -19,10 +19,14 @@ use luracs_core::settings::Settings;
 use luracs_core::theme::ResolvedPlotColors;
 use luracs_core::theme::{ColorRotator, ColorScheme};
 
+/// Binary arithmetic operator combining two spectrogram ROI time series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalcOp {
+    /// Element-wise sum (`roi1 + roi2`).
     Add,
+    /// Element-wise difference (`roi1 - roi2`).
     Sub,
+    /// Element-wise ratio (`roi1 / roi2`).
     Div,
 }
 
@@ -36,16 +40,24 @@ impl CalcOp {
     }
 }
 
+/// User-defined derived ROI series computed from two spectrogram ROI count streams.
 #[derive(Debug, Clone)]
 pub struct CalcRoi {
+    /// Display label for the derived ROI (e.g. `CAL_0`).
     pub label: String,
+    /// Left operand spectrogram database name.
     pub sg1: String,
+    /// Left operand ROI tag.
     pub roi1: String,
+    /// Binary operation applied between the two operand series.
     pub op: CalcOp,
+    /// Right operand spectrogram database name.
     pub sg2: String,
+    /// Right operand ROI tag.
     pub roi2: String,
 }
 
+/// Bottom tab plotting per-ROI spectrogram count histories and live summary statistics.
 pub struct SpectrogramRoisTab {
     plots: HashMap<String, Plot1D>,
     next_plot_id: u64,
@@ -59,6 +71,7 @@ pub struct SpectrogramRoisTab {
 }
 
 impl SpectrogramRoisTab {
+    /// Creates a new [`SpectrogramRoisTab`] using `scheme` for per-spectrogram trace colors.
     pub fn new(scheme: ColorScheme) -> Self {
         Self {
             plots: HashMap::new(),
@@ -71,10 +84,14 @@ impl SpectrogramRoisTab {
             calc_roi_counter: 0,
         }
     }
+
+    /// Switches the per-spectrogram trace color palette and clears cached color assignments.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();
     }
+
+    /// Appends a new blank `CalcRoi` entry with an auto-incremented `CAL_N` label.
     pub fn add_calc_roi(&mut self) {
         let label = format!("CAL_{}", self.calc_roi_counter);
         self.calc_roi_counter += 1;
@@ -87,12 +104,16 @@ impl SpectrogramRoisTab {
             roi2: String::new(),
         });
     }
+
+    /// Applies updated plot colors to all retained ROI strip-chart widgets.
     pub fn retheme(&mut self, colors: &ResolvedPlotColors) {
         for plot in self.plots.values_mut() {
             colors.apply_to(plot);
         }
         self.plot_colors = Some(colors.clone());
     }
+
+    /// Updates cached ROI count series for spectrogram `spec_name`.
     pub fn on_counts_updated(&mut self, spec_name: &str, counts: &Arc<HashMap<String, Vec<f64>>>) {
         self.ensure_color(spec_name);
         for (roi_tag, series) in counts.iter() {
@@ -102,16 +123,22 @@ impl SpectrogramRoisTab {
                 .insert(spec_name.to_string(), series.clone());
         }
     }
+
+    /// Removes cached count series and plot state for a deleted spectrogram ROI.
     pub fn on_roi_removed(&mut self, roi_tag: &str) {
         self.roi_data.remove(roi_tag);
         self.plots.remove(roi_tag);
     }
+
+    /// Drops cached trace data and color assignment when spectrogram `spec_name` closes.
     pub fn on_spectrogram_closed(&mut self, spec_name: &str) {
         self.colors.remove(spec_name);
         for map in self.roi_data.values_mut() {
             map.remove(spec_name);
         }
     }
+
+    /// Renders all spectrogram ROI strip charts, calculated ROIs, and summary statistics.
     #[allow(dead_code)]
     pub fn render(
         &mut self,

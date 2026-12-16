@@ -30,12 +30,14 @@ enum RoiTableCol {
     PeakDiff,
 }
 
+/// Bottom tab displaying fitted spectrum ROI parameters, counts, CSV export, and ROI details.
 pub struct SpectrumRoisTab {
     cps: bool,
     sort: SortState<RoiTableCol>,
     info_open: bool,
     info_selected_tag: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
+    /// Outbox of GUI actions emitted by ROI table controls.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -46,6 +48,7 @@ impl Default for SpectrumRoisTab {
 }
 
 impl SpectrumRoisTab {
+    /// Creates a new [`SpectrumRoisTab`] sorted ascending by lower energy bound.
     pub const fn new() -> Self {
         Self {
             cps: false,
@@ -57,11 +60,13 @@ impl SpectrumRoisTab {
         }
     }
 
+    /// Returns `true` while the ROI Info inspection modal is open.
     #[must_use]
     pub const fn is_modal_open(&self) -> bool {
         self.info_open
     }
 
+    /// Renders the ROI toolbar, sortable ROI table, and optional ROI Info modal.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

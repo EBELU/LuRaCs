@@ -58,15 +58,15 @@ use luracs_core::theme::ThemeDefinition;
 use luracs_domain::RoiEvent;
 use luracs_domain::RoiViewState;
 
-// ===========================================================================
-// Mode
-// ===========================================================================
-
+/// How associated background spectra are rendered relative to primary spectra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BkgDisplayMode {
+    /// Draws only primary spectra.
     #[default]
     None,
+    /// Overlays background spectra alongside primary spectra (forces CPS mode).
     Overlay,
+    /// Subtracts live-time-normalized background rates from primary spectra (forces CPS mode).
     Subtract,
 }
 
@@ -80,65 +80,70 @@ impl BkgDisplayMode {
     }
 }
 
-// ===========================================================================
-// Feature lines
-// ===========================================================================
-
+/// Named vertical energy marker overlaid on a spectrum plot (e.g. Compton edge or escape peak).
 #[derive(Debug, Clone)]
 pub struct FeatureLine {
+    /// Marker energy position in keV.
     pub value: f64,
+    /// Stroke color for the vertical marker line.
     pub color: Color32,
 }
 
-// ===========================================================================
-// State
-// ===========================================================================
-
+/// Retained state and `rsplot::Plot1D` handle for a single spectrum plot pane.
 pub struct SpectrumPlotState {
-    /// Retained rsplot widget (owns wgpu resources for this plot).
+    /// Retained `rsplot` widget owning `wgpu` resources for this plot.
     plot: Option<Plot1D>,
 
-    // View toggles
+    /// Whether the Y axis uses logarithmic scaling.
     pub log: bool,
+    /// Whether Y values are normalized to counts per second (`true`) or raw counts (`false`).
     pub cps: bool,
-    /// Remembered cps preference while Overlay/Subtract force cps = true.
+    /// Remembered CPS preference restored when leaving `Overlay` or `Subtract` background mode.
     pub user_cps_pref: bool,
+    /// Active background rendering mode.
     pub bkg_mode: BkgDisplayMode,
+    /// Whether the interactive energy/nuclide cursor overlay is enabled.
     pub cursor_enabled: bool,
+    /// Whether the Y axis auto-locks to the visible X range.
     pub y_axis_locked: bool,
 
     /// `Some(name)` in tabbed mode; `None` in combined mode.
     pub owned_spectrum: Option<String>,
 
-    // View bounds (read back from the plot each frame)
+    /// Current visible X-axis range `(min_kev, max_kev)` read back from `rsplot`.
     pub x_range: (f64, f64),
+    /// Current visible Y-axis range `(min_y, max_y)` read back from `rsplot`.
     pub y_range: (f64, f64),
+    /// Upper energy bound in keV synchronized from plotting settings.
     pub x_max: f64,
 
-    // Cursor
+    /// Current cursor energy position in keV.
     pub cursor_x: f64,
+    /// Nearest nuclide matched at [`Self::cursor_x`], if any.
     pub cursor_nuclide: Option<NuclideId>,
+    /// Formatted readout text describing the cursor energy and matched emission.
     pub cursor_info: String,
-    /// Matched nuclide's significant emissions, refreshed each frame while
-    /// the cursor is enabled and the setting is on. `(energy_keV, is_xray, height_fraction)`.
-    /// Drawn as amber vlines so the cursor shows *all* of the matched
-    /// nuclide's peaks, not just the one under the pointer.
+    /// Matched nuclide's significant emissions as `(energy_kev, is_xray, height_fraction)`.
     pub cursor_emission_lines: Vec<(f64, bool, Option<f32>)>,
 
-    // Feature lines
+    /// Active peak-feature vertical marker lines keyed by feature name.
     pub feature_lines: HashMap<String, FeatureLine>,
 
     // When true, the next frame is allowed to auto-fit after rebuilding.
     reset_pending: bool,
 
+    /// Interactive ROI overlay selection, drag, and edit-dialog state.
     pub roi_view: RoiViewState,
     last_live_drag_eval: Option<(String, (f64, f64))>,
 }
 
 impl SpectrumPlotState {
+    /// Creates a combined-view [`SpectrumPlotState`] backed by `render_state` when available.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self::with_id(render_state, 0)
     }
+
+    /// Creates a tabbed-view [`SpectrumPlotState`] bound to a single spectrum `name`.
     pub fn for_spectrum(render_state: Option<&RenderState>, name: impl Into<String>) -> Self {
         let name = name.into();
         let id = plot_id_from(&name);
@@ -146,9 +151,13 @@ impl SpectrumPlotState {
         s.owned_spectrum = Some(name);
         s
     }
+
+    /// Schedules an axis auto-fit on the next rendered frame.
     pub const fn request_reset(&mut self) {
         self.reset_pending = true;
     }
+
+    /// Applies updated plot foreground and background colors to the retained `rsplot::Plot1D`.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
@@ -202,10 +211,7 @@ fn plot_id_from(name: &str) -> u64 {
     h
 }
 
-// ===========================================================================
-// Render
-// ===========================================================================
-
+/// Renders the spectrum plot toolbar, curves, ROI overlays, cursor readouts, and legend.
 pub fn render(
     ui: &mut egui::Ui,
     state: &mut SpectrumPlotState,

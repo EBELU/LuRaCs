@@ -477,7 +477,9 @@ enum EffPeakCol {
     Nuclide,
 }
 
+/// Floating window for intrinsic detector efficiency calibration and curve fitting.
 pub struct EfficiencyWindow {
+    /// Whether the efficiency viewport is currently open.
     pub open: bool,
     sort: SortState<EffPeakCol>,
     needs_init: bool,
@@ -503,6 +505,7 @@ pub struct EfficiencyWindow {
     plot: Option<Plot1D>,
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
     export_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
+    /// Outbox of GUI actions emitted when an efficiency curve is assigned to instruments.
     pub gui_actions: crate::gui::GuiActionQueue,
     #[doc(hidden)]
     pub last_controls_rect: egui::Rect,
@@ -511,6 +514,7 @@ pub struct EfficiencyWindow {
 }
 
 impl EfficiencyWindow {
+    /// Creates a closed [`EfficiencyWindow`] with an optional `wgpu`-backed efficiency plot.
     #[must_use]
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
@@ -523,17 +527,20 @@ impl EfficiencyWindow {
         Self::with_plot(plot)
     }
 
+    /// Marks the efficiency viewport as open and schedules source/peak initialization.
     pub const fn open(&mut self) {
         self.open = true;
         self.needs_init = true;
     }
 
+    /// Applies updated plot colors to the efficiency curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
     }
 
+    /// Renders the efficiency viewport; no-ops when [`Self::open`] is `false`.
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -604,7 +611,7 @@ impl EfficiencyWindow {
         }
     }
 
-    /// Render the window body inside the `ViewportShell` central panel.
+    /// Renders the window body inside the `ViewportShell` central panel.
     pub fn render_contents(
         &mut self,
         ui: &mut egui::Ui,

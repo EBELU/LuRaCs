@@ -30,9 +30,11 @@ struct DetectorRowState {
     status: Option<WrappedStatusPackage>,
 }
 
+/// Bottom tab listing connected detectors, telemetry readouts, and acquisition controls.
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
     sort: SortState<DetectorCol>,
+    /// Outbox of GUI actions emitted by per-detector controls.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -43,6 +45,7 @@ impl Default for DetectorsTab {
 }
 
 impl DetectorsTab {
+    /// Creates a new [`DetectorsTab`] sorted ascending by detector name.
     pub fn new() -> Self {
         Self {
             rows: HashMap::new(),
@@ -51,22 +54,27 @@ impl DetectorsTab {
         }
     }
 
+    /// Registers a newly wrapped detector row before its first status update arrives.
     pub fn on_device_wrapped(&mut self, name: &str) {
         self.rows.entry(name.to_string()).or_default();
     }
 
+    /// Updates the cached connection/acquisition [`DeviceState`] for detector `name`.
     pub fn on_state_updated(&mut self, name: &str, state: DeviceState) {
         self.rows.entry(name.to_string()).or_default().state = Some(state);
     }
 
+    /// Marks detector `name` as [`DeviceState::Connected`].
     pub fn on_device_connected(&mut self, name: &str) {
         self.rows.entry(name.to_string()).or_default().state = Some(DeviceState::Connected);
     }
 
+    /// Removes cached row state when detector `name` is disconnected and unloaded.
     pub fn on_device_removed(&mut self, name: &str) {
         self.rows.remove(name);
     }
 
+    /// Stores the latest telemetry [`WrappedStatusPackage`] for detector `name`.
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
         let entry = self.rows.entry(name.to_string()).or_default();
         if let Some(st) = status.device_state {
@@ -75,6 +83,7 @@ impl DetectorsTab {
         entry.status = Some(status.clone());
     }
 
+    /// Renders the sortable connected-detectors table and per-device action buttons.
     pub fn render(&mut self, ui: &mut egui::Ui, run_manager: &RunManager) {
         let mut names = run_manager.list_devices();
 

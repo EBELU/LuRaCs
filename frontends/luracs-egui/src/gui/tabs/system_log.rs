@@ -9,6 +9,7 @@ use eframe::egui;
 use crate::gui::layout::{UiMetrics, toolbar};
 use luracs_core::logging::LogBuffer;
 
+/// Bottom tab displaying a filterable, auto-scrolling view of the application log buffer.
 pub struct SystemLogTab {
     filter: String,
     auto_scroll: bool,
@@ -21,6 +22,7 @@ impl Default for SystemLogTab {
 }
 
 impl SystemLogTab {
+    /// Creates a new [`SystemLogTab`] with an empty filter and auto-scroll enabled.
     pub const fn new() -> Self {
         Self {
             filter: String::new(),
@@ -28,6 +30,7 @@ impl SystemLogTab {
         }
     }
 
+    /// Renders the filter toolbar and scrollable log lines from `log_buffer`.
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
         let metrics = UiMetrics::from_ui(ui);
         toolbar(ui, |ui| {

@@ -1,3 +1,5 @@
+//! Bar-spectrum and waterfall `rsplot::Plot1D` rendering for [`SpectrogramScreen`].
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

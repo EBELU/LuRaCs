@@ -1,3 +1,5 @@
+//! Floating secondary OS viewport windows: settings, data library, connections, documentation, and gamma analysis tools.
+
 mod calibration;
 pub mod connections;
 mod data_library;

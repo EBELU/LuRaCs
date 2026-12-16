@@ -1,3 +1,5 @@
+//! Reusable `egui` widgets shared across screens, bottom tabs, and secondary windows.
+
 mod file_dialog;
 pub mod form_grid;
 pub mod menu_bar;

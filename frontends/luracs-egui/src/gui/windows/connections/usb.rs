@@ -1,3 +1,5 @@
+//! USB detector discovery and connection window.
+
 use std::sync::mpsc;
 
 use eframe::egui;
@@ -6,22 +8,28 @@ use tokio::runtime::Handle;
 use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::{ConnectionCommand, UsbDeviceKind};
 
-// ---------------------------------------------------------------------------
-// USB Connection Window
-// ---------------------------------------------------------------------------
-
+/// Single USB device returned by an asynchronous bus enumeration scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbScannedDevice {
+    /// USB Vendor ID (`idVendor`).
     pub vendor_id: u16,
+    /// USB Product ID (`idProduct`).
     pub product_id: u16,
+    /// Optional USB serial number string.
     pub serial: Option<String>,
+    /// Human-readable product name.
     pub product: String,
+    /// Platform USB bus identifier.
     pub bus_id: String,
+    /// USB device address on [`Self::bus_id`].
     pub device_address: u8,
+    /// Whether the device matches a known supported detector VID/PID.
     pub is_priority: bool,
 }
 
+/// Floating viewport for enumerating and connecting to USB radiation detectors.
 pub struct UsbWindow {
+    /// Whether the USB connection viewport is currently open.
     pub open: bool,
     pub(super) scanning: bool,
     pub(super) rx: Option<mpsc::Receiver<Result<Vec<UsbScannedDevice>, String>>>,
@@ -29,6 +37,7 @@ pub struct UsbWindow {
     selected_idx: Option<usize>,
     selected_kind: UsbDeviceKind,
     pub(super) error_message: Option<String>,
+    /// Outbox of GUI actions emitted when the user initiates a USB connection.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -42,6 +51,7 @@ impl UsbWindow {
     /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [460.0, 360.0];
 
+    /// Creates a closed [`UsbWindow`] with empty device list and auto-detected device kind.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -55,10 +65,14 @@ impl UsbWindow {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
+
+    /// Opens the viewport and immediately starts a USB enumeration scan on `handle`.
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.open = true;
         self.start_scan(handle, ctx);
     }
+
+    /// Spawns a background USB enumeration scan on `handle` and wakes `ctx` on completion.
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.devices.clear();
         self.selected_idx = None;
@@ -75,6 +89,8 @@ impl UsbWindow {
             ctx_clone.request_repaint();
         });
     }
+
+    /// Renders the USB connection viewport and polls scan results; no-ops when closed.
     pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) {
         if !self.open {
             return;
@@ -220,6 +236,7 @@ impl UsbWindow {
     }
 }
 
+/// Sorts enumerated USB devices with priority detectors first, then by product name and VID/PID.
 pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDevice> {
     devices.sort_by(|a, b| {
         b.is_priority.cmp(&a.is_priority).then_with(|| {

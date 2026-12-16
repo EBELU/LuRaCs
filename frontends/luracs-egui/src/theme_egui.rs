@@ -1,10 +1,12 @@
-//! `egui` / `rsplot` adapters for `luracs_domain::{Color, Stroke}` and `luracs_core::theme`.
+//! `egui` and `rsplot` adapters for `luracs_domain::{Color, Stroke}` and `luracs_core::theme`.
 
 use eframe::egui;
 use luracs_core::theme::{ResolvedPlotColors, ThemeDefinition, ThemeManager, ThemeResult, Variant};
 use luracs_domain::{Color, Stroke};
 
+/// Converts a domain [`Color`] into an `egui::Color32`.
 pub trait ToEguiColor {
+    /// Converts `self` from unmultiplied sRGBA into an `egui::Color32`.
     fn to_egui(self) -> egui::Color32;
 }
 
@@ -14,7 +16,9 @@ impl ToEguiColor for Color {
     }
 }
 
+/// Converts an `egui::Color32` back into a domain [`Color`].
 pub trait FromEguiColor {
+    /// Converts `self` into an unmultiplied sRGBA domain [`Color`].
     fn to_domain(self) -> Color;
 }
 
@@ -25,7 +29,9 @@ impl FromEguiColor for egui::Color32 {
     }
 }
 
+/// Converts a domain [`Stroke`] into an `egui::Stroke`.
 pub trait ToEguiStroke {
+    /// Converts `self` into an `egui::Stroke` preserving width and color.
     fn to_egui(self) -> egui::Stroke;
 }
 
@@ -35,7 +41,9 @@ impl ToEguiStroke for Stroke {
     }
 }
 
+/// Extension methods for applying [`ResolvedPlotColors`] to `rsplot` widgets.
 pub trait ResolvedPlotColorsExt {
+    /// Applies this palette to a retained `rsplot::Plot1D` widget.
     fn apply_to(&self, plot: &mut rsplot::Plot1D);
 }
 
@@ -45,9 +53,23 @@ impl ResolvedPlotColorsExt for ResolvedPlotColors {
     }
 }
 
+/// Extension methods for applying [`ThemeManager`] themes directly to `egui`.
 pub trait ThemeManagerExt {
+    /// Switches the active theme to `name` and applies its visuals to `ui`'s context.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `name` is not found in the theme registry or fails to load.
     fn apply(&mut self, ui: &egui::Ui, name: &str) -> ThemeResult<()>;
+
+    /// Refreshes the active theme from the registry and applies its visuals to `ctx`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reloading the active theme from the registry fails.
     fn apply_current(&mut self, ctx: &egui::Context) -> ThemeResult<()>;
+
+    /// Applies the currently loaded theme's visuals to `ctx` without reloading from disk.
     fn apply_visuals(&self, ctx: &egui::Context);
 }
 
@@ -65,7 +87,7 @@ impl ThemeManagerExt for ThemeManager {
     }
 }
 
-/// Apply a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
+/// Applies a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
 pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D) {
     let grid = if colors.grid.a == 255 {
         egui::Color32::from_rgba_unmultiplied(colors.axis.r, colors.axis.g, colors.axis.b, 28)
@@ -76,7 +98,17 @@ pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D)
     plot.set_background_colors(colors.background.to_egui(), colors.background.to_egui());
 }
 
-/// Convert a [`ThemeDefinition`] into an `egui::Visuals`.
+/// Converts a [`ThemeDefinition`] into an `egui::Visuals`.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::theme::catppuccin_mocha;
+/// use luracs_egui::theme_egui::build_visuals;
+///
+/// let visuals = build_visuals(&catppuccin_mocha());
+/// assert!(visuals.dark_mode);
+/// ```
 pub fn build_visuals(theme: &ThemeDefinition) -> egui::Visuals {
     use egui::Stroke as EguiStroke;
 
@@ -139,7 +171,7 @@ pub fn build_visuals(theme: &ThemeDefinition) -> egui::Visuals {
     v
 }
 
-/// Apply a [`ThemeDefinition`]'s visuals to `ctx` (pinning both Dark & Light slots).
+/// Applies a [`ThemeDefinition`]'s visuals to `ctx`, pinning both dark and light slots.
 pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
     let visuals = build_visuals(theme);
     let egui_theme = match theme.meta.variant {
@@ -154,7 +186,11 @@ pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
     });
 }
 
-/// Switch `theme_manager` to `name` and apply its visuals to `ctx`.
+/// Switches `theme_manager` to `name` and applies its visuals to `ctx`.
+///
+/// # Errors
+///
+/// Returns an error if `name` is not registered or cannot be loaded by `theme_manager`.
 pub fn apply_theme_by_name(
     theme_manager: &mut ThemeManager,
     ctx: &egui::Context,
@@ -165,7 +201,11 @@ pub fn apply_theme_by_name(
     Ok(())
 }
 
-/// Refresh `theme_manager`'s current theme from the registry and apply its visuals to `ctx`.
+/// Refreshes `theme_manager`'s active theme from the registry and applies its visuals to `ctx`.
+///
+/// # Errors
+///
+/// Returns an error if reloading the active theme from the registry fails.
 pub fn apply_current_theme(
     theme_manager: &mut ThemeManager,
     ctx: &egui::Context,

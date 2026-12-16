@@ -1,3 +1,5 @@
+//! Bluetooth Low Energy (BLE) detector discovery and connection window.
+
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -8,15 +10,16 @@ use tokio::sync::watch;
 use crate::gui::chrome::{StatusMessage, ViewportShell, WindowPolicy};
 use crate::gui::events::{BleDeviceKind, ConnectionCommand};
 
-// ---------------------------------------------------------------------------
-// Bluetooth (BLE) Connection Window
-// ---------------------------------------------------------------------------
-
+/// Single BLE peripheral discovered during an asynchronous adapter scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BleScannedDevice {
+    /// Advertised device name.
     pub name: String,
+    /// Platform-specific BLE address or identifier.
     pub address: String,
+    /// Received signal strength in dBm, if reported by the adapter.
     pub rssi: Option<i16>,
+    /// Whether the device matches a known supported detector prefix.
     pub is_priority: bool,
 }
 
@@ -24,7 +27,9 @@ pub(super) enum BleScanMessage {
     Finished(Result<Vec<BleScannedDevice>, String>),
 }
 
+/// Floating viewport for scanning and connecting to BLE radiation detectors.
 pub struct BluetoothWindow {
+    /// Whether the Bluetooth connection viewport is currently open.
     pub open: bool,
     scan_duration: Duration,
     pub(super) scanning: bool,
@@ -35,6 +40,7 @@ pub struct BluetoothWindow {
     selected_idx: Option<usize>,
     selected_kind: BleDeviceKind,
     pub(super) error_message: Option<String>,
+    /// Outbox of GUI actions emitted when the user initiates a BLE connection.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -45,6 +51,7 @@ impl Default for BluetoothWindow {
 }
 
 impl BluetoothWindow {
+    /// Creates a closed [`BluetoothWindow`] with a 5-second default scan duration.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -61,10 +68,14 @@ impl BluetoothWindow {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
+
+    /// Opens the viewport and immediately starts a BLE scan on `handle`.
     pub fn open_and_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.open = true;
         self.start_scan(handle, ctx);
     }
+
+    /// Cancels any active scan and spawns a new asynchronous BLE scan on `handle`.
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.cancel_scan();
         self.devices.clear();
@@ -88,6 +99,8 @@ impl BluetoothWindow {
             ctx_clone.request_repaint();
         });
     }
+
+    /// Signals any in-flight BLE scan task to stop and clears scan receiver state.
     pub fn cancel_scan(&mut self) {
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(true);
@@ -96,6 +109,8 @@ impl BluetoothWindow {
         self.scan_started_at = None;
         self.rx = None;
     }
+
+    /// Renders the Bluetooth connection viewport and polls scan results; no-ops when closed.
     pub fn render(&mut self, ui: &egui::Ui, handle: &Handle) {
         if !self.open {
             return;
@@ -252,6 +267,7 @@ impl BluetoothWindow {
     }
 }
 
+/// Sorts discovered BLE devices with priority detectors first, then strongest RSSI, then name.
 pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
     devices.sort_by(|a, b| {
         b.is_priority.cmp(&a.is_priority).then_with(|| {

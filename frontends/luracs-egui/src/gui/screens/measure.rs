@@ -325,6 +325,7 @@ struct DetectorStatusSnapshot {
     connection: String,
 }
 
+/// Guided timed radiation measurement screen with live spectrum, rate plots, and N42 report export.
 pub struct MeasureScreen {
     detectors: Vec<String>,
     selected_detector: String,
@@ -357,6 +358,7 @@ pub struct MeasureScreen {
 }
 
 impl MeasureScreen {
+    /// Creates a new [`MeasureScreen`] with retained spectrum, count-rate, and dose-rate plots.
     pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
         let (spectrum_plot, count_rate_plot, dose_rate_plot) =
             render_state.map_or((None, None, None), |rs| {
@@ -415,6 +417,7 @@ impl MeasureScreen {
             last_quadrant_rects: [egui::Rect::NOTHING; 4],
         }
     }
+    /// Applies updated plot colors to the spectrum, count-rate, and dose-rate plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.spectrum_plot {
             colors.apply_to(plot);
@@ -426,6 +429,8 @@ impl MeasureScreen {
             colors.apply_to(plot);
         }
     }
+
+    /// Registers a newly connected detector and selects it if none is currently selected.
     pub fn on_device_connected(&mut self, name: &str) {
         if !self.detectors.iter().any(|d| d == name) {
             self.detectors.push(name.to_string());
@@ -435,6 +440,8 @@ impl MeasureScreen {
         }
         self.statuses.entry(name.to_string()).or_default();
     }
+
+    /// Removes a disconnected detector and falls back to the first remaining detector.
     pub fn on_device_removed(&mut self, name: &str) {
         self.detectors.retain(|d| d != name);
         self.statuses.remove(name);
@@ -442,6 +449,8 @@ impl MeasureScreen {
             self.selected_detector = self.detectors.first().cloned().unwrap_or_default();
         }
     }
+
+    /// Updates cached battery, state, and connection labels for detector `name`.
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
         let entry = self.statuses.entry(name.to_string()).or_default();
         entry.battery = status
@@ -454,13 +463,16 @@ impl MeasureScreen {
             .connection_type
             .map_or_else(|| "Unknown".into(), |c| format!("{c:?}"));
     }
+
+    /// Buffers the latest real-time count-rate and dose-rate sample for the active detector.
     pub fn on_realtime_updated(&mut self, name: &str, rt: &WrappedRealTimePackage) {
         if !self.measuring || name != self.selected_detector {
             return;
         }
         self.buffer_real_time = Some(rt.clone());
     }
-    /// Returns `Some((title, message))` if a timed measurement just completed.
+
+    /// Integrates an incoming spectrum delta into the active measurement, returning a completion notice if the timer elapsed.
     pub fn on_spectrum_updated(
         &mut self,
         name: &str,
@@ -533,6 +545,7 @@ impl MeasureScreen {
 
         None
     }
+    /// Stops active data collection and records a stop timestamp on the active measurement.
     pub fn stop_measurement(&mut self) {
         self.measuring = false;
         let det = self.selected_detector.clone();
@@ -544,6 +557,8 @@ impl MeasureScreen {
         m.previous_spectrum = None;
         m.previous_live_time = None;
     }
+
+    /// Clears all accumulated data for the currently selected foreground or background slot.
     pub fn clear_active_measurement(&mut self) {
         self.measuring = false;
         self.completed_notified = false;
@@ -552,34 +567,57 @@ impl MeasureScreen {
             MeasureKind::Background => self.bg = Measurement::default(),
         }
     }
+
+    /// Resets both foreground and background measurements and stops acquisition.
     pub fn reset_all_measurements(&mut self) {
         self.measuring = false;
         self.completed_notified = false;
         self.fg = Measurement::default();
         self.bg = Measurement::default();
     }
+
+    /// Returns `true` if either foreground or background has recorded non-zero measurement time.
     pub const fn has_recorded_data(&self) -> bool {
         self.fg.measurement_time > 0.0 || self.bg.measurement_time > 0.0
     }
+
+    /// Selects `det` as the active detector for measurements.
     pub fn set_detector(&mut self, det: String) {
         self.selected_detector = det;
     }
+
+    /// Returns `true` if no detector is currently selected.
     pub const fn is_detector_empty(&self) -> bool {
         self.selected_detector.is_empty()
     }
+
+    /// Returns `true` if a positive countdown duration limit is configured.
     pub const fn has_time_limit(&self) -> bool {
         self.time_limit_seconds > 0.0
     }
+
+    /// Begins accumulating spectra and rate samples into the active measurement slot.
     pub const fn start_measuring(&mut self) {
         self.completed_notified = false;
         self.measuring = true;
     }
+
+    /// Returns `true` if the currently selected measurement slot has recorded non-zero live time.
     pub const fn has_active_measurement(&self) -> bool {
         self.active_measurement().measurement_time > 0.0
     }
+
+    /// Opens the report metadata form dialog for N42 report export.
     pub const fn open_report_dialog(&mut self) {
         self.report_dialog.open();
     }
+
+    /// Exports the recorded foreground/background measurements to an ANSI N42 XML report at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if no spectrum channels have been recorded or if writing the
+    /// N42 XML report file fails.
     pub fn export_report_to_path(&self, path: &std::path::Path) -> Result<(), String> {
         let stem = path
             .file_stem()
@@ -667,6 +705,7 @@ impl MeasureScreen {
             .and_then(|w| w.write_out())
             .map_err(|e| format!("Failed to write report: {e}"))
     }
+    /// Renders the detector selector, timer, action buttons, and 2x2 measurement plot grid.
     pub fn render_screen(
         &mut self,
         ui: &mut egui::Ui,
@@ -685,6 +724,8 @@ impl MeasureScreen {
             request_report,
         )
     }
+
+    /// Renders the measurement screen, handles confirmation modals, and drives N42 report export.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -781,6 +822,7 @@ impl MeasureScreen {
             self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
         }
     }
+    /// Renders the secondary report metadata viewport and returns `true` when submitted.
     pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
         self.report_dialog.render(ui)
     }

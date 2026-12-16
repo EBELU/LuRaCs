@@ -1,25 +1,12 @@
-//! Deconvolution window.
+//! Deconvolution window supporting Richardson-Lucy and ML-EM spectrum deconvolution.
 //!
-//! Port of `luracs.gui.deconvolution_window.DeconvolutionWindow`. Renders as a
-//! floating `egui::Window` owned by `Gui`. The window checks its own
-//! `open` flag; `render` is a no-op when `open == false`.
-//!
-//! ## Algorithm backends
-//!
-//! Both algorithms run on a background thread and report progress via an
-//! `mpsc` channel of [`Event`]s drained each frame.
+//! Both algorithms execute on a background worker thread and report progress
+//! over an `mpsc` channel of `WorkerEvent` messages drained each frame:
 //!
 //! - **Richardson-Lucy (RL)**: builds a Gaussian PSF from the instrument's
 //!   `resolution_params[0]` (the *k* constant), then runs `richardson_lucy`.
-//! - **ML-EM**: loads a `.npz` response matrix on the UI thread (matching the
-//!   Python flow), then runs `ml_em` on a worker thread.
-//!
-//! ## Integration
-//!
-//! Follows the same contract as every other real window:
-//! - Field `pub open: bool` — toggled by the menu bar.
-//! - `render(&mut self, ui, spectrum_manager, io_manager, settings)` — called from
-//!   `Gui::render_windows`; exits immediately when `open == false`.
+//! - **ML-EM**: loads a `.npz` response matrix on the UI thread, then runs
+//!   `ml_em` on a worker thread.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
@@ -65,13 +52,12 @@ struct PendingConfirmation {
     channels: usize,
 }
 
-// ===========================================================================
-// DeconvolutionWindow
-// ===========================================================================
-
+/// Secondary viewport identifier for [`DeconvolutionWindow`].
 pub const VIEWPORT_ID: &str = "deconvolution_window";
 
+/// Floating window configuring and running Richardson-Lucy and ML-EM spectrum deconvolution.
 pub struct DeconvolutionWindow {
+    /// Whether the deconvolution viewport is currently open.
     pub open: bool,
 
     // Algorithm selection
@@ -104,6 +90,7 @@ pub struct DeconvolutionWindow {
     rx: Option<Receiver<WorkerEvent>>,
     pending_source_key: Option<String>,
     is_calculating: bool,
+    /// Outbox of GUI actions emitted when a deconvolved spectrum is added.
     pub gui_actions: crate::gui::GuiActionQueue,
 
     // Deferred calculate request (set in draw, acted on in render)
@@ -127,6 +114,7 @@ impl DeconvolutionWindow {
     /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [620.0, 340.0];
 
+    /// Creates a closed [`DeconvolutionWindow`] with default RL and ML-EM iteration counts.
     pub const fn new() -> Self {
         Self {
             open: false,
@@ -155,19 +143,14 @@ impl DeconvolutionWindow {
         }
     }
 
-    /// Pre-fill the last-used response-matrix path from persisted settings.
-    /// Call once after `Settings::load`.
+    /// Pre-fills the last-used response-matrix path from persisted session settings.
     #[allow(dead_code)]
     pub fn apply_settings(&mut self, settings: &SharedSettings) {
         let settings = settings.read_settings();
         self.mlem_response_path = settings.session.last_deconv_response_file.clone();
     }
 
-    // -----------------------------------------------------------------------
-    // Public entry point
-    // -----------------------------------------------------------------------
-
-    /// Called every frame from `Gui::render_windows`.
+    /// Renders the deconvolution viewport and drains worker progress events; no-ops when closed.
     pub fn render(
         &mut self,
         ui: &egui::Ui,

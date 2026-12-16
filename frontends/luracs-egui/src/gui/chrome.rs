@@ -40,9 +40,17 @@ fn body_font_size(ui: &egui::Ui) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPolicy {
     /// Analytical and library viewports that can be resized by the user.
-    Resizable { default: [f32; 2], min: [f32; 2] },
+    Resizable {
+        /// Initial inner `[width, height]` in logical points.
+        default: [f32; 2],
+        /// Minimum allowed inner `[width, height]` in logical points.
+        min: [f32; 2],
+    },
     /// Compact utility dialogs with font-scaled fixed inner size.
-    Fixed { base_size: [f32; 2] },
+    Fixed {
+        /// Authored inner `[width, height]` at [`BASE_FONT_SIZE`] in logical points.
+        base_size: [f32; 2],
+    },
 }
 
 impl WindowPolicy {
@@ -76,15 +84,20 @@ impl WindowPolicy {
 /// Severity level for a viewport [`StatusMessage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusLevel {
+    /// Neutral informational status styled with normal text color.
     Info,
+    /// Non-fatal warning styled with the theme's warning color.
     Warning,
+    /// Error status styled with the theme's error color.
     Error,
 }
 
 /// Optional status message rendered in a viewport's bottom status strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusMessage<'a> {
+    /// Visual severity level controlling text color.
     pub level: StatusLevel,
+    /// Single-line status text (truncated with full-text hover tooltip).
     pub text: &'a str,
 }
 
@@ -138,14 +151,18 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
 /// Descriptor for a button rendered in a footer bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FooterButton<'a> {
+    /// Visible button label.
     pub label: &'a str,
+    /// Whether the button accepts clicks.
     pub enabled: bool,
+    /// Stable identifier returned in [`FooterAction::clicked_id`] when clicked.
     pub id: &'a str,
 }
 
 /// Action returned by declarative footer helpers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FooterAction {
+    /// Identifier of the clicked [`FooterButton`], if any.
     pub clicked_id: Option<String>,
 }
 
@@ -300,6 +317,7 @@ pub fn render_footer_bar(
 /// Result returned by [`ViewportShell::show`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewportOutcome {
+    /// Whether the user requested closing the viewport via the OS close button or `Escape`.
     pub close_requested: bool,
 }
 
@@ -449,9 +467,12 @@ impl<'a> ViewportShell<'a> {
 /// Result returned by [`ModalShell::show`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModalOutcome {
+    /// Modal remains open with no terminal action taken this frame.
     #[default]
     None,
+    /// User confirmed the primary action.
     Confirmed,
+    /// User cancelled via the cancel button or `Escape`.
     Cancelled,
 }
 

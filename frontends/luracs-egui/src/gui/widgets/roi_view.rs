@@ -1,4 +1,4 @@
-// src/roi_view.rs
+//! Interactive spectrum ROI band rendering, drag handles, context menus, and edit modal.
 
 use std::collections::HashMap;
 

@@ -1,3 +1,5 @@
+//! Sortable table views for the five tabs of [`DataLibraryWindow`].
+
 use std::path::PathBuf;
 
 use eframe::egui;

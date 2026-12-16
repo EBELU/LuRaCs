@@ -46,46 +46,64 @@ use crate::gui::{
 };
 use crate::theme_egui::ThemeManagerExt;
 
-// ===========================================================================
-// UI Types & Tab Enums
-// ===========================================================================
-
+/// Transient status notification displayed in the bottom-right corner of the main window.
 #[derive(Debug, Clone)]
 pub struct ToastMessage {
+    /// Human-readable notification text.
     pub text: String,
+    /// Monotonic timestamp after which the toast is removed.
     pub expires_at: std::time::Instant,
 }
 
+/// Active primary screen shown in the upper workspace pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopTab {
+    /// Gamma spectrum plot and ROI view.
     Spectrum,
+    /// Waterfall spectrogram view.
     Spectrogram,
+    /// Geographic track and dose-rate map view.
     Map,
+    /// Guided radiation measurement workflow view.
     Measure,
 }
 
+/// Active panel shown in the collapsible lower dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomTab {
+    /// Loaded spectrum metadata and summary statistics.
     SpectrumInfo,
+    /// Spectrum region-of-interest table and fitting controls.
     SpectrumRois,
+    /// Spectrogram region-of-interest table and count-rate plots.
     SpectrogramRois,
+    /// Live count-rate and dose-rate time-series plots.
     RealTimeValues,
+    /// Connected detector status and acquisition controls.
     Detectors,
+    /// Nuclide identification and emission-line tools.
     Isotopics,
+    /// Interactive command console.
     Console,
+    /// Application log viewer.
     SystemLog,
 }
 
-// ===========================================================================
-// EguiApp (eframe::App entry point)
-// ===========================================================================
-
+/// Top-level `eframe::App` pairing [`AppCore`] with retained [`Gui`] state.
 pub struct EguiApp {
+    /// Backend application core owning managers, settings, and runtime state.
     pub core: AppCore,
+    /// Retained frontend UI state for screens, tabs, windows, and modals.
     pub gui: Gui,
 }
 
 impl EguiApp {
+    /// Creates a new desktop [`EguiApp`] bound to `eframe`'s `wgpu` render state.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `cc.wgpu_render_state` is `None` (the native runner must select
+    /// `eframe::Renderer::Wgpu`).
     #[expect(
         clippy::too_many_arguments,
         reason = "top-level application constructor receives all managers"
@@ -212,6 +230,7 @@ impl EguiApp {
         Self { core, gui }
     }
 
+    /// Steps [`AppCore`], renders the full GUI frame, and immediately executes any queued commands.
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         self.core.tick(&mut self.gui);
         self.gui.render(ui, &self.core);
@@ -220,6 +239,7 @@ impl EguiApp {
         }
     }
 
+    /// Runs frontend shutdown hooks and tears down [`AppCore`].
     pub fn shutdown(&mut self) {
         self.gui.on_shutdown();
         self.core.shutdown();
@@ -236,21 +256,23 @@ impl eframe::App for EguiApp {
     }
 }
 
-// ===========================================================================
-// Gui State & Frontend Implementation
-// ===========================================================================
-
+/// Retained UI state for the `LuRaCs` desktop frontend.
 pub struct Gui {
+    /// Shared `wgpu` render state passed to GPU-backed plot widgets, or `None` in headless mode.
     pub render_state: Option<RenderState>,
 
-    // --- Modal stack (scoped per viewport; ROOT is the main window) ---
+    /// Active modal dialog stack, scoped per viewport (`ViewportId::ROOT` for the main window).
     pub modal_stack: Vec<Modal>,
+    /// Asynchronous file dialog slot used by top-level menu bar actions.
     pub menu_file_dialog: MenuFileDialog,
 
-    // --- Layout state ---
+    /// Currently selected top-pane screen.
     pub top_tab: TopTab,
+    /// Currently selected bottom-dock panel.
     pub bottom_tab: BottomTab,
+    /// Whether the bottom dock is collapsed to its header bar.
     pub bottom_dock_collapsed: bool,
+    /// Whether the simplified single-pane Si interface mode is active.
     pub si_mode: bool,
     #[doc(hidden)]
     pub last_central_rect: egui::Rect,
@@ -259,48 +281,74 @@ pub struct Gui {
     #[doc(hidden)]
     pub last_bottom_pane_rect: egui::Rect,
 
-    /// Last theme version applied. Retained widgets (rsplot `Plot1D`) are
-    /// re-themed whenever `theme_manager.version()` changes.
+    /// Last theme version applied; retained widgets re-theme whenever `theme_manager.version()` changes.
     pub last_theme_version: u64,
 
-    // --- Top-area screens ---
+    /// Spectrum plotting and analysis screen.
     pub spectrum_screen: SpectrumScreen,
+    /// Waterfall spectrogram screen.
     pub spectrogram_screen: SpectrogramScreen,
+    /// Geographic map screen.
     pub map_screen: MapScreen,
+    /// Guided measurement workflow screen.
     pub measure_screen: MeasureScreen,
 
-    // --- Bottom tabs ---
+    /// Bottom tab displaying loaded spectrum metadata.
     pub spectrum_info_tab: SpectrumInfoTab,
+    /// Bottom tab managing spectrum ROIs.
     pub spectrum_roi_tab: SpectrumRoisTab,
+    /// Bottom tab managing spectrogram ROIs.
     pub spectrogram_roi_tab: SpectrogramRoisTab,
+    /// Bottom tab plotting live count-rate and dose-rate time series.
     pub real_time_values_tab: RealTimeValuesTab,
+    /// Bottom tab showing connected detectors and acquisition status.
     pub devices_tab: DetectorsTab,
+    /// Bottom tab for nuclide identification and emission overlays.
     pub isotopics_tab: IsotopicsTab,
+    /// Bottom tab hosting the interactive command console.
     pub console_tab: ConsoleTab,
+    /// Bottom tab streaming application log entries.
     pub log_tab: SystemLogTab,
 
-    // --- Windows ---
+    /// Floating data library browser window.
     pub data_library: DataLibraryWindow,
+    /// Floating third-party driver library window.
     pub driver_dialog: DriverLibraryDialog,
+    /// Floating application and detector settings dialog.
     pub settings_dialog: SettingsDialog,
+    /// Floating Bluetooth device discovery and connection window.
     pub bluetooth_window: BluetoothWindow,
+    /// Floating USB device discovery and connection window.
     pub usb_window: UsbWindow,
+    /// Floating network detector connection window.
     pub network_window: NetworkWindow,
+    /// Floating serial GPS connection window.
     pub serial_gps_window: SerialGpsWindow,
+    /// Floating built-in documentation viewer window.
     pub documentation_dialog: DocumentationWindow,
+    /// Floating bibliography reference viewer window.
     pub bibliography_dialog: BibliographyWindow,
+    /// Floating detector efficiency calibration tool window.
     pub efficiency_window: EfficiencyWindow,
+    /// Floating energy calibration tool window.
     pub calibration_window: CalibrationWindow,
+    /// Floating energy resolution calibration tool window.
     pub resolution_window: ResolutionWindow,
+    /// Floating spectrum deconvolution tool window.
     pub deconvolution_window: DeconvolutionWindow,
+    /// Floating peak-feature calculator window.
     pub peak_features_window: PeakFeaturesWindow,
 
+    /// Whether the real-time values plots overlay running mean lines.
     pub view_realtime_avg_line: bool,
+    /// Whether the spectrogram ROI tab uses compact layout mode.
     pub view_spectrogram_rois_compact: bool,
+    /// Latest spectrogram data snapshots keyed by logger database name.
     pub spectrogram_data: HashMap<String, Arc<WrappedSpectrogramData>>,
+    /// Active transient status toast notifications.
     pub toasts: Vec<ToastMessage>,
 
-    /// Commands queued during UI rendering/interaction for `AppCore`.
+    /// Commands queued during UI rendering/interaction for [`AppCore`].
     pub pending_commands: Vec<AppCommand>,
 }
 
@@ -403,8 +451,10 @@ impl Gui {
         }
     }
 
-    /// Port of `MainWindow.set_Si_interface`. Matches the Python tab-index
-    /// choice: `Map` in Si-only builds, `Measure` in normal or H3 builds.
+    /// Enables or disables the simplified single-pane Si interface mode.
+    ///
+    /// Matches the legacy tab-index choice (`Map` in Si-only builds, `Measure`
+    /// in standard builds).
     pub const fn set_si_mode(&mut self, enabled: bool) {
         self.si_mode = enabled;
         if enabled {
@@ -412,10 +462,7 @@ impl Gui {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Frame Rendering
-    // -----------------------------------------------------------------------
-
+    /// Renders a single frame of the main workspace, floating windows, modals, and toasts.
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         // --- Theme version bump → retained widgets need re-theming ---
         if let Some(tm) = core.theme_manager()
@@ -1286,7 +1333,7 @@ impl Gui {
             .push(Modal::root(ModalKind::Info(InfoModal::new(title, message))));
     }
 
-    /// Push a transient status toast (auto-expires after 3.5 seconds).
+    /// Pushes a transient status toast that auto-expires after 3.5 seconds.
     pub fn toast(&mut self, msg: impl Into<String>) {
         self.toasts.push(ToastMessage {
             text: msg.into(),
@@ -1368,6 +1415,11 @@ pub mod tests {
 
     use super::*;
 
+    /// Builds a headless [`EguiApp`] backed by temporary directories under `dir` for tests.
+    ///
+    /// # Panics
+    ///
+    /// Panics if constructing test paths, settings, managers, or the tokio runtime fails.
     pub fn make_headless_app(dir: &Path) -> EguiApp {
         drop(std::fs::create_dir_all(dir));
         let paths = Paths::with_overrides(

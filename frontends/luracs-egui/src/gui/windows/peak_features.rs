@@ -15,18 +15,27 @@ use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
 
+/// Single calculated gamma interaction feature (e.g. Compton edge or escape peak).
 #[derive(Debug, Clone)]
 pub struct PeakFeatureRow {
+    /// Display name of the spectral feature.
     pub label: &'static str,
+    /// Whether this feature line is toggled on for plotting.
     pub enabled: bool,
+    /// Calculated energy in keV, or `None` when below threshold (e.g. pair production < 1022 keV).
     pub energy_kev: Option<f64>,
+    /// Vertical marker line color on the spectrum plot.
     pub color: Color32,
 }
 
+/// Floating calculator viewport for Compton edge, backscatter, and escape peak markers.
 #[derive(Debug, Clone)]
 pub struct PeakFeaturesWindow {
+    /// Whether the peak-features viewport is currently open.
     pub open: bool,
+    /// Input photopeak energy in keV.
     pub input_energy: f64,
+    /// Five computed feature rows (backscatter, Compton edge, photopeak, 1st/2nd escape).
     pub rows: [PeakFeatureRow; 5],
 }
 
@@ -37,6 +46,7 @@ impl Default for PeakFeaturesWindow {
 }
 
 impl PeakFeaturesWindow {
+    /// Creates a closed [`PeakFeaturesWindow`] initialized at 661.66 keV (Cs-137).
     #[must_use]
     pub fn new() -> Self {
         let mut win = Self {
@@ -79,11 +89,13 @@ impl PeakFeaturesWindow {
         win
     }
 
+    /// Opens the viewport and recalculates feature energies from [`Self::input_energy`].
     pub fn open(&mut self) {
         self.open = true;
         self.calculate();
     }
 
+    /// Recomputes backscatter, Compton edge, and escape peak energies (keV) from [`Self::input_energy`].
     pub fn calculate(&mut self) {
         let photopeak = self.input_energy.clamp(0.0, 10_000.0);
         let backscatter = photopeak / (1.0 + 2.0 * photopeak / ELECTRON_REST_MASS_KEV);
@@ -104,6 +116,7 @@ impl PeakFeaturesWindow {
         self.rows[4].energy_kev = second_escape;
     }
 
+    /// Pushes all enabled feature marker lines onto `spectrum_screen`.
     #[allow(dead_code)]
     pub fn apply(&self, spectrum_screen: &mut SpectrumScreen) {
         self.apply_with(&mut |label, enabled, val, color| {
@@ -111,6 +124,7 @@ impl PeakFeaturesWindow {
         });
     }
 
+    /// Invokes `set_line` for each feature row with its computed energy and enabled state.
     pub fn apply_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
         for row in &self.rows {
             if let Some(val) = row.energy_kev
@@ -123,6 +137,7 @@ impl PeakFeaturesWindow {
         }
     }
 
+    /// Removes all peak-feature marker lines from `spectrum_screen`.
     #[allow(dead_code)]
     pub fn clear_lines(&self, spectrum_screen: &mut SpectrumScreen) {
         self.clear_lines_with(&mut |label, enabled, val, color| {
@@ -130,18 +145,21 @@ impl PeakFeaturesWindow {
         });
     }
 
+    /// Invokes `set_line` with `enabled = false` for every feature row.
     pub fn clear_lines_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
         for row in &self.rows {
             set_line(row.label, false, 0.0, row.color);
         }
     }
 
+    /// Renders the peak-features viewport and applies marker changes to `spectrum_screen`.
     pub fn render(&mut self, ui: &egui::Ui, spectrum_screen: &mut SpectrumScreen) {
         self.render_with(ui, |label, enabled, val, color| {
             spectrum_screen.set_feature_line(label, enabled, val, color);
         });
     }
 
+    /// Renders the peak-features viewport, routing marker updates through `set_line`.
     pub fn render_with(
         &mut self,
         ui: &egui::Ui,

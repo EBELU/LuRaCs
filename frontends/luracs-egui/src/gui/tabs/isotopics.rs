@@ -146,10 +146,7 @@ fn format_nuclide_info(n: NuclideView<'_>) -> String {
     out
 }
 
-// ===========================================================================
-// Debug view
-// ===========================================================================
-
+/// Retained plot state for the peak-search Savitzky-Golay derivative diagnostic window.
 pub struct DebugViewState {
     spectrum_plot: Option<Plot1D>,
     d1_plot: Option<Plot1D>,
@@ -280,15 +277,15 @@ fn render_one_plot(
     plot.show(ui);
 }
 
-// ===========================================================================
-// Filter menu options
-// ===========================================================================
-
+/// Evaluates which nuclear data source subsets are included in the nuclide list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SourceFilter {
+    /// Includes all nuclides in the library.
     #[default]
     All,
+    /// Includes only LNHB/DDEP evaluated nuclides.
     DdepOnly,
+    /// Includes DDEP and ENSDF nuclides with tabulated emissions.
     EnsdfWithEmissions,
 }
 
@@ -302,14 +299,21 @@ impl SourceFilter {
     }
 }
 
+/// Filters nuclides by emitted radiation type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RadiationFilter {
+    /// Includes all radiation types.
     #[default]
     All,
+    /// Includes gamma and X-ray photon emitters.
     Photons,
+    /// Includes gamma emitters.
     Gamma,
+    /// Includes X-ray emitters.
     XRay,
+    /// Includes alpha emitters.
     Alpha,
+    /// Includes beta-minus and beta-plus emitters.
     Beta,
 }
 
@@ -326,14 +330,21 @@ impl RadiationFilter {
     }
 }
 
+/// Minimum half-life threshold for filtering the nuclide browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum MinHalfLifeFilter {
+    /// No minimum half-life filter.
     #[default]
     Any,
+    /// Half-life at least 1 second.
     OneSecond,
+    /// Half-life at least 1 minute.
     OneMinute,
+    /// Half-life at least 1 hour.
     OneHour,
+    /// Half-life at least 1 day.
     OneDay,
+    /// Half-life at least 1 year.
     OneYear,
 }
 
@@ -361,13 +372,20 @@ impl MinHalfLifeFilter {
     }
 }
 
+/// Structured filter criteria applied to the nuclide browser in [`IsotopicsTab`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NuclideFilterOptions {
+    /// Nuclear data source subset filter.
     pub source: SourceFilter,
+    /// Emitted radiation kind filter.
     pub radiation: RadiationFilter,
+    /// Minimum half-life threshold.
     pub min_half_life: MinHalfLifeFilter,
+    /// Whether metastable isomers are shown.
     pub include_isomers: bool,
+    /// Whether decay-chain group rows are shown.
     pub include_chains: bool,
+    /// Whether nuclides without tabulated emissions are hidden.
     pub hide_no_emissions: bool,
 }
 
@@ -385,6 +403,7 @@ impl Default for NuclideFilterOptions {
 }
 
 impl NuclideFilterOptions {
+    /// Returns `true` if any filter option differs from its default value.
     pub fn is_active(&self) -> bool {
         *self != Self::default()
     }
@@ -495,6 +514,7 @@ enum RowItem {
     },
 }
 
+/// Bottom tab for nuclide browsing, emission-line overlays, and automated peak search.
 pub struct IsotopicsTab {
     /// Search filter (fuzzy finder + element + keV energy search).
     pub filter: String,
@@ -528,8 +548,11 @@ pub struct IsotopicsTab {
     /// Channels in the manual Savitzky-Golay window (odd, ≥ 5).
     pub search_window_length: usize,
 
+    /// Retained derivative plots and diagnostics for the peak-search debug view.
     pub debug: DebugViewState,
+    /// Whether the peak-search debug window is open.
     pub debug_open: bool,
+    /// Outbox of GUI actions emitted by nuclide and peak-search controls.
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_left_pane_rect: egui::Rect,
@@ -538,6 +561,7 @@ pub struct IsotopicsTab {
 }
 
 impl IsotopicsTab {
+    /// Creates a new [`IsotopicsTab`] with default peak-search parameters.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self {
             filter: String::new(),
@@ -566,6 +590,7 @@ impl IsotopicsTab {
         }
     }
 
+    /// Applies updated plot colors to the peak-search debug view plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(p) = &mut self.debug.spectrum_plot {
             colors.apply_to(p);
@@ -578,6 +603,7 @@ impl IsotopicsTab {
         }
     }
 
+    /// Renders the nuclide browser, detail pane, peak-search controls, and optional debug window.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

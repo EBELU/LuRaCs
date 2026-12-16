@@ -1,3 +1,5 @@
+//! Pure formatting, LUT auto-leveling, and ROI hit-test helpers for the spectrogram screen.
+
 use std::collections::HashMap;
 
 use egui_histogram_lut::HistogramLutState;

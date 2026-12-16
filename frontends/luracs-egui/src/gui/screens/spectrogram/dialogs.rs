@@ -1,3 +1,5 @@
+//! Modal dialogs for starting, exporting, and managing ROIs on [`SpectrogramScreen`].
+
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};

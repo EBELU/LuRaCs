@@ -1,3 +1,32 @@
+//! Native desktop GUI frontend for `LuRaCs`, built on `eframe`/`egui` and `wgpu`.
+//!
+//! # Architecture
+//!
+//! - [`run_gui`] launches the native `eframe` window with the `wgpu` backend and
+//!   installs the `walkers` map renderer.
+//! - [`app`] defines [`EguiApp`] (the `eframe::App` implementation that owns the
+//!   runtime, managers, and frame loop) and [`Gui`] (retained UI state).
+//! - [`gui`] organizes chrome, event dispatch, layout, main screens (spectrum
+//!   plot, measure, spectrogram, map), side/bottom tabs, reusable widgets, and
+//!   secondary viewport windows.
+//! - [`theme_egui`] adapts domain colors, strokes, and `luracs_core::theme`
+//!   definitions into `egui::Visuals` and `rsplot::Plot1D` palettes.
+//!
+//! # Examples
+//!
+//! Converting domain colors and strokes into `egui` primitives via [`theme_egui`]:
+//!
+//! ```
+//! use luracs_domain::{Color, Stroke};
+//! use luracs_egui::theme_egui::{FromEguiColor, ToEguiColor, ToEguiStroke};
+//!
+//! let color = Color::from_rgb(30, 102, 245);
+//! assert_eq!(color.to_egui().to_domain(), color);
+//!
+//! let stroke = Stroke::new(2.0, color).to_egui();
+//! assert_eq!(stroke.width, 2.0);
+//! ```
+
 #![allow(ambiguous_glob_reexports)]
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::len_without_is_empty)]
@@ -23,7 +52,12 @@ use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
-/// Opens a native eframe/wgpu window and runs the desktop GUI until closed.
+/// Opens a native `eframe`/`wgpu` window and runs the desktop GUI until closed.
+///
+/// # Errors
+///
+/// Returns an error if `eframe::run_native` fails to initialize the native
+/// windowing system or `wgpu` rendering backend.
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[expect(
     clippy::too_many_arguments,

@@ -66,12 +66,18 @@ pub enum SizeSpec {
     Fixed(f32),
     /// Proportional share of usable axis space, clamped between `min` and optional `max`.
     Fraction {
+        /// Target fraction of usable axis space (typically in `0.0..=1.0`).
         ratio: f32,
+        /// Minimum size in logical points before global overflow scaling.
         min: f32,
+        /// Optional maximum size cap in logical points.
         max: Option<f32>,
     },
     /// Distributes remaining usable space evenly across `Fill` panes, floored at `min`.
-    Fill { min: f32 },
+    Fill {
+        /// Minimum size in logical points before global overflow scaling.
+        min: f32,
+    },
 }
 
 /// Scrolling behavior inside a [`Split`] pane.
@@ -173,6 +179,16 @@ fn shrink_above_floor(
 /// across `Fill` panes floored at `min`, and when total exceeds usable space shrinks
 /// flexible panes (`Fill`, then `Fraction` above `min`) before proportionally scaling
 /// all panes to fit.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_egui::gui::layout::{SizeSpec, solve_axis};
+///
+/// let specs = [SizeSpec::Fixed(200.0), SizeSpec::Fill { min: 100.0 }];
+/// let sizes = solve_axis(1000.0, 8.0, &specs);
+/// assert_eq!(sizes, vec![200.0, 792.0]);
+/// ```
 #[must_use]
 pub fn solve_axis(available: f32, gap: f32, specs: &[SizeSpec]) -> Vec<f32> {
     if specs.is_empty() {

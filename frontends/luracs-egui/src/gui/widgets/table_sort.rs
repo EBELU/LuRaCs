@@ -7,13 +7,15 @@ use eframe::egui;
 /// Sort direction for a table column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortDir {
+    /// Ascending order (smallest to largest, A to Z).
     #[default]
     Asc,
+    /// Descending order (largest to smallest, Z to A).
     Desc,
 }
 
 impl SortDir {
-    /// Flip between ascending and descending.
+    /// Flips between ascending and descending.
     #[must_use]
     pub const fn toggle(self) -> Self {
         match self {
@@ -22,7 +24,7 @@ impl SortDir {
         }
     }
 
-    /// Apply this direction to a natural (ascending) [`Ordering`].
+    /// Applies this direction to a natural (ascending) [`Ordering`].
     #[must_use]
     pub const fn apply(self, ord: Ordering) -> Ordering {
         match self {
@@ -31,7 +33,7 @@ impl SortDir {
         }
     }
 
-    /// Visual arrow indicator suffix for the active sort column header.
+    /// Returns the visual arrow suffix for the active sort column header.
     #[must_use]
     pub const fn arrow(self) -> &'static str {
         match self {
@@ -44,19 +46,20 @@ impl SortDir {
 /// Active sort column and direction for a table with column key type `C`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortState<C> {
+    /// Currently active sort column key.
     pub column: C,
+    /// Current sort direction for [`Self::column`].
     pub dir: SortDir,
 }
 
 impl<C: Copy + PartialEq> SortState<C> {
-    /// Create a new [`SortState`] with the given default column and direction.
+    /// Creates a new [`SortState`] with the given default column and direction.
     #[must_use]
     pub const fn new(column: C, dir: SortDir) -> Self {
         Self { column, dir }
     }
 
-    /// Clicking the active column toggles its direction; clicking another column
-    /// activates it in ascending order.
+    /// Toggles direction when `column` is already active, or switches to `column` in ascending order.
     pub fn toggle(&mut self, column: C) {
         if self.column == column {
             self.dir = self.dir.toggle();
@@ -66,10 +69,9 @@ impl<C: Copy + PartialEq> SortState<C> {
         }
     }
 
-    /// Render a clickable, frameless bold column header cell with a fixed `8×10px`
-    /// arrow slot reserved even when inactive (eliminating column width jitter),
-    /// painting a vector up/down arrow beside the active sort column.
+    /// Renders a clickable, frameless bold column header cell with a fixed `8×10px` arrow slot.
     ///
+    /// Reserving the arrow slot even when inactive prevents column-width jitter.
     /// Returns `true` if the user clicked the header (updating `self`).
     pub fn header(&mut self, ui: &mut egui::Ui, column: C, label: &str) -> bool {
         let is_active = self.column == column;
@@ -116,8 +118,7 @@ impl<C: Copy + PartialEq> SortState<C> {
     }
 }
 
-/// Compare two optional finite `f64` values, always placing `None` and non-finite
-/// (`NaN` / `±inf`) values at the bottom regardless of sort direction.
+/// Compares two optional finite `f64` values, always placing `None` and non-finite values last.
 #[must_use]
 pub fn cmp_opt_f64(a: Option<f64>, b: Option<f64>, dir: SortDir) -> Ordering {
     let a = a.filter(|v| v.is_finite());
@@ -130,7 +131,7 @@ pub fn cmp_opt_f64(a: Option<f64>, b: Option<f64>, dir: SortDir) -> Ordering {
     }
 }
 
-/// Compare two optional `i64` values (e.g. timestamps), always placing `None` at the bottom.
+/// Compares two optional `i64` values (for example, timestamps), always placing `None` last.
 #[must_use]
 pub fn cmp_opt_i64(a: Option<i64>, b: Option<i64>, dir: SortDir) -> Ordering {
     match (a, b) {
@@ -141,7 +142,7 @@ pub fn cmp_opt_i64(a: Option<i64>, b: Option<i64>, dir: SortDir) -> Ordering {
     }
 }
 
-/// Compare two optional `usize` values, always placing `None` at the bottom.
+/// Compares two optional `usize` values, always placing `None` last.
 #[must_use]
 pub fn cmp_opt_usize(a: Option<usize>, b: Option<usize>, dir: SortDir) -> Ordering {
     match (a, b) {
@@ -152,10 +153,20 @@ pub fn cmp_opt_usize(a: Option<usize>, b: Option<usize>, dir: SortDir) -> Orderi
     }
 }
 
-/// Compare two strings naturally and case-insensitively (embedded ASCII digit
-/// runs are compared numerically, so `"ROI_2" < "ROI_10"`), always placing
-/// empty / placeholder `"—"` / `"None"` strings at the bottom regardless of
-/// sort direction.
+/// Compares two strings naturally and case-insensitively, placing empty/placeholder values last.
+///
+/// Embedded ASCII digit runs are compared numerically (`"ROI_2" < "ROI_10"`).
+/// Empty strings and placeholders (`"—"`, `"-"`, `"None"`) always sort to the bottom.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_egui::gui::widgets::table_sort::{SortDir, cmp_str_ci};
+///
+/// let mut rois = ["ROI_10", "ROI_2", "—", "ROI_1"];
+/// rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Asc));
+/// assert_eq!(rois, ["ROI_1", "ROI_2", "ROI_10", "—"]);
+/// ```
 #[must_use]
 pub fn cmp_str_ci(a: &str, b: &str, dir: SortDir) -> Ordering {
     let is_missing = |s: &str| {
@@ -212,7 +223,7 @@ fn cmp_natural_ci(mut a: &str, mut b: &str) -> Ordering {
     a.len().cmp(&b.len())
 }
 
-/// Compare two booleans (`false < true` in ascending order).
+/// Compares two booleans (`false < true` in ascending order).
 #[must_use]
 pub fn cmp_bool(a: bool, b: bool, dir: SortDir) -> Ordering {
     dir.apply(a.cmp(&b))

@@ -1,3 +1,5 @@
+//! Asynchronous file export dialogs and writers (XML, CSV, XLSX, SQLite DB) for [`DataLibraryWindow`].
+
 use std::path::{Path, PathBuf};
 
 use eframe::egui;

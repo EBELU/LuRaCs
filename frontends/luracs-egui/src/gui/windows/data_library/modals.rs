@@ -1,3 +1,5 @@
+//! In-viewport edit and delete confirmation modals for [`DataLibraryWindow`].
+
 use std::path::Path;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};

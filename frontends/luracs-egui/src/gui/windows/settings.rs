@@ -1,20 +1,14 @@
-//! Settings dialog: egui port of Python's `SettingsDialog` +
-//! `AdvancedSettingsDialog`.
+//! Two-pane application and detector settings viewport window.
 //!
-//! Adapted to the categorised [`Settings`] layout: one collapsible section
-//! per [`Category`], rendered in `Category::ALL` order. Changes are staged
-//! in a [`SettingsDraft`] and only committed on Apply, matching the Python
-//! "build a dict, then dispatch" pattern via
-//! [`Settings::update`](luracs_core::settings::Settings::update).
+//! Adapted to the categorized [`Settings`] layout: one navigation entry per
+//! [`Category`], plus per-detector hardware settings panes. Changes are staged
+//! in an internal `SettingsDraft` and committed on Apply via
+//! [`Settings::update`].
 //!
-//! Theme changes are applied through [`ThemeManager::apply`] (which also
-//! emits `ThemeChanged`; the app's event loop then persists
-//! `theme.name` back to settings). Every other field goes straight through
-//! `Settings::update`, which emits `SettingChanged` as usual.
-//!
-//! Fields whose new value only takes effect on next launch
-//! (`logging.buffer_length` today) trigger a restart-required modal on
-//! Apply.
+//! Theme changes are applied through [`crate::theme_egui::ThemeManagerExt::apply`]
+//! (which emits `ThemeChanged` so the event loop persists `theme.name`). Fields
+//! that only take effect on next launch (such as `logging.buffer_length`)
+//! trigger a restart-required modal on Apply.
 
 use std::collections::HashMap;
 
@@ -193,19 +187,29 @@ impl SettingsDraft {
 // Dialog
 // ===========================================================================
 
+/// Secondary viewport identifier for [`SettingsDialog`].
 pub const VIEWPORT_ID: &str = "settings_window";
 
 /// Application-level settings categories in the left navigation sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSettingsSection {
+    /// Theme selection, color rotator scheme, and UI font size.
     Theme,
+    /// Spectrum draw mode, energy ceiling, and combined/tabbed view preference.
     Plotting,
+    /// Automatic ROI, instrument, and calibration import toggles.
     Importing,
+    /// Background polling and spectrum update intervals.
     Scanning,
+    /// GPS sample rate, map point alpha, and extra metadata flags.
     Gps,
+    /// Peak-fitting optimizer iteration limit, tolerance, and weighting.
     Optimizer,
+    /// Live strip-chart buffer length.
     RealTime,
+    /// Spectrogram row history length and ROI display duration.
     Spectrogram,
+    /// Log buffer capacity and file/console output flags.
     Logging,
 }
 
@@ -240,25 +244,28 @@ impl AppSettingsSection {
 /// Active item in the two-pane Settings window sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsNavSelection {
+    /// An application-level settings category.
     App(AppSettingsSection),
+    /// A connected detector's hardware settings pane, identified by device name.
     Detector(String),
 }
 
+/// Floating two-pane settings viewport managing staged edits for application and detector settings.
 pub struct SettingsDialog {
-    /// Whether the window should be shown. The window's X button and the
-    /// Cancel button both flip this to `false`; the `open_with` constructor
-    /// flips it back to `true` after refreshing the draft.
+    /// Whether the window is currently open.
     pub open: bool,
     draft: SettingsDraft,
     selected_nav: SettingsNavSelection,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     close_after_modal: bool,
+    /// Outbox of GUI actions emitted when settings are applied.
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_sidebar_rect: egui::Rect,
 }
 
 impl SettingsDialog {
+    /// Creates a closed [`SettingsDialog`] with default draft state.
     pub fn new() -> Self {
         // Populate with defaults so `render` is well-defined before the
         // first `open_with` call. The draft is re-synced on every open.
@@ -289,15 +296,14 @@ impl SettingsDialog {
         }
     }
 
-    /// Open the dialog, refreshing the draft from the current settings.
-    /// Call this from a menu-item handler.
+    /// Opens the dialog and refreshes the staged draft from `settings`.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
         self.open = true;
         self.close_after_modal = false;
     }
 
-    /// Open the dialog directly to a connected detector's subcategory.
+    /// Opens the dialog directly to the connected detector `device_name`.
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
@@ -307,11 +313,7 @@ impl SettingsDialog {
         self.close_after_modal = false;
     }
 
-    // -----------------------------------------------------------------------
-    // Render
-    // -----------------------------------------------------------------------
-
-    /// Render the window. No-ops when `open` is `false`.
+    /// Renders the settings viewport; no-ops when `open` is `false`.
     pub fn render(
         &mut self,
         ui: &egui::Ui,

@@ -18,15 +18,18 @@ use luracs_core::{AppCommand, RunManager};
 /// Per-connected-device draft state for hardware settings.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceSettingsDraft {
+    /// Staged setting values keyed by descriptor ID.
     pub values: HashMap<String, SettingValue>,
+    /// Monotonic version of the last hardware readback merged into [`Self::values`].
     pub last_synced_version: u64,
+    /// Whether an initial `RefreshSettings` command has already been requested.
     pub requested_initial_refresh: bool,
+    /// Optional inline feedback note shown in the detector settings pane.
     pub local_note: Option<String>,
 }
 
 impl DeviceSettingsDraft {
-    /// Ensure every descriptor in `schema` has an entry in `self.values`,
-    /// updating from hardware readback whenever a newer snapshot version arrives.
+    /// Populates missing schema defaults and merges newer hardware readbacks into [`Self::values`].
     pub fn sync_with(
         &mut self,
         dev: &DeviceInfo,
@@ -78,7 +81,7 @@ fn device_kind_label(kind: &DeviceKind) -> String {
     }
 }
 
-/// Render the settings pane for one connected detector instance.
+/// Renders the hardware settings pane for a single connected detector instance.
 pub fn render_detector_settings_pane(
     ui: &mut egui::Ui,
     dev: &DeviceInfo,

@@ -1,18 +1,22 @@
+//! Network detector connection window (e.g. Detective-X and identiFINDER R400).
+
 use eframe::egui;
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
 use crate::gui::widgets::form_grid::form_grid;
 
-// ---------------------------------------------------------------------------
-// Network Connection Window
-// ---------------------------------------------------------------------------
-
+/// Floating viewport for entering a network detector IP/URL and device model.
 pub struct NetworkWindow {
+    /// Whether the network connection viewport is currently open.
     pub open: bool,
+    /// Target host IP address or endpoint URL.
     pub address: String,
+    /// Selected network detector protocol/model.
     pub kind: NetworkDeviceKind,
+    /// Whether to also consume GPS coordinates exposed by the network detector.
     pub use_gps: bool,
+    /// Outbox of GUI actions emitted when initiating a network connection.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -23,6 +27,7 @@ impl Default for NetworkWindow {
 }
 
 impl NetworkWindow {
+    /// Creates a closed [`NetworkWindow`] defaulting to [`NetworkDeviceKind::DetectiveX`].
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -34,6 +39,7 @@ impl NetworkWindow {
         }
     }
 
+    /// Opens the viewport, pre-filling [`Self::address`] with `last_ip` if currently empty.
     pub fn open_with_last_ip(&mut self, last_ip: &str) {
         if self.address.is_empty() && !last_ip.is_empty() {
             self.address = last_ip.to_string();
@@ -41,6 +47,7 @@ impl NetworkWindow {
         self.open = true;
     }
 
+    /// Renders the network connection viewport; no-ops when [`Self::open`] is `false`.
     pub fn render(&mut self, ui: &egui::Ui) {
         if !self.open {
             return;

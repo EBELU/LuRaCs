@@ -12,12 +12,14 @@ use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 
 const MAX_HISTORY: usize = 200;
 
+/// Interactive script-engine REPL panel with command history and tab completion.
 pub struct ConsoleTab {
     history: VecDeque<String>,
     history_idx: usize,
     input: String,
     output: Vec<String>,
     engine: ScriptEngine,
+    /// Outbox of GUI actions emitted by executed console commands.
     pub gui_actions: GuiActionQueue,
 }
 
@@ -28,6 +30,7 @@ impl Default for ConsoleTab {
 }
 
 impl ConsoleTab {
+    /// Creates a new [`ConsoleTab`] with a fresh GUI script engine and banner message.
     pub fn new() -> Self {
         Self {
             history: VecDeque::with_capacity(MAX_HISTORY),
@@ -39,10 +42,12 @@ impl ConsoleTab {
         }
     }
 
+    /// Appends a line to the scrollable console output buffer.
     pub fn push_output(&mut self, line: impl Into<String>) {
         self.output.push(line.into());
     }
 
+    /// Renders the console output log and command input bar.
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let mut submitted: Option<String> = None;
         let metrics = UiMetrics::from_ui(ui);

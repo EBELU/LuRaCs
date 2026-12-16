@@ -1,3 +1,5 @@
+//! Radiation track representation and `GeoJSON` / `RCTRK` import-export helpers.
+
 use std::collections::HashMap;
 use std::path::Path;
 

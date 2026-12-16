@@ -55,12 +55,17 @@ enum PendingExport {
     },
 }
 
+/// Secondary viewport identifier for [`DataLibraryWindow`].
 pub const VIEWPORT_ID: &str = "data_library_window";
 
+/// Item double-clicked in the data library table for immediate loading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickLoad {
+    /// Spectrum file path to load immediately.
     Spectrum(PathBuf),
+    /// Spectrogram database path to open immediately.
     Spectrogram(PathBuf),
+    /// ROI XML file path to load immediately.
     Roi(PathBuf),
 }
 
@@ -157,34 +162,41 @@ pub(super) enum GenericInstrCol {
     Efficiency,
 }
 
+/// Floating multi-tab browser for saved spectra, spectrograms, ROIs, and instrument profiles.
 pub struct DataLibraryWindow {
+    /// Whether the data library viewport is currently open.
     pub open: bool,
+    /// Currently selected library tab.
     pub active_tab: DataLibraryTab,
+    /// Whether the file index should be refreshed on the next rendered frame.
     pub needs_refresh: bool,
 
-    // Sort state per tab
     pub(super) spectrum_sort: SortState<SpectrumLibCol>,
     pub(super) spectrogram_sort: SortState<SpectrogramLibCol>,
     pub(super) roi_sort: SortState<RoiLibCol>,
     pub(super) unique_instr_sort: SortState<UniqueInstrCol>,
     pub(super) generic_instr_sort: SortState<GenericInstrCol>,
 
-    // Selections per tab
+    /// Selected spectrum file paths in the Spectrum tab.
     pub selected_spectrums: BTreeSet<PathBuf>,
+    /// Selected spectrogram database paths in the Spectrogram tab.
     pub selected_spectrograms: BTreeSet<PathBuf>,
+    /// Selected ROI XML paths in the ROI tab.
     pub selected_rois: BTreeSet<PathBuf>,
+    /// Selected unique instrument keys in the Unique Instruments tab.
     pub selected_unique_instruments: BTreeSet<String>,
+    /// Selected generic instrument model keys in the Generic Instruments tab.
     pub selected_generic_instruments: BTreeSet<String>,
 
-    // Tab options
+    /// Whether loading a spectrum also loads its associated instrument profile.
     pub load_instrument: bool,
+    /// Whether loading a spectrum also loads its embedded ROIs.
     pub load_rois: bool,
+    /// Whether XLSX spectrogram exports include per-row spectrum arrays.
     pub export_spectrum_data: bool,
 
-    // User feedback
     status_message: Option<(String, bool)>,
 
-    // Modals
     pending_delete: Option<PendingDelete>,
     edit_spectrum: Option<EditSpectrumState>,
     edit_spectrogram: Option<EditSpectrogramState>,
@@ -192,6 +204,7 @@ pub struct DataLibraryWindow {
     edit_instrument: Option<EditInstrumentState>,
     export_slot: PendingFileSlot<Option<PathBuf>>,
     pending_export: Option<PendingExport>,
+    /// Outbox of GUI actions emitted by library load, delete, and edit actions.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -202,6 +215,7 @@ impl Default for DataLibraryWindow {
 }
 
 impl DataLibraryWindow {
+    /// Creates a closed [`DataLibraryWindow`] with default sort orders and empty selections.
     pub fn new() -> Self {
         Self {
             open: false,
@@ -231,10 +245,14 @@ impl DataLibraryWindow {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
+
+    /// Opens the data library viewport and schedules a file-index refresh.
     pub const fn open(&mut self) {
         self.open = true;
         self.needs_refresh = true;
     }
+
+    /// Opens the data library viewport directly on tab index `tab` (`0..=4`).
     pub const fn open_tab(&mut self, tab: usize) {
         self.open = true;
         self.needs_refresh = true;
@@ -246,6 +264,8 @@ impl DataLibraryWindow {
             _ => DataLibraryTab::Spectrum,
         };
     }
+
+    /// Renders the data library viewport, footer actions, and modals; no-ops when closed.
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -332,6 +352,7 @@ impl DataLibraryWindow {
             self.open = false;
         }
     }
+    /// Renders the library tab strip and active sortable table, returning any double-clicked [`QuickLoad`].
     pub fn render_tabs_table(
         &mut self,
         ui: &mut egui::Ui,

@@ -1,3 +1,5 @@
+//! Online `{z}/{x}/{y}` tile source adapter, `PMTiles` vector detection, and online-map URL dialog.
+
 use std::path::Path;
 
 use eframe::egui;
@@ -70,7 +72,7 @@ pub(super) fn offline_vector_style() -> Style {
     Style::openfreemap_bright()
 }
 
-/// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
+/// Returns `true` if `path` has a `PMTiles` v3 header with a vector tile type (MVT/MLT).
 pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
     use std::io::Read;
     let Ok(mut file) = std::fs::File::open(path) else {

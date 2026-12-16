@@ -17,7 +17,9 @@ struct DocEntry {
     path: PathBuf,
 }
 
+/// Floating markdown documentation browser window with a topic sidebar.
 pub struct DocumentationWindow {
+    /// Whether the documentation viewport is currently open.
     pub open: bool,
     entries: Vec<DocEntry>,
     selected_idx: usize,
@@ -33,6 +35,7 @@ impl Default for DocumentationWindow {
 }
 
 impl DocumentationWindow {
+    /// Creates a closed [`DocumentationWindow`] with an empty document cache.
     pub fn new() -> Self {
         Self {
             open: false,
@@ -43,9 +46,13 @@ impl DocumentationWindow {
             md_cache: CommonMarkCache::default(),
         }
     }
+
+    /// Marks the documentation viewport as open.
     pub const fn open(&mut self) {
         self.open = true;
     }
+
+    /// Renders the documentation viewport, loading markdown pages from `doc_dir` on first open.
     pub fn render(&mut self, ui: &egui::Ui, doc_dir: &Path) {
         if !self.open {
             return;
@@ -128,7 +135,9 @@ impl DocumentationWindow {
     }
 }
 
+/// Floating markdown viewer window for the application bibliography.
 pub struct BibliographyWindow {
+    /// Whether the bibliography viewport is currently open.
     pub open: bool,
     cached_content: String,
     loaded_path: Option<PathBuf>,
@@ -142,6 +151,7 @@ impl Default for BibliographyWindow {
 }
 
 impl BibliographyWindow {
+    /// Creates a closed [`BibliographyWindow`] with an empty markdown cache.
     pub fn new() -> Self {
         Self {
             open: false,
@@ -150,9 +160,13 @@ impl BibliographyWindow {
             md_cache: CommonMarkCache::default(),
         }
     }
+
+    /// Marks the bibliography viewport as open.
     pub const fn open(&mut self) {
         self.open = true;
     }
+
+    /// Renders the bibliography viewport, loading markdown from `md_path` on first open.
     pub fn render(&mut self, ui: &egui::Ui, md_path: &Path) {
         if !self.open {
             return;
