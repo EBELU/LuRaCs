@@ -434,4 +434,56 @@ mod tests {
         spec.clear_instrument();
         assert!(spec.get_instrument().is_none());
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_cps_and_bkg_sub_linear_invariants(
+                fg_counts in prop::collection::vec(0.0_f64..1e6_f64, 1..64),
+                fg_lt in 0.01_f64..1e4_f64,
+                bg_lt in 0.01_f64..1e4_f64,
+            ) {
+                let n = fg_counts.len();
+                let bg_counts: Vec<f64> = fg_counts.iter().map(|v| v * 0.25).collect();
+                let mut spec = Spectrum::new(n, "PropSpec");
+                spec.set_foreground(make_data(fg_counts.clone(), fg_lt), None);
+                spec.set_background(make_data(bg_counts.clone(), bg_lt), None);
+
+                let fg_cps = spec.get_foreground(false, true).unwrap();
+                let bg_cps = spec.get_background(false, true).unwrap();
+                let sub = spec.get_bkg_sub(false).unwrap();
+                let fg_log = spec.get_foreground(true, false).unwrap();
+
+                for i in 0..n {
+                    prop_assert!((fg_cps[i] - fg_counts[i] / fg_lt).abs() <= 1e-9 * fg_cps[i].abs().max(1.0));
+                    prop_assert!((bg_cps[i] - bg_counts[i] / bg_lt).abs() <= 1e-9 * bg_cps[i].abs().max(1.0));
+                    prop_assert!((sub[i] - (fg_cps[i] - bg_cps[i])).abs() <= 1e-9 * sub[i].abs().max(1.0));
+                    if fg_counts[i] > 0.0 {
+                        prop_assert!((fg_log[i] - fg_counts[i].log10()).abs() < 1e-12);
+                    } else {
+                        prop_assert!(fg_log[i].is_nan());
+                    }
+                }
+            }
+
+            #[test]
+            fn prop_linear_calibration_channel_round_trip(
+                channels in 4_usize..256_usize,
+                slope in 0.1_f64..10.0_f64,
+                offset in -50.0_f64..50.0_f64,
+            ) {
+                let mut spec = Spectrum::new(channels, "CalProp");
+                spec.apply_calibration(vec![slope, offset]);
+                for ch in 0..channels {
+                    let energy = slope.mul_add(ch as f64, offset);
+                    let recovered = spec.get_channel_from_energy(energy);
+                    // Allow ±1 channel only if floating-point truncation lands just below ch
+                    prop_assert!(recovered.abs_diff(ch) <= 1, "ch={ch}, energy={energy}, recovered={recovered}");
+                }
+            }
+        }
+    }
 }

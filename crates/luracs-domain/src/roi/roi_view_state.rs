@@ -112,11 +112,22 @@ mod tests {
             .is_active()
         );
         assert!(
+            RoiInteraction::Creating {
+                start_x: 10.0,
+                current_x: 20.0,
+            }
+            .is_active()
+        );
+        assert!(
             RoiInteraction::Editing {
                 tag: "r1".to_string(),
             }
             .is_active()
         );
+        let default_state = RoiViewState::default();
+        assert!(!default_state.interaction.is_active());
+        assert!(default_state.selected.is_none());
+        assert!(default_state.edit_draft.is_none());
 
         let mut roi = Roi {
             tag: "r1".to_string(),

@@ -258,5 +258,95 @@ mod tests {
         let again: W = serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap();
         assert_eq!(again.a, w.a);
         assert_eq!(again.c, w.c);
+
+        // Also cover Some(dt) in serde_zoned::optional and invalid string error path.
+        let with_opt = r#"{"a":"2024-01-02T03:04:05Z","b":"2024-01-02T03:04:05+02:00","c":[]}"#;
+        let w2: W = serde_json::from_str(with_opt).unwrap();
+        assert!(w2.b.is_some());
+        let again2: W = serde_json::from_str(&serde_json::to_string(&w2).unwrap()).unwrap();
+        assert_eq!(again2.b, w2.b);
+
+        let bad = r#"{"a":"not-a-date","b":null,"c":[]}"#;
+        assert!(serde_json::from_str::<W>(bad).is_err());
+    }
+
+    #[test]
+    fn minus_secs_system_tz_and_local_helpers() {
+        let current = now();
+        assert!(to_unix_secs_f64(&current).is_finite());
+
+        let base = from_unix_secs(1_700_000_000).unwrap();
+        assert_eq!(base.timestamp().as_second(), 1_700_000_000);
+
+        let shifted = minus_secs(&base, 2.5);
+        assert_eq!(
+            shifted.timestamp().as_millisecond(),
+            base.timestamp().as_millisecond() - 2_500
+        );
+        assert_eq!(minus_secs(&base, f64::NAN), base);
+        assert_eq!(minus_secs(&base, f64::INFINITY), base);
+        assert_eq!(minus_secs(&base, 1.0e15), base);
+        assert!(from_unix_secs_f64(1.0e15).is_none());
+
+        let utc = parse_lenient("2026-03-04T10:00:00Z").unwrap();
+        let sys = to_system_tz(&utc);
+        assert_eq!(sys.timestamp(), utc.timestamp());
+
+        let local_str = to_local_string(&utc);
+        let reparsed = parse_local(&local_str).unwrap();
+        assert_eq!(reparsed.timestamp(), utc.timestamp());
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_unix_secs_round_trip(secs in -3_000_000_000_i64..=4_000_000_000_i64) {
+                let dt = from_unix_secs(secs).expect("in-range unix seconds must succeed");
+                prop_assert_eq!(dt.timestamp().as_second(), secs);
+                prop_assert!((to_unix_secs_f64(&dt) - secs as f64).abs() < 1e-6);
+            }
+
+            #[test]
+            fn prop_unix_millis_round_trip(ms in -3_000_000_000_000_i64..=4_000_000_000_000_i64) {
+                let dt = from_unix_millis(ms).expect("in-range unix millis must succeed");
+                prop_assert_eq!(dt.timestamp().as_millisecond(), ms);
+            }
+
+            #[test]
+            fn prop_rfc3339_round_trip_preserves_instant_and_offset(
+                secs in -1_000_000_000_i64..=2_500_000_000_i64,
+                offset_hours in -12_i32..=14_i32,
+            ) {
+                let ts = Timestamp::from_second(secs).unwrap();
+                let tz = TimeZone::fixed(jiff::tz::Offset::from_seconds(offset_hours * 3600).unwrap());
+                let dt = ts.to_zoned_datetime(tz);
+                let formatted = to_rfc3339(&dt);
+                let parsed = parse_lenient(&formatted).expect("to_rfc3339 output must parse");
+                prop_assert_eq!(parsed.timestamp(), dt.timestamp());
+                prop_assert_eq!(parsed.offset(), dt.offset());
+            }
+
+            #[test]
+            fn prop_minus_secs_shifts_exact_milliseconds(
+                base_secs in 0_i64..=2_000_000_000_i64,
+                delta_ms in -1_000_000_i64..=1_000_000_i64,
+            ) {
+                let base = from_unix_secs(base_secs).unwrap();
+                let shifted = minus_secs(&base, delta_ms as f64 / 1000.0);
+                prop_assert_eq!(
+                    shifted.timestamp().as_millisecond(),
+                    base.timestamp().as_millisecond() - delta_ms
+                );
+            }
+
+            #[test]
+            fn prop_parse_lenient_never_panics(s in ".*") {
+                drop(parse_lenient(&s));
+                drop(parse_local(&s));
+            }
+        }
     }
 }
