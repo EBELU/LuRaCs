@@ -464,7 +464,99 @@ mod tests {
         assert!(xlsx_empty.exists());
         assert!(xlsx_rois.exists());
 
+        // Exercise Cell::Empty, non-finite round_to, and emission_nuclide_name variants.
+        assert_eq!(Cell::Empty.to_csv_field(), "");
+        assert!(round_to(f64::NAN, 2).is_nan());
+        assert_eq!(round_to(f64::INFINITY, 2), f64::INFINITY);
+        assert_eq!(emission_nuclide_name(&Emission::empty()), "");
+        let cs_em = Emission {
+            parent_nuclide: Some(iridium::NuclideId::from_name("Cs-137").unwrap()),
+            energy_kev: None,
+            intensity_percent: None,
+            r#type: Some(iridium::EmissionKind::Gamma),
+        };
+        assert_eq!(emission_nuclide_name(&cs_em), "Cs-137");
+
+        // Zero live-time spectrum triggers CPS fallback to zeros, and ROI without fit hits Cell::Empty.
+        let mut zero_lt = Spectrum::new(2, "ZeroLt");
+        zero_lt.set_foreground(
+            SpectrumData {
+                y_axis: Array1::from_vec(vec![5.0, 10.0]),
+                channels: 2,
+                total_counts: 15,
+                live_time: 0.0,
+                real_time: None,
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        zero_lt.set_background(
+            SpectrumData {
+                y_axis: Array1::from_vec(vec![1.0, 2.0]),
+                channels: 2,
+                total_counts: 3,
+                live_time: 0.0,
+                real_time: None,
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        let roi_no_fit = Roi {
+            tag: "r_nofit".to_string(),
+            alias: "Unfitted".to_string(),
+            spectrum: "ZeroLt".to_string(),
+            roi_bound: (0.0, 1.0),
+            region_bound: (0.0, 1.0),
+            fit_type: FitType::None,
+            bkg_type: BkgType::None,
+            bkg_est_channels: 1,
+            fit: None,
+            roi_counts: 15.0,
+            live_time: 0.0,
+            emission: Some(cs_em),
+            meta: serde_json::Map::new(),
+            merge: false,
+            movable: true,
+            weighting: luracs_numerics::RoiWeighting::Unweighted,
+            owner_spectrum: None,
+        };
+        zero_lt.set_roi(roi_no_fit);
+        let xlsx_zero = dir.join("zero_lt.xlsx");
+        xlsx_export::spectrum(&zero_lt, &xlsx_zero).unwrap();
+        assert!(xlsx_zero.exists());
+        let csv_zero = dir.join("zero_lt_rois.csv");
+        csv_export::rois(zero_lt.rois.values(), &csv_zero).unwrap();
+        assert!(csv_zero.exists());
+
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_round_to_stays_within_half_ulp_of_decimal_place(
+                val in -1e6_f64..1e6_f64,
+                decimals in 0_u32..=6_u32,
+            ) {
+                let r = round_to(val, decimals);
+                prop_assert!(r.is_finite());
+                let tol = 0.500_001 * 10.0_f64.powi(-(decimals as i32));
+                prop_assert!((r - val).abs() <= tol, "val={val}, decimals={decimals}, r={r}");
+            }
+        }
     }
 }
 

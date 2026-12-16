@@ -273,3 +273,172 @@ fn test_xml_parser_sanitizes_undeclared_n42_prefix_in_report() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn test_xml_parser_raysid_and_radiacode_with_background() {
+    let dir = std::env::temp_dir().join(format!("luracs_vendor_xml_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Raysid with foreground, background, calibration boundaries, and DHS:Raysid dose rate
+    let raysid_path = dir.join("raysid.xml");
+    std::fs::write(
+        &raysid_path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<RadInstrumentData xmlns="http://physics.nist.gov/N42/2011/N42" xmlns:DHS="http://dhs.gov/N42">
+  <RadInstrumentInformation id="Raysid">
+    <RadInstrumentModelName>Raysid-5</RadInstrumentModelName>
+    <RadInstrumentClassCode>Personal Radiation Detector</RadInstrumentClassCode>
+  </RadInstrumentInformation>
+  <EnergyCalibration>
+    <EnergyBoundaryValues>0 10 20 30 40 50</EnergyBoundaryValues>
+  </EnergyCalibration>
+  <DHS:Raysid><AverageDoseRate>0.12</AverageDoseRate></DHS:Raysid>
+  <RadMeasurement>
+    <MeasurementClassCode>Foreground</MeasurementClassCode>
+    <RealTimeDuration>PT10S</RealTimeDuration>
+    <Spectrum id="fg_spec">
+      <LiveTimeDuration>PT9S</LiveTimeDuration>
+      <ChannelData>1 2 3 4 5</ChannelData>
+    </Spectrum>
+  </RadMeasurement>
+  <RadMeasurement>
+    <MeasurementClassCode>Background</MeasurementClassCode>
+    <RealTimeDuration>PT20S</RealTimeDuration>
+    <Spectrum id="bg_spec">
+      <LiveTimeDuration>PT18S</LiveTimeDuration>
+      <ChannelData>1 1 1 1 1</ChannelData>
+    </Spectrum>
+  </RadMeasurement>
+  <RadMeasurement>
+    <MeasurementClassCode>Foreground</MeasurementClassCode>
+  </RadMeasurement>
+</RadInstrumentData>"#,
+    )
+    .unwrap();
+
+    let rs_parser = XmlParser::open(&raysid_path, false).expect("open Raysid XML");
+    let rs_spec = rs_parser.get_spectrum().expect("Raysid spectrum");
+    assert_eq!(rs_spec.instrument_model.as_deref(), Some("Raysid-5"));
+    assert_eq!(rs_spec.instrument_id.as_deref(), Some("Raysid"));
+    assert!(rs_spec.calibrated);
+    assert!(rs_spec.background.is_some());
+
+    // RadiaCode with both EnergySpectrum and BackgroundEnergySpectrum + EnergyCalibration
+    let rc_path = dir.join("radiacode.xml");
+    std::fs::write(
+        &rc_path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<ResultDataFile>
+  <ResultDataList>
+    <ResultData>
+      <DeviceConfigReference><Name>RadiaCode-103</Name></DeviceConfigReference>
+      <SerialNumber>RC-103-0001</SerialNumber>
+      <SpectrumName>RC Test</SpectrumName>
+      <StartTime>2026-01-01T10:00:00Z</StartTime>
+      <EndTime>2026-01-01T10:01:00Z</EndTime>
+      <EnergySpectrum>
+        <EnergyCalibration>
+          <Coefficients>
+            <Coefficient>0.0</Coefficient>
+            <Coefficient>2.5</Coefficient>
+            <Coefficient>0.001</Coefficient>
+          </Coefficients>
+        </EnergyCalibration>
+        <LiveTime>55.0</LiveTime>
+        <MeasurementTime>60.0</MeasurementTime>
+        <Spectrum>
+          <DataPoint>10</DataPoint>
+          <DataPoint>20</DataPoint>
+          <DataPoint>30</DataPoint>
+        </Spectrum>
+      </EnergySpectrum>
+      <BackgroundEnergySpectrum>
+        <LiveTime>100.0</LiveTime>
+        <MeasurementTime>105.0</MeasurementTime>
+        <Spectrum>
+          <DataPoint>1</DataPoint>
+          <DataPoint>2</DataPoint>
+          <DataPoint>3</DataPoint>
+        </Spectrum>
+      </BackgroundEnergySpectrum>
+    </ResultData>
+  </ResultDataList>
+</ResultDataFile>"#,
+    )
+    .unwrap();
+
+    let rc_parser = XmlParser::open(&rc_path, false).expect("open RadiaCode XML");
+    let rc_spec = rc_parser.get_spectrum().expect("RadiaCode spectrum");
+    assert_eq!(rc_spec.instrument_model.as_deref(), Some("RadiaCode-103"));
+    assert_eq!(rc_spec.instrument_id.as_deref(), Some("RC-103-0001"));
+    assert!(rc_spec.calibrated);
+    assert_eq!(rc_spec.channels, 3);
+    assert!(rc_spec.background.is_some());
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn test_xml_helpers_edge_cases() {
+    use super::helpers::*;
+    assert!(parse_array_opt(Some("   ")).is_none());
+    assert!(parse_iso8601_duration(Some("invalid")).is_none());
+    assert_eq!(str_to_bool("maybe"), None);
+    assert!(is_annihilation_origin("Annih."));
+    assert!(is_annihilation_origin("annihilation"));
+    assert!(!is_annihilation_origin("gamma"));
+    let sd = build_spectrum(Array1::from_vec(vec![1.0, 2.0]), Some(0.0), None, None, None, None, None);
+    assert!(sd.avg_cps.is_none());
+
+    let mut meta = serde_json::Map::new();
+    meta_from_attr(&mut meta, "flag", Some("true"));
+    meta_from_attr(&mut meta, "label", Some("custom"));
+    assert_eq!(meta.get("flag"), Some(&serde_json::Value::Bool(true)));
+    assert_eq!(meta.get("label"), Some(&serde_json::Value::String("custom".into())));
+
+    let q = combine_quantity_pairs(
+        Some(Array1::from_vec(vec![1.0, 2.0])),
+        None,
+        luracs_domain::kev,
+    )
+    .unwrap();
+    assert_eq!(q.len(), 2);
+    assert_eq!(q[0].value.std_dev(), 0.0);
+}
+
+mod prop_tests {
+    use super::helpers::*;
+    use ndarray::Array1;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_parse_iso8601_duration_round_trip(secs in 0_u32..1_000_000_u32) {
+            let s = format!("PT{secs}S");
+            let parsed = parse_iso8601_duration(Some(&s)).unwrap();
+            prop_assert!((parsed - f64::from(secs)).abs() < 1e-9);
+        }
+
+        #[test]
+        fn prop_decompress_counted_zeroes_preserves_nonzero_sum(
+            vals in prop::collection::vec(1_u32..1000_u32, 0..64)
+        ) {
+            // An array with no zeroes is returned identically by CountedZeroes decompression.
+            let arr = Array1::from_iter(vals.iter().map(|&v| f64::from(v)));
+            let out = decompress_counted_zeroes(&arr);
+            prop_assert_eq!(out, arr);
+        }
+
+        #[test]
+        fn prop_parse_array_parses_all_formatted_integers(
+            vals in prop::collection::vec(0_u32..100_000_u32, 0..64)
+        ) {
+            let s = vals.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+            let arr = parse_array(&s);
+            prop_assert_eq!(arr.len(), vals.len());
+            for (i, &v) in vals.iter().enumerate() {
+                prop_assert!((arr[i] - f64::from(v)).abs() < 1e-9);
+            }
+        }
+    }
+}

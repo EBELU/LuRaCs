@@ -26,5 +26,8 @@ zip = { workspace = true, features = ["deflate", "rayon"] }
 [target.'cfg(target_os = "android")'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 
+[dev-dependencies]
+proptest = { workspace = true }
+
 [lints]
 workspace = true

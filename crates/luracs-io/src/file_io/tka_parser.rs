@@ -204,4 +204,38 @@ mod tests {
             );
         }
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_tka_round_trip(
+                counts in prop::collection::vec(0_u64..1_000_000_u64, 0..128),
+                live_s in 0_u32..100_000_u32,
+                real_s in 0_u32..100_000_u32,
+            ) {
+                let mut text = format!("{live_s}\n{real_s}\n");
+                for &c in &counts {
+                    text.push_str(&format!("{c}\n"));
+                }
+                let parsed = TkaParser::parse(&text, "prop.tka".into()).unwrap();
+                let spec = parsed.get_spectrum().unwrap();
+                let fg = spec.foreground.unwrap();
+                prop_assert_eq!(spec.channels, counts.len());
+                prop_assert_eq!(fg.total_counts, counts.iter().sum::<u64>());
+                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-9);
+                prop_assert!((fg.real_time.unwrap() - f64::from(real_s)).abs() < 1e-9);
+                for (i, &c) in counts.iter().enumerate() {
+                    prop_assert_eq!(fg.y_axis[i] as u64, c);
+                }
+            }
+
+            #[test]
+            fn prop_tka_parse_never_panics(content in ".*") {
+                drop(TkaParser::parse(&content, "fuzz.tka".into()));
+            }
+        }
+    }
 }

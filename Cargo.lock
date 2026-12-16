@@ -2937,6 +2937,7 @@ dependencies = [
  "luracs-numerics",
  "ndarray",
  "nuclide",
+ "proptest",
  "quick-xml 0.42.0",
  "roxmltree",
  "rusqlite",
