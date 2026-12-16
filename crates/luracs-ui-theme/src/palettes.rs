@@ -1,7 +1,7 @@
 //! Craft Flat and Quiet palettes and their corner scales.
 //!
 //! Adapted from `storytold/craft-libs` (`crates/theme/src/palettes.rs`, MIT OR Apache-2.0),
-//! preserving the exact hex palette values from VectorCraft's theme proposal
+//! preserving the exact hex palette values from `VectorCraft`'s theme proposal
 //! (`f3b70e347a77324a5649b166ef16c1303696173a`, Taha-Mahmoodi, MIT OR Apache-2.0).
 
 use egui::Color32;
@@ -63,6 +63,8 @@ pub enum Scheme {
     Quiet,
 }
 
+// NOTE: Flat separates chrome and panel surfaces across all four brightness steps, whereas
+// Quiet unifies chrome == panel and relies on inset `field` wells and elevated light-mode buttons.
 const fn flat(brightness: Brightness) -> RawPalette {
     let base = RawPalette {
         chrome: 0x1a1b1e,
@@ -256,13 +258,13 @@ impl Brightness {
     /// All four brightness tones in dark-to-light order.
     pub const ALL: [Self; 4] = [Self::Dark, Self::MediumDark, Self::MediumLight, Self::Light];
 
-    /// Whether this brightness tone is a dark UI mode.
+    /// Returns `true` when this brightness tone is a dark UI mode.
     #[must_use]
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark | Self::MediumDark)
     }
 
-    /// Human-readable label for UI pickers.
+    /// Returns the human-readable label for UI pickers.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -278,7 +280,7 @@ impl Scheme {
     /// All supported schemes in display order.
     pub const ALL: [Self; 2] = [Self::Flat, Self::Quiet];
 
-    /// Human-readable label for UI pickers.
+    /// Returns the human-readable label for UI pickers.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -287,7 +289,9 @@ impl Scheme {
         }
     }
 
-    /// Corner radius tuple `(control_radius, floating_radius, panel_radius)`.
+    /// Returns the corner radius tuple `(control_radius, floating_radius, panel_radius)` in
+    /// logical points.
+    ///
     /// Docked panels are always square (`0.0`).
     #[must_use]
     pub const fn radii(self) -> (f32, f32, f32) {

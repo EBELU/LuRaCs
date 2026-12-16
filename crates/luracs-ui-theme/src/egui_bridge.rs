@@ -1,4 +1,7 @@
 //! Bridge between Craft [`Tokens`] and `egui`.
+//!
+//! Converts resolved tokens into zero-shadow [`egui::Visuals`], synchronizes both `egui` theme
+//! slots, and caches the active [`Tokens`] inside `egui::Context` temporary storage.
 
 use egui::{
     Color32, CornerRadius, FontId, Id, Margin, Stroke, TextStyle, Theme, ThemePreference, Visuals,
@@ -12,26 +15,49 @@ use crate::tokens::{
 };
 
 /// Custom color palette input for synthesizing Craft [`Tokens`] from user or legacy themes
-/// (e.g., LuRaCs `ThemeDefinition` palettes such as Catppuccin).
+/// (e.g., `LuRaCs` `ThemeDefinition` palettes such as Catppuccin).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CustomColors {
+    /// Primary panel and window background color.
     pub background: Color32,
+    /// Secondary control and input field surface color.
     pub surface: Color32,
+    /// Elevated surface color used for hovered controls and active affordances.
     pub surface_raised: Color32,
+    /// Primary high-contrast foreground text color.
     pub text: Color32,
+    /// Subdued foreground text color for labels and secondary metadata.
     pub text_muted: Color32,
+    /// Primary accent color for focus rings, links, and active indicators.
     pub accent: Color32,
+    /// Emphasized accent color for hovered or pressed accent states.
     pub accent_hover: Color32,
+    /// Hairline border and outline color.
     pub border: Color32,
+    /// Semantic error status color.
     pub error: Color32,
+    /// Semantic warning status color.
     pub warning: Color32,
+    /// Semantic success status color.
     pub success: Color32,
 }
 
-/// Apply [`Tokens`] and `font_size` to `ctx` across both `Theme::Dark` and `Theme::Light` slots.
+/// Applies [`Tokens`] and `font_size` to `ctx` across both `Theme::Dark` and `Theme::Light` slots.
 ///
 /// Configures crisp zero-shadow visuals, Craft spacing, thin scrollbars, typography styles, and
 /// caches the active [`Tokens`] in `ctx` temp data for retrieval via [`tokens_from_ctx`].
+///
+/// # Examples
+///
+/// ```
+/// use luracs_ui_theme::{Brightness, Scheme, apply_tokens_to_ctx, resolve_tokens, tokens_from_ctx};
+///
+/// let ctx = egui::Context::default();
+/// let tokens = resolve_tokens(Scheme::Flat, Brightness::Dark);
+/// apply_tokens_to_ctx(&ctx, &tokens, 13.5);
+///
+/// assert_eq!(tokens_from_ctx(&ctx).brightness, Brightness::Dark);
+/// ```
 pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32) {
     let mut active = *tokens;
     active.typography = TypeTokens::from_base(font_size);
@@ -47,6 +73,8 @@ pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32)
     scroll.bar_inner_margin = 2.0;
     scroll.bar_outer_margin = 2.0;
 
+    // NOTE: Populate both `Theme::Dark` and `Theme::Light` slots so any widget or OS theme
+    // callback reading the non-preferred slot cannot flash stock `egui` defaults.
     for theme in [Theme::Dark, Theme::Light] {
         ctx.style_mut_of(theme, |style| {
             style.visuals = visuals.clone();
@@ -87,7 +115,7 @@ pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32)
     });
 }
 
-/// Build crisp, zero-shadow `egui::Visuals` from [`Tokens`].
+/// Builds crisp, zero-shadow `egui::Visuals` from [`Tokens`].
 #[must_use]
 pub fn build_visuals(tokens: &Tokens) -> Visuals {
     let c = &tokens.colors;
@@ -108,12 +136,16 @@ pub fn build_visuals(tokens: &Tokens) -> Visuals {
     v.extreme_bg_color = c.surface.field;
     v.weak_text_color = Some(c.text.muted);
 
+    // NOTE: Craft relies on crisp 1 pt borders rather than drop shadows or hover-inflation,
+    // so shadows are disabled and all widget `expansion` values are forced to `0.0`.
     v.window_stroke = Stroke::new(s.stroke_width, c.line.border);
     v.window_shadow = Shadow::NONE;
     v.popup_shadow = Shadow::NONE;
     v.window_corner_radius = floating_cr;
     v.menu_corner_radius = floating_cr;
 
+    // NOTE: Override text color globally so stock `egui` widgets inherit the exact palette ink
+    // instead of `Visuals::dark`/`Visuals::light` defaults.
     v.override_text_color = Some(c.text.primary);
     v.hyperlink_color = c.accent.accent;
     v.warn_fg_color = c.status.warning;
@@ -182,7 +214,7 @@ const fn margin_i8(value: f32) -> i8 {
     value.clamp(i8::MIN as f32, i8::MAX as f32).round() as i8
 }
 
-/// Retrieve the active [`Tokens`] stored in `ctx`, falling back to
+/// Retrieves the active [`Tokens`] stored in `ctx`, falling back to
 /// `resolve_tokens(Scheme::Flat, Brightness::MediumDark)` if [`apply_tokens_to_ctx`]
 /// has not been called yet.
 #[must_use]
@@ -191,7 +223,7 @@ pub fn tokens_from_ctx(ctx: &egui::Context) -> Tokens {
         .unwrap_or_else(|| resolve_tokens(Scheme::Flat, Brightness::MediumDark))
 }
 
-/// Synthesize a complete Craft [`Tokens`] set from custom theme colors while preserving
+/// Synthesizes a complete Craft [`Tokens`] set from custom theme colors while preserving
 /// Craft's [`Scheme`] geometry, spacing, and typography metrics.
 #[must_use]
 pub fn tokens_from_custom_colors(scheme: Scheme, dark_mode: bool, custom: CustomColors) -> Tokens {
@@ -201,6 +233,8 @@ pub fn tokens_from_custom_colors(scheme: Scheme, dark_mode: bool, custom: Custom
         Brightness::Light
     };
 
+    // NOTE: Derive missing Craft surface/state slots via sRGB interpolation so arbitrary user
+    // palettes preserve consistent contrast hierarchy without hand-authored 19-slot tables.
     let darker = if dark_mode {
         lerp_color(custom.background, Color32::BLACK, 0.18)
     } else {

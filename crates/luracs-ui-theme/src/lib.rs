@@ -1,7 +1,33 @@
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 
-//! Craft design tokens, palettes, and `egui` styling bridge for LuRaCs.
+//! Craft design tokens, palettes, and `egui` styling bridge for `LuRaCs`.
+//!
+//! This crate owns the semantic design-token model ([`Tokens`]), the eight built-in Craft
+//! palettes ([`Scheme`] × [`Brightness`]), spacing presets ([`Density`]), WCAG 2.1 contrast
+//! utilities ([`contrast_ratio`], [`relative_luminance`]), and the `egui` integration layer
+//! ([`apply_tokens_to_ctx`], [`build_visuals`], [`tokens_from_ctx`], [`tokens_from_custom_colors`]).
+//!
+//! # Quickstart
+//!
+//! ```
+//! use luracs_ui_theme::{
+//!     Brightness, Density, Scheme, apply_tokens_to_ctx, resolve_tokens_with_density,
+//!     tokens_from_ctx,
+//! };
+//!
+//! let tokens = resolve_tokens_with_density(
+//!     Scheme::Flat,
+//!     Brightness::MediumDark,
+//!     Density::Comfortable,
+//! );
+//! let ctx = egui::Context::default();
+//! apply_tokens_to_ctx(&ctx, &tokens, 14.0);
+//!
+//! let active = tokens_from_ctx(&ctx);
+//! assert_eq!(active.scheme, Scheme::Flat);
+//! assert_eq!(active.typography.body, 14.0);
+//! ```
 
 pub mod egui_bridge;
 pub mod palettes;
