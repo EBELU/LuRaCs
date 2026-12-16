@@ -1127,8 +1127,16 @@ fn build_and_split_rois(
     accepted_fits
 }
 
-/// Validate candidate `(left, centre, right)` ROIs using joint Cash Poisson MLE,
-/// detector resolution gating, doublet rescue, and `μ ± 2.5σ + 3 ch` ROI refinement.
+/// Validates candidate `(left, centre, right)` ROIs using joint Cash Poisson MLE.
+///
+/// Applies detector resolution gating, Rayleigh/sub-Sparrow doublet rescue, and
+/// `μ ± 2.5σ + 3 ch` ROI refinement using [`PeakFinderConfig::default`].
+///
+/// # Errors
+///
+/// Returns [`super::peak_search::PeakFinderError`] if `spectrum_y` and
+/// `spectrum_x` differ in length, contain non-finite values, or `spectrum_x`
+/// is not strictly increasing.
 pub fn peak_discriminator(
     spectrum_y: &[f64],
     spectrum_x: &[f64],

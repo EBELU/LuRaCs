@@ -62,7 +62,7 @@ pub(super) struct DoubletWindow<'a> {
 }
 
 /// Guard against falsely splitting an asymmetric low-energy-tailed singlet (e.g. CZT/CdTe
-/// hole tailing or high-count HPGe incomplete charge collection) into a fake left-flank doublet.
+/// hole tailing or high-count `HPGe` incomplete charge collection) into a fake left-flank doublet.
 ///
 /// Only runs when `df` places a minor peak (`amp1 < 0.45 * amp2`) on the left flank (`mu1 < mu2`).
 /// Returns `true` when the 6-parameter left-tailed singlet (`H1_tail`) fits within

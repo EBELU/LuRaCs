@@ -1,25 +1,35 @@
+//! Compressed sparse row (CSR) matrix representation for detector response operators.
+
 use ndarray::Array2;
 
+/// Conversion factor from Gaussian standard deviation `sigma` to FWHM (`2 * sqrt(2 * ln(2))`).
 pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
 
+/// Magnitude threshold below which dense entries are dropped during CSR conversion.
 pub const SPARSE_CUTOFF: f64 = 1e-12;
+
+/// Minimum row count at which sparse operations dispatch to parallel Rayon iterators.
 pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
-// =============================================================================
-// CSR sparse matrix
-// =============================================================================
-
+/// Compressed sparse row (CSR) matrix storing non-zero `f64` detector response weights.
 #[derive(Clone, Debug)]
 pub struct CsrMatrix {
+    /// Row pointer offsets of length `nrows + 1`; row `i` spans `offsets[i]..offsets[i + 1]`.
     pub offsets: Vec<usize>,
+    /// Column indices of each stored non-zero entry, parallel to `values`.
     pub indices: Vec<usize>,
+    /// Non-zero matrix entry values, parallel to `indices`.
     pub values: Vec<f64>,
     nrows: usize,
     ncols: usize,
 }
 
 impl CsrMatrix {
-    /// Construct a CSR matrix from raw parts. Panics on invalid input.
+    /// Constructs a [`CsrMatrix`] from raw CSR buffers, inferring `nrows = offsets.len() - 1`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `offsets.len() < 2` or if the CSR buffers fail [`CsrMatrix::new`] validation.
     pub fn from_parts(
         offsets: Vec<usize>,
         indices: Vec<usize>,
@@ -36,7 +46,16 @@ impl CsrMatrix {
         Self::new(offsets, indices, values, nrows, ncols).expect("invalid CSR matrix")
     }
 
-    /// Construct a CSR matrix with validation.
+    /// Constructs a [`CsrMatrix`] after validating CSR structural invariants.
+    ///
+    /// # Errors
+    ///
+    /// Returns a static error message if:
+    /// - `offsets.len() != nrows + 1`
+    /// - `indices.len() != values.len()`
+    /// - `offsets` does not start at `0` or end at `values.len()`
+    /// - `offsets` is not monotonically non-decreasing
+    /// - any column index in `indices` is `>= ncols`
     pub fn new(
         offsets: Vec<usize>,
         indices: Vec<usize>,
@@ -73,22 +92,25 @@ impl CsrMatrix {
         })
     }
 
+    /// Returns the number of rows in the matrix.
     #[inline]
     pub const fn nrows(&self) -> usize {
         self.nrows
     }
 
+    /// Returns the number of columns in the matrix.
     #[inline]
     pub const fn ncols(&self) -> usize {
         self.ncols
     }
 
+    /// Returns the number of stored non-zero entries.
     #[inline]
     pub const fn nnz(&self) -> usize {
         self.values.len()
     }
 
-    /// Convert CSR buffers to serialization-friendly integer types.
+    /// Converts CSR buffers to `(i64 offsets, i32 indices, f64 values)` for serialization.
     pub fn to_i64_i32(&self) -> (Vec<i64>, Vec<i32>, Vec<f64>) {
         (
             self.offsets.iter().map(|&v| v as i64).collect(),
@@ -97,7 +119,7 @@ impl CsrMatrix {
         )
     }
 
-    /// Construct a CSR matrix from a dense ndarray.
+    /// Constructs a [`CsrMatrix`] from a dense [`Array2<f64>`], dropping entries with `|v| <= SPARSE_CUTOFF`.
     pub fn from_dense(dense: &Array2<f64>) -> Self {
         let (nrows, ncols) = dense.dim();
 

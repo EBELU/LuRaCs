@@ -12,44 +12,47 @@ use ricemath_uncertain::Uncertain;
 
 /// Descriptive unit label attached to a [`Quantity`] (e.g. `"keV"`, `"cm"`, `"Bq.g^-1"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Unit(pub &'static str);
+pub struct Unit(
+    /// Unit label string (empty for dimensionless quantities).
+    pub &'static str,
+);
 
 impl Unit {
-    /// Dimensionless / unlabelled.
+    /// Dimensionless / unlabelled unit.
     pub const ONE: Self = Self("");
 
-    /// The label text (empty for dimensionless).
+    /// Returns the unit label text (empty for dimensionless quantities).
     #[must_use]
     pub const fn label(self) -> &'static str {
         self.0
     }
 }
 
-/// Nominal value and standard uncertainty of a [`Quantity`].
+/// Nominal value and 1σ standard uncertainty of a [`Quantity`].
 #[derive(Debug, Clone)]
 pub struct Value(Uncertain);
 
 impl Value {
-    /// Best estimate.
+    /// Returns the nominal best estimate.
     #[must_use]
     pub fn mean(&self) -> f64 {
         self.0.nominal()
     }
 
-    /// 1σ standard uncertainty.
+    /// Returns the 1σ standard uncertainty.
     #[must_use]
     pub fn std_dev(&self) -> f64 {
         self.0.std_dev()
     }
 
-    /// The underlying correlation-tracking value.
+    /// Returns the underlying correlation-tracking [`Uncertain`] value.
     #[must_use]
     pub const fn uncertain(&self) -> &Uncertain {
         &self.0
     }
 }
 
-/// Value ± 1σ uncertainty with a unit label.
+/// Measured value ± 1σ uncertainty with a descriptive [`Unit`] label.
 #[derive(Debug, Clone)]
 pub struct Quantity {
     /// Nominal value and propagated uncertainty.
@@ -59,9 +62,10 @@ pub struct Quantity {
 }
 
 impl Quantity {
-    /// An independent measurement `mean ± std_dev`.
+    /// Creates an independent measurement `mean ± std_dev`.
     ///
-    /// A negative `std_dev` is taken as its magnitude and a `NaN` one as `0.0`.
+    /// A negative `std_dev` is normalized to its absolute value, and a `NaN`
+    /// `std_dev` is treated as `0.0`.
     #[must_use]
     pub fn new(mean: f64, std_dev: f64, unit: Unit) -> Self {
         let sigma = if std_dev.is_nan() { 0.0 } else { std_dev.abs() };
@@ -72,7 +76,7 @@ impl Quantity {
         }
     }
 
-    /// A constant with no uncertainty.
+    /// Creates an exact constant with zero uncertainty.
     #[must_use]
     pub fn exact(mean: f64, unit: Unit) -> Self {
         Self {

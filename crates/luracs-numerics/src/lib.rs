@@ -1,3 +1,54 @@
+//! Numerical, statistical, and signal-processing kernels for `LuRaCs` gamma-ray spectroscopy.
+//!
+//! This crate owns the standalone mathematical algorithms shared across the
+//! `LuRaCs` workspace:
+//!
+//! - [`calibration`]: polynomial energy-axis calibration ([`calibrate_x_axis`]),
+//!   detector efficiency & resolution curve fitting ([`fit_efficiency_curve`],
+//!   [`fit_efficiency_pspline`], [`fit_resolution_curve`]), and analytical
+//!   physics model signatures ([`calibration::physics_models`]).
+//! - [`peak_detection`]: automatic multi-scale Mexican-hat peak search with
+//!   blind detector-resolution self-calibration, LLS-SNIP continuum estimation,
+//!   and joint Cash Poisson MLE discrimination ([`find_peaks_with_config`],
+//!   [`find_peaks`], [`peak_discriminator`]).
+//! - [`fitting`]: composable ROI Gaussian and Bortel skewed-Gaussian peak
+//!   fitting with linear, quadratic, or stepped continua ([`fit_roi_peaks`]),
+//!   and pivoted weighted polynomial regression ([`polyfit_weighted`]).
+//! - [`deconvolution`]: sparse CSR response matrices ([`CsrMatrix`]),
+//!   multiplicative ML-EM ([`ml_em()`]), Gaussian Richardson–Lucy
+//!   ([`richardson_lucy()`]), and energy-interpolated response-matrix generation
+//!   ([`process_matrix()`]).
+//! - [`filters`]: Savitzky–Golay smoothing/derivatives ([`savgol_filter`]),
+//!   Gaussian smoothing ([`gaussian_filter_1d`]), and sliding mean/median
+//!   filters ([`mean_filter`], [`filters::simple::median_filter`]).
+//! - [`quantity`]: correlation-tracking measured values with 1σ GUM uncertainty
+//!   propagation ([`Quantity`], [`Unit`]).
+//! - [`compression`] & [`helpers`]: zlib/Base64/zip spectrum codecs and shared
+//!   array utilities ([`polyval`], [`interp`], [`median`]).
+//!
+//! # Quickstart
+//!
+//! ```
+//! use luracs_numerics::calibration::calibrate_x_axis;
+//! use luracs_numerics::peak_detection::{PeakFinderConfig, find_peaks_with_config};
+//!
+//! // Calibrate a 128-channel axis (2 keV/ch + 10 keV offset).
+//! let cal = calibrate_x_axis(&[0.0, 50.0, 100.0], &[10.0, 110.0, 210.0], 1, 128, None)?;
+//! let x = cal.x_axis.as_slice().unwrap();
+//!
+//! // Synthesize a Gaussian photopeak at channel 64 on a 50-count continuum.
+//! let y: Vec<f64> = (0..128)
+//!     .map(|i| {
+//!         let d = i as f64 - 64.0;
+//!         50.0 + 600.0 * (-0.5 * (d / 3.0).powi(2)).exp()
+//!     })
+//!     .collect();
+//!
+//! let found = find_peaks_with_config(&y, x, &PeakFinderConfig::default())?;
+//! assert_eq!(found.peaks.len(), 1);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
 #![allow(ambiguous_glob_reexports)]
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]

@@ -1,15 +1,12 @@
 //! Byte-level codecs for spectrum data.
 //!
-//! - `compress_spectrum` / `decompress_spectrum`: zlib (RFC 1950), level 6
-//! - `encode_base64` / `decode_base64`: standard Base64 (RFC 4648)
-//! - `zip_files`: bundle a set of files into a zip archive (deflate)
+//! - [`compress_spectrum`] / [`decompress_spectrum`]: zlib (RFC 1950), level 6
+//! - [`encode_base64`] / [`decode_base64`]: standard Base64 (RFC 4648)
+//! - [`zip_files`]: bundle a set of files into a deflate-compressed zip archive
 //!
-//! Byte-order note: this port writes u32 counts in **little-endian**.
-//! The Python original uses `np.frombuffer(..., dtype=np.uint32)` and
-//! `astype(np.uint32).tobytes()`, both of which use *native* byte order.
-//! On x86_64 / ARM64 (which is where almost all runs happen) native is LE,
-//! so the two are byte-compatible; the Rust version is additionally safe
-//! to round-trip across architectures.
+//! Byte-order invariant: `u32` counts are serialized in **little-endian** order.
+//! On `x86_64` and `ARM64` this matches native `NumPy` `uint32` buffers while
+//! remaining safe to round-trip across architectures.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -24,42 +21,50 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned by spectrum compression, Base64, and zip codecs.
 #[derive(Debug, Error)]
 pub enum CompressionError {
+    /// Underlying filesystem or stream I/O failure.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Input string is not valid standard Base64.
     #[error("base64 decode error: {0}")]
     Base64(#[from] base64::DecodeError),
 
+    /// Zip archive creation or entry writing failure.
     #[error("zip error: {0}")]
     Zip(#[from] zip::result::ZipError),
 
+    /// Decompressed byte buffer is shorter than `channels * 4` bytes.
     #[error(
         "decompressed buffer is {actual} bytes but {channels} u32 channels \
          need {needed} bytes"
     )]
     DecompressedTooShort {
+        /// Number of bytes produced by zlib decompression.
         actual: usize,
+        /// Minimum number of bytes required (`channels * 4`).
         needed: usize,
+        /// Requested number of `u32` channels.
         channels: usize,
     },
 
+    /// Input path has no valid UTF-8 filename component for archive entry naming.
     #[error("path has no filename component: {0}")]
     NoFileName(String),
 }
 
+/// Convenience result alias for [`CompressionError`].
 pub type CompressionResult<T> = std::result::Result<T, CompressionError>;
 
-// ---------------------------------------------------------------------------
-// Spectrum compression (zlib)
-// ---------------------------------------------------------------------------
-
-/// Compress a `u32` count array with zlib at level 6.
+/// Compresses a `u32` count array with zlib at compression level 6.
+///
+/// Counts are encoded in little-endian byte order prior to compression.
+///
+/// # Errors
+///
+/// Returns [`CompressionError::Io`] if the zlib encoder fails to write or finish.
 pub fn compress_spectrum(counts: &[u32]) -> CompressionResult<Vec<u8>> {
     let mut raw = Vec::with_capacity(counts.len() * 4);
     for c in counts {
@@ -71,25 +76,31 @@ pub fn compress_spectrum(counts: &[u32]) -> CompressionResult<Vec<u8>> {
     Ok(encoder.finish()?)
 }
 
-/// Convenience wrapper for spectra whose counts are stored as `f64` (which
-/// matches `Spectrum::y_axis` in this codebase).
+/// Compresses an `f64` count array with zlib by converting each count to `u32`.
 ///
-/// Uses Rust's saturating `as` cast: `NaN` and negatives become `0`, values
-/// above `u32::MAX` saturate. This differs from NumPy's `astype(np.uint32)`,
-/// which *wraps* negative values into the high range — the Rust behaviour
-/// is the safer one for count data, and round-trips identically for the
-/// integral, in-range values that a real spectrum contains.
+/// Uses Rust's saturating `as u32` cast: `NaN` and negative values become `0`,
+/// and values above [`u32::MAX`] saturate. Unlike `NumPy`'s `astype(np.uint32)`,
+/// negative counts do not wrap into the high unsigned range; integral in-range
+/// counts round-trip identically.
+///
+/// # Errors
+///
+/// Returns [`CompressionError::Io`] if the underlying zlib encoder fails.
 pub fn compress_spectrum_f64(counts: &[f64]) -> CompressionResult<Vec<u8>> {
     let converted: Vec<u32> = counts.iter().map(|&v| v as u32).collect();
     compress_spectrum(&converted)
 }
 
-/// Decompress a zlib blob produced by `compress_spectrum` (or by the Python
-/// `compress_spectrum`) into `channel_count` u32 counts.
+/// Decompresses a zlib blob produced by [`compress_spectrum`] into `channel_count` `u32` counts.
 ///
-/// Matches NumPy's `np.frombuffer(raw, dtype=np.uint32, count=n)`: raises
-/// if the decompressed buffer is shorter than `n * 4` bytes, otherwise
-/// reads exactly `n` values and ignores any trailing bytes.
+/// Matches `NumPy`'s `np.frombuffer(raw, dtype=np.uint32, count=n)`: reads
+/// exactly `channel_count` little-endian `u32` values and ignores trailing bytes.
+///
+/// # Errors
+///
+/// Returns [`CompressionError::Io`] if zlib decompression fails, or
+/// [`CompressionError::DecompressedTooShort`] if the decompressed payload has
+/// fewer than `channel_count * 4` bytes.
 pub fn decompress_spectrum(blob: &[u8], channel_count: usize) -> CompressionResult<Vec<u32>> {
     let mut decoder = ZlibDecoder::new(blob);
     let mut raw = Vec::new();
@@ -111,31 +122,31 @@ pub fn decompress_spectrum(blob: &[u8], channel_count: usize) -> CompressionResu
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------
-// Base64
-// ---------------------------------------------------------------------------
-
-/// Standard Base64 encoding.
-///
-/// Returns `String` rather than `Vec<u8>` because Base64 output is always
-/// ASCII and a `String` is the natural Rust type; `.into_bytes()` gives the
-/// `Vec<u8>` form if you need it to match the Python `bytes` return exactly.
+/// Encodes `bytes` using standard Base64 (RFC 4648).
 pub fn encode_base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
 }
 
+/// Decodes a standard Base64 (RFC 4648) string into raw bytes.
+///
+/// # Errors
+///
+/// Returns [`CompressionError::Base64`] if `text` is not valid standard Base64.
 pub fn decode_base64(text: &str) -> CompressionResult<Vec<u8>> {
     Ok(BASE64.decode(text)?)
 }
 
-// ---------------------------------------------------------------------------
-// Zip bundling
-// ---------------------------------------------------------------------------
-
-/// Bundle each file in `file_paths` into a single deflate-compressed zip at
-/// `zip_path`. Files are stored under their basename (matching Python's
-/// `arcname=os.path.basename(path)`), so passing absolute paths does not
-/// produce nested directories inside the archive.
+/// Bundles each file in `file_paths` into a single deflate-compressed zip archive at `zip_path`.
+///
+/// Each file is stored under its basename so passing absolute paths does not
+/// create nested directories inside the archive.
+///
+/// # Errors
+///
+/// Returns:
+/// - [`CompressionError::Io`] if creating `zip_path` or reading an input file fails.
+/// - [`CompressionError::NoFileName`] if an input path has no valid UTF-8 filename component.
+/// - [`CompressionError::Zip`] if writing or finalizing the zip archive fails.
 pub fn zip_files<P, Q>(
     file_paths: impl IntoIterator<Item = P>,
     zip_path: Q,

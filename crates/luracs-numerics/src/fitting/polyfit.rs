@@ -11,23 +11,38 @@ use rslmfit::models::Polynomial;
 use rslmfit::{Model, TrustRegionLm, Weights};
 use thiserror::Error;
 
+/// Errors returned by weighted polynomial fitting.
 #[derive(Debug, Error)]
 pub enum PolyfitError {
+    /// Input `x`, `y`, or `w` slices have mismatched lengths.
     #[error("x and y length mismatch: {nx} vs {ny}")]
-    SizeMismatch { nx: usize, ny: usize },
+    SizeMismatch {
+        /// Length of `x`.
+        nx: usize,
+        /// Length of the mismatched `y` or `w` slice.
+        ny: usize,
+    },
+    /// Fewer data points were provided than required for `degree + 1` coefficients.
     #[error("not enough points for degree {degree}: {got} < {needed}")]
     TooFewPoints {
+        /// Requested polynomial degree.
         degree: usize,
+        /// Number of points supplied.
         got: usize,
+        /// Minimum number of points required (`degree + 1`).
         needed: usize,
     },
+    /// Underlying polynomial solver failed to converge or produce a valid fit.
     #[error("polynomial fit failed")]
     SvdFailed,
 }
 
+/// Fitted polynomial coefficients and parameter covariance matrix.
 #[derive(Debug, Clone)]
 pub struct PolyfitResult {
+    /// Fitted coefficients in descending degree order `[a_n, …, a_0]`.
     pub coefficients: Vec<f64>,
+    /// `(degree + 1) × (degree + 1)` covariance matrix corresponding to `coefficients`.
     pub covariance: DMatrix<f64>,
 }
 
@@ -49,6 +64,31 @@ fn unpivot_matrix(degree: usize, x0: f64) -> DMatrix<f64> {
     t
 }
 
+/// Fits a weighted polynomial of `degree` to `(x, y)` and returns coefficients with covariance.
+///
+/// Optional weights `w` act as inverse standard deviations (`1 / sigma_i`, matching
+/// `numpy.polyfit`), so squared weights `w_i^2` are applied to the residuals. When
+/// `cov_scaled` is `true`, the covariance matrix is scaled by reduced chi-squared.
+///
+/// # Errors
+///
+/// Returns:
+/// - [`PolyfitError::SizeMismatch`] if `x`, `y`, or `w` differ in length.
+/// - [`PolyfitError::TooFewPoints`] if `x.len() < degree + 1`.
+/// - [`PolyfitError::SvdFailed`] if the underlying solver fails.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_numerics::fitting::polyfit::polyfit_weighted;
+///
+/// let x = [0.0, 1.0, 2.0, 3.0];
+/// let y = [1.0, 3.0, 5.0, 7.0]; // y = 2x + 1
+/// let fit = polyfit_weighted(&x, &y, None, 1, false)?;
+/// assert!((fit.coefficients[0] - 2.0).abs() < 1e-9);
+/// assert!((fit.coefficients[1] - 1.0).abs() < 1e-9);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn polyfit_weighted(
     x: &[f64],
     y: &[f64],

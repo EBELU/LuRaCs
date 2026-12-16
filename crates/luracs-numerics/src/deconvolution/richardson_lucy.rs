@@ -1,12 +1,10 @@
+//! Richardson–Lucy deconvolution with an energy-dependent Gaussian point-spread function.
+
 use ndarray::{Array1, Array2};
 use rayon::prelude::*;
 
 use super::csr::{CsrMatrix, PARALLEL_ROW_THRESHOLD};
 use super::ml_em::{FWHM_C, MlEmOptions, ml_em};
-
-// =============================================================================
-// Gaussian response
-// =============================================================================
 
 #[inline]
 fn get_sigma(k: f64, energy: f64) -> f64 {
@@ -82,13 +80,15 @@ fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatri
     CsrMatrix::from_dense(&build_gaussian_response_dense(axis, sigma, nsigma))
 }
 
-// =============================================================================
-// Richardson–Lucy
-// =============================================================================
-
-/// Richardson–Lucy with a Gaussian PSF whose per-row sigma
-/// depends on the source energy.
+/// Performs Richardson–Lucy deconvolution using an energy-dependent Gaussian PSF.
 ///
+/// Builds a sparse Gaussian response matrix truncated at `±5 sigma` with
+/// `sigma(E) = k * E^(3/2) / FWHM_C`, then delegates to [`ml_em`].
+///
+/// # Panics
+///
+/// Panics if `x_axis.len() < y.len()`, `sensitivity.len() != y.len()`, or
+/// `x_axis` is not contiguous in memory.
 pub fn richardson_lucy(
     x_axis: &Array1<f64>,
     y: &Array1<f64>,

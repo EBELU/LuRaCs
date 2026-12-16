@@ -1,57 +1,63 @@
 //! Numerical approximations for detector efficiency and energy resolution.
 //!
-//! Each family has a `Signature` enum whose string form is the signature
-//! used in the XML serialization (e.g. `"{}*EXP(-{}*E)"`). `FromStr` and
-//! `Display` make the enum round-trip through that string form.
+//! Each family exposes a signature enum ([`EfficiencySignature`],
+//! [`ResolutionSignature`]) whose [`std::fmt::Display`] and [`std::str::FromStr`]
+//! representations round-trip the XML serialization string (e.g.
+//! `"{}*EXP(-{}*E)"`).
 //!
-//! All lookup results have the same type — `EvalFn` — regardless of how many
-//! parameters the underlying formula takes. `resolution`, which takes one
-//! scalar in the Python version, is wrapped to accept a one-element slice so
-//! the call site is uniform:
+//! All lookup results share the uniform [`EvalFn`] function-pointer signature
+//! regardless of parameter count:
 //!
-//! ```ignore
+//! ```
+//! use luracs_numerics::calibration::physics_models::efficiency::{self, EfficiencySignature};
+//!
 //! let f = efficiency::lookup(EfficiencySignature::ExpPoly);
-//! let eff = f(661.7, &params)?;
+//! let eff = f(661.7, &[-1.2, 0.35, -0.18, 0.012])?;
+//! assert!(eff > 0.0);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! For hot loops over an energy axis, the parameter count is checked on every
-//! call. Extract the function pointer once and rely on a pre-validated
-//! parameter slice if the overhead ever matters.
+//! Note: parameter counts are validated on every [`EvalFn`] call.
 
 use thiserror::Error;
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when an evaluation function receives the wrong number of parameters.
 #[derive(Debug, Error)]
 #[error("{fname}: expected {expected} parameters, got {got}")]
 pub struct WrongParamCount {
+    /// Name of the evaluated physics model function.
     pub fname: &'static str,
+    /// Exact number of parameters required by the model.
     pub expected: usize,
+    /// Actual number of parameters passed by the caller.
     pub got: usize,
 }
 
+/// Error returned when parsing an unrecognized model signature string.
 #[derive(Debug, Error)]
 #[error("unknown function signature: {0:?}")]
-pub struct UnknownSignature(pub String);
+pub struct UnknownSignature(
+    /// The unrecognized signature string.
+    pub String,
+);
 
-/// Common return type for every evaluation function.
+/// Common return type for every physics model evaluation function.
 pub type EvalResult = Result<f64, WrongParamCount>;
 
-/// Common function-pointer type for every lookup result.
+/// Common function-pointer type returned by signature lookup tables.
 pub type EvalFn = fn(f64, &[f64]) -> EvalResult;
 
-// ===========================================================================
-// Efficiency functions
-// ===========================================================================
-
+/// Detector efficiency model functions and XML signatures.
 pub mod efficiency {
     use serde::{Deserialize, Serialize};
 
     use super::*;
 
-    /// Exponential attenuation: `C0 * exp(-C1 * E)`.
+    /// Evaluates exponential attenuation efficiency `C0 * exp(-C1 * E)` at energy `e` (keV).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WrongParamCount`] if `params.len() != 2`.
     pub fn exp_atten(e: f64, params: &[f64]) -> EvalResult {
         if params.len() != 2 {
             return Err(WrongParamCount {
@@ -64,8 +70,11 @@ pub mod efficiency {
         Ok(c0 * (-c1 * e).exp())
     }
 
-    /// Exponential polynomial in `ln(E)`:
-    /// `exp(A + B·ln E + C·(ln E)^2 + D·(ln E)^3)`.
+    /// Evaluates cubic log-polynomial efficiency `exp(A + B*ln(E) + C*ln(E)^2 + D*ln(E)^3)` at energy `e` (keV).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WrongParamCount`] if `params.len() != 4`.
     pub fn exp_polynomial(e: f64, params: &[f64]) -> EvalResult {
         if params.len() != 4 {
             return Err(WrongParamCount {
@@ -81,14 +90,17 @@ pub mod efficiency {
         Ok(f64::mul_add(d, ln_e3, f64::mul_add(c, ln_e2, f64::mul_add(b, ln_e, a))).exp())
     }
 
+    /// Supported analytical detector efficiency model signatures.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum EfficiencySignature {
+        /// Two-parameter exponential attenuation: `C0 * exp(-C1 * E)`.
         ExpAtten,
+        /// Four-parameter cubic polynomial in `ln(E)` inside `exp(...)`.
         ExpPoly,
     }
 
     impl EfficiencySignature {
-        /// The string form used in XML serialization.
+        /// Returns the canonical signature string used in XML serialization.
         pub const fn as_str(self) -> &'static str {
             match self {
                 Self::ExpAtten => "{}*EXP(-{}*E)",
@@ -96,6 +108,7 @@ pub mod efficiency {
             }
         }
 
+        /// Returns the number of scalar parameters required by this model.
         pub const fn expected_params(self) -> usize {
             match self {
                 Self::ExpAtten => 2,
@@ -103,6 +116,7 @@ pub mod efficiency {
             }
         }
 
+        /// All supported efficiency model signatures.
         pub const ALL: &'static [Self] = &[Self::ExpAtten, Self::ExpPoly];
     }
 
@@ -124,7 +138,7 @@ pub mod efficiency {
         }
     }
 
-    /// Look up the evaluation function for a signature.
+    /// Returns the [`EvalFn`] implementing `sig`.
     pub fn lookup(sig: EfficiencySignature) -> EvalFn {
         match sig {
             EfficiencySignature::ExpAtten => exp_atten,
@@ -133,26 +147,24 @@ pub mod efficiency {
     }
 }
 
-// ===========================================================================
-// Resolution functions
-// ===========================================================================
-
+/// Detector energy-resolution model functions and XML signatures.
 pub mod resolution {
     use serde::{Deserialize, Serialize};
 
     use super::*;
 
-    /// Energy resolution: `a / sqrt(E)`.
+    /// Evaluates inverse-square-root energy resolution `a / sqrt(E)` at energy `e` (keV).
     ///
-    /// The Python version takes `(E, a)` with a scalar `a`. To keep the same
-    /// function-pointer type as the efficiency functions, the slice-based
-    /// wrapper below is what `lookup` returns; `value` is the direct scalar
-    /// call for callers that don't go through the lookup table.
+    /// Direct scalar entry point for callers that do not dispatch through [`lookup`].
     pub fn value(e: f64, a: f64) -> f64 {
         a / e.sqrt()
     }
 
-    /// Slice-parameter wrapper matching `EvalFn`.
+    /// Evaluates `a / sqrt(E)` using a 1-element parameter slice matching [`EvalFn`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WrongParamCount`] if `params.len() != 1`.
     pub fn from_slice(e: f64, params: &[f64]) -> EvalResult {
         if params.len() != 1 {
             return Err(WrongParamCount {
@@ -164,24 +176,29 @@ pub mod resolution {
         Ok(value(e, params[0]))
     }
 
+    /// Supported analytical detector energy-resolution model signatures.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub enum ResolutionSignature {
+        /// One-parameter inverse-square-root model: `k / sqrt(E)`.
         KOverSqrtE,
     }
 
     impl ResolutionSignature {
+        /// Returns the canonical signature string used in XML serialization.
         pub const fn as_str(self) -> &'static str {
             match self {
                 Self::KOverSqrtE => "{}/SQRT(E)",
             }
         }
 
+        /// Returns the number of scalar parameters required by this model.
         pub const fn expected_params(self) -> usize {
             match self {
                 Self::KOverSqrtE => 1,
             }
         }
 
+        /// All supported resolution model signatures.
         pub const ALL: &'static [Self] = &[Self::KOverSqrtE];
     }
 
@@ -202,16 +219,13 @@ pub mod resolution {
         }
     }
 
+    /// Returns the [`EvalFn`] implementing `sig`.
     pub fn lookup(sig: ResolutionSignature) -> EvalFn {
         match sig {
             ResolutionSignature::KOverSqrtE => from_slice,
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Re-exports
-// ---------------------------------------------------------------------------
 
 pub use efficiency::EfficiencySignature;
 pub use resolution::ResolutionSignature;

@@ -11,7 +11,7 @@
 
 use luracs_numerics::{PeakFinderConfig, find_peaks_with_config};
 
-/// Deterministic SplitMix64 PRNG so Monte Carlo integrity checks are 100% reproducible.
+/// Deterministic `SplitMix64` PRNG so Monte Carlo integrity checks are 100% reproducible.
 struct Rng(u64);
 
 impl Rng {

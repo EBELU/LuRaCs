@@ -1,24 +1,16 @@
-//! Energy-interpolation of response matrices.
+//! Energy-interpolation of detector response matrices into sparse CSR operators.
 //!
-//! Builds a CSR sparse operator by interpolating reference rows of a
-//! pre-computed response matrix to a requested set of peak energies.
-//! Port of `process_matrix_cy` and its helpers.
+//! Builds a [`CsrMatrix`] by interpolating bracketing reference rows of a
+//! pre-computed response matrix across Compton-edge, backscatter, photopeak,
+//! and (above 1022 keV) escape-peak energy regions.
 //!
-//! Behavioural notes vs. the original Cython:
-//! * Out-of-range `requested_indices` (≤ first reference energy, or > last)
-//!   yield an **empty** output row. The Cython version relied on
-//!   `boundscheck=False` and would silently read out-of-bounds memory.
-//! * `CsrMatrix` output uses `usize` offsets/indices. Use
-//!   [`CsrMatrix::to_i64_i32`] if you need the original `int64_t`/`int32_t`
-//!   NumPy layout.
-//! * `ref_E_axis` must be sorted ascending — `find_index_from_energy` relies
-//!   on this (same as the Cython source).
-//! * The unused `requested_E_axis` parameter on `interpolate_point` is
-//!   dropped.
-//!
-//! When dropped into the same crate as the deconvolution module, delete the
-//! local `CsrMatrix` definition and `use` the existing one — the API is
-//! identical.
+//! Key invariants:
+//! * Out-of-range `requested_indices` (`<=` first reference energy, or `>` last)
+//!   yield an empty output row.
+//! * `ref_e_axis` and `ref_indices` must be sorted in ascending energy order
+//!   (keV).
+//! * Use [`CsrMatrix::to_i64_i32`] when exporting to `int64`/`int32` layouts
+//!   compatible with `NumPy`.
 
 use ndarray::Array2;
 use rayon::prelude::*;
@@ -31,11 +23,9 @@ pub const SPARSITY_THRESHOLD: f64 = 1e-12;
 /// Row-parallel `process_matrix` above this many requested rows.
 pub const PARALLEL_OUTER_THRESHOLD: usize = 32;
 
-// =============================================================================
-// Scalar helpers
-// =============================================================================
-
-/// Index of the first element `>= e`, or `None` if every element is `< e`.
+/// Finds the index of the first element in `array` that is `>= e`, or `None` if all elements are `< e`.
+///
+/// Assumes `array` is sorted in ascending order.
 #[inline]
 pub fn find_index_from_energy(e: f64, array: &[f64]) -> Option<usize> {
     let mut i = 0;
@@ -45,14 +35,15 @@ pub fn find_index_from_energy(e: f64, array: &[f64]) -> Option<usize> {
     if i == array.len() { None } else { Some(i) }
 }
 
+/// Evaluates linear interpolation between `(x1, y1)` and `(x2, y2)` at `x`.
 #[inline]
 pub fn linear_interpolation(x: f64, x1: f64, x2: f64, y1: f64, y2: f64) -> f64 {
     y1 + (x - x1) * (y2 - y1) / (x2 - x1)
 }
 
-/// Linear interpolation of `y_array` at position `x` on `x_array`.
-/// Returns `NaN` if `x` lies outside the interior of `x_array` (matches the
-/// Cython source, which returns `NAN` for `i <= 0` or `i >= len`).
+/// Linearly interpolates `y_array` at position `x` on the ascending axis `x_array`.
+///
+/// Returns `NaN` if `x` lies outside the interior `(x_array[0], x_array[last]]`.
 #[inline]
 pub fn interpolate_point_on_axis(x: f64, x_array: &[f64], y_array: &[f64]) -> f64 {
     match find_index_from_energy(x, x_array) {
@@ -63,19 +54,20 @@ pub fn interpolate_point_on_axis(x: f64, x_array: &[f64], y_array: &[f64]) -> f6
     }
 }
 
-/// Compton-backscatter energy for a photon of energy `e_p`.
+/// Computes the Compton-backscatter peak energy (keV) for an incident photon of energy `e_p` (keV).
+///
+/// Evaluates `e_p / (1 + 2 * e_p / 511.0)` using the electron rest mass `511 keV`.
 #[inline]
 pub fn get_backscatter_e(e_p: f64) -> f64 {
     e_p / (1.0 + 2.0 * e_p / 511.0)
 }
 
-/// Region boundaries used by the interpolation.
+/// Computes piecewise energy-region boundaries (keV) for response-row interpolation.
 ///
-/// With `has_escape_peaks = false`, the result is returned in the fixed order
-/// `[0, backscatter, compton, below_peak, above_peak, max_value]` (ascending
-/// for physically reasonable inputs). With escape peaks, the same set plus
-/// the single- and double-escape energies is **sorted ascending**, matching
-/// `sorted([...])` in the Cython source.
+/// With `has_escape_peaks = false`, returns
+/// `[0.0, backscatter, compton, e_p - 10.0, e_p + 10.0, max_value]`.
+/// With `has_escape_peaks = true`, appends the single-escape (`e_p - 511.0`)
+/// and double-escape (`e_p - 1022.0`) energies and sorts the boundaries ascending.
 pub fn calculate_regions(e_p: f64, max_value: f64, has_escape_peaks: bool) -> Vec<f64> {
     let backscatter = get_backscatter_e(e_p);
     let compton = e_p - backscatter;
@@ -101,10 +93,6 @@ pub fn calculate_regions(e_p: f64, max_value: f64, has_escape_peaks: bool) -> Ve
         r
     }
 }
-
-// =============================================================================
-// Per-element / per-row interpolation
-// =============================================================================
 
 /// Interpolate the response value for a single (peak-energy, column-energy) pair.
 ///
@@ -191,10 +179,6 @@ fn interpolate_response_row(
     }
 }
 
-// =============================================================================
-// Per-row driver
-// =============================================================================
-
 #[inline]
 fn normalize_row(row: ndarray::ArrayView1<'_, f64>) -> Vec<f64> {
     let sum: f64 = row.iter().sum();
@@ -253,14 +237,17 @@ fn compute_row(
     (indices, values)
 }
 
-// =============================================================================
-// Public entry point
-// =============================================================================
-
-/// Interpolate `response_matrix` (rows indexed by `ref_indices`, columns by
-/// `ref_e_axis`) to the requested peak energies `requested_indices` on the
-/// energy axis `requested_e_axis`. The result is a `n_req × n_req_cols` CSR
-/// operator; each row is normalised to sum to 1.
+/// Interpolates `response_matrix` to the requested peak energies on `requested_e_axis`.
+///
+/// Rows of `response_matrix` correspond to `ref_indices` (keV) and columns to
+/// `ref_e_axis` (keV). Returns a `requested_indices.len() × requested_e_axis.len()`
+/// [`CsrMatrix`] whose non-empty rows are normalized to sum to 1 and filtered by
+/// [`SPARSITY_THRESHOLD`].
+///
+/// # Panics
+///
+/// Panics if `response_matrix.nrows() != ref_indices.len()`,
+/// `response_matrix.ncols() != ref_e_axis.len()`, or `requested_indices` is empty.
 pub fn process_matrix(
     response_matrix: &Array2<f64>,
     ref_indices: &[f64],

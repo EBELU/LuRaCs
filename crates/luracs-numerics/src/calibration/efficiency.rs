@@ -1,9 +1,17 @@
+//! Analytical detector intrinsic peak efficiency with propagated uncertainties.
+
 use crate::quantity::{Quantity, Unit};
 
-/// Intrinsic peak efficiency of a detector.
+/// Computes the intrinsic peak efficiency of a detector with uncertainty propagation.
 ///
-/// `eff = cps / (activity · yield · solid_angle)`
-/// `solid_angle = area / (d² · 4π)`
+/// Evaluates:
+/// - `solid_angle = detector_area_cm2 / (4π * d^2)`
+/// - `efficiency = cps / (activity_bq * emission_yield * solid_angle)`
+///
+/// Inputs are expected in `Bq` (`activity_bq`), `cm`
+/// (`source_detector_distance_cm`), dimensionless branching ratio
+/// (`emission_yield`), `cm^2` (`detector_area_cm2`), and `counts/s` (`cps`).
+/// Correlation in `d * d` is preserved via [`Quantity`].
 pub fn u_intrinsic_efficiency(
     activity_bq: &Quantity,
     source_detector_distance_cm: &Quantity,

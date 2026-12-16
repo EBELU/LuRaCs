@@ -12,9 +12,9 @@ use crate::helpers::median;
 
 /// Number of logarithmic scales in the static matched-filter bank.
 const NUM_SCALES: usize = 12;
-/// Narrowest Gaussian scale `σ` in channels (covers 2-ch FWHM HPGe peaks).
+/// Narrowest Gaussian scale `σ` in channels (covers 2-ch FWHM `HPGe` peaks).
 const MIN_SCALE_CH: f64 = 0.75;
-/// Widest Gaussian scale `σ` in channels (covers ~60-ch FWHM high-E NaI peaks).
+/// Widest Gaussian scale `σ` in channels (covers ~60-ch FWHM high-E `NaI` peaks).
 const MAX_SCALE_CH: f64 = 26.0;
 /// L1-cache tile width for SIMD-vectorized symmetric correlation.
 const CONV_TILE: usize = 256;

@@ -1,6 +1,11 @@
+//! One-dimensional Gaussian kernel generation and smoothing filter.
+
 use super::edge::EdgeMode;
 use super::simple::correlate1d;
 
+/// Builds a normalized 1D Gaussian kernel of odd length `window_size` and standard deviation `sigma` (in samples).
+///
+/// Returns `None` if `window_size` is zero or even, or if `sigma` is non-positive or non-finite.
 pub fn gaussian_kernel(window_size: usize, sigma: f64) -> Option<Vec<f64>> {
     if window_size == 0 || window_size.is_multiple_of(2) || sigma <= 0.0 || !sigma.is_finite() {
         return None;
@@ -30,6 +35,9 @@ pub fn gaussian_kernel(window_size: usize, sigma: f64) -> Option<Vec<f64>> {
     Some(kernel)
 }
 
+/// Smooths `signal` with a normalized 1D Gaussian kernel using `edge_mode` boundary padding.
+///
+/// Returns an empty `Vec` if `signal` is empty or [`gaussian_kernel`] rejects the parameters.
 pub fn gaussian_filter_1d(
     signal: &[f64],
     window_size: usize,

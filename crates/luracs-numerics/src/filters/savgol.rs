@@ -14,26 +14,56 @@ use thiserror::Error;
 
 pub use crate::helpers::median;
 
+/// Errors returned by Savitzky–Golay coefficient computation and filtering.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SavgolError {
+    /// Window length was zero or even.
     #[error("window_length must be odd (got {0})")]
     EvenWindow(usize),
+    /// Polynomial order was greater than or equal to `window_length`.
     #[error("polyorder ({polyorder}) must be < window_length ({window})")]
-    PolyorderTooLarge { polyorder: usize, window: usize },
+    PolyorderTooLarge {
+        /// Requested polynomial order.
+        polyorder: usize,
+        /// Requested window length.
+        window: usize,
+    },
+    /// Derivative order exceeded `polyorder`.
     #[error("deriv ({deriv}) must be <= polyorder ({polyorder})")]
-    DerivTooLarge { deriv: usize, polyorder: usize },
+    DerivTooLarge {
+        /// Requested derivative order.
+        deriv: usize,
+        /// Requested polynomial order.
+        polyorder: usize,
+    },
+    /// Signal length was `<= window_length / 2`, which cannot support reflection padding.
     #[error("signal length ({signal}) must be > half window_length ({half})")]
-    SignalTooShort { signal: usize, half: usize },
+    SignalTooShort {
+        /// Input signal length.
+        signal: usize,
+        /// Half window length (`window_length / 2`).
+        half: usize,
+    },
+    /// SVD failed when computing the Vandermonde pseudo-inverse.
     #[error("pseudo-inverse of Vandermonde matrix failed (SVD did not converge)")]
     PinvFailed,
 }
 
+/// Convenience result alias for [`SavgolError`].
 pub type SavgolResult<T> = std::result::Result<T, SavgolError>;
 
-/// Compute Savitzky-Golay correlation coefficients.
+/// Computes Savitzky–Golay correlation coefficients for a given window, polynomial order, and derivative.
 ///
 /// `coeffs[j]` are the weights applied to samples `[i..i + window_length)`
-/// to produce the filtered value (or `deriv`-th derivative) at the window center.
+/// to produce the smoothed value (or `deriv`-th derivative) at the window center.
+///
+/// # Errors
+///
+/// Returns:
+/// - [`SavgolError::EvenWindow`] if `window_length` is zero or even.
+/// - [`SavgolError::PolyorderTooLarge`] if `polyorder >= window_length`.
+/// - [`SavgolError::DerivTooLarge`] if `deriv > polyorder`.
+/// - [`SavgolError::PinvFailed`] if the Vandermonde SVD fails.
 pub fn savgol_coeffs(
     window_length: usize,
     polyorder: usize,
@@ -91,9 +121,25 @@ fn factorial(n: usize) -> u64 {
     (1..=n as u64).product()
 }
 
-/// Apply a Savitzky-Golay filter using `mode="reflect"` boundary padding.
+/// Applies a Savitzky–Golay filter using `mode="reflect"` boundary padding.
 ///
 /// Returns `(filtered, coeffs)`.
+///
+/// # Errors
+///
+/// Returns any [`SavgolError`] from [`savgol_coeffs`] or [`savgol_filter_with_coeffs`].
+///
+/// # Examples
+///
+/// ```
+/// use luracs_numerics::filters::savgol::savgol_filter;
+///
+/// // A quadratic Savitzky-Golay filter preserves a quadratic polynomial exactly.
+/// let y: Vec<f64> = (0..9).map(|i| (i as f64).powi(2)).collect();
+/// let (smoothed, _coeffs) = savgol_filter(&y, 5, 2, 0)?;
+/// assert!((smoothed[4] - 16.0).abs() < 1e-10);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn savgol_filter(
     y: &[f64],
     window_length: usize,
@@ -105,10 +151,16 @@ pub fn savgol_filter(
     Ok((out, coeffs))
 }
 
-/// Apply a Savitzky-Golay filter using precomputed `coeffs` (from [`savgol_coeffs`]).
+/// Applies a Savitzky–Golay filter using precomputed `coeffs` from [`savgol_coeffs`].
 ///
-/// Uses small `3 * half` edge buffers so the interior `half..(n - half)` is
+/// Uses `3 * half` edge buffers so the interior `half..(n - half)` is
 /// correlated zero-copy directly from `y`.
+///
+/// # Errors
+///
+/// Returns:
+/// - [`SavgolError::EvenWindow`] if `coeffs.len()` is zero or even.
+/// - [`SavgolError::SignalTooShort`] if `y.len() <= coeffs.len() / 2`.
 pub fn savgol_filter_with_coeffs(y: &[f64], coeffs: &[f64]) -> SavgolResult<Vec<f64>> {
     let window_length = coeffs.len();
     if window_length == 0 || window_length.is_multiple_of(2) {

@@ -1,19 +1,27 @@
+//! Multiplicative Maximum-Likelihood Expectation-Maximization (ML-EM) deconvolution.
+//!
+//! Uses the row-source response convention where row `j` of [`CsrMatrix`]
+//! stores the normalized detector response to a mono-energetic photon at source
+//! channel `j`, so forward projection computes `R^T * x` and back-projection
+//! computes `R * ratio`.
+
 use ndarray::Array1;
 use rayon::prelude::*;
 
 use super::csr::CsrMatrix;
 
+/// Positive floor added to denominators to prevent division by zero.
 pub const EPSILON: f64 = 1e-12;
-pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
-pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
-// =============================================================================
-// Sparse matrix operations
-// =============================================================================
+/// Conversion factor from Gaussian standard deviation `sigma` to FWHM (`2 * sqrt(2 * ln(2))`).
+pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
+
+/// Minimum row count at which forward/backward projections parallelize via Rayon.
+pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
 /// Forward projection: `out = Rᵀ * x`.
 ///
-/// In LuRaCs's response-matrix convention (shared by `process_matrix` and
+/// In `LuRaCs`'s response-matrix convention (shared by `process_matrix` and
 /// `build_gaussian_response`), row `j` of `matrix` stores the normalised
 /// detector response to a mono-energetic photon at source channel `j`.
 /// Forward projection therefore scatters each source channel `x[j]` across the
@@ -107,12 +115,10 @@ fn backward(matrix: &CsrMatrix, ratio: &Array1<f64>, out: &mut Array1<f64>) {
     }
 }
 
-// =============================================================================
-// ML-EM
-// =============================================================================
-
+/// Configuration parameters for [`ml_em`] and [`super::richardson_lucy::richardson_lucy`].
 #[derive(Clone, Debug)]
 pub struct MlEmOptions {
+    /// Number of multiplicative ML-EM iterations to execute (default: `30`).
     pub iterations: usize,
 }
 
@@ -122,10 +128,15 @@ impl Default for MlEmOptions {
     }
 }
 
-/// Multiplicative ML-EM update.
+/// Performs multiplicative ML-EM deconvolution of a measured spectrum `y`.
 ///
-/// `matrix` is n × n.
-/// `sensitivity` has length n.
+/// Updates `x <- x * (R * (y / (R^T * x + EPSILON))) / max(sensitivity, EPSILON)`
+/// for `opts.iterations` steps starting from a uniform `x = 1` estimate.
+///
+/// # Panics
+///
+/// Panics if `matrix` is not square (`nrows == ncols == y.len()`) or if
+/// `sensitivity.len() != y.len()`.
 pub fn ml_em(
     y: &Array1<f64>,
     matrix: &CsrMatrix,

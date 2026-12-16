@@ -1040,7 +1040,7 @@ pub(super) fn left_emg_tail(z: f64, r: f64) -> f64 {
 }
 
 /// Fit a 6-parameter left-tailed singlet model (`H1_tail`) for blind CZT/CdTe and
-/// high-count HPGe incomplete-charge-collection tailing:
+/// high-count `HPGe` incomplete-charge-collection tailing:
 /// `m_i = b0 + b1*u_i + A_g * exp(-z_i²/2) + A_t * T(z_i, r)` (`A_g >= 0, A_t >= 0`),
 /// evaluated across two physical tail ratios `r = sigma / beta in {0.65, 1.25}`.
 ///

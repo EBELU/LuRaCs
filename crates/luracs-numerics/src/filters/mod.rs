@@ -1,3 +1,9 @@
+//! One-dimensional digital filters for gamma-ray spectrum smoothing and differentiation.
+//!
+//! Includes Savitzky–Golay polynomial smoothing and derivative filters ([`savgol`]),
+//! Gaussian smoothing ([`gaussian`]), sliding mean/median/convolution filters
+//! ([`simple`]), and boundary padding helpers ([`edge`]).
+
 pub mod edge;
 pub mod error;
 pub mod gaussian;

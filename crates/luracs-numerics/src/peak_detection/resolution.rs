@@ -16,7 +16,7 @@ use super::signal_utils::FWHM_PER_SIGMA;
 use crate::helpers::median;
 
 /// Minimum mid-spectrum relative resolution `σ_x / (x_mid − x_0)` for sub-Sparrow splitting
-/// (scintillator regime). HPGe ≈ 0.07–0.1%, CsI/NaI ≈ 1.5–3%.
+/// (scintillator regime). `HPGe` ≈ 0.07–0.1%, `CsI`/`NaI` ≈ 1.5–3%.
 const SUB_SPARROW_MIN_RELATIVE_RESOLUTION: f64 = 0.005;
 
 // Stage-1 asymmetric Huber IRLS relative-residual thresholds.
@@ -81,32 +81,34 @@ pub struct SelfCalibratedResolution {
 }
 
 impl SelfCalibratedResolution {
-    /// Calibration regime actually achieved for this spectrum.
+    /// Returns the calibration regime actually achieved for this spectrum.
     #[must_use]
     pub const fn kind(&self) -> ResolutionModelKind {
         self.kind
     }
 
-    /// Origin coordinate `x_0 = spectrum_x[i_lld]` used for normalized position `t`.
+    /// Returns the origin coordinate `x_0 = spectrum_x[i_lld]` used for normalized position `t`.
     #[must_use]
     pub const fn x0(&self) -> f64 {
         self.x0
     }
 
-    /// Total spectral span `|x_max - x_0|`.
+    /// Returns the total spectral span `|x_max - x_0|`.
     #[must_use]
     pub const fn x_span(&self) -> f64 {
         self.x_span
     }
 
-    /// Median channel spacing `dx_med`.
+    /// Returns the median channel spacing `dx_med`.
     #[must_use]
     pub const fn dx_med(&self) -> f64 {
         self.dx_med
     }
 
-    /// Quadrature variance coefficients `(a0, a1, a2)` in `dx_med²` units when calibrated
-    /// (`Calibrated` or `TwoAnchor`), or `None` for single-anchor / prior regimes.
+    /// Returns quadrature variance coefficients `(a0, a1, a2)` in `dx_med²` units when calibrated.
+    ///
+    /// Returns `Some` for [`ResolutionModelKind::Calibrated`] and
+    /// [`ResolutionModelKind::TwoAnchor`], or `None` for single-anchor / prior regimes.
     #[must_use]
     pub const fn quadrature_coeffs(&self) -> Option<(f64, f64, f64)> {
         match self.kind {
@@ -117,37 +119,37 @@ impl SelfCalibratedResolution {
         }
     }
 
-    /// Single-anchor reference `(e_ref, sig_x_ref)` when `kind() == SingleAnchor`.
+    /// Returns the single-anchor reference `(e_ref, sig_x_ref)` when `kind() == SingleAnchor`.
     #[must_use]
     pub const fn single_anchor_ref(&self) -> Option<(f64, f64)> {
         self.single_anchor_ref
     }
 
-    /// Prior baseline `σ_ch` when `kind() == Prior`.
+    /// Returns the prior baseline `σ_ch` when `kind() == Prior`.
     #[must_use]
     pub const fn prior_base_sig_ch(&self) -> Option<f64> {
         self.prior_base_sig_ch
     }
 
-    /// Number of clean singlet anchors used to build the model.
+    /// Returns the number of clean singlet anchors used to build the model.
     #[must_use]
     pub const fn anchor_count(&self) -> usize {
         self.anchor_count
     }
 
-    /// Normalized `[min_t, max_t]` span of the anchors (when `>= 1` anchor existed).
+    /// Returns the normalized `[min_t, max_t]` span of the anchors when at least one existed.
     #[must_use]
     pub const fn anchor_t_range(&self) -> Option<(f64, f64)> {
         self.anchor_t_range
     }
 
-    /// Effective number of independent Gaussian resolution elements above the LLD.
+    /// Returns the effective number of independent Gaussian resolution elements above the LLD.
     #[must_use]
     pub const fn n_eff(&self) -> f64 {
         self.n_eff
     }
 
-    /// Predict Gaussian peak width `σ_x` in `spectrum_x` units at coordinate `x`.
+    /// Predicts Gaussian peak width `σ_x` in `spectrum_x` units at coordinate `x`.
     #[must_use]
     pub fn predict_sigma_x(&self, x: f64) -> f64 {
         if !x.is_finite() {
@@ -174,13 +176,13 @@ impl SelfCalibratedResolution {
         }
     }
 
-    /// Predict Gaussian FWHM in `spectrum_x` units at coordinate `x`.
+    /// Predicts Gaussian FWHM in `spectrum_x` units at coordinate `x`.
     #[must_use]
     pub fn predict_fwhm_x(&self, x: f64) -> f64 {
         FWHM_PER_SIGMA * self.predict_sigma_x(x)
     }
 
-    /// Predict Gaussian peak width `σ_ch` in local channel units at coordinate `x` with spacing `dx`.
+    /// Predicts Gaussian peak width `σ_ch` in local channel units at coordinate `x` with spacing `dx`.
     #[must_use]
     pub fn predict_sigma_ch(&self, x: f64, dx: f64) -> f64 {
         if !x.is_finite() || !dx.is_finite() || dx <= 0.0 {
@@ -720,7 +722,7 @@ impl PhysicalResolution {
 
     /// Dimensionless relative resolution `sigma_x(x_mid) / (x_mid - x_0)` at mid-spectrum.
     ///
-    /// Unit- and offset-invariant: HPGe sits around `~0.1%`, CsI/NaI/LaBr around `~1-3%`.
+    /// Unit- and offset-invariant: `HPGe` sits around `~0.1%`, `CsI`/`NaI`/`LaBr` around `~1-3%`.
     fn relative_resolution_mid(&self) -> f64 {
         let t_mid = 0.5_f64;
         let v_norm = self
@@ -731,7 +733,7 @@ impl PhysicalResolution {
     }
 
     /// Sub-Sparrow blend splitting is only physically justified in the broad scintillator
-    /// regime. On HPGe, width excess comes from Doppler-broadened escape/annihilation peaks
+    /// regime. On `HPGe`, width excess comes from Doppler-broadened escape/annihilation peaks
     /// and resolvable pairs go through the Rayleigh doublet rescue instead.
     pub(super) fn allows_sub_sparrow_split(&self) -> bool {
         self.relative_resolution_mid() >= SUB_SPARROW_MIN_RELATIVE_RESOLUTION

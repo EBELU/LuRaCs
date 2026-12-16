@@ -1,10 +1,20 @@
+//! Boundary-handling modes and sliding-window iteration helpers for 1D filters.
+
+/// Boundary extension policy applied when a filter window extends past signal ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeMode {
+    /// Reflects samples across the boundary without repeating the edge element (`c b | a b c d | c b`).
     Mirror,
+    /// Wraps indices modulo signal length (`c d | a b c d | a b`).
     Wrap,
+    /// Pads out-of-bounds indices with `0.0`.
     Zeros,
 }
 
+/// Maps a signed sample `index` into `0..len` according to `mode`.
+///
+/// Returns `None` only for [`EdgeMode::Zeros`] when `index` is out of bounds.
+/// Assumes `len > 0` for [`EdgeMode::Wrap`] and [`EdgeMode::Mirror`].
 #[inline]
 pub const fn map_index(index: isize, len: usize, mode: EdgeMode) -> Option<usize> {
     let n = len as isize;
@@ -28,6 +38,7 @@ pub const fn map_index(index: isize, len: usize, mode: EdgeMode) -> Option<usize
     }
 }
 
+/// Allocates a copy of `signal` padded on both sides by `radius` samples using `edge_mode`.
 pub fn full_padded_buffer(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> Vec<f64> {
     let n = signal.len();
     let mut buf = Vec::with_capacity(n + 2 * radius);
@@ -37,6 +48,9 @@ pub fn full_padded_buffer(signal: &[f64], radius: usize, edge_mode: EdgeMode) ->
     buf
 }
 
+/// Builds `(left, right)` boundary buffers of length `3 * radius` for zero-copy interior filtering.
+///
+/// Requires `signal.len() > 2 * radius`.
 pub fn edge_buffers(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> (Vec<f64>, Vec<f64>) {
     let n = signal.len();
     debug_assert!(n > 2 * radius);
@@ -55,6 +69,10 @@ pub fn edge_buffers(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> (Vec<
     (left, right)
 }
 
+/// Visits every odd-length sliding window centered at each sample of `signal`.
+///
+/// Uses zero-copy slices for the interior when `signal.len() > 2 * (window_size / 2)`
+/// and falls back to a full padded buffer for short signals.
 #[inline]
 pub fn for_each_window<F>(signal: &[f64], window_size: usize, edge_mode: EdgeMode, mut f: F)
 where

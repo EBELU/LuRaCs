@@ -1,13 +1,13 @@
 //! Composable ROI peak fitting powered by `rslmfit`.
 //!
 //! Supports:
-//! - `FitType::Gaussian` (`[amplitude, mu, sigma]` — native $\sigma$, not $\sigma^2$)
-//! - `FitType::SkewedGaussian` (`[area, mu, sigma, tau]` — Bortel low-energy tail)
-//! - `BkgType::None`, `BkgType::Linear`, `BkgType::Quadratic`, `BkgType::Stepped`
+//! - [`FitType::Gaussian`] (`[amplitude, mu, sigma]` — native `sigma`, not `sigma^2`)
+//! - [`FitType::SkewedGaussian`] (`[area, mu, sigma, tau]` — Bortel low-energy tail)
+//! - [`BkgType::None`], [`BkgType::Linear`], [`BkgType::Quadratic`], and [`BkgType::Stepped`]
 //!   (linear continuum + `ErfcStep` tied to the primary peak)
-//! - `ContinuumMode::Joint` (default: seed from `bkg_est_channels` flanks and
+//! - [`ContinuumMode::Joint`] (default: seed from `bkg_est_channels` flanks and
 //!   optimize `Peaks + Continuum` jointly for exact peak–background covariance)
-//!   and `ContinuumMode::FlankLocked` (opt-in flank-locked continuum).
+//!   and [`ContinuumMode::FlankLocked`] (opt-in flank-locked continuum).
 
 use nalgebra::{DMatrix, DVector};
 use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
@@ -23,10 +23,7 @@ use super::fit_result::{
 use super::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{polyval, searchsorted_left};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned by ROI peak fitting.
 #[derive(Debug, Error)]
 pub enum FitError {
     /// Initial parameter guess contains a degenerate value (< 1e-8 or non-finite).
@@ -37,37 +34,47 @@ pub enum FitError {
     #[error("fit produced non-physical result ({0})")]
     NonPhysical(&'static str),
 
-    /// Propagated from flank continuum seeding (`polyfit_weighted`).
+    /// Propagated from flank continuum seeding ([`polyfit_weighted`]).
     #[error("background fit failed: {0}")]
     Background(#[from] PolyfitError),
 
+    /// Caller passed an empty `bounds` slice.
     #[error("empty bounds")]
     EmptyBounds,
 }
 
+/// Convenience result alias for [`FitError`].
 pub type FitterResult<T> = std::result::Result<T, FitError>;
 
-// ---------------------------------------------------------------------------
-// Options, Request & Outcome
-// ---------------------------------------------------------------------------
-
+/// Result of fitting one or more peaks inside an ROI.
 #[derive(Debug, Clone)]
 pub struct RoiFitOutcome {
+    /// Per-peak fitted parameters, continuum model, diagnostics, and count accounting.
     pub fits: Vec<Fit>,
+    /// Whether the nonlinear solver met its convergence criteria.
     pub converged: bool,
 }
 
+/// Configuration options controlling ROI peak and continuum fitting.
 #[derive(Debug, Clone, Copy)]
 pub struct PeakFitOptions {
+    /// Analytical peak profile model ([`FitType::Gaussian`] or [`FitType::SkewedGaussian`]).
     pub fit_type: FitType,
+    /// Statistical weighting or Poisson likelihood objective.
     pub weighting: RoiWeighting,
+    /// Whether to scale parameter covariance by reduced chi-squared (`chi^2 / dof`).
     pub scale_covar_chi2: bool,
+    /// Continuum background model beneath the ROI peaks.
     pub bkg_type: BkgType,
+    /// Number of channels on each side of the ROI used to seed or lock the continuum.
     pub bkg_est_channels: usize,
+    /// Strategy for optimizing continuum parameters ([`ContinuumMode::Joint`] or [`ContinuumMode::FlankLocked`]).
     pub continuum_mode: ContinuumMode,
+    /// Maximum number of nonlinear solver iterations.
     pub max_iter: usize,
+    /// Relative convergence tolerance passed to the nonlinear solver.
     pub tolerance: f64,
-    /// Optional Gaussian MAP prior `(mean_sigma, prior_std)` anchoring peak $\sigma$
+    /// Optional Gaussian MAP prior `(mean_sigma, prior_std)` anchoring peak `sigma`
     /// (e.g. from a detector's FWHM/resolution calibration curve) for low-count or blended peaks.
     pub sigma_prior: Option<(f64, f64)>,
 }
@@ -88,24 +95,42 @@ impl Default for PeakFitOptions {
     }
 }
 
+/// Borrowed inputs for [`fit_roi_peaks`].
 #[derive(Debug, Clone, Copy)]
 pub struct RoiFitRequest<'a> {
+    /// Monotonically increasing x-axis coordinates (energy in keV or channel indices).
     pub x_axis: &'a [f64],
+    /// Foreground spectrum counts per channel, same length as `x_axis`.
     pub fg_counts: &'a [f64],
+    /// Foreground live acquisition time in seconds (`> 0` when normalizing against `bg`).
     pub fg_live_time: f64,
+    /// Optional background spectrum `(bg_counts, bg_live_time_s)` for subtraction or PG-stat fitting.
     pub bg: Option<(&'a [f64], f64)>,
+    /// One or more `(lower, upper)` peak ROI bounds in `x_axis` coordinates.
     pub bounds: &'a [(f64, f64)],
+    /// Solver, peak-shape, continuum, and weighting options.
     pub options: PeakFitOptions,
 }
-
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
 
 const FIT_MAX_ITERATIONS: usize = 200;
 const DEFAULT_FIT_TOLERANCE: f64 = 1e-10;
 const SQRT_2PI: f64 = 2.506_628_274_631_000_7;
 
+/// Fits one or more peaks and an optional continuum within the requested ROI bounds.
+///
+/// Seeds the continuum from flanking channels, constructs a composable `rslmfit`
+/// model using the requested [`RoiWeighting`] objective, and falls back to a
+/// box-bounded shared-`sigma` `Trf` retry if the primary solve fails validation.
+///
+/// # Errors
+///
+/// Returns:
+/// - [`FitError::EmptyBounds`] if `req.bounds` is empty.
+/// - [`FitError::InvalidInitialParams`] if the selected ROI slice is empty or
+///   initial peak guesses are degenerate.
+/// - [`FitError::Background`] if flank continuum seeding fails.
+/// - [`FitError::NonPhysical`] if both the primary solve and fallback fail or
+///   produce non-physical parameters / invalid covariance.
 pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     let x_axis = req.x_axis;
     let fg_y_axis = req.fg_counts;

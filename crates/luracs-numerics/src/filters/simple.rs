@@ -1,8 +1,13 @@
+//! Sliding mean, sliding median, 1D cross-correlation, and 1D convolution filters.
+
 use super::edge::{EdgeMode, edge_buffers, for_each_window, full_padded_buffer};
 
 /// Re-anchor sliding sum periodically to eliminate floating-point drift and NaN/Inf lockup.
 const DRIFT_RESET_INTERVAL: usize = 1024;
 
+/// Computes a sliding boxcar mean over `signal` with an odd `window_size`.
+///
+/// Returns an empty `Vec` if `signal` is empty or `window_size` is zero or even.
 pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || window_size == 0 || window_size.is_multiple_of(2) {
         return Vec::new();
@@ -45,6 +50,10 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
     out
 }
 
+/// Computes a sliding median filter over `signal` with an odd `window_size`.
+///
+/// Uses [`f64::total_cmp`] for deterministic ordering and returns an empty `Vec`
+/// if `signal` is empty or `window_size` is zero or even.
 pub fn median_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || window_size == 0 || window_size.is_multiple_of(2) {
         return Vec::new();
@@ -63,7 +72,9 @@ pub fn median_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) ->
     out
 }
 
-/// Cross-correlation without reversing `kernel` (used directly by symmetric kernels).
+/// Computes 1D cross-correlation of `signal` with an odd-length `kernel` without reversing `kernel`.
+///
+/// Returns an empty `Vec` if `signal` or `kernel` is empty, or if `kernel.len()` is even.
 pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || kernel.is_empty() || kernel.len().is_multiple_of(2) {
         return Vec::new();
@@ -77,6 +88,9 @@ pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f
     out
 }
 
+/// Computes 1D discrete convolution of `signal` with an odd-length `kernel` (reversing `kernel`).
+///
+/// Returns an empty `Vec` if `signal` or `kernel` is empty, or if `kernel.len()` is even.
 pub fn convolve1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || kernel.is_empty() || kernel.len().is_multiple_of(2) {
         return Vec::new();
