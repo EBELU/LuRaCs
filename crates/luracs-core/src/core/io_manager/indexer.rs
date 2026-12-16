@@ -172,6 +172,8 @@ impl Indexer {
 
         let mut added = 0usize;
         for entry in paths {
+            // NOTE: Already-indexed paths are skipped without re-parsing; in-place rewrites
+            // must evict their cached entry first (see `save_file`).
             if self.registry.contains_key(&entry) {
                 continue;
             }
@@ -205,8 +207,7 @@ impl Indexer {
     pub fn save_file(&mut self, input: SaveInput<'_>) -> Result<PathBuf> {
         let save_fn = self.save_fn.as_ref().ok_or(IoManagerError::NoSaveFn)?;
         let new_path = save_fn(input).map_err(IoManagerError::Save)?;
-        // Remove any stale registry entry for the destination so a rewrite
-        // is treated as fresh.
+        // INVARIANT: Evict any cached entry before re-indexing so in-place rewrites reload from disk.
         self.registry.remove(&new_path);
         self.run_index();
         Ok(new_path)
@@ -236,6 +237,8 @@ impl Indexer {
     ///
     /// Propagates errors from [`Self::save_file`] or [`IoManagerError::Io`] when deleting `old_key`.
     pub fn update_file(&mut self, old_key: &Path, input: SaveInput<'_>) -> Result<PathBuf> {
+        // INVARIANT: Persist the new file before deleting `old_key` so a failed save never
+        // loses existing library data; close SQLite handles before unlinking.
         let new_path = self.save_file(input)?;
         if new_path != old_key {
             if let Some(mut item) = self.registry.remove(old_key) {
@@ -256,6 +259,7 @@ impl Indexer {
     ///
     /// Returns [`IoManagerError::Io`] if deleting the file fails.
     pub fn delete_file(&mut self, key: &Path) -> Result<()> {
+        // INVARIANT: Close any open SQLite handle before removing the file on disk.
         if let Some(mut item) = self.registry.remove(key) {
             item.close();
         }

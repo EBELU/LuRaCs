@@ -563,6 +563,8 @@ impl ThemeManager {
         let builtin_dir = builtin_dir.into();
         let user_dir = user_dir.into();
 
+        // INVARIANT: Precedence is compiled-in < `builtin_dir` < `user_dir`; later
+        // registrations overwrite earlier ones in place while keeping menu slot order.
         let mut registry = ThemeRegistry::with_builtins();
         for err in registry.load_dir(&builtin_dir) {
             tracing::warn!("built-in theme: {err}");
@@ -642,6 +644,7 @@ impl ThemeManager {
             .cloned()
             .ok_or_else(|| ThemeError::UnknownTheme(name.to_string()))?;
         self.current = theme;
+        // INVARIANT: Bump `version` on every active-theme change so retained widgets invalidate caches.
         self.version = self.version.wrapping_add(1);
         self.emit(ThemeManagerEvent::ThemeChanged {
             name: self.current.meta.name.clone(),
@@ -672,6 +675,8 @@ impl ThemeManager {
 
     /// Rescans both theme directories, preserving compiled-in themes and returning any per-file errors.
     pub fn reload(&mut self) -> Vec<ThemeError> {
+        // INVARIANT: Precedence is compiled-in < `builtin_dir` < `user_dir`; later
+        // registrations overwrite earlier ones in place while keeping menu slot order.
         let mut registry = ThemeRegistry::with_builtins();
         let mut errors = registry.load_dir(&self.builtin_dir);
         errors.extend(registry.load_dir(&self.user_dir));

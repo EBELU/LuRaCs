@@ -42,10 +42,6 @@ pub enum RunManagerError {
 /// Convenience result alias for run manager operations.
 pub type Result<T> = std::result::Result<T, RunManagerError>;
 
-// ---------------------------------------------------------------------------
-// Shared state (async + sync)
-// ---------------------------------------------------------------------------
-
 struct DeviceEntry {
     info: DeviceInfo,
     addr_key: String,
@@ -67,6 +63,8 @@ pub struct RunManagerShared {
     event_tx: mpsc::UnboundedSender<RunManagerEvent>,
     cancel: CancelToken,
 
+    // INVARIANT: When acquiring both mutexes, always lock `devices` before `pending_adds`
+    // to prevent lock-order inversion deadlocks.
     /// Connected detectors (metadata, runner handle, and rolling CPS/DR buffers).
     devices: Mutex<HashMap<String, DeviceEntry>>,
     /// Address keys currently in the middle of `connect_device` to prevent duplicate opens.
@@ -123,6 +121,8 @@ impl RunManagerShared {
         let id = self.next_scan_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = watch::channel(false);
         {
+            // INVARIANT: Check `cancel` while holding `ble_scan_cancels` so a scan
+            // racing with `shutdown()` cannot miss cancellation.
             let mut cancels = self.lock_ble_scan_cancels();
             if self.cancel.is_cancelled() {
                 let _ = tx.send(true);
@@ -189,10 +189,11 @@ const fn is_terminal_device_state(state: DeviceState) -> bool {
 
 /// Owns the async `tokio` runtime, connected device runners, GPS handle, and discovery scanners.
 pub struct RunManager {
+    // INVARIANT: Owns the Tokio runtime backing `shared.handle`; kept alive for the
+    // lifetime of `RunManager` and drained explicitly in `shutdown()`.
     _runtime: tokio::runtime::Runtime,
     shared: Arc<RunManagerShared>,
 
-    // ---- Sync-only state ------------------------------------------------
     device_event_rx: mpsc::UnboundedReceiver<DeviceEvent>,
     event_rx: mpsc::UnboundedReceiver<RunManagerEvent>,
     poll_start_time: Instant,
@@ -360,6 +361,8 @@ impl RunManager {
 
     /// Updates the shared [`PollConfig`] used by active device polling loops.
     pub fn set_poll_config(&mut self, cfg: PollConfig) {
+        // NOTE: Shared via `Arc<RwLock<PollConfig>>` with every active `DeviceRunner`, so
+        // live updates take effect on the next poll iteration without reconnecting.
         *self.shared.write_poll_config() = cfg;
     }
 
@@ -397,7 +400,8 @@ impl RunManager {
             });
         }
 
-        // 2. Device events: coalesce backlog SpectrumUpdated / StatusUpdated per device
+        // NOTE: Coalesce backlogged `SpectrumUpdated` / `StatusUpdated` per device to the
+        // latest frame so slow UI ticks cannot fall behind; lifecycle and realtime events stay intact.
         let mut raw_events = Vec::new();
         while let Ok(ev) = self.device_event_rx.try_recv() {
             raw_events.push(ev);
@@ -578,6 +582,8 @@ impl RunManager {
     ///
     /// Returns [`RunManagerError::Gps`] if opening the serial port fails.
     pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
+        // NOTE: Reopening the same port must close the old handle first to release the OS
+        // exclusive lock; switching ports keeps the old GPS alive if opening the new one fails.
         let is_same_port = self.gps.is_some() && self.gps_port.as_deref() == Some(port);
         if is_same_port {
             if let Some(mut old_gps) = self.gps.take() {
@@ -843,6 +849,8 @@ impl RunManager {
                         false
                     }
                 };
+                // NOTE: Forward terminal states even after removal so frontends clear
+                // connecting/stopping indicators.
                 if !present && !is_terminal_device_state(state) {
                     return;
                 }
@@ -962,12 +970,8 @@ impl RunManager {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Async device helpers
-// ---------------------------------------------------------------------------
-// Async device connection & polling
-// ---------------------------------------------------------------------------
-
+// INVARIANT: Bounded shutdown waits at most `DEVICE_SHUTDOWN_TIMEOUT` before aborting
+// a wedged driver task so application exit never hangs.
 async fn shutdown_device_entry(entry: DeviceEntry) -> bool {
     entry.cancel.cancel();
     drop(entry.handle.try_send_command(DeviceCommand::Shutdown));
@@ -1005,6 +1009,8 @@ async fn add_device_async(
     }
 
     let addr_key = address.display_name();
+    // INVARIANT: Check `devices` and `pending_adds` under one critical section to prevent
+    // TOCTOU duplicate opens, then drop both locks before awaiting I/O or zombie cleanup.
     let zombie_entry = {
         let mut devices = shared.lock_devices();
         let mut pending = shared.lock_pending_adds();

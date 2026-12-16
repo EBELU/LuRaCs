@@ -20,6 +20,7 @@ pub fn shift_hue(color: Color, degrees: f32) -> Color {
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let delta = max - min;
+    // NOTE: Skip hue math for achromatic colors (`max == min`) to avoid division by zero.
     if delta <= f32::EPSILON {
         return color;
     }
@@ -112,10 +113,6 @@ impl std::str::FromStr for ColorScheme {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Palettes (identical hex values to the Python)
-// ---------------------------------------------------------------------------
-
 /// Matplotlib tab10-style — first six.
 const MPL: [Color; 6] = [
     Color::from_rgb(0x1f, 0x77, 0xb4), // #1f77b4
@@ -200,6 +197,7 @@ impl ColorRotator {
     ///
     /// Panics if the rotator was constructed via [`Self::from_palette`] with an empty slice.
     pub const fn next_color(&mut self) -> Color {
+        // INVARIANT: Wraps via modulo `palette.len()` while `index` tracks total allocations.
         let c = self.palette[self.index % self.palette.len()];
         self.index += 1;
         c

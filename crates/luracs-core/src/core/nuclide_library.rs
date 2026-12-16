@@ -71,10 +71,6 @@ impl Default for MatchOptions {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Decay chains
-// ---------------------------------------------------------------------------
-
 /// Named decay series `(display_label, root_nuclide_name)`.
 ///
 /// Members are resolved dynamically from `iridium::DecayDb::all().decay_chain_with_isomers(...)`
@@ -174,6 +170,8 @@ impl NuclideLibrary {
 
     /// Looks up a nuclide by canonical [`NuclideId`], preferring any runtime override over the embedded DB.
     pub fn get_nuclide(&self, id: NuclideId) -> Option<NuclideView<'_>> {
+        // INVARIANT: User JSON overrides always shadow embedded `iridium::DecayDb` records
+        // for the same `NuclideId`.
         if let Some(custom) = self.overrides.get(&id) {
             return Some(NuclideView::Custom(custom));
         }
@@ -355,6 +353,7 @@ impl NuclideLibrary {
 
         let (_, parent, closest) = best?;
         let e_val = closest.energy_kev.value;
+        // NOTE: Match 511 keV within `rtol = 1e-5, atol = 1e-8` to normalize positron annihilation lines.
         if (e_val - 511.0).abs() <= 1e-5f64.mul_add(511.0, 1e-8) {
             return Some(Emission::annihilation());
         }
@@ -426,10 +425,6 @@ impl NuclideLibrary {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Matching helpers
-// ---------------------------------------------------------------------------
-
 fn custom_emission_summaries(custom: &CustomNuclide) -> impl Iterator<Item = EmissionSummary> + '_ {
     custom.emissions.iter().filter_map(|em| {
         let e = em.energy_kev.as_ref()?;
@@ -471,14 +466,12 @@ fn match_score(e: EmissionSummary, target_energy: f64, weight_by_intensity: bool
     if !intensity.is_finite() {
         return None;
     }
+    // NOTE: Floor intensity fraction at 1e-6 to avoid division by zero on trace/zero-intensity lines.
     let frac = (intensity * 0.01).max(1e-6);
     Some((dist + 0.5) / frac.powf(0.35))
 }
 
-// ---------------------------------------------------------------------------
-// Emission hash key
-// ---------------------------------------------------------------------------
-
+// NOTE: Quantizes energy and intensity to micro-units (1e-6) so float emissions can serve as HashMap keys.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 struct EmissionKey {
     parent: Option<NuclideId>,

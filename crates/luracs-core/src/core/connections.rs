@@ -89,6 +89,8 @@ impl UsbDeviceKind {
             Self::Auto => match identify_usb_device(vendor_id, product_id, product_name)? {
                 DeviceKind::Radiacode => Some(Self::Radiacode),
                 DeviceKind::DigiBase => {
+                    // NOTE: `identify_usb_device` collapses digiBASE and digiBASE-RH into
+                    // `DeviceKind::DigiBase`; require both ORTEC VID and RH PID to distinguish them.
                     if vendor_id == luracs_clients::devices::digibase::VENDOR_ID
                         && product_id == luracs_clients::devices::digibase::PRODUCT_ID_RH
                     {
@@ -204,6 +206,8 @@ pub fn resolve_connection_command(
                 BleDeviceKind::Raysid => DeviceKind::Raysid,
                 BleDeviceKind::Auto => return Ok(None),
             };
+            // NOTE: Recent BLE/network targets are UI preferences persisted immediately on
+            // `core.settings` (`RwLock`) before the resulting `AppCommand` is dispatched.
             core.settings
                 .write_settings()
                 .connections

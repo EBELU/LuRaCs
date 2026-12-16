@@ -87,6 +87,7 @@ pub fn spectrum_data_from_wrapped(
         live_time,
         real_time: spectrum.real_time,
         avg_dose_rate: None,
+        // NOTE: Floor live_time at 1.0 s to avoid division by zero on freshly reset spectra.
         avg_cps: Some(total / live_time.max(1.0)),
         start_date: Some(start),
         end_date: Some(end),
@@ -329,7 +330,6 @@ impl SpectrumManager {
         let mut new_spect = Spectrum::new(channels, name.to_string());
         new_spect.connection = device.map(str::to_string);
 
-        // Assign foreground and background colors.
         let (fg_clr, bkg_clr) = self.color_rotation.get_color_pair();
         new_spect.color_foreground = fg_clr;
         new_spect.color_background = bkg_clr;
@@ -337,7 +337,6 @@ impl SpectrumManager {
         self.spectrum_registry.insert(name.to_string(), new_spect);
         self.emit(SpectrumManagerEvent::SpectrumCreated(name.to_string()));
 
-        // Attach instrument-provided calibration if desired.
         if load_calibration_from_instrument {
             let coeffs_opt = self
                 .spectrum_registry
@@ -417,6 +416,8 @@ impl SpectrumManager {
             ForegroundInput::Raw(sd) => (sd, None),
         };
 
+        // NOTE: Apply device-supplied calibration only while uncalibrated so user or library
+        // calibrations are not overwritten on subsequent live polls.
         let needs_calibration = {
             let spec = self.spectrum_registry.get(name).unwrap();
             !spec.calibrated && calib_coeff.is_some()
@@ -504,7 +505,8 @@ impl SpectrumManager {
         self.spectrum_registry
             .insert(new_name.to_string(), spectrum);
 
-        // Post-rename event sequence: removed(old) -> created(new) -> updated(new) -> renamed(old -> new).
+        // INVARIANT: Emit removed(old) -> created(new) -> updated(new) -> renamed(old -> new)
+        // so listeners that only track create/remove stay consistent.
         self.emit(SpectrumManagerEvent::SpectrumRemoved(
             current_name.to_string(),
         ));

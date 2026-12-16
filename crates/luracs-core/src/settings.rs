@@ -597,6 +597,8 @@ impl Paths {
     /// resolved, or [`SettingsError::Io`] if directory creation fails.
     pub fn with_overrides(ov: PathOverrides) -> SettingsResult<Self> {
         let base = ov.base.unwrap_or_else(runtime_base);
+        // INVARIANT: By default both `config` and `appdata` resolve to the same unified
+        // per-user root (`~/.config/luracs` on Linux, or `APP_DATA_ROOT_OVERRIDE` on mobile).
         let config = match ov.config {
             Some(p) => ensure_dir(p)?,
             None => user_base_dir()?,
@@ -686,8 +688,6 @@ impl Paths {
         self.spectrum_library = self.appdata.join("spectrum_library");
         self.spectrogram_library = self.appdata.join("spectrogram_library");
         self.roi_library = self.appdata.join("roi_library");
-        // BUG FIX vs Python: `datalog_library` was only set in `set_appdata`,
-        // so the initial paths never had it.
         self.datalog_library = self.appdata.join("datalog_library");
         self.unique_instrument_library = self.appdata.join("unique_instrument_library");
         self.generic_instrument_library = self.appdata.join("generic_instrument_library");
@@ -701,6 +701,7 @@ static APP_DATA_ROOT_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLoc
 
 /// Overrides the per-user application data root directory (used on Android where `$HOME`/XDG is unavailable).
 pub fn set_app_data_root(path: PathBuf) {
+    // NOTE: `OnceLock::set` is write-once; callers must invoke this before `Paths::new()`.
     drop(APP_DATA_ROOT_OVERRIDE.set(path));
 }
 
@@ -1147,10 +1148,6 @@ impl SettingsBuilder {
         Ok(settings)
     }
 }
-
-// ===========================================================================
-// Generic field updater
-// ===========================================================================
 
 fn update_field<T>(
     target: &mut T,

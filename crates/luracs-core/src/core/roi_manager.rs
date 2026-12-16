@@ -418,7 +418,6 @@ impl RoiManager {
             return;
         }
 
-        // Clear the resolved ROI from every spectrum.
         for spec in spectra.values_mut() {
             spec.remove_roi(tag);
         }
@@ -473,7 +472,6 @@ impl RoiManager {
         patch: RoiSettingsPatch,
         optimizer_use_chi2_weight: bool,
     ) {
-        // Apply to the source ROI
         let Some(source) = self.roi_registry.get_mut(tag) else {
             return;
         };
@@ -499,7 +497,6 @@ impl RoiManager {
             source.weighting = v;
         }
 
-        // Find the group (may be the singleton).
         let group = self
             .roi_groupings
             .iter()
@@ -507,8 +504,7 @@ impl RoiManager {
             .cloned()
             .unwrap_or_else(|| HashSet::from([tag.to_string()]));
 
-        // Propagate the shared fields to the rest of the group.
-        // (`fit_type`, `bkg_type`, `weighting`, `bkg_est_channels`.)
+        // INVARIANT: Keep group-shared fitting fields identical across all overlapping siblings.
         let snapshot = self
             .roi_registry
             .get(tag)
@@ -527,10 +523,8 @@ impl RoiManager {
             }
         }
 
-        // Recompute overlap groupings in case `merge` or `fit_type` changed.
         self.roi_groupings = self.calculate_roi_groups();
 
-        // Re-eval the whole group.
         for t in &group {
             self.update_roi(spectra, None, Some(t), optimizer_use_chi2_weight);
         }
@@ -688,7 +682,6 @@ impl RoiManager {
                     continue;
                 }
 
-                // Owner check.
                 match self.roi_registry.get(tag) {
                     Some(r) => {
                         if let Some(o) = &r.owner_spectrum
@@ -700,7 +693,6 @@ impl RoiManager {
                     None => continue,
                 }
 
-                // Find and evaluate its group.
                 let group = match self.roi_groupings.iter().find(|g| g.contains(tag)).cloned() {
                     Some(g) => g,
                     None => continue,
@@ -713,8 +705,8 @@ impl RoiManager {
     /// Updates an ROI's bounds without triggering a refit (used during interactive dragging).
     pub fn set_roi_bound_raw(&mut self, tag: &str, bounds: (f64, f64)) {
         if let Some(r) = self.roi_registry.get_mut(tag) {
-            // Enforce lower < upper so the group calculation doesn't see
-            // inverted bounds mid-drag.
+            // INVARIANT: Keep `roi_bound.0 <= roi_bound.1` so sweep-line overlap grouping
+            // never sees inverted intervals mid-drag.
             let (lo, hi) = (bounds.0.min(bounds.1), bounds.0.max(bounds.1));
             r.roi_bound = (lo, hi);
         }
@@ -771,7 +763,6 @@ impl RoiManager {
                     continue;
                 }
 
-                // Owner check.
                 match self.roi_registry.get(tag) {
                     Some(r) => {
                         if let Some(o) = &r.owner_spectrum
@@ -783,12 +774,11 @@ impl RoiManager {
                     None => continue,
                 }
 
-                // Find and evaluate its group.
                 let group = match self.roi_groupings.iter().find(|g| g.contains(tag)).cloned() {
                     Some(g) => g,
                     None => continue,
                 };
-                // FIX vs Python: mark the *whole* group as updated.
+                // INVARIANT: Mark the entire group visited so overlapping siblings are not refit twice.
                 updated.extend(group.iter().cloned());
                 self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
             }
@@ -805,8 +795,8 @@ impl RoiManager {
         };
         let fg_live_time = effective_live_time(fg_ref);
 
-        // Materialize group members in deterministic ascending-bound order
-        // (`HashSet` iteration order is randomized across instances).
+        // INVARIANT: Sort group members deterministically by bounds then tag because `HashSet`
+        // iteration order is randomized and affects multi-peak initial guesses.
         let mut roi_list: Vec<&Roi> = roi_group
             .iter()
             .filter_map(|t| self.roi_registry.get(t))
@@ -832,8 +822,8 @@ impl RoiManager {
             .map(|b| b.0.max(b.1))
             .fold(f64::NEG_INFINITY, f64::max);
 
-        // Group-wide settings come from the first member (Python does the
-        // same; propagation keeps them identical).
+        // INVARIANT: All members of a merged group share `fit_type`, `bkg_type`,
+        // `bkg_est_channels`, and `weighting` (maintained by `update_roi_settings`).
         let first = roi_list[0];
         let fit_type = first.fit_type;
 
@@ -867,15 +857,14 @@ impl RoiManager {
         };
         let x_axis: Vec<f64> = spectrum.x_axis.to_vec();
 
-        // Per-ROI counts.
         let per_counts: Vec<f64> = bounds
             .iter()
             .map(|&(lo, hi)| get_roi_counts(&y_axis, &x_axis, lo, hi))
             .collect();
         let total = get_roi_counts(&y_axis, &x_axis, group_min, group_max);
 
-        // Fit only if there is enough signal and the user asked for one.
-        // PoissonCash handles sparse trace peaks down to 8 total counts.
+        // NOTE: Gate fitting on minimum group counts (8 for PoissonCash trace peaks,
+        // 32 for chi-square) to avoid unstable fits on empty or noise-only regions.
         let min_counts = if first.weighting == RoiWeighting::PoissonCash {
             8.0
         } else {
@@ -956,6 +945,8 @@ impl RoiManager {
                 (Some(lo), Some(hi)) => (lo, hi),
                 _ => roi.roi_bound,
             };
+            // NOTE: Key by exact `f64` bit-pattern so sibling ROIs from the same merged fit
+            // share one continuum evaluation without floating-point hashing ambiguity.
             let key = (x_min.to_bits(), x_max.to_bits());
             let entry = groups.entry(key).or_insert_with(|| GroupAcc {
                 x_min,
@@ -1027,6 +1018,8 @@ impl RoiManager {
                 .unwrap_or_default();
             return Some((Some(fg.clone()), fg));
         }
+        // NOTE: `get_bkg_sub(false)` returns rate-subtracted CPS; scale by `fg_live_time`
+        // to recover live-time-scaled net counts.
         let bkg_sub: Vec<f64> = spectrum
             .get_bkg_sub(false)?
             .iter()
@@ -1069,6 +1062,8 @@ impl RoiManager {
 
         let bkg_est_channels = first.bkg_est_channels.max(0) as usize;
         let bg = bg_y_axis.as_deref().zip(bg_live);
+        // NOTE: `Stepped` continua and `PoissonCash` weighting require joint peak+continuum
+        // optimization because flank-locked continua cannot model the erfc step or Poisson likelihood.
         let continuum_mode = match (first.bkg_type, first.weighting) {
             (BkgType::Stepped, _) | (_, RoiWeighting::PoissonCash) => ContinuumMode::Joint,
             _ => ContinuumMode::FlankLocked,
@@ -1148,10 +1143,6 @@ impl RoiManager {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn effective_live_time(data: &SpectrumData) -> f64 {
     if data.live_time > 0.0 {

@@ -143,6 +143,7 @@ impl<T> BoundedDeque<T> {
 
     /// Appends `value` to the back, evicting oldest elements from the front if full.
     pub fn push(&mut self, value: T) {
+        // INVARIANT: Keeps `self.inner.len() <= self.capacity` (for `capacity > 0`).
         while self.inner.len() >= self.capacity {
             self.inner.pop_front();
         }
@@ -508,8 +509,8 @@ impl Spectrogram {
             self.state = SpectrogramState::Paused;
         } else {
             self.state = SpectrogramState::Active;
-            // Force the next received spectrum to be treated as the first
-            // diff baseline (avoids a huge bogus diff after a pause).
+            // INVARIANT: Clear `latest_spectrum` on resume so the next packet establishes a
+            // fresh diff baseline instead of producing a post-pause count spike.
             self.buffers.latest_spectrum = None;
         }
     }
@@ -563,7 +564,8 @@ impl Spectrogram {
 
         let new_ts = package.timestamp;
 
-        // Gate on rounded timestamp difference (Python's banker's rounding).
+        // NOTE: Gate on banker's-rounded timestamps so small poll jitter around
+        // `save_interval` does not skip or double-record rows.
         let gate = (self.buffers.latest_timestamp + self.save_interval).round_ties_even();
         if new_ts.round_ties_even() < gate {
             return Ok(());
@@ -575,7 +577,6 @@ impl Spectrogram {
 
         let processed = self.process_spectrum(&spectrum)?;
 
-        // Accumulate.
         match &mut self.buffers.accumulated_spectrum {
             Some(acc) => {
                 if acc.len() != processed.len() {
@@ -602,23 +603,22 @@ impl Spectrogram {
         self.buffers.dose_rate_queue.push(avg_dr);
         self.buffers.duration += dt;
         if self.buffers.dose_rate != 0.0 {
+            // NOTE: Convert dose rate from uSv/h to uSv via `dt / 3600.0`.
             self.buffers.accumulated_dose_estimate =
                 (avg_dr / 3600.0).mul_add(dt, self.buffers.accumulated_dose_estimate);
         }
 
-        // Emit snapshot BEFORE persistence so the UI updates promptly.
+        // NOTE: Enqueue the UI snapshot before SQLite persistence so renderers update promptly.
         let snapshot = self.build_snapshot(Some(processed.clone()), Some(dt));
         self.events.push_back(SpectrogramEvent::DataUpdated {
             db_name: self.db_name.clone(),
             data: snapshot,
         });
 
-        // Persist row + refresh summary.
         let meta = self.build_meta(package);
         self.insert_spectrogram(new_ts, avg_cps, avg_dr, &processed, meta)?;
         self.update_summary(new_ts)?;
 
-        // Reset per-interval accumulators.
         self.buffers.received_values = 0;
         self.buffers.cps = 0.0;
         self.buffers.dose_rate = 0.0;
@@ -651,9 +651,7 @@ impl Spectrogram {
             latest_spectrum: latest_spectrum.or_else(|| self.buffers.accumulated_spectrum.clone()),
             spectrogram: self.buffers.spectrum_view_queue.to_vec(),
             timestamp_deque: self.buffers.timestamp_queue.to_vec(),
-            // Python's fallback is 0 (new mode) or 1 (resume). Both are
-            // sentinels meaning "no recent delta"; we use 0 for both and
-            // document the deviation.
+            // NOTE: `0.0` is the sentinel for "no newly recorded delta" on refresh/resume snapshots.
             time_delta: time_delta.unwrap_or(0.0),
             estimated_dose: self.buffers.accumulated_dose_estimate,
             status: self.state,
@@ -663,6 +661,8 @@ impl Spectrogram {
         })
     }
     fn init_database(&self) -> Result<()> {
+        // INVARIANT: `header` and `summary` are singleton rows (`CHECK (id = 1)`); `avg_cps`,
+        // `avg_dr`, and `temperature` in `spectrogram` are stored as fixed-point milli-units (* 1000).
         self.connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS header (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -741,7 +741,6 @@ impl Spectrogram {
         self.init_database()
     }
     fn load_from_db(&mut self) -> Result<()> {
-        // Header
         let (created, device_id, channels, calibration, concat, save_interval, _meta): (
             f64,
             String,
@@ -784,7 +783,6 @@ impl Spectrogram {
             _ => Vec::new(),
         };
 
-        // Summary
         let summary: Option<SummaryRow> = self
             .connection
             .query_row(
@@ -806,7 +804,6 @@ impl Spectrogram {
             self.buffers.latest_timestamp = last_update.unwrap_or(0.0);
         }
 
-        // Recent rows for the view buffer.
         let limit = self.buffers.spectrum_view_queue.capacity() as i64;
         let mut stmt = self.connection.prepare(
             "SELECT timestamp, avg_cps, avg_dr, latitude, longitude, spectrum, meta
@@ -828,13 +825,14 @@ impl Spectrogram {
             })?
             .collect::<std::result::Result<_, _>>()?;
 
-        // Python iterates `reversed(rows)` — restore oldest-to-newest so
-        // pushes preserve chronological order.
+        // INVARIANT: Query returns newest-first (`ORDER BY timestamp DESC`); reverse before
+        // pushing so all rolling deques stay in chronological oldest-to-newest order.
         for (ts, avg_cps, avg_dr, lat, lon, spec_blob, _meta) in rows.into_iter().rev() {
             let counts = decompress_spectrum(&spec_blob, self.spect_channels)?;
             let spectrum: Array1<f64> = Array1::from_iter(counts.into_iter().map(|v| v as f64));
             self.buffers.spectrum_view_queue.push(spectrum);
             self.buffers.timestamp_queue.push(ts);
+            // NOTE: Rescale persisted fixed-point milli-units back to CPS and uSv/h.
             self.buffers.count_rate_queue.push(avg_cps as f64 / 1000.0);
             let dr = avg_dr.map(|v| v as f64 / 1000.0).unwrap_or(f64::NAN);
             self.buffers.dose_rate_queue.push(dr);
@@ -1007,10 +1005,6 @@ impl Spectrogram {
         Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn now_secs() -> f64 {
     SystemTime::now()

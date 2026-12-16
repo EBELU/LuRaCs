@@ -341,13 +341,11 @@ impl InstrumentLibrary {
         key: &str,
         updates: Map<String, Value>,
     ) -> InstrumentLibraryResult<()> {
-        // Build the change list before consuming `updates`
         let changes: Vec<String> = updates
             .iter()
             .map(|(k, v)| format!("{}={}", k, v))
             .collect();
 
-        // Apply atomically, then clone out for the event
         let instrument_clone: Instrument = {
             let instrument = self
                 .registry
@@ -545,10 +543,6 @@ impl InstrumentLibrary {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Generic JSON round-trip updater
-// ---------------------------------------------------------------------------
-
 fn update_via_json<T>(target: &mut T, updates: Map<String, Value>) -> InstrumentLibraryResult<()>
 where
     T: Serialize + serde::de::DeserializeOwned,
@@ -560,14 +554,13 @@ where
         )))
     })?;
 
-    // Validate every key up front (atomic)
+    // INVARIANT: Validate every key up front so an unknown field leaves `target` untouched.
     for k in updates.keys() {
         if !obj.contains_key(k) {
             return Err(InstrumentLibraryError::UnknownField { field: k.clone() });
         }
     }
 
-    // Apply
     for (k, v) in updates {
         obj.insert(k, v);
     }

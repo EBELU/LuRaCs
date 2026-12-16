@@ -100,6 +100,8 @@ impl EventDispatcher {
         settings: &SharedSettings,
         commands: impl IntoIterator<Item = AppCommand>,
     ) -> Vec<AppEvent> {
+        // INVARIANT: Drop the `settings` read guard before dispatching commands or events
+        // because downstream handlers acquire `write_settings()` on the same `RwLock`.
         let (use_chi2, max_iter, tolerance, load_calibration) = {
             let s = settings.read_settings();
             (
@@ -169,19 +171,20 @@ impl EventDispatcher {
             return Vec::new();
         }
 
-        // 3. Dispatch this frame's event batch once (no in-frame cascade).
+        // INVARIANT: Dispatch this frame's batch once with no in-frame cascade; follow-up events
+        // emitted during handling are deferred to the next frame to prevent infinite event loops.
         let current_batch: Vec<AppEvent> = self.event_inbox.drain(..).collect();
 
         for ev in &current_batch {
             tracing::trace!(target: "luracs::events", event = ?ev, "dispatching event");
 
-            // IO manager handles file-index instrument additions and discovered instruments
+            // INVARIANT: Fan-out order is load-bearing: `io_mgr` registers instruments before
+            // `spectrum_mgr` attaches them, and `spectrum_mgr` updates spectra before `roi_mgr` refits.
             io_mgr.handle_event(ev);
 
-            // Spectrum manager ingests device / spectrum command events
             spectrum_mgr.handle_event(ev, load_calibration);
 
-            // Attach matching library instrument when a new device spectrum is created
+            // Attach matching library instrument when a new device spectrum is created.
             if let AppEvent::Spectrum(SpectrumManagerEvent::SpectrumCreated(name)) = ev
                 && let Some(dev) = spectrum_mgr
                     .get_spectrum(name)
@@ -208,13 +211,11 @@ impl EventDispatcher {
                 }
             }
 
-            // ROI manager ingests ROI commands and spectrum lifecycle events
             roi_mgr.handle_event(ev, &mut spectrum_mgr.spectrum_registry, use_chi2);
 
-            // Spectrogram manager ingests device/GPS updates
             spectrogram_mgr.handle_event(ev);
 
-            // Propagate live Scanning settings changes to RunManager's PollConfig
+            // Propagate live Scanning settings changes to RunManager's PollConfig.
             if let AppEvent::Settings(SettingsEvent::SettingChanged(change)) = ev
                 && change.category == Category::Scanning
             {
@@ -225,7 +226,6 @@ impl EventDispatcher {
                 });
             }
 
-            // Theme persistence
             if let AppEvent::Theme(ThemeManagerEvent::ThemeChanged { name }) = ev {
                 let mut s = settings.write_settings();
                 if let Err(e) = s.update(
@@ -722,6 +722,7 @@ fn select_background_target(
         .filter(|(_, s)| s.channels == channels)
         .map(|(k, s)| (k, s.show_in_plot))
         .collect();
+    // NOTE: Prefer plotted spectra over hidden ones, breaking ties deterministically by name.
     candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     candidates.first().map(|(name, _)| (*name).clone())
 }
@@ -827,6 +828,8 @@ fn export_spectrogram_to_spectrum(
     let raw_coeffs = sp.calibration_coeff();
     let concat = sp.concat_factor().max(1);
     let step = concat as f64;
+    // NOTE: Rescale descending polynomial coefficients from raw device channels to concatenated
+    // spectrogram bins: E(k) = sum_i c_i * (concat * k)^(deg - i).
     let effective_coeffs: Vec<f64> = if !raw_coeffs.is_empty() {
         let deg_max = raw_coeffs.len() - 1;
         raw_coeffs

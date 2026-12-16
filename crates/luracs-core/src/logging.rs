@@ -80,6 +80,7 @@ impl LogBuffer {
             .messages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // INVARIANT: Evict oldest lines before pushing so `buf.len() <= self.capacity` (for `capacity > 0`).
         while buf.len() >= self.capacity {
             buf.pop_front();
         }
@@ -221,6 +222,7 @@ impl<S: Subscriber> Layer<S> for FileLayer {
         }
         line.push('\n');
         if let Ok(mut guard) = self.0.lock() {
+            // NOTE: Open `<temp_dir>/luracs.log` lazily so file logging can be toggled at runtime.
             if guard.is_none() {
                 *guard = std::fs::OpenOptions::new()
                     .create(true)

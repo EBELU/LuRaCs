@@ -248,6 +248,8 @@ impl IoManager {
 
     /// Drains startup file-index events and populates the unique and generic instrument libraries.
     pub fn load_indexed_instruments(&mut self) {
+        // NOTE: Startup indexing populates `file_index` before the event loop begins; drain
+        // those initial `ItemAdded` events here so instrument libraries are warm on frame 0.
         for ev in self.file_index.drain_events() {
             if let FileIndexEvent::ItemAdded { which, path } = ev {
                 match which {

@@ -114,7 +114,7 @@ impl SpectrogramManager {
             for ev in events {
                 match ev {
                     SpectrogramEvent::Started { .. } => {
-                        // Handled in add_spectrogram.
+                        // NOTE: `Started` is already emitted synchronously by `add_spectrogram`.
                     }
                     SpectrogramEvent::DataUpdated { db_name, data } => {
                         if let Err(e) = self.receive_buffer(&db_name, &data) {
@@ -415,7 +415,6 @@ impl SpectrogramManager {
             .ok_or_else(|| SpectrogramManagerError::MissingEnergyAxis(logger_name.to_string()))?
             .clone();
 
-        // Validate shapes once.
         let expected_cols = eaxis.len();
         for row in &buffer.spectrogram {
             if row.len() != expected_cols {
@@ -428,7 +427,6 @@ impl SpectrogramManager {
         }
         let n_rows = buffer.spectrogram.len();
 
-        // ---- Per-ROI counts (only if ROIs exist) ------------------------
         let counts: Arc<HashMap<String, Vec<f64>>> = if !self.roi_registry.is_empty() {
             let mut results: HashMap<String, Vec<f64>> =
                 HashMap::with_capacity(self.roi_registry.len());
@@ -440,7 +438,7 @@ impl SpectrogramManager {
 
                 let mut series = Vec::with_capacity(n_rows);
                 if i0 >= i1 {
-                    // Empty energy window — Python gives zeros, not an error.
+                    // NOTE: An ROI outside the calibrated energy range yields zeros rather than an error.
                     series.resize(n_rows, 0.0);
                 } else {
                     for row in &buffer.spectrogram {
@@ -460,7 +458,6 @@ impl SpectrogramManager {
             Arc::new(HashMap::new())
         };
 
-        // ---- Map buffer ------------------------------------------------
         let mapping_buffer = MappingBuffer {
             timestamps: buffer.timestamp_deque.clone(),
             gps: buffer.gps_queue.clone(),
@@ -486,6 +483,8 @@ pub fn energy_axis_from_calibration(
     channels: usize,
     concat_factor: usize,
 ) -> Array1<f64> {
+    // NOTE: Each concatenated bin `i` maps to raw channel `i * concat_factor` when
+    // evaluating the device calibration polynomial.
     let step = concat_factor.max(1) as f64;
     if coeffs.is_empty() {
         return Array1::from_iter((0..channels).map(|i| i as f64 * step));

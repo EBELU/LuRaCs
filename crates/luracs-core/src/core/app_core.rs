@@ -143,6 +143,8 @@ impl AppCore {
 
     /// Runs one frontend-synchronized tick: drains frontend commands, steps all managers, and delivers events back.
     pub fn tick<F: Frontend>(&mut self, frontend: &mut F) {
+        // INVARIANT: Drain commands and step managers before `handle_events` so frontends
+        // always observe post-command state through the read-only `&AppCore` borrow.
         let cmds = frontend.drain_commands();
         let events = self.step_with_commands(cmds);
         frontend.handle_events(self, &events);

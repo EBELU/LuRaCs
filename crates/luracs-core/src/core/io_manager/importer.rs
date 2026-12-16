@@ -108,8 +108,7 @@ impl Importer {
                 .and_then(|s| s.to_str())
                 .map(|s| s.to_ascii_lowercase());
 
-            // `.db` files are spectrogram databases, regardless of what filter
-            // the caller passed. Route them to the spectrogram importer.
+            // NOTE: `.db` files are always spectrogram databases regardless of the caller's filter.
             if ext.as_deref() == Some("db") {
                 if let Some(name) = self.import_spectrogram(path, appdata_spectrogram_library) {
                     out.push(ImportOutcome::Spectrogram(name));

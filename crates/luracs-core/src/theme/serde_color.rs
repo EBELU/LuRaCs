@@ -21,6 +21,7 @@ pub mod c {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         let [r, g, b, a] = color.to_array();
+        // NOTE: Emit `#rrggbb` for opaque colors (`a == 255`) and `#rrggbbaa` otherwise.
         if a == 255 {
             serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}"))
         } else {
@@ -80,6 +81,7 @@ pub mod vec {
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Vec<Color>, D::Error> {
+        // NOTE: Uses `Color`'s native `[u8; 4]` deserializer; hex strings are handled by `c` and `opt`.
         Vec::<Color>::deserialize(deserializer)
     }
 }
