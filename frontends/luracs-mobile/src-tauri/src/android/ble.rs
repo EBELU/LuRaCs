@@ -76,6 +76,8 @@ impl BleBackend for KotlinBleBackend {
         let (tx, rx) = mpsc::channel(128);
         let pump_app = self.app.clone();
 
+        // NOTE: Poll Kotlin's GATT notification queue in 250 ms blocking slices off the async
+        // worker pool so disconnects are observed promptly without starving Tokio threads.
         tokio::spawn(async move {
             loop {
                 let app_clone = pump_app.clone();
@@ -115,6 +117,7 @@ impl BleBackend for KotlinBleBackend {
         _cancel: watch::Receiver<bool>,
     ) -> Result<Vec<BleDeviceInfo>, String> {
         let app = self.app.clone();
+        // NOTE: Clamp scan window to 0.5–15 s to stay within Android's BLE scan rate-limit window.
         let ms = duration.as_millis().clamp(500, 15_000) as u64;
         let devices = tokio::task::spawn_blocking(move || {
             app.luracs_android()

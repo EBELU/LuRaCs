@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::http::{Method, Request, Response, StatusCode, Uri, header, response::Builder};
 
-const MAX_PMTILES_RANGE_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB safety cap per single HTTP range
+// NOTE: Cap each Range/GET response at 16 MiB to bound WebView IPC memory on mobile.
+const MAX_PMTILES_RANGE_BYTES: u64 = 16 * 1024 * 1024;
 const EXPOSE_HEADERS: &str = "Content-Range, Content-Length, Accept-Ranges";
 const PMTILES_V3_MAGIC: &[u8; 8] = b"PMTiles\x03";
 const PMTILES_V3_HEADER_LEN: usize = 127;
@@ -123,6 +124,7 @@ pub fn probe_pmtiles_file(path: &Path, name: &str) -> Result<PmtilesHeaderInfoDt
             arr.copy_from_slice(&header[offset..offset + 4]);
             i32::from_le_bytes(arr)
         };
+        // NOTE: PMTiles v3 stores WGS84 bounds/center as signed 1e-7 degree integers (bytes 102..127).
         let min_lon = f64::from(i32_at(102)) * 1e-7;
         let min_lat = f64::from(i32_at(106)) * 1e-7;
         let max_lon = f64::from(i32_at(110)) * 1e-7;
@@ -241,6 +243,8 @@ pub fn sanitize_archive_filename(raw: &str) -> String {
 /// ```
 pub fn parse_byte_range(range_header: &str, total_len: u64) -> Option<(u64, u64)> {
     let spec = range_header.strip_prefix("bytes=")?;
+    // NOTE: Only single byte ranges are served (PMTiles clients never request multipart ranges);
+    // end is clamped to `total_len - 1` per RFC 9110.
     let first_range = spec.split(',').next()?.trim();
     let (start_str, end_str) = first_range.split_once('-')?;
 
@@ -311,6 +315,8 @@ pub fn resolve_pmtiles_path(pmtiles_dir: &Path, uri: &Uri) -> Option<PathBuf> {
         host
     };
 
+    // INVARIANT: Sandbox resolved paths strictly beneath `pmtiles_dir`; percent-decode each
+    // segment before rejecting `.`, `..`, separators, `:`, and NUL to block encoded traversal.
     let mut out = pmtiles_dir.to_path_buf();
     let mut pushed = false;
     for raw_part in rel.split('/') {

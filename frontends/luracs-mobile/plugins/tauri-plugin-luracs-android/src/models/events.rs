@@ -27,6 +27,7 @@ pub struct UsbAttachmentEvent {
     pub is_supported_detector: bool,
 }
 
+// NOTE: Dual camelCase/snake_case aliases keep deserialization compatible with Kotlin `JSObject` payloads.
 /// Batch of buffered Android platform events drained on startup or resume.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

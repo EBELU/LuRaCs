@@ -44,7 +44,8 @@ pub use state::MobileState;
 /// Panics if Tauri fails to build the application from its compile-time context.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    drop(rustls::crypto::ring::default_provider().install_default());
+    // INVARIANT: Install the process-wide rustls crypto provider before any TLS client initializes.
+    drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let log_buffer = luracs_core::logging::init_logging(cfg!(debug_assertions))
         .unwrap_or_else(|_| Arc::new(LogBuffer::new(4096)));
     tracing::info!(
@@ -95,7 +96,7 @@ pub fn run() {
             pmtiles::handle_request(&dir, request)
         })
         .invoke_handler(tauri::generate_handler![
-            // Existing 15 Phase-0 commands (backward compatible)
+            // Legacy Phase-0 commands kept for backward compatibility
             commands::system::get_app_info,
             commands::system::ping_kotlin_bridge,
             commands::devices::list_usb_devices,

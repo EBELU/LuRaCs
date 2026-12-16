@@ -21,7 +21,7 @@ use crate::dto::{ExportModeDto, ExportResultDto};
 ///
 /// Returns an error message if the directory cannot be created.
 pub fn staging_export_dir(app_data_dir: &Path) -> Result<PathBuf, String> {
-    // Stage under `<app_data_dir>/cache/exports` so paths reside inside Android's
+    // INVARIANT: Stage under `<app_data_dir>/cache/exports` so paths reside inside Android's
     // `Context.cacheDir` (`<cache-path>` in `luracs_file_paths.xml`) for `FileProvider`.
     let dir = app_data_dir.join("cache").join("exports");
     std::fs::create_dir_all(&dir)

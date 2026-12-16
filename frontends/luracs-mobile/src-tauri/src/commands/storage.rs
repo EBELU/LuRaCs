@@ -1259,6 +1259,8 @@ fn parse_rctrk_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
     }
 
     fn parse_rctrk_timestamp(ts_col: Option<&str>, time_col: Option<&str>) -> f64 {
+        // NOTE: RadiaCode `.rctrk` exports timestamps as Windows FILETIME (100-ns ticks
+        // since 1601-01-01, > 1e16); smaller values are already Unix seconds.
         const FILETIME_UNIX_DIFF_SECS: f64 = 11_644_473_600.0;
         if let Some(ts) = ts_col
             .and_then(|s| s.parse::<f64>().ok())
@@ -1270,7 +1272,7 @@ fn parse_rctrk_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
                 ts
             };
         }
-        // The zone-less `Time` column is interpreted as UTC (matches earlier behaviour).
+        // NOTE: Interpret the zone-less `Time` column as UTC.
         if let Some(dt) = time_col.and_then(luracs_domain::datetime::parse_lenient) {
             return dt.timestamp().as_second() as f64;
         }
