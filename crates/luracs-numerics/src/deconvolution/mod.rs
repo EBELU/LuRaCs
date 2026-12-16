@@ -1,3 +1,5 @@
+//! Iterative spectrum deconvolution and sparse detector response matrices.
+
 pub mod csr;
 pub mod ml_em;
 pub mod process_matrix;

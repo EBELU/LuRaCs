@@ -1,6 +1,12 @@
+//! One-dimensional Gaussian smoothing kernel and filter.
+
 use super::edge::EdgeMode;
 use super::simple::correlate1d;
 
+/// Smooths `signal` with a normalized 1-D Gaussian kernel of width `window_size` and standard deviation `sigma`.
+///
+/// Returns an empty `Vec` if `signal` is empty, `window_size` is zero or even, or
+/// `sigma` is non-positive or non-finite.
 pub fn gaussian_filter_1d(
     signal: &[f64],
     window_size: usize,
@@ -11,10 +17,14 @@ pub fn gaussian_filter_1d(
         return Vec::new();
     };
 
-    // Symmetric kernel: correlate1d skips cloning and reversing `kernel`
+    // NOTE: Gaussian kernels are even-symmetric, so correlation equals convolution
+    // without allocating a reversed copy.
     correlate1d(signal, &kernel, edge_mode)
 }
 
+/// Builds a normalized 1-D Gaussian kernel of length `window_size` with standard deviation `sigma`.
+///
+/// Returns `None` if `window_size` is zero or even, or if `sigma` is non-positive or non-finite.
 pub fn gaussian_kernel(window_size: usize, sigma: f64) -> Option<Vec<f64>> {
     if window_size == 0 || window_size.is_multiple_of(2) || sigma <= 0.0 || !sigma.is_finite() {
         return None;

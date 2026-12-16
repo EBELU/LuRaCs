@@ -1,10 +1,22 @@
+//! Boundary-handling policies and zero-copy window iteration for 1-D filters.
+
+/// Boundary-extension policy used when a filter window overhangs the ends of a signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeMode {
+    /// Reflects samples across the boundary without repeating the edge element (`d c b | a b c d | c b a`).
     Mirror,
+    /// Wraps indices periodically modulo signal length.
     Wrap,
+    /// Pads out-of-bounds positions with `0.0`.
     Zeros,
 }
 
+/// Builds `(left, right)` padded boundary buffers of length `3 * radius` for `signal`.
+///
+/// # Panics
+///
+/// Panics in debug builds if `signal.len() <= 2 * radius`, or in release builds if
+/// `signal.len() < 2 * radius`.
 pub fn edge_buffers(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> (Vec<f64>, Vec<f64>) {
     let n = signal.len();
     debug_assert!(n > 2 * radius);
@@ -23,6 +35,10 @@ pub fn edge_buffers(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> (Vec<
     (left, right)
 }
 
+/// Invokes `f` once for each sliding window of length `window_size` centered on `signal`.
+///
+/// Interior windows are yielded zero-copy directly from `signal`; only the boundary
+/// overhang regions allocate temporary buffers.
 #[inline]
 pub fn for_each_window<F>(signal: &[f64], window_size: usize, edge_mode: EdgeMode, mut f: F)
 where
@@ -51,6 +67,7 @@ where
     }
 }
 
+/// Returns a contiguous copy of `signal` padded by `radius` samples on both ends.
 pub fn full_padded_buffer(signal: &[f64], radius: usize, edge_mode: EdgeMode) -> Vec<f64> {
     let n = signal.len();
     let mut buf = Vec::with_capacity(n + 2 * radius);
@@ -60,6 +77,7 @@ pub fn full_padded_buffer(signal: &[f64], radius: usize, edge_mode: EdgeMode) ->
     buf
 }
 
+/// Maps a signed sample `index` into `0..len` according to `mode`, or `None` for zero-padded overhang.
 #[inline]
 pub const fn map_index(index: isize, len: usize, mode: EdgeMode) -> Option<usize> {
     let n = len as isize;

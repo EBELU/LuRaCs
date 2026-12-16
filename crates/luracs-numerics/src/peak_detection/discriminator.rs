@@ -421,8 +421,9 @@ pub(super) fn discriminate_candidates(
         });
     }
 
-    // Self-calibrate singlet physical resolution curve across the spectrum and compute
-    // the N_0 = 60-anchored look-elsewhere deviance threshold for Pass 2.
+    // INVARIANT: Under Wilks' theorem, adding `2 * ln(max(N_eff / N_0, 1))` to the
+    // base Cash deviance threshold keeps the family-wise false-positive rate constant
+    // across 1k–16k channel spectra while incurring zero penalty for `N_eff <= N_0`.
     let x_max = spectrum_x[n - 1];
     let x_span_all = (x_max - x0).abs().max(1e-12);
     let max_sig_ch = (0.03 * n as f64).clamp(8.0, 32.0);
@@ -769,8 +770,15 @@ fn overlaps_accepted_roi(
     })
 }
 
-/// Validate candidate `(left, centre, right)` ROIs using joint Cash Poisson MLE,
-/// detector resolution gating, doublet rescue, and `μ ± 2.5σ + 3 ch` ROI refinement.
+/// Validates candidate `(left, centre, right)` ROIs using joint Cash Poisson MLE.
+///
+/// Applies detector resolution gating, Rayleigh/sub-Sparrow doublet rescue, and
+/// `μ ± 2.5σ + 3 ch` ROI refinement, returning `(accepted_rois, summary_log)`.
+///
+/// # Errors
+///
+/// Returns [`super::peak_search::PeakFinderError`] if `spectrum_y` and `spectrum_x`
+/// differ in length, contain non-finite values, or have a non-monotonic `spectrum_x`.
 pub fn peak_discriminator(
     spectrum_y: &[f64],
     spectrum_x: &[f64],

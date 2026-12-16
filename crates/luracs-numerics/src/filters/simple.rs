@@ -1,8 +1,13 @@
+//! One-dimensional convolution, correlation, moving-average, and median filters.
+
 use super::edge::{EdgeMode, edge_buffers, for_each_window, full_padded_buffer};
 
 /// Re-anchor sliding sum periodically to eliminate floating-point drift and NaN/Inf lockup.
 const DRIFT_RESET_INTERVAL: usize = 1024;
 
+/// Convolves `signal` with an odd-length `kernel` using `edge_mode` boundary padding.
+///
+/// Returns an empty `Vec` if `signal` is empty or `kernel` is empty or even-length.
 pub fn convolve1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || kernel.is_empty() || kernel.len().is_multiple_of(2) {
         return Vec::new();
@@ -12,7 +17,9 @@ pub fn convolve1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f6
     correlate1d(signal, &rev_kernel, edge_mode)
 }
 
-/// Cross-correlation without reversing `kernel` (used directly by symmetric kernels).
+/// Cross-correlates `signal` with an odd-length `kernel` without reversing `kernel`.
+///
+/// Returns an empty `Vec` if `signal` is empty or `kernel` is empty or even-length.
 pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || kernel.is_empty() || kernel.len().is_multiple_of(2) {
         return Vec::new();
@@ -26,6 +33,11 @@ pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f
     out
 }
 
+/// Computes a centered moving-average filter of odd width `window_size` over `signal`.
+///
+/// Periodically re-anchors the O(1) sliding sum every 1024 samples to prevent
+/// floating-point drift. Returns an empty `Vec` if `signal` is empty or
+/// `window_size` is zero or even.
 pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || window_size == 0 || window_size.is_multiple_of(2) {
         return Vec::new();
@@ -36,7 +48,6 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
     let inv_w = 1.0 / window_size as f64;
     let mut out = Vec::with_capacity(n);
 
-    // Helper for running sum over a contiguous slice `src` producing `count` outputs
     let mut push_sliding_means = |src: &[f64], count: usize| {
         if count == 0 {
             return;
@@ -68,6 +79,9 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
     out
 }
 
+/// Computes a centered sliding median filter of odd width `window_size` over `signal`.
+///
+/// Returns an empty `Vec` if `signal` is empty or `window_size` is zero or even.
 pub fn median_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || window_size == 0 || window_size.is_multiple_of(2) {
         return Vec::new();

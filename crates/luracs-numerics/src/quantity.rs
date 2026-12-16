@@ -57,7 +57,7 @@ pub struct Unit(pub &'static str);
 pub struct Value(Uncertain);
 
 impl Quantity {
-    /// A constant with no uncertainty.
+    /// Creates an exact constant with zero uncertainty.
     #[must_use]
     pub fn exact(mean: f64, unit: Unit) -> Self {
         Self {
@@ -73,9 +73,9 @@ impl Quantity {
         }
     }
 
-    /// An independent measurement `mean ± std_dev`.
+    /// Creates an independent measurement `mean ± std_dev`.
     ///
-    /// A negative `std_dev` is taken as its magnitude and a `NaN` one as `0.0`.
+    /// A negative `std_dev` is taken as its magnitude and a `NaN` value as `0.0`.
     #[must_use]
     pub fn new(mean: f64, std_dev: f64, unit: Unit) -> Self {
         let sigma = if std_dev.is_nan() { 0.0 } else { std_dev.abs() };
@@ -96,10 +96,10 @@ impl PartialEq for Quantity {
 }
 
 impl Unit {
-    /// Dimensionless / unlabelled.
+    /// Dimensionless or unlabelled unit.
     pub const ONE: Self = Self("");
 
-    /// The label text (empty for dimensionless).
+    /// Returns the unit label text (empty for dimensionless quantities).
     #[must_use]
     pub const fn label(self) -> &'static str {
         self.0
@@ -107,19 +107,19 @@ impl Unit {
 }
 
 impl Value {
-    /// Best estimate.
+    /// Returns the nominal best estimate.
     #[must_use]
     pub fn mean(&self) -> f64 {
         self.0.nominal()
     }
 
-    /// 1σ standard uncertainty.
+    /// Returns the 1σ standard uncertainty.
     #[must_use]
     pub fn std_dev(&self) -> f64 {
         self.0.std_dev()
     }
 
-    /// The underlying correlation-tracking value.
+    /// Returns the underlying correlation-tracking [`Uncertain`] value.
     #[must_use]
     pub const fn uncertain(&self) -> &Uncertain {
         &self.0

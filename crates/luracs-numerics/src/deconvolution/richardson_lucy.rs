@@ -1,3 +1,5 @@
+//! Energy-dependent Gaussian Richardson–Lucy deconvolution backed by [`ml_em`].
+
 use ndarray::{Array1, Array2};
 use rayon::prelude::*;
 
@@ -27,7 +29,7 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
         let energy = axis[i];
         let s = sigma[i];
 
-        // A zero-width Gaussian becomes a discrete identity contribution.
+        // NOTE: A non-positive width collapses to a discrete delta (identity row).
         if s <= 0.0 {
             row[i] = 1.0;
             return;
@@ -36,7 +38,8 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
         let min = nsigma.mul_add(-s, energy);
         let max = nsigma.mul_add(s, energy);
 
-        // Find the Gaussian support in the sorted axis.
+        // INVARIANT: `axis` is sorted ascending, so `partition_point` brackets the
+        // `±nsigma * sigma` Gaussian support in O(log n).
         let low = axis.partition_point(|&v| v < min);
         let high = axis.partition_point(|&v| v <= max);
 
@@ -73,21 +76,12 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
     matrix
 }
 
-// =============================================================================
-// Gaussian response
-// =============================================================================
-
 #[inline]
 fn get_sigma(k: f64, energy: f64) -> f64 {
     k * energy.sqrt() / FWHM_C
 }
 
-// =============================================================================
-// Richardson–Lucy
-// =============================================================================
-
-/// Richardson–Lucy with a Gaussian PSF whose per-row sigma
-/// depends on the source energy.
+/// Runs Richardson–Lucy deconvolution with an energy-dependent Gaussian PSF.
 ///
 /// Builds a sparse Gaussian response matrix truncated at `±5 sigma` with
 /// `sigma(E) = k * sqrt(E) / FWHM_C` (from `FWHM(E) / E = k / sqrt(E)`),
@@ -120,6 +114,8 @@ pub fn richardson_lucy(
 
     let sigma = Array1::from_iter(axis.iter().map(|&energy| get_sigma(k, energy)));
 
+    // NOTE: Truncating the Gaussian PSF at ±5 sigma retains >99.99994% of the
+    // kernel mass while keeping the response matrix banded and sparse.
     let matrix = build_gaussian_response(
         axis.as_slice().expect("axis must be contiguous"),
         sigma.as_slice().expect("sigma must be contiguous"),

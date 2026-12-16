@@ -24,9 +24,9 @@ const CORRIDOR_MAX_FACTOR: f64 = 1.95;
 const CORRIDOR_MIN_FACTOR: f64 = 0.50;
 
 static FILTER_BANK: OnceLock<FilterBank> = OnceLock::new();
-/// Widest Gaussian scale `σ` in channels (covers ~60-ch FWHM high-E NaI peaks).
+/// Widest Gaussian scale `σ` in channels (covers ~60-ch FWHM high-E `NaI` peaks).
 const MAX_SCALE_CH: f64 = 26.0;
-/// Narrowest Gaussian scale `σ` in channels (covers 2-ch FWHM HPGe peaks).
+/// Narrowest Gaussian scale `σ` in channels (covers 2-ch FWHM `HPGe` peaks).
 const MIN_SCALE_CH: f64 = 0.75;
 
 /// Number of logarithmic scales in the static matched-filter bank.

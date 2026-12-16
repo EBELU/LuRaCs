@@ -11,13 +11,21 @@ use super::physics_models::{EfficiencySignature, ResolutionSignature};
 /// Converged detector calibration curve parameters and goodness-of-fit diagnostics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalibrationCurveFit {
+    /// Best-fit model parameters in the order expected by the curve signature.
     pub params: Vec<f64>,
+    /// 1σ parameter standard errors matching [`Self::params`].
     pub param_errs: Vec<f64>,
+    /// Total weighted sum of squared residuals (`chi²`).
     pub chisq: f64,
+    /// Coefficient of determination (`R²`).
     pub r_squared: f64,
+    /// Reduced chi-squared (`chi² / dof`), if `dof > 0`.
     pub reduced_chisq: Option<f64>,
+    /// Upper-tail chi-squared p-value, if `dof > 0`.
     pub p_value: Option<f64>,
+    /// Degrees of freedom (`n_points - n_free_params`).
     pub dof: usize,
+    /// Optional pointwise confidence band evaluated on the caller's energy grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence_band: Option<ConfidenceBand>,
 }
@@ -25,12 +33,26 @@ pub struct CalibrationCurveFit {
 /// Error returned by detector calibration curve fitting.
 #[derive(Debug, Error)]
 pub enum CalibrationFitError {
+    /// Energy, value, or uncertainty slices have unequal lengths.
     #[error("input length mismatch ({xs} energies vs {ys} values)")]
-    LengthMismatch { xs: usize, ys: usize },
+    LengthMismatch {
+        /// Number of energy points.
+        xs: usize,
+        /// Number of values or uncertainty entries.
+        ys: usize,
+    },
+    /// Fewer data points were supplied than the model requires.
     #[error("need at least {needed} data points to fit model, got {got}")]
-    TooFewPoints { needed: usize, got: usize },
+    TooFewPoints {
+        /// Minimum number of points required by the model.
+        needed: usize,
+        /// Actual number of points supplied.
+        got: usize,
+    },
+    /// Input contains non-finite, non-positive, or degenerate values.
     #[error("calibration inputs must be finite and positive where required")]
     InvalidData,
+    /// Nonlinear least-squares solver failed to converge or construct the model.
     #[error("curve fit failed: {0}")]
     Solver(#[from] rslmfit::FitError),
 }
@@ -38,24 +60,36 @@ pub enum CalibrationFitError {
 /// Pointwise confidence band `(lower, upper)` evaluated on a grid `x`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfidenceBand {
+    /// Evaluation coordinates (`keV` or channel indices, depending on the caller).
     pub x: Vec<f64>,
+    /// Lower confidence bound at each coordinate in [`Self::x`].
     pub lower: Vec<f64>,
+    /// Upper confidence bound at each coordinate in [`Self::x`].
     pub upper: Vec<f64>,
 }
 
-/// Penalized cubic B-spline (P-spline) efficiency curve fitted in log-log space
-/// ($\ln \varepsilon(\ln E) = \sum_k c_k B_{k,3}(\ln E)$) for detectors with a
+/// Penalized cubic B-spline (P-spline) efficiency curve fitted in log-log space.
+///
+/// Models `ln(eps(ln E)) = sum_k c_k B_{k,3}(ln E)` to capture detectors with a
 /// sharp low-energy attenuation knee.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PSplineEfficiencyFit {
+    /// Knot vector in `ln(E / keV)` coordinates.
     pub knots_ln_e: Vec<f64>,
+    /// Fitted B-spline basis coefficients in log-efficiency space.
     pub coeffs: Vec<f64>,
+    /// Query energies (`keV`) at which [`Self::eval_efficiencies`] were evaluated.
     pub eval_energies: Vec<f64>,
+    /// Evaluated efficiencies at [`Self::eval_energies`].
     pub eval_efficiencies: Vec<f64>,
+    /// Optional pointwise confidence band exponentiated back to efficiency space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence_band: Option<ConfidenceBand>,
+    /// Weighted sum of squared residuals in log-efficiency space.
     pub chisq: f64,
+    /// Coefficient of determination (`R²`) in log-efficiency space.
     pub r_squared: f64,
+    /// Degrees of freedom of the fitted spline.
     pub dof: usize,
 }
 
@@ -77,12 +111,21 @@ fn compute_band(
     }
 }
 
-/// Fit an intrinsic efficiency calibration curve for `signature`.
+/// Fits an intrinsic efficiency calibration curve for `signature`.
 ///
 /// When `efficiency_sigmas` is `Some(s)`, uses relative uncertainties
 /// `s_i / max(eff_i, 1e-30)` for [`EfficiencySignature::ExpPoly`] (matching
 /// log-space inverse-variance weighting) and direct `s_i` for
 /// [`EfficiencySignature::ExpAtten`].
+///
+/// # Errors
+///
+/// - Returns [`CalibrationFitError::LengthMismatch`] if input slices differ in length.
+/// - Returns [`CalibrationFitError::TooFewPoints`] if fewer points are supplied than
+///   `signature.expected_params()`.
+/// - Returns [`CalibrationFitError::InvalidData`] if any energy or efficiency is
+///   non-finite or non-positive.
+/// - Returns [`CalibrationFitError::Solver`] if the nonlinear least-squares solver fails.
 pub fn fit_efficiency_curve(
     signature: EfficiencySignature,
     energies_kev: &[f64],
@@ -99,8 +142,18 @@ pub fn fit_efficiency_curve(
     )
 }
 
-/// Fit an intrinsic efficiency calibration curve for `signature` and optionally
-/// evaluate a pointwise confidence band on `band_grid` at coverage `confidence` (e.g. `0.95`).
+/// Fits an intrinsic efficiency calibration curve and optionally evaluates a confidence band.
+///
+/// Evaluates the pointwise band on `band_grid` at coverage `confidence` (e.g., `0.95`).
+///
+/// # Errors
+///
+/// - Returns [`CalibrationFitError::LengthMismatch`] if input slices differ in length.
+/// - Returns [`CalibrationFitError::TooFewPoints`] if fewer points are supplied than
+///   `signature.expected_params()`.
+/// - Returns [`CalibrationFitError::InvalidData`] if any energy or efficiency is
+///   non-finite or non-positive.
+/// - Returns [`CalibrationFitError::Solver`] if the nonlinear least-squares solver fails.
 pub fn fit_efficiency_curve_with_band(
     signature: EfficiencySignature,
     energies_kev: &[f64],
@@ -211,12 +264,23 @@ pub fn fit_efficiency_curve_with_band(
     }
 }
 
-/// Fit a penalized cubic B-spline (P-spline) intrinsic efficiency curve in log-log
-/// space using `rslmfit::models::BSpline` and `Prior::smoothness_l2`.
+/// Fits a penalized cubic B-spline (P-spline) efficiency curve in log-log space.
 ///
-/// Requires at least 4 positive `(energy, efficiency)` points. `n_basis` is clamped
-/// to `[4, energies_kev.len().min(12)]`; `smoothing_lambda >= 0` controls second-difference
-/// roughness regularization.
+/// Uses `rslmfit::models::BSpline` with a second-difference roughness prior
+/// (`Prior::smoothness_l2`). Requires at least 4 positive `(energy, efficiency)`
+/// points; `n_basis` is clamped to `[4, energies_kev.len().min(12)]`, and
+/// `smoothing_lambda >= 0` controls regularization strength.
+///
+/// # Errors
+///
+/// - Returns [`CalibrationFitError::LengthMismatch`] if `energies_kev`,
+///   `efficiencies`, or `efficiency_sigmas` (when `Some`) differ in length.
+/// - Returns [`CalibrationFitError::TooFewPoints`] if fewer than 4 points are provided.
+/// - Returns [`CalibrationFitError::InvalidData`] if any energy/efficiency is
+///   non-finite or non-positive, if `smoothing_lambda` is negative or non-finite,
+///   or if all energies are identical (`x_min >= x_max`).
+/// - Returns [`CalibrationFitError::Solver`] if B-spline construction, fitting,
+///   or evaluation fails.
 pub fn fit_efficiency_pspline(
     energies_kev: &[f64],
     efficiencies: &[f64],
@@ -258,12 +322,15 @@ pub fn fit_efficiency_pspline(
         return Err(CalibrationFitError::InvalidData);
     }
 
+    // INVARIANT: A cubic B-spline requires at least 4 basis functions and cannot exceed
+    // the data count without becoming under-determined; capping at 12 prevents oscillation.
     let k = n_basis.clamp(4, n.min(12));
     let spline = BSpline::cubic_uniform("ps_", x_min, x_max, k)?;
     let model = Model::from(spline.clone());
     let mut params = model.make_params()?;
     model.guess(&ln_e, &ln_eff, &mut params);
 
+    // NOTE: Propagate linear efficiency sigma into log-efficiency space via d(ln y) = dy / y.
     let weights = efficiency_sigmas.map_or(Weights::Unweighted, |sigmas| {
         let rel: Vec<f64> = efficiencies
             .iter()
@@ -288,6 +355,8 @@ pub fn fit_efficiency_pspline(
         .map(|id| rep.value(id).unwrap_or(0.0))
         .collect();
 
+    // INVARIANT: Clamp query coordinates to the spline knot support [x_min, x_max]
+    // because cubic B-splines evaluate to zero outside their boundary knots.
     let eval_ln_e: Vec<f64> = eval_energies
         .iter()
         .map(|&e| e.ln().clamp(x_min, x_max))
@@ -323,7 +392,16 @@ pub fn fit_efficiency_pspline(
     })
 }
 
-/// Fit an energy-resolution calibration curve for `signature`.
+/// Fits an energy-resolution calibration curve for `signature`.
+///
+/// # Errors
+///
+/// - Returns [`CalibrationFitError::LengthMismatch`] if input slices differ in length.
+/// - Returns [`CalibrationFitError::TooFewPoints`] if fewer points are supplied than
+///   `signature.expected_params()`.
+/// - Returns [`CalibrationFitError::InvalidData`] if any energy or resolution is
+///   non-finite or non-positive.
+/// - Returns [`CalibrationFitError::Solver`] if the nonlinear least-squares solver fails.
 pub fn fit_resolution_curve(
     signature: ResolutionSignature,
     energies_kev: &[f64],
@@ -340,8 +418,18 @@ pub fn fit_resolution_curve(
     )
 }
 
-/// Fit an energy-resolution calibration curve for `signature` and optionally
-/// evaluate a pointwise confidence band on `band_grid` at coverage `confidence` (e.g. `0.95`).
+/// Fits an energy-resolution calibration curve and optionally evaluates a confidence band.
+///
+/// Evaluates the pointwise band on `band_grid` at coverage `confidence` (e.g., `0.95`).
+///
+/// # Errors
+///
+/// - Returns [`CalibrationFitError::LengthMismatch`] if input slices differ in length.
+/// - Returns [`CalibrationFitError::TooFewPoints`] if fewer points are supplied than
+///   `signature.expected_params()`.
+/// - Returns [`CalibrationFitError::InvalidData`] if any energy or resolution is
+///   non-finite or non-positive.
+/// - Returns [`CalibrationFitError::Solver`] if the nonlinear least-squares solver fails.
 pub fn fit_resolution_curve_with_band(
     signature: ResolutionSignature,
     energies_kev: &[f64],

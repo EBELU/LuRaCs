@@ -1,18 +1,11 @@
-//! Polynomial energy-axis calibration.
+//! Polynomial energy-axis calibration with optional Orthogonal Distance Regression (ODR).
 //!
-//! Direct port of `calibrate_x_axis`, with two design differences:
+//! Fits a degree-`d` polynomial mapping raw channel indices to energies (`keV`),
+//! seeded by SVD least squares and refined via `rslmfit` (using errors-in-`x` ODR
+//! when centroid uncertainties are provided).
 //!
-//! 1. The `return_reference_points` flag is replaced by a struct that
-//!    *always* returns the reference points. Callers that don't need them
-//!    simply ignore `.reference_channels` / `.reference_energies`.
-//! 2. `np.polyfit` is not in std; the fit is done with SVD-based least
-//!    squares via `nalgebra`, which is more robust than `np.polyfit` for
-//!    high-degree fits because it does not need the internal x-scaling that
-//!    NumPy performs. For typical degrees (1–3) and 4096-channel axes the
-//!    two approaches agree to ~1e-12.
-//!
-//! Coefficient order matches `np.polyfit` / `np.polyval`: **highest degree
-//! first**. `coefficients[0] * x^n + … + coefficients[n]`.
+//! Polynomial coefficients are stored in **descending degree order**:
+//! `coefficients[0] * x^n + … + coefficients[n]`.
 
 use ndarray::Array1;
 use rslmfit::models::Polynomial;
@@ -23,78 +16,106 @@ use super::curve_fitting::ConfidenceBand;
 use crate::fitting::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{interp, is_monotonic_increasing, polyval};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned by energy-axis calibration routines.
 #[derive(Debug, Error)]
 pub enum CalibrationError {
+    /// Reference channel and energy slices (or uncertainty slice) differ in length.
     #[error(
         "ref_channel_points and ref_energy_points must have the same length \
          ({channels} vs {energies})"
     )]
-    LengthMismatch { channels: usize, energies: usize },
+    LengthMismatch {
+        /// Length of the channel (or sigma) slice.
+        channels: usize,
+        /// Length of the energy slice.
+        energies: usize,
+    },
 
+    /// Fewer reference points were supplied than the requested polynomial degree requires.
     #[error("need at least {needed} reference points for a degree-{degree} fit, got {got}")]
     TooFewPoints {
+        /// Requested polynomial degree.
         degree: usize,
+        /// Minimum number of reference points required (`degree + 1`).
         needed: usize,
+        /// Actual number of reference points provided.
         got: usize,
     },
 
+    /// Existing calibrated axis length does not match `axis_len`.
     #[error("current_x_axis length ({axis}) does not match axis_len ({axis_len})")]
-    AxisLengthMismatch { axis: usize, axis_len: usize },
+    AxisLengthMismatch {
+        /// Length of `current_x_axis`.
+        axis: usize,
+        /// Requested output axis length.
+        axis_len: usize,
+    },
 
+    /// Existing calibrated axis is not monotonically non-decreasing and cannot be inverted.
     #[error("current_x_axis must be monotonically non-decreasing")]
     NonMonotonicAxis,
 
+    /// Underlying SVD least-squares solver failed due to a rank-deficient design matrix.
     #[error("polynomial fit failed (matrix is rank-deficient relative to tolerance)")]
     FitFailed,
 }
 
-// ---------------------------------------------------------------------------
-// Result
-// ---------------------------------------------------------------------------
-
+/// Output of an energy-axis polynomial calibration.
 #[derive(Debug, Clone)]
 pub struct CalibrationResult {
-    /// New energy axis, length `axis_len`.
+    /// Calibrated energy axis in `keV`, of length `axis_len`.
     pub x_axis: Array1<f64>,
 
-    /// Polynomial coefficients, highest degree first
-    /// (`[a_n, a_{n-1}, …, a_0]`), matching `np.polyfit`.
+    /// Fitted polynomial coefficients in descending degree order (`[a_n, …, a_0]`).
     pub coefficients: Vec<f64>,
 
-    /// Reference channel coordinates actually used for the fit. If a
-    /// `current_x_axis` was passed in, these are the interpolated
-    /// (raw-channel) values rather than the original energy values.
+    /// Reference channel coordinates used in the fit.
+    ///
+    /// When `current_x_axis` is supplied, these are the interpolated raw-channel
+    /// coordinates rather than the input energy coordinates.
     pub reference_channels: Vec<f64>,
 
-    /// Reference energies, unchanged from the input.
+    /// Reference emission energies in `keV`, unchanged from input.
     pub reference_energies: Vec<f64>,
 
-    /// Optional 95% pointwise confidence band `(lower, upper)` over channel coordinates,
-    /// populated when `reference_channels.len() > polynomial_degree + 1`.
+    /// Optional 95% pointwise confidence band `(lower, upper)` in `keV` over channel
+    /// coordinates, populated when `reference_channels.len() > polynomial_degree + 1`.
     pub confidence_band: Option<ConfidenceBand>,
 }
 
+/// Convenience `Result` alias for [`CalibrationError`].
 pub type EnergyCalibrationResult<T> = std::result::Result<T, CalibrationError>;
 
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
-
-/// Calibrate an energy axis from reference peaks.
+/// Calibrates an energy axis (`keV`) from reference peak positions and known energies.
 ///
-/// # Arguments
-/// * `ref_channel_points` - measured centroids (channels, or energies if
-///   `current_x_axis` is `Some`).
-/// * `ref_energy_points` - reference emission energies, in keV.
-/// * `polynomial_degree` - degree of the fitted polynomial.
-/// * `axis_len` - number of channels in the returned axis.
-/// * `current_x_axis` - if the `ref_channel_points` were measured on an
-///   already-calibrated axis, pass that axis so they can be mapped back to
-///   channel indices. `None` if the points are already in channel space.
+/// `ref_channel_points` are measured centroids in channel units (or in `keV` when
+/// `current_x_axis` is `Some`, in which case they are mapped back to raw channel
+/// indices via linear interpolation). `ref_energy_points` are known emission
+/// energies in `keV`.
+///
+/// # Errors
+///
+/// - Returns [`CalibrationError::LengthMismatch`] if `ref_channel_points` and
+///   `ref_energy_points` differ in length.
+/// - Returns [`CalibrationError::AxisLengthMismatch`] or
+///   [`CalibrationError::NonMonotonicAxis`] if `current_x_axis` is `Some` and
+///   does not have length `axis_len` or is not monotonically non-decreasing.
+/// - Returns [`CalibrationError::TooFewPoints`] if fewer than
+///   `polynomial_degree + 1` reference points are provided.
+/// - Returns [`CalibrationError::FitFailed`] if the polynomial design matrix is
+///   rank-deficient.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_numerics::calibrate_x_axis;
+///
+/// let res = calibrate_x_axis(&[0.0, 50.0, 100.0], &[10.0, 110.0, 210.0], 1, 5, None)?;
+/// assert!((res.coefficients[0] - 2.0).abs() < 1e-9);
+/// assert!((res.coefficients[1] - 10.0).abs() < 1e-9);
+/// assert!((res.x_axis[4] - 18.0).abs() < 1e-9);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn calibrate_x_axis(
     ref_channel_points: &[f64],
     ref_energy_points: &[f64],
@@ -112,9 +133,22 @@ pub fn calibrate_x_axis(
     )
 }
 
-/// Calibrate an energy axis from reference peaks, optionally accounting for
-/// measured centroid uncertainties `ref_channel_sigmas` via Orthogonal Distance
-/// Regression (`rslmfit::OdrBuilder`).
+/// Calibrates an energy axis (`keV`) while accounting for centroid uncertainties via ODR.
+///
+/// When `ref_channel_sigmas` is `Some` with strictly positive finite uncertainties
+/// and `ref_channel_points.len() > polynomial_degree + 1`, refines the SVD seed
+/// using effective-variance Orthogonal Distance Regression (`rslmfit::OdrBuilder`).
+///
+/// # Errors
+///
+/// - Returns [`CalibrationError::LengthMismatch`] if `ref_channel_points`,
+///   `ref_energy_points`, or `ref_channel_sigmas` (when `Some`) differ in length.
+/// - Returns [`CalibrationError::AxisLengthMismatch`] or
+///   [`CalibrationError::NonMonotonicAxis`] if `current_x_axis` is invalid.
+/// - Returns [`CalibrationError::TooFewPoints`] if fewer than
+///   `polynomial_degree + 1` reference points are provided.
+/// - Returns [`CalibrationError::FitFailed`] if the polynomial design matrix is
+///   rank-deficient.
 pub fn calibrate_x_axis_with_uncertainties(
     ref_channel_points: &[f64],
     ref_energy_points: &[f64],
@@ -157,6 +191,8 @@ pub fn calibrate_x_axis_with_uncertainties(
                 .iter()
                 .map(|&x| interp(x, current, &fp))
                 .collect();
+            // NOTE: Map centroid uncertainties from energy space to raw channels via
+            // central-difference Jacobian |d(ch)/dE|, preserving non-linear axis spacing.
             let mapped_sigmas = ref_channel_sigmas.map(|sigmas| {
                 ref_channel_points
                     .iter()
@@ -251,8 +287,8 @@ pub fn calibrate_x_axis_with_uncertainties(
     })
 }
 
-/// Refine a polynomial energy calibration via `rslmfit` (using errors-in-$x$ ODR when
-/// `sigma_x` is provided) and compute a 95% pointwise confidence band on `band_grid`.
+/// Refines a polynomial energy calibration via `rslmfit` (using errors-in-`x` ODR
+/// when `sigma_x` is provided) and computes a 95% pointwise confidence band on `band_grid`.
 fn fit_calibration_with_rslmfit(
     channels: &[f64],
     energies: &[f64],
@@ -275,7 +311,8 @@ fn fit_calibration_with_rslmfit(
     }
 
     let report = if let Some(sx) = sigma_x {
-        // Nuclear reference energies are effectively exact compared to channel centroids.
+        // NOTE: Nuclear reference energies (keV) are effectively exact compared to
+        // measured channel centroids; 1e-4 keV serves as a positive ODR variance floor.
         let sy = vec![1e-4_f64; n];
         OdrBuilder::new(model, &params, channels, energies, sx, &sy)
             .method(OdrMethod::EffectiveVariance)

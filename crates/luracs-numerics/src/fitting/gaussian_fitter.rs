@@ -1,13 +1,13 @@
-//! Composable ROI peak fitting powered by `rslmfit`.
+//! Composable ROI peak fitting powered by [`rslmfit`].
 //!
 //! Supports:
-//! - `FitType::Gaussian` (`[amplitude, mu, sigma]` — native $\sigma$, not $\sigma^2$)
-//! - `FitType::SkewedGaussian` (`[area, mu, sigma, tau]` — Bortel low-energy tail)
-//! - `BkgType::None`, `BkgType::Linear`, `BkgType::Quadratic`, `BkgType::Stepped`
-//!   (linear continuum + `ErfcStep` tied to the primary peak)
-//! - `ContinuumMode::Joint` (default: seed from `bkg_est_channels` flanks and
-//!   optimize `Peaks + Continuum` jointly for exact peak–background covariance)
-//!   and `ContinuumMode::FlankLocked` (opt-in flank-locked continuum).
+//! - [`FitType::Gaussian`] (`[amplitude, mu, sigma]` — native `sigma`, not `sigma^2`)
+//! - [`FitType::SkewedGaussian`] (`[area, mu, sigma, tau]` — Bortel low-energy tail)
+//! - [`BkgType::None`], [`BkgType::Linear`], [`BkgType::Quadratic`], and [`BkgType::Stepped`]
+//!   (linear continuum plus `ErfcStep` tied to the primary peak)
+//! - [`ContinuumMode::Joint`] (default: seeds from `bkg_est_channels` flanks and
+//!   optimizes `Peaks + Continuum` jointly for exact peak–background covariance)
+//!   and [`ContinuumMode::FlankLocked`] (flank-locked continuum with propagated covariance).
 
 use nalgebra::{DMatrix, DVector};
 use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
@@ -24,11 +24,6 @@ use super::polyfit::{PolyfitError, polyfit_weighted};
 use crate::helpers::{polyval, searchsorted_left};
 
 const DEFAULT_FIT_TOLERANCE: f64 = 1e-10;
-
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
-
 const FIT_MAX_ITERATIONS: usize = 200;
 const SQRT_2PI: f64 = 2.506_628_274_631_000_7;
 
@@ -49,13 +44,10 @@ enum ContinuumHandle {
 
 type ExtractedContinuum = (Option<Vec<f64>>, Option<DMatrix<f64>>, usize, Option<f64>);
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned by ROI peak fitting.
 #[derive(Debug, Error)]
 pub enum FitError {
-    /// Initial parameter guess contains a degenerate value (< 1e-8 or non-finite).
+    /// Initial parameter guess contains a degenerate value (`< 1e-8` or non-finite).
     #[error("invalid initial parameters (some value below 1e-8)")]
     InvalidInitialParams,
 
@@ -63,64 +55,77 @@ pub enum FitError {
     #[error("fit produced non-physical result ({0})")]
     NonPhysical(&'static str),
 
-    /// Propagated from flank continuum seeding (`polyfit_weighted`).
+    /// Propagated from flank continuum seeding ([`polyfit_weighted`]).
     #[error("background fit failed: {0}")]
     Background(#[from] PolyfitError),
 
+    /// Caller provided an empty peak-bounds slice.
     #[error("empty bounds")]
     EmptyBounds,
 }
 
+/// Convenience `Result` alias for [`FitError`].
 pub type FitterResult<T> = std::result::Result<T, FitError>;
 
 type InitialGuesses = (Vec<(f64, f64, f64)>, Vec<(f64, f64)>);
 
+/// Configuration options controlling [`fit_roi_peaks`].
 #[derive(Debug, Clone, Copy)]
 pub struct PeakFitOptions {
+    /// Peak profile family to fit (Gaussian or Bortel skewed Gaussian).
     pub fit_type: FitType,
+    /// Statistical weighting or likelihood objective.
     pub weighting: RoiWeighting,
+    /// Whether to scale parameter covariance by reduced `chi²` for least-squares fits.
     pub scale_covar_chi2: bool,
+    /// Continuum background model included in the ROI.
     pub bkg_type: BkgType,
+    /// Number of flank channels per side used to seed (or lock) the continuum polynomial.
     pub bkg_est_channels: usize,
+    /// Whether continuum parameters are jointly optimized or locked to the flank fit.
     pub continuum_mode: ContinuumMode,
+    /// Maximum number of nonlinear solver iterations.
     pub max_iter: usize,
+    /// Relative parameter/cost convergence tolerance.
     pub tolerance: f64,
-    /// Optional Gaussian MAP prior `(mean_sigma, prior_std)` anchoring peak $\sigma$
-    /// (e.g. from a detector's FWHM/resolution calibration curve) for low-count or blended peaks.
+    /// Optional Gaussian MAP prior `(mean_sigma, prior_std)` anchoring peak `sigma`
+    /// (e.g., from a detector resolution calibration curve) for low-count or blended peaks.
     pub sigma_prior: Option<(f64, f64)>,
 }
-
-// ---------------------------------------------------------------------------
-// Composable model builder
-// ---------------------------------------------------------------------------
 
 enum PeakHandle {
     Gaussian(Gaussian),
     Bortel(Bortel),
 }
 
-// ---------------------------------------------------------------------------
-// Options, Request & Outcome
-// ---------------------------------------------------------------------------
-
+/// Converged ROI peak-fit results returned by [`fit_roi_peaks`].
 #[derive(Debug, Clone)]
 pub struct RoiFitOutcome {
+    /// One [`Fit`] entry per active peak window in the ROI.
     pub fits: Vec<Fit>,
+    /// Indicates whether the nonlinear solver converged to a physically valid solution.
     pub converged: bool,
 }
 
+/// Input data and configuration for fitting one or more peaks within a shared ROI.
 #[derive(Debug, Clone, Copy)]
 pub struct RoiFitRequest<'a> {
+    /// Monotonically increasing energy (`keV`) or channel axis.
     pub x_axis: &'a [f64],
+    /// Foreground spectrum counts matching `x_axis`.
     pub fg_counts: &'a [f64],
+    /// Foreground acquisition live time in seconds (`s`).
     pub fg_live_time: f64,
+    /// Optional `(background_counts, background_live_time_s)` for live-time-scaled subtraction or PG-stat.
     pub bg: Option<(&'a [f64], f64)>,
+    /// Per-peak `(lower, upper)` window bounds in `x_axis` coordinates.
     pub bounds: &'a [(f64, f64)],
+    /// Solver, model, continuum, and weighting options.
     pub options: PeakFitOptions,
 }
 
-/// Convert descending polynomial coefficients `[c_n, ..., c_0]` to pivoted
-/// ascending coefficients `[p0, p1, ...]` around `x0`.
+/// Converts descending polynomial coefficients `[c_n, …, c_0]` to pivoted
+/// ascending coefficients `[p0, p1, …]` around `x0`.
 fn descending_to_pivoted(desc: &[f64], x0: f64) -> Vec<f64> {
     match desc {
         [c1, c0] => vec![c1.mul_add(x0, *c0), *c1],
@@ -133,10 +138,6 @@ fn descending_to_pivoted(desc: &[f64], x0: f64) -> Vec<f64> {
         _ => vec![0.0],
     }
 }
-
-// ---------------------------------------------------------------------------
-// Per-peak accounting & uncertainty propagation
-// ---------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_fitted_peaks(
@@ -401,6 +402,20 @@ fn fit_and_subtract_background(
     Ok((Some(poly.coefficients), Some(poly.covariance), order))
 }
 
+/// Fits one or more gamma-ray peaks and an optional continuum within a shared ROI.
+///
+/// Runs a primary unconstrained/lower-bounded fit and automatically retries with
+/// Coleman–Li reflective box bounds and a shared peak `sigma` if the primary
+/// solution fails physical validation.
+///
+/// # Errors
+///
+/// - Returns [`FitError::EmptyBounds`] if `req.bounds` is empty.
+/// - Returns [`FitError::InvalidInitialParams`] if the ROI contains no bins or
+///   produces degenerate initial peak guesses.
+/// - Returns [`FitError::Background`] if flank continuum seeding fails.
+/// - Returns [`FitError::NonPhysical`] if both the primary and bounded-retry fits
+///   fail to converge or violate physical parameter/covariance checks.
 pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     let x_axis = req.x_axis;
     let fg_y_axis = req.fg_counts;
@@ -416,11 +431,9 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         return Err(FitError::EmptyBounds);
     }
 
-    // ---- 1. Data preparation --------------------------------------------
     let (y_axis, y_axis_uncert) =
         prepare_fit_data(fg_y_axis, fg_live_time, bg_y_axis, bg_live_time);
 
-    // ---- 2. Region ------------------------------------------------------
     let region_min = bounds
         .iter()
         .fold(f64::INFINITY, |acc, (l, u)| acc.min(*l).min(*u));
@@ -440,7 +453,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     let uncert_floor = region_uncert_floor(u_region);
     let x_mid = 0.5 * (x_region[0] + x_region[x_region.len() - 1]);
 
-    // ---- 3. Flank continuum seed ----------------------------------------
     let (flank_coeffs, flank_poly_cov, poly_order) = fit_and_subtract_background(
         x_axis,
         &y_axis,
@@ -454,7 +466,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         opts.bkg_est_channels,
     )?;
 
-    // ---- 4. Initial peak guesses on net `y_net_region` ------------------
     let (guesses, active_bounds) =
         initial_peak_guesses(&x_region, &y_net_region, &y_gross_region, bounds)?;
     let n_peaks = guesses.len();
@@ -527,7 +538,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         }
     };
 
-    // ---- 5. Build composable rslmfit model & run primary + fallback ---
     let region_bounds = (region_min, region_max);
     let fit_spec = ComposedRoiModel::build(
         opts.fit_type,
@@ -656,7 +666,8 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     let report = match primary_report {
         Some(rep) => rep,
         None => {
-            // Retry with Coleman–Li reflective box bounds (`Trf`) and shared sigma across peaks.
+            // NOTE: Retry with Coleman–Li reflective box bounds (`Trf`) and a shared
+            // sigma across multiplet peaks to prevent width collapse or centroid drift.
             let retry_params = fit_spec.make_params(
                 &guesses,
                 &active_bounds,
@@ -672,7 +683,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         }
     };
 
-    // ---- 6. Extract parameters, covariance, and per-peak accounting -----
     let (bkg_coeffs, bkg_cov_pivoted, bkg_poly_order, step_val) = if use_joint_continuum {
         fit_spec.extract_continuum(&report, x_mid)
     } else {
@@ -975,10 +985,6 @@ fn propagate_background_covariance(
     Ok(cov + cov_background)
 }
 
-// ---------------------------------------------------------------------------
-// Data prep, flank seeding, initial guesses
-// ---------------------------------------------------------------------------
-
 fn region_uncert_floor(u_region: &[f64]) -> f64 {
     let max_u = u_region
         .iter()
@@ -1013,10 +1019,6 @@ fn sub_covariance(report: &FitReport<f64>, names: &[&str]) -> Option<DMatrix<f64
     }
     Some(sub)
 }
-
-// ---------------------------------------------------------------------------
-// Validation & covariance extraction
-// ---------------------------------------------------------------------------
 
 fn validate_report(
     spec: &ComposedRoiModel,
@@ -1308,6 +1310,9 @@ impl ComposedRoiModel {
                 let c0 = seed_pivoted.and_then(|s| s.first().copied()).unwrap_or(0.0);
                 let c1 = seed_pivoted.and_then(|s| s.get(1).copied()).unwrap_or(0.0);
                 if require_positive_continuum {
+                    // INVARIANT: Poisson Cash / PG-stat log-likelihood requires strictly
+                    // positive model predictions at every ROI bin; clamping `|c1| <= 0.95 * c0 / half_span`
+                    // guarantees `c0 + c1 * (x - x_mid) > 0` across the entire fit span.
                     let region_lo = active_bounds
                         .iter()
                         .fold(f64::INFINITY, |acc, &(l, _)| acc.min(l));
@@ -1426,10 +1431,6 @@ impl PeakHandle {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

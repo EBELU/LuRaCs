@@ -1,12 +1,8 @@
-//! Savitzky-Golay filtering (coefficients + zero-copy interior correlation).
+//! Savitzky–Golay smoothing and derivative filtering with zero-copy interior correlation.
 //!
-//! Reproduces `scipy.signal.savgol_filter(..., mode="reflect")` exactly:
-//! left pad is `y[half], y[half-1], …, y[1]`, and right pad is
-//! `y[n-2], y[n-3], …, y[n-1-half]`.
-//!
-//! Because `np.convolve(ypad, coeffs[::-1], mode="valid")` reverses `coeffs`
-//! twice, the operation reduces directly to correlation:
-//! `out[i] = Σⱼ ypad[i + j] · coeffs[j]`.
+//! Uses non-repeating reflection padding at both ends (`y[half], …, y[1]` on the left
+//! and `y[n-2], …, y[n-1-half]` on the right) and evaluates correlation directly:
+//! `out[i] = sum_j ypad[i + j] * coeffs[j]`.
 
 use nalgebra::DMatrix;
 use ndarray::ArrayView1;
@@ -14,20 +10,42 @@ use thiserror::Error;
 
 pub use crate::helpers::median;
 
+/// Error returned by Savitzky–Golay coefficient computation or filtering.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SavgolError {
+    /// Window length is zero or even (must be positive and odd).
     #[error("window_length must be odd (got {0})")]
     EvenWindow(usize),
+    /// Polynomial order is greater than or equal to `window_length`.
     #[error("polyorder ({polyorder}) must be < window_length ({window})")]
-    PolyorderTooLarge { polyorder: usize, window: usize },
+    PolyorderTooLarge {
+        /// Requested polynomial order.
+        polyorder: usize,
+        /// Supplied window length.
+        window: usize,
+    },
+    /// Derivative order exceeds `polyorder`.
     #[error("deriv ({deriv}) must be <= polyorder ({polyorder})")]
-    DerivTooLarge { deriv: usize, polyorder: usize },
+    DerivTooLarge {
+        /// Requested derivative order.
+        deriv: usize,
+        /// Supplied polynomial order.
+        polyorder: usize,
+    },
+    /// Signal length does not exceed `window_length / 2`, making reflection padding undefined.
     #[error("signal length ({signal}) must be > half window_length ({half})")]
-    SignalTooShort { signal: usize, half: usize },
+    SignalTooShort {
+        /// Input signal length.
+        signal: usize,
+        /// Half window length (`window_length / 2`).
+        half: usize,
+    },
+    /// SVD of the Vandermonde design matrix failed to produce `U` or `V^T`.
     #[error("pseudo-inverse of Vandermonde matrix failed (SVD did not converge)")]
     PinvFailed,
 }
 
+/// Convenience `Result` alias for [`SavgolError`].
 pub type SavgolResult<T> = std::result::Result<T, SavgolError>;
 
 #[inline]
@@ -35,10 +53,17 @@ fn factorial(n: usize) -> u64 {
     (1..=n as u64).product()
 }
 
-/// Compute Savitzky-Golay correlation coefficients.
+/// Computes Savitzky–Golay correlation coefficients for a window of length `window_length`.
 ///
-/// `coeffs[j]` are the weights applied to samples `[i..i + window_length)`
-/// to produce the filtered value (or `deriv`-th derivative) at the window center.
+/// `coeffs[j]` weights sample `i + j` to estimate the `deriv`-th derivative of a
+/// degree-`polyorder` local polynomial at the window center.
+///
+/// # Errors
+///
+/// - Returns [`SavgolError::EvenWindow`] if `window_length` is zero or even.
+/// - Returns [`SavgolError::PolyorderTooLarge`] if `polyorder >= window_length`.
+/// - Returns [`SavgolError::DerivTooLarge`] if `deriv > polyorder`.
+/// - Returns [`SavgolError::PinvFailed`] if the Vandermonde SVD fails.
 pub fn savgol_coeffs(
     window_length: usize,
     polyorder: usize,
@@ -75,8 +100,9 @@ pub fn savgol_coeffs(
     let tol = max_s * 1e-10;
     let fact = factorial(deriv) as f64;
 
-    // Extract only row `deriv` of V⁺ = V · Σ⁻¹ · Uᵀ:
-    // (V⁺)[deriv, i] = Σₖ V[deriv, k] · U[i, k] / s[k] = Σₖ Vt[k, deriv] · U[i, k] / s[k]
+    // INVARIANT: Row `deriv` of the Moore-Penrose pseudoinverse V^+ = V * S^-1 * U^T
+    // scaled by `deriv!` gives the exact minimum-norm correlation weights for the
+    // `deriv`-th derivative at x = 0; singular values <= 1e-10 * max_s are truncated.
     let mut coeffs = vec![0.0; window_length];
     for k in 0..s.len() {
         if s[k] <= tol {
@@ -91,9 +117,27 @@ pub fn savgol_coeffs(
     Ok(coeffs)
 }
 
-/// Apply a Savitzky-Golay filter using `mode="reflect"` boundary padding.
+/// Applies a Savitzky–Golay smoothing or derivative filter with reflection boundary padding.
 ///
 /// Returns `(filtered, coeffs)`.
+///
+/// # Errors
+///
+/// Propagates validation or SVD errors from [`savgol_coeffs`] and
+/// [`savgol_filter_with_coeffs`].
+///
+/// # Examples
+///
+/// ```
+/// use luracs_numerics::savgol_filter;
+///
+/// // A quadratic polynomial is reproduced exactly by a degree-2 Savitzky–Golay filter.
+/// let y: Vec<f64> = (0..11).map(|i| (i as f64).powi(2)).collect();
+/// let (smoothed, coeffs) = savgol_filter(&y, 5, 2, 0)?;
+/// assert_eq!(coeffs.len(), 5);
+/// assert!((smoothed[5] - 25.0).abs() < 1e-10);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn savgol_filter(
     y: &[f64],
     window_length: usize,
@@ -105,10 +149,15 @@ pub fn savgol_filter(
     Ok((out, coeffs))
 }
 
-/// Apply a Savitzky-Golay filter using precomputed `coeffs` (from [`savgol_coeffs`]).
+/// Applies a Savitzky–Golay filter using precomputed `coeffs` from [`savgol_coeffs`].
 ///
-/// Uses small `3 * half` edge buffers so the interior `half..(n - half)` is
-/// correlated zero-copy directly from `y`.
+/// Uses `3 * half` boundary buffers so the interior `half..(n - half)` is correlated
+/// zero-copy directly from `y`.
+///
+/// # Errors
+///
+/// - Returns [`SavgolError::EvenWindow`] if `coeffs.len()` is zero or even.
+/// - Returns [`SavgolError::SignalTooShort`] if `y.len() <= coeffs.len() / 2`.
 pub fn savgol_filter_with_coeffs(y: &[f64], coeffs: &[f64]) -> SavgolResult<Vec<f64>> {
     let window_length = coeffs.len();
     if window_length == 0 || window_length.is_multiple_of(2) {

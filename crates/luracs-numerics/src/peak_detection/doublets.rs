@@ -106,7 +106,7 @@ fn find_next_multiplet_seed(
 }
 
 /// Guard against falsely splitting an asymmetric low-energy-tailed singlet (e.g. CZT/CdTe
-/// hole tailing or high-count HPGe incomplete charge collection) into a fake left-flank doublet.
+/// hole tailing or high-count `HPGe` incomplete charge collection) into a fake left-flank doublet.
 ///
 /// Only runs when `df` places a minor peak (`amp1 < 0.45 * amp2`) on the left flank (`mu1 < mu2`).
 /// Returns `true` when the 6-parameter left-tailed singlet (`H1_tail`) fits within
@@ -232,7 +232,9 @@ pub(super) fn try_rayleigh_doublet_rescue(
         return None;
     }
 
-    // Require a physical saddle dip on `y_sm3` between the two centroids.
+    // INVARIANT: Rayleigh doublet rescue requires a statistically significant
+    // physical saddle dip on `y_sm3` between the two centroids so singlets or
+    // shoulders without a valley are never split by this path.
     let y_val = win.y_sm3[c1 + 1..c2]
         .iter()
         .copied()
@@ -445,7 +447,9 @@ pub(super) fn try_sub_sparrow_blend_split(
         return None;
     }
 
-    // Null singlet locked tightly to expected detector resolution `sigma_exp`.
+    // INVARIANT: Sub-Sparrow splitting compares a tightly width-locked singlet
+    // (`[0.98, 1.02] * sigma_exp`) against a width-constrained 2-Gaussian model
+    // (`[0.88, 1.08] * sigma_exp`) to prevent over-fitting singlets with arbitrary widths.
     let sf_con = fit_single_gaussian(
         win.u,
         win.yw,

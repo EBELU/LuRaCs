@@ -1,3 +1,5 @@
+//! One-dimensional signal filters and boundary-padding helpers.
+
 pub mod edge;
 pub mod error;
 pub mod gaussian;

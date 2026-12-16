@@ -11,12 +11,8 @@
 
 use luracs_numerics::{PeakFinderConfig, find_peaks_with_config};
 
-/// Deterministic SplitMix64 PRNG so Monte Carlo integrity checks are 100% reproducible.
+/// Deterministic `SplitMix64` PRNG so Monte Carlo integrity checks are 100% reproducible.
 struct Rng(u64);
-
-// ---------------------------------------------------------------------------
-// 2. Counterfactual Peak-Ablation Causality Test
-// ---------------------------------------------------------------------------
 
 #[test]
 fn counterfactual_ablation_removes_only_ablated_peak() {
@@ -106,10 +102,6 @@ fn erfc_approx(x: f64) -> f64 {
     let r = poly * (-ax * ax).exp();
     if x >= 0.0 { r } else { 2.0 - r }
 }
-
-// ---------------------------------------------------------------------------
-// 1. Monte Carlo Null-Spectrum False-Positive Rate Audit
-// ---------------------------------------------------------------------------
 
 #[test]
 fn null_spectra_false_positive_rate_is_controlled() {
@@ -255,10 +247,6 @@ fn null_spectra_false_positive_rate_is_controlled() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 4. Sub-Sparrow Singlet-Integrity Stress Test (No Hallucinated Splits)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn sub_sparrow_split_does_not_hallucinate_doublets_on_true_singlets() {
     let n = 1024usize;
@@ -332,10 +320,6 @@ fn sub_sparrow_split_does_not_hallucinate_doublets_on_true_singlets() {
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// 3. Zero-Anchor / Wrong-Channel-Count Prior Stress Test
-// ---------------------------------------------------------------------------
 
 #[test]
 fn zero_anchor_prior_stress_on_mismatched_channel_counts() {

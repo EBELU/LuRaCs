@@ -34,20 +34,16 @@ const MIN_PEAK_SEPARATION: usize = 2;
 /// Polynomial degree used for Savitzky-Golay 1st and 2nd derivative filters.
 const SAVGOL_POLYORDER: usize = 3;
 
-// ---------------------------------------------------------------------------
-// Top-level entry point
-// ---------------------------------------------------------------------------
-
 /// Configuration for [`find_peaks_with_config`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PeakFinderConfig<'a> {
     /// Detection significance threshold in sigma units (default `4.0`).
     pub sensitivity_sigma: f64,
-    /// Optional manual Savitzky-Golay channel window override (`None` = automatic multi-scale).
+    /// Optional manual Savitzky–Golay channel window override (`None` selects automatic multi-scale search).
     pub manual_window_length: Option<usize>,
-    /// Optional per-channel count variance `Var(y_i)` (e.g. from live-time-scaled background subtraction).
+    /// Optional per-channel count variance `Var(y_i)` (e.g., from live-time-scaled background subtraction).
     pub variance: Option<&'a [f64]>,
-    /// Attempt width-constrained 2-Gaussian splitting on broadened sub-Sparrow blends.
+    /// Whether to attempt width-constrained 2-Gaussian splitting on broadened sub-Sparrow blends.
     pub split_blends: bool,
 }
 
@@ -55,21 +51,31 @@ pub struct PeakFinderConfig<'a> {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PeakFinderError {
-    /// Savitzky-Golay or rolling-window parameter error.
+    /// Savitzky–Golay or rolling-window parameter error.
     #[error(transparent)]
     Savgol(#[from] SavgolError),
     /// `spectrum_y` and `spectrum_x` have different lengths.
     #[error("spectrum_y length ({y_len}) does not match spectrum_x length ({x_len})")]
-    LengthMismatch { y_len: usize, x_len: usize },
+    LengthMismatch {
+        /// Length of `spectrum_y`.
+        y_len: usize,
+        /// Length of `spectrum_x`.
+        x_len: usize,
+    },
     /// `config.variance` length does not match `spectrum_y`.
     #[error("variance length ({variance_len}) does not match spectrum length ({spectrum_len})")]
     VarianceLengthMismatch {
+        /// Length of the supplied variance slice.
         variance_len: usize,
+        /// Length of `spectrum_y`.
         spectrum_len: usize,
     },
     /// An input slice contains `NaN` or infinite values.
     #[error("{field} contains non-finite (NaN or infinite) values")]
-    NonFiniteInput { field: &'static str },
+    NonFiniteInput {
+        /// Name of the offending input slice.
+        field: &'static str,
+    },
     /// `config.variance` contains negative values.
     #[error("variance contains negative values")]
     NegativeVariance,
@@ -83,7 +89,7 @@ pub enum PeakFinderError {
 pub struct PeakFinderResult {
     /// Accepted peaks as `(left_edge_point, centre, right_edge_point)`.
     pub peaks: Vec<PeakRoi>,
-    /// Mode-specific diagnostic traces (multi-scale continuum/SNR or Savitzky-Golay derivatives).
+    /// Mode-specific diagnostic traces (multi-scale continuum/SNR or Savitzky–Golay derivatives).
     pub diagnostics: PeakSearchDiagnostics,
     /// Human-readable summary of the discriminator step.
     pub log_info: String,
@@ -91,6 +97,7 @@ pub struct PeakFinderResult {
     pub resolution: Option<SelfCalibratedResolution>,
 }
 
+/// Convenience `Result` alias for [`PeakFinderError`].
 pub type PeakResult<T> = std::result::Result<T, PeakFinderError>;
 
 /// Validated peak region-of-interest indices `(left_edge_point, centre, right_edge_point)`.
@@ -99,24 +106,26 @@ pub type PeakRoi = (usize, usize, usize);
 /// Diagnostic channel-aligned traces produced alongside peak detection.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PeakSearchDiagnostics {
-    /// Automatic multi-scale search traces: adaptive LLS-SNIP `continuum` and `-max_scale_snr`.
+    /// Automatic multi-scale search traces.
     Multiscale {
+        /// Adaptive LLS-SNIP continuum estimate per channel.
         continuum: Vec<f64>,
+        /// Negated maximum matched-filter SNR (`-max_scale_snr`) per channel.
         neg_snr: Vec<f64>,
     },
-    /// Manual Savitzky-Golay derivative traces: 1st (`d1`) and 2nd (`d2`) derivatives.
-    ManualSavgol { d1: Vec<f64>, d2: Vec<f64> },
+    /// Manual Savitzky–Golay derivative traces.
+    ManualSavgol {
+        /// First derivative of the variance-stabilized spectrum.
+        d1: Vec<f64>,
+        /// Second derivative of the variance-stabilized spectrum.
+        d2: Vec<f64>,
+    },
 }
 
-// ---------------------------------------------------------------------------
-// Variance stabilization
-// ---------------------------------------------------------------------------
-
-/// Anscombe variance-stabilizing transform for Poisson counting spectra:
-/// `z_i = 2 * sqrt(max(y_i, 0) + 3/8)`.
+/// Applies the Anscombe variance-stabilizing transform `2 * sqrt(max(y_i, 0) + 3/8)` to Poisson counts.
 ///
-/// Transforms Poisson noise (whose variance scales with `y_i`) into
-/// approximately uniform unit-variance Gaussian noise across all energies.
+/// Maps Poisson noise (whose variance scales with `y_i`) to approximately
+/// unit-variance Gaussian noise across all energies.
 #[must_use]
 pub fn anscombe_transform(y: &[f64]) -> Vec<f64> {
     y.iter()
@@ -124,8 +133,7 @@ pub fn anscombe_transform(y: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// Keep only peaks whose index differs from the previous kept peak by more
-/// than `min_sep`.
+/// Retains only peaks separated from the previous kept peak by more than `min_sep` channels.
 #[must_use]
 pub fn enforce_min_separation(peaks: &[usize], min_sep: usize) -> Vec<usize> {
     let mut filtered: Vec<usize> = Vec::new();
@@ -139,10 +147,10 @@ pub fn enforce_min_separation(peaks: &[usize], min_sep: usize) -> Vec<usize> {
     filtered
 }
 
-/// Strongest-first non-maximum suppression on 2nd-derivative minima:
-/// candidates with more negative `d2[p]` (stronger peak curvature) take
-/// priority over weaker neighbors within `min_sep` channels. Returns kept
-/// indices sorted in ascending channel order.
+/// Suppresses weaker neighboring 2nd-derivative minima within `min_sep` channels strongest-first.
+///
+/// Candidates with more negative `d2[p]` (stronger peak curvature) take priority.
+/// Returns kept indices sorted in ascending channel order.
 #[must_use]
 pub fn enforce_min_separation_by_strength(
     peaks: &[usize],
@@ -166,8 +174,15 @@ pub fn enforce_min_separation_by_strength(
     kept
 }
 
-/// Detect and validate gamma-ray peaks in `(spectrum_x, spectrum_y)` using a
-/// Savitzky-Golay window of `window_length` channels (must be odd and `>= 5`).
+/// Detects and validates gamma-ray peaks using a manual Savitzky–Golay window of `window_length` channels.
+///
+/// `window_length` must be odd and `>= 5`.
+///
+/// # Errors
+///
+/// - Returns [`PeakFinderError::LengthMismatch`], [`PeakFinderError::NonFiniteInput`],
+///   or [`PeakFinderError::NonMonotonicX`] if `spectrum_y` or `spectrum_x` is invalid.
+/// - Returns [`PeakFinderError::Savgol`] if `window_length` is invalid or too large for the spectrum.
 pub fn find_peaks(
     spectrum_y: &[f64],
     spectrum_x: &[f64],
@@ -252,7 +267,37 @@ fn find_peaks_manual(
     })
 }
 
-/// Detect and validate gamma-ray peaks using [`PeakFinderConfig`].
+/// Detects and validates gamma-ray peaks in `(spectrum_x, spectrum_y)` according to `config`.
+///
+/// Uses the automatic multi-scale Mexican-hat + LLS-SNIP pipeline when
+/// `config.manual_window_length` is `None`, or the manual Savitzky–Golay derivative
+/// pipeline when `Some(window_length)`.
+///
+/// # Errors
+///
+/// - Returns [`PeakFinderError::LengthMismatch`] or [`PeakFinderError::VarianceLengthMismatch`]
+///   if input slice lengths disagree.
+/// - Returns [`PeakFinderError::NonFiniteInput`] if any input contains `NaN` or infinity.
+/// - Returns [`PeakFinderError::NegativeVariance`] if `config.variance` contains negative values.
+/// - Returns [`PeakFinderError::NonMonotonicX`] if `spectrum_x` is not strictly increasing.
+/// - Returns [`PeakFinderError::Savgol`] in manual mode if `window_length` is invalid.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_numerics::{PeakFinderConfig, find_peaks_with_config};
+///
+/// let x: Vec<f64> = (0..256).map(|i| i as f64 * 2.0).collect();
+/// let y: Vec<f64> = x
+///     .iter()
+///     .map(|&e| 20.0 + 500.0 * (-0.5 * ((e - 250.0) / 6.0).powi(2)).exp())
+///     .collect();
+///
+/// let res = find_peaks_with_config(&y, &x, &PeakFinderConfig::default())?;
+/// assert_eq!(res.peaks.len(), 1);
+/// assert!((x[res.peaks[0].1] - 250.0).abs() < 4.0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn find_peaks_with_config(
     spectrum_y: &[f64],
     spectrum_x: &[f64],
@@ -284,7 +329,11 @@ pub fn find_peaks_with_config(
     })
 }
 
-/// Rolling MAD-based threshold, one value per sample.
+/// Computes a rolling MAD-based noise threshold with odd `window_length`, one value per sample.
+///
+/// # Errors
+///
+/// Returns [`PeakFinderError::Savgol`] with [`SavgolError::EvenWindow`] if `window_length` is even.
 pub fn local_mad_threshold(x: &[f64], window_length: usize, sigma: f64) -> PeakResult<Vec<f64>> {
     if window_length.is_multiple_of(2) {
         return Err(SavgolError::EvenWindow(window_length).into());
@@ -300,7 +349,7 @@ pub fn local_mad_threshold(x: &[f64], window_length: usize, sigma: f64) -> PeakR
     Ok(threshold)
 }
 
-/// Strict local maxima. `threshold` (optional) applies directly to the values.
+/// Finds strict local maxima in `x`, optionally keeping only values strictly greater than `threshold`.
 #[must_use]
 pub fn local_maxima(x: &[f64], threshold: Option<f64>) -> Vec<usize> {
     let mut out = Vec::new();
@@ -317,12 +366,7 @@ pub fn local_maxima(x: &[f64], threshold: Option<f64>) -> Vec<usize> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Local extrema & non-maximum suppression
-// ---------------------------------------------------------------------------
-
-/// Strict local minima. `threshold` (optional) applies to the *negative* of
-/// the values, i.e. keeps only dips whose magnitude exceeds `threshold`.
+/// Finds strict local minima in `x`, optionally keeping only dips with `-x[i] > threshold`.
 #[must_use]
 pub fn local_minima(x: &[f64], threshold: Option<f64>) -> Vec<usize> {
     let mut out = Vec::new();
@@ -341,11 +385,7 @@ pub fn local_minima(x: &[f64], threshold: Option<f64>) -> Vec<usize> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Robust noise thresholds & median filter
-// ---------------------------------------------------------------------------
-
-/// Robust MAD-based noise estimate; matches `sigma * np.median(|x - med|) / 0.6745`.
+/// Computes a robust MAD-based noise estimate: `sigma * median(|x - median(x)|) / 0.6745`.
 #[must_use]
 pub fn mad_threshold(x: &[f64], sigma: f64) -> f64 {
     let med = median(x);
@@ -354,7 +394,11 @@ pub fn mad_threshold(x: &[f64], sigma: f64) -> f64 {
     sigma * (mad / MAD_NORMAL_SCALE)
 }
 
-/// Sliding-window median filter with an odd `window_length`.
+/// Applies a sliding-window median filter with odd `window_length` to `x`.
+///
+/// # Errors
+///
+/// Returns [`PeakFinderError::Savgol`] with [`SavgolError::EvenWindow`] if `window_length` is even.
 pub fn median_filter(x: &[f64], window_length: usize) -> PeakResult<Vec<f64>> {
     if window_length.is_multiple_of(2) {
         return Err(SavgolError::EvenWindow(window_length).into());
@@ -370,15 +414,9 @@ pub fn median_filter(x: &[f64], window_length: usize) -> PeakResult<Vec<f64>> {
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------
-// Edge pairing
-// ---------------------------------------------------------------------------
-
-/// Pair each candidate peak with its nearest surrounding left/right flank edges
-/// and expand by one span on each side so the discriminator sees enough
-/// continuum for baseline estimation.
+/// Pairs each candidate peak with its nearest surrounding flank edges and expands by one span per side.
 ///
-/// Returns `(left_edge_point, centre, right_edge_point)`.
+/// Returns `(left_edge_point, centre, right_edge_point)` tuples clamped to `0..array_length`.
 #[must_use]
 pub fn post_process_peaks(
     peaks_idx: &[usize],
@@ -416,7 +454,7 @@ impl Default for PeakFinderConfig<'_> {
 }
 
 impl PeakSearchDiagnostics {
-    /// Consume and return the `(primary, secondary)` diagnostic trace vectors.
+    /// Consumes `self` and returns the `(primary, secondary)` diagnostic trace vectors.
     #[must_use]
     pub fn into_traces(self) -> (Vec<f64>, Vec<f64>) {
         match self {
@@ -431,7 +469,7 @@ impl PeakSearchDiagnostics {
         matches!(self, Self::Multiscale { .. })
     }
 
-    /// Borrow the `(primary, secondary)` diagnostic traces regardless of mode.
+    /// Borrows the `(primary, secondary)` diagnostic traces regardless of mode.
     #[must_use]
     pub fn traces(&self) -> (&[f64], &[f64]) {
         match self {

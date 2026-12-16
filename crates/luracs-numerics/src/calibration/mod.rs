@@ -1,3 +1,5 @@
+//! Detector energy, efficiency, and resolution calibration routines.
+
 pub mod curve_fitting;
 pub mod efficiency;
 pub mod energy;

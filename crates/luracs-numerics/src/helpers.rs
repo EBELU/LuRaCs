@@ -2,10 +2,15 @@
 
 use ndarray::Array1;
 
-/// Linear interpolation of `(xp, fp)` at query point `x`.
+/// Linearly interpolates `(xp, fp)` at query point `x`.
 ///
-/// Flat-extrapolates at the boundaries (`fp[0]` for `x <= xp[0]`,
-/// `fp[last]` for `x >= xp[last]`). Assumes `xp` is sorted ascending.
+/// Clamps to `fp[0]` for `x <= xp[0]` and `fp[last]` for `x >= xp[last]`, and
+/// returns `f64::NAN` if `xp` is empty. Assumes `xp` is sorted in non-decreasing
+/// order and has the same length as `fp`.
+///
+/// # Panics
+///
+/// Panics in debug builds if `xp.len() != fp.len()`, or if `fp` is shorter than `xp`.
 pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     debug_assert_eq!(xp.len(), fp.len());
     if xp.is_empty() {
@@ -22,6 +27,7 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     let x1 = xp[idx];
     let y0 = fp[idx - 1];
     let y1 = fp[idx];
+    // NOTE: Guard against duplicate/nearly coincident knots to avoid dividing by zero.
     if (x1 - x0).abs() < 1e-12 {
         y0
     } else {
@@ -29,13 +35,15 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     }
 }
 
-/// Returns true if slice elements are monotonically non-decreasing.
+/// Returns `true` if `xp` is monotonically non-decreasing.
 #[inline]
 pub fn is_monotonic_increasing(xp: &[f64]) -> bool {
     xp.windows(2).all(|w| w[0] <= w[1])
 }
 
-/// Median of a slice (mean of two middle elements for even length, `NaN` if empty).
+/// Computes the median of `x`, returning `f64::NAN` for an empty slice.
+///
+/// For even-length slices, returns the arithmetic mean of the two central values.
 pub fn median(x: &[f64]) -> f64 {
     if x.is_empty() {
         return f64::NAN;
@@ -48,7 +56,6 @@ pub fn median(x: &[f64]) -> f64 {
     if n % 2 == 1 {
         upper_val
     } else {
-        // Even length: mean of the two central values
         let lower_val = sorted[..mid]
             .iter()
             .copied()
@@ -58,6 +65,9 @@ pub fn median(x: &[f64]) -> f64 {
     }
 }
 
+/// Computes the arithmetic mean of all finite elements in `v`.
+///
+/// Returns `None` if `v` contains no finite values.
 pub fn nanmean(v: &[f64]) -> Option<f64> {
     let mut sum = 0.0_f64;
     let mut count = 0usize;
@@ -74,21 +84,21 @@ pub fn nanmean(v: &[f64]) -> Option<f64> {
     }
 }
 
-/// Horner evaluation of a polynomial: `coeffs[0] * x^n + … + coeffs[n]`.
+/// Evaluates a polynomial at `x` using Horner's method.
 ///
-/// Coefficients are in descending degree order (matching `np.polyval`).
+/// `coeffs` are ordered by descending degree: `coeffs[0] * x^n + … + coeffs[n]`.
 #[inline]
 pub fn polyval(coeffs: &[f64], x: f64) -> f64 {
     coeffs.iter().fold(0.0, |acc, &c| f64::mul_add(acc, x, c))
 }
 
-/// Find insertion index maintaining sorted order (matching `numpy.searchsorted(arr, v, side='left')`).
+/// Returns the lowest index at which `v` can be inserted into sorted `arr` while preserving order.
 #[inline]
 pub fn searchsorted_left(arr: &[f64], v: f64) -> usize {
     arr.partition_point(|&x| x < v)
 }
 
-/// Find insertion index for `Array1<f64>`.
+/// Returns the lowest index at which `v` can be inserted into sorted `arr` while preserving order.
 #[inline]
 pub fn searchsorted_left_arr(arr: &Array1<f64>, v: f64) -> usize {
     arr.as_slice()

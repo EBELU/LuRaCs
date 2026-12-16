@@ -1,26 +1,30 @@
+//! Maximum-Likelihood Expectation-Maximization (ML-EM) spectrum deconvolution.
+//!
+//! Operates on sparse [`CsrMatrix`] response operators where row `j` stores the
+//! normalized detector response to a mono-energetic photon at source channel `j`.
+
 use ndarray::Array1;
 use rayon::prelude::*;
 
 use super::csr::CsrMatrix;
 
+/// Denominator floor preventing division by zero in multiplicative ML-EM updates.
 pub const EPSILON: f64 = 1e-12;
+
+/// Conversion factor from Gaussian standard deviation `sigma` to FWHM (`2 * sqrt(2 * ln 2)`).
 pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
+
+/// Minimum row count at which forward and backward projections run in parallel via Rayon.
 pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
-// =============================================================================
-// ML-EM
-// =============================================================================
-
+/// Configuration options for [`ml_em`] and [`super::richardson_lucy::richardson_lucy`].
 #[derive(Clone, Debug)]
 pub struct MlEmOptions {
+    /// Number of multiplicative ML-EM iterations to execute (default: `30`).
     pub iterations: usize,
 }
 
-/// Backward projection: `out = R * ratio`.
-///
-/// Gathers the measured-space ratio vector back into each source channel `row`
-/// via the dot product of row `row` with `ratio`:
-/// `out[row] = sum_k R[row, col_k] * ratio[col_k]`.
+/// Computes backward projection `out = R * ratio`, gathering measured-space ratios into source channels.
 fn backward(matrix: &CsrMatrix, ratio: &Array1<f64>, out: &mut Array1<f64>) {
     assert_eq!(ratio.len(), matrix.ncols());
     assert_eq!(out.len(), matrix.nrows());
@@ -48,17 +52,10 @@ fn backward(matrix: &CsrMatrix, ratio: &Array1<f64>, out: &mut Array1<f64>) {
     }
 }
 
-// =============================================================================
-// Sparse matrix operations
-// =============================================================================
-
-/// Forward projection: `out = Rᵀ * x`.
+/// Computes forward projection `out = R^T * x`, scattering source channels across measured channels.
 ///
-/// In LuRaCs's response-matrix convention (shared by `process_matrix` and
-/// `build_gaussian_response`), row `j` of `matrix` stores the normalised
-/// detector response to a mono-energetic photon at source channel `j`.
-/// Forward projection therefore scatters each source channel `x[j]` across the
-/// measured channels `idx` listed in row `j`: `out[idx] += x[j] * R[j, idx]`.
+/// Row `j` of `matrix` stores the normalized detector response to a mono-energetic
+/// photon at source channel `j`, so `out[col] += x[j] * R[j, col]`.
 fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
     assert_eq!(x.len(), matrix.nrows());
     assert_eq!(out.len(), matrix.ncols());
@@ -116,10 +113,14 @@ fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
     }
 }
 
-/// Multiplicative ML-EM update.
+/// Runs multiplicative ML-EM deconvolution on measured counts `y`.
 ///
-/// `matrix` is n × n.
-/// `sensitivity` has length n.
+/// `matrix` must be square (`n × n`) with row `j` holding the detector response
+/// for source channel `j`, and `sensitivity` must have length `n`.
+///
+/// # Panics
+///
+/// Panics if `matrix` is not `y.len() × y.len()` or if `sensitivity.len() != y.len()`.
 pub fn ml_em(
     y: &Array1<f64>,
     matrix: &CsrMatrix,
@@ -138,6 +139,8 @@ pub fn ml_em(
         "Running ML-EM deconvolution"
     );
 
+    // INVARIANT: Initializing `x = 1` with non-negative `y`, `matrix`, and `EPSILON`-floored
+    // denominators preserves non-negativity across all multiplicative ML-EM iterations.
     let mut x = Array1::ones(n);
     let mut estimate = Array1::zeros(n);
     let mut ratio = Array1::zeros(n);

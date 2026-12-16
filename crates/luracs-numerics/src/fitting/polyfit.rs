@@ -1,36 +1,72 @@
-//! Weighted polynomial fit with covariance, matching
-//! `np.polyfit(x, y, deg, w=w, cov="unscaled" | true)`.
+//! Weighted least-squares polynomial fitting with propagated covariance.
 //!
-//! Internally fits a pivoted [`rslmfit::models::Polynomial`] around the
-//! midpoint of `x` for superior numerical conditioning on large channel/energy
-//! axes, then transforms the coefficients and covariance back to descending
-//! `[a_n, …, a_0]` order matching [`crate::helpers::polyval`].
+//! Internally fits a midpoint-pivoted [`rslmfit::models::Polynomial`] for
+//! numerical conditioning on large channel or energy axes, then transforms both
+//! coefficients and covariance back to descending `[a_n, …, a_0]` order matching
+//! [`crate::helpers::polyval`].
 
 use nalgebra::{DMatrix, DVector};
 use rslmfit::models::Polynomial;
 use rslmfit::{Model, TrustRegionLm, Weights};
 use thiserror::Error;
 
+/// Error returned by [`polyfit_weighted`].
 #[derive(Debug, Error)]
 pub enum PolyfitError {
+    /// Input slices (`x`, `y`, or optional weights `w`) have unequal lengths.
     #[error("x and y length mismatch: {nx} vs {ny}")]
-    SizeMismatch { nx: usize, ny: usize },
+    SizeMismatch {
+        /// Length of `x`.
+        nx: usize,
+        /// Length of `y` or `w`.
+        ny: usize,
+    },
+    /// Fewer data points were supplied than required for `degree`.
     #[error("not enough points for degree {degree}: {got} < {needed}")]
     TooFewPoints {
+        /// Requested polynomial degree.
         degree: usize,
+        /// Actual number of points supplied.
         got: usize,
+        /// Minimum points required (`degree + 1`).
         needed: usize,
     },
+    /// Underlying least-squares solver failed to converge or invert the system.
     #[error("polynomial fit failed")]
     SvdFailed,
 }
 
+/// Converged polynomial coefficients and covariance matrix from [`polyfit_weighted`].
 #[derive(Debug, Clone)]
 pub struct PolyfitResult {
+    /// Polynomial coefficients in descending degree order (`[a_d, …, a_0]`).
     pub coefficients: Vec<f64>,
+    /// `(degree + 1) × (degree + 1)` parameter covariance matrix in descending coefficient order.
     pub covariance: DMatrix<f64>,
 }
 
+/// Fits a degree-`degree` polynomial to `(x, y)` with optional weights `w` (`1 / sigma_i`).
+///
+/// When `cov_scaled` is `true`, scales the parameter covariance by reduced `chi²`.
+///
+/// # Errors
+///
+/// - Returns [`PolyfitError::SizeMismatch`] if `x`, `y`, or `w` (when `Some`) differ in length.
+/// - Returns [`PolyfitError::TooFewPoints`] if `x.len() < degree + 1`.
+/// - Returns [`PolyfitError::SvdFailed`] if the underlying solver fails.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_numerics::polyfit_weighted;
+///
+/// let x = [0.0, 1.0, 2.0, 3.0];
+/// let y = [1.0, 3.0, 5.0, 7.0]; // y = 2x + 1
+/// let res = polyfit_weighted(&x, &y, None, 1, false)?;
+/// assert!((res.coefficients[0] - 2.0).abs() < 1e-9);
+/// assert!((res.coefficients[1] - 1.0).abs() < 1e-9);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn polyfit_weighted(
     x: &[f64],
     y: &[f64],
@@ -59,6 +95,9 @@ pub fn polyfit_weighted(
         });
     }
 
+    // INVARIANT: Centering `x` around its midpoint `x0` prevents Vandermonde
+    // ill-conditioning on large energy/channel axes; `unpivot_matrix` maps the
+    // solution and covariance (`T * C * T^T`) back to unshifted descending order.
     let x_min = x.iter().copied().fold(f64::INFINITY, f64::min);
     let x_max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let x0 = 0.5 * (x_min + x_max);

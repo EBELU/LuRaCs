@@ -99,6 +99,9 @@ fn erfcx_nonneg(x: f64) -> f64 {
 fn eval_loss_with(y: &[f64], mode: LossMode<'_>, mut model_at: impl FnMut(usize) -> f64) -> f64 {
     match mode {
         LossMode::PoissonCash => {
+            // INVARIANT: Baker–Cousins / Cash Poisson deviance
+            // `C = 2 * sum(m_i - y_i - y_i * ln(m_i / y_i))` with `m_i >= 1e-12` floor;
+            // exact for zero-count bins (`0 * ln(...) = 0`) and non-negative everywhere.
             let mut sum = 0.0_f64;
             for (idx, &yi) in y.iter().enumerate() {
                 let ms = model_at(idx).max(1e-12);
@@ -1213,7 +1216,7 @@ pub(super) fn fit_step_continuum(
 }
 
 /// Fit a 6-parameter left-tailed singlet model (`H1_tail`) for blind CZT/CdTe and
-/// high-count HPGe incomplete-charge-collection tailing:
+/// high-count `HPGe` incomplete-charge-collection tailing:
 /// `m_i = b0 + b1*u_i + A_g * exp(-z_i²/2) + A_t * T(z_i, r)` (`A_g >= 0, A_t >= 0`),
 /// evaluated across two physical tail ratios `r = sigma / beta in {0.65, 1.25}`.
 ///

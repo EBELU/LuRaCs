@@ -1,43 +1,31 @@
-//! Energy-interpolation of response matrices.
+//! Energy-domain interpolation of pre-computed detector response matrices.
 //!
-//! Builds a CSR sparse operator by interpolating reference rows of a
-//! pre-computed response matrix to a requested set of peak energies.
-//! Port of `process_matrix_cy` and its helpers.
+//! Builds a sparse [`CsrMatrix`] by piecewise-linearly warping bracketing reference
+//! response rows across physical feature regions (backscatter peak, Compton edge,
+//! photopeak, and optional 511/1022 `keV` escape peaks) to a requested set of
+//! incident photon energies.
 //!
-//! Behavioural notes vs. the original Cython:
-//! * Out-of-range `requested_indices` (≤ first reference energy, or > last)
-//!   yield an **empty** output row. The Cython version relied on
-//!   `boundscheck=False` and would silently read out-of-bounds memory.
-//! * `CsrMatrix` output uses `usize` offsets/indices. Use
-//!   [`CsrMatrix::to_i64_i32`] if you need the original `int64_t`/`int32_t`
-//!   NumPy layout.
-//! * `ref_E_axis` must be sorted ascending — `find_index_from_energy` relies
-//!   on this (same as the Cython source).
-//! * The unused `requested_E_axis` parameter on `interpolate_point` is
-//!   dropped.
-//!
-//! When dropped into the same crate as the deconvolution module, delete the
-//! local `CsrMatrix` definition and `use` the existing one — the API is
-//! identical.
+//! Invariants:
+//! - `ref_e_axis` and `ref_indices` must be sorted ascending.
+//! - Out-of-range `requested_indices` (`<= ref_indices[0]` or `> ref_indices[last]`)
+//!   yield an empty CSR row.
 
 use ndarray::Array2;
 use rayon::prelude::*;
 
 use super::csr::CsrMatrix;
 
-/// Row-parallel `process_matrix` above this many requested rows.
+/// Row count above which [`process_matrix`] interpolates rows in parallel via Rayon.
 pub const PARALLEL_OUTER_THRESHOLD: usize = 32;
 
-/// Sparsity filter threshold for emitted response-matrix entries.
+/// Sparsity filter threshold below which emitted response-matrix entries are dropped.
 pub const SPARSITY_THRESHOLD: f64 = 1e-12;
 
-/// Region boundaries used by the interpolation.
+/// Computes physical feature region boundaries (`keV`) for response-row warping at photon energy `e_p`.
 ///
-/// With `has_escape_peaks = false`, the result is returned in the fixed order
-/// `[0, backscatter, compton, below_peak, above_peak, max_value]` (ascending
-/// for physically reasonable inputs). With escape peaks, the same set plus
-/// the single- and double-escape energies is **sorted ascending**, matching
-/// `sorted([...])` in the Cython source.
+/// With `has_escape_peaks = false`, returns `[0, backscatter, compton, e_p - 10, e_p + 10, max_value]`.
+/// With `has_escape_peaks = true`, also inserts single-escape (`e_p - 511 keV`) and
+/// double-escape (`e_p - 1022 keV`) boundaries and sorts all boundaries ascending.
 pub fn calculate_regions(e_p: f64, max_value: f64, has_escape_peaks: bool) -> Vec<f64> {
     let backscatter = get_backscatter_e(e_p);
     let compton = e_p - backscatter;
@@ -98,8 +86,8 @@ fn compute_row(
         &mut row_buffer,
     );
 
-    // NaN-aware normalisation: `np.nansum` treats NaN as 0. Any NaN entries
-    // stay NaN (NaN / x = NaN) and are dropped by the sparsity filter below.
+    // NOTE: NaN entries from out-of-domain region warps are excluded from the
+    // normalization sum and subsequently dropped by the `v > SPARSITY_THRESHOLD` filter.
     let nansum: f64 = row_buffer.iter().filter(|v| !v.is_nan()).sum();
     for v in row_buffer.iter_mut() {
         *v /= nansum;
@@ -116,11 +104,7 @@ fn compute_row(
     (indices, values)
 }
 
-// =============================================================================
-// Scalar helpers
-// =============================================================================
-
-/// Index of the first element `>= e`, or `None` if every element is `< e`.
+/// Returns the index of the first element `>= e` in `array`, or `None` if all are `< e`.
 #[inline]
 pub fn find_index_from_energy(e: f64, array: &[f64]) -> Option<usize> {
     let mut i = 0;
@@ -130,21 +114,13 @@ pub fn find_index_from_energy(e: f64, array: &[f64]) -> Option<usize> {
     if i == array.len() { None } else { Some(i) }
 }
 
-/// Compton-backscatter energy for a photon of energy `e_p`.
+/// Computes the 180° Compton-backscatter photon energy (`keV`) for incident energy `e_p` (`keV`).
 #[inline]
 pub fn get_backscatter_e(e_p: f64) -> f64 {
     e_p / (1.0 + 2.0 * e_p / 511.0)
 }
 
-// =============================================================================
-// Per-element / per-row interpolation
-// =============================================================================
-
-/// Interpolate the response value for a single (peak-energy, column-energy) pair.
-///
-/// `j_k` lies on the "peak-energy axis" of regions `e_i_regions`; `e_1`, `e_2`
-/// are the bracketing reference peak energies; `y_1`, `y_2` are the
-/// normalised reference rows; `e_i` is the peak energy being interpolated to.
+/// Interpolates the response value for a single `(peak_energy, column_energy)` pair.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn interpolate_point(
@@ -159,9 +135,8 @@ fn interpolate_point(
     y_1: &[f64],
     y_2: &[f64],
 ) -> f64 {
-    // Guard on `k` — the Cython source reads `E_i_regions[k-1]` and
-    // `E_i_regions[k]` without bounds checks, so out-of-range `j_k` would
-    // read arbitrary memory. We return NaN, which the sparsity filter drops.
+    // INVARIANT: Return NaN when `j_k` falls outside the interior region brackets;
+    // the sparsity filter in `compute_row` discards NaN entries.
     let k = match find_index_from_energy(j_k, e_i_regions) {
         Some(k) if k > 0 && k < e_i_regions.len() => k,
         _ => return f64::NAN,
@@ -176,13 +151,12 @@ fn interpolate_point(
     let y1_jk = interpolate_point_on_axis(e1_jk, ref_e_axis, y_1);
     let y2_jk = interpolate_point_on_axis(e2_jk, ref_e_axis, y_2);
 
-    // Interpolate response at the target peak energy between the two reference rows.
     linear_interpolation(e_i, e_2, e_1, y2_jk, y1_jk)
 }
 
-/// Linear interpolation of `y_array` at position `x` on `x_array`.
-/// Returns `NaN` if `x` lies outside the interior of `x_array` (matches the
-/// Cython source, which returns `NAN` for `i <= 0` or `i >= len`).
+/// Linearly interpolates `y_array` at coordinate `x` along ascending `x_array`.
+///
+/// Returns `f64::NAN` if `x` lies outside the interior `(x_array[0], x_array[last]]`.
 #[inline]
 pub fn interpolate_point_on_axis(x: f64, x_array: &[f64], y_array: &[f64]) -> f64 {
     match find_index_from_energy(x, x_array) {
@@ -193,9 +167,7 @@ pub fn interpolate_point_on_axis(x: f64, x_array: &[f64], y_array: &[f64]) -> f6
     }
 }
 
-/// Fill `row_buffer` with the interpolated response row at peak energy `e_p`,
-/// sandwiched between reference rows `low_row` (energy `low_e`) and
-/// `high_row` (energy `high_e`). Both reference rows must already be normalised.
+/// Fills `row_buffer` with the interpolated response row at peak energy `e_p`.
 #[allow(clippy::too_many_arguments)]
 fn interpolate_response_row(
     e_p: f64,
@@ -209,6 +181,7 @@ fn interpolate_response_row(
 ) {
     debug_assert_eq!(row_buffer.len(), req_e_axis.len());
 
+    // NOTE: Pair production (and single/double escape peaks) only occurs above 2 * m_e c^2 = 1022 keV.
     let has_escape_peaks = low_e > 1022.0;
     let max_req = req_e_axis.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
@@ -238,14 +211,11 @@ fn interpolate_response_row(
     }
 }
 
+/// Evaluates the two-point linear interpolant through `(x1, y1)` and `(x2, y2)` at `x`.
 #[inline]
 pub fn linear_interpolation(x: f64, x1: f64, x2: f64, y1: f64, y2: f64) -> f64 {
     y1 + (x - x1) * (y2 - y1) / (x2 - x1)
 }
-
-// =============================================================================
-// Per-row driver
-// =============================================================================
 
 #[inline]
 fn normalize_row(row: ndarray::ArrayView1<'_, f64>) -> Vec<f64> {
@@ -253,14 +223,16 @@ fn normalize_row(row: ndarray::ArrayView1<'_, f64>) -> Vec<f64> {
     row.iter().map(|&v| v / sum).collect()
 }
 
-// =============================================================================
-// Public entry point
-// =============================================================================
-
-/// Interpolate `response_matrix` (rows indexed by `ref_indices`, columns by
-/// `ref_e_axis`) to the requested peak energies `requested_indices` on the
-/// energy axis `requested_e_axis`. The result is a `n_req × n_req_cols` CSR
-/// operator; each row is normalised to sum to 1.
+/// Interpolates `response_matrix` to `requested_indices` on `requested_e_axis` as a normalized CSR matrix.
+///
+/// Rows of `response_matrix` correspond to incident photon energies `ref_indices` (`keV`)
+/// and columns to deposited energies `ref_e_axis` (`keV`). Each in-range output row is
+/// normalized to sum to `1.0`; out-of-range rows are empty.
+///
+/// # Panics
+///
+/// Panics if `response_matrix.nrows() != ref_indices.len()`,
+/// `response_matrix.ncols() != ref_e_axis.len()`, or `requested_indices` is empty.
 pub fn process_matrix(
     response_matrix: &Array2<f64>,
     ref_indices: &[f64],
