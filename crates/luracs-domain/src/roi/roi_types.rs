@@ -1,3 +1,5 @@
+//! Core region-of-interest ([`Roi`]) model and queryable [`CountField`] selector.
+
 #[cfg(test)]
 use std::str::FromStr;
 
@@ -5,62 +7,143 @@ use crate::nuclide::Emission;
 use luracs_numerics::{BkgType, Fit, FitType, RoiWeighting};
 use serde::{Deserialize, Serialize};
 
-/// Fields `get_count_data` can address. Using an enum kills the runtime
-/// `ValueError("Invalid field")` branch at compile time.
+/// Typed field selector for [`Roi::get_count_data`].
+///
+/// Count-like variants ([`CountField::is_count`]) are divided by `live_time`
+/// when `cps == true`; axis-coordinate and goodness-of-fit variants are returned
+/// unscaled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CountField {
+    /// Raw integrated counts inside the ROI bounds.
     RoiCounts,
-    // Scaled by live time when cps == true
+    /// Fitted peak amplitude (`A`).
     A,
+    /// One-sigma uncertainty on the fitted peak amplitude (`A_err`).
     AErr,
+    /// Gross counts in the fitted peak region (`G`).
     G,
+    /// One-sigma uncertainty on gross counts (`G_err`).
     GErr,
+    /// Estimated continuum background counts under the peak (`B`).
     B,
+    /// One-sigma uncertainty on background counts (`B_err`).
     BErr,
+    /// Net counts above background (`N = G - B`).
     N,
+    /// One-sigma uncertainty on net counts (`N_err`).
     NErr,
+    /// Fitted analytical peak area.
     PeakArea,
+    /// One-sigma uncertainty on the fitted peak area.
     PeakAreaErr,
-    // Not scaled (channel-space quantities)
+    /// Fitted peak centroid (`mu`) in the spectrum's `x_axis` units (channels or `keV`).
     Mu,
+    /// One-sigma uncertainty on the fitted peak centroid (`mu_err`).
     MuErr,
+    /// Fitted Gaussian standard deviation (`sigma`) in `x_axis` units.
     Sigma,
+    /// One-sigma uncertainty on `sigma` (`sigma_err`).
     SigmaErr,
+    /// Fitted full width at half maximum (`fwhm`) in `x_axis` units.
     Fwhm,
+    /// One-sigma uncertainty on `fwhm` (`fwhm_err`).
     FwhmErr,
+    /// Lower bound of the fitted ROI window in `x_axis` units.
     Lower,
+    /// Upper bound of the fitted ROI window in `x_axis` units.
     Upper,
+    /// Lower bound of the wider fitting/continuum region in `x_axis` units.
     RegionLower,
+    /// Upper bound of the wider fitting/continuum region in `x_axis` units.
     RegionUpper,
+    /// Reduced chi-squared statistic (`chi^2 / dof`) of the fit.
     ReducedChisq,
+    /// Goodness-of-fit p-value derived from chi-squared and degrees of freedom.
     PValue,
 }
 
+/// Region of interest defined on a [`crate::Spectrum`] for peak integration and fitting.
+///
+/// Bounds (`roi_bound` and `region_bound`) are stored as `(lower, upper)` pairs
+/// in the owning spectrum's `x_axis` units (channel index when uncalibrated, or
+/// `keV` when calibrated).
+///
+/// # Examples
+///
+/// ```
+/// use luracs_domain::{CountField, Roi};
+/// use luracs_numerics::{BkgType, FitType, RoiWeighting};
+///
+/// let roi = Roi {
+///     tag: "cs137".into(),
+///     alias: "Cs-137 662 keV".into(),
+///     spectrum: "sample".into(),
+///     roi_bound: (640.0, 680.0),
+///     region_bound: (600.0, 720.0),
+///     fit_type: FitType::Gaussian,
+///     bkg_type: BkgType::Linear,
+///     bkg_est_channels: 3,
+///     fit: None,
+///     roi_counts: 200.0,
+///     live_time: 10.0,
+///     emission: None,
+///     meta: serde_json::Map::new(),
+///     merge: false,
+///     movable: true,
+///     weighting: RoiWeighting::PoissonSigma,
+///     owner_spectrum: None,
+/// };
+///
+/// assert_eq!(roi.get_count_data(CountField::RoiCounts, false), Some(200.0));
+/// assert_eq!(roi.get_count_data(CountField::RoiCounts, true), Some(20.0));
+/// assert_eq!(roi.get_count_data(CountField::PeakArea, false), None);
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Roi {
+    /// Unique identifier key for this ROI within its parent spectrum.
     pub tag: String,
+    /// Human-readable display label (e.g. `"Cs-137 662 keV"`).
     pub alias: String,
+    /// Name of the spectrum this ROI belongs to.
     pub spectrum: String,
+    /// Primary ROI interval `(lower, upper)` in the spectrum's `x_axis` units (channels or `keV`).
     pub roi_bound: (f64, f64),
+    /// Extended fitting region `(lower, upper)` including continuum wings, in `x_axis` units.
     pub region_bound: (f64, f64),
+    /// Peak shape model used when fitting this ROI.
     pub fit_type: FitType,
+    /// Continuum background model used beneath the peak.
     pub bkg_type: BkgType,
+    /// Number of edge channels on each side used for continuum estimation.
     pub bkg_est_channels: i32,
+    /// Most recent fit result, or `None` if unfitted.
     pub fit: Option<Fit>,
+    /// Integrated gross counts within [`Self::roi_bound`].
     pub roi_counts: f64,
+    /// Acquisition live time in seconds (`s`) used to convert counts to `counts/s`.
     pub live_time: f64,
+    /// Optional nuclide emission line assigned to this peak.
     pub emission: Option<Emission>,
+    /// Arbitrary JSON metadata attached to the ROI.
     pub meta: serde_json::Map<String, serde_json::Value>,
+    /// Whether adjacent overlapping ROIs may be merged into a multiplet fit.
     pub merge: bool,
+    /// Whether the user can drag this ROI interactively on the spectrum plot.
     pub movable: bool,
+    /// Statistical weighting scheme applied during peak fitting.
     #[serde(default)]
     pub weighting: RoiWeighting,
+    /// Optional owning spectrum name when this ROI is shared across views.
     pub owner_spectrum: Option<String>,
 }
 
 impl CountField {
+    /// Returns `true` for count-valued fields that scale by `1 / live_time` when
+    /// queried in counts per second (`cps == true`).
     pub const fn is_count(self) -> bool {
         use CountField::*;
+        // NOTE: Only count-like quantities scale with live time; axis coordinates
+        // (mu, sigma, fwhm, bounds) and goodness-of-fit metrics remain unscaled.
         matches!(
             self,
             RoiCounts | A | AErr | G | GErr | B | BErr | N | NErr | PeakArea | PeakAreaErr
@@ -103,8 +186,10 @@ impl std::str::FromStr for CountField {
 }
 
 impl Roi {
-    /// Returns `None` when there is nothing meaningful to return
-    /// (cps requested but live_time is zero, or fit-dependent field with no fit).
+    /// Queries a scalar metric identified by `field`, optionally normalized to counts per second.
+    ///
+    /// Returns `None` when `cps` is `true` and `self.live_time == 0.0`, or when
+    /// `field` requires a fit result (or optional fit statistic) that is absent.
     pub fn get_count_data(&self, field: CountField, cps: bool) -> Option<f64> {
         if cps && self.live_time == 0.0 {
             return None;

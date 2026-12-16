@@ -1,8 +1,45 @@
+//! Conversion helpers between [`Spectrum`] views.
+
 use super::spectrum::Spectrum;
 
-/// Convert the background spectrum to the foreground spectrum, discarding the original_foreground creating a new spectrum.
+/// Promotes the background of `original` to the foreground of a new [`Spectrum`].
+///
+/// The original foreground is discarded and the returned spectrum has
+/// `background == None`, while metadata, calibration, ROIs, and instrument
+/// references are preserved.
+///
 /// # Panics
-/// Panics if the original spectrum has no background.
+///
+/// Panics if `original.background` is `None`.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_domain::{Spectrum, SpectrumData, convert_background_to_spectrum};
+/// use ndarray::Array1;
+///
+/// let mut spec = Spectrum::new(2, "sample");
+/// spec.set_background(
+///     SpectrumData {
+///         y_axis: Array1::from_vec(vec![3.0, 7.0]),
+///         channels: 2,
+///         total_counts: 10,
+///         live_time: 5.0,
+///         real_time: None,
+///         avg_dose_rate: None,
+///         avg_cps: None,
+///         start_date: None,
+///         end_date: None,
+///         spectrum_name: Some("bg".into()),
+///         instrument: None,
+///     },
+///     None,
+/// );
+///
+/// let promoted = convert_background_to_spectrum(spec);
+/// assert!(promoted.background.is_none());
+/// assert_eq!(promoted.foreground.unwrap().total_counts, 10);
+/// ```
 pub fn convert_background_to_spectrum(original: Spectrum) -> Spectrum {
     if original.background.is_none() {
         panic!("Given spectrum has no background.")

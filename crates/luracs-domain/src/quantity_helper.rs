@@ -1,40 +1,45 @@
-//! Helpers for working with [`luracs_numerics::Quantity`]: unit label constructors and
-//! serde bridges (a `Quantity` is serialised as `{ "mean": …, "std_dev": … }`; correlations
-//! are not persisted).
+//! Helpers for working with [`luracs_numerics::Quantity`]: unit label constructors
+//! and serde bridges.
+//!
+//! Each `Quantity` is serialized as `{ "mean": …, "std_dev": … }`; inter-variable
+//! correlations are not persisted.
 
 use luracs_numerics::Unit;
 
+/// Returns the centimeter (`"cm"`) unit label.
 pub const fn cm() -> Unit {
     Unit("cm")
 }
 
-// ---------------------------------------------------------------------------
-// Unit constructors
-// ---------------------------------------------------------------------------
-
+/// Returns the dimensionless unit label ([`Unit::ONE`]).
 pub const fn dimensionless() -> Unit {
     Unit::ONE
 }
 
+/// Returns the kiloelectronvolt (`"keV"`) unit label.
 pub const fn kev() -> Unit {
     Unit("keV")
 }
 
+/// Returns the percent (`"%"`) unit label.
 pub const fn percent() -> Unit {
     Unit("%")
 }
 
-// ---------------------------------------------------------------------------
-// Serde bridges: `Option<Quantity>` (single, optional)
-// ---------------------------------------------------------------------------
-
+/// Serde bridges for `Option<Quantity>` fields with fixed unit labels.
 pub mod opt_quantity_serde {
     macro_rules! module_for_unit {
-        ($name:ident, $unit_fn:path) => {
+        ($name:ident, $unit_fn:path, $unit_label:literal) => {
+            #[doc = concat!("Serde bridge for an `Option<Quantity>` measured in `", $unit_label, "`.")]
             pub mod $name {
                 use luracs_numerics::Quantity;
                 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+                #[doc = concat!("Serializes an optional `", $unit_label, "` [`Quantity`] as `{ mean, std_dev }` or `null`.")]
+                ///
+                /// # Errors
+                ///
+                /// Propagates any error returned by the underlying [`Serializer`].
                 pub fn serialize<S>(v: &Option<Quantity>, s: S) -> Result<S::Ok, S::Error>
                 where
                     S: Serializer,
@@ -45,6 +50,12 @@ pub mod opt_quantity_serde {
                     }
                 }
 
+                #[doc = concat!("Deserializes an optional `", $unit_label, "` [`Quantity`] from `{ mean, std_dev }` or `null`.")]
+                ///
+                /// # Errors
+                ///
+                /// Returns a deserializer error if the input is neither `null` nor a valid
+                /// [`Repr`](super::super::quantity_repr::Repr) mapping.
                 pub fn deserialize<'de, D>(d: D) -> Result<Option<Quantity>, D::Error>
                 where
                     D: Deserializer<'de>,
@@ -56,27 +67,37 @@ pub mod opt_quantity_serde {
         };
     }
 
-    module_for_unit!(kev, super::super::kev);
-    module_for_unit!(percent, super::super::percent);
+    module_for_unit!(kev, super::super::kev, "keV");
+    module_for_unit!(percent, super::super::percent, "%");
 }
 
-// ---------------------------------------------------------------------------
-// Serde bridges: `Option<Vec<Quantity>>`
-// ---------------------------------------------------------------------------
-
+/// Serde bridges for `Option<Vec<Quantity>>` fields with fixed unit labels.
 pub mod opt_vec_quantity_serde {
     use luracs_numerics::Quantity;
     use serde::{Deserializer, Serializer};
 
+    /// Serde bridge for an `Option<Vec<Quantity>>` measured in `cm`.
     pub mod cm {
         use super::*;
 
+        /// Deserializes an optional sequence of `cm` [`Quantity`] values.
+        ///
+        /// # Errors
+        ///
+        /// Returns a deserializer error if the input is neither `null` nor a sequence
+        /// of [`Repr`](super::super::quantity_repr::Repr) entries.
         pub fn deserialize<'de, D>(d: D) -> Result<Option<Vec<Quantity>>, D::Error>
         where
             D: Deserializer<'de>,
         {
             super::inner::deserialize(d, super::super::cm)
         }
+
+        /// Serializes an optional sequence of `cm` [`Quantity`] values.
+        ///
+        /// # Errors
+        ///
+        /// Propagates any error returned by the underlying [`Serializer`].
         pub fn serialize<S>(v: &Option<Vec<Quantity>>, s: S) -> Result<S::Ok, S::Error>
         where
             S: Serializer,
@@ -85,15 +106,28 @@ pub mod opt_vec_quantity_serde {
         }
     }
 
+    /// Serde bridge for an `Option<Vec<Quantity>>` with dimensionless values.
     pub mod dimensionless {
         use super::*;
 
+        /// Deserializes an optional sequence of dimensionless [`Quantity`] values.
+        ///
+        /// # Errors
+        ///
+        /// Returns a deserializer error if the input is neither `null` nor a sequence
+        /// of [`Repr`](super::super::quantity_repr::Repr) entries.
         pub fn deserialize<'de, D>(d: D) -> Result<Option<Vec<Quantity>>, D::Error>
         where
             D: Deserializer<'de>,
         {
             super::inner::deserialize(d, super::super::dimensionless)
         }
+
+        /// Serializes an optional sequence of dimensionless [`Quantity`] values.
+        ///
+        /// # Errors
+        ///
+        /// Propagates any error returned by the underlying [`Serializer`].
         pub fn serialize<S>(v: &Option<Vec<Quantity>>, s: S) -> Result<S::Ok, S::Error>
         where
             S: Serializer,
@@ -102,11 +136,19 @@ pub mod opt_vec_quantity_serde {
         }
     }
 
+    /// Shared unit-parameterized helpers used by the unit-specific vector bridges.
     pub mod inner {
         use luracs_numerics::Quantity;
         use luracs_numerics::Unit;
         use serde::{Deserialize, Deserializer, Serializer};
 
+        /// Deserializes an optional sequence of [`Quantity`] values, tagging each element
+        /// with the [`Unit`] produced by `unit_fn`.
+        ///
+        /// # Errors
+        ///
+        /// Returns a deserializer error if the input is neither `null` nor a sequence
+        /// of [`Repr`](super::super::quantity_repr::Repr) entries.
         pub fn deserialize<'de, D>(
             d: D,
             unit_fn: fn() -> Unit,
@@ -121,6 +163,11 @@ pub mod opt_vec_quantity_serde {
             }))
         }
 
+        /// Serializes an optional sequence of [`Quantity`] values as `{ mean, std_dev }` entries.
+        ///
+        /// # Errors
+        ///
+        /// Propagates any error returned by the underlying [`Serializer`].
         pub fn serialize<S>(v: &Option<Vec<Quantity>>, s: S) -> Result<S::Ok, S::Error>
         where
             S: Serializer,
@@ -139,21 +186,36 @@ pub mod opt_vec_quantity_serde {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Serde representation
-// ---------------------------------------------------------------------------
-
+/// Wire representation used to serialize and deserialize [`luracs_numerics::Quantity`].
 pub mod quantity_repr {
     use luracs_numerics::Quantity;
     use serde::{Deserialize, Serialize};
 
+    /// Serializable `{ mean, std_dev }` pair representing an uncorrelated [`Quantity`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_domain::{kev, quantity_repr::Repr};
+    /// use luracs_numerics::Quantity;
+    ///
+    /// let q = Quantity::new(661.657, 0.003, kev());
+    /// let repr = Repr::from_quantity(&q);
+    /// assert!((repr.mean - 661.657).abs() < 1e-12);
+    ///
+    /// let restored = repr.into_quantity(kev());
+    /// assert!((restored.value.std_dev() - 0.003).abs() < 1e-12);
+    /// ```
     #[derive(Serialize, Deserialize)]
     pub struct Repr {
+        /// Central value (mean) of the quantity.
         pub mean: f64,
+        /// One-sigma standard uncertainty of the quantity.
         pub std_dev: f64,
     }
 
     impl Repr {
+        /// Extracts the mean and standard deviation from `q`, dropping any correlation tracking.
         pub fn from_quantity(q: &Quantity) -> Self {
             Self {
                 mean: q.value.mean(),
@@ -161,6 +223,7 @@ pub mod quantity_repr {
             }
         }
 
+        /// Reconstructs a [`Quantity`] with the supplied `unit` label.
         pub fn into_quantity(self, unit: luracs_numerics::Unit) -> Quantity {
             Quantity::new(self.mean, self.std_dev, unit)
         }

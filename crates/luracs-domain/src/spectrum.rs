@@ -1,3 +1,9 @@
+//! Gamma-ray spectrum containers ([`Spectrum`] and [`SpectrumData`]).
+//!
+//! A [`Spectrum`] maintains a channel-count invariant: `x_axis.len()`,
+//! `foreground.channels`, and `background.channels` (when present) must all
+//! equal `Spectrum::channels`.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -8,85 +14,127 @@ use super::instrument::UniqueInstrument;
 use super::roi::Roi;
 use luracs_numerics::{interp, polyval};
 
-// ---------------------------------------------------------------------------
-// Spectrum
-// ---------------------------------------------------------------------------
-
+/// Gamma-ray spectrum holding foreground/background data, energy calibration,
+/// ROIs, plot styling, and an optional shared instrument reference.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_domain::{Spectrum, SpectrumData};
+/// use ndarray::Array1;
+///
+/// let mut spec = Spectrum::new(4, "Co-60");
+/// spec.apply_calibration(vec![10.0, 0.0]);
+/// spec.set_foreground(
+///     SpectrumData {
+///         y_axis: Array1::from_vec(vec![10.0, 20.0, 0.0, 40.0]),
+///         channels: 4,
+///         total_counts: 70,
+///         live_time: 2.0,
+///         real_time: Some(2.0),
+///         avg_dose_rate: None,
+///         avg_cps: None,
+///         start_date: None,
+///         end_date: None,
+///         spectrum_name: None,
+///         instrument: None,
+///     },
+///     None,
+/// );
+///
+/// assert_eq!(spec.get_channel_from_energy(20.0), 2);
+/// assert_eq!(spec.get_foreground(false, true).unwrap()[3], 20.0);
+/// ```
 #[derive(Debug, Clone)]
 pub struct Spectrum {
-    // --- Metadata ---
+    /// Display name and lookup key for this spectrum.
     pub name: String,
+    /// Number of spectrum channels (bins); defines the expected length of
+    /// [`Self::x_axis`], [`Self::foreground`], and [`Self::background`].
     pub channels: usize,
+    /// Free-text operator notes.
     pub remark: String,
 
+    /// Acquisition source or connection identifier (e.g. device URI or file path).
     pub connection: Option<String>,
+    /// Detector serial or unique identifier string.
     pub instrument_id: Option<String>,
+    /// Detector model designation string.
     pub instrument_model: Option<String>,
 
-    // --- Axis values ---
+    /// Primary measured spectrum data, if loaded.
     pub foreground: Option<SpectrumData>,
+    /// Associated background spectrum data used for subtraction, if loaded.
     pub background: Option<SpectrumData>,
+    /// Channel-index or calibrated energy (`keV`) coordinates of length [`Self::channels`].
     pub x_axis: Array1<f64>,
 
-    // --- ROI storage ---
-    /// `tag -> Roi`. Renamed from Python's `ROIs` for Rust convention.
+    /// Regions of interest attached to this spectrum, keyed by [`Roi::tag`].
     pub rois: HashMap<String, Roi>,
 
-    // --- Plot colours (egui rather than QColor) ---
+    /// Plot color for the foreground trace.
     pub color_foreground: Color,
+    /// Plot color for the background trace.
     pub color_background: Color,
 
-    // --- Calibration (must be keV) ---
+    /// Polynomial energy-calibration coefficients `[a_n, …, a_0]` in descending
+    /// degree order, mapping channel index to `keV`.
     pub calibration_coefficients: Option<Vec<f64>>,
+    /// `true` when a non-identity energy calibration has been applied to [`Self::x_axis`].
     pub calibrated: bool,
 
-    // --- State ---
+    /// Whether ROIs on this spectrum should be automatically fitted.
     pub fit_rois: bool,
+    /// Whether this spectrum is currently visible in the plot.
     pub show_in_plot: bool,
 
-    // --- Instrument ---
-    /// Shared rather than owned: multiple spectra can point at the same
-    /// instrument, and `UniqueInstrument` is expensive to clone.
+    /// Shared instrument reference; stored in an [`Arc`] so multiple spectra
+    /// can reference the same [`UniqueInstrument`] without cloning it.
     pub instrument: Option<Arc<UniqueInstrument>>,
 }
 
-// ---------------------------------------------------------------------------
-// SpectrumData
-// ---------------------------------------------------------------------------
-
-/// Raw data for one spectrum (foreground or background).
-///
-/// Deviation from Python: `instrument` is added as a real field. In the
-/// Python original, `set_foreground` tries to write `spectrum.instrument = ...`
-/// on a `SpectrumData` that has no such field, which would raise
-/// `AttributeError` at runtime. Adding it here fixes the bug.
+/// Raw channel-count histogram and acquisition metadata for a single
+/// foreground or background measurement.
 #[derive(Debug, Clone)]
 pub struct SpectrumData {
+    /// Per-channel raw counts; length should equal [`Self::channels`].
     pub y_axis: Array1<f64>,
+    /// Number of channels in [`Self::y_axis`].
     pub channels: usize,
+    /// Sum of counts across all channels.
     pub total_counts: u64,
+    /// Detector live time in seconds (`s`).
     pub live_time: f64,
+    /// Elapsed wall-clock real time in seconds (`s`), if recorded.
     pub real_time: Option<f64>,
+    /// Average ambient dose rate in `uSv/h`, if recorded.
     pub avg_dose_rate: Option<f64>,
+    /// Average gross count rate in `counts/s`, if recorded.
     pub avg_cps: Option<f64>,
+    /// Acquisition start timestamp, if recorded.
     pub start_date: Option<jiff::ZonedDateTime>,
+    /// Acquisition end timestamp, if recorded.
     pub end_date: Option<jiff::ZonedDateTime>,
+    /// Optional label identifying this specific measurement.
     pub spectrum_name: Option<String>,
-    /// Shared instrument, so multiple spectra can point at the same one.
+    /// Shared instrument reference associated with this measurement.
     pub instrument: Option<Arc<UniqueInstrument>>,
 }
 
 impl Spectrum {
-    // -----------------------------------------------------------------------
-    // Calibration
-    // -----------------------------------------------------------------------
-
-    /// `coefficients` are `[a_n, a_{n-1}, …, a_0]` (highest degree first),
-    /// matching NumPy's `polyval` convention.
+    /// Applies a polynomial energy calibration to [`Self::x_axis`].
+    ///
+    /// `coefficients` are ordered highest degree first (`[a_n, a_{n-1}, …, a_0]`),
+    /// producing energy in `keV` for each channel index `0..self.channels`.
+    /// Passing an identity polynomial (`E(ch) = 1.0 * ch + 0.0`, with any number
+    /// of leading zeros) leaves [`Self::calibrated`] as `false`.
     pub fn apply_calibration(&mut self, coefficients: Vec<f64>) {
         self.x_axis =
             Array1::from_iter((0..self.channels).map(|i| polyval(&coefficients, i as f64)));
 
+        // NOTE: Coefficients are descending-degree `[a_n, …, a_1, a_0]`, so the
+        // identity map `E(ch) = ch` has `a_0 == 0.0`, `a_1 == 1.0`, and all
+        // higher-order terms `a_2..=a_n == 0.0`.
         let len = coefficients.len();
         let is_identity = len >= 2
             && coefficients[len - 1] == 0.0
@@ -96,12 +144,17 @@ impl Spectrum {
         self.calibration_coefficients = Some(coefficients);
     }
 
+    /// Detaches any assigned [`UniqueInstrument`] from this spectrum.
     pub fn clear_instrument(&mut self) {
         self.instrument = None;
     }
 
-    /// Returns `None` if no background is loaded, or if `cps == true` and
-    /// live time is not positive.
+    /// Returns the background channel values, optionally scaled to `counts/s`
+    /// and/or base-10 logarithm.
+    ///
+    /// Returns `None` if no background is loaded, or if `cps` is `true` and
+    /// `background.live_time <= 0.0`. When `log` is `true`, non-positive bins
+    /// map to `f64::NAN`.
     pub fn get_background(&self, log: bool, cps: bool) -> Option<Array1<f64>> {
         let bg = self.background.as_ref()?;
 
@@ -116,22 +169,26 @@ impl Spectrum {
         };
 
         if log {
+            // NOTE: Map non-positive values to `NaN` rather than `-inf` so log
+            // plots cleanly break across empty bins.
             Some(bkg_y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
         } else {
             Some(bkg_y_data)
         }
     }
 
-    /// Background-subtracted spectrum, in cps. Falls back to foreground cps
-    /// when there is no background.
+    /// Returns the background-subtracted spectrum in `counts/s`, optionally in
+    /// base-10 logarithm.
     ///
-    /// Note: the Python original ignores `log` in the fallback branch (returns
-    /// the foreground *without* log). That behaviour is preserved here for
-    /// compatibility; if you'd rather have the log applied uniformly, replace
-    /// the early return with `.map(|a| log_if(a, log))`.
+    /// Returns `None` if no foreground is loaded, or if live time is non-positive.
+    /// When no background is loaded, falls back to the linear foreground rate in
+    /// `counts/s` (without applying `log`). When `log` is `true` and a background
+    /// is present, non-positive net bins map to `f64::NAN`.
     pub fn get_bkg_sub(&self, log: bool) -> Option<Array1<f64>> {
         self.foreground.as_ref()?;
 
+        // NOTE: Legacy fallback returns linear foreground `counts/s` when no
+        // background is loaded, intentionally ignoring `log`.
         if self.background.is_none() {
             return self.get_foreground(false, true);
         }
@@ -141,16 +198,16 @@ impl Spectrum {
         let data = fg - bg;
 
         if log {
+            // NOTE: Map non-positive net rates to `NaN` so log plots break cleanly.
             Some(data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
         } else {
             Some(data)
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
-
+    /// Converts an energy `e_kev` (in `keV`) to a channel index using the active calibration.
+    ///
+    /// When the spectrum is uncalibrated, rounds `e_kev` directly to `usize`.
     pub fn get_channel_from_energy(&self, e_kev: f64) -> usize {
         let Some(coeffs) = self.calibration_coefficients.as_ref() else {
             return e_kev.round() as usize;
@@ -166,12 +223,13 @@ impl Spectrum {
         interp(e_kev, &energies, &channels) as usize
     }
 
-    // -----------------------------------------------------------------------
-    // Data accessors
-    // -----------------------------------------------------------------------
-
-    /// Returns `None` only when `cps == true` and live time is not positive.
-    /// If no foreground is loaded, returns an array of zeros (matching Python).
+    /// Returns the foreground channel values, optionally scaled to `counts/s`
+    /// and/or base-10 logarithm.
+    ///
+    /// Returns a zero-filled array of length [`Self::channels`] when no foreground
+    /// is loaded. Returns `None` only when a foreground is loaded, `cps` is `true`,
+    /// and `foreground.live_time <= 0.0`. When `log` is `true`, non-positive bins
+    /// map to `f64::NAN`.
     pub fn get_foreground(&self, log: bool, cps: bool) -> Option<Array1<f64>> {
         let Some(fg) = self.foreground.as_ref() else {
             return Some(Array1::zeros(self.channels));
@@ -188,16 +246,21 @@ impl Spectrum {
         };
 
         if log {
+            // NOTE: Map non-positive values to `NaN` rather than `-inf` so log
+            // plots cleanly break across empty bins.
             Some(y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
         } else {
             Some(y_data)
         }
     }
 
+    /// Returns a shared reference to the assigned [`UniqueInstrument`], if any.
     pub const fn get_instrument(&self) -> Option<&Arc<UniqueInstrument>> {
         self.instrument.as_ref()
     }
 
+    /// Creates an empty, uncalibrated [`Spectrum`] with `channels` bins and
+    /// an identity channel axis `0..channels`.
     pub fn new(channels: usize, name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -220,11 +283,19 @@ impl Spectrum {
         }
     }
 
+    /// Removes the ROI keyed by `roi_tag`, if present.
     pub fn remove_roi(&mut self, roi_tag: &str) {
         self.rois.remove(roi_tag);
     }
 
+    /// Replaces the background [`SpectrumData`] and optionally updates [`Self::color_background`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `spectrum.channels != self.channels`.
     pub fn set_background(&mut self, spectrum: SpectrumData, color: Option<Color>) {
+        // INVARIANT: Background channel count must match `self.channels` so
+        // element-wise background subtraction aligns bin-for-bin.
         assert_eq!(
             spectrum.channels, self.channels,
             "Number of channels in foreground does not match the number of \
@@ -240,27 +311,31 @@ impl Spectrum {
         self.background = Some(spectrum);
     }
 
-    // -----------------------------------------------------------------------
-    // Foreground / background
-    // -----------------------------------------------------------------------
-
+    /// Replaces the foreground [`SpectrumData`] and optionally updates [`Self::color_foreground`].
+    ///
+    /// If `spectrum.instrument` is `None` and this spectrum already has an
+    /// instrument assigned, the incoming data inherits a shared clone of it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `spectrum.channels != self.channels`.
     pub fn set_foreground(&mut self, mut spectrum: SpectrumData, color: Option<Color>) {
+        // INVARIANT: Foreground channel count must match `self.channels` so
+        // `x_axis` and background subtraction align bin-for-bin.
         assert_eq!(
             spectrum.channels, self.channels,
             "Number of channels in foreground does not match: {} vs {}",
             spectrum.channels, self.channels
         );
 
-        // Python's intent (buggy as written): if the incoming data has no
-        // instrument, adopt the spectrum's instrument. We do that here.
+        // NOTE: Propagate the spectrum's instrument onto incoming data that
+        // did not carry its own instrument reference.
         if spectrum.instrument.is_none()
             && let Some(inst) = &self.instrument
         {
             spectrum.instrument = Some(Arc::clone(inst));
         }
 
-        // Python assigned `color_background` here; that is a bug — it should
-        // be the foreground colour. Fixed.
         if let Some(c) = color {
             self.color_foreground = c;
         }
@@ -268,19 +343,12 @@ impl Spectrum {
         self.foreground = Some(spectrum);
     }
 
-    // -----------------------------------------------------------------------
-    // Instrument management
-    // -----------------------------------------------------------------------
-
+    /// Assigns `instrument` to this spectrum, wrapping it in an [`Arc`] for sharing.
     pub fn set_instrument(&mut self, instrument: UniqueInstrument) {
-        // No runtime type check needed: the type system enforces it.
         self.instrument = Some(Arc::new(instrument));
     }
 
-    // -----------------------------------------------------------------------
-    // ROI management
-    // -----------------------------------------------------------------------
-
+    /// Inserts or replaces an [`Roi`] keyed by `roi.tag`.
     pub fn set_roi(&mut self, roi: Roi) {
         self.rois.insert(roi.tag.clone(), roi);
     }
