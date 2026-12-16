@@ -1,11 +1,16 @@
+//! Tauri commands for Android foreground service and native `LocationManager` GPS lifecycle.
+
 use luracs_core::AppCommand;
 use tauri::{AppHandle, State};
 use tauri_plugin_luracs_android::{AndroidGpsFix, LuracsAndroidExt};
 
 use crate::state::MobileState;
 
-/// Starts the Android `ForegroundService` (with `PARTIAL_WAKE_LOCK`) so acquisition
-/// continues when the screen is locked or the app is backgrounded.
+/// Starts the Android `ForegroundService` with `PARTIAL_WAKE_LOCK` for background acquisition.
+///
+/// # Errors
+///
+/// Returns an error message if the blocking JNI task fails or Android rejects the service start.
 #[tauri::command]
 pub async fn start_foreground_service(
     app: AppHandle,
@@ -24,6 +29,10 @@ pub async fn start_foreground_service(
 }
 
 /// Stops the Android `ForegroundService` and releases its wake lock.
+///
+/// # Errors
+///
+/// Returns an error message if the Android plugin call fails.
 #[tauri::command]
 pub fn stop_foreground_service(app: AppHandle) -> Result<bool, String> {
     app.luracs_android()
@@ -31,9 +40,11 @@ pub fn stop_foreground_service(app: AppHandle) -> Result<bool, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Starts Android `LocationManager` GPS updates; the persistent 20 Hz ticker in
-/// `MobileState` polls `get_latest_gps_fix()` on timestamp change and dispatches
-/// `AppCommand::PushExternalGpsData(...)`.
+/// Starts Android `LocationManager` GPS updates and enables 20 Hz ticker polling.
+///
+/// # Errors
+///
+/// Returns an error message if the Android plugin call fails or internal state cannot be locked.
 #[tauri::command]
 pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, String> {
     let active = tauri::async_runtime::spawn_blocking({
@@ -55,6 +66,10 @@ pub async fn start_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<
 }
 
 /// Stops Android `LocationManager` GPS updates and notifies `RunManager`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state cannot be locked or the Android plugin call fails.
 #[tauri::command]
 pub fn stop_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, String> {
     state.set_android_gps_active(false)?;
@@ -64,6 +79,10 @@ pub fn stop_gps(app: AppHandle, state: State<'_, MobileState>) -> Result<bool, S
 }
 
 /// Returns the most recent Android `LocationManager` fix for UI inspection.
+///
+/// # Errors
+///
+/// Returns an error message if the Android plugin call fails.
 #[tauri::command]
 pub fn get_latest_gps_fix(app: AppHandle) -> Result<Option<AndroidGpsFix>, String> {
     app.luracs_android()

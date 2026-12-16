@@ -1,3 +1,5 @@
+//! Build script registering the `luracs-android` Tauri plugin commands and Android bindings.
+
 const COMMANDS: &[&str] = &[
     "ping",
     "list_usb_devices",

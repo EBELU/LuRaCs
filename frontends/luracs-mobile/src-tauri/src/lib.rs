@@ -1,3 +1,24 @@
+//! Tauri v2 backend for the `LuRaCs` mobile radiation spectroscopy and mapping app.
+//!
+//! Wraps `luracs_core::AppCore` inside [`MobileState`] and exposes a three-tier
+//! IPC architecture to the `WebView` frontend:
+//! - **Tier 1 (20 Hz binary frames):** Little-endian 1D spectrum and 2D spectrogram
+//!   waterfall frames streamed over Tauri channels ([`frames`], [`commands::stream`]).
+//! - **Tier 2 (bootstrap & coalesced JSON events):** Initial [`dto::BootstrapSnapshotDto`]
+//!   plus 20 Hz [`dto::CoreEventBatchDto`] updates.
+//! - **Tier 3 (domain commands):** Request/response Tauri commands in [`commands`] for
+//!   detectors, spectra/ROIs, spectrograms, data library, SAF import/export, energy
+//!   calibration, settings, and offline `PMTiles` maps ([`pmtiles`]).
+//!
+//! On Android targets, startup also registers the Kotlin USB Host and BLE GATT bridges
+//! provided by `tauri-plugin-luracs-android`. The primary entry point is [`run`].
+//!
+//! # Examples
+//!
+//! ```no_run
+//! luracs_mobile_lib::run();
+//! ```
+
 #[cfg(target_os = "android")]
 mod android;
 pub mod commands;
@@ -16,6 +37,11 @@ pub use commands::storage::LocalPmtilesFile;
 pub use commands::system::AppInfo;
 pub use state::MobileState;
 
+/// Initializes logging, bundled resources, [`MobileState`], and the Tauri v2 event loop.
+///
+/// # Panics
+///
+/// Panics if Tauri fails to build the application from its compile-time context.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     drop(rustls::crypto::ring::default_provider().install_default());

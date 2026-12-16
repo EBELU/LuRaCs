@@ -1,3 +1,6 @@
+//! Build script that embeds bundled themes, documentation, and nuclide overrides
+//! into `$OUT_DIR/bundled_resources.rs` and invokes `tauri_build::build()`.
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

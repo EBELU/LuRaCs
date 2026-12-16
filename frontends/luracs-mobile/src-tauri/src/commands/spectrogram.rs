@@ -1,3 +1,5 @@
+//! Tauri commands for 2D spectrogram logging, spectrogram ROIs, and N42 measurement reports.
+
 use std::path::Path;
 
 use luracs_core::AppCommand;
@@ -13,6 +15,12 @@ use crate::dto::{
 };
 use crate::state::MobileState;
 
+/// Starts a new SQLite-backed spectrogram acquisition for the specified detector.
+///
+/// # Errors
+///
+/// Returns an error message if `db_name` or `device` is empty, `channel_truncation` is not
+/// one of `{1, 2, 4, 8}`, or `AppCore` command execution fails.
 #[tauri::command]
 pub fn start_spectrogram(
     state: State<'_, MobileState>,
@@ -42,6 +50,11 @@ pub fn start_spectrogram(
     }])
 }
 
+/// Pauses or resumes an active spectrogram by `name`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn set_spectrogram_paused(
     state: State<'_, MobileState>,
@@ -51,11 +64,21 @@ pub fn set_spectrogram_paused(
     state.execute_commands_now([AppCommand::SetSpectrogramPaused { name, paused }])
 }
 
+/// Closes an active spectrogram by `name` and flushes its database.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn close_spectrogram(state: State<'_, MobileState>, name: String) -> Result<(), String> {
     state.execute_commands_now([AppCommand::CloseSpectrogram { name }])
 }
 
+/// Resizes the in-memory spectrogram history deque (clamped to `8..=16_384` rows).
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn resize_spectrogram_deque(
     state: State<'_, MobileState>,
@@ -65,6 +88,12 @@ pub fn resize_spectrogram_deque(
     state.execute_commands_now([AppCommand::ResizeSpectrogramDeque(clamped)])
 }
 
+/// Exports a spectrogram (or optional inclusive row range) into a 1D spectrum in `SpectrumManager`.
+///
+/// # Errors
+///
+/// Returns an error message if `db_name` or `spectrum_name` is empty, `row_end < row_start`,
+/// or command execution fails.
 #[tauri::command]
 pub fn export_spectrogram_to_spectrum(
     state: State<'_, MobileState>,
@@ -90,6 +119,11 @@ pub fn export_spectrogram_to_spectrum(
     }])
 }
 
+/// Adds a new spectrogram energy ROI spanning `(x_low, x_high)` in keV (or channels).
+///
+/// # Errors
+///
+/// Returns an error message if bounds are non-finite, `x_high <= x_low`, or command execution fails.
 #[tauri::command]
 pub fn add_spectrogram_roi(
     state: State<'_, MobileState>,
@@ -107,6 +141,11 @@ pub fn add_spectrogram_roi(
     }])
 }
 
+/// Updates bounds and/or alias on an existing spectrogram ROI.
+///
+/// # Errors
+///
+/// Returns an error message if provided bounds are non-finite or inverted, or command execution fails.
 #[tauri::command]
 pub fn update_spectrogram_roi(
     state: State<'_, MobileState>,
@@ -135,11 +174,21 @@ pub fn update_spectrogram_roi(
     state.execute_commands_now(cmds)
 }
 
+/// Removes a spectrogram ROI by `tag`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn remove_spectrogram_roi(state: State<'_, MobileState>, tag: String) -> Result<(), String> {
     state.execute_commands_now([AppCommand::RemoveSpectrogramRoi { tag }])
 }
 
+/// Removes all spectrogram ROIs.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn clear_spectrogram_rois(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::ClearSpectrogramRois])
@@ -172,6 +221,11 @@ fn map_ground_measurement(dto: Option<GroundMeasurementDto>) -> GroundMeasuremen
     }
 }
 
+/// Serializes `spectrum` and `report` into an ANSI N42.42 measurement report XML file at `dest_path`.
+///
+/// # Errors
+///
+/// Returns an error message if constructing or writing the N42 report fails.
 pub fn write_n42_measurement_report_file(
     spectrum: &Spectrum,
     report: &MeasurementReport,
@@ -184,6 +238,12 @@ pub fn write_n42_measurement_report_file(
         .map_err(|e| format!("failed to write N42 measurement report: {e}"))
 }
 
+/// Generates an ANSI N42.42 measurement report XML and delivers it via Android SAF or Share Sheet.
+///
+/// # Errors
+///
+/// Returns an error message if the requested spectrum is missing, XML writing fails,
+/// or SAF/share delivery fails.
 #[tauri::command]
 pub async fn export_n42_report(
     app: AppHandle,

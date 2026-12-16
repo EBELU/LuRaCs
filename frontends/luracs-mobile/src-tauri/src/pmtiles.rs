@@ -1,3 +1,8 @@
+//! File-backed `pmtiles-local://` custom URI scheme handler and `PMTiles` v3 header prober.
+//!
+//! Serves HTTP `OPTIONS`, `HEAD`, and `Range` (`206 Partial Content`) requests from
+//! `<app_data_dir>/pmtiles/` with path-traversal protection and a 16 MiB per-range cap.
+
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -9,25 +14,43 @@ const EXPOSE_HEADERS: &str = "Content-Range, Content-Length, Accept-Ranges";
 const PMTILES_V3_MAGIC: &[u8; 8] = b"PMTiles\x03";
 const PMTILES_V3_HEADER_LEN: usize = 127;
 
+/// Parsed header metadata from a local `PMTiles` v3 archive.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PmtilesHeaderInfoDto {
+    /// Archive filename relative to the `pmtiles/` directory.
     pub name: String,
+    /// Total archive file size in bytes.
     pub size_bytes: u64,
+    /// `PMTiles` specification version byte (3 for v3).
     pub spec_version: u8,
+    /// Raw tile-type enum byte from header offset 99.
     pub tile_type_code: u8,
+    /// Decoded tile format string (`"mvt"`, `"png"`, `"jpeg"`, `"webp"`, `"avif"`, `"mlt"`, or `"unknown"`).
     pub tile_format: String,
+    /// High-level tile category (`"vector"`, `"raster"`, or `"unknown"`).
     pub kind: String,
+    /// Whether the archive contains vector tiles (`mvt` or `mlt`).
     pub is_vector: bool,
+    /// Whether the archive contains raster tiles (`png`, `jpeg`, `webp`, or `avif`).
     pub is_raster: bool,
+    /// Minimum zoom level encoded in the header.
     pub min_zoom: u8,
+    /// Maximum zoom level encoded in the header.
     pub max_zoom: u8,
+    /// Geographic bounding box `[min_lon, min_lat, max_lon, max_lat]` in WGS84 degrees, if valid.
     pub bounds: Option<[f64; 4]>,
+    /// Default map center `[lon, lat, zoom]` in WGS84 degrees and zoom level, if valid.
     pub center: Option<[f64; 3]>,
 }
 
-/// Resolves a single safe archive filename directly inside `pmtiles_dir`,
-/// rejecting empty names, directory separators, and traversal segments.
+/// Resolves a single safe archive filename directly inside `pmtiles_dir`.
+///
+/// Rejects empty names, directory separators, colons, null bytes, and `.`/`..` segments.
+///
+/// # Errors
+///
+/// Returns an error message if `name` fails filename validation.
 pub fn resolve_safe_filename(pmtiles_dir: &Path, name: &str) -> Result<PathBuf, String> {
     let trimmed = name.trim();
     if trimmed.is_empty()
@@ -43,8 +66,15 @@ pub fn resolve_safe_filename(pmtiles_dir: &Path, name: &str) -> Result<PathBuf, 
     Ok(pmtiles_dir.join(trimmed))
 }
 
-/// Probes a PMTiles v3 archive header (magic `PMTiles\x03` + byte 99 tile type,
-/// bytes 100..102 zoom bounds, bytes 102..127 geographic bounds & center).
+/// Probes a `PMTiles` v3 archive header at `path` and returns its decoded metadata.
+///
+/// Reads the 127-byte v3 header (magic `PMTiles\x03`, tile type at byte 99, zoom
+/// bounds at bytes `100..102`, and WGS84 bounds/center at bytes `102..127`).
+///
+/// # Errors
+///
+/// Returns an error message if the file cannot be opened, stat'd, or read, or if it
+/// does not begin with a valid `PMTiles` v3 header.
 pub fn probe_pmtiles_file(path: &Path, name: &str) -> Result<PmtilesHeaderInfoDto, String> {
     let mut file = std::fs::File::open(path)
         .map_err(|e| format!("failed to open PMTiles archive '{name}': {e}"))?;
@@ -133,8 +163,9 @@ pub fn probe_pmtiles_file(path: &Path, name: &str) -> Result<PmtilesHeaderInfoDt
     })
 }
 
-/// Removes the legacy synthetic `sample.pmtiles` test stub from earlier builds
-/// if present on disk, while leaving any real user-imported `sample.pmtiles` untouched.
+/// Removes the legacy synthetic `sample.pmtiles` test stub if present in `pmtiles_dir`.
+///
+/// Leaves any real user-imported `sample.pmtiles` untouched by checking for the legacy magic prefix.
 pub fn remove_legacy_sample_pmtiles(pmtiles_dir: &Path) {
     let sample = pmtiles_dir.join("sample.pmtiles");
     let Ok(mut file) = std::fs::File::open(&sample) else {
@@ -175,6 +206,7 @@ pub fn ensure_sample_pmtiles(pmtiles_dir: &Path) {
     }
 }
 
+/// Sanitizes an imported `PMTiles` filename to ASCII `[A-Za-z0-9._-]`, falling back to `"imported.pmtiles"`.
 pub fn sanitize_archive_filename(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -194,7 +226,19 @@ pub fn sanitize_archive_filename(raw: &str) -> String {
     }
 }
 
-/// Parses an HTTP `Range: bytes=start-end` header into inclusive `(start, end)` bounds.
+/// Parses an HTTP `Range: bytes=start-end` header into inclusive `(start, end)` byte bounds.
+///
+/// Returns `None` if `range_header` is malformed, `total_len == 0`, or the range is unsatisfiable.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_mobile_lib::pmtiles::parse_byte_range;
+///
+/// assert_eq!(parse_byte_range("bytes=0-99", 1000), Some((0, 99)));
+/// assert_eq!(parse_byte_range("bytes=-50", 1000), Some((950, 999)));
+/// assert_eq!(parse_byte_range("bytes=1000-1005", 1000), None);
+/// ```
 pub fn parse_byte_range(range_header: &str, total_len: u64) -> Option<(u64, u64)> {
     let spec = range_header.strip_prefix("bytes=")?;
     let first_range = spec.split(',').next()?.trim();
@@ -250,6 +294,9 @@ fn percent_decode_segment(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Resolves a `pmtiles-local://` URI to a safe filesystem path under `pmtiles_dir`.
+///
+/// Percent-decodes each segment and returns `None` on empty paths or traversal attempts.
 pub fn resolve_pmtiles_path(pmtiles_dir: &Path, uri: &Uri) -> Option<PathBuf> {
     let raw_path = uri.path().trim_start_matches('/');
     let rel = if !raw_path.is_empty() {
@@ -301,8 +348,14 @@ fn binary_response_builder(status: StatusCode) -> Builder {
         .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, EXPOSE_HEADERS)
 }
 
-/// Real file-backed URI scheme handler for `pmtiles-local://` supporting HTTP `HEAD`,
-/// `OPTIONS`, and `Range` (`206 Partial Content`) reads against `<app_data_dir>/pmtiles/`.
+/// Handles a `pmtiles-local://` URI scheme request against `pmtiles_dir`.
+///
+/// Supports HTTP `OPTIONS` preflight, `HEAD` metadata, `GET` with `Range` (`206 Partial Content`),
+/// and full `GET` capped at 16 MiB.
+///
+/// # Panics
+///
+/// Panics if constructing an HTTP response with static headers fails (infallible in practice).
 pub fn handle_request(pmtiles_dir: &Path, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     if request.method() == Method::OPTIONS {
         return Response::builder()

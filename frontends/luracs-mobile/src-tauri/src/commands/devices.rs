@@ -1,3 +1,5 @@
+//! Tauri commands for detector discovery, connection, acquisition control, settings, and GPS sources.
+
 use luracs_clients::{DeviceCommand, SettingKind, SettingValue};
 use luracs_core::{
     AppCommand, BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind,
@@ -15,6 +17,11 @@ use crate::dto::{
 };
 use crate::state::MobileState;
 
+/// Lists attached USB devices via Android `UsbManager` (or `nusb` fallback on desktop hosts).
+///
+/// # Errors
+///
+/// Returns an error message if the platform USB enumeration fails.
 #[tauri::command]
 pub fn list_usb_devices(app: AppHandle) -> Result<Vec<UsbDeviceSummary>, String> {
     #[cfg(target_os = "android")]
@@ -46,7 +53,11 @@ pub fn list_usb_devices(app: AppHandle) -> Result<Vec<UsbDeviceSummary>, String>
     }
 }
 
-/// Tests the Kotlin `UsbManager` permission + FD handoff for a specific USB-OTG device.
+/// Tests the Kotlin `UsbManager` permission and file-descriptor handoff for a USB-OTG device.
+///
+/// # Errors
+///
+/// Returns an error message if opening the USB file descriptor or the blocking task fails.
 #[tauri::command]
 pub async fn test_usb_fd_handoff(app: AppHandle, device_name: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -70,8 +81,11 @@ pub async fn test_usb_fd_handoff(app: AppHandle, device_name: String) -> Result<
     .map_err(|e| format!("USB FD task failed: {e}"))?
 }
 
-/// Scans for nearby BLE peripherals via Kotlin `BluetoothLeScanner` (requests runtime
-/// Bluetooth permissions on Android 12+ if not yet granted).
+/// Scans for nearby BLE peripherals for `duration_ms` milliseconds (default 3000 ms).
+///
+/// # Errors
+///
+/// Returns an error message if Bluetooth permissions are denied or scanning fails.
 #[tauri::command]
 pub async fn scan_ble_devices(
     app: AppHandle,
@@ -121,6 +135,12 @@ fn parse_network_kind(raw: Option<&str>) -> Result<NetworkDeviceKind, String> {
     }
 }
 
+/// Connects a Bluetooth Low Energy radiation detector through `AppCore`.
+///
+/// # Errors
+///
+/// Returns an error message if `kind` is unknown, both name and address are empty,
+/// or connection resolution fails.
 #[tauri::command]
 pub fn connect_ble_device(
     state: State<'_, MobileState>,
@@ -155,6 +175,11 @@ pub fn connect_ble_device(
     Ok(())
 }
 
+/// Retries a Bluetooth connection for an existing detector by `name`.
+///
+/// # Errors
+///
+/// Returns an error message if `name` is empty or command execution fails.
 #[tauri::command]
 pub fn retry_bluetooth(state: State<'_, MobileState>, name: String) -> Result<(), String> {
     if name.trim().is_empty() {
@@ -163,6 +188,11 @@ pub fn retry_bluetooth(state: State<'_, MobileState>, name: String) -> Result<()
     state.execute_commands_now([AppCommand::RetryBluetooth { name }])
 }
 
+/// Connects a USB radiation detector by VID/PID and optional serial or Android `/dev/bus/usb` path.
+///
+/// # Errors
+///
+/// Returns an error message if `kind` is unknown or connection resolution fails.
 #[tauri::command]
 pub fn connect_usb_device(
     state: State<'_, MobileState>,
@@ -211,6 +241,11 @@ pub fn connect_usb_device(
     Ok(())
 }
 
+/// Connects a networked radiation detector (`DetectiveX` or `IdentiFINDER`) at `request.address`.
+///
+/// # Errors
+///
+/// Returns an error message if `address` is empty, `kind` is unknown, or connection resolution fails.
 #[tauri::command]
 pub fn connect_network_device(
     state: State<'_, MobileState>,
@@ -238,11 +273,21 @@ pub fn connect_network_device(
     Ok(())
 }
 
+/// Attaches a simulated mock detector for offline testing and demos.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn connect_mock_device(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::AddMockDevice])
 }
 
+/// Disconnects a detector by `name`, optionally removing its associated spectrum.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn disconnect_device(
     state: State<'_, MobileState>,
@@ -255,26 +300,51 @@ pub fn disconnect_device(
     }])
 }
 
+/// Disconnects all currently attached detectors.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn disconnect_all_devices(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::DisconnectAllDevices])
 }
 
+/// Starts spectrum and rate acquisition on all connected detectors.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn start_acquisition_all(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::StartAcquisitionAll])
 }
 
+/// Stops spectrum and rate acquisition on all connected detectors.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn stop_acquisition_all(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::StopAcquisitionAll])
 }
 
+/// Clears accumulated foreground spectra on all connected detectors.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn reset_all_spectra(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::ResetAllSpectra])
 }
 
+/// Sends a hardware control command (acquisition, reset, calibration, HV, LLD/ULD, gain) to `name`.
+///
+/// # Errors
+///
+/// Returns an error message if any numeric parameter is non-finite or command execution fails.
 #[tauri::command]
 pub fn send_device_command(
     state: State<'_, MobileState>,
@@ -321,12 +391,22 @@ pub fn send_device_command(
     }])
 }
 
+/// Connects the simulated mock GPS source and disables Android `LocationManager` polling.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn connect_mock_gps(state: State<'_, MobileState>) -> Result<(), String> {
     state.set_android_gps_active(false)?;
     state.execute_commands_now([AppCommand::ConnectMockGps])
 }
 
+/// Connects an NMEA serial GPS receiver on `port` at `baud_rate` (default 9600 baud).
+///
+/// # Errors
+///
+/// Returns an error message if `port` is empty or command execution fails.
 #[tauri::command]
 pub fn connect_usb_serial_gps(
     state: State<'_, MobileState>,
@@ -375,6 +455,11 @@ fn map_setting_value_from_dto(v: DeviceSettingValueDto) -> Result<SettingValue, 
     }
 }
 
+/// Returns the dynamic settings schema, current values, and last feedback for `device`.
+///
+/// # Errors
+///
+/// Returns an error message if `device` is not connected or internal state mutexes are poisoned.
 #[tauri::command]
 pub fn get_device_settings(
     state: State<'_, MobileState>,
@@ -455,6 +540,12 @@ pub fn get_device_settings(
     })?
 }
 
+/// Applies a single typed device setting (`id`, `value`) to `device`.
+///
+/// # Errors
+///
+/// Returns an error message if `device` or `id` is empty, `value` contains non-finite floats,
+/// or command execution fails.
 #[tauri::command]
 pub fn set_device_setting(
     state: State<'_, MobileState>,

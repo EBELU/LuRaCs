@@ -1,3 +1,6 @@
+//! Tauri commands for app diagnostics, polynomial energy calibration, settings, themes,
+//! system logs, and bundled Markdown documentation.
+
 use std::str::FromStr;
 
 use luracs_core::AppCommand;
@@ -21,13 +24,18 @@ use crate::resources::{
 };
 use crate::state::{MobileState, build_settings_dto, build_theme_tokens_dto};
 
+/// Basic build and platform metadata returned by [`get_app_info`].
 #[derive(Debug, Clone, Serialize)]
 pub struct AppInfo {
+    /// Crate semantic version (`CARGO_PKG_VERSION`).
     pub version: String,
+    /// Host/target operating system identifier (`std::env::consts::OS`).
     pub platform: String,
+    /// Whether the `tauri-plugin-luracs-android` plugin is registered.
     pub plugin_loaded: bool,
 }
 
+/// Returns basic build version, target platform, and plugin-load status.
 #[tauri::command]
 pub fn get_app_info() -> AppInfo {
     AppInfo {
@@ -37,15 +45,25 @@ pub fn get_app_info() -> AppInfo {
     }
 }
 
+/// Sends a diagnostic ping string through `tauri-plugin-luracs-android` and returns the echoed response.
+///
+/// # Errors
+///
+/// Returns an error message if the Kotlin plugin invocation fails.
 #[tauri::command]
 pub fn ping_kotlin_bridge(app: AppHandle, value: String) -> Result<String, String> {
     app.luracs_android().ping(value).map_err(|e| e.to_string())
 }
 
-// ===========================================================================
-// Polynomial Energy Calibration
-// ===========================================================================
-
+/// Fits a degree 1–3 polynomial energy calibration (OLS or ODR when uncertainties are supplied).
+///
+/// Returns coefficients in both descending (`[a_n, ..., a_0]`) and ascending order, per-point
+/// residuals in keV, an optional ODR confidence band, and a preview calibrated energy axis.
+///
+/// # Errors
+///
+/// Returns an error message if `points` is empty, `degree` is outside `1..=3`, `channels == 0`,
+/// any point has non-finite values, or the numerical solver fails.
 pub fn compute_energy_calibration(
     points: &[CalibrationPointInputDto],
     degree: usize,
@@ -157,6 +175,11 @@ pub fn compute_energy_calibration(
     })
 }
 
+/// Computes a polynomial energy calibration preview for a loaded spectrum or channel count.
+///
+/// # Errors
+///
+/// Returns an error message if the requested spectrum does not exist or calibration fitting fails.
 #[tauri::command]
 pub fn calc_energy_calibration(
     state: State<'_, MobileState>,
@@ -183,6 +206,12 @@ pub fn calc_energy_calibration(
     )
 }
 
+/// Applies polynomial energy calibration coefficients to a spectrum, unique instrument, or both.
+///
+/// # Errors
+///
+/// Returns an error message if `coefficients` are empty or all zero/non-finite, `target` is invalid,
+/// the target unique instrument cannot be found, or command execution fails.
 #[tauri::command]
 pub fn apply_energy_calibration(
     state: State<'_, MobileState>,
@@ -271,10 +300,11 @@ pub fn apply_energy_calibration(
     state.execute_commands_now(cmds)
 }
 
-// ===========================================================================
-// Settings & Themes
-// ===========================================================================
-
+/// Returns all serialized application settings categories.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn get_settings(state: State<'_, MobileState>) -> Result<SettingsDto, String> {
     state.with_core(|core| {
@@ -283,6 +313,12 @@ pub fn get_settings(state: State<'_, MobileState>) -> Result<SettingsDto, String
     })
 }
 
+/// Applies a batch of settings patches, persists `settings.json`, and returns the updated [`SettingsDto`].
+///
+/// # Errors
+///
+/// Returns an error message if any category or field is unknown, a value has the wrong type,
+/// or command execution fails.
 #[tauri::command]
 pub fn update_settings(
     state: State<'_, MobileState>,
@@ -327,6 +363,11 @@ pub fn update_settings(
     get_settings(state)
 }
 
+/// Lists all available built-in and extracted UI themes sorted by display name.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn list_themes(state: State<'_, MobileState>) -> Result<Vec<ThemeSummaryDto>, String> {
     state.with_core(|core| {
@@ -352,6 +393,11 @@ pub fn list_themes(state: State<'_, MobileState>) -> Result<Vec<ThemeSummaryDto>
     })
 }
 
+/// Switches the active UI theme to `name` and returns its resolved [`ThemeTokensDto`].
+///
+/// # Errors
+///
+/// Returns an error message if `name` does not match a registered theme or command execution fails.
 #[tauri::command]
 pub fn set_theme(state: State<'_, MobileState>, name: String) -> Result<ThemeTokensDto, String> {
     let exists = state.with_core(|core| {
@@ -372,10 +418,11 @@ pub fn set_theme(state: State<'_, MobileState>, name: String) -> Result<ThemeTok
     })
 }
 
-// ===========================================================================
-// System Logs & Documentation
-// ===========================================================================
-
+/// Returns buffered system log lines, optionally truncated to the newest `limit` entries.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn get_system_logs(
     state: State<'_, MobileState>,
@@ -393,6 +440,11 @@ pub fn get_system_logs(
     })
 }
 
+/// Clears the in-memory ring buffer of system log entries.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn clear_system_logs(state: State<'_, MobileState>) -> Result<(), String> {
     state.with_core(|core| {
@@ -400,6 +452,11 @@ pub fn clear_system_logs(state: State<'_, MobileState>) -> Result<(), String> {
     })
 }
 
+/// Writes the buffered system logs to a text file and delivers it via Android Share Sheet or SAF.
+///
+/// # Errors
+///
+/// Returns an error message if staging the log file or SAF/share delivery fails.
 #[tauri::command]
 pub async fn share_system_logs(
     app: AppHandle,
@@ -437,6 +494,11 @@ pub async fn share_system_logs(
     .await
 }
 
+/// Lists all bundled Markdown documentation topics.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn list_doc_topics(state: State<'_, MobileState>) -> Result<Vec<DocTopicDto>, String> {
     let doc_dir = state.with_core(|core| {
@@ -449,6 +511,11 @@ pub fn list_doc_topics(state: State<'_, MobileState>) -> Result<Vec<DocTopicDto>
     Ok(list_doc_topics_from_dir(&doc_dir))
 }
 
+/// Reads the Markdown content for documentation `topic`.
+///
+/// # Errors
+///
+/// Returns an error message if `topic` is invalid or cannot be read.
 #[tauri::command]
 pub fn get_doc_markdown(state: State<'_, MobileState>, topic: String) -> Result<String, String> {
     let doc_dir = state.with_core(|core| {
@@ -461,6 +528,11 @@ pub fn get_doc_markdown(state: State<'_, MobileState>, topic: String) -> Result<
     read_doc_markdown_from_dir(&doc_dir, &topic)
 }
 
+/// Reads the bundled Markdown bibliography document.
+///
+/// # Errors
+///
+/// Returns an error message if the bibliography file cannot be read.
 #[tauri::command]
 pub fn get_bibliography_markdown(state: State<'_, MobileState>) -> Result<String, String> {
     let bib_path =

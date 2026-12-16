@@ -1,3 +1,6 @@
+//! Tauri commands for 1D spectra, background subtraction, 1D ROIs, nuclide library lookup,
+//! peak feature calculations, and automatic peak search.
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -28,11 +31,21 @@ use crate::state::{MobileState, map_emission_dto};
 const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
 
+/// Returns a [`SpectraSnapshotDto`] of all loaded spectra, ROIs, fit curves, and tracked nuclides.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn get_spectra_snapshot(state: State<'_, MobileState>) -> Result<SpectraSnapshotDto, String> {
     state.build_spectra_snapshot()
 }
 
+/// Toggles plot visibility for the spectrum identified by `name`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn set_spectrum_visibility(
     state: State<'_, MobileState>,
@@ -42,6 +55,12 @@ pub fn set_spectrum_visibility(
     state.execute_commands_now([AppCommand::SetSpectrumVisibility { name, visible }])
 }
 
+/// Updates the foreground or background hex plot color of spectrum `name`.
+///
+/// # Errors
+///
+/// Returns an error message if `color` is not a valid `#RRGGBB` or `#RRGGBBAA` hex string,
+/// or command execution fails.
 #[tauri::command]
 pub fn set_spectrum_color(
     state: State<'_, MobileState>,
@@ -61,6 +80,11 @@ pub fn set_spectrum_color(
     }])
 }
 
+/// Loads a [`SpectrumData`] foreground (or background fallback) from an `.spe`, `.tka`, or `.n42`/`.xml` file.
+///
+/// # Errors
+///
+/// Returns an error message if the file cannot be parsed or contains no channel data.
 pub fn load_spectrum_data_from_path(path: &Path) -> Result<SpectrumData, String> {
     let ext = path
         .extension()
@@ -96,6 +120,11 @@ pub fn load_spectrum_data_from_path(path: &Path) -> Result<SpectrumData, String>
     }
 }
 
+/// Loads a library spectrum file and assigns it as the background of `target_spectrum`.
+///
+/// # Errors
+///
+/// Returns an error message if parsing `library_path` fails or command execution fails.
 #[tauri::command]
 pub async fn set_spectrum_background_from_library(
     state: State<'_, MobileState>,
@@ -113,6 +142,13 @@ pub async fn set_spectrum_background_from_library(
     }])
 }
 
+/// Opens the Android SAF picker to select a spectrum file as the background of `target_spectrum`.
+///
+/// Returns `Ok(())` without modifying state if the user cancels the picker.
+///
+/// # Errors
+///
+/// Returns an error message if SAF picking, file parsing, or command execution fails.
 #[tauri::command]
 pub async fn set_spectrum_background_via_saf(
     app: AppHandle,
@@ -148,6 +184,11 @@ pub async fn set_spectrum_background_via_saf(
     }])
 }
 
+/// Removes the attached background spectrum from `name`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn clear_spectrum_background(
     state: State<'_, MobileState>,
@@ -156,19 +197,35 @@ pub fn clear_spectrum_background(
     state.execute_commands_now([AppCommand::ClearSpectrumBackground { name }])
 }
 
+/// Removes spectrum `name` from `SpectrumManager`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn remove_spectrum(state: State<'_, MobileState>, name: String) -> Result<(), String> {
     state.execute_commands_now([AppCommand::RemoveSpectrum { name }])
 }
 
+/// Saves spectrum `name` to the local XML spectrum library.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn save_spectrum_to_library(state: State<'_, MobileState>, name: String) -> Result<(), String> {
     state.execute_commands_now([AppCommand::SaveSpectrumToLibrary { name }])
 }
 
-/// Writes an Ortec ASCII `.Spe` file (`$SPEC_ID:`, `$DATE_MEA:`, `$MEAS_TIM:`, `$DATA:`,
-/// `$ENER_FIT:` in ascending `[a0, a1, ...]` order, and `$ROI:` channel bounds) compatible
-/// with [`luracs_io::SpeParser`].
+/// Writes an Ortec ASCII `.Spe` file compatible with [`luracs_io::SpeParser`].
+///
+/// Emits `$SPEC_ID:`, `$DATE_MEA:`, `$MEAS_TIM:`, `$DATA:`, `$ENER_FIT:` in ascending
+/// `[a0, a1, ...]` order, and `$ROI:` channel bounds.
+///
+/// # Errors
+///
+/// Returns an error message if `spectrum` has no foreground data or zero channels,
+/// or if writing `dest` fails.
 pub fn write_spe_file(spectrum: &Spectrum, dest: &Path) -> Result<(), String> {
     let fg = spectrum
         .foreground
@@ -236,6 +293,12 @@ pub fn write_spe_file(spectrum: &Spectrum, dest: &Path) -> Result<(), String> {
         .map_err(|e| format!("failed to write SPE file {}: {e}", dest.display()))
 }
 
+/// Exports the target (or active) spectrum as N42, SPE, CSV, or XLSX via Android SAF or Share Sheet.
+///
+/// # Errors
+///
+/// Returns an error message if no matching spectrum exists, export serialization fails,
+/// or SAF/share delivery fails.
 #[tauri::command]
 pub async fn export_active_spectrum(
     app: AppHandle,
@@ -297,6 +360,11 @@ pub async fn export_active_spectrum(
     .await
 }
 
+/// Enables or disables tabbed single-spectrum view and records the active tab selection.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn set_tabbed_spectrum_view(
     state: State<'_, MobileState>,
@@ -307,8 +375,20 @@ pub fn set_tabbed_spectrum_view(
     state.execute_commands_now([AppCommand::SetTabbedSpectrumView(enabled)])
 }
 
-/// Computes Backscatter, Compton Edge, Photopeak, 1st Escape Peak, and 2nd Escape Peak
-/// energies in keV for `energy_kev`, matching `frontends/luracs-egui/src/gui/windows/peak_features.rs`.
+/// Computes backscatter, Compton edge, photopeak, and single/double escape energies in keV.
+///
+/// Matches the desktop calculator in `frontends/luracs-egui/src/gui/windows/peak_features.rs`.
+/// Escape peak energies are `None` when `energy_kev <= 1022.0` keV.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_mobile_lib::commands::spectra::calculate_peak_features;
+///
+/// let cs = calculate_peak_features(661.66);
+/// assert_eq!(cs.features.len(), 5);
+/// assert!(cs.features[3].energy_kev.is_none()); // below 1022 keV pair-production threshold
+/// ```
 pub fn calculate_peak_features(energy_kev: f64) -> PeakFeaturesDto {
     let photopeak = finite_or(energy_kev, 0.0).clamp(0.0, 10_000.0);
     let backscatter = photopeak / (1.0 + 2.0 * photopeak / ELECTRON_REST_MASS_KEV);
@@ -354,6 +434,11 @@ pub fn calculate_peak_features(energy_kev: f64) -> PeakFeaturesDto {
     }
 }
 
+/// Computes gamma-ray interaction feature energies in keV for `energy_kev`.
+///
+/// # Errors
+///
+/// Returns an error message if `energy_kev` is non-finite.
 #[tauri::command]
 pub fn compute_peak_features(energy_kev: f64) -> Result<PeakFeaturesDto, String> {
     if !energy_kev.is_finite() {
@@ -395,6 +480,12 @@ fn parse_weighting(raw: Option<&str>) -> Result<Option<luracs_core::RoiWeighting
     }
 }
 
+/// Adds a 1D spectrum ROI with optional fit, background, and weighting configuration.
+///
+/// # Errors
+///
+/// Returns an error message if bounds are non-finite or inverted, any enum string is unknown,
+/// or command execution fails.
 #[tauri::command]
 pub fn add_roi(state: State<'_, MobileState>, request: AddRoiRequestDto) -> Result<(), String> {
     if !request.x_low.is_finite() || !request.x_high.is_finite() || request.x_high <= request.x_low
@@ -435,8 +526,10 @@ pub fn add_roi(state: State<'_, MobileState>, request: AddRoiRequestDto) -> Resu
     state.execute_commands_now([cmd])
 }
 
-/// Finds the local peak near `click_x` within ±15 channels and computes `(lo, hi)`
-/// ROI bounds (`±1.5 * FWHM`), matching `frontends/luracs-egui/src/gui/widgets/spectrum_plot.rs`.
+/// Finds the local peak near `click_x` within ±15 channels and returns `(lo, hi)` bounds (`±1.5 * FWHM`).
+///
+/// Matches `frontends/luracs-egui/src/gui/widgets/spectrum_plot.rs`. Returns `None` if
+/// `click_x` is non-finite or `spectrum` lacks a valid foreground axis.
 pub fn snap_peak_bounds(spectrum: &Spectrum, click_x: f64) -> Option<(f64, f64)> {
     if !click_x.is_finite() {
         return None;
@@ -484,6 +577,11 @@ pub fn snap_peak_bounds(spectrum: &Spectrum, click_x: f64) -> Option<(f64, f64)>
     (hi > lo).then_some((lo, hi))
 }
 
+/// Snaps a new ROI around the nearest local peak to `click_x` and returns the computed `(lo, hi)` bounds.
+///
+/// # Errors
+///
+/// Returns an error message if `click_x` is non-finite or command execution fails.
 #[tauri::command]
 pub fn snap_peak_roi(
     state: State<'_, MobileState>,
@@ -507,6 +605,12 @@ pub fn snap_peak_roi(
     Ok(bounds)
 }
 
+/// Pastes a new ROI centered at `center_x` using `width` (or the currently selected ROI's width).
+///
+/// # Errors
+///
+/// Returns an error message if `center_x` is non-finite, no valid width is available,
+/// or command execution fails.
 #[tauri::command]
 pub fn paste_roi_at(
     state: State<'_, MobileState>,
@@ -531,6 +635,11 @@ pub fn paste_roi_at(
     }])
 }
 
+/// Updates the `(x_low, x_high)` bounds of ROI `tag` and optionally refits it.
+///
+/// # Errors
+///
+/// Returns an error message if bounds are non-finite or inverted, or command execution fails.
 #[tauri::command]
 pub fn update_roi_bounds(
     state: State<'_, MobileState>,
@@ -549,6 +658,11 @@ pub fn update_roi_bounds(
     }])
 }
 
+/// Applies a partial settings/emission patch to ROI `tag`.
+///
+/// # Errors
+///
+/// Returns an error message if any enum string or nuclide name is unknown, or command execution fails.
 #[tauri::command]
 pub fn update_roi_settings(
     state: State<'_, MobileState>,
@@ -610,31 +724,61 @@ pub fn update_roi_settings(
     state.execute_commands_now(cmds)
 }
 
+/// Selects the ROI with `tag`, or clears the selection when `None`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn select_roi(state: State<'_, MobileState>, tag: Option<String>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::SelectRoi(tag)])
 }
 
+/// Removes the ROI with `tag`.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn remove_roi(state: State<'_, MobileState>, tag: String) -> Result<(), String> {
     state.execute_commands_now([AppCommand::RemoveRoi { tag }])
 }
 
+/// Removes all 1D spectrum ROIs.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn clear_all_rois(state: State<'_, MobileState>) -> Result<(), String> {
     state.execute_commands_now([AppCommand::ClearAllRois])
 }
 
+/// Toggles counts-per-second (CPS) normalization for ROI fitting and display.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn set_roi_cps(state: State<'_, MobileState>, enabled: bool) -> Result<(), String> {
     state.execute_commands_now([AppCommand::SetRoiCps(enabled)])
 }
 
+/// Toggles background subtraction for ROI fitting and display.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn set_roi_bkg_sub(state: State<'_, MobileState>, enabled: bool) -> Result<(), String> {
     state.execute_commands_now([AppCommand::SetRoiBkgSub(enabled)])
 }
 
+/// Saves the current 1D ROIs (optionally filtered by `owner_spectrum`) to the XML ROI library.
+///
+/// # Errors
+///
+/// Returns an error message if `name` is empty or command execution fails.
 #[tauri::command]
 pub fn save_rois_to_library(
     state: State<'_, MobileState>,
@@ -650,6 +794,11 @@ pub fn save_rois_to_library(
     }])
 }
 
+/// Exports fitted ROI summaries as CSV and delivers the file via Android SAF or Share Sheet.
+///
+/// # Errors
+///
+/// Returns an error message if no ROIs exist, writing the staged CSV fails, or delivery fails.
 #[tauri::command]
 pub async fn export_rois_csv(
     app: AppHandle,
@@ -789,6 +938,11 @@ fn format_nuclide_summary(n: NuclideView<'_>) -> String {
     out
 }
 
+/// Lists all nuclides (optionally filtered to photon emitters) and built-in decay chains.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn list_nuclides_and_chains(
     state: State<'_, MobileState>,
@@ -867,6 +1021,11 @@ pub fn list_nuclides_and_chains(
     })
 }
 
+/// Returns full decay metadata, emissions, and daughters for nuclide `name`.
+///
+/// # Errors
+///
+/// Returns an error message if `name` is not found in the nuclide library or state cannot be locked.
 #[tauri::command]
 pub fn get_nuclide_detail(
     state: State<'_, MobileState>,
@@ -911,6 +1070,12 @@ pub fn get_nuclide_detail(
     })?
 }
 
+/// Toggles emission-line overlay tracking for a single nuclide or an entire decay chain.
+///
+/// # Errors
+///
+/// Returns an error message if `color` is an invalid hex string, `name` is unknown,
+/// or command execution fails.
 #[tauri::command]
 pub fn track_nuclide(
     state: State<'_, MobileState>,
@@ -946,6 +1111,11 @@ pub fn track_nuclide(
     state.execute_commands_now(cmds)
 }
 
+/// Matches each ROI centroid on the target spectrum to its best candidate photon emission.
+///
+/// # Errors
+///
+/// Returns an error message if no active spectrum is found or command execution fails.
 #[tauri::command]
 pub fn auto_match_rois(
     state: State<'_, MobileState>,
@@ -1003,6 +1173,11 @@ pub fn auto_match_rois(
     Ok(results)
 }
 
+/// Runs automatic peak search on `spectrum` and returns diagnostic traces alongside candidate [`NewRoi`]s.
+///
+/// # Errors
+///
+/// Returns an error message if `spectrum` lacks contiguous foreground data or peak finding fails.
 pub fn execute_peak_search_on_spectrum(
     spectrum: &Spectrum,
     sensitivity_sigma: f64,
@@ -1080,6 +1255,12 @@ pub fn execute_peak_search_on_spectrum(
     Ok((dto, new_rois))
 }
 
+/// Runs automatic peak search on the target spectrum and optionally adds/fits the detected ROIs.
+///
+/// # Errors
+///
+/// Returns an error message if no active spectrum is found, peak search fails,
+/// or ROI creation fails.
 #[tauri::command]
 pub fn run_peak_search(
     state: State<'_, MobileState>,

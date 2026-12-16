@@ -1,3 +1,5 @@
+//! Tauri IPC command modules and shared SAF/Share export staging helpers.
+
 pub mod devices;
 pub mod service;
 pub mod spectra;
@@ -13,6 +15,11 @@ use tauri_plugin_luracs_android::LuracsAndroidExt;
 
 use crate::dto::{ExportModeDto, ExportResultDto};
 
+/// Creates and returns the staging directory `<app_data_dir>/cache/exports` for SAF/Share exports.
+///
+/// # Errors
+///
+/// Returns an error message if the directory cannot be created.
 pub fn staging_export_dir(app_data_dir: &Path) -> Result<PathBuf, String> {
     // Stage under `<app_data_dir>/cache/exports` so paths reside inside Android's
     // `Context.cacheDir` (`<cache-path>` in `luracs_file_paths.xml`) for `FileProvider`.
@@ -22,11 +29,13 @@ pub fn staging_export_dir(app_data_dir: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Returns `true` if `err` indicates the user cancelled an Android SAF picker dialog.
 pub fn is_saf_cancelled_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     lower.contains("cancel")
 }
 
+/// Sanitizes `raw` to ASCII `[A-Za-z0-9._-]`, ensures it ends with `.{ext}`, and falls back to `fallback_stem`.
 pub fn sanitize_export_filename(raw: &str, fallback_stem: &str, ext: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -52,10 +61,15 @@ pub fn sanitize_export_filename(raw: &str, fallback_stem: &str, ext: &str) -> St
     }
 }
 
-/// Dispatches staged file(s) on disk through Android SAF (`export_file_to_saf`) or
-/// Android Share Sheet (`share_files`) inside `spawn_blocking` so UI/JNI calls never
-/// block the async runtime. When multiple files are exported in `Saf` mode, bundles
-/// them or falls back to `share_files` if >1 file is staged.
+/// Delivers staged files via Android SAF (`export_file_to_saf`) or the Android Share Sheet (`share_files`).
+///
+/// Runs blocking JNI calls inside `spawn_blocking` and falls back to `share_files`
+/// when more than one file is staged in [`ExportModeDto::Saf`] mode.
+///
+/// # Errors
+///
+/// Returns an error message if `staged_paths` is empty, the blocking task panics,
+/// or the Android SAF/share call fails.
 pub async fn deliver_staged_files(
     app: AppHandle,
     staged_paths: Vec<PathBuf>,

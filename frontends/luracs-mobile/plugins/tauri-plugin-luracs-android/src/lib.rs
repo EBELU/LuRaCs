@@ -1,3 +1,27 @@
+//! Tauri v2 Android native bridge plugin for `LuRaCs`.
+//!
+//! Bridges the Rust backend to the Kotlin `LuracsAndroidPlugin` over Tauri's
+//! mobile plugin channel, exposing Android-only platform capabilities:
+//! - USB Host device enumeration and file-descriptor handoff for USB detectors
+//! - Bluetooth Low Energy (BLE) scanning and GATT characteristic I/O
+//! - Foreground service notifications for uninterrupted background acquisition
+//! - Native Android GPS location fixes
+//! - Storage Access Framework (SAF) file import, export, and system sharing
+//! - Pending cold-start file-open and USB attachment event draining
+//!
+//! Primary entry points are [`init`] to register the plugin with Tauri,
+//! [`LuracsAndroidExt`] to retrieve the [`LuracsAndroid`] handle from any
+//! [`tauri::Manager`], and the wire models re-exported at the crate root.
+//! On non-mobile desktop targets, [`LuracsAndroid`] compiles to a stub that
+//! returns empty collections or [`Error::UnsupportedPlatform`].
+//!
+//! # Examples
+//!
+//! ```no_run
+//! tauri::Builder::default()
+//!     .plugin(tauri_plugin_luracs_android::init());
+//! ```
+
 use tauri::{
     Manager, Runtime,
     plugin::{Builder, TauriPlugin},
@@ -23,8 +47,9 @@ pub use desktop::LuracsAndroid;
 #[cfg(mobile)]
 pub use mobile::LuracsAndroid;
 
-/// Extensions to [`tauri::App`], [`tauri::AppHandle`], and [`tauri::Window`] to access the `luracs-android` APIs.
+/// Provides access to [`LuracsAndroid`] from [`tauri::App`], [`tauri::AppHandle`], and [`tauri::Window`].
 pub trait LuracsAndroidExt<R: Runtime> {
+    /// Returns a reference to the managed [`LuracsAndroid`] plugin handle.
     fn luracs_android(&self) -> &LuracsAndroid<R>;
 }
 
@@ -34,7 +59,7 @@ impl<R: Runtime, T: Manager<R>> LuracsAndroidExt<R> for T {
     }
 }
 
-/// Initializes the `luracs-android` plugin.
+/// Initializes and registers the `luracs-android` Tauri plugin.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("luracs-android")
         .setup(|app, api| {

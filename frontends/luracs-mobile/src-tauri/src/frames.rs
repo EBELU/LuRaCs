@@ -1,3 +1,6 @@
+//! Tier-1 little-endian binary frame encoders for 1D spectra and 2D spectrograms,
+//! plus ROI composite fit-curve evaluation for the mobile `WebView` plotters.
+
 use luracs_core::RoiManager;
 use luracs_core::spectrogram::{SpectrogramState, WrappedSpectrogramData};
 use luracs_domain::Spectrum;
@@ -6,16 +9,34 @@ use ndarray::Array1;
 
 use crate::dto::{FitGroupCurveDto, finite_or};
 
+/// Wire format version byte written at offset 0 of every Tier-1 binary frame.
 pub const BINARY_FRAME_VERSION: u8 = 1;
 
+/// Spectrum frame flag bit 0: frame includes a `f32[channels]` background array.
 pub const SPECTRUM_FLAG_HAS_BG: u8 = 0x01;
+/// Spectrum frame flag bit 1: frame includes a `f32[channels]` x-axis energy/channel array.
 pub const SPECTRUM_FLAG_HAS_X_AXIS: u8 = 0x02;
+/// Spectrum frame flag bit 2: spectrum x-axis is energy-calibrated in keV.
 pub const SPECTRUM_FLAG_CALIBRATED: u8 = 0x04;
 
+/// Spectrogram frame flag bit 0: spectrogram acquisition is currently paused.
 pub const SPECTROGRAM_FLAG_IS_PAUSED: u8 = 0x01;
 
-/// Deterministic 32-bit FNV-1a hash over a spectrum's `x_axis` values and calibration state,
-/// allowing `subscribe_spectrum_frames` to elide `x_kev` on subsequent frames when unchanged.
+/// Computes a deterministic 32-bit FNV-1a hash of `x_axis` and `calibrated`.
+///
+/// Used by spectrum frame subscribers to elide `x_kev` on subsequent frames when
+/// the energy axis has not changed.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_mobile_lib::frames::compute_x_axis_hash;
+/// use ndarray::array;
+///
+/// let x = array![0.0, 1.0, 2.0, 3.0];
+/// assert_eq!(compute_x_axis_hash(&x, false), compute_x_axis_hash(&x, false));
+/// assert_ne!(compute_x_axis_hash(&x, false), compute_x_axis_hash(&x, true));
+/// ```
 pub fn compute_x_axis_hash(x_axis: &Array1<f64>, calibrated: bool) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     let mut mix_byte = |b: u8| {
@@ -36,10 +57,12 @@ pub fn compute_x_axis_hash(x_axis: &Array1<f64>, calibrated: bool) -> u32 {
     hash
 }
 
-/// Encodes a 1D [`Spectrum`] into the Tier-1 little-endian binary frame:
+/// Encodes a 1D [`Spectrum`] into a Tier-1 little-endian binary frame and returns `(bytes, x_axis_hash)`.
+///
+/// Wire layout:
 /// `[u8 version=1, u8 flags (bit0=has_bg, bit1=has_x_axis, bit2=calibrated),
-///  u16 name_len, utf8 name, u32 channels, f64 live_time, f64 real_time,
-///  u64 total_counts, f64 bg_live_time, u64 bg_counts, u32 x_axis_hash,
+///  u16 name_len, utf8 name, u32 channels, f64 live_time_s, f64 real_time_s,
+///  u64 total_counts, f64 bg_live_time_s, u64 bg_counts, u32 x_axis_hash,
 ///  f32[channels] fg_y, optional f32[channels] bg_y, optional f32[channels] x_kev]`.
 pub fn encode_spectrum_frame(spectrum: &Spectrum, include_x_axis: bool) -> (Vec<u8>, u32) {
     let channels = spectrum.channels;
@@ -126,10 +149,12 @@ pub fn encode_spectrum_frame(spectrum: &Spectrum, include_x_axis: bool) -> (Vec<
     (buf, x_axis_hash)
 }
 
-/// Encodes a 2D [`WrappedSpectrogramData`] snapshot into the Tier-1 little-endian binary frame:
+/// Encodes a 2D [`WrappedSpectrogramData`] snapshot into a Tier-1 little-endian binary frame.
+///
+/// Wire layout:
 /// `[u8 version=1, u8 flags (bit0=is_paused), u16 name_len, utf8 name,
-///  u32 n_rows, u32 channels, f64 save_interval, f64 total_dose_sv,
-///  f64[n_rows] timestamps, f32[channels] x_kev, f32[n_rows * channels] waterfall]`.
+///  u32 n_rows, u32 channels, f64 save_interval_s, f64 total_dose_sv,
+///  f64[n_rows] timestamps_s, f32[channels] x_kev, f32[n_rows * channels] waterfall]`.
 pub fn encode_spectrogram_frame(data: &WrappedSpectrogramData) -> Vec<u8> {
     let mut flags = 0u8;
     if data.status == SpectrogramState::Paused {
@@ -207,8 +232,9 @@ pub fn encode_spectrogram_frame(data: &WrappedSpectrogramData) -> Vec<u8> {
     buf
 }
 
-/// Evaluates composite multi-Gaussian + polynomial background polylines per ROI fit group
-/// on `spectrum`, matching `frontends/luracs-egui/src/gui/widgets/spectrum_plot.rs`.
+/// Evaluates composite multi-Gaussian and polynomial background polylines per ROI fit group on `spectrum`.
+///
+/// Matches the desktop renderer in `frontends/luracs-egui/src/gui/widgets/spectrum_plot.rs`.
 pub fn evaluate_fit_group_curves(
     spectrum: &Spectrum,
     roi_manager: &RoiManager,

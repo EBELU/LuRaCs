@@ -1,3 +1,5 @@
+//! Internal wire models for Android foreground service lifecycle commands.
+
 #[cfg(any(mobile, test))]
 use serde::{Deserialize, Serialize};
 

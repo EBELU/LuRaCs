@@ -1,3 +1,6 @@
+//! Compile-time bundled resource extraction, mobile [`Settings`] initialization,
+//! and safe Markdown documentation lookup under `<app_data_dir>/resources`.
+
 use std::path::{Component, Path, PathBuf};
 
 use luracs_core::settings::{PathOverrides, Paths, Settings};
@@ -6,25 +9,37 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 mod bundled {
+    #![allow(missing_docs)]
     include!(concat!(env!("OUT_DIR"), "/bundled_resources.rs"));
 }
 
-pub use bundled::{BUNDLED_RESOURCES, BUNDLED_RESOURCES_STAMP};
+/// Compile-time `(relative_path, bytes)` table of bundled themes, docs, and nuclide overrides.
+pub use bundled::BUNDLED_RESOURCES;
+/// Content-hash stamp used to skip redundant resource extraction on warm starts.
+pub use bundled::BUNDLED_RESOURCES_STAMP;
 
 const STAMP_FILE_NAME: &str = ".bundled_stamp";
 
+/// Metadata for a bundled Markdown documentation topic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocTopicDto {
+    /// Relative topic identifier without `.md` extension (e.g. `"Welcome"` or `"Interface/Spectrum"`).
     pub id: String,
+    /// Human-readable display title shown in the docs drawer.
     pub title: String,
+    /// Optional top-level directory category (e.g. `"Interface"`).
     pub category: Option<String>,
 }
 
-/// Extracts compile-time bundled `nuclide_data`, `themes`, and `docs` into
-/// `<app_data_dir>/resources`, skipping disk writes on warm starts when the
-/// `.bundled_stamp` file matches [`BUNDLED_RESOURCES_STAMP`] and key sentinel
-/// directories exist.
+/// Extracts compile-time bundled `nuclide_data`, `themes`, and `docs` into `<app_data_dir>/resources`.
+///
+/// Skips disk writes on warm starts when `.bundled_stamp` matches [`BUNDLED_RESOURCES_STAMP`]
+/// and key sentinel files exist.
+///
+/// # Errors
+///
+/// Returns an [`std::io::Error`] if directory creation, path validation, or file writing fails.
 pub fn extract_bundled_resources(app_data_dir: &Path) -> std::io::Result<PathBuf> {
     let resources_dir = app_data_dir.join("resources");
     std::fs::create_dir_all(&resources_dir)?;
@@ -72,10 +87,16 @@ pub fn extract_bundled_resources(app_data_dir: &Path) -> std::io::Result<PathBuf
     Ok(resources_dir)
 }
 
-/// Constructs [`Settings`] rooted at `app_data_dir` via [`Paths::with_overrides`]
-/// so `nuclide_data`, `themes`, `docs/documentation`, `docs/bibliography.md`,
-/// `settings.json`, and `*_library` all resolve deterministically under one
-/// single base directory on both Android and desktop Linux via `std::fs`.
+/// Constructs headless [`Settings`] rooted at `app_data_dir` via [`Paths::with_overrides`].
+///
+/// Ensures `nuclide_data`, `themes`, `docs/documentation`, `docs/bibliography.md`,
+/// `settings.json`, and `*_library` resolve under a single base directory on both
+/// Android and desktop Linux.
+///
+/// # Errors
+///
+/// Returns an error message if resource extraction, path configuration, or settings
+/// initialization fails.
 pub fn build_mobile_settings(app_data_dir: &Path) -> Result<Settings, String> {
     extract_bundled_resources(app_data_dir)
         .map_err(|e| format!("failed to extract bundled resources: {e}"))?;
@@ -99,8 +120,7 @@ pub fn build_mobile_settings(app_data_dir: &Path) -> Result<Settings, String> {
     Ok(settings)
 }
 
-/// Initializes [`ThemeManager`] from [`Settings`], syncing `s.theme.name` if
-/// fallback occurred and draining initial construction events.
+/// Initializes a [`ThemeManager`] from `settings` and syncs `settings.theme.name` on fallback.
 pub fn theme_manager_from_settings(settings: &mut Settings) -> ThemeManager {
     let mut tm = ThemeManager::new(
         settings.paths.themes.clone(),
@@ -115,8 +135,7 @@ pub fn theme_manager_from_settings(settings: &mut Settings) -> ThemeManager {
     tm
 }
 
-/// Discovers Markdown documentation topics under `doc_dir` (`resources/docs/documentation`),
-/// placing `"Welcome"` first when present and sorting remaining topics alphabetically.
+/// Discovers Markdown documentation topics under `doc_dir`, placing `"Welcome"` first.
 pub fn list_doc_topics_from_dir(doc_dir: &Path) -> Vec<DocTopicDto> {
     let mut topics = Vec::new();
     if !doc_dir.is_dir() {
@@ -158,8 +177,11 @@ pub fn list_doc_topics_from_dir(doc_dir: &Path) -> Vec<DocTopicDto> {
     topics
 }
 
-/// Reads a Markdown documentation topic (`"Welcome"`, `"Interface/Spectrum"`, etc.)
-/// safely under `doc_dir`, rejecting path traversal attempts.
+/// Reads a Markdown documentation topic safely under `doc_dir`, rejecting path traversal.
+///
+/// # Errors
+///
+/// Returns an error message if `topic` is empty, contains traversal segments, or cannot be read.
 pub fn read_doc_markdown_from_dir(doc_dir: &Path, topic: &str) -> Result<String, String> {
     let trimmed = topic.trim().trim_start_matches('/');
     let without_ext = trimmed
@@ -192,6 +214,11 @@ pub fn read_doc_markdown_from_dir(doc_dir: &Path, topic: &str) -> Result<String,
         .map_err(|e| format!("failed to read documentation topic '{without_ext}': {e}"))
 }
 
+/// Reads the bundled Markdown bibliography file at `bib_path`.
+///
+/// # Errors
+///
+/// Returns an error message if `bib_path` cannot be read.
 pub fn read_bibliography_file(bib_path: &Path) -> Result<String, String> {
     std::fs::read_to_string(bib_path)
         .map_err(|e| format!("failed to read bibliography {}: {e}", bib_path.display()))
