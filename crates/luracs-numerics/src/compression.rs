@@ -209,4 +209,27 @@ mod tests {
 
         drop(std::fs::remove_dir_all(&dir));
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_compress_decompress_spectrum_round_trip(
+                counts in prop::collection::vec(0_u32..1_000_000_u32, 0..256)
+            ) {
+                let blob = compress_spectrum(&counts).unwrap();
+                let back = decompress_spectrum(&blob, counts.len()).unwrap();
+                prop_assert_eq!(back, counts);
+            }
+
+            #[test]
+            fn prop_base64_round_trip(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
+                let b64 = encode_base64(&bytes);
+                let back = decode_base64(&b64).unwrap();
+                prop_assert_eq!(back, bytes);
+            }
+        }
+    }
 }

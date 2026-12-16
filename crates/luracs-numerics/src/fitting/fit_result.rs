@@ -535,5 +535,125 @@ mod tests {
         let json = serde_json::to_string(&fit).unwrap();
         let back: Fit = serde_json::from_str(&json).unwrap();
         assert_eq!(back, fit);
+
+        // Cover FitType / BkgType / RoiWeighting Display & FromStr arms.
+        assert_eq!(FitType::from_str("None").unwrap(), FitType::None);
+        assert_eq!(FitType::from_str("Gaussian").unwrap(), FitType::Gaussian);
+        assert_eq!(FitType::from_str("SkewedGaussian").unwrap(), FitType::SkewedGaussian);
+        assert_eq!(FitType::from_str("Bortel").unwrap(), FitType::SkewedGaussian);
+        assert!(FitType::from_str("Nope").is_err());
+
+        assert_eq!(BkgType::from_str("None").unwrap(), BkgType::None);
+        assert_eq!(BkgType::from_str("Linear").unwrap(), BkgType::Linear);
+        assert_eq!(BkgType::from_str("Quadratic").unwrap(), BkgType::Quadratic);
+        assert_eq!(BkgType::from_str("Stepped").unwrap(), BkgType::Stepped);
+        assert_eq!(BkgType::from_str("ErfcStep").unwrap(), BkgType::Stepped);
+        assert!(BkgType::from_str("Nope").is_err());
+
+        for (w, s) in [
+            (RoiWeighting::Unweighted, "Unweighted"),
+            (RoiWeighting::PoissonSigma, "PoissonSigma"),
+            (RoiWeighting::PoissonCash, "PoissonCash"),
+        ] {
+            assert_eq!(w.to_string(), s);
+            assert_eq!(RoiWeighting::from_str(s).unwrap(), w);
+        }
+        assert!(RoiWeighting::from_str("bogus").is_err());
+
+        // Cover SkewedGaussian PeakShape, ContinuumShape variants, and Fit error accessors.
+        let skewed = PeakShape::SkewedGaussian {
+            area: 500.0,
+            area_err: 20.0,
+            center: 661.7,
+            center_err: 0.15,
+            sigma: 1.5,
+            sigma_err: 0.05,
+            tau: 0.8,
+            tau_err: 0.1,
+        };
+        assert_eq!(fit.peak.fit_type(), FitType::Gaussian);
+        assert_eq!(skewed.fit_type(), FitType::SkewedGaussian);
+        let (sp, se) = skewed.to_raw_params();
+        assert_eq!(
+            PeakShape::from_raw_params(FitType::SkewedGaussian, &sp, &se),
+            Some(skewed)
+        );
+        assert_eq!(PeakShape::from_raw_params(FitType::Gaussian, &[1.0], &[0.1]), None);
+        assert!(!skewed.eval(&[660.0, 661.7, 663.0]).is_empty());
+
+        let mut skewed_fit = fit.clone();
+        skewed_fit.peak = skewed;
+        assert_eq!(skewed_fit.a(), 500.0);
+        assert_eq!(skewed_fit.a_err(), 20.0);
+        assert_eq!(skewed_fit.mu_err(), 0.15);
+        assert_eq!(skewed_fit.sigma_err(), 0.05);
+        assert!(FWHM_PER_SIGMA.mul_add(-0.05, skewed_fit.fwhm_err()).abs() < 1e-12);
+        assert_eq!(skewed_fit.tau(), Some(0.8));
+        assert_eq!(skewed_fit.tau_err(), Some(0.1));
+        assert_eq!(fit.tau_err(), None);
+        assert_eq!(fit.a_err(), 5.0);
+        assert_eq!(fit.mu_err(), 0.2);
+        assert_eq!(fit.sigma_err(), 0.1);
+        assert!(!fit.eval_peak(&[661.7]).is_empty());
+
+        assert!(ContinuumShape::None.is_none());
+        assert_eq!(ContinuumShape::None.bkg_type(), BkgType::None);
+        assert_eq!(ContinuumShape::None.to_raw_params(), None);
+        assert_eq!(ContinuumShape::None.eval(&[1.0, 2.0]), vec![0.0, 0.0]);
+        assert_eq!(
+            ContinuumShape::from_raw_params(BkgType::Linear, None, 0.0, 1.0),
+            ContinuumShape::None
+        );
+        assert_eq!(
+            ContinuumShape::from_raw_params(BkgType::Linear, Some(&[]), 0.0, 1.0),
+            ContinuumShape::None
+        );
+        assert_eq!(
+            ContinuumShape::from_raw_params(BkgType::None, Some(&[1.0, 2.0]), 0.0, 1.0),
+            ContinuumShape::None
+        );
+        let lin = ContinuumShape::from_raw_params(BkgType::Linear, Some(&[2.0, 5.0]), 0.0, 1.0);
+        assert_eq!(lin.bkg_type(), BkgType::Linear);
+        assert_eq!(lin.to_raw_params(), Some(vec![2.0, 5.0]));
+        assert_eq!(lin.eval(&[0.0, 3.0]), vec![5.0, 11.0]);
+        let quad = ContinuumShape::Polynomial {
+            coeffs: vec![1.0, 2.0, 3.0],
+        };
+        assert_eq!(quad.bkg_type(), BkgType::Quadratic);
+        assert_eq!(fit.continuum.bkg_type(), BkgType::Stepped);
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_gaussian_peak_shape_raw_round_trip(
+                amp in 1.0_f64..1e6_f64,
+                amp_err in 0.0_f64..1e3_f64,
+                center in 0.0_f64..1e4_f64,
+                center_err in 0.0_f64..10.0_f64,
+                sigma in 0.01_f64..100.0_f64,
+                sigma_err in 0.0_f64..10.0_f64,
+            ) {
+                let p = PeakShape::Gaussian {
+                    amplitude: amp,
+                    amplitude_err: amp_err,
+                    center,
+                    center_err,
+                    sigma,
+                    sigma_err,
+                };
+                let (raw_p, raw_e) = p.to_raw_params();
+                prop_assert_eq!(
+                    PeakShape::from_raw_params(FitType::Gaussian, &raw_p, &raw_e),
+                    Some(p)
+                );
+                // Gaussian evaluated at its center must equal amplitude.
+                let at_center = p.eval(&[center])[0];
+                prop_assert!((at_center - amp).abs() <= 1e-9 * amp.max(1.0));
+            }
+        }
     }
 }

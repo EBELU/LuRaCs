@@ -2959,6 +2959,7 @@ dependencies = [
  "flate2",
  "nalgebra",
  "ndarray",
+ "proptest",
  "rayon",
  "ricemath-uncertain",
  "rslmfit",

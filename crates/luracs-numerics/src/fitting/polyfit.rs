@@ -179,4 +179,27 @@ mod tests {
         assert!((res.coefficients[1] - 1.0).abs() < 1e-3);
         assert_eq!(res.covariance.nrows(), 2);
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_polyfit_recovers_exact_quadratic(
+                a in -10.0_f64..10.0_f64,
+                b in -100.0_f64..100.0_f64,
+                c in -1000.0_f64..1000.0_f64,
+                n in 5_usize..40_usize,
+            ) {
+                let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+                let ys: Vec<f64> = xs.iter().map(|&x| a.mul_add(x, b).mul_add(x, c)).collect();
+                let res = polyfit_weighted(&xs, &ys, None, 2, false).unwrap();
+                prop_assert_eq!(res.coefficients.len(), 3);
+                prop_assert!((res.coefficients[0] - a).abs() < 1e-6);
+                prop_assert!((res.coefficients[1] - b).abs() < 1e-5);
+                prop_assert!((res.coefficients[2] - c).abs() < 1e-4);
+            }
+        }
+    }
 }

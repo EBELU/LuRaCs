@@ -2160,4 +2160,53 @@ mod tests {
             roi_y[roi_y.len() - 1],
         );
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(24))]
+            #[test]
+            fn prop_gaussian_fitter_recovers_synthetic_peak_and_anchors_flank_continuum(
+                amp in 200.0_f64..5000.0_f64,
+                mu in 40.0_f64..60.0_f64,
+                sigma in 1.5_f64..3.5_f64,
+                bkg_c0 in 20.0_f64..200.0_f64,
+                bkg_slope in -0.5_f64..0.5_f64,
+            ) {
+                let x: Vec<f64> = (0..100).map(|i| i as f64).collect();
+                let y: Vec<f64> = x
+                    .iter()
+                    .map(|&xi| {
+                        let bkg = bkg_slope.mul_add(xi - 50.0, bkg_c0).max(1.0);
+                        let g = amp * (-0.5 * ((xi - mu) / sigma).powi(2)).exp();
+                        bkg + g
+                    })
+                    .collect();
+
+                let out = fit_roi_peaks(&req(
+                    &x,
+                    &y,
+                    1.0,
+                    None,
+                    &[(20.0, 80.0)],
+                    PeakFitOptions {
+                        fit_type: FitType::Gaussian,
+                        weighting: RoiWeighting::Unweighted,
+                        bkg_type: BkgType::Linear,
+                        bkg_est_channels: 3,
+                        continuum_mode: ContinuumMode::FlankLocked,
+                        tolerance: 1e-6,
+                        ..PeakFitOptions::default()
+                    },
+                ))
+                .unwrap();
+                let fit = &out.fits[0];
+                prop_assert!(fit.mu().is_finite() && fit.sigma().is_finite() && fit.a().is_finite());
+                prop_assert!((fit.mu() - mu).abs() < 0.25, "mu={}, got {}", mu, fit.mu());
+                prop_assert!((fit.sigma() - sigma).abs() < 0.25, "sigma={}, got {}", sigma, fit.sigma());
+            }
+        }
+    }
 }

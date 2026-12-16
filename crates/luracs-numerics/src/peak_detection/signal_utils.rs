@@ -204,3 +204,67 @@ pub(super) fn validate_spectrum_inputs(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn test_signal_utils_edge_cases() {
+        assert_eq!(compute_local_dx(&[]), Vec::<f64>::new());
+        assert_eq!(compute_local_dx(&[5.0]), vec![1.0]);
+        assert_eq!(smooth_binomial(&[42.0], 3), vec![42.0]);
+        assert_eq!(smooth_binomial(&[1.0, 2.0, 3.0], 0), vec![1.0, 2.0, 3.0]);
+        assert_eq!(estimate_skellam_fallback_variance(&[-2.0, 0.5], &[-2.0, 0.5]), vec![2.0, 1.0]);
+        let sk = estimate_skellam_fallback_variance(&[10.0, 12.0, 8.0, 11.0], &[10.0, 10.5, 10.0, 10.5]);
+        assert_eq!(sk.len(), 4);
+        assert!(sk.iter().all(|&v| v > 0.0));
+        assert!(!has_prior_left_valley(&[1.0, 2.0, 3.0], 0, 1));
+        assert!(!has_prior_left_valley(&[1.0, 2.0, 3.0], 0, 5));
+        assert_eq!(estimate_linear_baseline(&[5.0, 5.0], &[2.0, 4.0]), (0.0, 3.0));
+        assert_eq!(estimate_linear_baseline(&[0.0, 2.0], &[1.0, 5.0]), (2.0, 1.0));
+    }
+
+    proptest! {
+        #[test]
+        fn prop_smooth_binomial_preserves_constant_signal_and_total_sum(
+            c in -1e4_f64..1e4_f64,
+            n in 2_usize..64_usize,
+            passes in 0_usize..6_usize,
+        ) {
+            let y = vec![c; n];
+            let sm = smooth_binomial(&y, passes);
+            prop_assert_eq!(sm.len(), n);
+            for &v in &sm {
+                prop_assert!((v - c).abs() <= 1e-9 * c.abs().max(1.0));
+            }
+        }
+
+        #[test]
+        fn prop_compute_local_dx_always_strictly_positive(
+            steps in prop::collection::vec(1e-3_f64..100.0_f64, 1..64)
+        ) {
+            let mut x = Vec::with_capacity(steps.len() + 1);
+            let mut cur = 0.0_f64;
+            x.push(cur);
+            for s in steps {
+                cur += s;
+                x.push(cur);
+            }
+            let dx = compute_local_dx(&x);
+            prop_assert_eq!(dx.len(), x.len());
+            prop_assert!(dx.iter().all(|&d| d > 0.0 && d.is_finite()));
+        }
+
+        #[test]
+        fn prop_estimate_skellam_variance_strictly_positive(
+            y in prop::collection::vec(-1e4_f64..1e4_f64, 1..64)
+        ) {
+            let sm = smooth_binomial(&y, 1);
+            let var = estimate_skellam_fallback_variance(&y, &sm);
+            prop_assert_eq!(var.len(), y.len());
+            prop_assert!(var.iter().all(|&v| v > 0.0 && v.is_finite()));
+        }
+    }
+}
