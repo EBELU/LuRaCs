@@ -28,6 +28,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [dev-dependencies]
 async-trait = { workspace = true }
+proptest = { workspace = true }
 
 [lints]
 workspace = true

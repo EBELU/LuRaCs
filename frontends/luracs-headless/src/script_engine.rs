@@ -1279,4 +1279,25 @@ mod tests {
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+            #[test]
+            fn prop_script_engine_eval_never_panics_on_arbitrary_input(
+                line in "[a-zA-Z0-9_ .\"'-/]{0,60}"
+            ) {
+                let dir = std::env::temp_dir().join(format!("luracs_script_prop_{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut core = make_test_core_with_spectra(&dir, Vec::new());
+                let engine = ScriptEngine::headless();
+                drop(engine.eval(&line, &core));
+                drop(engine.complete(&line, &core));
+                core.shutdown();
+            }
+        }
+    }
 }

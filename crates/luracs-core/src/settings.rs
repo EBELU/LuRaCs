@@ -1296,4 +1296,35 @@ mod tests {
         assert_eq!(s.theme.font_size, 15);
         drop(std::fs::remove_dir_all(&dir));
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(16))]
+            #[test]
+            fn prop_settings_font_size_json_round_trip(font_size in 8_u32..32_u32) {
+                let dir = std::env::temp_dir().join(format!("luracs_settings_prop_{}_{font_size}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let paths = Paths::with_overrides(
+                    PathOverrides::new()
+                        .base(dir.clone())
+                        .config(dir.join("cfg"))
+                        .appdata(dir.join("app"))
+                        .last_opened_dir(dir.clone()),
+                )
+                .unwrap();
+                let mut s = Settings::with_paths(paths.clone());
+                s.theme.font_size = font_size;
+                let file = dir.join("settings.json");
+                s.save_to(&file).unwrap();
+                let raw = std::fs::read_to_string(&file).unwrap();
+                let mut s2 = Settings::with_paths(paths);
+                s2.load_from_str(&raw).unwrap();
+                prop_assert_eq!(s2.theme.font_size, font_size);
+                drop(std::fs::remove_dir_all(&dir));
+            }
+        }
+    }
 }
