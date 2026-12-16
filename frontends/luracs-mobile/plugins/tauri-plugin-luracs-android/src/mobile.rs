@@ -66,6 +66,8 @@ impl<R: Runtime> LuracsAndroid<R> {
     ///
     /// Returns [`crate::Error::PluginInvoke`] if the Kotlin bridge call fails.
     pub fn drain_pending_events(&self) -> crate::Result<PendingPlatformEvents> {
+        // INVARIANT: Destructively drains Kotlin's cold-start and hot-plug event queues once
+        // so re-polling never duplicates intent-opened files or USB attach/detach events.
         let res: PendingPlatformEvents = self
             .0
             .run_mobile_plugin("drainPendingEvents", serde_json::json!({}))?;

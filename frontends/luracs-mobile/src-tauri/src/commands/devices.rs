@@ -206,7 +206,7 @@ pub fn connect_usb_device(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| {
-            // On Android USB-OTG, `serial_number` is often null until USB permission is granted,
+            // NOTE: On Android USB-OTG, `serial_number` is often null until USB permission is granted,
             // whereas `device_name` (`/dev/bus/usb/...`) uniquely identifies the USB node in `UsbController.kt`.
             if cfg!(target_os = "android") {
                 request

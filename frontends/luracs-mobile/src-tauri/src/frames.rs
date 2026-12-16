@@ -38,6 +38,8 @@ pub const SPECTROGRAM_FLAG_IS_PAUSED: u8 = 0x01;
 /// assert_ne!(compute_x_axis_hash(&x, false), compute_x_axis_hash(&x, true));
 /// ```
 pub fn compute_x_axis_hash(x_axis: &Array1<f64>, calibrated: bool) -> u32 {
+    // NOTE: 32-bit FNV-1a offset basis and prime; normalize -0.0 to +0.0 below so
+    // numerically identical energy axes always produce the same hash.
     let mut hash: u32 = 0x811c_9dc5;
     let mut mix_byte = |b: u8| {
         hash ^= u32::from(b);
@@ -106,6 +108,8 @@ pub fn encode_spectrum_frame(spectrum: &Spectrum, include_x_axis: bool) -> (Vec<
         1 + 1 + 2 + name_slice.len() + 4 + 8 + 8 + 8 + 8 + 8 + 4 + float_arrays * channels * 4;
     let mut buf = Vec::with_capacity(total_bytes);
 
+    // INVARIANT: All multi-byte fields are little-endian and match the WebView DataView
+    // decoder offset-for-offset.
     buf.push(BINARY_FRAME_VERSION);
     buf.push(flags);
     buf.extend_from_slice(&(name_len as u16).to_le_bytes());
@@ -173,7 +177,7 @@ pub fn encode_spectrogram_frame(data: &WrappedSpectrogramData) -> Vec<u8> {
         .map_or_else(|| data.spect_channels / concat, Array1::len);
 
     let save_interval = finite_or(data.save_interval, 1.0);
-    // `WrappedSpectrogramData::estimated_dose` is accumulated in uSv; convert to Sv.
+    // NOTE: `WrappedSpectrogramData::estimated_dose` is accumulated in µSv; convert to Sv.
     let total_dose_sv = finite_or(data.estimated_dose * 1e-6, 0.0);
 
     let total_bytes = 1
@@ -189,6 +193,8 @@ pub fn encode_spectrogram_frame(data: &WrappedSpectrogramData) -> Vec<u8> {
         + n_rows * channels * 4;
     let mut buf = Vec::with_capacity(total_bytes);
 
+    // INVARIANT: All multi-byte fields are little-endian and match the WebView DataView
+    // decoder offset-for-offset.
     buf.push(BINARY_FRAME_VERSION);
     buf.push(flags);
     buf.extend_from_slice(&(name_len as u16).to_le_bytes());

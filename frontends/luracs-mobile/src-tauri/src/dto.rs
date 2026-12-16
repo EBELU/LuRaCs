@@ -16,6 +16,7 @@ pub use crate::resources::DocTopicDto;
 /// Converts non-finite floats (`NaN`, `±Infinity`) into `None` so JSON serialization never fails.
 #[inline]
 pub fn finite_opt(v: f64) -> Option<f64> {
+    // INVARIANT: `serde_json` cannot represent NaN/Infinity; all DTO floats must be sanitized here.
     v.is_finite().then_some(v)
 }
 

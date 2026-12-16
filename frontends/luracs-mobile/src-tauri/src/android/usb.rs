@@ -25,6 +25,8 @@ impl Drop for KotlinUsbCloseGuard {
 pub fn register_usb_bridge(app: &AppHandle) {
     let app_handle = app.clone();
     register_usb_fd_opener(Arc::new(move |vendor_id, product_id, serial| {
+        // NOTE: Android USB-OTG passes `/dev/bus/usb/...` node paths in the `serial` slot
+        // when hardware serials are unreadable before permission grant.
         let (device_name, clean_serial) = match serial {
             Some(s) if s.starts_with("/dev/") => (Some(s.to_owned()), None),
             Some(s) if !s.is_empty() => (None, Some(s.to_owned())),
@@ -57,6 +59,8 @@ pub fn register_usb_bridge(app: &AppHandle) {
         // SAFETY: `opened.fd` was just checked non-negative and was returned by
         // `open_usb_device_fd`, which keeps the underlying Android
         // `UsbDeviceConnection` open until `close_guard` is dropped.
+        // NOTE: Duplicate via `dup` so Rust's `OwnedFd` and Kotlin's `UsbDeviceConnection`
+        // close independent descriptors without double-closing.
         let owned_fd = unsafe { BorrowedFd::borrow_raw(opened.fd) }
             .try_clone_to_owned()
             .map_err(|e| LinkError::Fatal(format!("failed to dup Android USB fd: {e}")))?;

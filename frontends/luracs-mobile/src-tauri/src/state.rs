@@ -43,7 +43,8 @@ use crate::resources::{build_mobile_settings, theme_manager_from_settings};
 
 /// Step cadence of the background `AppCore` ticker in milliseconds (50 ms = 20 Hz).
 pub const TICK_INTERVAL_MS: u64 = 50;
-const FGS_UPDATE_THROTTLE_MS: u64 = 1000; // 1 Hz ForegroundService notification throttle
+// NOTE: Throttle Android ForegroundService notification updates to 1 Hz to avoid OS rate-limiting.
+const FGS_UPDATE_THROTTLE_MS: u64 = 1000;
 
 /// Returns the current wall-clock time in milliseconds since the Unix epoch.
 pub fn now_unix_ms() -> u64 {
@@ -169,6 +170,8 @@ impl Default for RuntimeTelemetry {
 pub struct MobileStateInner {
     app_data_dir: PathBuf,
     pmtiles_dir: PathBuf,
+    // INVARIANT: Lock order is `core` -> `telemetry`; release both before locking
+    // `subscribers` or awaiting/calling blocking Android JNI.
     core: Mutex<AppCore>,
     telemetry: Mutex<RuntimeTelemetry>,
     subscribers: Mutex<Subscribers>,
@@ -260,6 +263,8 @@ impl MobileState {
         I: IntoIterator<Item = AppCommand>,
     {
         let batch: Vec<AppCommand> = cmds.into_iter().collect();
+        // INVARIANT: Pass `consume_fgs = false` so synchronous command ticks never swallow
+        // an FGS Start/Stop transition before the 20 Hz ticker applies it.
         let _ = self.process_tick_inner(
             batch,
             PendingPlatformEvents::default(),
@@ -471,12 +476,14 @@ impl MobileState {
         let state = self.clone();
         let handle = tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(TICK_INTERVAL_MS));
+            // NOTE: Skip missed ticks instead of bursting catch-up steps after Doze or slow JNI calls.
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut gps_poll_counter: u8 = 0;
 
             loop {
                 interval.tick().await;
                 gps_poll_counter = gps_poll_counter.wrapping_add(1);
+                // NOTE: Poll Android LocationManager at 4 Hz (every 5th 20 Hz tick) to limit JNI overhead.
                 let poll_gps_now =
                     state.is_android_gps_active() && gps_poll_counter.is_multiple_of(5);
 
@@ -1102,7 +1109,8 @@ impl MobileState {
             )
         };
 
-        // Deliver JSON event batches and framed binary updates WITHOUT holding AppCore's mutex.
+        // INVARIANT: `core` and `telemetry` mutexes are released above before locking
+        // `subscribers` and sending batches/frames over IPC channels.
         let mut subs = self
             .inner
             .subscribers
@@ -1119,6 +1127,8 @@ impl MobileState {
                 .retain(|ch| ch.send(payload.clone()).is_ok());
         }
 
+        // INVARIANT: Purge `last_x_hashes` on removal/rename so a recreated spectrum with the
+        // same name resends `x_kev` on its next frame.
         if !removed_spectra.is_empty() && !subs.spectrum_frames.is_empty() {
             for sub in &mut subs.spectrum_frames {
                 for rem_name in &removed_spectra {
@@ -1259,6 +1269,7 @@ impl MobileState {
                     save_interval: 1.0,
                     start_date: 0.0,
                     duration: finite_or(sp.buffers.duration, 0.0),
+                    // NOTE: Core accumulates estimated dose in µSv; convert to Sv for frontend DTOs.
                     total_dose_sv: finite_or(sp.buffers.accumulated_dose_estimate * 1e-6, 0.0),
                     calibration_coefficients: Vec::new(),
                 })
@@ -1692,6 +1703,7 @@ pub fn map_spectrogram_summary_dto(data: &WrappedSpectrogramData) -> Spectrogram
         save_interval: finite_or(data.save_interval, 1.0),
         start_date: finite_or(data.start_date, 0.0),
         duration: finite_or(data.duration, 0.0),
+        // NOTE: Core accumulates estimated dose in µSv; convert to Sv for frontend DTOs.
         total_dose_sv: finite_or(data.estimated_dose * 1e-6, 0.0),
         calibration_coefficients: crate::dto::sanitize_f64_vec(&data.calibration_coefficients),
     }

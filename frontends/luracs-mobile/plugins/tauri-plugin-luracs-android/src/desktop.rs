@@ -26,6 +26,8 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     Ok(LuracsAndroid(PhantomData))
 }
 
+// NOTE: `fn() -> R` avoids requiring `R: Send + Sync` on the phantom marker; desktop stubs
+// exist so host builds and unit tests compile without Android JNI bindings.
 /// Desktop stub handle for the `luracs-android` native bridge APIs.
 pub struct LuracsAndroid<R: Runtime>(PhantomData<fn() -> R>);
 
@@ -121,6 +123,7 @@ impl<R: Runtime> LuracsAndroid<R> {
         _connection_id: i32,
         _timeout_ms: u64,
     ) -> crate::Result<BleNotificationRead> {
+        // NOTE: Report `disconnected: true` so desktop polling loops exit immediately instead of spinning.
         Ok(BleNotificationRead {
             data: None,
             disconnected: true,
