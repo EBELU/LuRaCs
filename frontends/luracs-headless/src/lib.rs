@@ -16,108 +16,18 @@ use luracs_core::{
     RunManagerEvent, SpectrogramManager, SpectrumManager,
 };
 
-struct HeadlessUi {
-    engine: ScriptEngine,
-    stdin_rx: std::sync::mpsc::Receiver<StdinInput>,
-    ack_tx: Option<std::sync::mpsc::Sender<()>>,
-    pending_commands: Vec<AppCommand>,
-    exit_requested: bool,
-}
-
 enum StdinInput {
     Line(String),
     #[cfg_attr(not(feature = "repl"), allow(dead_code))]
     Eof,
 }
 
-/// Installs a process-wide Ctrl+C handler and runs the headless event loop until it fires.
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub fn run_headless(
-    run_manager: RunManager,
-    spectrum_manager: SpectrumManager,
-    roi_manager: luracs_core::RoiManager,
-    spectrogram_manager: SpectrogramManager,
-    io_manager: IoManager,
-    shared_settings: SharedSettings,
-) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!("Headless mode active — type 'help' or press Ctrl+C to exit");
-
-    let mut core = AppCore::new(
-        shared_settings,
-        run_manager,
-        spectrum_manager,
-        roi_manager,
-        spectrogram_manager,
-        io_manager,
-        None,
-        Arc::new(LogBuffer::new(0)),
-    );
-
-    let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<StdinInput>();
-
-    #[cfg(feature = "repl")]
-    let completion_snapshot =
-        Arc::new(std::sync::RwLock::new(CompletionSnapshot::from_core(&core)));
-
-    #[cfg(feature = "repl")]
-    let ack_tx = {
-        use std::io::IsTerminal;
-        if std::io::stdin().is_terminal() {
-            let (tx, rx) = std::sync::mpsc::channel::<()>();
-            repl::spawn_repl_thread(stdin_tx, rx, Arc::clone(&completion_snapshot));
-            Some(tx)
-        } else {
-            spawn_plain_stdin_thread(stdin_tx);
-            None
-        }
-    };
-
-    #[cfg(not(feature = "repl"))]
-    let ack_tx = {
-        spawn_plain_stdin_thread(stdin_tx);
-        None
-    };
-
-    let mut frontend = HeadlessUi::new(stdin_rx, ack_tx);
-
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    core.run_manager().runtime_handle().spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            tracing::info!("Received Ctrl+C signal");
-            let _ = stop_tx.send(());
-        }
-    });
-
-    loop {
-        let _had_input = frontend.poll_stdin(&core);
-        core.tick(&mut frontend);
-
-        #[cfg(feature = "repl")]
-        if _had_input && let Ok(mut guard) = completion_snapshot.write() {
-            *guard = CompletionSnapshot::from_core(&core);
-        }
-
-        if frontend.exit_requested || stop_rx.recv_timeout(Duration::from_millis(50)).is_ok() {
-            break;
-        }
-    }
-
-    tracing::info!("Headless mode stopping");
-    frontend.on_shutdown();
-    core.shutdown();
-    Ok(())
-}
-
-fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
-    std::thread::spawn(move || {
-        use std::io::BufRead;
-        let stdin = std::io::stdin();
-        for line in stdin.lock().lines().map_while(Result::ok) {
-            if stdin_tx.send(StdinInput::Line(line)).is_err() {
-                break;
-            }
-        }
-    });
+struct HeadlessUi {
+    engine: ScriptEngine,
+    stdin_rx: std::sync::mpsc::Receiver<StdinInput>,
+    ack_tx: Option<std::sync::mpsc::Sender<()>>,
+    pending_commands: Vec<AppCommand>,
+    exit_requested: bool,
 }
 
 impl HeadlessUi {
@@ -142,7 +52,9 @@ impl HeadlessUi {
                     handled_any = true;
                     let out = self.engine.eval(&line, core);
                     if out.clear_requested {
+                        use std::io::Write;
                         print!("\x1B[2J\x1B[1;1H");
+                        drop(std::io::stdout().flush());
                     }
                     for l in out.lines {
                         println!("{l}");
@@ -150,6 +62,11 @@ impl HeadlessUi {
                     self.pending_commands.extend(out.commands);
                     if out.exit_requested {
                         self.exit_requested = true;
+                        // Close the ack channel so the REPL thread breaks out of its loop
+                        // instead of calling `rl.readline` and re-entering terminal raw mode
+                        // right as the process shuts down.
+                        self.ack_tx = None;
+                        break;
                     }
                     if let Some(ack) = &self.ack_tx {
                         let _ = ack.send(());
@@ -157,6 +74,8 @@ impl HeadlessUi {
                 }
                 StdinInput::Eof => {
                     self.exit_requested = true;
+                    self.ack_tx = None;
+                    break;
                 }
             }
         }
@@ -165,10 +84,6 @@ impl HeadlessUi {
 }
 
 impl Frontend for HeadlessUi {
-    fn drain_commands(&mut self) -> Vec<AppCommand> {
-        std::mem::take(&mut self.pending_commands)
-    }
-
     fn handle_events(&mut self, _core: &AppCore, events: &[AppEvent]) {
         for ev in events {
             match ev {
@@ -180,6 +95,10 @@ impl Frontend for HeadlessUi {
                 _ => {}
             }
         }
+    }
+
+    fn drain_commands(&mut self) -> Vec<AppCommand> {
+        std::mem::take(&mut self.pending_commands)
     }
 }
 
@@ -200,52 +119,6 @@ mod repl {
     pub struct ReplHelper {
         pub engine: ScriptEngine,
         pub snapshot: Arc<RwLock<CompletionSnapshot>>,
-    }
-
-    pub fn spawn_repl_thread(
-        stdin_tx: std::sync::mpsc::Sender<StdinInput>,
-        ack_rx: std::sync::mpsc::Receiver<()>,
-        snapshot: Arc<RwLock<CompletionSnapshot>>,
-    ) {
-        std::thread::spawn(move || {
-            let mut rl = match rustyline::Editor::new() {
-                Ok(ed) => ed,
-                Err(e) => {
-                    tracing::warn!(error = %e, "Failed to initialize rustyline editor");
-                    drop(stdin_tx.send(StdinInput::Eof));
-                    return;
-                }
-            };
-            rl.set_helper(Some(ReplHelper {
-                engine: ScriptEngine::new(),
-                snapshot,
-            }));
-
-            loop {
-                match rl.readline("luracs> ") {
-                    Ok(line) => {
-                        if !line.trim().is_empty() {
-                            drop(rl.add_history_entry(&line));
-                        }
-                        if stdin_tx.send(StdinInput::Line(line)).is_err() {
-                            break;
-                        }
-                        if ack_rx.recv().is_err() {
-                            break;
-                        }
-                    }
-                    Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
-                        drop(stdin_tx.send(StdinInput::Eof));
-                        break;
-                    }
-                    Err(err) => {
-                        tracing::warn!("Headless REPL error: {err}");
-                        drop(stdin_tx.send(StdinInput::Eof));
-                        break;
-                    }
-                }
-            }
-        });
     }
 
     impl Completer for ReplHelper {
@@ -287,14 +160,156 @@ mod repl {
             Ok((start, pairs))
         }
     }
-    impl Helper for ReplHelper {}
-
-    impl Highlighter for ReplHelper {}
 
     impl Hinter for ReplHelper {
         type Hint = String;
     }
+
+    impl Highlighter for ReplHelper {}
     impl Validator for ReplHelper {}
+    impl Helper for ReplHelper {}
+
+    pub fn spawn_repl_thread(
+        stdin_tx: std::sync::mpsc::Sender<StdinInput>,
+        ack_rx: std::sync::mpsc::Receiver<()>,
+        snapshot: Arc<RwLock<CompletionSnapshot>>,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let mut rl = match rustyline::Editor::new() {
+                Ok(ed) => ed,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to initialize rustyline editor");
+                    drop(stdin_tx.send(StdinInput::Eof));
+                    return;
+                }
+            };
+            rl.set_helper(Some(ReplHelper {
+                engine: ScriptEngine::new(),
+                snapshot,
+            }));
+
+            loop {
+                match rl.readline("luracs> ") {
+                    Ok(line) => {
+                        if !line.trim().is_empty() {
+                            drop(rl.add_history_entry(&line));
+                        }
+                        if stdin_tx.send(StdinInput::Line(line)).is_err() {
+                            break;
+                        }
+                        if ack_rx.recv().is_err() {
+                            break;
+                        }
+                    }
+                    Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
+                        drop(stdin_tx.send(StdinInput::Eof));
+                        break;
+                    }
+                    Err(err) => {
+                        tracing::warn!("Headless REPL error: {err}");
+                        drop(stdin_tx.send(StdinInput::Eof));
+                        break;
+                    }
+                }
+            }
+        })
+    }
+}
+
+fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            if stdin_tx.send(StdinInput::Line(line)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// Installs a process-wide Ctrl+C handler and runs the headless event loop until it fires.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub fn run_headless(
+    run_manager: RunManager,
+    spectrum_manager: SpectrumManager,
+    roi_manager: luracs_core::RoiManager,
+    spectrogram_manager: SpectrogramManager,
+    io_manager: IoManager,
+    shared_settings: SharedSettings,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tracing::info!("Headless mode active — type 'help' or press Ctrl+C to exit");
+
+    let mut core = AppCore::new(
+        shared_settings,
+        run_manager,
+        spectrum_manager,
+        roi_manager,
+        spectrogram_manager,
+        io_manager,
+        None,
+        Arc::new(LogBuffer::new(0)),
+    );
+
+    let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<StdinInput>();
+
+    #[cfg(feature = "repl")]
+    let completion_snapshot =
+        Arc::new(std::sync::RwLock::new(CompletionSnapshot::from_core(&core)));
+
+    #[cfg(feature = "repl")]
+    let (ack_tx, repl_handle) = {
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let handle = repl::spawn_repl_thread(stdin_tx, rx, Arc::clone(&completion_snapshot));
+            (Some(tx), Some(handle))
+        } else {
+            spawn_plain_stdin_thread(stdin_tx);
+            (None, None)
+        }
+    };
+
+    #[cfg(not(feature = "repl"))]
+    let ack_tx = {
+        spawn_plain_stdin_thread(stdin_tx);
+        None
+    };
+
+    let mut frontend = HeadlessUi::new(stdin_rx, ack_tx);
+
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    core.run_manager().runtime_handle().spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            tracing::info!("Received Ctrl+C signal");
+            let _ = stop_tx.send(());
+        }
+    });
+
+    loop {
+        let _had_input = frontend.poll_stdin(&core);
+        core.tick(&mut frontend);
+
+        #[cfg(feature = "repl")]
+        if _had_input && let Ok(mut guard) = completion_snapshot.write() {
+            *guard = CompletionSnapshot::from_core(&core);
+        }
+
+        if frontend.exit_requested || stop_rx.recv_timeout(Duration::from_millis(50)).is_ok() {
+            break;
+        }
+    }
+
+    let exit_from_repl = frontend.exit_requested;
+    tracing::info!("Headless mode stopping");
+    frontend.on_shutdown();
+    drop(frontend);
+    #[cfg(feature = "repl")]
+    if exit_from_repl && let Some(handle) = repl_handle {
+        drop(handle.join());
+    }
+    core.shutdown();
+    Ok(())
 }
 
 #[cfg(all(test, feature = "repl"))]
@@ -332,5 +347,73 @@ mod tests {
         assert_eq!(start, 8);
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].replacement, "ROI_0 ");
+    }
+
+    #[test]
+    fn test_poll_stdin_closes_ack_channel_on_exit_so_repl_does_not_reenter_raw_mode() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_headless_exit_ack_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = luracs_core::settings::PathOverrides::new()
+            .base(dir.clone())
+            .config(dir.join("cfg"))
+            .appdata(dir.join("app"))
+            .last_opened_dir(dir.clone());
+        let settings = luracs_core::settings::Settings::builder()
+            .paths(luracs_core::settings::Paths::with_overrides(paths).unwrap())
+            .build()
+            .unwrap();
+        let shared_settings = Arc::new(RwLock::new(settings));
+        let nuclide_dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/nuclide_data"
+        ));
+        let core = luracs_core::AppCore::new(
+            Arc::clone(&shared_settings),
+            luracs_core::RunManager::new(16, Default::default()).unwrap(),
+            luracs_core::SpectrumManager::new(
+                luracs_core::theme::ColorScheme::default(),
+                dir.clone(),
+                nuclide_dir,
+            )
+            .unwrap(),
+            luracs_core::RoiManager::new(),
+            luracs_core::SpectrogramManager::new(),
+            luracs_core::IoManager::new(
+                &dir,
+                dir.clone(),
+                false,
+                Box::new(|_| Err("noop".into())),
+                Box::new(|_| Err("noop".into())),
+                Box::new(|_| Err("noop".into())),
+                Box::new(|_| Err("noop".into())),
+            ),
+            None,
+            Arc::new(luracs_core::logging::LogBuffer::new(0)),
+        );
+
+        let (stdin_tx, stdin_rx) = std::sync::mpsc::channel();
+        let (ack_tx, ack_rx) = std::sync::mpsc::channel();
+        let mut ui = super::HeadlessUi::new(stdin_rx, Some(ack_tx));
+
+        // Normal command acknowledges so the REPL prompts for the next line.
+        stdin_tx.send(super::StdinInput::Line("help".into())).unwrap();
+        assert!(ui.poll_stdin(&core));
+        assert!(!ui.exit_requested);
+        assert!(ack_rx.try_recv().is_ok());
+
+        // `exit` must drop `ack_tx` (closing the channel) instead of sending an ack,
+        // so the REPL thread exits cleanly before calling `rl.readline` again.
+        stdin_tx.send(super::StdinInput::Line("exit".into())).unwrap();
+        assert!(ui.poll_stdin(&core));
+        assert!(ui.exit_requested);
+        assert!(matches!(
+            ack_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }
