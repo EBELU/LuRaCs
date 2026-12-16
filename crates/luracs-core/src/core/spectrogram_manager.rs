@@ -1,22 +1,8 @@
-//! Manager for spectrogram-space ROIs and the map/plot data derived from
-//! spectrogram updates.
+//! Spectrogram lifecycle manager, energy-space ROI tracking, and map-buffer derivation.
 //!
-//! Port of `SpectrogramManager` from the Python GUI. Follows the same
-//! event-queue pattern as the other managers.
-//!
-//! ## Deviations from Python
-//!
-//! - `energy_axes_buffer` must be populated by the caller via
-//!   `set_energy_axis`; `receive_buffer` returns early if the axis is
-//!   missing (Python would `KeyError`).
-//! - Row-wise sums are computed directly from `buffer.spectrogram` instead
-//!   of `np.vstack`-ing the whole matrix — same result, no N×C allocation.
-//! - `MappingBuffer` is a plain struct with typed fields, not a mixed dict.
-//!   GPS stays `Vec<Option<GpsData>>` to preserve full per-point data.
-//! - `roi_counts` is shared between the two emitted events via `Arc`.
-//! - `movable` is captured at `add_roi` time from `roi_edit_mode`,
-//!   matching Python. For interactive dragging in the egui view, prefer
-//!   reading `manager.roi_edit_mode()` per frame over the per-ROI flag.
+//! [`SpectrogramManager`] owns open [`Spectrogram`] instances, forwards live
+//! device/GPS updates to matching loggers, computes per-ROI count-rate histories
+//! (`counts/s`), and emits [`SpectrogramManagerEvent`]s for spectrogram and map views.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -32,57 +18,59 @@ use luracs_domain::Emission;
 use luracs_domain::Roi;
 use luracs_numerics::{polyval, searchsorted_left_arr};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned by [`SpectrogramManager`] buffer processing and ROI operations.
 #[derive(Debug, Error)]
 pub enum SpectrogramManagerError {
+    /// Requested spectrogram ROI tag was not found.
     #[error("spectrogram ROI not found: {0:?}")]
     RoiNotFound(String),
+    /// No calibrated energy axis was registered for the given spectrogram logger.
     #[error("no energy axis registered for logger {0:?}")]
     MissingEnergyAxis(String),
+    /// Incoming spectrogram row length did not match the registered energy axis length.
     #[error(
         "spectrogram row length {row_len} does not match energy axis length {axis_len} \
          for logger {logger:?}"
     )]
     AxisLengthMismatch {
+        /// Spectrogram logger name.
         logger: String,
+        /// Number of channels in the spectrogram row.
         row_len: usize,
+        /// Number of elements in the registered energy axis.
         axis_len: usize,
     },
 }
 
+/// Convenience result alias for spectrogram manager operations.
 pub type Result<T> = std::result::Result<T, SpectrogramManagerError>;
 
-// ---------------------------------------------------------------------------
-// SpectrogramROI (energy-space, distinct from Roi)
-// ---------------------------------------------------------------------------
-
-/// Parameters for `add_roi`. Replaces Python's `**kwargs`.
+/// Specification for creating a new energy-space ROI in [`SpectrogramManager::add_roi`].
 #[derive(Debug, Clone, Default)]
 pub struct NewSpectrogramRoi {
-    /// `(lower, upper)` energy bounds in keV.
+    /// Energy bounds `(lower, upper)` in `keV`.
     pub e_region: (f64, f64),
+    /// Optional human-readable display label (defaults to the generated tag).
     pub alias: Option<String>,
+    /// Optional nuclide emission line associated with this ROI.
     pub emission: Option<Emission>,
 }
 
-// ---------------------------------------------------------------------------
-// Manager
-// ---------------------------------------------------------------------------
-
+/// Manages open [`Spectrogram`] loggers, energy-space ROIs, and derived mapping buffers.
 pub struct SpectrogramManager {
     /// Active `Spectrogram` logger instances keyed by database name.
     spectrograms: HashMap<String, Spectrogram>,
 
-    /// Logger names this manager has been told about. External callers use
-    /// this to enumerate.
+    /// Set of active spectrogram logger names for enumeration.
     pub spectrogram_registry: HashSet<String>,
 
+    /// Energy-space ROIs tracked across all spectrograms, keyed by tag.
     pub roi_registry: HashMap<String, SpectrogramRoi>,
+    /// Cached calibrated energy axis (`keV`) per spectrogram logger name.
     pub energy_axes_buffer: HashMap<String, Array1<f64>>,
+    /// Monotonic counter used to mint unique `SG_ROI_<n>` tags.
     pub roi_counter: usize,
+    /// Global toggle controlling whether spectrogram ROIs are interactively draggable.
     pub roi_edit_mode: bool,
 
     events: VecDeque<SpectrogramManagerEvent>,
@@ -95,6 +83,7 @@ impl Default for SpectrogramManager {
 }
 
 impl SpectrogramManager {
+    /// Creates an empty [`SpectrogramManager`].
     pub fn new() -> Self {
         Self {
             spectrograms: HashMap::new(),
@@ -106,12 +95,14 @@ impl SpectrogramManager {
             events: VecDeque::new(),
         }
     }
+
+    /// Polls all owned [`Spectrogram`] loggers and drains all pending [`SpectrogramManagerEvent`]s.
     pub fn drain_events(&mut self) -> Vec<SpectrogramManagerEvent> {
         self.poll_spectrograms();
         self.events.drain(..).collect()
     }
-    /// Drain pending events from all owned `Spectrogram` loggers, compute ROI
-    /// counts and mapping buffers, and enqueue `SpectrogramManagerEvent`s.
+
+    /// Drains pending events from all owned [`Spectrogram`] loggers, computes ROI counts and map buffers, and enqueues manager events.
     pub fn poll_spectrograms(&mut self) {
         let db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
         for db_name in &db_names {
@@ -138,18 +129,25 @@ impl SpectrogramManager {
             }
         }
     }
+
+    /// Returns a read-only reference to the open [`Spectrogram`] named `name`.
     pub fn get_spectrogram(&self, name: &str) -> Option<&Spectrogram> {
         self.spectrograms.get(name)
     }
+
     pub(crate) fn get_spectrogram_mut(&mut self, name: &str) -> Option<&mut Spectrogram> {
         self.spectrograms.get_mut(name)
     }
+
+    /// Registers `spectrogram` under `name`, caches its calibrated energy axis, and emits [`SpectrogramManagerEvent::Started`].
     pub fn add_spectrogram(&mut self, name: String, spectrogram: Spectrogram) {
         self.register_logger(&name);
         self.set_energy_axis(&name, energy_axis_for(&spectrogram));
         self.spectrograms.insert(name.clone(), spectrogram);
         self.emit(SpectrogramManagerEvent::Started { name });
     }
+
+    /// Closes and drops the spectrogram named `name`, unregistering its axis and emitting [`SpectrogramManagerEvent::Closed`].
     pub fn close_spectrogram(&mut self, name: &str) {
         if self.spectrograms.remove(name).is_some() {
             self.unregister_logger(name);
@@ -158,18 +156,24 @@ impl SpectrogramManager {
             });
         }
     }
+
+    /// Resizes the rolling history buffer of every open spectrogram and emits [`SpectrogramManagerEvent::DequeResized`].
     pub fn resize_spectrogram_deque(&mut self, new_len: usize) {
         for sp in self.spectrograms.values_mut() {
             sp.resize_deque(new_len);
         }
         self.emit(SpectrogramManagerEvent::DequeResized);
     }
+
+    /// Pauses or resumes `name` and requests an immediate snapshot refresh.
     pub fn set_spectrogram_paused(&mut self, name: &str, paused: bool) {
         if let Some(sp) = self.spectrograms.get_mut(name) {
             sp.set_paused(paused);
             sp.request_data();
         }
     }
+
+    /// Routes live device and GPS [`AppEvent`]s to matching open [`Spectrogram`] loggers.
     pub fn handle_event(&mut self, event: &AppEvent) {
         match event {
             AppEvent::Run(RunManagerEvent::GpsUpdated(data)) => {
@@ -210,6 +214,7 @@ impl SpectrogramManager {
             _ => {}
         }
     }
+    /// Executes an [`AppCommand`] targeting spectrogram or spectrogram-ROI state.
     pub fn handle_command(&mut self, cmd: &AppCommand) {
         match cmd {
             AppCommand::AddSpectrogram { name, spectrogram } => {
@@ -278,33 +283,32 @@ impl SpectrogramManager {
             _ => {}
         }
     }
-    /// Register a logger by name. Does not create the `Spectrogram`; the
-    /// caller owns it. Purely bookkeeping so external code can enumerate.
+    /// Records `name` in [`Self::spectrogram_registry`] for enumeration.
     pub fn register_logger(&mut self, name: impl Into<String>) {
         self.spectrogram_registry.insert(name.into());
     }
+    /// Removes `name` from [`Self::spectrogram_registry`] and clears its cached energy axis.
     pub fn unregister_logger(&mut self, name: &str) {
         self.spectrogram_registry.remove(name);
         self.energy_axes_buffer.remove(name);
     }
+    /// Sets whether spectrogram ROIs can be edited interactively.
     pub const fn set_roi_edit_mode(&mut self, state: bool) {
         self.roi_edit_mode = state;
     }
+    /// Returns `true` when interactive spectrogram ROI editing is enabled.
     pub const fn roi_edit_mode(&self) -> bool {
         self.roi_edit_mode
     }
-    /// Cache the calibrated energy axis for a logger. Required before
-    /// `receive_buffer` can compute ROI counts for that logger.
-    ///
-    /// Typically called from the handler for `SpectrogramEvent::Started`,
-    /// using `x_axis = polyval(calibration, arange(spect_channels))`.
+    /// Caches the calibrated energy axis (`keV`) for `logger_name` prior to calling [`Self::receive_buffer`].
     pub fn set_energy_axis(&mut self, logger_name: impl Into<String>, axis: Array1<f64>) {
         self.energy_axes_buffer.insert(logger_name.into(), axis);
     }
+    /// Removes the cached energy axis for `logger_name`.
     pub fn remove_energy_axis(&mut self, logger_name: &str) {
         self.energy_axes_buffer.remove(logger_name);
     }
-    /// Create a new energy-space ROI. Returns the generated tag.
+    /// Creates a new energy-space ROI, emits [`SpectrogramManagerEvent::RoiAdded`], triggers a data refresh, and returns its tag.
     pub fn add_roi(&mut self, spec: NewSpectrogramRoi) -> String {
         let tag = format!("SG_ROI_{}", self.roi_counter);
         self.roi_counter += 1;
@@ -325,8 +329,7 @@ impl SpectrogramManager {
         self.request_data_all();
         tag
     }
-    /// Update the energy bounds of an existing ROI. Returns `false` if the
-    /// tag was unknown.
+    /// Updates the energy bounds (`keV`) of `tag`, returning `false` if `tag` is unknown.
     pub fn update_roi_bounds(&mut self, tag: &str, e_region: (f64, f64)) -> bool {
         if let Some(roi) = self.roi_registry.get_mut(tag) {
             roi.e_region = (e_region.0.min(e_region.1), e_region.0.max(e_region.1));
@@ -335,7 +338,7 @@ impl SpectrogramManager {
             false
         }
     }
-    /// Update the alias of an existing ROI. Returns `false` if the tag was unknown.
+    /// Updates the display alias of `tag` and emits [`SpectrogramManagerEvent::RoiUpdated`], returning `false` if unknown.
     pub fn update_roi_alias(&mut self, tag: &str, alias: String) -> bool {
         let updated = if let Some(roi) = self.roi_registry.get_mut(tag) {
             let trimmed = alias.trim();
@@ -353,31 +356,27 @@ impl SpectrogramManager {
             true
         })
     }
-    /// Ask every active spectrogram to emit a fresh snapshot so ROI counts
-    /// and map buffers recompute immediately (including when paused or loaded).
+    /// Requests a fresh snapshot from every open spectrogram so ROI counts and map buffers recompute immediately.
     pub fn request_data_all(&mut self) {
         for sp in self.spectrograms.values_mut() {
             sp.request_data();
         }
     }
-    /// Remove a single ROI by tag. No-op if unknown.
+    /// Removes the spectrogram ROI with `tag`, emitting [`SpectrogramManagerEvent::RoiRemoved`] and refreshing snapshots.
     pub fn remove_roi(&mut self, tag: &str) {
         if let Some(roi) = self.roi_registry.remove(tag) {
             self.emit(SpectrogramManagerEvent::RoiRemoved { roi });
             self.request_data_all();
         }
     }
-    /// Remove every ROI, emitting one `RoiRemoved` per tag.
+    /// Removes all spectrogram ROIs, emitting [`SpectrogramManagerEvent::RoiRemoved`] for each.
     pub fn clear_rois(&mut self) {
         let tags: Vec<String> = self.roi_registry.keys().cloned().collect();
         for tag in tags {
             self.remove_roi(&tag);
         }
     }
-    /// Populate the ROI registry from parsed N42 ROIs. Each input's
-    /// `roi_bound` becomes the new ROI's `e_region`; `alias` and
-    /// `emission` are carried over. `Roi::tag` is discarded (matching
-    /// Python, which regenerates tags on import).
+    /// Imports spectrum-style [`Roi`] entries as spectrogram ROIs, using each `roi_bound` as `e_region` (`keV`).
     pub fn load_rois(&mut self, rois: &[Roi]) {
         for peak in rois {
             self.add_roi(NewSpectrogramRoi {
@@ -387,19 +386,20 @@ impl SpectrogramManager {
             });
         }
     }
+    /// Returns the display alias for `tag`, if registered.
     pub fn get_roi_alias_from_tag(&self, tag: &str) -> Option<&str> {
         self.roi_registry.get(tag).map(|r| r.alias.as_str())
     }
+    /// Looks up a registered [`SpectrogramRoi`] by `tag`.
     pub fn get_roi(&self, tag: &str) -> Option<&SpectrogramRoi> {
         self.roi_registry.get(tag)
     }
-    /// Consume one spectrogram snapshot:
-    /// - compute per-ROI count-rate histories from the spectra window,
-    /// - build the map buffer with GPS / rate / ROI series.
+    /// Computes per-ROI count-rate histories (`counts/s`) and a [`MappingBuffer`] from `buffer`, emitting update events.
     ///
-    /// Emits `RoiCountsUpdated` (if any ROIs exist) followed by
-    /// `MapBufferUpdated`. Returns early on missing energy axis or
-    /// shape mismatch — Python would `KeyError` in the first case.
+    /// # Errors
+    ///
+    /// Returns [`SpectrogramManagerError::MissingEnergyAxis`] if no energy axis was registered for `logger_name`,
+    /// or [`SpectrogramManagerError::AxisLengthMismatch`] if any spectrogram row length differs from the axis length.
     pub fn receive_buffer(
         &mut self,
         logger_name: &str,
@@ -480,15 +480,7 @@ impl SpectrogramManager {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Convenience: build an energy axis from a Spectrogram's calibration
-// ---------------------------------------------------------------------------
-
-/// Build the energy axis that `set_energy_axis` expects from a
-/// `Spectrogram`'s calibration coefficients and channel count.
-///
-/// Uses the same `[a_n, …, a_0]` Horner convention as `Spectrum::apply_calibration`
-/// and `calibrate_x_axis`.
+/// Builds a calibrated energy axis (`keV`) from polynomial coefficients `[a_n, ..., a_0]`, channel count, and rebinning factor.
 pub fn energy_axis_from_calibration(
     coeffs: &[f64],
     channels: usize,
@@ -501,7 +493,7 @@ pub fn energy_axis_from_calibration(
     Array1::from_iter((0..channels).map(|i| polyval(coeffs, i as f64 * step)))
 }
 
-/// Convenience: derive the axis directly from a spectrogram's header.
+/// Derives the calibrated energy axis (`keV`) directly from a [`Spectrogram`]'s header metadata.
 pub fn energy_axis_for(spectrogram: &Spectrogram) -> Array1<f64> {
     energy_axis_from_calibration(
         spectrogram.calibration_coeff(),

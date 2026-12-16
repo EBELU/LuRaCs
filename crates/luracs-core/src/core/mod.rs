@@ -1,3 +1,5 @@
+//! Application core managers, event/command dispatcher, and lifecycle orchestration.
+
 #![allow(dead_code, reason = "core manager API used by tests and staged UI")]
 
 mod app_core;
@@ -27,7 +29,7 @@ pub use spectrum_manager::*;
 
 use crate::settings::{SharedSettings, SharedSettingsExt};
 
-/// Persist settings, close every loaded spectrogram, and stop the run manager.
+/// Persists settings, closes all open spectrograms, and shuts down the run manager.
 pub fn shutdown_all(
     run_manager: &mut RunManager,
     spectrogram_manager: &mut SpectrogramManager,

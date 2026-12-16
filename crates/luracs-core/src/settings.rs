@@ -1,16 +1,13 @@
 #![allow(dead_code, reason = "settings API used by tests and staged UI")]
 
-//! Application-wide settings and per-user file paths.
+//! Application-wide settings, per-user directory resolution, and settings change events.
 //!
-//! Settings are organised into logical [`Category`] sections. Each category
-//! is a self-contained struct that serialises to the correspondingly-named
-//! key in `settings.json`, so the on-disk layout mirrors the UI directly.
+//! Settings are organized into logical [`Category`] sections that serialize 1:1
+//! into `settings.json` via [`SettingsFile`]. [`Paths`] and [`Temp`] hold
+//! runtime-only state and are never serialized.
 //!
-//! [`Paths`] and [`Temp`] are runtime-only and never serialised.
-//!
-//! [`Settings`] holds a `VecDeque<SettingsEvent>` the GUI drains each frame;
-//! that replaces the Python Qt signals (`sigSettingChanged`,
-//! `latestConnectionUpdated`).
+//! [`Settings`] buffers mutations in a <code>VecDeque<[SettingsEvent]></code> drained by
+//! the UI or [`crate::AppCore`] on each tick.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -26,52 +23,72 @@ use thiserror::Error;
 
 use crate::theme::ColorScheme;
 
-// ===========================================================================
-// Errors
-// ===========================================================================
-
+/// Errors returned by settings path discovery, persistence, and dynamic field updates.
 #[derive(Debug, Error)]
 pub enum SettingsError {
+    /// Filesystem I/O failure while creating directories or reading/writing `settings.json`.
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
+    /// JSON serialization or deserialization failure.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    /// Operating system home or per-user config directory could not be resolved.
     #[error("cannot determine user home / data directory")]
     NoHomeDir,
+    /// Category string did not match any [`Category`] variant.
     #[error("unknown settings category: {0}")]
     UnknownCategory(String),
+    /// Field name does not exist in the target [`Category`].
     #[error("unknown field {field:?} in category {category:?}")]
-    UnknownField { category: String, field: String },
+    UnknownField {
+        /// Machine identifier of the target category.
+        category: String,
+        /// Unrecognized field name.
+        field: String,
+    },
+    /// JSON value could not be deserialized into the target field's Rust type.
     #[error("value type mismatch when updating {category}.{field}")]
-    TypeMismatch { category: String, field: String },
+    TypeMismatch {
+        /// Machine identifier of the target category.
+        category: String,
+        /// Field name whose type did not match the supplied JSON value.
+        field: String,
+    },
 }
 
+/// Convenience result alias for settings operations.
 pub type SettingsResult<T> = std::result::Result<T, SettingsError>;
 
-// ===========================================================================
-// Category enum
-// ===========================================================================
-
-/// A logical group of settings. Every category is one section in the
-/// settings UI and one key in `settings.json`.
+/// Logical group of settings corresponding to one UI section and one top-level key in `settings.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
+    /// Theme name, spectrum color rotator scheme, and base font size.
     Theme,
+    /// Spectrum and map plot rendering options.
     Plotting,
+    /// Automatic sidecar loading on spectrum/instrument import.
     Importing,
+    /// Acquisition polling intervals and BLE scan durations.
     Scanning,
+    /// GPS sampling rate, map point styling, and extra metadata flags.
     Gps,
+    /// Peak-fitting optimizer iteration and convergence parameters.
     Optimizer,
+    /// Rolling buffer depth for real-time numeric readouts.
     RealTime,
+    /// Spectrogram history depth and ROI overlay persistence.
     Spectrogram,
+    /// Logging verbosity, buffer size, and output destinations.
     Logging,
+    /// Recently used BLE device connection names.
     Connections,
+    /// Last-used paths, URLs, and addresses from the previous session.
     Session,
 }
 
 impl Category {
-    /// Every category, in a sensible UI order.
+    /// Every category in UI display order.
     pub const ALL: &'static [Self] = &[
         Self::Theme,
         Self::Plotting,
@@ -86,7 +103,7 @@ impl Category {
         Self::Session,
     ];
 
-    /// Machine-stable identifier — also the JSON key for this category.
+    /// Returns the machine-stable `snake_case` identifier used as the JSON key for this category.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Theme => "theme",
@@ -103,7 +120,7 @@ impl Category {
         }
     }
 
-    /// Human-readable heading for a settings panel.
+    /// Returns the human-readable heading displayed for this category in the settings UI.
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Theme => "Theme",
@@ -120,7 +137,7 @@ impl Category {
         }
     }
 
-    /// Every field name in this category, in declaration order.
+    /// Returns all field names belonging to this category in declaration order.
     pub const fn fields(self) -> &'static [&'static str] {
         match self {
             Self::Theme => &["name", "color_rotator_scheme", "font_size"],
@@ -159,12 +176,12 @@ impl Category {
         }
     }
 
-    /// Whether `field` belongs to this category.
+    /// Returns `true` if `field` belongs to this category.
     pub fn contains_field(self, field: &str) -> bool {
         self.fields().contains(&field)
     }
 
-    /// Find the category that owns `field` (field names are globally unique).
+    /// Finds the category that owns `field` (field names are unique across all categories).
     pub fn of_field(field: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.contains_field(field))
     }
@@ -188,18 +205,15 @@ impl FromStr for Category {
     }
 }
 
-// ===========================================================================
-// Category structs
-// ===========================================================================
-
-/// Colour palette, font size, and the palette used to colour-rotate spectra.
+/// Color theme, font size, and spectrum color-rotator palette settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
-    /// Currently-selected theme name (matches a file in `paths.themes`).
+    /// Selected theme identifier (built-in name or stem of a file in [`Paths::themes`]).
     pub name: String,
-    /// Palette used by the auto colour-rotator.
+    /// Palette used by [`crate::theme::ColorRotator`] when assigning spectrum colors.
     pub color_rotator_scheme: ColorScheme,
+    /// Base UI font size in logical points.
     pub font_size: u32,
 }
 
@@ -213,15 +227,17 @@ impl Default for Theme {
     }
 }
 
-/// How spectrum and map plots are rendered.
+/// Spectrum and map plot rendering preferences.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plotting {
+    /// Draw spectrum outlines with a stroke pen.
     pub pen: bool,
+    /// Fill the area underneath spectrum curves.
     pub brush: bool,
-    /// Upper bound on the spectrum plot energy axis (keV).
+    /// Default upper bound on the spectrum plot energy axis in `keV`.
     pub energy_max: f64,
-    /// Show spectra in tabs instead of the classic stacked view.
+    /// Display spectra in separate tabs instead of a single stacked plot.
     pub tabbed_spectrum_view: bool,
 }
 
@@ -236,12 +252,15 @@ impl Default for Plotting {
     }
 }
 
-/// What happens automatically when a spectrum or instrument is imported.
+/// Automatic sidecar loading options applied when importing spectra or instruments.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Importing {
+    /// Automatically import ROIs embedded in or paired with spectrum files.
     pub load_rois: bool,
+    /// Automatically load or register instrument metadata found during import.
     pub load_instrument: bool,
+    /// Automatically apply energy/efficiency calibration from imported files.
     pub load_calibration: bool,
 }
 
@@ -255,13 +274,17 @@ impl Default for Importing {
     }
 }
 
-/// Acquisition loop timing and scan durations.
+/// Acquisition polling intervals and BLE discovery scan durations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Scanning {
+    /// Delay between real-time status/count-rate polls in seconds.
     pub update_loop_delay_s: f64,
+    /// Delay between spectrum readout polls in seconds.
     pub spectrum_update_delay_s: f64,
+    /// BLE discovery scan duration in seconds for interactive GUI scans.
     pub ui_scan_length: u32,
+    /// BLE discovery scan duration in seconds for headless/CLI scans.
     pub headless_scan_length: u32,
 }
 
@@ -276,16 +299,19 @@ impl Default for Scanning {
     }
 }
 
-/// GPS sampling and everything about how points appear and are recorded on
-/// the map.
+/// GPS sampling cadence and map visualization/logging options.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gps {
+    /// Target GPS sampling frequency in Hz.
     pub sample_frequency: f64,
-    /// 0–255 alpha channel for plotted map points.
+    /// Alpha channel (`0..=255`) for plotted map track points.
     pub point_alpha: u8,
+    /// Minimum interval in seconds between automatic map recentering updates.
     pub move_to_current_max_rate_s: f64,
+    /// Persist extended GPS fix fields (altitude, speed, dilution) in spectrogram rows.
     pub save_extra_gps_data: bool,
+    /// Persist live/real measurement timing fields alongside spectrogram rows.
     pub save_extra_measurement_time_data: bool,
 }
 
@@ -301,12 +327,15 @@ impl Default for Gps {
     }
 }
 
-/// Peak-fit optimiser knobs.
+/// Peak-fitting nonlinear optimizer parameters.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Optimizer {
+    /// Maximum number of optimizer iterations per ROI fit.
     pub max_iter: usize,
+    /// Relative convergence tolerance for the fit objective.
     pub tolerance: f64,
+    /// Weight residuals by inverse Poisson variance (`1 / y`) when `true`.
     pub use_chi2_weight: bool,
 }
 
@@ -320,10 +349,11 @@ impl Default for Optimizer {
     }
 }
 
-/// Rolling buffer for the numeric "real-time values" readout.
+/// Rolling history configuration for real-time numeric readouts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RealTime {
+    /// Number of recent count-rate/dose-rate samples retained in the live readout buffer.
     pub values_buffer_length: usize,
 }
 
@@ -335,13 +365,13 @@ impl Default for RealTime {
     }
 }
 
-/// Spectrogram history depth and ROI overlay duration.
+/// Spectrogram history depth and ROI overlay duration settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spectrogram {
-    /// Number of recent acquisition rows kept in the spectrogram history.
+    /// Maximum number of recent acquisition rows retained in the in-memory spectrogram buffer.
     pub history_length: usize,
-    /// How long (seconds) ROIs stay overlaid on the spectrogram.
+    /// Duration in seconds that ROI markers remain overlaid on the spectrogram.
     pub roi_display_duration_s: f64,
 }
 
@@ -354,16 +384,19 @@ impl Default for Spectrogram {
     }
 }
 
-/// Logging verbosity and destinations.
+/// Logging verbosity, ring-buffer size, and output destination flags.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Logging {
-    /// Emit verbose per-step messages during peak-fit calculations.
+    /// Emit verbose per-step diagnostics during peak-fitting calculations.
     pub verbose_calculations: bool,
-    /// Maximum number of log lines kept in memory.
+    /// Maximum number of log lines retained in memory.
     pub buffer_length: usize,
+    /// Forward panics to `tracing::error!` when `true`.
     pub catch_exceptions: bool,
+    /// Append log lines to `<temp_dir>/luracs.log` when `true`.
     pub write_to_file: bool,
+    /// Emit formatted log lines to stdout/stderr when `true`.
     pub write_to_console: bool,
 }
 
@@ -379,10 +412,11 @@ impl Default for Logging {
     }
 }
 
-/// Bounded list of recently-used BLE connection names.
+/// Bounded queue of recently used BLE connection names.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Connections {
+    /// Recently connected BLE device identifiers (oldest first, at most [`Self::MAX_ITEMS`]).
     pub recent: VecDeque<String>,
 }
 
@@ -390,7 +424,7 @@ impl Connections {
     /// Maximum number of remembered connections.
     pub const MAX_ITEMS: usize = 10;
 
-    /// Append `name` if new, keeping the deque bounded to [`Self::MAX_ITEMS`].
+    /// Appends `name` if not already present, evicting the oldest entry to stay within [`Self::MAX_ITEMS`].
     pub fn push(&mut self, name: impl Into<String>) {
         let name = name.into();
         if self.recent.iter().any(|c| c == &name) {
@@ -402,7 +436,7 @@ impl Connections {
         self.recent.push_back(name);
     }
 
-    /// Enforce [`Self::MAX_ITEMS`] after loading from disk.
+    /// Trims [`Self::recent`] from the front so its length does not exceed [`Self::MAX_ITEMS`].
     pub fn trim(&mut self) {
         while self.recent.len() > Self::MAX_ITEMS {
             self.recent.pop_front();
@@ -410,18 +444,22 @@ impl Connections {
     }
 }
 
-/// Last-used values from the previous session.
+/// Last-used paths, URLs, and addresses remembered from the previous session.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    /// Last tile server URL selected in the map view.
     pub last_map_url: String,
+    /// Last detector response matrix file selected for deconvolution.
     pub last_deconv_response_file: String,
+    /// Last network host/IP entered for TCP/UDP instrument connections.
     pub last_network_ip: String,
+    /// Most recently opened spectrum/project files (newest first, capped at 10).
     pub recent_files: Vec<PathBuf>,
 }
 
 impl Session {
-    /// Prepend `path` to `recent_files`, deduplicating and capping at 10 entries.
+    /// Prepends `path` to [`Self::recent_files`], deduplicating and truncating to 10 entries.
     pub fn record_recent_file(&mut self, path: &Path) {
         self.recent_files.retain(|p| p != path);
         self.recent_files.insert(0, path.to_path_buf());
@@ -429,83 +467,111 @@ impl Session {
     }
 }
 
-// ===========================================================================
-// SettingsFile (on-disk shape)
-// ===========================================================================
-
-/// The exact shape of `settings.json`. Mirrors [`Settings`] minus the
-/// runtime-only fields (`headless`, `paths`, `temp`).
+/// On-disk schema of `settings.json`, mirroring [`Settings`] without runtime-only fields.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SettingsFile {
+    /// Theme and palette preferences.
     pub theme: Theme,
+    /// Plot rendering preferences.
     pub plotting: Plotting,
+    /// Import behavior preferences.
     pub importing: Importing,
+    /// Acquisition and scan timing preferences.
     pub scanning: Scanning,
+    /// GPS and map preferences.
     pub gps: Gps,
+    /// Peak-fit optimizer preferences.
     pub optimizer: Optimizer,
+    /// Real-time numeric readout buffer preferences.
     pub real_time: RealTime,
+    /// Spectrogram buffer and overlay preferences.
     pub spectrogram: Spectrogram,
+    /// Logging output preferences.
     pub logging: Logging,
+    /// Recent BLE connection names.
     pub connections: Connections,
+    /// Last-session paths and addresses.
     pub session: Session,
 }
 
-// ===========================================================================
-// Paths
-// ===========================================================================
-
-/// Per-user file locations. Rebuilt each launch; never serialised.
+/// Resolved per-user and bundled resource file locations (rebuilt each launch; never serialized).
 #[derive(Debug, Clone)]
 pub struct Paths {
+    /// Application root containing `resources/`.
     pub base: PathBuf,
+    /// Per-user root directory for persistent libraries.
     pub appdata: PathBuf,
+    /// Per-user configuration directory containing `settings.json` and `app.ron`.
     pub config: PathBuf,
+    /// Bundled static resources directory (`<base>/resources`).
     pub resources: PathBuf,
+    /// Bundled theme files directory (`<resources>/themes`).
     pub themes: PathBuf,
+    /// Bundled nuclide reference data directory (`<resources>/nuclide_data`).
     pub nuclide_data: PathBuf,
+    /// Path to the bundled bibliography Markdown file.
     pub bibliography: PathBuf,
+    /// Directory containing bundled documentation files.
     pub documentation_dir: PathBuf,
 
+    /// Directory storing saved spectra.
     pub spectrum_library: PathBuf,
+    /// Directory storing SQLite spectrogram databases.
     pub spectrogram_library: PathBuf,
+    /// Directory storing saved ROI JSON files.
     pub roi_library: PathBuf,
+    /// Directory storing exported datalogs.
     pub datalog_library: PathBuf,
+    /// Directory storing per-serial-number instrument profiles.
     pub unique_instrument_library: PathBuf,
+    /// Directory storing generic instrument model profiles.
     pub generic_instrument_library: PathBuf,
+    /// Directory storing third-party detector driver definitions.
     pub third_party_drivers_library: PathBuf,
+    /// Full path to `settings.json`.
     pub settings_file: PathBuf,
+    /// Full path to `app.ron` UI persistence state.
     pub persistence_file: PathBuf,
 
+    /// Default directory shown in file open/save dialogs.
     pub last_opened_dir: PathBuf,
 }
 
-/// Overrides for [`Paths::with_overrides`]. Useful in tests and whenever a
-/// machine-specific layout must be pinned down.
+/// Optional directory overrides for [`Paths::with_overrides`], primarily used in tests and embedded setups.
 #[derive(Debug, Clone, Default)]
 pub struct PathOverrides {
+    /// Override for [`Paths::base`].
     pub base: Option<PathBuf>,
+    /// Override for [`Paths::config`].
     pub config: Option<PathBuf>,
+    /// Override for [`Paths::appdata`].
     pub appdata: Option<PathBuf>,
+    /// Override for [`Paths::last_opened_dir`].
     pub last_opened_dir: Option<PathBuf>,
 }
 
 impl PathOverrides {
+    /// Creates an empty set of path overrides.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Overrides the application base directory.
     pub fn base(mut self, p: impl Into<PathBuf>) -> Self {
         self.base = Some(p.into());
         self
     }
+    /// Overrides the configuration directory.
     pub fn config(mut self, p: impl Into<PathBuf>) -> Self {
         self.config = Some(p.into());
         self
     }
+    /// Overrides the application data directory.
     pub fn appdata(mut self, p: impl Into<PathBuf>) -> Self {
         self.appdata = Some(p.into());
         self
     }
+    /// Overrides the initial file-dialog directory.
     pub fn last_opened_dir(mut self, p: impl Into<PathBuf>) -> Self {
         self.last_opened_dir = Some(p.into());
         self
@@ -513,9 +579,22 @@ impl PathOverrides {
 }
 
 impl Paths {
+    /// Discovers platform-appropriate directories and creates all required library subdirectories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::NoHomeDir`] if the user home/config directory cannot be resolved,
+    /// or [`SettingsError::Io`] if creating any directory fails.
     pub fn new() -> SettingsResult<Self> {
         Self::with_overrides(PathOverrides::default())
     }
+
+    /// Resolves paths using any supplied [`PathOverrides`] and creates missing library directories.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::NoHomeDir`] if a non-overridden home/config directory cannot be
+    /// resolved, or [`SettingsError::Io`] if directory creation fails.
     pub fn with_overrides(ov: PathOverrides) -> SettingsResult<Self> {
         let base = ov.base.unwrap_or_else(runtime_base);
         let config = match ov.config {
@@ -543,16 +622,25 @@ impl Paths {
         };
         Ok(paths)
     }
+
+    /// Updates [`Self::config`] and recalculates [`Self::settings_file`] and [`Self::persistence_file`].
     pub fn set_config(&mut self, path: impl Into<PathBuf>) {
         self.config = path.into();
         self.settings_file = self.config.join("settings.json");
         self.persistence_file = self.config.join("app.ron");
     }
+
+    /// Updates [`Self::appdata`] and recalculates all derived library subdirectories.
     pub fn set_appdata(&mut self, path: impl Into<PathBuf>) {
         self.appdata = path.into();
         self.refresh_appdata_derived();
     }
-    /// Ensure all 7 library subdirectories exist under `self.appdata`.
+
+    /// Creates all seven library subdirectories under [`Self::appdata`] if they do not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Io`] if creating any subdirectory fails.
     pub fn ensure_library_dirs(&self) -> SettingsResult<()> {
         for dir in [
             &self.spectrum_library,
@@ -611,8 +699,7 @@ impl Paths {
 
 static APP_DATA_ROOT_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Override the single base application directory (used on Android where
-/// `directories::ProjectDirs` cannot resolve `$HOME` / XDG paths).
+/// Overrides the per-user application data root directory (used on Android where `$HOME`/XDG is unavailable).
 pub fn set_app_data_root(path: PathBuf) {
     drop(APP_DATA_ROOT_OVERRIDE.set(path));
 }
@@ -664,19 +751,21 @@ fn runtime_base() -> PathBuf {
         .to_path_buf()
 }
 
-// ===========================================================================
-// Temp (runtime-only)
-// ===========================================================================
-
+/// Transient, non-persisted UI toggle flags reset on each application launch.
 #[derive(Debug, Clone, Default)]
 pub struct Temp {
+    /// Whether the spectrum crosshair cursor is active.
     pub spectrum_view_cursor: bool,
+    /// Whether nuclide emission lines snap to the cursor energy.
     pub spectrum_view_emission_lines_to_cursor: bool,
+    /// Whether ROI labels are drawn over the spectrum plot.
     pub spectrum_view_show_roi_labels: bool,
+    /// Whether dose/activity readouts use SI units (`Sv`, `Bq`) instead of legacy units.
     pub is_si: bool,
 }
 
 impl Temp {
+    /// Creates the default runtime UI toggles.
     pub const fn new() -> Self {
         Self {
             spectrum_view_cursor: false,
@@ -687,27 +776,28 @@ impl Temp {
     }
 }
 
-// ===========================================================================
-// Events
-// ===========================================================================
-
-/// A single setting was changed.
+/// Payload describing a single setting field mutation.
 #[derive(Debug, Clone)]
 pub struct SettingChanged {
+    /// Category containing the modified field.
     pub category: Category,
+    /// Snake-case name of the modified field.
     pub field: String,
+    /// New JSON value written to the field.
     pub value: Value,
 }
 
+/// Events emitted by [`Settings`] when configuration values or recent connections change.
 #[derive(Debug, Clone)]
 pub enum SettingsEvent {
-    /// Equivalent to `sigSettingChanged.emit(group, variable, value)`.
+    /// A single field within a [`Category`] was updated via [`Settings::update`].
     SettingChanged(SettingChanged),
-    /// Equivalent to `latestConnectionUpdated.emit(list)`.
+    /// The list of recently used BLE connection names changed.
     LatestConnectionUpdated(Vec<String>),
 }
 
 impl SettingsEvent {
+    /// Returns the inner [`SettingChanged`] payload if this event is [`Self::SettingChanged`].
     pub const fn as_setting_changed(&self) -> Option<&SettingChanged> {
         match self {
             Self::SettingChanged(c) => Some(c),
@@ -715,6 +805,7 @@ impl SettingsEvent {
         }
     }
 
+    /// Returns the recent-connections slice if this event is [`Self::LatestConnectionUpdated`].
     pub fn as_latest_connection_updated(&self) -> Option<&[String]> {
         match self {
             Self::LatestConnectionUpdated(v) => Some(v),
@@ -723,38 +814,75 @@ impl SettingsEvent {
     }
 }
 
-// ===========================================================================
-// Settings
-// ===========================================================================
-
+/// In-memory application configuration combining persisted categories with runtime paths and toggles.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::{Category, PathOverrides, Paths, Settings};
+/// use serde_json::json;
+///
+/// let dir = std::env::temp_dir().join("luracs_doctest_settings");
+/// let paths = Paths::with_overrides(
+///     PathOverrides::new()
+///         .base(&dir)
+///         .config(dir.join("config"))
+///         .appdata(dir.join("appdata"))
+///         .last_opened_dir(&dir),
+/// )?;
+///
+/// let mut settings = Settings::with_paths(paths);
+/// settings.update(Category::Optimizer, "max_iter", json!(500))?;
+/// assert_eq!(settings.optimizer.max_iter, 500);
+/// assert_eq!(settings.drain_events().len(), 1);
+/// # let _ = std::fs::remove_dir_all(&dir);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct Settings {
-    // Serialised categories (mirrors `SettingsFile`).
+    /// Theme and palette preferences.
     pub theme: Theme,
+    /// Plot rendering preferences.
     pub plotting: Plotting,
+    /// Automatic import sidecar preferences.
     pub importing: Importing,
+    /// Acquisition polling and scan duration preferences.
     pub scanning: Scanning,
+    /// GPS sampling and map preferences.
     pub gps: Gps,
+    /// Peak-fit optimizer preferences.
     pub optimizer: Optimizer,
+    /// Real-time numeric readout buffer preferences.
     pub real_time: RealTime,
+    /// Spectrogram history and ROI overlay preferences.
     pub spectrogram: Spectrogram,
+    /// Logging verbosity and destination preferences.
     pub logging: Logging,
+    /// Recently used BLE connection names.
     pub connections: Connections,
+    /// Last-session paths and addresses.
     pub session: Session,
 
-    // Runtime-only.
+    /// Whether the application is running without a GUI.
     pub headless: bool,
+    /// Resolved filesystem paths for config, libraries, and bundled resources.
     pub paths: Paths,
+    /// Transient runtime UI toggles.
     pub temp: Temp,
 
     events: VecDeque<SettingsEvent>,
 }
 
 impl Settings {
-    /// Discover paths and build defaults.
+    /// Discovers platform paths and constructs default settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if [`Paths::new`] fails to resolve or create directories.
     pub fn new() -> SettingsResult<Self> {
         Ok(Self::with_paths(Paths::new()?))
     }
-    /// Build defaults around caller-supplied paths (tests, embedding).
+
+    /// Constructs default settings using caller-supplied [`Paths`].
     pub fn with_paths(paths: Paths) -> Self {
         Self {
             theme: Theme::default(),
@@ -776,21 +904,37 @@ impl Settings {
             events: VecDeque::new(),
         }
     }
+
+    /// Returns a [`SettingsBuilder`] for fluent construction.
     pub fn builder() -> SettingsBuilder {
         SettingsBuilder::new()
     }
+
+    /// Drains and returns all pending [`SettingsEvent`] values in FIFO order.
     pub fn drain_events(&mut self) -> Vec<SettingsEvent> {
         self.events.drain(..).collect()
     }
+
+    /// Appends all pending [`SettingsEvent`] values into `out`, leaving the internal queue empty.
     pub fn drain_events_into(&mut self, out: &mut Vec<SettingsEvent>) {
         out.extend(self.events.drain(..));
     }
-    /// Load from `paths.settings_file`. Missing file is OK (first run).
+
+    /// Loads settings from `self.paths.settings_file`; a missing file is treated as a no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Io`] on read failure or [`SettingsError::Json`] if the file is invalid JSON.
     pub fn load(&mut self) -> SettingsResult<()> {
         let path = self.paths.settings_file.clone();
         self.load_from(path)
     }
-    /// Load from an explicit file. Missing file is OK.
+
+    /// Loads settings from `path`; a missing file leaves defaults intact and returns `Ok(())`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Io`] on read failure or [`SettingsError::Json`] if the file is invalid JSON.
     pub fn load_from(&mut self, path: impl AsRef<Path>) -> SettingsResult<()> {
         let path = path.as_ref();
         if !path.exists() {
@@ -802,7 +946,12 @@ impl Settings {
         tracing::info!(path = %path.display(), "Loaded settings");
         Ok(())
     }
-    /// Load from a JSON string.
+
+    /// Parses a JSON settings document, updates all persisted categories, trims connections, and emits a connection update event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Json`] if `text` is not valid [`SettingsFile`] JSON.
     pub fn load_from_str(&mut self, text: &str) -> SettingsResult<()> {
         let file: SettingsFile = serde_json::from_str(text)?;
         self.theme = file.theme;
@@ -820,11 +969,21 @@ impl Settings {
         self.emit_latest_connections();
         Ok(())
     }
-    /// Write to `paths.settings_file`.
+
+    /// Persists all serializable categories as pretty-printed JSON to `self.paths.settings_file`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Json`] or [`SettingsError::Io`] if serialization or writing fails.
     pub fn save(&self) -> SettingsResult<()> {
         self.save_to(&self.paths.settings_file)
     }
-    /// Write to an explicit file. Pretty-printed.
+
+    /// Persists all serializable categories as pretty-printed JSON to `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Json`] or [`SettingsError::Io`] if serialization or writing fails.
     pub fn save_to(&self, path: impl AsRef<Path>) -> SettingsResult<()> {
         let path = path.as_ref();
         let file = self.to_file();
@@ -833,7 +992,8 @@ impl Settings {
         tracing::debug!(path = %path.display(), "Saved settings");
         Ok(())
     }
-    /// Current on-disk representation.
+
+    /// Clones all persisted categories into a serializable [`SettingsFile`] snapshot.
     pub fn to_file(&self) -> SettingsFile {
         SettingsFile {
             theme: self.theme.clone(),
@@ -849,10 +1009,14 @@ impl Settings {
             session: self.session.clone(),
         }
     }
-    /// Update a single field within a category.
+
+    /// Updates a single field within `category` by name and emits [`SettingsEvent::SettingChanged`].
     ///
-    /// Type-checks the value via a JSON round-trip and emits a
-    /// [`SettingChanged`] on success.
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::UnknownField`] if `field` is not a member of `category`,
+    /// [`SettingsError::TypeMismatch`] if `value` does not match the field's Rust type,
+    /// or [`SettingsError::Json`] on serialization failure.
     pub fn update(&mut self, category: Category, field: &str, value: Value) -> SettingsResult<()> {
         let update_value = value.clone();
         match category {
@@ -883,7 +1047,8 @@ impl Settings {
         }));
         Ok(())
     }
-    /// Snapshot every field+value in a category as a JSON object.
+
+    /// Serializes all fields of `category` into a JSON object [`Value`].
     pub fn category_snapshot(&self, category: Category) -> Value {
         match category {
             Category::Theme => serde_json::to_value(&self.theme),
@@ -900,11 +1065,13 @@ impl Settings {
         }
         .unwrap_or(Value::Null)
     }
-    /// Read a single field value.
+
+    /// Reads the current value of `field` inside `category` as a JSON [`Value`].
     pub fn get_field(&self, category: Category, field: &str) -> Option<Value> {
         self.category_snapshot(category).get(field).cloned()
     }
-    /// Register a new BLE connection name.
+
+    /// Records `wrapper_name` in recent connections when `connection_name == "BLE"` and emits an update event.
     pub fn add_new_connection(&mut self, wrapper_name: &str, connection_name: &str) {
         if connection_name != "BLE" {
             return;
@@ -922,11 +1089,7 @@ impl Settings {
     }
 }
 
-// ===========================================================================
-// Builder
-// ===========================================================================
-
-/// Fluent constructor for [`Settings`].
+/// Fluent builder for constructing a [`Settings`] instance with optional overrides and disk loading.
 #[derive(Debug, Default)]
 pub struct SettingsBuilder {
     headless: Option<bool>,
@@ -936,27 +1099,36 @@ pub struct SettingsBuilder {
 }
 
 impl SettingsBuilder {
+    /// Creates a new builder with default options.
     pub fn new() -> Self {
         Self::default()
     }
+    /// Sets whether the application runs in headless mode.
     pub const fn headless(mut self, v: bool) -> Self {
         self.headless = Some(v);
         self
     }
+    /// Supplies explicit [`Paths`] instead of discovering platform defaults.
     pub fn paths(mut self, v: Paths) -> Self {
         self.paths = Some(v);
         self
     }
+    /// Supplies initial runtime [`Temp`] toggles.
     pub const fn temp(mut self, v: Temp) -> Self {
         self.temp = Some(v);
         self
     }
-    /// Load from `paths.settings_file` after construction. Missing file OK.
+    /// Controls whether [`Self::build`] calls [`Settings::load`] after construction.
     pub const fn load_from_disk(mut self, v: bool) -> Self {
         self.load_from_disk = v;
         self
     }
 
+    /// Builds the [`Settings`] instance, discovering paths and loading from disk if configured.
+    ///
+    /// # Errors
+    ///
+    /// Propagates errors from [`Paths::new`] or [`Settings::load`].
     pub fn build(self) -> SettingsResult<Settings> {
         let paths = match self.paths {
             Some(p) => p,
@@ -1010,16 +1182,23 @@ where
     Ok(())
 }
 
-// ===========================================================================
-// Shared handle
-// ===========================================================================
-
-/// `Arc<RwLock<Settings>>` lets the GUI hold a read lock for rendering and
-/// take a write lock only when a setting changes.
+/// Thread-safe handle to [`Settings`] shared across managers and UI threads.
 pub type SharedSettings = Arc<RwLock<Settings>>;
 
+/// Ergonomic lock-acquisition helpers for [`SharedSettings`].
 pub trait SharedSettingsExt {
+    /// Acquires a shared read lock on the underlying [`Settings`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `RwLock` is poisoned.
     fn read_settings(&self) -> RwLockReadGuard<'_, Settings>;
+
+    /// Acquires an exclusive write lock on the underlying [`Settings`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `RwLock` is poisoned.
     fn write_settings(&self) -> RwLockWriteGuard<'_, Settings>;
 }
 

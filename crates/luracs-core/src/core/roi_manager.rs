@@ -1,21 +1,8 @@
-//! Manager for spectrum ROIs — owner of ROI settings, coordinator of
-//! fits, and source of per-spectrum result data.
+//! Spectrum Region of Interest (ROI) manager, overlap grouping, and peak-fit coordinator.
 //!
-//! Replaces `ROIManager` (Qt version). Qt signals → `RoiManagerEvent` queue
-//! drained each frame. `spectrum_manager` dependency replaced by
-//! `&mut HashMap<String, Spectrum>` parameters, so this module has no
-//! circular dependency on the UI / spectrum-manager layer.
-//!
-//! Deviations from Python (documented inline too):
-//! - `update_roi` marks **all** members of a group as evaluated after one
-//!   fit, not just the triggering ROI. Python re-runs the group once per
-//!   member (N× redundant work). Same results, less work.
-//! - `selected_roi: Option<String>` replaces `select_roi`'s brush-color
-//!   manipulation. The GUI reads it to highlight the selected ROI.
-//! - `Roi.movable` is added to the model (was previously view-only).
-//! - A `RoiSettingsPatch` replaces the `CoreSpectrumROI(**kwargs)` pattern.
-//! - Errors are silently swallowed where Python would `KeyError` / no-op;
-//!   see the methods for specifics.
+//! [`RoiManager`] owns authoritative ROI definitions (bounds, fit/background settings,
+//! ownership), groups overlapping mergeable ROIs into joint multi-peak fits, writes
+//! resolved fit results onto each [`Spectrum`], and emits [`RoiManagerEvent`]s.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -31,38 +18,58 @@ use luracs_numerics::{
 
 type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
 
-/// Evaluated fitted curves for one merged ROI group on a spectrum, ready for
-/// desktop or mobile plot rendering.
+/// Evaluated fitted curves for one merged ROI group on a spectrum, ready for plot rendering.
 #[derive(Debug, Clone)]
 pub struct EvaluatedRoiGroupCurve {
+    /// Lower x-axis bound of the fitted ROI group (channel or `keV`).
     pub x_min: f64,
+    /// Upper x-axis bound of the fitted ROI group (channel or `keV`).
     pub x_max: f64,
+    /// Uniform sampling x-coordinates spanning `[x_min, x_max]`.
     pub x: Vec<f64>,
     /// Total fitted model (`sum(peaks) + continuum`), scaled by `1 / live_time` when `is_cps`.
     pub total_y: Vec<f64>,
-    /// Fitted continuum curve (`Linear`, `Quadratic`, or `Stepped`), `None` when `BkgType::None`.
+    /// Fitted continuum curve (`Linear`, `Quadratic`, or `Stepped`), or `None` when `BkgType::None`.
     pub continuum_y: Option<Vec<f64>>,
 }
 
-// ---------------------------------------------------------------------------
-// Settings patch
-// ---------------------------------------------------------------------------
-
+/// Partial update applied to an ROI via [`RoiManager::update_roi_settings`].
+///
+/// Group-shared fields (`fit_type`, `bkg_type`, `bkg_est_channels`, `weighting`) are
+/// automatically propagated to all sibling ROIs in the same merged overlap group.
 #[derive(Debug, Clone, Default)]
 pub struct RoiSettingsPatch {
+    /// Optional replacement display alias.
     pub alias: Option<String>,
+    /// Optional replacement peak profile model.
     pub fit_type: Option<FitType>,
+    /// Optional replacement continuum background model.
     pub bkg_type: Option<BkgType>,
+    /// Optional replacement number of flank channels used for background estimation.
     pub bkg_est_channels: Option<usize>,
+    /// Optional replacement flag controlling whether overlapping ROIs merge into one fit.
     pub merge: Option<bool>,
+    /// Optional replacement flag controlling interactive drag-editing.
     pub movable: Option<bool>,
+    /// Optional replacement residual weighting scheme.
     pub weighting: Option<RoiWeighting>,
 }
 
-// ---------------------------------------------------------------------------
-// Manager
-// ---------------------------------------------------------------------------
-
+/// Manages spectrum ROIs, overlap groupings, peak fitting, and ROI change events.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::{NewRoi, RoiManager};
+///
+/// let mut mgr = RoiManager::new();
+/// let tag = mgr.add_roi(NewRoi::new(640.0, 680.0));
+/// assert_eq!(mgr.registry().len(), 1);
+/// assert_eq!(mgr.get_roi(&tag).unwrap().roi_bound, (640.0, 680.0));
+///
+/// mgr.select_roi(&tag);
+/// assert_eq!(mgr.selected_roi_width(), Some(40.0));
+/// ```
 pub struct RoiManager {
     /// Authoritative ROI settings per tag. `fit` is always `None` here —
     /// resolved fits live on each `Spectrum.rois`.
@@ -87,6 +94,7 @@ impl Default for RoiManager {
 }
 
 impl RoiManager {
+    /// Creates an empty [`RoiManager`] initialized with default optimizer settings.
     pub fn new() -> Self {
         let opt = crate::settings::Optimizer::default();
         Self {
@@ -101,44 +109,66 @@ impl RoiManager {
             events: VecDeque::new(),
         }
     }
+
+    /// Updates the maximum iteration count and convergence tolerance passed to the peak fitter.
     pub const fn set_optimizer_settings(&mut self, max_iter: usize, tolerance: f64) {
         self.optimizer_max_iter = max_iter;
         self.optimizer_tolerance = tolerance;
     }
+
+    /// Toggles counts-per-second display mode and emits [`RoiManagerEvent::CpsChanged`].
     pub fn set_cps(&mut self, on: bool) {
         self.spectrum_is_cps = on;
         self.emit(RoiManagerEvent::CpsChanged(on));
     }
+
+    /// Toggles background subtraction for ROI evaluation and emits [`RoiManagerEvent::BkgSubChanged`].
     pub fn set_bkg_sub(&mut self, on: bool) {
         self.spectrum_is_bkg_sub = on;
         self.emit(RoiManagerEvent::BkgSubChanged(on));
     }
+
+    /// Returns `true` when spectra are displayed in counts per second (`counts/s`).
     pub const fn spectrum_is_cps(&self) -> bool {
         self.spectrum_is_cps
     }
+
+    /// Returns `true` when background subtraction is enabled for ROI fitting.
     pub const fn spectrum_is_bkg_sub(&self) -> bool {
         self.spectrum_is_bkg_sub
     }
+
+    /// Returns the map of authoritative ROI definitions keyed by tag.
     pub const fn registry(&self) -> &HashMap<String, Roi> {
         &self.roi_registry
     }
+
+    /// Looks up an authoritative ROI definition by `tag`.
     pub fn get_roi(&self, tag: &str) -> Option<&Roi> {
         self.roi_registry.get(tag)
     }
+
+    /// Returns the current overlap groupings of ROI tags.
     pub fn groupings(&self) -> &[HashSet<String>] {
         &self.roi_groupings
     }
+
+    /// Returns the tag of the currently selected ROI, if any.
     pub fn selected_roi(&self) -> Option<&str> {
         self.selected_roi.as_deref()
     }
+
+    /// Marks `tag` as the currently selected ROI.
     pub fn select_roi(&mut self, tag: &str) {
         self.selected_roi = Some(tag.to_string());
     }
+
+    /// Clears the current ROI selection.
     pub fn clear_selection(&mut self) {
         self.selected_roi = None;
     }
-    /// Copy the currently selected ROI's width (`hi - lo`).
-    /// Does nothing and returns `None` when no ROI is selected.
+
+    /// Returns the width (`|hi - lo|`) of the currently selected ROI, or `None` if no valid ROI is selected.
     pub fn selected_roi_width(&self) -> Option<f64> {
         let tag = self.selected_roi.as_deref()?;
         let roi = self.roi_registry.get(tag)?;
@@ -146,7 +176,9 @@ impl RoiManager {
         (width.is_finite() && width > 0.0).then_some(width)
     }
 
-    /// Create a new ROI with [`Self::copied_width`] centered on `center_x` and select it.
+    /// Creates a new ROI of `width` centered on `center_x`, selects it, and returns its tag.
+    ///
+    /// Returns `None` if `center_x` or `width` is non-finite or `width <= 0.0`.
     pub fn paste_roi_at(
         &mut self,
         center_x: f64,
@@ -165,6 +197,8 @@ impl RoiManager {
         self.select_roi(&tag);
         Some(tag)
     }
+
+    /// Updates `owner_spectrum` on every ROI currently owned by `old` to `new`.
     pub fn rename_owner_spectrum(&mut self, old: &str, new: &str) {
         for r in self.roi_registry.values_mut() {
             if r.owner_spectrum.as_deref() == Some(old) {
@@ -172,8 +206,8 @@ impl RoiManager {
             }
         }
     }
-    /// Color for an ROI's plot region, derived from grouping size.
-    /// (`set_brushes` in Python — computed lazily here.)
+
+    /// Returns the translucent plot fill [`Color`] for `tag` (blue for singletons, green for merged groups).
     pub fn get_roi_color(&self, tag: &str) -> Color {
         for group in &self.roi_groupings {
             if group.contains(tag) {
@@ -186,10 +220,13 @@ impl RoiManager {
         }
         Color::TRANSPARENT
     }
+
+    /// Drains and returns all pending [`RoiManagerEvent`] values in FIFO order.
     pub fn drain_events(&mut self) -> Vec<RoiManagerEvent> {
         self.events.drain(..).collect()
     }
-    /// React to application events without being called directly by other managers.
+
+    /// Reacts to cross-manager [`AppEvent`]s (spectrum updates, renames, peak imports, optimizer changes).
     pub fn handle_event(
         &mut self,
         event: &AppEvent,
@@ -221,7 +258,7 @@ impl RoiManager {
         }
     }
 
-    /// Execute an [`AppCommand`] targeting ROI state.
+    /// Executes an [`AppCommand`] targeting ROI state.
     pub fn handle_command(
         &mut self,
         cmd: &AppCommand,
@@ -339,13 +376,13 @@ impl RoiManager {
         self.emit(RoiManagerEvent::Created { tag: tag.clone() });
         tag
     }
+    /// Inserts a single ROI, recomputes overlap groupings, emits [`RoiManagerEvent::Created`], and returns its tag.
     pub fn add_roi(&mut self, spec: NewRoi) -> String {
         let tag = self.insert_roi_entry(spec);
         self.roi_groupings = self.calculate_roi_groups();
         tag
     }
-    /// Insert a batch of ROIs and recompute overlap groupings once (`O(K log K)`
-    /// instead of `O(K² log K)`).
+    /// Inserts a batch of ROIs and recomputes overlap groupings once (`O(K log K)`).
     pub fn add_rois(&mut self, specs: impl IntoIterator<Item = NewRoi>) -> Vec<String> {
         let tags: Vec<String> = specs
             .into_iter()
@@ -356,8 +393,7 @@ impl RoiManager {
         }
         tags
     }
-    /// Insert a batch of ROIs, recompute overlap groupings once, and fit each
-    /// affected ROI group once across matching spectra.
+    /// Inserts a batch of ROIs, recomputes overlap groupings once, and fits each affected group across matching spectra.
     pub fn add_and_fit_rois(
         &mut self,
         specs: impl IntoIterator<Item = NewRoi>,
@@ -370,6 +406,7 @@ impl RoiManager {
         }
         tags
     }
+    /// Removes `tag` from the registry and all spectra, emits [`RoiManagerEvent::Deleted`], and optionally refits remaining groups.
     pub fn remove_roi(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -395,8 +432,6 @@ impl RoiManager {
             return;
         }
 
-        // Re-eval the groups touched by the removal. Python tracked which
-        // tags were "updated"; we just dedupe via a set.
         let mut updated: HashSet<String> = HashSet::new();
         for group in self.roi_groupings.clone() {
             for t in &group {
@@ -406,6 +441,7 @@ impl RoiManager {
             }
         }
     }
+    /// Removes every ROI from the registry and from all spectra without intermediate refits.
     pub fn clear_all(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -416,6 +452,7 @@ impl RoiManager {
             self.remove_roi(spectra, &tag, false, optimizer_use_chi2_weight);
         }
     }
+    /// Updates the bounds of `tag` and immediately re-evaluates its overlap group.
     pub fn update_roi_bounds(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -428,8 +465,7 @@ impl RoiManager {
         }
         self.on_roi_change(spectra, tag, optimizer_use_chi2_weight, true);
     }
-    /// Apply a settings patch and propagate shared settings across the
-    /// group. Re-evaluates the group afterwards.
+    /// Applies `patch` to `tag`, propagates group-shared settings across overlapping siblings, and refits the group.
     pub fn update_roi_settings(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -499,6 +535,7 @@ impl RoiManager {
             self.update_roi(spectra, None, Some(t), optimizer_use_chi2_weight);
         }
     }
+    /// Associates or clears a nuclide [`Emission`] on `tag` and re-evaluates its group.
     pub fn set_roi_emission(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -511,7 +548,7 @@ impl RoiManager {
         }
         self.on_roi_change(spectra, tag, optimizer_use_chi2_weight, true);
     }
-    /// All resolved ROI data for `tag`, keyed by the spectrum that owns it.
+    /// Collects all resolved `(spectrum_name, &Roi)` entries for `tag` across `spectra`.
     pub fn get_data_from_roi<'a>(
         &self,
         spectra: &'a HashMap<String, Spectrum>,
@@ -522,7 +559,7 @@ impl RoiManager {
             .filter_map(|(name, spec)| spec.rois.get(tag).map(|roi| (name, roi)))
             .collect()
     }
-    /// All resolved ROI data for one spectrum, keyed by tag.
+    /// Returns the map of resolved ROIs keyed by tag for `spectrum_name`, if present.
     pub fn get_data_from_spectrum<'a>(
         &self,
         spectra: &'a HashMap<String, Spectrum>,
@@ -530,10 +567,9 @@ impl RoiManager {
     ) -> Option<&'a HashMap<String, Roi>> {
         spectra.get(spectrum_name).map(|s| &s.rois)
     }
+    /// Partitions all registered ROIs into overlapping mergeable groups and standalone singletons.
     pub fn calculate_roi_groups(&self) -> Vec<HashSet<String>> {
-        // Group by owner_spectrum. BTreeMap gives deterministic order
-        // (None first, then by name) — HashMap iteration order is unstable
-        // and Python's implicit dict order has no analogue here.
+        // Group by owner_spectrum using BTreeMap for deterministic ordering.
         let mut by_owner: BTreeMap<Option<String>, RoiGroupBuckets> = BTreeMap::new();
 
         for r in self.roi_registry.values() {
@@ -577,6 +613,7 @@ impl RoiManager {
         }
         groups
     }
+    /// Recomputes overlap groupings after `tag` changes and refits affected ROIs.
     pub fn on_roi_change(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -603,6 +640,7 @@ impl RoiManager {
             self.update_roi(spectra, None, Some(tag), optimizer_use_chi2_weight);
         }
     }
+    /// Evaluates and fits ROIs optionally filtered by `spectrum_name` and/or `roi_tag`.
     pub fn update_roi(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -618,7 +656,7 @@ impl RoiManager {
             optimizer_use_chi2_weight,
         );
     }
-    // For refitting on live messurements, we want to refit the ROI bounds without triggering a full re-evaluation of the group.
+    /// Refits existing ROI groups on live or updated spectra without recomputing groupings.
     pub fn refit_roi(
         &mut self,
         spectra: &mut HashMap<String, Spectrum>,
@@ -667,15 +705,12 @@ impl RoiManager {
                     Some(g) => g,
                     None => continue,
                 };
-                // FIX vs Python: mark the *whole* group as updated.
                 updated.extend(group.iter().cloned());
                 self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
             }
         }
     }
-    /// Set the ROI's bounds without triggering a refit. Used during a live
-    /// drag; the caller is responsible for calling `on_roi_change` when the
-    /// drag ends.
+    /// Updates an ROI's bounds without triggering a refit (used during interactive dragging).
     pub fn set_roi_bound_raw(&mut self, tag: &str, bounds: (f64, f64)) {
         if let Some(r) = self.roi_registry.get_mut(tag) {
             // Enforce lower < upper so the group calculation doesn't see
@@ -684,6 +719,7 @@ impl RoiManager {
             r.roi_bound = (lo, hi);
         }
     }
+    /// Reassigns `owner_spectrum` on `tag`, returning `true` if `tag` existed.
     pub fn set_owner_spectrum(&mut self, tag: &str, owner: Option<String>) -> bool {
         if let Some(r) = self.roi_registry.get_mut(tag) {
             r.owner_spectrum = owner;
@@ -692,6 +728,7 @@ impl RoiManager {
             false
         }
     }
+    /// Inserts pre-constructed [`Roi`] entries into the registry and emits [`RoiManagerEvent::Created`] for each.
     pub fn load_rois(&mut self, rois: &[Roi]) {
         for roi in rois {
             self.roi_registry.insert(roi.tag.clone(), roi.clone());
@@ -881,7 +918,7 @@ impl RoiManager {
         self.commit_results(spectrum, results);
     }
 
-    /// Evaluate total fitted curves and continuum curves for every fitted ROI group
+    /// Evaluates total fitted curves and continuum curves for every fitted ROI group
     /// on `spectrum` matching `owned_spectrum`, ready for desktop or mobile plotting.
     ///
     /// Supports `Gaussian`, `SkewedGaussian` (`Bortel`), `Linear`, `Quadratic`, and

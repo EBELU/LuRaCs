@@ -30,29 +30,30 @@ impl Default for EventDispatcher {
 }
 
 impl EventDispatcher {
+    /// Creates a new dispatcher with empty command and event inboxes.
     pub const fn new() -> Self {
         Self {
             command_inbox: VecDeque::new(),
             event_inbox: VecDeque::new(),
         }
     }
-    /// Enqueue a single imperative command.
+    /// Enqueues a single imperative [`AppCommand`] for the next dispatch cycle.
     pub fn send_command(&mut self, cmd: AppCommand) {
         self.command_inbox.push_back(cmd);
     }
-    /// Enqueue a batch of imperative commands.
+    /// Enqueues a batch of imperative [`AppCommand`]s for the next dispatch cycle.
     pub fn send_commands<I: IntoIterator<Item = AppCommand>>(&mut self, cmds: I) {
         self.command_inbox.extend(cmds);
     }
-    /// Enqueue a single event.
+    /// Enqueues a single [`AppEvent`] for delivery on the next dispatch cycle.
     pub fn send_event(&mut self, event: impl Into<AppEvent>) {
         self.event_inbox.push_back(event.into());
     }
-    /// Enqueue a batch of events.
+    /// Enqueues a batch of [`AppEvent`]s for delivery on the next dispatch cycle.
     pub fn send_events<I: IntoIterator<Item = AppEvent>>(&mut self, events: I) {
         self.event_inbox.extend(events);
     }
-    /// Run a single-frame dispatch cycle without extra commands (used by headless mode).
+    /// Runs a single-frame dispatch cycle without extra incoming commands.
     #[expect(
         clippy::too_many_arguments,
         reason = "coordinator dispatches across all top-level managers"
@@ -78,11 +79,12 @@ impl EventDispatcher {
             std::iter::empty(),
         )
     }
-    /// Run a single-frame dispatch cycle:
-    /// 1. Execute queued and incoming [`AppCommand`]s on their target managers.
-    /// 2. Collect pending [`AppEvent`]s from background services and manager outboxes.
-    /// 3. Dispatch this frame's event batch once across cross-manager listeners.
-    /// 4. Queue any follow-up events emitted during step 3 for the next frame.
+    /// Runs a single-frame dispatch cycle across all managers and returns this frame's event batch.
+    ///
+    /// 1. Executes queued and incoming [`AppCommand`]s on their target managers.
+    /// 2. Collects pending [`AppEvent`]s from background services and manager outboxes.
+    /// 3. Dispatches the current batch once across cross-manager listeners (no in-frame cascade).
+    /// 4. Queues any follow-up events emitted during step 3 for the next frame.
     #[expect(
         clippy::too_many_arguments,
         reason = "coordinator dispatches across all top-level managers"

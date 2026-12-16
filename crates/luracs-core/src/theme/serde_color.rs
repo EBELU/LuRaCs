@@ -1,9 +1,21 @@
+//! Custom `serde` modules for serializing [`luracs_domain::Color`] as hex strings.
+//!
+//! Serializes opaque colors as `#rrggbb` and translucent colors as `#rrggbbaa`.
+//! Deserializers in [`c`] and [`opt`] accept `#rrggbb`, `#rrggbbaa`, `[r, g, b]`,
+//! and `[r, g, b, a]`.
+
+/// `serde(with = ...)` adapter for a single [`luracs_domain::Color`].
 pub mod c {
     use luracs_domain::Color;
     use serde::{Deserialize, Deserializer, Serializer};
 
     use crate::theme::serde_color::helper;
 
+    /// Serializes `color` as a `#rrggbb` (if opaque) or `#rrggbbaa` hex string.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by `serializer`.
     pub fn serialize<S: Serializer>(
         color: &Color,
         serializer: S,
@@ -16,6 +28,11 @@ pub mod c {
         }
     }
 
+    /// Deserializes a [`Color`] from a hex string (`#rrggbb` / `#rrggbbaa`) or an RGB/RGBA byte array.
+    ///
+    /// # Errors
+    ///
+    /// Returns a deserialization error if the input is not a valid hex string or 3-/4-byte array.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Color, D::Error> {
@@ -28,10 +45,16 @@ pub mod c {
     }
 }
 
+/// `serde(with = ...)` adapter for a <code>Vec<[luracs_domain::Color]></code>.
 pub mod vec {
     use luracs_domain::Color;
     use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
 
+    /// Serializes each color in `colors` as a `#rrggbb` or `#rrggbbaa` hex string.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by `serializer`.
     pub fn serialize<S: Serializer>(
         colors: &Vec<Color>,
         serializer: S,
@@ -49,6 +72,11 @@ pub mod vec {
         seq.end()
     }
 
+    /// Deserializes a `Vec<Color>` using [`Color`]'s native deserializer.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by `deserializer`.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Vec<Color>, D::Error> {
@@ -56,7 +84,7 @@ pub mod vec {
     }
 }
 
-// the same for optional colors
+/// `serde(with = ...)` adapter for an <code>Option<[luracs_domain::Color]></code>.
 pub mod opt {
     use crate::theme::serde_color::helper;
 
@@ -64,6 +92,11 @@ pub mod opt {
     use luracs_domain::Color;
     use serde::{Deserialize, Deserializer, Serializer};
 
+    /// Serializes `Some(color)` as a hex string via [`c::serialize`], or `None` as null.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by `serializer`.
     pub fn serialize<S: Serializer>(
         color: &Option<Color>,
         serializer: S,
@@ -74,6 +107,11 @@ pub mod opt {
         }
     }
 
+    /// Deserializes an optional [`Color`] from null, a hex string, or an RGB/RGBA byte array.
+    ///
+    /// # Errors
+    ///
+    /// Returns a deserialization error if a non-null value is not a valid hex string or byte array.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Option<Color>, D::Error> {

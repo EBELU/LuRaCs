@@ -1,3 +1,5 @@
+//! On-disk data library indexing for spectra, spectrograms, ROIs, and instrument profiles.
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -9,16 +11,16 @@ use luracs_io::{DbParser, XmlParser};
 
 use super::{IoManagerError, Result};
 
-// ---------------------------------------------------------------------------
-// IndexedFile
-// ---------------------------------------------------------------------------
-
+/// Parsed handle stored in an [`Indexer`] for a single library file.
 pub enum IndexedFile {
+    /// Parsed N42/XML document (spectrum, ROI set, or instrument profile).
     Xml(Box<XmlParser>),
+    /// Opened SQLite spectrogram database parser.
     Db(DbParser),
 }
 
 impl IndexedFile {
+    /// Borrows the underlying [`XmlParser`] if this entry is [`Self::Xml`].
     pub fn as_xml(&self) -> Option<&XmlParser> {
         if let Self::Xml(p) = self {
             Some(p)
@@ -33,6 +35,7 @@ impl IndexedFile {
             None
         }
     }
+    /// Borrows the underlying [`DbParser`] if this entry is [`Self::Db`].
     pub const fn as_db(&self) -> Option<&DbParser> {
         if let Self::Db(p) = self {
             Some(p)
@@ -41,9 +44,7 @@ impl IndexedFile {
         }
     }
 
-    /// Snapshot of attributes as JSON, for `get_key_from_attr`-style queries.
-    /// `None` for kinds that don't expose uniform metadata (matches Python,
-    /// where DbParser would `KeyError`).
+    /// Returns a JSON snapshot of XML header metadata for attribute queries, or `None` for [`DbParser`] entries.
     pub fn metadata(&self) -> Option<Value> {
         match self {
             // ParsedData has no serde derive; convert a small subset.
@@ -61,6 +62,7 @@ impl IndexedFile {
         }
     }
 
+    /// Explicitly closes any open SQLite database handle before deleting or replacing the file.
     pub fn close(&mut self) {
         if let Self::Db(p) = self {
             p.close();
@@ -68,35 +70,43 @@ impl IndexedFile {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Save input / callbacks
-// ---------------------------------------------------------------------------
-
-/// What the caller can ask an `Indexer` to persist. The app injects a save
-/// function per index that knows how to write each of these to the library.
+/// Borrowed payload passed to an [`Indexer`]'s [`SaveFn`] callback when persisting library items.
 // `Rois` intentionally carries two borrowed dynamically sized values. Keep
 // this public shape for callers instead of boxing the input and suppress the
 // resulting enum-layout warning.
 #[allow(variant_size_differences)]
 pub enum SaveInput<'a> {
+    /// Spectrum to write into the spectrum library.
     Spectrum(&'a Spectrum),
-    Rois { rois: &'a [Roi], name: &'a str },
+    /// Collection of ROIs to write into the ROI library under `name`.
+    Rois {
+        /// ROIs to serialize.
+        rois: &'a [Roi],
+        /// Output file stem name.
+        name: &'a str,
+    },
+    /// Unique instrument profile to write into the unique instrument library.
     UniqueInstrument(&'a UniqueInstrument),
+    /// Generic instrument profile to write into the generic instrument library.
     GenericInstrument(&'a GenericInstrument),
 }
 
+/// Boxed persistence callback invoked by [`Indexer::save_file`] to write a [`SaveInput`] to disk.
 pub type SaveFn = Box<dyn Fn(SaveInput<'_>) -> std::result::Result<PathBuf, String> + Send + Sync>;
 
-// ---------------------------------------------------------------------------
-// Indexer
-// ---------------------------------------------------------------------------
-
+/// Parser strategy used by an [`Indexer`] when loading discovered files.
 #[derive(Debug, Clone)]
 pub enum ParserKind {
-    Xml { meta_only: bool },
+    /// Parse files with [`XmlParser`], optionally skipping count arrays (`meta_only`).
+    Xml {
+        /// When `true`, parse only header/ROI/instrument metadata without loading channel arrays.
+        meta_only: bool,
+    },
+    /// Open files with [`DbParser`] as SQLite spectrogram databases.
     Db,
 }
 
+/// Glob-backed file index for a single [`IndexKind`] library directory.
 pub struct Indexer {
     kind: IndexKind,
     parser_kind: ParserKind,
@@ -108,6 +118,7 @@ pub struct Indexer {
 }
 
 impl Indexer {
+    /// Creates an empty [`Indexer`] scanning `path_pattern` with `parser_kind`.
     pub fn new(kind: IndexKind, parser_kind: ParserKind, path_pattern: impl Into<String>) -> Self {
         Self {
             kind,
@@ -118,27 +129,38 @@ impl Indexer {
             events: VecDeque::new(),
         }
     }
+
+    /// Attaches a [`SaveFn`] persistence callback to this indexer.
     pub fn with_save_fn(mut self, f: SaveFn) -> Self {
         self.save_fn = Some(f);
         self
     }
+
+    /// Drains and returns all pending [`FileIndexEvent`] values in FIFO order.
     pub fn drain_events(&mut self) -> Vec<FileIndexEvent> {
         self.events.drain(..).collect()
     }
+
+    /// Looks up an indexed file by its full filesystem `path`.
     pub fn get(&self, path: &Path) -> Option<&IndexedFile> {
         self.registry.get(path)
     }
+
     pub(crate) fn get_mut(&mut self, path: &Path) -> Option<&mut IndexedFile> {
         self.registry.get_mut(path)
     }
+
+    /// Iterates over all indexed file paths in arbitrary order.
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         self.registry.keys()
     }
+
+    /// Returns the number of files currently indexed.
     pub fn len(&self) -> usize {
         self.registry.len()
     }
-    /// Scan the glob and load any new files. Emits `ItemAdded` per new file
-    /// and `IndexUpdated` once at the end if anything changed.
+
+    /// Scans the glob pattern, loads any newly discovered files, and emits [`FileIndexEvent`]s.
     pub fn run_index(&mut self) {
         let paths = match luracs_io::match_glob_paths(&self.path_pattern) {
             Ok(p) => p,
@@ -173,8 +195,13 @@ impl Indexer {
                 .push_back(FileIndexEvent::IndexUpdated { which: self.kind });
         }
     }
-    /// Persist a new or updated item. Updates the registry, then re-runs the
-    /// index. Returns the new path.
+
+    /// Persists `input` via the configured [`SaveFn`], re-indexes, and returns the saved path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IoManagerError::NoSaveFn`] if no save callback was configured, or
+    /// [`IoManagerError::Save`] if the callback returns an error.
     pub fn save_file(&mut self, input: SaveInput<'_>) -> Result<PathBuf> {
         let save_fn = self.save_fn.as_ref().ok_or(IoManagerError::NoSaveFn)?;
         let new_path = save_fn(input).map_err(IoManagerError::Save)?;
@@ -184,8 +211,12 @@ impl Indexer {
         self.run_index();
         Ok(new_path)
     }
-    /// Rename on disk. Removes both the old key and, if present, the target
-    /// key (matching Python, which overwrites).
+
+    /// Renames `old_name` to `new_name` on disk (overwriting an existing target) and refreshes the index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IoManagerError::Io`] if removing the existing target or renaming fails.
     pub fn rename_file(&mut self, old_name: &Path, new_name: &Path) -> Result<()> {
         self.registry.remove(old_name);
         if self.registry.contains_key(new_name) {
@@ -198,11 +229,12 @@ impl Indexer {
         self.run_index();
         Ok(())
     }
-    /// Update an existing item: save it first, then remove the old registry
-    /// entry and on-disk file if the save wrote somewhere else.
+
+    /// Saves `input` first and then removes `old_key` (if the destination path changed) so failed saves never lose data.
     ///
-    /// Saving before removing ensures a failed save never deletes or de-indexes
-    /// the existing library entry.
+    /// # Errors
+    ///
+    /// Propagates errors from [`Self::save_file`] or [`IoManagerError::Io`] when deleting `old_key`.
     pub fn update_file(&mut self, old_key: &Path, input: SaveInput<'_>) -> Result<PathBuf> {
         let new_path = self.save_file(input)?;
         if new_path != old_key {
@@ -217,7 +249,12 @@ impl Indexer {
             .push_back(FileIndexEvent::IndexUpdated { which: self.kind });
         Ok(new_path)
     }
-    /// Delete a file by key. Closes any open handle first.
+
+    /// Closes any open file handle, removes `key` from the index, deletes the file on disk, and emits [`FileIndexEvent::IndexUpdated`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IoManagerError::Io`] if deleting the file fails.
     pub fn delete_file(&mut self, key: &Path) -> Result<()> {
         if let Some(mut item) = self.registry.remove(key) {
             item.close();
@@ -229,9 +266,8 @@ impl Indexer {
             .push_back(FileIndexEvent::IndexUpdated { which: self.kind });
         Ok(())
     }
-    /// Return the key of the first file whose `metadata()[attr] == value`.
-    /// Skips entries that don't expose metadata (DBs), matching Python's
-    /// effective behaviour of only working on XMLs.
+
+    /// Returns the path of the first indexed file whose `metadata()[attr]` equals `value`.
     pub fn get_key_from_attr(&self, attr: &str, value: &Value) -> Option<&PathBuf> {
         self.registry
             .iter()
@@ -240,11 +276,14 @@ impl Indexer {
             })
             .map(|(k, _)| k)
     }
+
+    /// Returns the first indexed [`IndexedFile`] whose `metadata()[attr]` equals `value`.
     pub fn get_item_from_attr(&self, attr: &str, value: &Value) -> Option<&IndexedFile> {
         self.registry
             .values()
             .find(|item| item.metadata().and_then(|m| m.get(attr).cloned()).as_ref() == Some(value))
     }
+
     fn load(&self, path: &Path) -> Result<IndexedFile> {
         Ok(match &self.parser_kind {
             ParserKind::Xml { meta_only } => {
@@ -255,22 +294,22 @@ impl Indexer {
     }
 }
 
-// ---------------------------------------------------------------------------
-// FileIndex
-// ---------------------------------------------------------------------------
-
+/// Container holding all five on-disk data library [`Indexer`] instances.
 pub struct FileIndex {
+    /// Saved spectrum XML files (`spectrum_library/*.xml`).
     pub spectrum: Indexer,
+    /// Saved spectrogram SQLite databases (`spectrogram_library/*.db`).
     pub spectrogram: Indexer,
+    /// Saved ROI XML files (`roi_library/*.xml`).
     pub roi: Indexer,
+    /// Saved unique instrument XML files (`unique_instrument_library/*.xml`).
     pub unique_instrument: Indexer,
+    /// Saved generic instrument XML files (`generic_instrument_library/*.xml`).
     pub generic_instrument: Indexer,
 }
 
 impl FileIndex {
-    /// Build the five indexes. The three that persist items
-    /// (spectrum, roi, unique/generic instrument) require a `SaveFn` each;
-    /// the spectrogram index has none.
+    /// Builds all five library indexers rooted under `appdata` with the supplied persistence callbacks.
     pub fn new(
         appdata: &Path,
         spectrum_save: SaveFn,
@@ -319,6 +358,7 @@ impl FileIndex {
         }
     }
 
+    /// Returns a read-only reference to the [`Indexer`] for `kind`.
     pub const fn indexer(&self, kind: IndexKind) -> &Indexer {
         match kind {
             IndexKind::Spectrum => &self.spectrum,
@@ -339,6 +379,7 @@ impl FileIndex {
         }
     }
 
+    /// Drains and collects pending [`FileIndexEvent`]s from all five indexers.
     pub fn drain_events(&mut self) -> Vec<FileIndexEvent> {
         let mut out = Vec::new();
         for kind in [
@@ -353,6 +394,7 @@ impl FileIndex {
         out
     }
 
+    /// Runs [`Indexer::run_index`] across all five library indexers.
     pub fn run_index_all(&mut self) {
         for kind in [
             IndexKind::Spectrum,

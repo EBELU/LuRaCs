@@ -1,32 +1,14 @@
 #![allow(dead_code, reason = "theme API used by tests and staged UI")]
 
-//! Application theming: built-in catppuccin palettes, user themes loaded from
-//! JSON/TOML/XML (serde), and applying the active theme to `egui`.
+//! Application theming: compiled-in palettes, JSON/TOML/XML theme loading, and active theme state.
 //!
-//! ## Architecture
+//! - [`ThemeDefinition`] holds theme metadata, semantic UI colors, and optional plot overrides.
+//! - [`ThemeRegistry`] maps theme names to definitions, layering disk files over compiled-in presets.
+//! - [`ThemeManager`] owns the registry, active theme, monotonic version counter, and event queue.
 //!
-//! - [`ThemeDefinition`] — the whole theme as plain serde data.
-//! - [`ThemeRegistry`] — name → theme map, populated from built-ins plus any
-//!   `.json` / `.toml` / `.xml` files in the built-in and user theme dirs.
-//! - [`ThemeManager`] — owns the registry, the active theme, a version
-//!   counter (for retained widgets), and an event queue the app drains to
-//!   persist the user's choice.
-//! - `build_visuals` — the only place that touches `egui::Visuals`. Swap its
-//!   body for `modern_egui` if/when you want that crate's `Theme` type as the
-//!   target; nothing else in this module needs to change.
-//!
-//! ## File format detection
-//!
-//! Extension-driven: `.json` → `serde_json`, `.toml` → `toml`, `.xml` →
-//! `quick_xml::de`. Colours must be hex strings (`#rrggbb` or `#rrggbbaa`) in
-//! all three formats; JSON/TOML additionally accept `[r,g,b]` / `[r,g,b,a]`
-//! arrays via the `Color` deserializer. XML does not — `quick_xml` cannot
-//! buffer for the untagged enum.
-//!
-//! ## Precedence
-//!
-//! User themes (`<config>/themes/*.ext`) shadow built-ins by `meta.name`.
-//! Built-ins ship compiled-in; no disk read required to use them.
+//! User themes loaded from `user_dir` shadow built-in themes with the same `meta.name`.
+//! Colors must be `#rrggbb` or `#rrggbbaa` hex strings in XML; JSON and TOML also accept
+//! `[r, g, b]` and `[r, g, b, a]` byte arrays.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -35,30 +17,41 @@ use luracs_domain::Color;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-// ===========================================================================
-// Errors
-// ===========================================================================
-
+/// Errors returned when loading or selecting themes.
 #[derive(Debug, Error)]
 pub enum ThemeError {
+    /// Filesystem read error while opening a theme file or directory.
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
+    /// JSON syntax or schema error.
     #[error("JSON: {0}")]
     Json(#[from] serde_json::Error),
+    /// TOML syntax or schema error.
     #[error("TOML: {0}")]
     Toml(#[from] toml::de::Error),
+    /// XML syntax or schema error.
     #[error("XML: {0}")]
     Xml(String),
+    /// File extension is not one of `.json`, `.toml`, or `.xml`.
     #[error("unsupported theme file format: {0}")]
     UnsupportedFormat(String),
+    /// Invalid color literal.
     #[error("invalid colour: {0:?}")]
     BadColor(String),
+    /// Requested theme name is not present in the registry.
     #[error("unknown theme: {0:?}")]
     UnknownTheme(String),
+    /// Parse error annotated with the offending file path.
     #[error("{path}: {error}")]
-    Load { path: PathBuf, error: Box<Self> },
+    Load {
+        /// Path of the theme file that failed to parse.
+        path: PathBuf,
+        /// Underlying parse error.
+        error: Box<Self>,
+    },
 }
 
+/// Convenience result alias for theme operations.
 pub type ThemeResult<T> = std::result::Result<T, ThemeError>;
 
 fn parse_hex(s: &str) -> Option<Color> {
@@ -81,99 +74,107 @@ fn parse_hex(s: &str) -> Option<Color> {
     }
 }
 
-// ===========================================================================
-// Theme definition
-// ===========================================================================
-
+/// Light or dark polarity of a theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Variant {
+    /// Light background with dark foreground text.
     Light,
+    /// Dark background with light foreground text.
     Dark,
 }
 
+/// Identifying metadata for a [`ThemeDefinition`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeMeta {
     /// Machine identifier, unique across the registry. Matches the filename
-    /// stem by convention but doesn't have to.
+    /// stem by convention but does not have to.
     pub name: String,
     /// Optional human-friendly label for menus.
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Light or dark polarity used by UI renderers.
     pub variant: Variant,
 }
 
 impl ThemeMeta {
-    /// `display_name` if set, otherwise the identifier.
+    /// Returns [`Self::display_name`] when set, falling back to [`Self::name`].
     pub fn label(&self) -> &str {
         self.display_name.as_deref().unwrap_or(&self.name)
     }
 }
 
-/// Semantic colours. The applier derives egui's ~30 widget slots from these.
+/// Semantic UI colors from which renderer widget styles are derived.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeColors {
-    /// Main window / panel background.
+    /// Main window and panel background.
     #[serde(with = "crate::theme::serde_color::c")]
     pub background: Color,
-    /// Secondary surfaces: inputs, inactive widgets
+    /// Secondary surfaces such as inputs and inactive widgets.
     #[serde(with = "crate::theme::serde_color::c")]
     pub surface: Color,
-    /// Elevated / hovered surfaces.
+    /// Elevated or hovered surfaces.
     #[serde(with = "crate::theme::serde_color::c")]
     pub surface_raised: Color,
-    /// Primary text.
+    /// Primary foreground text.
     #[serde(with = "crate::theme::serde_color::c")]
     pub text: Color,
-    /// Secondary text, hints, disabled.
+    /// Secondary text, hints, and disabled labels.
     #[serde(with = "crate::theme::serde_color::c")]
     pub text_muted: Color,
-    /// Primary action / focus colour.
+    /// Primary action and focus accent.
     #[serde(with = "crate::theme::serde_color::c")]
     pub accent: Color,
-    /// Accent hover state.
+    /// Hovered accent state.
     #[serde(with = "crate::theme::serde_color::c")]
     pub accent_hover: Color,
-    /// Dividers, outlines.
+    /// Dividers and outlines.
     #[serde(with = "crate::theme::serde_color::c")]
     pub border: Color,
+    /// Error status indicator color.
     #[serde(with = "crate::theme::serde_color::c")]
     pub error: Color,
+    /// Warning status indicator color.
     #[serde(with = "crate::theme::serde_color::c")]
     pub warning: Color,
+    /// Success status indicator color.
     #[serde(with = "crate::theme::serde_color::c")]
     pub success: Color,
 }
 
-/// rsplot colours. Every field is optional — the applier falls back to
-/// [`ThemeColors`] when omitted.
+/// Optional plot color overrides; omitted fields fall back to [`ThemeColors`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlotColors {
+    /// Optional plot canvas background override.
     #[serde(with = "crate::theme::serde_color::opt")]
     pub background: Option<Color>,
+    /// Optional plot grid line color override.
     #[serde(with = "crate::theme::serde_color::opt")]
     pub grid: Option<Color>,
+    /// Optional plot axis and tick label color override.
     #[serde(with = "crate::theme::serde_color::opt")]
     pub axis: Option<Color>,
-    /// Colour-rotator sequence. Defaults to a rotation over
-    /// `accent`/`success`/`warning`/`error`/`text` when empty.
+    /// Series color sequence; defaults to `accent`, `success`, `warning`, `error`, `text` when empty.
     #[serde(default)]
     #[serde(with = "crate::theme::serde_color::vec")]
     pub series: Vec<Color>,
 }
 
-/// A complete theme. This is what users author in JSON/TOML/XML.
+/// Complete theme definition authored in JSON, TOML, or XML.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename = "theme")]
 pub struct ThemeDefinition {
+    /// Theme identifier, display label, and light/dark variant.
     pub meta: ThemeMeta,
+    /// Semantic UI palette.
     pub colors: ThemeColors,
+    /// Optional plot-specific overrides.
     #[serde(default)]
     pub plot: PlotColors,
 }
 
 impl ThemeDefinition {
-    /// Resolve the effective plot palette, filling gaps from `colors`.
+    /// Resolves the effective plot palette by filling omitted [`PlotColors`] fields from [`Self::colors`].
     pub fn resolved_plot(&self) -> ResolvedPlotColors {
         let c = &self.colors;
         ResolvedPlotColors {
@@ -189,30 +190,38 @@ impl ThemeDefinition {
     }
 }
 
-/// Convenience accessor for retained widgets (rsplot's `Plot1D`, etc.).
+/// Fully resolved plot colors ready for retained plot widgets.
 #[derive(Debug, Clone)]
 pub struct ResolvedPlotColors {
+    /// Plot canvas background color.
     pub background: Color,
+    /// Plot grid line color.
     pub grid: Color,
+    /// Plot axis and tick label color.
     pub axis: Color,
+    /// Non-empty series color sequence.
     pub series: Vec<Color>,
 }
 
-// ===========================================================================
-// Built-in themes
-// ===========================================================================
-
-/// Canonical built-in theme names. Use these instead of string literals.
+/// Canonical built-in theme identifiers.
 pub mod names {
+    /// Plain light theme identifier.
     pub const LIGHT: &str = "light";
+    /// Plain dark theme identifier.
     pub const DARK: &str = "dark";
+    /// Catppuccin Latte (light) theme identifier.
     pub const CATPPUCCIN_LATTE: &str = "catppuccin-latte";
+    /// Catppuccin Frappé (dark) theme identifier.
     pub const CATPPUCCIN_FRAPPE: &str = "catppuccin-frappe";
+    /// Catppuccin Macchiato (dark) theme identifier.
     pub const CATPPUCCIN_MACCHIATO: &str = "catppuccin-macchiato";
+    /// Catppuccin Mocha (dark) theme identifier.
     pub const CATPPUCCIN_MOCHA: &str = "catppuccin-mocha";
+    /// Default theme identifier used when no preference is stored.
     pub const DEFAULT: &str = CATPPUCCIN_MOCHA;
 }
 
+/// Returns the built-in Catppuccin Latte (light) theme.
 pub fn catppuccin_latte() -> ThemeDefinition {
     ThemeDefinition {
         meta: ThemeMeta {
@@ -237,6 +246,7 @@ pub fn catppuccin_latte() -> ThemeDefinition {
     }
 }
 
+/// Returns the built-in Catppuccin Frappé (dark) theme.
 pub fn catppuccin_frappe() -> ThemeDefinition {
     ThemeDefinition {
         meta: ThemeMeta {
@@ -261,6 +271,7 @@ pub fn catppuccin_frappe() -> ThemeDefinition {
     }
 }
 
+/// Returns the built-in Catppuccin Macchiato (dark) theme.
 pub fn catppuccin_macchiato() -> ThemeDefinition {
     ThemeDefinition {
         meta: ThemeMeta {
@@ -285,6 +296,7 @@ pub fn catppuccin_macchiato() -> ThemeDefinition {
     }
 }
 
+/// Returns the built-in Catppuccin Mocha (dark) theme.
 pub fn catppuccin_mocha() -> ThemeDefinition {
     ThemeDefinition {
         meta: ThemeMeta {
@@ -309,6 +321,7 @@ pub fn catppuccin_mocha() -> ThemeDefinition {
     }
 }
 
+/// Returns the built-in plain Light theme.
 pub fn light() -> ThemeDefinition {
     ThemeDefinition {
         meta: ThemeMeta {
@@ -333,6 +346,7 @@ pub fn light() -> ThemeDefinition {
     }
 }
 
+/// Returns the built-in plain Dark theme.
 pub fn dark() -> ThemeDefinition {
     ThemeDefinition {
         meta: ThemeMeta {
@@ -357,14 +371,14 @@ pub fn dark() -> ThemeDefinition {
     }
 }
 
-// ===========================================================================
-// File loader
-// ===========================================================================
-
+/// Supported serialization formats for on-disk theme files.
 #[derive(Debug, Clone, Copy)]
 pub enum ThemeFormat {
+    /// JSON (`.json`).
     Json,
+    /// TOML (`.toml`).
     Toml,
+    /// XML (`.xml`).
     Xml,
 }
 
@@ -387,7 +401,13 @@ impl ThemeFormat {
     }
 }
 
-/// Load a theme from a single file. Format is chosen from the extension.
+/// Loads a [`ThemeDefinition`] from `path`, selecting the parser from the file extension.
+///
+/// # Errors
+///
+/// Returns [`ThemeError::UnsupportedFormat`] if the extension is not `.json`, `.toml`, or `.xml`,
+/// [`ThemeError::Io`] if reading the file fails, or [`ThemeError::Load`] wrapping the format error
+/// if parsing fails.
 pub fn load_theme_file(path: &Path) -> ThemeResult<ThemeDefinition> {
     let format = ThemeFormat::from_path(path)
         .ok_or_else(|| ThemeError::UnsupportedFormat(path.display().to_string()))?;
@@ -398,20 +418,16 @@ pub fn load_theme_file(path: &Path) -> ThemeResult<ThemeDefinition> {
     })
 }
 
-// ===========================================================================
-// Registry
-// ===========================================================================
-
-/// Name → theme map. Populated from built-ins and from files on disk.
+/// Ordered map of theme identifiers to [`ThemeDefinition`] values.
 #[derive(Default)]
 pub struct ThemeRegistry {
     themes: HashMap<String, ThemeDefinition>,
-    /// Display order (insertion order, with user themes appended).
+    /// Insertion order preserved for menu display; replacements keep their slot.
     order: Vec<String>,
 }
 
 impl ThemeRegistry {
-    /// Registry pre-populated with all built-in themes.
+    /// Creates a registry pre-populated with all six compiled-in themes.
     pub fn with_builtins() -> Self {
         let mut r = Self::default();
         for t in [
@@ -427,7 +443,7 @@ impl ThemeRegistry {
         r
     }
 
-    /// Insert (or replace) a theme. Replacing keeps the original position.
+    /// Inserts or replaces a theme, preserving its display position when replacing an existing name.
     pub fn register(&mut self, theme: ThemeDefinition) {
         let name = theme.meta.name.clone();
         if !self.themes.contains_key(&name) {
@@ -436,35 +452,40 @@ impl ThemeRegistry {
         self.themes.insert(name, theme);
     }
 
+    /// Looks up a registered theme by its machine identifier.
     pub fn get(&self, name: &str) -> Option<&ThemeDefinition> {
         self.themes.get(name)
     }
 
+    /// Returns `true` if a theme with `name` is registered.
     pub fn contains(&self, name: &str) -> bool {
         self.themes.contains_key(name)
     }
 
-    /// Iterate themes in display order.
+    /// Iterates over all registered themes in display order.
     pub fn iter(&self) -> impl Iterator<Item = &ThemeDefinition> {
         self.order.iter().filter_map(|n| self.themes.get(n))
     }
 
-    /// Names in display order.
+    /// Iterates over registered theme identifiers in display order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.order.iter().map(String::as_str)
     }
 
+    /// Returns the number of registered themes.
     pub fn len(&self) -> usize {
         self.themes.len()
     }
 
+    /// Returns `true` when no themes are registered.
     pub fn is_empty(&self) -> bool {
         self.themes.is_empty()
     }
 
-    /// Scan `dir` for `.json`/`.toml`/`.xml` files and register each.
-    /// Failures are collected and returned; successful loads are always
-    /// registered. Does not error out on individual file failures.
+    /// Scans `dir` for `.json`, `.toml`, and `.xml` files and registers each valid theme.
+    ///
+    /// Missing directories are ignored. Individual file failures are collected and returned
+    /// without aborting loading of the remaining files.
     pub fn load_dir(&mut self, dir: &Path) -> Vec<ThemeError> {
         let mut errors = Vec::new();
         let entries = match std::fs::read_dir(dir) {
@@ -492,23 +513,33 @@ impl ThemeRegistry {
     }
 }
 
-// ===========================================================================
-// Events
-// ===========================================================================
-
+/// Events emitted by [`ThemeManager`] when the active theme changes.
 #[derive(Debug, Clone)]
 pub enum ThemeManagerEvent {
-    /// Emitted on every successful `apply`. The app should persist it via
-    /// `settings.update(Category::Theme, "name", Value::String(name))`.
-    /// The startup apply also emits — callers drain and discard once after
-    /// initial construction to avoid persisting a no-op.
-    ThemeChanged { name: String },
+    /// Emitted on every successful [`ThemeManager::set_theme_by_name`] or [`ThemeManager::refresh_current`].
+    ThemeChanged {
+        /// Identifier of the newly active theme.
+        name: String,
+    },
 }
 
-// ===========================================================================
-// Manager
-// ===========================================================================
-
+/// Manages the active theme, theme registry, version counter, and change events.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::theme::{ThemeManager, names};
+///
+/// let mut mgr = ThemeManager::new("/nonexistent/builtin", "/nonexistent/user", None);
+/// assert_eq!(mgr.current_name(), names::DEFAULT);
+/// assert_eq!(mgr.version(), 0);
+///
+/// mgr.set_theme_by_name(names::LIGHT)?;
+/// assert_eq!(mgr.current_name(), names::LIGHT);
+/// assert_eq!(mgr.version(), 1);
+/// assert_eq!(mgr.drain_events().len(), 1);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct ThemeManager {
     registry: ThemeRegistry,
     current: ThemeDefinition,
@@ -519,13 +550,11 @@ pub struct ThemeManager {
 }
 
 impl ThemeManager {
-    /// Build the manager: register built-ins, then scan `builtin_dir` and
-    /// `user_dir` for extra themes. Resolves `preferred` to a theme; falls
-    /// back to [`names::DEFAULT`] and finally to the first registered theme
-    /// if that is somehow missing too.
+    /// Builds a manager with compiled-in themes plus any themes discovered in `builtin_dir` and `user_dir`.
     ///
-    /// Nothing is applied to `ctx` here — call [`Self::apply`] (or
-    /// [`Self::apply_current`]) once after construction.
+    /// Resolves `preferred` if present in the registry; otherwise falls back to [`names::DEFAULT`]
+    /// and then to the first registered theme. Call [`Self::set_theme_by_name`] or
+    /// [`Self::refresh_current`] to bump [`Self::version`] and emit a change event.
     pub fn new(
         builtin_dir: impl Into<PathBuf>,
         user_dir: impl Into<PathBuf>,
@@ -563,31 +592,49 @@ impl ThemeManager {
             events: VecDeque::new(),
         }
     }
+
+    /// Returns the currently active [`ThemeDefinition`].
     pub const fn current(&self) -> &ThemeDefinition {
         &self.current
     }
+
+    /// Returns the machine identifier of the currently active theme.
     pub fn current_name(&self) -> &str {
         &self.current.meta.name
     }
-    /// Monotonic counter, bumped on every successful [`Self::apply`].
-    /// Retained widgets (rsplot `Plot1D`, custom caches) compare a local
-    /// copy against this to know when to re-theme.
+
+    /// Returns a monotonic version counter incremented by [`Self::set_theme_by_name`] and [`Self::refresh_current`].
+    ///
+    /// Retained widgets compare a cached version against this value to detect theme changes.
     pub const fn version(&self) -> u64 {
         self.version
     }
+
+    /// Returns the underlying [`ThemeRegistry`].
     pub const fn registry(&self) -> &ThemeRegistry {
         &self.registry
     }
+
+    /// Returns the directory scanned for shipped built-in theme files.
     pub fn builtin_dir(&self) -> &Path {
         &self.builtin_dir
     }
+
+    /// Returns the directory scanned for user-authored theme overrides.
     pub fn user_dir(&self) -> &Path {
         &self.user_dir
     }
+
+    /// Drains and returns all pending [`ThemeManagerEvent`] values in FIFO order.
     pub fn drain_events(&mut self) -> Vec<ThemeManagerEvent> {
         self.events.drain(..).collect()
     }
-    /// Update the active theme by name, bump `version`, and emit [`ThemeManagerEvent::ThemeChanged`].
+
+    /// Activates the theme named `name`, bumps [`Self::version`], and emits [`ThemeManagerEvent::ThemeChanged`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThemeError::UnknownTheme`] if `name` is not present in the registry.
     pub fn set_theme_by_name(&mut self, name: &str) -> ThemeResult<()> {
         let theme = self
             .registry
@@ -601,7 +648,13 @@ impl ThemeManager {
         });
         Ok(())
     }
-    /// Refresh the active theme from the registry (used after `reload`).
+
+    /// Refreshes the active theme definition from the registry (for example after [`Self::reload`]),
+    /// bumps [`Self::version`], and emits [`ThemeManagerEvent::ThemeChanged`].
+    ///
+    /// # Errors
+    ///
+    /// Currently infallible; retains [`ThemeResult`] for interface parity with [`Self::set_theme_by_name`].
     pub fn refresh_current(&mut self) -> ThemeResult<()> {
         let name = self.current.meta.name.clone();
         let current = self
@@ -616,9 +669,8 @@ impl ThemeManager {
         });
         Ok(())
     }
-    /// Rescan both theme directories. Built-in themes stay registered
-    /// unconditionally; user themes are re-discovered. Returns per-file
-    /// errors without aborting on any single failure.
+
+    /// Rescans both theme directories, preserving compiled-in themes and returning any per-file errors.
     pub fn reload(&mut self) -> Vec<ThemeError> {
         let mut registry = ThemeRegistry::with_builtins();
         let mut errors = registry.load_dir(&self.builtin_dir);
@@ -626,6 +678,7 @@ impl ThemeManager {
         self.registry = registry;
         errors
     }
+
     fn emit(&mut self, ev: ThemeManagerEvent) {
         self.events.push_back(ev);
     }

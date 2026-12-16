@@ -1,6 +1,7 @@
-//! IOManager: file indexing, import, and export.
+//! File indexing, import/export coordination, and instrument library persistence.
 //!
-//! Port of `luracs.core.io_manager._IOManager`.
+//! [`IoManager`] owns the five-library [`FileIndex`], [`Importer`], [`Exporter`],
+//! and both unique and generic [`InstrumentLibrary`] instances.
 
 mod exporter;
 mod importer;
@@ -29,53 +30,64 @@ use luracs_io::{
     save_instrument_to_library, save_rois_to_library, save_spectrum_to_library,
 };
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned by file indexing, parsing, ZIP archive, and library persistence operations.
 #[derive(Debug, Error)]
 pub enum IoManagerError {
+    /// Underlying filesystem I/O error.
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
+    /// Invalid or failed glob pattern match.
     #[error("glob: {0}")]
     Glob(String),
+    /// N42/XML file parsing error.
     #[error("XML parse: {0}")]
     Xml(#[from] XmlParseError),
+    /// Spectrogram SQLite database parsing error.
     #[error("DB parse: {0}")]
     Db(#[from] DbParseError),
+    /// ORTEC `.Spe` file parsing error.
     #[error("Spe parse: {0}")]
     Spe(#[from] SpeParseError),
+    /// Canberra `.TKA` file parsing error.
     #[error("Tka parse: {0}")]
     Tka(#[from] TkaParseError),
+    /// Library ZIP export/import error.
     #[error("zip: {0}")]
     Zip(#[from] LibraryZipError),
+    /// Save callback returned a persistence error.
     #[error("save: {0}")]
     Save(String),
+    /// File path had an unsupported or unrecognized extension.
     #[error("unknown file kind: {0}")]
     UnknownKind(PathBuf),
+    /// [`Indexer::save_file`] was called on an index without a configured [`SaveFn`].
     #[error("no save function set for this indexer")]
     NoSaveFn,
+    /// Requested file path was not found in the index.
     #[error("key not found in index: {0}")]
     MissingKey(PathBuf),
 }
 
+/// Convenience result alias for I/O manager operations.
 pub type Result<T> = std::result::Result<T, IoManagerError>;
 
-// ---------------------------------------------------------------------------
-// IOManager
-// ---------------------------------------------------------------------------
-
+/// Coordinates library file indexing, user file import/export, and instrument libraries.
 pub struct IoManager {
+    /// Five-category on-disk library file index.
     pub file_index: FileIndex,
+    /// User file importer supporting XML/N42, SPE, TKA, DB, ROI, instrument, and ZIP files.
     pub importer: Importer,
+    /// User file and ZIP library exporter.
     pub exporter: Exporter,
+    /// In-memory registry of per-serial-number unique instruments.
     pub unique_instrument_library: InstrumentLibrary,
+    /// In-memory registry of shared generic instrument models.
     pub generic_instrument_library: InstrumentLibrary,
     unique_instrument_library_dir: PathBuf,
     events: VecDeque<IoManagerEvent>,
 }
 
-/// Build the four library save callbacks (spectrum, ROI, unique, generic).
+/// Builds the four [`SaveFn`] persistence callbacks (spectrum, ROI, unique instrument, generic instrument) for `paths`.
 pub fn library_save_fns(paths: &Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
     let spectrum_lib = paths.spectrum_library.clone();
     let roi_lib = paths.roi_library.clone();
@@ -121,7 +133,7 @@ pub fn library_save_fns(paths: &Paths) -> (SaveFn, SaveFn, SaveFn, SaveFn) {
 }
 
 impl IoManager {
-    /// Construct an [`IoManager`] from application [`Settings`].
+    /// Constructs an [`IoManager`] configured from application [`Settings`].
     pub fn from_settings(settings: &Settings) -> Self {
         let (spectrum_save, roi_save, unique_save, generic_save) =
             library_save_fns(&settings.paths);
@@ -136,6 +148,7 @@ impl IoManager {
         )
     }
 
+    /// Constructs an [`IoManager`] with explicit directories and library save callbacks.
     pub fn new(
         appdata: &Path,
         last_opened_dir: PathBuf,
@@ -163,14 +176,17 @@ impl IoManager {
         }
     }
 
+    /// Drains and returns all pending [`IoManagerEvent`] values in FIFO order.
     pub fn drain_events(&mut self) -> Vec<IoManagerEvent> {
         self.events.drain(..).collect()
     }
 
+    /// Enqueues a status or error [`IoManagerEvent`] for frontend display.
     pub fn emit(&mut self, ev: IoManagerEvent) {
         self.events.push_back(ev);
     }
 
+    /// Zips `appdata` into `zip_path`, updates the exporter's last directory, and emits a status event.
     pub fn export_data_library(&mut self, appdata: &Path, zip_path: &Path) {
         if let Some(parent) = zip_path.parent() {
             self.exporter.set_last_opened_dir(parent.to_path_buf());
@@ -192,6 +208,7 @@ impl IoManager {
         }
     }
 
+    /// Extracts a library archive at `zip_path` into `appdata` and emits a status event.
     pub fn import_data_library(&mut self, zip_path: &Path, appdata: &Path) {
         match self.importer.do_import_library(zip_path, appdata) {
             Ok(()) => {
@@ -209,6 +226,7 @@ impl IoManager {
         }
     }
 
+    /// Copies third-party detector driver `files` into `library_dir`, logging any I/O errors.
     pub fn import_driver_files(&self, files: &[PathBuf], library_dir: &Path) {
         if let Err(e) = std::fs::create_dir_all(library_dir) {
             tracing::error!("Could not create driver library: {e}");
@@ -228,7 +246,7 @@ impl IoManager {
         }
     }
 
-    /// Drain startup file-index events and populate the instrument libraries.
+    /// Drains startup file-index events and populates the unique and generic instrument libraries.
     pub fn load_indexed_instruments(&mut self) {
         for ev in self.file_index.drain_events() {
             if let FileIndexEvent::ItemAdded { which, path } = ev {
@@ -267,7 +285,7 @@ impl IoManager {
         }
     }
 
-    /// React to file-index and spectrum instrument events.
+    /// Reacts to file-index and spectrum instrument-discovery [`AppEvent`]s.
     pub fn handle_event(&mut self, event: &AppEvent) {
         match event {
             AppEvent::FileIndex(FileIndexEvent::ItemAdded { which, path }) => match which {
@@ -345,7 +363,7 @@ impl IoManager {
         }
     }
 
-    /// Execute an [`AppCommand`] targeting file indexing, persistence, or instrument libraries.
+    /// Executes an [`AppCommand`] targeting file indexing, persistence, or instrument libraries.
     pub fn handle_command(&mut self, cmd: &AppCommand) {
         match cmd {
             AppCommand::SetTabbedSpectrumView(tabbed) => {
