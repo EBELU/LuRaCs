@@ -29,7 +29,7 @@ flowchart TD
     subgraph SHARED["Shared UI Abstraction (gui/layout.rs · gui/chrome.rs · gui/widgets/)"]
         LAY["gui/layout.rs (UiMetrics · SizeSpec · Split H/V with opt-in resizable + temp-memory ratios · grid_2x2 · toolbar)"]
         CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · CraftDialog-Backed ModalShell · FooterBar · StatusStrip)"]
-        WID["gui/widgets/ (menu_bar with Dynamic Keymap Shortcut Labels · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · Uniform Craft NumberField/CraftSelect/Divider)"]
+        WID["gui/widgets/ (menu_bar with Dynamic Keymap Shortcut Labels · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · Uniform Craft NumberField/CraftSelect/Divider)"]
     end
 
     subgraph PANELS["20 Dockable Panels — Uniform Craft Controls (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
