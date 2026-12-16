@@ -1,3 +1,41 @@
+//! Headless terminal frontend and shared typed command/script engine for `LuRaCs`.
+//!
+//! This crate owns:
+//! - [`run_headless`]: the terminal event loop driving [`AppCore`] from stdin
+//!   or an interactive REPL until an `exit` command, EOF, or Ctrl+C.
+//! - [`ScriptEngine`] (along with [`ScriptContext`], [`ScriptOutput`],
+//!   [`CompletionSnapshot`], and [`script_engine::tokenize`]): the declarative
+//!   `clap`-based CLI DSL and script-file evaluator shared by headless mode and
+//!   the embedded GUI console.
+//!
+//! # Feature flags
+//!
+//! - `repl`: Enables interactive line editing, command history, and tab
+//!   completion via `rustyline` when standard input is a terminal. Without this
+//!   feature (or when stdin is piped), input is read with a plain line-buffered
+//!   reader.
+//!
+//! # Quickstart
+//!
+//! ```
+//! use luracs_headless::script_engine::tokenize;
+//! use luracs_headless::{CompletionSnapshot, ScriptEngine};
+//!
+//! let tokens = tokenize(r#"roi add 50 100 --alias "Cs 137" # peak"#)?;
+//! assert_eq!(tokens, vec!["roi", "add", "50", "100", "--alias", "Cs 137"]);
+//!
+//! let engine = ScriptEngine::headless();
+//! let snapshot = CompletionSnapshot {
+//!     rois: vec!["ROI_0".into()],
+//!     ..Default::default()
+//! };
+//! assert_eq!(
+//!     engine.complete_with("roi fit R", &snapshot),
+//!     vec!["roi fit ROI_0"]
+//! );
+//! # Ok::<(), String>(())
+//! ```
+
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 #![allow(missing_debug_implementations)]
@@ -62,9 +100,9 @@ impl HeadlessUi {
                     self.pending_commands.extend(out.commands);
                     if out.exit_requested {
                         self.exit_requested = true;
-                        // Close the ack channel so the REPL thread breaks out of its loop
-                        // instead of calling `rl.readline` and re-entering terminal raw mode
-                        // right as the process shuts down.
+                        // INVARIANT: Drop `ack_tx` before breaking so the REPL thread observes
+                        // channel closure and exits instead of calling `rl.readline` and
+                        // re-entering terminal raw mode right as the process shuts down.
                         self.ack_tx = None;
                         break;
                     }
@@ -228,7 +266,17 @@ fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
     });
 }
 
-/// Installs a process-wide Ctrl+C handler and runs the headless event loop until it fires.
+/// Runs the headless `LuRaCs` event loop until an exit command, EOF, or Ctrl+C.
+///
+/// Spawns either an interactive `rustyline` REPL (when the `repl` feature is
+/// enabled and stdin is a terminal) or a plain line-buffered stdin reader,
+/// installs a Ctrl+C signal listener on the [`RunManager`] Tokio runtime, ticks
+/// [`AppCore`] at up to 50 ms intervals, and performs orderly shutdown on exit.
+///
+/// # Errors
+///
+/// Currently infallible; returns [`Result`] to match the frontend entry-point
+/// signature.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn run_headless(
     run_manager: RunManager,
@@ -304,6 +352,10 @@ pub fn run_headless(
     let exit_from_repl = frontend.exit_requested;
     tracing::info!("Headless mode stopping");
     frontend.on_shutdown();
+    // INVARIANT: Drop `frontend` (closing `stdin_rx` and `ack_tx`) before
+    // joining the REPL thread so it unblocks and restores terminal mode before
+    // `core.shutdown()` runs. Only join when the REPL itself requested exit; on
+    // Ctrl+C the thread may still be blocked inside `rl.readline`.
     drop(frontend);
     #[cfg(feature = "repl")]
     if exit_from_repl && let Some(handle) = repl_handle {
