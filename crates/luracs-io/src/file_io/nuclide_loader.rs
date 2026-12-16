@@ -631,4 +631,68 @@ mod tests {
             .remove("Energy (keV)");
         assert!(nuclide_from_json(&v, p).is_err());
     }
+
+    #[test]
+    fn test_match_glob_paths_and_wildcard_match() {
+        assert!(match_glob_paths("[unclosed").is_err());
+        assert!(match_glob_paths("").unwrap().is_empty());
+        assert!(match_glob_paths("/tmp/luracs_no_such_dir_xyz/*.json").unwrap().is_empty());
+        assert!(match_glob_paths("/tmp/luracs_no_such_file_xyz.json").unwrap().is_empty());
+
+        let dir = std::env::temp_dir().join(format!("luracs_glob_test_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("cs137.json");
+        let b = dir.join("co60.json");
+        let c = dir.join("notes.txt");
+        std::fs::write(&a, "{}").unwrap();
+        std::fs::write(&b, "{}").unwrap();
+        std::fs::write(&c, "hi").unwrap();
+
+        let pat = format!("{}/*.json", dir.display());
+        let matched = match_glob_paths(&pat).unwrap();
+        assert_eq!(matched, vec![b.clone(), a.clone()]);
+
+        let qpat = format!("{}/c?60.json", dir.display());
+        assert_eq!(match_glob_paths(&qpat).unwrap(), vec![b]);
+
+        assert!(wildcard_match("a*b*c", "axxxbyyyc"));
+        assert!(wildcard_match("a*b***", "ab"));
+        assert!(!wildcard_match("a*b", "ac"));
+        assert!(wildcard_match("???", "abc"));
+        assert!(!wildcard_match("???", "ab"));
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_wildcard_match_invariants(
+                prefix in "[a-z0-9]{0,6}",
+                mid in "[a-z0-9]{0,6}",
+                suffix in "[a-z0-9]{0,6}",
+            ) {
+                let text = format!("{prefix}{mid}{suffix}");
+                // Exact literal always matches itself
+                prop_assert!(wildcard_match(&text, &text));
+                // Star matches any middle segment
+                let pat = format!("{prefix}*{suffix}");
+                prop_assert!(wildcard_match(&pat, &text));
+                // Pure star matches anything
+                prop_assert!(wildcard_match("*", &text));
+                // Question marks matching length always match
+                let q: String = std::iter::repeat_n('?', text.len()).collect();
+                prop_assert!(wildcard_match(&q, &text));
+            }
+
+            #[test]
+            fn prop_wildcard_match_never_panics(pat in ".*", text in ".*") {
+                let _ = wildcard_match(&pat, &text);
+            }
+        }
+    }
 }

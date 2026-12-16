@@ -438,5 +438,44 @@ $ROI:
                 "case {case} should fail"
             );
         }
+
+        // Malformed $MEAS_TIM falls back to (None, None) rather than erroring.
+        let parsed = SpeParser::parse("$MEAS_TIM:\nnot_a_number\n$DATA:\n0 1\n1\n2\n", "m.spe".into()).unwrap();
+        assert_eq!(parsed.get_spectrum().unwrap().foreground.unwrap().live_time, 0.0);
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_spe_round_trip_counts_and_times(
+                counts in prop::collection::vec(0_u64..100_000_u64, 1..64),
+                live_s in 1_u32..10_000_u32,
+                extra_real_s in 0_u32..5_000_u32,
+            ) {
+                let real_s = live_s + extra_real_s;
+                let last = counts.len() - 1;
+                let mut text = format!("$MEAS_TIM:\n{live_s} {real_s}\n$DATA:\n0 {last}\n");
+                for &c in &counts {
+                    text.push_str(&format!("{c}\n"));
+                }
+                let parsed = SpeParser::parse(&text, "prop.spe".into()).unwrap();
+                let spec = parsed.get_spectrum().unwrap();
+                let fg = spec.foreground.unwrap();
+                prop_assert_eq!(spec.channels, counts.len());
+                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-9);
+                prop_assert!((fg.real_time.unwrap() - f64::from(real_s)).abs() < 1e-9);
+                for (i, &c) in counts.iter().enumerate() {
+                    prop_assert_eq!(fg.y_axis[i] as u64, c);
+                }
+            }
+
+            #[test]
+            fn prop_spe_parse_never_panics(content in ".*") {
+                drop(SpeParser::parse(&content, "fuzz.spe".into()));
+            }
+        }
     }
 }

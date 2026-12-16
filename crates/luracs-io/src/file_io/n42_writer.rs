@@ -929,11 +929,145 @@ mod tests {
     #[test]
     fn test_n42_writer_enum_helpers() {
         assert_eq!(fit_type_str(FitType::Gaussian), "Gaussian");
+        assert_eq!(fit_type_str(FitType::SkewedGaussian), "SkewedGaussian");
         assert_eq!(fit_type_str(FitType::None), "None");
         assert_eq!(bkg_type_str(BkgType::None), "None");
         assert_eq!(bkg_type_str(BkgType::Linear), "Linear");
         assert_eq!(bkg_type_str(BkgType::Quadratic), "Quadratic");
+        assert_eq!(bkg_type_str(BkgType::Stepped), "Stepped");
         assert_eq!(bool_py(true), "True");
         assert_eq!(bool_py(false), "False");
+    }
+
+    #[test]
+    fn test_write_n42_file_with_nuclide_roi_and_generic_remark() {
+        use crate::file_io::XmlParser;
+        use luracs_domain::Emission;
+        use luracs_numerics::Quantity;
+        use ndarray::Array1;
+
+        let dir = std::env::temp_dir().join(format!("luracs_n42_writer_test_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut spec = Spectrum::new(4, "WriterTest");
+        spec.set_foreground(
+            SpectrumData {
+                y_axis: Array1::from_vec(vec![10.0, 50.0, 20.0, 5.0]),
+                channels: 4,
+                total_counts: 85,
+                live_time: 10.0,
+                real_time: Some(11.0),
+                avg_dose_rate: Some(0.15),
+                avg_cps: Some(8.5),
+                start_date: None,
+                end_date: None,
+                spectrum_name: Some("fg".into()),
+                instrument: None,
+            },
+            None,
+        );
+        spec.apply_calibration(vec![2.0, 1.0]);
+        let em = Emission {
+            parent_nuclide: Some(iridium::NuclideId::from_name("Cs-137").unwrap()),
+            energy_kev: Some(Quantity::new(661.657, 0.003, luracs_domain::kev())),
+            intensity_percent: Some(Quantity::new(85.1, 0.2, luracs_domain::percent())),
+            r#type: Some(iridium::EmissionKind::Gamma),
+        };
+        let roi = Roi {
+            tag: "r1".into(),
+            alias: "Cs137".into(),
+            spectrum: "WriterTest".into(),
+            roi_bound: (1.0, 5.0),
+            region_bound: (0.0, 7.0),
+            fit_type: FitType::SkewedGaussian,
+            bkg_type: BkgType::Stepped,
+            bkg_est_channels: 2,
+            fit: None,
+            roi_counts: 85.0,
+            live_time: 10.0,
+            emission: Some(em),
+            meta: serde_json::Map::new(),
+            merge: false,
+            movable: true,
+            weighting: luracs_numerics::RoiWeighting::PoissonSigma,
+            owner_spectrum: None,
+        };
+        spec.set_roi(roi);
+
+        let stem = dir.join("spec_roundtrip");
+        write_n42_file(&spec, &stem).unwrap();
+        let parsed = XmlParser::open(stem.with_extension("xml"), false).unwrap();
+        let decoded = parsed.get_spectrum().unwrap();
+        assert_eq!(decoded.channels, 4);
+        assert_eq!(decoded.rois.len(), 1);
+        let r = decoded.rois.values().next().unwrap();
+        assert_eq!(
+            r.emission.as_ref().and_then(|e| e.parent_nuclide),
+            Some(iridium::NuclideId::from_name("Cs-137").unwrap())
+        );
+
+        let generic = GenericInstrument {
+            model: "HPGe-Remark".into(),
+            remark: "Factory calibrated".into(),
+            ..Default::default()
+        };
+        let g_stem = dir.join("gen_remark");
+        write_generic_instrument_xml(&generic, &g_stem).unwrap();
+        assert!(g_stem.with_extension("xml").exists());
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    mod prop_tests {
+        use super::*;
+        use crate::file_io::XmlParser;
+        use ndarray::Array1;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(24))]
+            #[test]
+            fn prop_n42_write_and_parse_round_trip(
+                counts in prop::collection::vec(0_u32..50_000_u32, 2..32),
+                live_s in 1_u32..10_000_u32,
+            ) {
+                let dir = std::env::temp_dir().join(format!(
+                    "luracs_n42_prop_{}_{}",
+                    std::process::id(),
+                    counts.len()
+                ));
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut spec = Spectrum::new(counts.len(), "PropN42");
+                let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+                spec.set_foreground(
+                    SpectrumData {
+                        y_axis: Array1::from_iter(counts.iter().map(|&c| f64::from(c))),
+                        channels: counts.len(),
+                        total_counts: total,
+                        live_time: f64::from(live_s),
+                        real_time: Some(f64::from(live_s)),
+                        avg_dose_rate: None,
+                        avg_cps: None,
+                        start_date: None,
+                        end_date: None,
+                        spectrum_name: None,
+                        instrument: None,
+                    },
+                    None,
+                );
+                let stem = dir.join("prop");
+                write_n42_file(&spec, &stem).unwrap();
+                let parsed = XmlParser::open(stem.with_extension("xml"), false).unwrap();
+                let decoded = parsed.get_spectrum().unwrap();
+                let fg = decoded.foreground.unwrap();
+                prop_assert_eq!(decoded.channels, counts.len());
+                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-6);
+                for (i, &c) in counts.iter().enumerate() {
+                    prop_assert!((fg.y_axis[i] - f64::from(c)).abs() < 1e-6);
+                }
+                drop(std::fs::remove_dir_all(&dir));
+            }
+        }
     }
 }

@@ -258,4 +258,33 @@ mod tests {
 
         drop(fs::remove_dir_all(&dir));
     }
+
+    #[test]
+    fn unzip_library_handles_explicit_directory_entries_and_unix_mode() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_lib_zip_dirs_{}",
+            std::process::id()
+        ));
+        drop(fs::remove_dir_all(&dir));
+        fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("with_dirs.zip");
+        let dst = dir.join("out");
+
+        {
+            let f = File::create(&zip_path).unwrap();
+            let mut zw = ZipWriter::new(f);
+            zw.add_directory("nested/empty_dir/", SimpleFileOptions::default())
+                .unwrap();
+            let opts = SimpleFileOptions::default().unix_permissions(0o644);
+            zw.start_file("nested/file.txt", opts).unwrap();
+            zw.write_all(b"hello").unwrap();
+            zw.finish().unwrap();
+        }
+
+        unzip_library(&zip_path, &dst).unwrap();
+        assert!(dst.join("nested/empty_dir").is_dir());
+        assert_eq!(fs::read_to_string(dst.join("nested/file.txt")).unwrap(), "hello");
+
+        drop(fs::remove_dir_all(&dir));
+    }
 }
