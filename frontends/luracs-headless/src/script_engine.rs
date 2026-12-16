@@ -2,7 +2,7 @@
 //!
 //! Uses `shlex` for shell-like tokenization and `clap` derive subcommands for
 //! declarative command, flag, and `help` parsing. Reads state strictly through
-//! `&AppCore` and emits imperative [`AppCommand`]s instead of mutating
+//! [`AppCore`] and emits imperative [`AppCommand`]s instead of mutating
 //! managers directly.
 
 use std::path::Path;
@@ -27,12 +27,16 @@ pub enum ScriptContext {
     GuiConsole,
 }
 
-/// Result of evaluating one command line or script file.
+/// Result of evaluating a single command line or script file.
 #[derive(Debug, Default)]
 pub struct ScriptOutput {
+    /// Output lines produced for display in the terminal or GUI console.
     pub lines: Vec<String>,
+    /// Core commands queued for dispatch to [`AppCore`] on the next tick.
     pub commands: Vec<AppCommand>,
+    /// Whether the evaluated command requested clearing the console output.
     pub clear_requested: bool,
+    /// Whether the evaluated command requested shutting down the application.
     pub exit_requested: bool,
 }
 
@@ -126,7 +130,7 @@ enum ConsoleCmd {
         /// Use logarithmic Y scale (log10)
         #[arg(long)]
         log: bool,
-        /// Plot counts per second (counts / live_time)
+        /// Plot counts per second (counts / live time)
         #[arg(long)]
         cps: bool,
     },
@@ -290,18 +294,23 @@ enum SpectrogramCmd {
     Close { db_name: String },
 }
 
-/// Snapshot of runtime `&AppCore` values used for tab completion.
+/// Snapshot of runtime [`AppCore`] identifiers used for tab completion.
 #[derive(Debug, Default, Clone)]
 pub struct CompletionSnapshot {
+    /// Connected device names reported by the run manager.
     pub devices: Vec<String>,
+    /// Sorted names of currently loaded spectra.
     pub spectra: Vec<String>,
+    /// Sorted tags of currently defined Regions of Interest (ROIs).
     pub rois: Vec<String>,
+    /// Sorted database names of currently open spectrograms.
     pub spectrograms: Vec<String>,
+    /// Available UI theme names from the theme registry, if configured.
     pub themes: Vec<String>,
 }
 
 impl CompletionSnapshot {
-    /// Capture current completion candidates from `&AppCore`.
+    /// Captures current completion candidates from [`AppCore`].
     #[must_use]
     pub fn from_core(core: &AppCore) -> Self {
         let mut spectra: Vec<String> = core
@@ -337,54 +346,95 @@ impl CompletionSnapshot {
     }
 }
 
-/// Typed CLI DSL and script-file evaluator for LuRaCs.
+/// Typed CLI DSL and script-file evaluator for `LuRaCs`.
+///
+/// Commands are parsed via `clap` and validated against the engine's
+/// [`ScriptContext`] so headless-only commands (such as terminal `plot`) and
+/// GUI-only commands (such as `theme`) are rejected in incompatible contexts.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_headless::{CompletionSnapshot, ScriptContext, ScriptEngine};
+///
+/// let engine = ScriptEngine::gui_console();
+/// assert_eq!(engine.context(), ScriptContext::GuiConsole);
+///
+/// let snapshot = CompletionSnapshot {
+///     devices: vec!["MockDet".into()],
+///     ..CompletionSnapshot::default()
+/// };
+/// assert_eq!(
+///     engine.complete_with("device disconnect M", &snapshot),
+///     vec!["device disconnect MockDet"]
+/// );
+/// ```
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ScriptEngine {
     context: ScriptContext,
 }
 
 impl ScriptEngine {
-    /// Create a [`ScriptEngine`] defaulting to [`ScriptContext::Headless`].
+    /// Creates a [`ScriptEngine`] defaulting to [`ScriptContext::Headless`].
     #[must_use]
     pub const fn new() -> Self {
         Self::with_context(ScriptContext::Headless)
     }
 
-    /// Create a [`ScriptEngine`] for headless CLI execution.
+    /// Creates a [`ScriptEngine`] for headless CLI execution.
     #[must_use]
     pub const fn headless() -> Self {
         Self::with_context(ScriptContext::Headless)
     }
 
-    /// Create a [`ScriptEngine`] for the embedded GUI console tab.
+    /// Creates a [`ScriptEngine`] for the embedded GUI console tab.
     #[must_use]
     pub const fn gui_console() -> Self {
         Self::with_context(ScriptContext::GuiConsole)
     }
 
-    /// Create a [`ScriptEngine`] bound to a specific [`ScriptContext`].
+    /// Creates a [`ScriptEngine`] bound to a specific [`ScriptContext`].
     #[must_use]
     pub const fn with_context(context: ScriptContext) -> Self {
         Self { context }
     }
 
-    /// Return the [`ScriptContext`] this engine evaluates under.
+    /// Returns the [`ScriptContext`] this engine evaluates under.
     #[must_use]
     pub const fn context(&self) -> ScriptContext {
         self.context
     }
 
-    /// Evaluate a single input line against `&AppCore`.
+    /// Evaluates a single input line against [`AppCore`].
+    ///
+    /// Parse errors, usage help, and context mismatches are reported in
+    /// [`ScriptOutput::lines`] without queueing commands. Nested `exec` script
+    /// files are bounded to a maximum recursion depth of 8.
     pub fn eval(&self, line: &str, core: &AppCore) -> ScriptOutput {
         self.eval_with_depth(line, core, 0)
     }
 
-    /// Return matching command, subcommand, flag, or runtime argument completions for `prefix`.
+    /// Returns matching command, subcommand, flag, or runtime argument completions for `prefix`.
     pub fn complete(&self, prefix: &str, core: &AppCore) -> Vec<String> {
         self.complete_with(prefix, &CompletionSnapshot::from_core(core))
     }
 
-    /// Return matching completions for `prefix` using a pre-captured [`CompletionSnapshot`].
+    /// Returns matching completions for `prefix` using a pre-captured [`CompletionSnapshot`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_headless::{CompletionSnapshot, ScriptEngine};
+    ///
+    /// let engine = ScriptEngine::headless();
+    /// let snapshot = CompletionSnapshot {
+    ///     spectra: vec!["Cs137".into()],
+    ///     ..CompletionSnapshot::default()
+    /// };
+    ///
+    /// let matches = engine.complete_with("plot Cs", &snapshot);
+    /// assert_eq!(matches, vec!["plot Cs137"]);
+    /// ```
     pub fn complete_with(&self, prefix: &str, snapshot: &CompletionSnapshot) -> Vec<String> {
         let trimmed = prefix.trim_start();
         let has_trailing_space = prefix.ends_with(' ');
@@ -606,7 +656,22 @@ impl ScriptEngine {
     }
 }
 
-/// Shell-like tokenizer backed by `shlex`, supporting quotes, escapes, and `#` comments.
+/// Splits a command line into shell-like tokens, stripping unquoted `#` comments.
+///
+/// # Errors
+///
+/// Returns `Err` if `line` contains an unclosed quote or a trailing backslash
+/// escape sequence.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_headless::script_engine::tokenize;
+///
+/// let tokens = tokenize(r#"roi add 600 720 --alias "Cs 137" # photopeak"#)?;
+/// assert_eq!(tokens, vec!["roi", "add", "600", "720", "--alias", "Cs 137"]);
+/// # Ok::<(), String>(())
+/// ```
 pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
     let stripped = strip_unquoted_comment(line);
     shlex::split(stripped).ok_or_else(|| "unclosed quote or trailing backslash".to_string())

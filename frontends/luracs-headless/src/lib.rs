@@ -1,3 +1,32 @@
+//! Headless CLI frontend and typed command/script engine for `LuRaCs`.
+//!
+//! This crate provides:
+//! - [`run_headless`]: the non-GUI event loop reading commands from stdin or an
+//!   interactive REPL and driving [`AppCore`].
+//! - [`ScriptEngine`], [`ScriptContext`], [`ScriptOutput`], and
+//!   [`CompletionSnapshot`]: the shared command parser, evaluator, and
+//!   tab-completion engine also embedded in the GUI console.
+//!
+//! # Feature flags
+//!
+//! - `repl`: enables interactive line editing, command history, and tab
+//!   completion via `rustyline` when stdin is a terminal. Without this feature
+//!   (or when stdin is piped), input is read line-by-line from standard input.
+//!
+//! # Examples
+//!
+//! ```
+//! use luracs_headless::{CompletionSnapshot, ScriptEngine};
+//!
+//! let engine = ScriptEngine::headless();
+//! let snapshot = CompletionSnapshot {
+//!     rois: vec!["ROI_0".into()],
+//!     ..CompletionSnapshot::default()
+//! };
+//!
+//! assert_eq!(engine.complete_with("roi fit R", &snapshot), vec!["roi fit ROI_0"]);
+//! ```
+
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 #![allow(missing_debug_implementations)]
@@ -228,7 +257,16 @@ fn spawn_plain_stdin_thread(stdin_tx: std::sync::mpsc::Sender<StdinInput>) {
     });
 }
 
-/// Installs a process-wide Ctrl+C handler and runs the headless event loop until it fires.
+/// Runs the headless event loop until an `exit` command, stdin EOF, or Ctrl+C.
+///
+/// When built with the `repl` feature and attached to a terminal, starts an
+/// interactive `rustyline` prompt with tab completion; otherwise reads plain
+/// newline-delimited commands from stdin.
+///
+/// # Errors
+///
+/// Currently always returns `Ok(())` after orderly shutdown; the `Result`
+/// signature matches the frontend entry-point contract shared with the GUI.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn run_headless(
     run_manager: RunManager,

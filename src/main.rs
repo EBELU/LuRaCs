@@ -6,11 +6,6 @@
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 #![allow(unfulfilled_lint_expectations, reason = "I know what I want")]
-// === Style and Philosophy ===
-// #![warn(clippy::arithmetic_side_effects)]
-// #![warn(clippy::shadow_reuse, clippy::shadow_same, clippy::shadow_unrelated)]
-// #![warn(clippy::indexing_slicing)]
-// === Allowed stylistic choices ===
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 #![expect(
     clippy::missing_docs_in_private_items,
@@ -24,11 +19,6 @@
     clippy::unseparated_literal_suffix,
     reason = "self-imposed style choice"
 )]
-// #![expect(
-//     clippy::missing_trait_methods,
-//     reason = "self-imposed: allow partial trait implementations"
-// )]
-// #![expect(dead_code, reason = "self-imposed: allow staged development")]
 #![expect(
     clippy::implicit_return,
     reason = "self-imposed: prefer explicit returns for clarity"
@@ -90,32 +80,19 @@
 #![expect(clippy::float_arithmetic, reason = "Allow float ops")]
 #![expect(clippy::expect_used, reason = "Allow float ops")]
 
-//! LuRaCs entry point.
+//! `LuRaCs` binary entry point and startup bootstrap.
 //!
-//! Bootstrap sequence:
-//!
-//! 1. Parse CLI (`--headless`, `--debug`).
-//! 2. Initialise logging with an in-memory ring buffer.
-//! 3. Load settings from disk (missing file → defaults).
-//! 4. Construct `RunManager`, `SpectrumManager`, `IoManager`, `ThemeManager`.
-//! 5. Run the file indexer once and dispatch discovered instruments to the
-//!    libraries (startup discovery).
-//! 6. Either:
-//!    - GUI: `eframe::run_native` with `EguiApp` (shutdown via `on_exit`).
-//!    - Headless: a tokio poll loop until Ctrl+C (shutdown inline).
-//!
-//! ## Splash screen
-//!
-//! Python has a `QSplashScreen` because building the Qt window is slow.
-//! eframe shows the window on the first frame, so a splash would be a
-//! visual delay, not a cover for delay. Not implemented; add a deferred
-//! viewport later if branding matters.
-//!
-//! ## Not ported here
-//!
-//! - `parse_cli_args(win, script_engine)` — script-engine commands. Not
-//!   relevant without the script engine.
-//! - `ascii_art.logo(...)` welcome banner — cosmetic. Add later if wanted.
+//! Startup sequence:
+//! 1. Install the default `rustls` (`aws-lc-rs`) crypto provider and parse CLI flags.
+//! 2. Initialize `tracing` logging with an in-memory ring buffer.
+//! 3. Load per-user settings from disk (falling back to defaults on first run).
+//! 4. Construct core managers (`RunManager`, `SpectrumManager`, `RoiManager`,
+//!    `SpectrogramManager`, `IoManager`).
+//! 5. Run startup file indexing and load indexed instruments.
+//! 6. Dispatch startup CLI flags (`--debug`, `--bluetooth`, `--usb`, `--network`,
+//!    `--roi`, `--serial-gps`, etc.).
+//! 7. Delegate to either `luracs_headless::run_headless` (`--headless`) or
+//!    `luracs_egui::run_gui` (default desktop GUI).
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -125,10 +102,6 @@ use clap::Parser;
 
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, NewRoi, RunManager, SpectrogramManager, SpectrumManager};
-
-// ---------------------------------------------------------------------------
-// CLI
-// ---------------------------------------------------------------------------
 
 #[derive(Parser, Debug)]
 #[command(name = "LuRaCs", version = env!("CARGO_PKG_VERSION"))]
@@ -159,7 +132,7 @@ struct Cli {
     #[arg(long, alias = "import_rois")]
     import_rois: Option<PathBuf>,
 
-    /// `-roi <lower> <upper>`, repeatable.
+    /// Region of Interest bounds (`--roi <LOWER> <UPPER>`), repeatable.
     #[arg(long = "roi", num_args = 2, value_names = ["LOWER", "UPPER"], action = clap::ArgAction::Append)]
     roi: Option<Vec<f64>>,
 
@@ -196,7 +169,7 @@ fn dispatch_cli_args(
         let devices = luracs_core::scan_usb_devices();
         tracing::info!(count = devices.len(), "--usb: scanned USB devices");
         for dev in devices {
-            // Match by product name against registered wrapper types…
+            // TODO(cli): match by product name against registered wrapper types.
             tracing::debug!(?dev, "USB device found");
         }
     }
@@ -211,7 +184,7 @@ fn dispatch_cli_args(
     if let Some(paths) = &cli.import_spectrum {
         for path in paths {
             if path.is_file() {
-                // io_manager.importer.parse_spectrum(path) → spectrum_manager.import_spectrum(...)
+                // TODO(cli): dispatch via IoManager to SpectrumManager::import_spectrum.
                 tracing::info!(path = %path.display(), "--import_spectrum: dispatch via IoManager");
             } else {
                 tracing::warn!(path = %path.display(), "--import_spectrum: path is not a file, skipping");
@@ -239,17 +212,12 @@ fn dispatch_cli_args(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
-
-// Process entry point: installs global logging/crypto and launches the GUI or headless loop.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Install the process-wide rustls crypto provider before any TLS client initializes.
     drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let cli = Cli::parse();
 
-    // --- 1. Logging ---
     let log_buffer = luracs_core::logging::init_logging(cli.debug)?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -257,10 +225,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "LuRaCs starting"
     );
 
-    // --- 2. Settings ---
     let shared_settings = load_settings(cli.headless)?;
 
-    // --- 4. Managers ---
     let (mut run_manager, spectrum_manager, mut roi_manager, spectrogram_manager, mut io_manager) = {
         let s = shared_settings.read_settings();
         (
@@ -272,14 +238,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     };
 
-    // --- 5. Startup file discovery ---
     io_manager.file_index.run_index_all();
     io_manager.load_indexed_instruments();
 
-    // --- 6. CLI argument dispatch (was Python's `parse_cli_args` after startup) ---
     dispatch_cli_args(&cli, &shared_settings, &mut run_manager, &mut roi_manager)?;
 
-    // --- 8. Delegate to UI or headless ---
     if cli.headless {
         luracs_headless::run_headless(
             run_manager,
@@ -311,11 +274,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Bootstrap helpers
-// ---------------------------------------------------------------------------
-
-// Reads/creates the real per-user settings under $HOME.
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn load_settings(headless: bool) -> Result<SharedSettings, Box<dyn std::error::Error>> {
     let mut settings = Settings::new()?;
