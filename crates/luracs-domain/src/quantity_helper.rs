@@ -62,6 +62,8 @@ pub mod quantity_repr {
 
         /// Reconstructs a [`Quantity`] with the supplied `unit`.
         pub fn into_quantity(self, unit: luracs_numerics::Unit) -> Quantity {
+            // NOTE: Persisted `{ mean, std_dev }` omits the unit and covariance links;
+            // the field's serde adapter re-attaches its fixed physical unit on load.
             Quantity::new(self.mean, self.std_dev, unit)
         }
     }

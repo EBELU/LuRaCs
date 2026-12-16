@@ -37,6 +37,7 @@ pub struct GenericInstrument {
     pub resolution_e_points: Option<Vec<f64>>,
 
     /// Measured FWHM values at [`Self::resolution_e_points`], each carrying its own uncertainty.
+    // NOTE: Serialized as dimensionless because FWHM may be stored in `keV` or channels.
     #[serde(with = "opt_vec_quantity_serde::dimensionless")]
     pub resolution_fwhm_points: Option<Vec<Quantity>>,
 
@@ -67,6 +68,7 @@ pub struct GenericInstrument {
     /// Detector response matrix mapping incident photon energies to channel responses.
     pub response_matrix: Option<Array2<f64>>,
     /// Expected `[rows, cols]` dimensions of [`Self::response_matrix`].
+    // INVARIANT: When both are `Some`, `response_matrix_shape` matches `[rows, cols]` of `response_matrix`.
     pub response_matrix_shape: Option<[usize; 2]>,
 
     /// Free-text notes about the instrument template.
@@ -103,6 +105,8 @@ pub struct UniqueInstrument {
     pub calibration_date: Option<jiff::ZonedDateTime>,
 
     /// Underlying detector model properties inherited from a [`GenericInstrument`].
+    // NOTE: Flattened into the top-level JSON object for legacy schema compatibility;
+    // field names on `UniqueInstrument` must not collide with `GenericInstrument`.
     #[serde(flatten)]
     pub generic: GenericInstrument,
 }

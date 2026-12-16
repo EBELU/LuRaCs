@@ -57,6 +57,7 @@ pub fn from_unix_secs_f64(secs: f64) -> Option<ZonedDateTime> {
         return None;
     }
     let nanos = (secs * 1e9).round();
+    // NOTE: Guard against `f64`-to-integer saturation and extreme timestamps (~±285 yr from epoch).
     if nanos.abs() >= 9.0e18 {
         return None;
     }
@@ -129,12 +130,16 @@ pub fn parse_lenient_in(text: &str, default_tz: &TimeZone) -> Option<ZonedDateTi
     if s.is_empty() {
         return None;
     }
+    // NOTE: Try RFC 9557 / IANA-annotated parsing first so named zones survive round-trips,
+    // then fall back to `Pieces` for bare RFC 3339 offsets, legacy `Z`, and naive timestamps.
     if let Ok(zdt) = ZonedDateTime::from_str(s) {
         return Some(zdt);
     }
     let pieces = Pieces::parse(s).ok()?;
     let time = pieces.time().unwrap_or(jiff::civil::Time::midnight());
     let civil = pieces.date().to_datetime(time);
+    // NOTE: Preserve explicit numeric offsets as fixed zones; only zone-less inputs
+    // fall back to `default_tz` (UTC for persisted files, system TZ for UI input).
     let tz = pieces.offset().map_or_else(
         || default_tz.clone(),
         |off| TimeZone::fixed(off.to_numeric_offset()),
@@ -298,7 +303,6 @@ mod tests {
         assert_eq!(again.a, w.a);
         assert_eq!(again.c, w.c);
 
-        // Also cover Some(dt) in serde_zoned::optional and invalid string error path.
         let with_opt = r#"{"a":"2024-01-02T03:04:05Z","b":"2024-01-02T03:04:05+02:00","c":[]}"#;
         let w2: W = serde_json::from_str(with_opt).unwrap();
         assert!(w2.b.is_some());

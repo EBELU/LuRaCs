@@ -235,6 +235,8 @@ impl<'a> NuclideView<'a> {
                 .emissions
                 .iter()
                 .filter_map(|em| {
+                    // NOTE: Skip placeholder entries lacking an energy; missing intensity
+                    // defaults to exact `0.0 %`.
                     let e = em.energy_kev.as_ref()?;
                     let i = em.intensity_percent.as_ref();
                     Some(EmissionSummary {
@@ -355,7 +357,6 @@ mod tests {
         let _ = view.has_emission_kind(EmissionKind::BetaMinus);
         assert!(!view.daughters().is_empty());
 
-        // Also check an embedded nuclide with photon emissions (Ba-137m).
         let ba137m = NuclideId::from_name("Ba-137m").unwrap();
         let ba_view = NuclideView::Embedded(iridium::DecayDb::all().get(ba137m).unwrap());
         assert!(ba_view.has_photons());

@@ -37,6 +37,8 @@ pub enum RoiInteraction {
         initial_bound: (f64, f64),
     },
     /// User is Shift+dragging on the plot to create a new ROI.
+    // NOTE: `start_x` and `current_x` may be unordered during a right-to-left drag
+    // and are normalized to `[lo, hi]` on release.
     Creating {
         /// Anchor x-coordinate where the drag started.
         start_x: f64,
@@ -116,6 +118,8 @@ impl RoiEditDraft {
 
     /// Commits the staged draft fields back into `r`.
     pub fn apply_to(self, r: &mut Roi) {
+        // NOTE: Leaves `region_bound` and `fit` untouched; the caller recomputes
+        // the fitting region and triggers a refit after applying edits.
         r.alias = self.alias;
         r.roi_bound = self.roi_bound;
         r.fit_type = self.fit_type;

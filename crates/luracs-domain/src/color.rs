@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Unmultiplied 8-bit sRGBA color independent of any UI toolkit.
+// NOTE: Derived `Default` yields `Color::TRANSPARENT` (`a == 0`), not opaque black.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Color {
     /// Red channel intensity (`0..=255`).

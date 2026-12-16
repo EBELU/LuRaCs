@@ -28,6 +28,8 @@ pub struct GroundMeasurement {
     pub mean_dose_rate: f64,
 
     /// End timestamps for each time-series interval.
+    // INVARIANT: `stop_timestamps`, `count_rate_data`, `dose_rate_data`, and `rate_axis`
+    // are parallel time-series vectors of equal length.
     #[serde(with = "crate::datetime::serde_zoned::vec")]
     pub stop_timestamps: Vec<jiff::ZonedDateTime>,
     /// Time-series count rate samples in `counts/s`.

@@ -46,6 +46,7 @@ pub fn convert_background_to_spectrum(original: Spectrum) -> Spectrum {
 
     let mut new_spectrum = original.clone();
 
+    // NOTE: Retains the original foreground color, ROIs, and calibration; only the data payload is promoted.
     new_spectrum.foreground = original.background;
     new_spectrum.background = None;
 

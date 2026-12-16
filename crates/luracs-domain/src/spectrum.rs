@@ -116,6 +116,8 @@ impl Spectrum {
     ///
     /// Panics if `spectrum.channels != self.channels`.
     pub fn set_foreground(&mut self, mut spectrum: SpectrumData, color: Option<Color>) {
+        // INVARIANT: `x_axis`, `foreground.y_axis`, and `background.y_axis` must all
+        // have length `self.channels` so element-wise operations (e.g., `fg - bg`) match.
         assert_eq!(
             spectrum.channels, self.channels,
             "Number of channels in foreground does not match: {} vs {}",
@@ -176,6 +178,8 @@ impl Spectrum {
             Array1::from_iter((0..self.channels).map(|i| polyval(&coefficients, i as f64)));
 
         let len = coefficients.len();
+        // INVARIANT: `coefficients` are ordered descending (`[a_n, ..., a_1, a_0]`),
+        // so the identity map `E(ch) = ch` has `a_0 == 0`, `a_1 == 1`, and higher terms `0`.
         let is_identity = len >= 2
             && coefficients[len - 1] == 0.0
             && coefficients[len - 2] == 1.0
@@ -205,6 +209,8 @@ impl Spectrum {
         };
 
         if log {
+            // NOTE: Map non-positive values to `NaN` (not `-inf`) so log-scale plots
+            // leave gaps instead of distorting y-axis auto-ranging.
             Some(y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
         } else {
             Some(y_data)
@@ -245,9 +251,13 @@ impl Spectrum {
         self.foreground.as_ref()?;
 
         if self.background.is_none() {
+            // NOTE: Missing background intentionally falls back to linear foreground CPS
+            // (ignoring `log`).
             return self.get_foreground(false, true);
         }
 
+        // NOTE: Subtract in CPS so foreground and background with differing live times
+        // remain comparable before optional log10 scaling.
         let fg = self.get_foreground(false, true)?;
         let bg = self.get_background(false, true)?;
         let data = fg - bg;
@@ -299,6 +309,8 @@ impl Spectrum {
         let channels: Vec<f64> = (0..self.channels).map(|i| i as f64).collect();
         let energies: Vec<f64> = channels.iter().map(|&ch| polyval(coeffs, ch)).collect();
 
+        // INVARIANT: `interp` binary-searches `energies` (requiring monotonic non-decreasing
+        // calibration) and clamps out-of-range inputs to `[0, channels - 1]`; `as usize` truncates.
         interp(e_kev, &energies, &channels) as usize
     }
 }

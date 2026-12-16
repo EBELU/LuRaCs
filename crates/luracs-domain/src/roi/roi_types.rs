@@ -17,6 +17,7 @@ pub struct Roi {
     /// Name of the spectrum this ROI belongs to.
     pub spectrum: String,
     /// Peak integration bounds `(lower, upper)` in x-axis units (channel or `keV`).
+    // INVARIANT: `lower <= upper`, in the parent spectrum's x-axis unit (`keV` if calibrated, else raw channels).
     pub roi_bound: (f64, f64),
     /// Extended fitting region bounds `(lower, upper)` in x-axis units (channel or `keV`).
     pub region_bound: (f64, f64),
@@ -181,6 +182,8 @@ impl Roi {
     /// assert_eq!(roi.get_count_data(CountField::Mu, false), None);
     /// ```
     pub fn get_count_data(&self, field: CountField, cps: bool) -> Option<f64> {
+        // NOTE: Reject `cps` when `live_time == 0.0` even for non-count fields (e.g. `Mu`, `Fwhm`)
+        // so callers receive a uniform invalid-rate signal.
         if cps && self.live_time == 0.0 {
             return None;
         }
