@@ -19,10 +19,6 @@ use luracs_domain::{
 };
 use luracs_numerics::{BkgType, FitType, compress_spectrum, encode_base64};
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 const NS: &str = "http://physics.nist.gov/N42/2011/N42";
 const MY: &str = "https://example.com/n42/extensions";
 
@@ -313,7 +309,6 @@ impl<'a> N42Writer<'a> {
             .attr("n42DocUUID", uuid)
             .attr("n42DocDateTime", now);
 
-        // --- Preamble ---
         append_text(
             &mut root,
             "RadInstrumentDataCreatorName",
@@ -343,12 +338,10 @@ impl<'a> N42Writer<'a> {
         );
         root.push(rad_info);
 
-        // --- Spectrum ---
         if self.opts.export_spectrum {
             self.write_spectrum_section(&mut root)?;
         }
 
-        // --- Extensions ---
         let mut extension: Option<XmlNode> = None;
 
         if self.opts.export_rois && !self.spectrum.rois.is_empty() {
@@ -415,8 +408,7 @@ impl<'a> N42Writer<'a> {
             && let Some(coeffs) = &s.calibration_coefficients
         {
             let mut energy_cal = XmlNode::new("EnergyCalibration").attr("id", "EnergyCal0");
-            // Reverse: Spectrum stores highest-degree-first; N42 wants
-            // lowest-degree-first.
+            // NOTE: Spectrum stores highest-degree-first; N42 requires lowest-degree-first.
             let reversed: Vec<f64> = coeffs.iter().rev().copied().collect();
             append_text(
                 &mut energy_cal,
@@ -441,23 +433,19 @@ impl<'a> N42Writer<'a> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// RadMeasurement / Spectrum
-// ---------------------------------------------------------------------------
-
 fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec_id: &str) {
     let mut rad = XmlNode::new("RadMeasurement").attr("id", spec_id);
 
     append_text(&mut rad, "MeasurementClassCode", XmlValue::scalar(kind));
 
-    // StartDateTime is always present; empty text when start_date is None.
+    // NOTE: StartDateTime is always emitted; empty text when `start_date` is None.
     let start_text = data
         .start_date
         .as_ref()
         .map_or_else(String::new, datetime::to_rfc3339);
     append_text(&mut rad, "StartDateTime", XmlValue::scalar(start_text));
 
-    // Omit RealTimeDuration when zero (unavailable).
+    // NOTE: Omit RealTimeDuration when zero (unavailable).
     if let Some(rt) = data.real_time
         && rt != 0.0
     {
@@ -496,10 +484,6 @@ fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec
     root.push(rad);
 }
 
-// ---------------------------------------------------------------------------
-// ROI / Peaks extension
-// ---------------------------------------------------------------------------
-
 fn write_roi_data(rois: &std::collections::HashMap<String, Roi>, peaks_section: &mut XmlNode) {
     append_text(
         peaks_section,
@@ -519,7 +503,6 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
         .attr("spectrum_ref", roi.spectrum.clone())
         .attr("version", "1");
 
-    // --- Continuum ---
     let mut continuum = XmlNode::new("PeakContinuum")
         .attr("merge", bool_py(meta_bool(&roi.meta, "merge", true)))
         .attr("movable", bool_py(meta_bool(&roi.meta, "movable", true)))
@@ -546,7 +529,6 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
     );
     peak.push(continuum);
 
-    // --- Fit type / background type ---
     append_text_attrs(
         &mut peak,
         "Fit",
@@ -565,7 +547,6 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
         XmlValue::scalar(bkg_type_str(roi.bkg_type)),
     );
 
-    // --- Fit results ---
     if let Some(fit) = &roi.fit {
         let mut p = XmlNode::new("Peak");
 
@@ -599,13 +580,12 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
         );
         append_text(&mut p, "NetCounts", XmlValue::floats([fit.n, fit.n_err]));
         append_text(&mut p, "BkgCounts", XmlValue::floats([fit.b, fit.b_err]));
-        // BUG preserved from Python: GrossCounts carries B_err, not G_err.
+        // NOTE: Legacy compatibility quirk: GrossCounts carries `b_err` rather than `g_err`.
         append_text(&mut p, "GrossCounts", XmlValue::floats([fit.g, fit.b_err]));
 
         peak.push(p);
     }
 
-    // --- Nuclide ---
     if let Some(em) = &roi.emission
         && let Some(nuclide_id) = &em.parent_nuclide
     {
@@ -642,10 +622,6 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
 
     parent.push(peak);
 }
-
-// ---------------------------------------------------------------------------
-// Instrument extension
-// ---------------------------------------------------------------------------
 
 /// Writes a standalone stub N42 XML file containing only a [`GenericInstrument`].
 ///
@@ -688,7 +664,6 @@ pub fn write_generic_instrument_xml(
 fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N42Result<()> {
     let mut section = XmlNode::new("Instrument").attr("generic_instrument", "false");
 
-    // --- Basic info ---
     append_text(
         &mut section,
         "Name",
@@ -696,7 +671,6 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
     );
     write_generic_instrument_fields(instrument, &mut section)?;
 
-    // --- Calibration (UniqueInstrument only) ---
     if let Some(coeffs) = &instrument.calibration_coefficients {
         let mut cal = XmlNode::new("Calibration");
         append_text(
@@ -933,15 +907,11 @@ fn write_instrument_response_matrix(
 }
 
 fn encode_response_matrix(matrix: &Array2<f64>) -> N42Result<String> {
-    // Flatten row-major, cast to u32, compress, base64.
+    // NOTE: Flatten row-major to u32, zlib-compress, and base64-encode to match `compression="Base64-zLib"`.
     let flat: Vec<u32> = matrix.iter().map(|&v| v as u32).collect();
     let compressed = compress_spectrum(&flat).map_err(|e| N42Error::Codec(e.to_string()))?;
     Ok(encode_base64(&compressed))
 }
-
-// ---------------------------------------------------------------------------
-// Coupled points helper
-// ---------------------------------------------------------------------------
 
 fn write_coupled_points(
     parent: &mut XmlNode,
@@ -949,6 +919,7 @@ fn write_coupled_points(
     column_names: &[&str],
     columns: &[Vec<String>],
 ) {
+    // INVARIANT: Truncate to the shortest column so mismatched input vectors cannot index out of bounds.
     let n = columns.iter().map(Vec::len).min().unwrap_or(0);
     for i in 0..n {
         let mut dp = XmlNode::new(point_name);
@@ -958,10 +929,6 @@ fn write_coupled_points(
         parent.push(dp);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Enum / meta helpers
-// ---------------------------------------------------------------------------
 
 fn fit_type_str(t: FitType) -> String {
     match t {

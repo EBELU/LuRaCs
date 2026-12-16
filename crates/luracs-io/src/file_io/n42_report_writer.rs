@@ -81,14 +81,13 @@ impl<'a> N42ReportWriter<'a> {
     fn write_measurement_report(&self, ext: &mut XmlNode) {
         let mut branch = XmlNode::new("MeasurementReport");
 
-        // Unprefixed <Date> inherits the root default N42 namespace.
+        // NOTE: Unprefixed `<Date>` inherits the root default N42 namespace.
         append_text(
             &mut branch,
             "Date",
             XmlValue::scalar(py_isoformat(&self.report.date)),
         );
 
-        // --- MetaData ---
         let mut meta = XmlNode::new("MetaData");
         append_text(
             &mut meta,
@@ -133,8 +132,7 @@ impl<'a> N42ReportWriter<'a> {
         );
         branch.push(meta);
 
-        // --- Foreground / Background ---
-        // Omit a measurement section when its start_time is absent.
+        // NOTE: Omit a measurement section when its `start_time` is absent.
         for (name, data) in [
             ("Foreground", &self.report.fg_measurement),
             ("Background", &self.report.bg_measurement),
@@ -198,10 +196,6 @@ fn write_ground_measurement(branch: &mut XmlNode, name: &str, data: &GroundMeasu
     branch.push(sec);
 }
 
-// ---------------------------------------------------------------------------
-// Python-compatible formatting helpers
-// ---------------------------------------------------------------------------
-
 /// `datetime.isoformat()` for an aware datetime: `"2024-01-01T00:00:00+01:00"` (offset preserved).
 fn py_isoformat(dt: &ZonedDateTime) -> String {
     datetime::to_rfc3339(dt)
@@ -240,10 +234,6 @@ fn py_list_dt(items: &[ZonedDateTime]) -> String {
             .join(", ")
     )
 }
-
-// ---------------------------------------------------------------------------
-// Text report (embedded as an XML comment)
-// ---------------------------------------------------------------------------
 
 fn format_text_report(r: &MeasurementReport) -> String {
     format!(

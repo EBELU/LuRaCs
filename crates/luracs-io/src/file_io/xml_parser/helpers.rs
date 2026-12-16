@@ -13,6 +13,8 @@ use luracs_domain::{Emission, SpectrumData, kev, percent};
 
 use super::{DHS, N42};
 
+// NOTE: Some vendor exports (e.g. Raysid) emit `<DHS:...>` or `<n42:...>` tags without
+// declaring those namespace prefixes on `<RadInstrumentData>`, which `roxmltree` rejects.
 pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
     let mut extra = String::new();
     if xml.contains("<DHS:") && !xml.contains("xmlns:DHS") {
@@ -35,10 +37,6 @@ pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Text / attribute helpers
-// ---------------------------------------------------------------------------
 
 pub(super) fn child<'a, 'input>(
     node: Node<'a, 'input>,
@@ -182,10 +180,6 @@ pub(super) fn build_spectrum(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Format-specific helpers
-// ---------------------------------------------------------------------------
-
 pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Option<&str>) {
     if let Some(s) = value {
         match str_to_bool(s) {
@@ -258,6 +252,8 @@ pub(super) fn descendant_no_ns<'a>(node: Node<'a, '_>, local: &'a str) -> Option
         .map(String::from)
 }
 
+// INVARIANT: N42 `CountedZeroes` encodes each zero run as a `(0, count)` pair;
+// a trailing lone `0` without a following count is preserved literally.
 pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
     let mut result: Vec<f64> = Vec::new();
     let mut i = 0;

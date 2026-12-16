@@ -101,6 +101,8 @@ impl TkaParser {
     pub fn parse(content: &str, name: String) -> Result<Self, TkaParseError> {
         let mut lines = content.lines();
 
+        // NOTE: Canberra TKA reserves lines 1–2 for live/real time in seconds;
+        // channel 0 begins on line 3.
         let live_raw = lines.next().ok_or_else(|| TkaParseError::MissingLine {
             file: name.clone(),
             what: "live time (line 1)",

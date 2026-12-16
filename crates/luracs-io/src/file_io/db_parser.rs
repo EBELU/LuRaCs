@@ -121,10 +121,6 @@ pub struct DbDataColumns {
     pub meta: Vec<JsonValue>,
 }
 
-// ---------------------------------------------------------------------------
-// Row shape used between rusqlite and the column builder
-// ---------------------------------------------------------------------------
-
 struct SpectrogramRow {
     timestamp: f64,
     avg_cps: f64,
@@ -138,7 +134,7 @@ struct SpectrogramRow {
 
 /// Reader for SQLite spectrogram and spectrum-log databases.
 pub struct DbParser {
-    // `Option` allows `close()` to drop the underlying SQLite handle early.
+    // NOTE: `Option` allows `close()` to drop the underlying SQLite handle early.
     connection: Option<Connection>,
     channels: usize,
 }
@@ -341,6 +337,8 @@ impl DbParser {
         for r in iter {
             rows.push(r?);
         }
+        // INVARIANT: Query selects the newest rows via `ORDER BY timestamp DESC LIMIT ?`;
+        // reverse so callers always receive chronological order.
         rows.reverse();
         self.rows_to_datacolumns(rows)
     }
@@ -368,7 +366,7 @@ impl DbParser {
             timestamps.push(r.timestamp);
             timestamps_datetime.push(dt);
 
-            // Sensor values are stored in milli-units; 0 encodes an unknown reading -> NaN.
+            // NOTE: Sensor values are stored in milli-units; 0 encodes an unknown reading -> NaN.
             temperatures.push(match r.temperature {
                 Some(t) if t != 0.0 => (t / 1000.0) as f32,
                 _ => f32::NAN,
@@ -385,6 +383,7 @@ impl DbParser {
             let counts = decompress_spectrum(&r.spectrum_blob, ch)?;
             spectra_flat.extend(counts.into_iter().map(|v| v as i32));
 
+            // NOTE: The `meta` column stores zlib-compressed UTF-8 JSON; NULL or empty blobs default to `{}`.
             let meta_value = match r.meta_blob {
                 Some(blob) if !blob.is_empty() => {
                     let mut decoder = ZlibDecoder::new(&blob[..]);

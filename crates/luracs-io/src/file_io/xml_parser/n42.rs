@@ -22,7 +22,7 @@ impl XmlParser {
         meta_only: bool,
     ) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
-        // Derive the N42 namespace from the root element so N42-2006, N42-2011,
+        // NOTE: Derive the N42 namespace from the root element so N42-2006, N42-2011,
         // N42-2012 (e.g. InterSpec/ORTEC/Mirion), and N42-2020 all parse cleanly.
         let n42 = root.tag_name().namespace();
 
@@ -38,6 +38,7 @@ impl XmlParser {
                 .split_whitespace()
                 .filter_map(|s| s.parse().ok())
                 .collect();
+            // NOTE: N42 <CoefficientValues> is lowest-degree-first; reverse to match polyval order.
             coeffs.reverse();
             if !coeffs.is_empty() {
                 data.calibration = Some(coeffs);
@@ -92,6 +93,7 @@ impl XmlParser {
             }
         }
 
+        // NOTE: Unprefixed children inside <LRC:LuRaCs> inherit the default N42-2011 namespace.
         if let Some(lrc) = child(root, Some(LRC), "LuRaCs") {
             let (peaks, peak_data) = Self::parse_rois_v1(lrc);
             data.peaks = peaks;
@@ -101,10 +103,6 @@ impl XmlParser {
 
         Ok(data)
     }
-
-    // -----------------------------------------------------------------------
-    // ROIs
-    // -----------------------------------------------------------------------
 
     fn parse_rois_v1(ext_root: Node<'_, '_>) -> (Vec<Roi>, Vec<Option<PeakExtras>>) {
         let mut peaks = Vec::new();
@@ -157,7 +155,6 @@ impl XmlParser {
                 fit_node.attribute("chi2_weighted_err"),
             );
 
-            // Peak fit results
             let (fit, extras) = child(roi, Some(N42), "Peak").map_or_else(
                 || (None, PeakExtras::default()),
                 |peak| {
@@ -233,7 +230,6 @@ impl XmlParser {
                 },
             );
 
-            // Emission (nuclide)
             let emission = child(roi, Some(N42), "Nuclide").and_then(parse_emission);
 
             let movable = roi
@@ -266,10 +262,6 @@ impl XmlParser {
         (peaks, peak_data)
     }
 
-    // -----------------------------------------------------------------------
-    // Instrument
-    // -----------------------------------------------------------------------
-
     fn parse_instrument(ext_root: Node<'_, '_>) -> XmlParserResult<Option<InstrumentData>> {
         let Some(instrument) = descendant(ext_root, Some(N42), "Instrument") else {
             return Ok(None);
@@ -280,7 +272,6 @@ impl XmlParser {
             .and_then(str_to_bool)
             .unwrap_or(false);
 
-        // Shared fields
         let model = get_text(instrument, Some(N42), "Model").unwrap_or_default();
         let manufacturer = get_text(instrument, Some(N42), "Manufacturer").unwrap_or_default();
         let detector_type = get_text(instrument, Some(N42), "DetectorType").unwrap_or_default();
@@ -296,11 +287,9 @@ impl XmlParser {
             cm,
         );
 
-        // Resolution
         let (res_fn, res_params, res_fwhm, res_e, res_created) =
             parse_instrument_resolution(instrument);
 
-        // Efficiency
         let (eff_fn, eff_params, eff_points, eff_e_pts, eff_created, eff_desc) =
             parse_instrument_efficiency(instrument);
 
@@ -331,7 +320,6 @@ impl XmlParser {
             return Ok(Some(InstrumentData::Generic(generic)));
         }
 
-        // Unique-only fields
         let name = get_text(instrument, Some(N42), "Name").unwrap_or_default();
         let (poly_order, coeffs, cal_e_pts, cal_c_pts, cal_date) =
             parse_instrument_calibration(instrument);

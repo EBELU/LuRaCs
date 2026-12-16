@@ -98,6 +98,7 @@ pub fn save_instrument_to_library(
             let stem = unique_library.join(&u.name);
             let new_file = stem.with_extension("xml");
 
+            // NOTE: `N42Writer` requires a `&Spectrum` carrier even when exporting only `<Instrument>`.
             let mut dummy = Spectrum::new(1, "Dummy");
             dummy.instrument = Some(Arc::new(u.clone()));
 

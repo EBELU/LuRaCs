@@ -113,8 +113,8 @@ pub fn zip_library(
             continue;
         }
 
-        // Zip spec requires forward slashes regardless of platform; reject
-        // `ParentDir`/`RootDir` components in the arcname for good measure.
+        // NOTE: ZIP spec requires forward slashes regardless of platform; strip
+        // `ParentDir`/`RootDir` components from the archive name for safety.
         let arcname = rel
             .components()
             .filter_map(|c| match c {
@@ -170,8 +170,8 @@ pub fn unzip_library(
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
 
-        // `enclosed_name()` returns None for absolute paths or paths
-        // containing `..`. This is the Zip Slip guard.
+        // INVARIANT: `enclosed_name()` returns `None` for absolute paths or paths
+        // containing `..` (Zip Slip path-traversal defense).
         let entry_name = entry.name()?.into_owned();
         let safe_name = entry.enclosed_name().ok_or(LibraryZipError::UnsafeEntry {
             entry: entry_name,
@@ -192,7 +192,7 @@ pub fn unzip_library(
         let mut out = File::create(&out_path)?;
         io::copy(&mut entry, &mut out)?;
 
-        // Preserve Unix permission bits stored in the archive.
+        // NOTE: Preserve Unix permission bits stored in the archive.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -141,6 +141,7 @@ pub fn match_glob_paths(pattern: &str) -> Result<Vec<PathBuf>, String> {
     Ok(matched)
 }
 
+// NOTE: Single-pass greedy backtracking for `*` and `?` over char slices (avoids a regex dependency).
 fn wildcard_match(pat: &str, text: &str) -> bool {
     let p: Vec<char> = pat.chars().collect();
     let t: Vec<char> = text.chars().collect();
@@ -339,7 +340,7 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     let raw_type = get_str(e, "Type", path)?;
     let _raw_origin = get_str(e, "Origin", path)?;
 
-    // Force Annihilation classification for lines within tolerance of 511 keV.
+    // NOTE: Force Annihilation classification for lines within tolerance of 511 keV.
     let r#type = if is_annihilation_energy(energy) {
         Some(EmissionKind::Annihilation)
     } else {
@@ -347,7 +348,7 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     };
 
     Ok(Emission {
-        // Retain the JSON's parent nuclide even for 511 keV annihilation lines.
+        // NOTE: Retain the JSON's parent nuclide even for 511 keV annihilation lines.
         parent_nuclide: Some(parent),
         energy_kev: Some(Quantity::new(energy, energy_err, kev())),
         intensity_percent: Some(Quantity::new(intensity, intensity_err, percent())),
@@ -355,16 +356,12 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     })
 }
 
-// Tolerance check matching `rtol = 1e-5, atol = 1e-8` around 511 keV.
+// NOTE: Tolerance check matching `rtol = 1e-5, atol = 1e-8` around 511 keV.
 fn is_annihilation_energy(e: f64) -> bool {
     const RTOL: f64 = 1e-05;
     const ATOL: f64 = 1e-08;
     (e - 511.0).abs() <= RTOL.mul_add(511.0, ATOL)
 }
-
-// ---------------------------------------------------------------------------
-// JSON helpers
-// ---------------------------------------------------------------------------
 
 fn get_str<'a>(value: &'a Value, field: &'static str, path: &Path) -> NuclideLoadResult<&'a str> {
     match value.get(field) {

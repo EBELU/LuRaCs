@@ -91,7 +91,7 @@ impl SpeParser {
             .unwrap_or("unknown")
             .to_string();
 
-        // Decode lossily to tolerate non-UTF-8 bytes in legacy Ortec headers.
+        // NOTE: Decode lossily to tolerate non-UTF-8 bytes in legacy Ortec headers.
         let bytes = std::fs::read(path)?;
         let content = String::from_utf8_lossy(&bytes);
         let parsed = Self::parse(&content, name)?;
@@ -271,6 +271,8 @@ fn parse_spe_data_section(
         file: name.to_string(),
         reason: format!("bad end: {:?}", parts[1]),
     })?;
+    // NOTE: `$DATA` ranges are inclusive (`start..=end`), and counts may span
+    // multiple whitespace-separated tokens per line.
     let count = (end - start + 1).max(0) as usize;
 
     let mut data = Vec::new();
@@ -303,7 +305,7 @@ fn parse_spe_ener_fit(lines: &[&str], i: usize, name: &str) -> Result<Vec<f64>, 
         })?;
         coeffs.push(v);
     }
-    // Ortec writes [a0, a1, …] (constant first); reverse for
+    // NOTE: Ortec writes [a0, a1, …] (constant first); reverse for
     // the polyval convention [a_n, …, a0] used by Spectrum.
     coeffs.reverse();
     Ok(coeffs)
@@ -380,7 +382,7 @@ fn build_spe_spectrum(
         y_axis,
         channels,
         total_counts,
-        // Use 0.0 when live time is absent; Spectrum treats 0.0 as unavailable for CPS.
+        // NOTE: Use 0.0 when live time is absent; Spectrum treats 0.0 as unavailable for CPS.
         live_time: live_time.unwrap_or(0.0),
         real_time,
         avg_dose_rate: None,

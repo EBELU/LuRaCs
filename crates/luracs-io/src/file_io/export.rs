@@ -80,8 +80,7 @@ fn write_cell(
         Cell::Rounded { value, decimals } => {
             let rounded = round_to(*value, *decimals);
             if *decimals == 0 {
-                // Excel writes integer-looking values without a decimal
-                // point when the number is whole.
+                // NOTE: Excel omits a trailing decimal point for whole numbers when decimals == 0.
                 ws.write_number(row, col, rounded.round())?;
             } else {
                 let fmt =
@@ -89,14 +88,10 @@ fn write_cell(
                 ws.write_number_with_format(row, col, rounded, &fmt)?;
             }
         }
-        Cell::Empty => { /* leave the cell blank */ }
+        Cell::Empty => {}
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Headers — single source of truth
-// ---------------------------------------------------------------------------
 
 const SPECTRUM_HEADERS: [&str; 3] = ["Energy/Channel [keV]", "Counts", "CPS"];
 
@@ -124,10 +119,6 @@ const ROI_HEADERS: [&str; 20] = [
 ];
 
 const ROI_COLS: usize = ROI_HEADERS.len();
-
-// ---------------------------------------------------------------------------
-// Row builders — the only place column data is produced
-// ---------------------------------------------------------------------------
 
 fn spectrum_rows(spectrum: &Spectrum) -> Vec<[Cell; 3]> {
     let acc = spectrum
@@ -244,7 +235,7 @@ fn roi_row(roi: &Roi) -> [Cell; ROI_COLS] {
             ]);
         }
         None => {
-            // Pad all 12 fit columns to keep trailing emission columns aligned with ROI_HEADERS.
+            // INVARIANT: Pad all 12 fit columns so trailing emission columns stay aligned with ROI_HEADERS.
             row.extend(std::iter::repeat_n(Cell::Empty, 12));
         }
     }
@@ -471,8 +462,7 @@ pub mod xlsx_export {
             write_roi_table(ws, &rows)?;
         }
 
-        // If nothing was written, keep the workbook valid by renaming the
-        // default sheet instead of removing it.
+        // NOTE: XLSX workbooks require at least one worksheet; emit a placeholder when all sections are disabled.
         if sheets_written == 0 {
             let ws = workbook.add_worksheet();
             ws.set_name("Empty")?;

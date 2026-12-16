@@ -28,10 +28,6 @@ pub enum DbWriterError {
 /// Convenience result alias for [`DbWriter`] operations.
 pub type DbWriterResult<T> = std::result::Result<T, DbWriterError>;
 
-// ---------------------------------------------------------------------------
-// Cell / Sheet — the write primitive
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone)]
 enum Cell {
     Str(String),
@@ -52,7 +48,7 @@ impl Cell {
             Self::Float(f) => {
                 ws.write_number(row, col, *f)?;
             }
-            Self::Empty => {} // leave the cell blank
+            Self::Empty => {}
         }
         Ok(())
     }
@@ -94,10 +90,6 @@ impl Sheet {
         Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Per-struct sheet builders
-// ---------------------------------------------------------------------------
 
 fn header_to_sheet(h: &DbHeader) -> Sheet {
     let mut s = Sheet::new();
@@ -285,6 +277,8 @@ impl DbWriter {
                     .spectra
                     .map_axis(Axis(0), |col| col.iter().map(|&v| v as f64).sum::<f64>());
 
+                // INVARIANT: `DbDataColumns` rows are sorted oldest-to-newest with equal-length
+                // `timestamps` and `timestamps_datetime`.
                 if !data.timestamps_datetime.is_empty() {
                     let sd = data.timestamps_datetime.first().unwrap().clone();
                     let ed = data.timestamps_datetime.last().unwrap().clone();
@@ -308,12 +302,12 @@ impl DbWriter {
             start_date: Some(start_date),
             end_date: Some(end_date),
             spectrum_name: Some(stem),
-            // The database header records only a device ID string, not a full UniqueInstrument.
+            // NOTE: The database header records only a device ID string, not a full UniqueInstrument.
             instrument: None,
         };
         new_spectrum.set_foreground(spectrum_data, None);
 
-        // Scale each coefficient by `concat^i` when the device concatenated
+        // NOTE: Scale each coefficient by `concat^i` when the device concatenated
         // multiple physical channels into one logical channel.
         let mut calibration = header.calibration.clone();
         if header.concat != 1 {

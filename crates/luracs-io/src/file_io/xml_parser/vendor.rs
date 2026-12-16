@@ -26,7 +26,8 @@ impl XmlParser {
         data.instrument_class_code = get_descendant_text(root, Some(N42), "RadInstrumentClassCode");
         data.remark = get_descendant_text(root, Some(N42), "Remark");
 
-        // Calibration is a degree-3 polynomial fit to energy boundary values.
+        // NOTE: Raysid exports energy-boundary lookup tables rather than polynomial terms;
+        // filter non-positive sentinel entries and fit a degree-3 polynomial.
         if let Some(ec) = descendant(root, Some(N42), "EnergyCalibration")
             && let Some(ebv) = child(ec, Some(N42), "EnergyBoundaryValues")
             && let Some(text) = ebv.text()
@@ -43,7 +44,7 @@ impl XmlParser {
             }
         }
 
-        // `<DHS:Raysid>` sits at the root level in Raysid N42 exports (check `meas` as fallback).
+        // NOTE: `<DHS:Raysid>` sits at the root level in Raysid N42 exports (check `meas` as fallback).
         // Unprefixed children inside `<DHS:Raysid>` inherit the default `N42` namespace.
         let root_dose = child(root, Some(DHS), "Raysid")
             .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
@@ -98,10 +99,6 @@ impl XmlParser {
         Ok(data)
     }
 
-    // -----------------------------------------------------------------------
-    // RadiaCode
-    // -----------------------------------------------------------------------
-
     pub(super) fn parse_radiacode(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
 
@@ -119,6 +116,8 @@ impl XmlParser {
             let mut coeffs: Vec<f64> = descendants(coeffs_node, None, "Coefficient")
                 .filter_map(|n| n.text().and_then(|t| t.parse().ok()))
                 .collect();
+            // NOTE: RadiaCode stores ascending polynomial coefficients (c0, c1, c2);
+            // reverse to highest-degree-first and cap at 3 terms (quadratic).
             coeffs.reverse();
             coeffs.truncate(3);
             if !coeffs.is_empty() {
