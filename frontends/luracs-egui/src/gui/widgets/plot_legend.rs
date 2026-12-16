@@ -44,7 +44,7 @@ pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry])
     }
 
     let painter = ui.painter_at(plot_area);
-    let font = egui::FontId::proportional(11.5);
+    let font = egui::TextStyle::Body.resolve(ui.style());
     let text_color = ui.visuals().text_color();
 
     let max_box_w = 2.0_f32.mul_add(-MARGIN, plot_area.width()).max(32.0);
@@ -76,7 +76,7 @@ pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry])
     let row_h = galleys
         .iter()
         .map(|g| g.size().y)
-        .fold(13.0_f32, f32::max);
+        .fold(font.size, f32::max);
 
     let max_box_h = 2.0_f32
         .mul_add(-MARGIN, plot_area.height())
