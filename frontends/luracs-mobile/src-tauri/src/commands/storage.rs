@@ -1,3 +1,6 @@
+//! Tauri commands for the local data library, Android SAF import/export, offline `PMTiles` archives,
+//! and radiation survey track import/export (`.geojson`, `.rctrk`, `.csv`, `.tsv`).
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,13 +25,20 @@ use crate::dto::{
 use crate::pmtiles::{probe_pmtiles_file, resolve_safe_filename, sanitize_archive_filename};
 use crate::state::MobileState;
 
+/// Summary of a local `PMTiles` archive stored in `<app_data_dir>/pmtiles/`.
 #[derive(Debug, Clone, Serialize)]
 pub struct LocalPmtilesFile {
+    /// Archive filename relative to the `pmtiles/` directory.
     pub name: String,
+    /// File size on disk in bytes.
     pub size_bytes: u64,
 }
 
-/// Lists `.pmtiles` (and imported) files stored in app-private `pmtiles/` directory.
+/// Lists local `.pmtiles` archives stored in the app-private `pmtiles/` directory.
+///
+/// # Errors
+///
+/// Returns an error message if the `pmtiles/` directory cannot be read.
 #[tauri::command]
 pub fn list_local_pmtiles(state: State<'_, MobileState>) -> Result<Vec<LocalPmtilesFile>, String> {
     let entries = std::fs::read_dir(state.pmtiles_dir())
@@ -52,8 +62,11 @@ pub fn list_local_pmtiles(state: State<'_, MobileState>) -> Result<Vec<LocalPmti
     Ok(files)
 }
 
-/// Opens Android SAF file picker (`ACTION_OPEN_DOCUMENT`) and streams the chosen file
-/// into app-private `pmtiles/` storage so `pmtiles-local://` can serve byte ranges.
+/// Opens the Android SAF picker and copies a chosen `PMTiles` archive into `<app_data_dir>/pmtiles/`.
+///
+/// # Errors
+///
+/// Returns an error message if SAF picking, content-URI copying, or the blocking task fails.
 #[tauri::command]
 pub async fn import_pmtiles_via_saf(
     app: AppHandle,
@@ -98,8 +111,11 @@ pub async fn import_pmtiles_via_saf(
     })
 }
 
-/// Exports a JSON snapshot of the current `AppCore` state via Android SAF
-/// (`ACTION_CREATE_DOCUMENT`) so the user can save directly to Downloads or Drive.
+/// Exports a diagnostic JSON snapshot of `AppCore` state via Android SAF (`ACTION_CREATE_DOCUMENT`).
+///
+/// # Errors
+///
+/// Returns an error message if state cannot be locked or SAF saving fails.
 #[tauri::command]
 pub async fn export_sample_spectrum_via_saf(
     app: AppHandle,
@@ -399,6 +415,11 @@ fn build_efficiency_curve(
     })
 }
 
+/// Re-indexes the local data library and returns the full [`LibraryInventoryDto`].
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn list_library_items(state: State<'_, MobileState>) -> Result<LibraryInventoryDto, String> {
     state.execute_commands_now([AppCommand::RunFileIndex])?;
@@ -421,6 +442,11 @@ pub fn list_library_items(state: State<'_, MobileState>) -> Result<LibraryInvent
     })
 }
 
+/// Loads a library spectrum, spectrogram, or ROI set into the active workspace.
+///
+/// # Errors
+///
+/// Returns an error message if `kind` is unsupported, reading the file fails, or command execution fails.
 #[tauri::command]
 pub async fn load_library_item(
     state: State<'_, MobileState>,
@@ -519,6 +545,12 @@ pub async fn load_library_item(
     }
 }
 
+/// Updates metadata (name, remark, calibration) on a saved library spectrum XML file.
+///
+/// # Errors
+///
+/// Returns an error message if the XML file cannot be parsed or lacks foreground data,
+/// or command execution fails.
 #[tauri::command]
 pub async fn update_library_spectrum(
     state: State<'_, MobileState>,
@@ -552,6 +584,11 @@ pub async fn update_library_spectrum(
     }])
 }
 
+/// Renames a saved library spectrogram SQLite `.db` file.
+///
+/// # Errors
+///
+/// Returns an error message if `old_path` has no parent directory or command execution fails.
 #[tauri::command]
 pub fn rename_library_spectrogram(
     state: State<'_, MobileState>,
@@ -571,6 +608,12 @@ pub fn rename_library_spectrogram(
     }])
 }
 
+/// Updates the name and/or ROI contents of a saved library ROI XML file.
+///
+/// # Errors
+///
+/// Returns an error message if `name` is empty, the source spectrum or file cannot be read,
+/// or command execution fails.
 #[tauri::command]
 pub async fn update_library_rois(
     state: State<'_, MobileState>,
@@ -607,6 +650,12 @@ pub async fn update_library_rois(
     }])
 }
 
+/// Creates or updates a unique or generic instrument definition in the local library.
+///
+/// # Errors
+///
+/// Returns an error message if `model` (or `name` for unique instruments) is empty
+/// or command execution fails.
 #[tauri::command]
 pub fn save_library_instrument(
     state: State<'_, MobileState>,
@@ -668,6 +717,11 @@ pub fn save_library_instrument(
     }])
 }
 
+/// Deletes one or more items from the local data library.
+///
+/// # Errors
+///
+/// Returns an error message if any item `kind` is unknown or command execution fails.
 #[tauri::command]
 pub fn delete_library_items(
     state: State<'_, MobileState>,
@@ -710,6 +764,13 @@ pub fn delete_library_items(
     Ok(())
 }
 
+/// Opens the Android SAF multi-file picker and imports selected spectrum/library files into `AppCore`.
+///
+/// Returns an empty vector if the user cancels the picker.
+///
+/// # Errors
+///
+/// Returns an error message if SAF picking or `AppCore` import fails.
 #[tauri::command]
 pub async fn import_files_via_saf(
     app: AppHandle,
@@ -738,6 +799,13 @@ pub async fn import_files_via_saf(
     Ok(files)
 }
 
+/// Opens the Android SAF picker for a library `.zip` archive and imports it into `AppCore`.
+///
+/// Returns `Ok(None)` if the user cancels the picker.
+///
+/// # Errors
+///
+/// Returns an error message if SAF picking or library import fails.
 #[tauri::command]
 pub async fn import_library_zip_via_saf(
     app: AppHandle,
@@ -772,6 +840,12 @@ pub async fn import_library_zip_via_saf(
     Ok(Some(first))
 }
 
+/// Exports selected library items in the requested format (`xml`, `n42`, `db`, `csv`, `xlsx`) via SAF or Share Sheet.
+///
+/// # Errors
+///
+/// Returns an error message if `paths` is empty, `kind`/`format` is unsupported,
+/// conversion fails, or delivery fails.
 #[tauri::command]
 pub async fn export_library_items(
     app: AppHandle,
@@ -894,6 +968,11 @@ pub async fn export_library_items(
     .await
 }
 
+/// Compresses the entire local data library into a `.zip` archive and delivers it via SAF or Share Sheet.
+///
+/// # Errors
+///
+/// Returns an error message if zipping the library or SAF/share delivery fails.
 #[tauri::command]
 pub async fn export_full_library_zip(
     app: AppHandle,
@@ -923,6 +1002,11 @@ pub async fn export_full_library_zip(
     .await
 }
 
+/// Deletes a local `PMTiles` archive by filename, returning `true` if it existed.
+///
+/// # Errors
+///
+/// Returns an error message if `name` fails safe-filename validation or file deletion fails.
 #[tauri::command]
 pub fn delete_local_pmtiles(state: State<'_, MobileState>, name: String) -> Result<bool, String> {
     let path = resolve_safe_filename(state.pmtiles_dir(), &name)?;
@@ -934,6 +1018,11 @@ pub fn delete_local_pmtiles(state: State<'_, MobileState>, name: String) -> Resu
     Ok(true)
 }
 
+/// Probes the `PMTiles` v3 header of a local archive in `<app_data_dir>/pmtiles/`.
+///
+/// # Errors
+///
+/// Returns an error message if `name` fails validation or header probing fails.
 #[tauri::command]
 pub fn probe_pmtiles_header(
     state: State<'_, MobileState>,
@@ -943,10 +1032,7 @@ pub fn probe_pmtiles_header(
     probe_pmtiles_file(&path, &name)
 }
 
-// ===========================================================================
-// Radiation Map Track Import / Export (.geojson, .rctrk, .csv, .tsv)
-// ===========================================================================
-
+/// Builds a `GeoJSON` `FeatureCollection` of `Point` features from radiation survey `points`.
 pub fn build_geojson_from_points(points: &[TrackPointDto]) -> Value {
     let mut features = Vec::with_capacity(points.len());
     for pt in points {
@@ -981,6 +1067,12 @@ pub fn build_geojson_from_points(points: &[TrackPointDto]) -> Value {
     })
 }
 
+/// Parses a `.geojson`, `.rctrk`, `.csv`, `.tsv`, or `.json` radiation survey track file into a [`MapTrackDto`].
+///
+/// # Errors
+///
+/// Returns an error message if the file cannot be read, has an unsupported extension,
+/// or contains no valid track points.
 pub fn parse_track_file(path: &Path) -> Result<MapTrackDto, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read track file {}: {e}", path.display()))?;
@@ -1275,6 +1367,13 @@ fn parse_rctrk_points(content: &str) -> Result<Vec<TrackPointDto>, String> {
     Ok(pts)
 }
 
+/// Opens the Android SAF picker and parses a radiation survey track file into a [`MapTrackDto`].
+///
+/// Returns `Ok(None)` if the user cancels the picker.
+///
+/// # Errors
+///
+/// Returns an error message if SAF picking or track parsing fails.
 #[tauri::command]
 pub async fn import_track_via_saf(app: AppHandle) -> Result<Option<MapTrackDto>, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
@@ -1301,6 +1400,12 @@ pub async fn import_track_via_saf(app: AppHandle) -> Result<Option<MapTrackDto>,
     Ok(Some(track))
 }
 
+/// Exports survey track points (or an active spectrogram's GPS buffer) as `GeoJSON` via SAF or Share Sheet.
+///
+/// # Errors
+///
+/// Returns an error message if neither `points` nor a valid `db_name` is provided,
+/// serialization/staging fails, or SAF/share delivery fails.
 #[tauri::command]
 pub async fn export_track_geojson(
     app: AppHandle,

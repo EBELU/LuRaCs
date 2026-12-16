@@ -1,3 +1,10 @@
+//! Managed Tauri application state ([`MobileState`]), 20 Hz `AppCore` ticker,
+//! and subscriber fan-out for binary frames and coalesced JSON events.
+//!
+//! Lock ordering invariant: whenever both mutexes are needed, lock `core` before
+//! `telemetry`, release both before locking `subscribers`, and never hold `core`
+//! across `.await` points or blocking Android JNI calls.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -34,30 +41,54 @@ use crate::dto::{
 use crate::frames::{encode_spectrogram_frame, encode_spectrum_frame, evaluate_fit_group_curves};
 use crate::resources::{build_mobile_settings, theme_manager_from_settings};
 
-pub const TICK_INTERVAL_MS: u64 = 50; // 20 Hz AppCore step cadence
+/// Step cadence of the background `AppCore` ticker in milliseconds (50 ms = 20 Hz).
+pub const TICK_INTERVAL_MS: u64 = 50;
 const FGS_UPDATE_THROTTLE_MS: u64 = 1000; // 1 Hz ForegroundService notification throttle
 
+/// Returns the current wall-clock time in milliseconds since the Unix epoch.
 pub fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Desired Android foreground-service lifecycle transition produced by [`MobileState::process_tick`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FgsAction {
+    /// No foreground service change needed on this tick.
     None,
-    Start { title: String, text: String },
-    Update { title: String, text: String },
+    /// Start the foreground service with the given notification title and body text.
+    Start {
+        /// Notification title.
+        title: String,
+        /// Initial live-rate summary text (CPS and µSv/h).
+        text: String,
+    },
+    /// Update the ongoing notification with refreshed live-rate text (throttled to 1 Hz).
+    Update {
+        /// Notification title.
+        title: String,
+        /// Updated live-rate summary text (CPS and µSv/h).
+        text: String,
+    },
+    /// Stop the foreground service once all detectors and spectrograms cease acquiring.
     Stop,
 }
 
+/// Cached per-detector telemetry mirrored from `RunManagerEvent` for bootstrap snapshots and FGS text.
 #[derive(Debug, Clone)]
 pub struct CachedDeviceTelemetry {
+    /// Last reported connection state.
     pub state: DeviceState,
+    /// Whether the detector is currently acquiring spectrum/rate data.
     pub acquiring: bool,
+    /// Most recent hardware status package (battery, temperature, HV, gain).
     pub status: Option<WrappedStatusPackage>,
+    /// Most recent real-time rate package (CPS, dose rate in µSv/h, dead time).
     pub real_time: Option<WrappedRealTimePackage>,
+    /// Rolling count-rate history in counts per second (CPS).
     pub cps_history: Vec<f64>,
+    /// Rolling dose-rate history in µSv/h.
     pub dr_history: Vec<f64>,
 }
 
@@ -74,13 +105,19 @@ impl Default for CachedDeviceTelemetry {
     }
 }
 
+/// Active Tier-1 1D spectrum binary-frame subscriber and its per-spectrum x-axis hash cache.
 pub struct SpectrumFrameSubscriber {
+    /// Tauri binary IPC channel delivering encoded spectrum frames.
     pub channel: Channel<tauri::ipc::Response>,
+    /// Last `x_axis_hash` sent per spectrum name so unchanged energy axes are elided.
     pub last_x_hashes: HashMap<String, u32>,
 }
 
+/// Active Tier-1 2D spectrogram waterfall binary-frame subscriber.
 pub struct SpectrogramFrameSubscriber {
+    /// Optional spectrogram database name filter (`None` receives all spectrograms).
     pub db_name: Option<String>,
+    /// Tauri binary IPC channel delivering encoded waterfall frames.
     pub channel: Channel<tauri::ipc::Response>,
 }
 
@@ -128,6 +165,7 @@ impl Default for RuntimeTelemetry {
     }
 }
 
+/// Inner shared storage behind [`MobileState`].
 pub struct MobileStateInner {
     app_data_dir: PathBuf,
     pmtiles_dir: PathBuf,
@@ -137,12 +175,18 @@ pub struct MobileStateInner {
     ticker_task: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// Cloneable handle to the Tauri-managed mobile backend state wrapping `AppCore`.
 #[derive(Clone)]
 pub struct MobileState {
     inner: Arc<MobileStateInner>,
 }
 
 impl MobileState {
+    /// Creates a new [`MobileState`] by extracting bundled resources and initializing `AppCore`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if bundled resources, settings, or `AppCore` managers fail to initialize.
     pub fn new(
         app_data_dir: PathBuf,
         pmtiles_dir: PathBuf,
@@ -161,16 +205,23 @@ impl MobileState {
         })
     }
 
+    /// Returns the root application data directory containing settings, resources, and libraries.
     pub fn app_data_dir(&self) -> &Path {
         &self.inner.app_data_dir
     }
 
+    /// Returns the directory where local offline `PMTiles` archives are stored.
     pub fn pmtiles_dir(&self) -> &Path {
         &self.inner.pmtiles_dir
     }
 
     /// Runs a short synchronous closure against `AppCore` while holding its mutex.
+    ///
     /// Never hold this lock across `.await` points or blocking JNI calls.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the `AppCore` mutex is poisoned.
     pub fn with_core<R>(&self, f: impl FnOnce(&mut AppCore) -> R) -> Result<R, String> {
         let mut guard = self
             .inner
@@ -180,8 +231,11 @@ impl MobileState {
         Ok(f(&mut guard))
     }
 
-    /// Enqueues one or more [`AppCommand`]s and updates acquisition-intent tracking
-    /// so the 20 Hz ticker dispatches them on the next cycle (or callers can step immediately).
+    /// Enqueues one or more [`AppCommand`]s for the next 20 Hz ticker cycle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the `AppCore` mutex is poisoned.
     pub fn send_commands<I>(&self, cmds: I) -> Result<(), String>
     where
         I: IntoIterator<Item = AppCommand>,
@@ -193,10 +247,14 @@ impl MobileState {
         })
     }
 
-    /// Executes `cmds` immediately via a synchronous `process_tick_inner` cycle so request/response
-    /// commands return fresh state to the caller while broadcasting resulting events/frames,
-    /// leaving `tel.fgs_running` untouched (`consume_fgs: false`) so `start_background_ticker`
-    /// executes any `FgsAction::Start` / `FgsAction::Stop` transition on Android.
+    /// Executes `cmds` immediately via a synchronous tick cycle and broadcasts resulting events/frames.
+    ///
+    /// Leaves `tel.fgs_running` untouched (`consume_fgs: false`) so [`Self::start_background_ticker`]
+    /// still observes and applies any [`FgsAction::Start`] or [`FgsAction::Stop`] transition on Android.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if any internal state mutex is poisoned.
     pub fn execute_commands_now<I>(&self, cmds: I) -> Result<(), String>
     where
         I: IntoIterator<Item = AppCommand>,
@@ -212,6 +270,11 @@ impl MobileState {
         Ok(())
     }
 
+    /// Sets whether the 20 Hz ticker should poll Android `LocationManager` for GPS fixes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the telemetry mutex is poisoned.
     pub fn set_android_gps_active(&self, active: bool) -> Result<(), String> {
         let mut tel = self
             .inner
@@ -225,6 +288,7 @@ impl MobileState {
         Ok(())
     }
 
+    /// Returns whether Android GPS polling is currently enabled.
     pub fn is_android_gps_active(&self) -> bool {
         self.inner
             .telemetry
@@ -232,12 +296,18 @@ impl MobileState {
             .is_ok_and(|t| t.android_gps_active)
     }
 
+    /// Records the currently selected spectrum tab when tabbed spectrum view is active.
     pub fn set_tabbed_selected_spectrum(&self, selected: Option<String>) {
         if let Ok(mut tel) = self.inner.telemetry.lock() {
             tel.tabbed_selected_spectrum = selected;
         }
     }
 
+    /// Registers a Tier-2 coalesced JSON event batch channel subscriber.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the subscribers mutex is poisoned.
     pub fn add_core_event_subscriber(
         &self,
         channel: Channel<CoreEventBatchDto>,
@@ -251,6 +321,11 @@ impl MobileState {
         Ok(())
     }
 
+    /// Registers a Tier-1 1D spectrum binary-frame subscriber and sends initial full frames with `x_kev`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the `AppCore` or subscribers mutex is poisoned.
     pub fn add_spectrum_frame_subscriber(
         &self,
         channel: Channel<tauri::ipc::Response>,
@@ -289,6 +364,11 @@ impl MobileState {
         Ok(())
     }
 
+    /// Registers a Tier-1 2D spectrogram waterfall subscriber and sends any cached snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the telemetry or subscribers mutex is poisoned.
     pub fn add_spectrogram_frame_subscriber(
         &self,
         db_name: Option<String>,
@@ -325,6 +405,11 @@ impl MobileState {
         Ok(())
     }
 
+    /// Replaces the legacy Phase-0 raw `f32` spectrum stream channel subscriber.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the subscribers mutex is poisoned.
     pub fn set_legacy_spectrum_subscriber(
         &self,
         channel: Channel<tauri::ipc::Response>,
@@ -339,6 +424,11 @@ impl MobileState {
         Ok(())
     }
 
+    /// Removes all legacy Phase-0 raw `f32` spectrum stream subscribers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the subscribers mutex is poisoned.
     pub fn clear_legacy_spectrum_subscribers(&self) -> Result<(), String> {
         let mut subs = self
             .inner
@@ -349,8 +439,13 @@ impl MobileState {
         Ok(())
     }
 
-    /// Removes any subscribed Tauri `Channel` matching `channel_id` so Rust drops
-    /// the sender and stops encoding/queueing frames for unmounted views.
+    /// Removes any subscribed Tauri `Channel` matching `channel_id`.
+    ///
+    /// Dropping the sender stops encoding and queueing frames for unmounted views.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the subscribers mutex is poisoned.
     pub fn unsubscribe_channel(&self, channel_id: u32) -> Result<(), String> {
         let mut subs = self
             .inner
@@ -367,7 +462,11 @@ impl MobileState {
         Ok(())
     }
 
-    /// Starts the persistent 50 ms (20 Hz) Tokio background runtime task.
+    /// Spawns the persistent 50 ms (20 Hz) Tokio background ticker task.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the ticker task mutex is poisoned.
     pub fn start_background_ticker(&self, app: AppHandle) -> Result<(), String> {
         let state = self.clone();
         let handle = tauri::async_runtime::spawn(async move {
@@ -417,8 +516,9 @@ impl MobileState {
         Ok(())
     }
 
-    /// Stops the 20 Hz background task and cleanly shuts down `AppCore`
-    /// (persisting settings, closing SQLite spectrograms, stopping device runners).
+    /// Stops the 20 Hz background task and shuts down `AppCore`.
+    ///
+    /// Persists settings, closes SQLite spectrogram databases, and stops device runners.
     pub fn shutdown(&self) {
         if let Ok(mut guard) = self.inner.ticker_task.lock()
             && let Some(handle) = guard.take()
@@ -485,11 +585,15 @@ impl MobileState {
         }
     }
 
-    /// Runs one deterministic 20 Hz step cycle:
-    /// 1) Converts Android `opened_files` -> `AppCommand::ImportPaths` & `usb_events` -> `CoreEventDto`.
-    /// 2) Converts updated `AndroidGpsFix` -> `AppCommand::PushExternalGpsData`.
-    /// 3) Steps `AppCore`, updates cached telemetry, encodes binary frames, and computes FGS transitions.
-    /// 4) Sends coalesced `CoreEventBatchDto` and binary frames AFTER releasing `AppCore`'s lock.
+    /// Executes one deterministic 20 Hz step cycle and returns any [`FgsAction`] transition.
+    ///
+    /// Converts Android `opened_files`, `usb_events`, and updated `android_fix` into
+    /// `AppCore` commands/events, steps `AppCore`, updates cached telemetry, encodes
+    /// binary frames, and delivers broadcasts after releasing `AppCore`'s mutex.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if any internal state mutex is poisoned.
     pub fn process_tick(
         &self,
         incoming_cmds: Vec<AppCommand>,
@@ -1069,6 +1173,11 @@ impl MobileState {
         Ok((fgs_action, batch_dtos))
     }
 
+    /// Builds a complete [`BootstrapSnapshotDto`] of detectors, GPS, spectra, spectrograms, theme, and settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the `AppCore` or telemetry mutex is poisoned.
     pub fn build_bootstrap_snapshot(&self) -> Result<BootstrapSnapshotDto, String> {
         let core = self
             .inner
@@ -1181,6 +1290,11 @@ impl MobileState {
         })
     }
 
+    /// Builds a [`SpectraSnapshotDto`] of all loaded spectra, ROIs, fit curves, and tracked nuclides.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the `AppCore` or telemetry mutex is poisoned.
     pub fn build_spectra_snapshot(&self) -> Result<SpectraSnapshotDto, String> {
         let core = self
             .inner
@@ -1196,6 +1310,7 @@ impl MobileState {
         Ok(build_spectra_snapshot_inner(&core, &tel, &s))
     }
 
+    /// Returns the hex color string assigned to a tracked nuclide `id`, if any.
     pub fn tracked_nuclide_color(&self, id: NuclideId) -> Option<String> {
         self.inner
             .telemetry
@@ -1205,6 +1320,7 @@ impl MobileState {
             .map(color_to_hex)
     }
 
+    /// Returns the most recently cached [`WrappedSpectrogramData`] snapshot for `db_name`.
     pub fn cached_spectrogram_snapshot(
         &self,
         db_name: &str,
@@ -1381,6 +1497,7 @@ fn compute_fgs_action(tel: &mut RuntimeTelemetry, now_ms: u64) -> FgsAction {
     FgsAction::None
 }
 
+/// Converts an [`AndroidGpsFix`] from `LocationManager` into `luracs_clients::GpsData`.
 pub fn android_fix_to_gps_data(fix: &AndroidGpsFix) -> GpsData {
     GpsData {
         latitude: finite_opt(fix.latitude),
@@ -1397,6 +1514,7 @@ pub fn android_fix_to_gps_data(fix: &AndroidGpsFix) -> GpsData {
     }
 }
 
+/// Maps an [`IndexKind`] to its camelCase frontend identifier string.
 pub fn index_kind_name(kind: IndexKind) -> &'static str {
     match kind {
         IndexKind::Spectrum => "spectrum",
@@ -1407,6 +1525,7 @@ pub fn index_kind_name(kind: IndexKind) -> &'static str {
     }
 }
 
+/// Converts a [`WrappedRealTimePackage`] into a JSON-safe [`DetectorRealTimeDto`].
 pub fn map_realtime_dto(rt: &WrappedRealTimePackage) -> DetectorRealTimeDto {
     DetectorRealTimeDto {
         cps: finite_or(rt.cps, 0.0),
@@ -1418,6 +1537,7 @@ pub fn map_realtime_dto(rt: &WrappedRealTimePackage) -> DetectorRealTimeDto {
     }
 }
 
+/// Converts a [`WrappedStatusPackage`] into a JSON-safe [`DetectorStatusDto`].
 pub fn map_status_dto(st: &WrappedStatusPackage) -> DetectorStatusDto {
     DetectorStatusDto {
         battery: st.battery,
@@ -1434,6 +1554,7 @@ pub fn map_status_dto(st: &WrappedStatusPackage) -> DetectorStatusDto {
     }
 }
 
+/// Converts a [`GpsData`] fix into a JSON-safe [`GpsFixDto`].
 pub fn map_gps_fix_dto(fix: &GpsData) -> GpsFixDto {
     GpsFixDto {
         latitude: fix.latitude.and_then(finite_opt),
@@ -1449,6 +1570,7 @@ pub fn map_gps_fix_dto(fix: &GpsData) -> GpsFixDto {
     }
 }
 
+/// Converts a domain [`Emission`] into an [`EmissionDto`].
 pub fn map_emission_dto(em: &Emission) -> EmissionDto {
     EmissionDto {
         parent_nuclide: em.parent_nuclide.map(|id| id.to_name()),
@@ -1471,11 +1593,13 @@ pub fn map_emission_dto(em: &Emission) -> EmissionDto {
     }
 }
 
+/// Converts a compact [`luracs_domain::EmissionSummary`] with its `parent` nuclide into an [`EmissionDto`].
 pub fn map_emission_summary_dto(parent: NuclideId, em: luracs_domain::EmissionSummary) -> EmissionDto {
     let owned = em.to_emission(parent);
     map_emission_dto(&owned)
 }
 
+/// Converts a domain [`Roi`] and its manager metadata (group size, color, selection) into a [`RoiDto`].
 pub fn map_roi_dto(roi: &Roi, roi_mgr: &RoiManager) -> RoiDto {
     let group_size = roi_mgr
         .groupings()
@@ -1538,6 +1662,7 @@ pub fn map_roi_dto(roi: &Roi, roi_mgr: &RoiManager) -> RoiDto {
     }
 }
 
+/// Converts a [`SpectrogramRoi`] into a [`SpectrogramRoiDto`].
 pub fn map_spectrogram_roi_dto(roi: &SpectrogramRoi) -> SpectrogramRoiDto {
     SpectrogramRoiDto {
         tag: roi.tag.clone(),
@@ -1549,6 +1674,7 @@ pub fn map_spectrogram_roi_dto(roi: &SpectrogramRoi) -> SpectrogramRoiDto {
     }
 }
 
+/// Converts a [`WrappedSpectrogramData`] snapshot into a [`SpectrogramSummaryDto`].
 pub fn map_spectrogram_summary_dto(data: &WrappedSpectrogramData) -> SpectrogramSummaryDto {
     let concat = data.concat.max(1);
     let channels = data
@@ -1737,6 +1863,7 @@ fn build_spectra_snapshot_inner(
     }
 }
 
+/// Builds a [`ThemeTokensDto`] from the active theme in `theme_mgr` (or Catppuccin Mocha fallback).
 pub fn build_theme_tokens_dto(
     theme_mgr: Option<&luracs_core::theme::ThemeManager>,
     settings: &Settings,
@@ -1778,6 +1905,7 @@ pub fn build_theme_tokens_dto(
     }
 }
 
+/// Serializes all [`Settings`] categories into a [`SettingsDto`] for the frontend.
 pub fn build_settings_dto(s: &Settings) -> SettingsDto {
     let to_val = |v: Result<serde_json::Value, serde_json::Error>| v.unwrap_or_default();
     SettingsDto {

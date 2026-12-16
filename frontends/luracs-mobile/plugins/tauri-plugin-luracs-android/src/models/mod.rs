@@ -1,3 +1,5 @@
+//! Serializable wire models shared between the Rust plugin and Kotlin bridge.
+
 mod ble;
 mod events;
 mod gps;

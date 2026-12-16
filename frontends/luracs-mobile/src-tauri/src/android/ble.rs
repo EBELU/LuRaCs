@@ -1,3 +1,6 @@
+//! Android BLE GATT backend bridging `luracs_clients::link::ble::BleBackend`
+//! to `tauri-plugin-luracs-android` over blocking JNI calls.
+
 use std::sync::Arc;
 use std::time::Duration;
 

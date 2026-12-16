@@ -1,3 +1,6 @@
+//! Android USB Host file-descriptor bridge registering a `UsbFdHandle` opener
+//! backed by `tauri-plugin-luracs-android` and `UsbDeviceConnection`.
+
 use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 

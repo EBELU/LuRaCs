@@ -1,3 +1,5 @@
+//! Tauri commands for Tier-1 binary frame channels and Tier-2 bootstrap/event subscriptions.
+
 use luracs_core::AppCommand;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -5,9 +7,14 @@ use tauri::ipc::Channel;
 use crate::dto::{BootstrapSnapshotDto, CoreEventBatchDto};
 use crate::state::MobileState;
 
-/// Legacy Phase-0 stream command preserved for TypeScript compatibility:
-/// attaches a mock detector if none is connected, starts acquisition, and registers
-/// `on_frame` on `MobileState`'s unified 20 Hz ticker (emitting raw `f32` LE arrays).
+/// Registers a legacy Phase-0 raw `f32` spectrum stream subscriber and starts acquisition.
+///
+/// Attaches a mock detector if none is connected and emits raw little-endian `f32` channel arrays
+/// on the 20 Hz ticker.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn start_spectrum_stream(
     state: State<'_, MobileState>,
@@ -25,6 +32,11 @@ pub fn start_spectrum_stream(
     Ok(())
 }
 
+/// Clears legacy Phase-0 spectrum subscribers and stops acquisition on all detectors.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn stop_spectrum_stream(state: State<'_, MobileState>) -> Result<(), String> {
     tracing::info!("Stopping legacy mobile spectrum stream");
@@ -32,11 +44,14 @@ pub fn stop_spectrum_stream(state: State<'_, MobileState>) -> Result<(), String>
     state.execute_commands_now([AppCommand::StopAcquisitionAll])
 }
 
-/// Tier 1: Subscribes to little-endian binary 1D spectrum frames
-/// (`[u8 version=1, u8 flags, u16 name_len, utf8 name, u32 channels, f64 live_time,
-///   f64 real_time, u64 total_counts, f64 bg_live_time, u64 bg_counts, u32 x_axis_hash,
-///   f32[channels] fg_y, optional f32[channels] bg_y, optional f32[channels] x_kev]`),
-/// eliding `x_kev` on subsequent frames when `x_axis_hash` has not changed for this subscriber.
+/// Subscribes to Tier-1 little-endian binary 1D spectrum frames.
+///
+/// See [`crate::frames::encode_spectrum_frame`] for the exact wire layout. Elides `x_kev`
+/// on subsequent frames when `x_axis_hash` is unchanged for this subscriber.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn subscribe_spectrum_frames(
     state: State<'_, MobileState>,
@@ -45,10 +60,13 @@ pub fn subscribe_spectrum_frames(
     state.add_spectrum_frame_subscriber(channel)
 }
 
-/// Tier 1: Subscribes to little-endian binary 2D spectrogram waterfall frames
-/// (`[u8 version=1, u8 flags (bit0=is_paused), u16 name_len, utf8 name, u32 n_rows,
-///   u32 channels, f64 save_interval, f64 total_dose_sv, f64[n_rows] timestamps,
-///   f32[channels] x_kev, f32[n_rows * channels] waterfall]`), optionally filtered to `db_name`.
+/// Subscribes to Tier-1 little-endian binary 2D spectrogram waterfall frames, optionally filtered to `db_name`.
+///
+/// See [`crate::frames::encode_spectrogram_frame`] for the exact wire layout.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn subscribe_spectrogram_frames(
     state: State<'_, MobileState>,
@@ -58,9 +76,11 @@ pub fn subscribe_spectrogram_frames(
     state.add_spectrogram_frame_subscriber(db_name, channel)
 }
 
-/// Tier 2: Returns the complete bootstrap snapshot (detectors + HV/Gain capabilities,
-/// GPS status, spectra metadata + 1D ROIs + evaluated `FitGroupCurveDto` polylines,
-/// spectrograms + spectrogram ROIs, theme tokens + color scheme, and settings).
+/// Returns the Tier-2 [`BootstrapSnapshotDto`] containing full initial UI state.
+///
+/// # Errors
+///
+/// Returns an error message if internal state mutexes are poisoned.
 #[tauri::command]
 pub fn get_bootstrap_snapshot(
     state: State<'_, MobileState>,
@@ -68,7 +88,11 @@ pub fn get_bootstrap_snapshot(
     state.build_bootstrap_snapshot()
 }
 
-/// Tier 2: Subscribes to coalesced 20 Hz `CoreEventBatchDto` JSON notifications.
+/// Subscribes to Tier-2 coalesced 20 Hz [`CoreEventBatchDto`] JSON event batches.
+///
+/// # Errors
+///
+/// Returns an error message if the subscribers mutex is poisoned.
 #[tauri::command]
 pub fn subscribe_core_events(
     state: State<'_, MobileState>,
@@ -77,8 +101,11 @@ pub fn subscribe_core_events(
     state.add_core_event_subscriber(channel)
 }
 
-/// Explicitly removes a Tauri `Channel` subscriber by its numeric `channel_id`
-/// so Rust drops the sender and frees JS callback registrations immediately on unmount.
+/// Removes a Tauri `Channel` subscriber by its numeric `channel_id`.
+///
+/// # Errors
+///
+/// Returns an error message if the subscribers mutex is poisoned.
 #[tauri::command]
 pub fn unsubscribe_channel(state: State<'_, MobileState>, channel_id: u32) -> Result<(), String> {
     state.unsubscribe_channel(channel_id)
