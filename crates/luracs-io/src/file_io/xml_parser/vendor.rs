@@ -4,8 +4,8 @@ use roxmltree::Node;
 use luracs_numerics::polyfit_weighted;
 
 use super::helpers::{
-    build_spectrum, child, descendant, descendant_no_ns, descendants, get_descendant_text,
-    get_text, parse_array, parse_iso8601_duration, safe_iso,
+    build_spectrum, child, descendant, descendants, get_descendant_text, get_text, parse_array,
+    parse_iso8601_duration, safe_iso,
 };
 use super::{DHS, N42, ParsedData, XmlParser, XmlParserResult};
 
@@ -17,11 +17,6 @@ impl XmlParser {
     pub(super) fn parse_radiacode(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
 
-        data.instrument_model = descendant_no_ns(root, "Name").or_else(|| {
-            descendant(root, Some(""), "Name")
-                .and_then(|n| n.text())
-                .map(String::from)
-        });
         data.instrument_model = Some(
             descendant(root, None, "DeviceConfigReference")
                 .and_then(|n| child(n, None, "Name"))
