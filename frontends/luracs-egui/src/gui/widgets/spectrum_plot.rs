@@ -135,8 +135,6 @@ pub struct SpectrumPlotState {
     /// Remembered cps preference while Overlay/Subtract force cps = true.
     pub user_cps_pref: bool,
     pub bkg_mode: BkgDisplayMode,
-    /// Scale factor applied to background overlay / subtraction preview (`1.0` = live-time normalized).
-    pub bkg_scale: f64,
     pub cursor_enabled: bool,
     pub y_axis_locked: bool,
 
@@ -319,7 +317,7 @@ fn collect_background_curves(
         {
             continue;
         }
-        let Some(y) = scaled_background(spectrum, false, state.cps, state.bkg_scale) else {
+        let Some(y) = spectrum.get_background(false, state.cps) else {
             continue;
         };
         let Some(x) = spectrum.x_axis.as_slice() else {
@@ -463,7 +461,7 @@ fn collect_primary_curves(
         }
 
         let y = match state.bkg_mode {
-            BkgDisplayMode::Subtract => scaled_bkg_sub(spectrum, false, state.bkg_scale),
+            BkgDisplayMode::Subtract => spectrum.get_bkg_sub(false),
             _ => spectrum.get_foreground(false, state.cps),
         };
         let Some(y) = y else { continue };
@@ -1058,7 +1056,6 @@ fn render_toolbar(
             commands.push(luracs_core::AppCommand::AddAndFitRoi(Box::new(nr)));
         }
 
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let mut new_mode = state.bkg_mode;
         luracs_ui_kit::CraftSelect::new("spectrum_bkg_mode", state.bkg_mode.label())
             .width(combo_w)
@@ -1073,19 +1070,6 @@ fn render_toolbar(
             });
         if new_mode != state.bkg_mode {
             set_bkg_mode(state, spectrum_manager, new_mode, commands);
-        }
-        if state.bkg_mode != BkgDisplayMode::None {
-            ui.label("Bkg ×");
-            luracs_ui_kit::NumberField::new(&mut state.bkg_scale)
-                .id_salt("spectrum_bkg_scale")
-                .range(0.0..=10.0)
-                .speed(0.02)
-                .fixed_decimals(2)
-                .width(72.0 * em)
-                .show(ui);
-            if (state.bkg_scale - 1.0).abs() > 1e-6 && ui.small_button("1×").clicked() {
-                state.bkg_scale = 1.0;
-            }
         }
 
         let mut info = state.cursor_info.clone();
@@ -1113,44 +1097,6 @@ fn roi_bounds_from_view(state: &SpectrumPlotState) -> (f64, f64) {
         f64::mul_add(diff, 0.15, x_min),
         f64::mul_add(diff, 0.45, x_min),
     )
-}
-
-fn scaled_background(
-    spectrum: &luracs_domain::Spectrum,
-    log: bool,
-    cps: bool,
-    scale: f64,
-) -> Option<ndarray::Array1<f64>> {
-    if (scale - 1.0).abs() < 1e-12 {
-        return spectrum.get_background(log, cps);
-    }
-    let raw = spectrum.get_background(false, cps)?;
-    let scaled = raw.mapv(|v| v * scale);
-    if log {
-        Some(scaled.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
-    } else {
-        Some(scaled)
-    }
-}
-
-fn scaled_bkg_sub(
-    spectrum: &luracs_domain::Spectrum,
-    log: bool,
-    scale: f64,
-) -> Option<ndarray::Array1<f64>> {
-    if (scale - 1.0).abs() < 1e-12 {
-        return spectrum.get_bkg_sub(log);
-    }
-    let fg = spectrum.get_foreground(false, true)?;
-    let Some(bg) = spectrum.get_background(false, true) else {
-        return Some(fg);
-    };
-    let sub = fg - bg.mapv(|v| v * scale);
-    if log {
-        Some(sub.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
-    } else {
-        Some(sub)
-    }
 }
 
 // ===========================================================================
@@ -1433,7 +1379,7 @@ fn visible_y_range(
             continue;
         }
         let y = match state.bkg_mode {
-            BkgDisplayMode::Subtract => scaled_bkg_sub(spectrum, false, state.bkg_scale),
+            BkgDisplayMode::Subtract => spectrum.get_bkg_sub(false),
             _ => spectrum.get_foreground(false, state.cps),
         };
         let Some(y) = y else { continue };
@@ -1519,7 +1465,6 @@ impl SpectrumPlotState {
             cps: false,
             user_cps_pref: false,
             bkg_mode: BkgDisplayMode::None,
-            bkg_scale: 1.0,
             cursor_enabled: false,
             y_axis_locked: true,
             owned_spectrum: None,
@@ -1729,45 +1674,6 @@ mod tests {
         );
         let (s_lo, s_hi) = snap_peak_bounds(&snap_spec, 103.0).unwrap();
         assert!(s_lo < 100.0 && s_hi > 100.0);
-
-        // Background scaling preview helper
-        let mut bkg_spec = luracs_domain::Spectrum::new(2, "BkgScale");
-        bkg_spec.set_foreground(
-            SpectrumData {
-                y_axis: Array1::from_vec(vec![100.0, 200.0]),
-                channels: 2,
-                total_counts: 300,
-                live_time: 10.0,
-                real_time: Some(10.0),
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            },
-            None,
-        );
-        bkg_spec.set_background(
-            SpectrumData {
-                y_axis: Array1::from_vec(vec![20.0, 40.0]),
-                channels: 2,
-                total_counts: 60,
-                live_time: 10.0,
-                real_time: Some(10.0),
-                avg_dose_rate: None,
-                avg_cps: None,
-                start_date: None,
-                end_date: None,
-                spectrum_name: None,
-                instrument: None,
-            },
-            None,
-        );
-        // fg_cps = [10, 20], bg_cps = [2, 4]; with scale=2.0 -> [6, 12]
-        let sub = scaled_bkg_sub(&bkg_spec, false, 2.0).unwrap();
-        assert!((sub[0] - 6.0).abs() < 1e-12);
-        assert!((sub[1] - 12.0).abs() < 1e-12);
 
         // Log + CPS visible_y_range with sub-1.0 CPS values (must stay positive, lo < y_max < hi)
         let mut sm_log_cps = SpectrumManager::new(
