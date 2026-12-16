@@ -652,7 +652,7 @@ mod tests {
 
         let pat = format!("{}/*.json", dir.display());
         let matched = match_glob_paths(&pat).unwrap();
-        assert_eq!(matched, vec![b.clone(), a.clone()]);
+        assert_eq!(matched, vec![b.clone(), a]);
 
         let qpat = format!("{}/c?60.json", dir.display());
         assert_eq!(match_glob_paths(&qpat).unwrap(), vec![b]);
