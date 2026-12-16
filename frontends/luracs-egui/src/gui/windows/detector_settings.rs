@@ -41,6 +41,8 @@ impl DeviceSettingsDraft {
                 .entry(desc.id.to_string())
                 .or_insert_with(|| desc.default_value.clone());
         }
+        // INVARIANT: Only merge hardware readbacks when `version > last_synced_version`
+        // so stale snapshots never overwrite unsent user edits in the draft.
         if let Some((version, hw)) = hw_snapshot
             && version > self.last_synced_version
             && !hw.is_empty()
@@ -111,7 +113,6 @@ pub fn render_detector_settings_pane(
         live_voltage,
     );
 
-    // ---- Header & Identity ----
     ui.horizontal(|ui| {
         ui.heading(&dev.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -135,7 +136,6 @@ pub fn render_detector_settings_pane(
         ));
     });
 
-    // ---- Live Telemetry Strip ----
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("State: {state:?}"));
@@ -155,7 +155,6 @@ pub fn render_detector_settings_pane(
         }
     });
 
-    // ---- Acquisition Controls ----
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui.button("Start Acquisition").clicked() {
@@ -183,7 +182,6 @@ pub fn render_detector_settings_pane(
 
     ui.separator();
 
-    // ---- Hardware Settings Grouped by Descriptor Group ----
     if dev.settings_schema.is_empty() {
         ui.weak(
             "This detector type exposes no writable hardware settings. \
@@ -217,7 +215,6 @@ pub fn render_detector_settings_pane(
         }
     }
 
-    // ---- Status / Hardware Feedback Banner ----
     let hw_feedback = run_manager.device_setting_feedback(&dev.name);
     if let Some((id, res)) = hw_feedback {
         ui.add_space(6.0);

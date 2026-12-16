@@ -25,10 +25,6 @@ use luracs_domain::CountField;
 use luracs_numerics::EfficiencySignature;
 use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
 
-// ---------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------
-
 /// Format a duration in seconds like Python's `str(timedelta(seconds=...))`.
 #[must_use]
 pub fn format_timedelta_hms(total_seconds: i64) -> String {
@@ -48,10 +44,6 @@ pub fn format_timedelta_hms(total_seconds: i64) -> String {
         format!("{sign}{hours}:{mins:02}:{secs:02}")
     }
 }
-
-// ---------------------------------------------------------------------------
-// Python-compatible ISO-8601 DateTime Serde
-// ---------------------------------------------------------------------------
 
 /// Parse a user-typed or serialized date-time. Explicit offsets/zones are preserved;
 /// zone-less text (`2026-01-02 03:04:05`) is interpreted in the system time zone.
@@ -83,10 +75,6 @@ mod python_iso_datetime {
             .ok_or_else(|| serde::de::Error::custom(format!("invalid ISO-8601 datetime: {s:?}")))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Source & Physics
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EfficiencySource {
@@ -422,6 +410,8 @@ pub fn compute_point_efficiency(
         ));
     }
 
+    // NOTE: Intrinsic efficiency = net counts / (solid-angle fraction * yield * decays),
+    // with independent relative uncertainties propagated in quadrature.
     let eff = (cps * duration_s) / (geom.0 * yield_frac * decays);
     let rel = (cps_uncert / cps)
         .hypot(decays_unc / decays)
@@ -429,10 +419,6 @@ pub fn compute_point_efficiency(
         .hypot(geom.1 / geom.0);
     Ok((eff, eff * rel))
 }
-
-// ---------------------------------------------------------------------------
-// Efficiency Window
-// ---------------------------------------------------------------------------
 
 fn nuclides_match(a: &str, b: &str) -> bool {
     if a == b {

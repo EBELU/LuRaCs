@@ -35,13 +35,16 @@ impl SpectrogramScreen {
         let clamp_x = |x: f64| x.clamp(x_lim_lo, x_lim_hi);
         let x_to_px = |x: f64| transform.data_to_pixel(x, 0.0).x;
         let px_to_x = |px: f32| transform.pixel_to_data(egui::pos2(px, area.center().y)).0;
+        // NOTE: Yield pointer priority near horizontal time-selector lines so dragging a
+        // time handle on the waterfall cannot accidentally grab an underlying ROI.
         let is_near_blocked_y = |py: f32| {
             blocked_y_pixels
                 .iter()
                 .any(|&by| (py - by).abs() <= TIME_SELECTOR_GRAB_PX)
         };
 
-        // 1. Continue or finish an active drag started on this plot.
+        // NOTE: Defer full spectrogram ROI count recomputation (`recompute: false`) while
+        // dragging and issue a single `recompute: true` on pointer release.
         if self.roi_interaction.plot() == Some(plot_kind) {
             if resp.dragged_by(egui::PointerButton::Primary)
                 && let Some(pointer) = resp.interact_pointer_pos()
@@ -137,7 +140,6 @@ impl SpectrogramScreen {
             }
         }
 
-        // 2. Hit-test pointer, set cursor, and start new drags / clicks / right-click edits.
         let hover_pos = resp.hover_pos().filter(|p| area.contains(*p));
         let hover_blocked = hover_pos.is_some_and(|p| is_near_blocked_y(p.y));
         let hit = if hover_blocked {
@@ -313,7 +315,6 @@ impl SpectrogramScreen {
             self.edit_roi_dialog = Some(EditRoiDialogState::from_roi(roi));
         }
 
-        // 3. Render ROI vertical bands (with live preview bounds during drag).
         let painter = ui.painter().with_clip_rect(area);
         let active_edge = match &self.roi_interaction {
             SgRoiInteraction::DraggingEdge { tag, edge, .. } => Some((tag.as_str(), *edge)),
@@ -463,7 +464,6 @@ impl SpectrogramScreen {
             painter.galley(pos + pad, galley, Color32::WHITE);
         }
 
-        // 4. Hover tooltip when not actively dragging.
         if !self.roi_interaction.is_active()
             && let Some((ref tag, _)) = hit
             && let Some(roi) = spectrogram_manager.get_roi(tag)

@@ -301,6 +301,7 @@ impl ResolutionWindow {
         let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
         let n_curve = 250usize;
         let e_hi = max_e + 500.0;
+        // NOTE: Start curve sampling at 25 keV to avoid the `1/sqrt(E)` singularity near 0 keV.
         let x_curve: Vec<f64> = (0..n_curve)
             .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
             .collect();
@@ -347,6 +348,7 @@ impl ResolutionWindow {
         let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
         let n_curve = 250usize;
         let e_hi = max_e + 500.0;
+        // NOTE: Start curve sampling at 25 keV to avoid the `1/sqrt(E)` singularity near 0 keV.
         let x_curve: Vec<f64> = (0..n_curve)
             .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
             .collect();

@@ -573,7 +573,7 @@ fn handle_roi_pointer(
 
     update_cursor_icon(ui, &view.interaction, &hit);
 
-    // Use `press_origin` rather than `interact_pointer_pos`: by the time egui
+    // NOTE: Use `press_origin` rather than `interact_pointer_pos`: by the time egui
     // crosses its ~6px drag threshold, the current pointer has often already
     // moved beyond `GRAB_PX` (6px) from the edge.
     if plot_response.drag_started_by(egui::PointerButton::Primary)

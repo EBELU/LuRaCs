@@ -7,10 +7,6 @@ use serde_json::{Value, json};
 
 use luracs_core::MappingBuffer;
 
-// ---------------------------------------------------------------------------
-// Track Data & GeoJSON / RCTRK Import/Export
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Default)]
 pub struct MapTrack {
     pub timestamps: Vec<f64>,
@@ -263,13 +259,14 @@ impl MapTrack {
                 .and_then(|s| s.parse::<f64>().ok())
                 .filter(|v| v.is_finite())
             {
+                // NOTE: Values > 1e16 are Windows FILETIME (100 ns ticks since 1601-01-01) from Radiacode exports.
                 return if ts > 1e16 {
                     (ts / 10_000_000.0) - FILETIME_UNIX_DIFF_SECS
                 } else {
                     ts
                 };
             }
-            // The zone-less `Time` column is interpreted as UTC (matches earlier behaviour).
+            // NOTE: Zone-less `Time` strings are interpreted as UTC.
             if let Some(dt) = time_col.and_then(luracs_domain::datetime::parse_lenient) {
                 return dt.timestamp().as_second() as f64;
             }

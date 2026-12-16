@@ -9,10 +9,6 @@ use walkers::{Style, TileId};
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::widgets::form_grid::form_grid;
 
-// ---------------------------------------------------------------------------
-// Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
-// ---------------------------------------------------------------------------
-
 pub(super) struct CustomUrlSource {
     pub(super) template: String,
     pub(super) is_vector: bool,
@@ -60,13 +56,10 @@ impl TileSource for CustomUrlSource {
     }
 
     fn tile_size(&self) -> u32 {
+        // NOTE: Vector tiles use 512 px logical size in walkers; raster Slippy tiles use 256 px.
         if self.is_vector { 512 } else { 256 }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Load Online Map Dialog
-// ---------------------------------------------------------------------------
 
 pub(super) fn offline_vector_style() -> Style {
     Style::openfreemap_bright()
@@ -82,7 +75,7 @@ pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
     if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
         return false;
     }
-    // PMTiles v3 header byte 99: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
+    // NOTE: PMTiles v3 header byte 99 encodes tile type: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
     matches!(header[99], 1 | 6)
 }
 

@@ -6,10 +6,6 @@ use walkers::{MapMemory, Plugin, Position, Projector, lat_lon};
 
 use super::tracks::MapTrack;
 
-// ---------------------------------------------------------------------------
-// Walkers Plugin for Track Points, Hover Coordinates & GPS Marker
-// ---------------------------------------------------------------------------
-
 pub(super) struct TrackOverlayPlugin<'a> {
     pub(super) track: Option<&'a MapTrack>,
     pub(super) data_key: &'a str,
@@ -32,10 +28,12 @@ impl Plugin for TrackOverlayPlugin<'_> {
 
         if let Some(hp) = response.hover_pos() {
             let pos = projector.unproject(hp.to_vec2());
+            // NOTE: `walkers::Position` stores `(lon, lat)` in `(x, y)`; `hover_out` is `(lat, lon)`.
             *self.hover_out = Some((pos.y(), pos.x()));
         }
 
         let mut hovered_info: Option<(f64, f64)> = None;
+        // NOTE: 10 px hit radius squared (`100.0`) picks the nearest track marker under the pointer.
         let mut best_dist_sq = 100.0_f32;
 
         if let Some(track) = self.track

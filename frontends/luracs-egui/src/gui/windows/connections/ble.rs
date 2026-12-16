@@ -102,6 +102,8 @@ impl BluetoothWindow {
 
     /// Signals any in-flight BLE scan task to stop and clears scan receiver state.
     pub fn cancel_scan(&mut self) {
+        // INVARIANT: Signal cancellation and drop `self.rx` together so a superseded
+        // background scan cannot deliver stale results after a restart or window close.
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(true);
         }

@@ -13,10 +13,6 @@ use luracs_numerics::polyval;
 
 use super::{MIN_SG_ROI_WIDTH, ROI_GRAB_PX, SgRoiInteraction};
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
 /// Refresh histogram samples and level bounds for the active spectrogram.
 /// On first load of a spectrogram, starts at zoom-fit + Auto; afterwards
 /// preserves manual zoom/levels and only updates levels while `lut_auto` is on.
@@ -67,6 +63,8 @@ pub(super) fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
         let e_last = x_axis[x_axis.len() - 1];
         let step = (e_last - e0) / (x_axis.len() - 1) as f64;
         if step.is_finite() && step > 0.0 {
+            // NOTE: Pad half a bin on each side so centered histogram bars and waterfall
+            // texture texels share an identical calibrated X extent.
             return (
                 0.5f64.mul_add(-step, e0),
                 step,

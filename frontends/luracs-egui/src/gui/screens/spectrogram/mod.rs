@@ -473,7 +473,6 @@ impl SpectrogramScreen {
             }
         }
 
-        // ---- Proportional split: scrollable left controls/info + right bar/waterfall/LUT ----
         let metrics = UiMetrics::from_ui(ui);
         let sidebar_w = metrics.clamp_em(16.5, 200.0, 280.0);
         let lut_h = metrics.clamp_em(7.0, 96.0, 130.0);
@@ -495,7 +494,8 @@ impl SpectrogramScreen {
                 .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
                     let time_selector_enabled = {
                         let (screen, _) = &mut *state_cell.borrow_mut();
-                        // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
+                        // INVARIANT: Keep waterfall and bar-plot X axes synchronized so ROIs
+                        // align vertically across both plots.
                         if let (Some(wf), Some(bar)) =
                             (&mut screen.waterfall_plot, &mut screen.bar_plot)
                         {
@@ -603,7 +603,6 @@ impl SpectrogramScreen {
                 .show(ui);
         });
 
-        // ---- Modals ----
         self.render_start_dialog(&mut commands, ui);
         self.render_export_dialog(&mut commands, ui);
         self.render_add_roi_dialog(&mut commands, ui);

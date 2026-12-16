@@ -234,6 +234,8 @@ impl EguiApp {
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         self.core.tick(&mut self.gui);
         self.gui.render(ui, &self.core);
+        // NOTE: Second tick drains commands queued during `render` in the same frame so
+        // immediate UI-driven state transitions do not lag by one frame.
         if !self.gui.pending_commands.is_empty() {
             self.core.tick(&mut self.gui);
         }
@@ -363,10 +365,6 @@ impl Frontend for Gui {
 }
 
 impl Gui {
-    // -----------------------------------------------------------------------
-    // Construction & Mode
-    // -----------------------------------------------------------------------
-
     fn build(
         render_state: Option<RenderState>,
         theme_manager: &ThemeManager,
@@ -463,7 +461,8 @@ impl Gui {
 
     /// Renders a single frame of the main workspace, floating windows, modals, and toasts.
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        // --- Theme version bump → retained widgets need re-theming ---
+        // INVARIANT: Retained plot widgets cache theme colors and must be re-themed
+        // whenever `ThemeManager::version()` advances.
         if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
         {
@@ -494,6 +493,8 @@ impl Gui {
                 .push(AppCommand::ImportPaths { paths: dropped });
         }
 
+        // INVARIANT: Root modals disable the entire main shell; pane-local modals disable
+        // the menu bar and opposite pane so clicks cannot mutate background state.
         let root_modal_open =
             crate::gui::modals::has_modal_in_stack(&self.modal_stack, egui::ViewportId::ROOT);
         let top_disabled = root_modal_open || self.spectrum_roi_tab.is_modal_open();
@@ -502,7 +503,6 @@ impl Gui {
             || self.spectrogram_screen.has_open_modal();
         let any_root_modal_open = top_disabled || bottom_disabled;
 
-        // --- Menu bar ---
         egui::Panel::top("menu_bar")
             .resizable(false)
             .show(ui, |ui| {
@@ -511,7 +511,6 @@ impl Gui {
                 });
             });
 
-        // --- Top / bottom areas ---
         egui::CentralPanel::default().show(ui, |ui| {
             self.last_central_rect = ui.available_rect_before_wrap();
             if self.si_mode {
@@ -532,6 +531,8 @@ impl Gui {
                     }
                 };
                 let collapsed = self.bottom_dock_collapsed;
+                // NOTE: `RefCell` lets both pane closures borrow `self` sequentially inside
+                // `Split::show`; `Split` invokes pane closures one at a time, never nested.
                 let gui_cell = std::cell::RefCell::new(&mut *self);
                 Split::vertical("main_shell_split")
                     .resizable(!collapsed)
@@ -553,24 +554,22 @@ impl Gui {
             }
         });
 
-        // --- Floating windows ---
         self.render_windows(ui, core);
 
-        // --- Unified GUI action dispatch ---
         let gui_actions = self.collect_gui_actions();
         self.handle_gui_actions(ui.ctx(), core, gui_actions);
 
-        // --- Modals for the main viewport ---
+        // NOTE: Render root modals last so their backdrop and focus sit above all panes
+        // and floating windows in `ViewportId::ROOT`.
         if let Some(action) =
             render_modals_in_stack(ui, &mut self.modal_stack, egui::ViewportId::ROOT)
         {
             self.handle_confirm_action(action);
         }
 
-        // --- Transient status toasts ---
         self.render_toasts(ui);
 
-        // Periodic redraw for live plots and device status.
+        // NOTE: Fixed ~30 Hz repaint cadence keeps live detector plots and device status fresh.
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
     }
@@ -853,10 +852,6 @@ impl Gui {
             });
     }
 
-    // -----------------------------------------------------------------------
-    // Core Event Handling (Frontend)
-    // -----------------------------------------------------------------------
-
     fn apply_core_events(&mut self, core: &AppCore, frame_events: &[AppEvent]) {
         for ev in frame_events {
             match ev {
@@ -966,10 +961,6 @@ impl Gui {
             }
         }
     }
-
-    // -----------------------------------------------------------------------
-    // GUI Action & Command Dispatch
-    // -----------------------------------------------------------------------
 
     fn collect_gui_actions(&mut self) -> Vec<GuiAction> {
         let mut out = self.spectrum_screen.gui_actions.drain();
@@ -1323,10 +1314,6 @@ impl Gui {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
-
     fn push_info_modal(&mut self, title: impl Into<String>, message: impl Into<String>) {
         self.modal_stack
             .push(Modal::root(ModalKind::Info(InfoModal::new(title, message))));
@@ -1338,6 +1325,7 @@ impl Gui {
             text: msg.into(),
             expires_at: std::time::Instant::now() + std::time::Duration::from_millis(3500),
         });
+        // INVARIANT: Cap visible toasts at 3 (FIFO eviction) to bound overlay height.
         if self.toasts.len() > 3 {
             let excess = self.toasts.len() - 3;
             self.toasts.drain(..excess);
@@ -1376,10 +1364,6 @@ impl Gui {
         }
     }
 }
-
-// ===========================================================================
-// Helpers
-// ===========================================================================
 
 fn apply_font_size(ctx: &egui::Context, settings: &SharedSettings) {
     let size = settings.read_settings().theme.font_size as f32;

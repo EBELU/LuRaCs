@@ -201,6 +201,8 @@ fn cmp_natural_ci(mut a: &str, mut b: &str) -> Ordering {
                 .bytes()
                 .position(|c| !c.is_ascii_digit())
                 .unwrap_or(b.len());
+            // NOTE: Comparing leading-zero-stripped digit slices by length then lexicographically
+            // yields exact numeric ordering without integer overflow.
             let a_num = a[..a_end].trim_start_matches('0');
             let b_num = b[..b_end].trim_start_matches('0');
             let ord = a_num.len().cmp(&b_num.len()).then_with(|| a_num.cmp(b_num));

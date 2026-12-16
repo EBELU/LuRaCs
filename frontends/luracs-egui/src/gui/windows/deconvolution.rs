@@ -22,10 +22,6 @@ use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 use crate::gui::chrome::{ModalOutcome, ModalShell, ViewportShell, WindowPolicy};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
-// ===========================================================================
-// Worker events
-// ===========================================================================
-
 #[derive(Debug)]
 enum WorkerEvent {
     Progress { percent: u8, message: String },
@@ -33,19 +29,11 @@ enum WorkerEvent {
     Error(String),
 }
 
-// ===========================================================================
-// Algorithm selector
-// ===========================================================================
-
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Algorithm {
     Rl,
     Mlem,
 }
-
-// ===========================================================================
-// Pending confirmation (large spectrum warning)
-// ===========================================================================
 
 struct PendingConfirmation {
     algorithm: Algorithm,
@@ -228,10 +216,6 @@ impl DeconvolutionWindow {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // List refresh
-    // -----------------------------------------------------------------------
-
     fn refresh_lists(&mut self, io_manager: &IoManager, spectrum_manager: &SpectrumManager) {
         let mut instruments: Vec<(String, String)> = io_manager
             .generic_instrument_library
@@ -271,11 +255,9 @@ impl DeconvolutionWindow {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Event polling
-    // -----------------------------------------------------------------------
-
     fn poll_events(&mut self, spectrum_manager: &SpectrumManager) {
+        // INVARIANT: Temporarily take `self.rx` so terminal handlers can borrow `self`
+        // mutably, and drop the receiver once Done/Error closes the job.
         let Some(rx) = self.rx.take() else { return };
         let mut keep = true;
         while let Ok(ev) = rx.try_recv() {
@@ -303,10 +285,6 @@ impl DeconvolutionWindow {
             self.rx = Some(rx);
         }
     }
-
-    // -----------------------------------------------------------------------
-    // Result handling
-    // -----------------------------------------------------------------------
 
     fn catch_result(
         &mut self,
@@ -356,17 +334,9 @@ impl DeconvolutionWindow {
             });
     }
 
-    // -----------------------------------------------------------------------
-    // Error helper
-    // -----------------------------------------------------------------------
-
     fn set_error(&mut self, msg: impl Into<String>) {
         self.error_message = Some(msg.into());
     }
-
-    // -----------------------------------------------------------------------
-    // Validation
-    // -----------------------------------------------------------------------
 
     fn validate_spectrum(&mut self, spectrum_manager: &SpectrumManager) -> Option<(String, usize)> {
         let key = self.selected_spectrum.clone().or_else(|| {
@@ -384,10 +354,6 @@ impl DeconvolutionWindow {
         Some((key, spec.channels))
     }
 
-    // -----------------------------------------------------------------------
-    // Calculate dispatch
-    // -----------------------------------------------------------------------
-
     fn on_calculate(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -399,6 +365,7 @@ impl DeconvolutionWindow {
             Some(v) => v,
             None => return,
         };
+        // NOTE: Warn before allocating O(N^2) deconvolution response matrices above 5000 channels.
         if channels > 5000 {
             self.pending_confirmation = Some(PendingConfirmation {
                 algorithm: self.algorithm,
@@ -554,13 +521,8 @@ impl DeconvolutionWindow {
         ctx.request_repaint();
     }
 
-    // -----------------------------------------------------------------------
-    // UI drawing
-    // -----------------------------------------------------------------------
-
     fn draw_main_ui(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "deconv_form", 2, |ui| {
-            // Algorithm selector
             ui.label("Algorithm");
             let current = match self.algorithm {
                 Algorithm::Rl => "Generalized Richardson-Lucy",
@@ -632,8 +594,7 @@ impl DeconvolutionWindow {
 
         ui.label("Priors");
         ui.horizontal(|ui| {
-            // Resolution prior is always applied; the checkbox is shown but
-            // disabled to communicate that (matches the Python original).
+            // NOTE: Resolution prior is always applied by RL; disabled checkbox communicates this.
             ui.add_enabled(
                 false,
                 egui::Checkbox::new(&mut self.rl_use_resolution, "Use Resolution"),
@@ -750,13 +711,8 @@ impl DeconvolutionWindow {
     }
 }
 
-// ===========================================================================
-// y-axis helper (free function so the worker thread can use it too)
-// ===========================================================================
-
 fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -> Array1<f64> {
     let arr = if subtract_background {
-        // Falls back to foreground CPS when background is absent.
         spec.get_bkg_sub(false)
             .unwrap_or_else(|| Array1::zeros(spec.channels))
     } else {
@@ -766,10 +722,6 @@ fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -
 
     Array1::from_iter(arr.iter().copied())
 }
-
-// ===========================================================================
-// Worker functions (run on background threads)
-// ===========================================================================
 
 type ResponseData = (Array2<f64>, Array1<f64>, Array1<f64>);
 

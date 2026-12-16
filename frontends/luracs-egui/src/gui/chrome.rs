@@ -216,6 +216,8 @@ pub fn render_footer_bar(
     let gap_x = metrics.gap.x;
     let gap_y = metrics.gap.y;
 
+    // NOTE: Cache right-group width in egui temp data across frames so the footer can decide
+    // whether left and right fit on one row before laying out the right closure.
     let right_w_id = ui.scope_id().with("luracs_chrome_footer_right_w");
     let cached_right_w: Option<f32> = ui.data(|d| d.get_temp(right_w_id));
 
@@ -452,6 +454,8 @@ impl<'a> ViewportShell<'a> {
                     }
                 });
 
+                // INVARIANT: Suppress Escape dismissal while an in-viewport modal is open
+                // (so the modal consumes Escape first) or while dirty state requires confirmation.
                 if !self.modal_open
                     && !self.dirty
                     && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -558,7 +562,6 @@ impl<'a> ModalShell<'a> {
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
         let metrics = UiMetrics::from_ui(ui);
 
-        // 1. Dimmed click-blocking backdrop covering the entire viewport.
         let mut backdrop_interacted = false;
         let backdrop_resp = egui::Area::new(egui::Id::unique((self.id, "modal_backdrop")))
             .order(egui::Order::Foreground)
@@ -580,7 +583,6 @@ impl<'a> ModalShell<'a> {
             || backdrop_resp.response.drag_started()
             || backdrop_resp.response.is_pointer_button_down_on();
 
-        // 2. Centered, non-movable, non-resizable modal window clamped to viewport bounds.
         let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
             .max(MIN_MODAL_WIDTH)
             .min(sanitize_dim(self.max_width).max(MIN_MODAL_WIDTH));
@@ -629,16 +631,16 @@ impl<'a> ModalShell<'a> {
                 });
             });
 
-        // Clicking an interactable Area in the same Order promotes it above the Window;
-        // keep the modal window above the backdrop whenever the backdrop is interacted with
-        // or currently sits on top.
+        // NOTE: Clicking an interactable Area in the same Order promotes it above the Window;
+        // re-promote the modal window whenever the backdrop is interacted with or sits on top.
         if let Some(resp) = window_resp
             && (backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id))
         {
             ctx.move_to_top(resp.response.layer_id);
         }
 
-        // 3. Keyboard shortcuts: Escape always cancels; Enter confirms only non-destructive modals.
+        // INVARIANT: Escape always cancels; Enter confirms only non-destructive modals when
+        // no focused text widget is consuming keyboard input.
         if outcome == ModalOutcome::None
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {

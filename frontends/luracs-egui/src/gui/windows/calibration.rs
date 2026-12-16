@@ -331,6 +331,8 @@ impl CalibrationWindow {
         } else {
             None
         };
+        // NOTE: Enable ODR only when every selected peak has a positive finite centroid
+        // uncertainty; manual or unfitted rows fall back to unweighted polynomial OLS.
         let use_odr = centroid_sigmas.iter().all(|&s| s.is_finite() && s > 0.0);
 
         match calibrate_x_axis_with_uncertainties(

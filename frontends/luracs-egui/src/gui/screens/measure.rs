@@ -26,10 +26,6 @@ use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_domain::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use luracs_io::N42ReportWriter;
 
-// ---------------------------------------------------------------------------
-// Measurement state (Foreground / Background)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MeasureKind {
     #[default]
@@ -79,6 +75,7 @@ impl Measurement {
     }
 
     pub fn update_real_time(&mut self, rt: &WrappedRealTimePackage, spectrum_update_delay: f64) {
+        // INVARIANT: Ignore rate samples until the first spectrum establishes a differential baseline.
         if self.previous_spectrum.is_none() {
             return;
         }
@@ -108,12 +105,15 @@ impl Measurement {
             self.mean_dose_rate = rt.dr;
         }
 
+        // NOTE: `dr` is in µSv/h while `spectrum_update_delay` is in seconds; divide by 3600 for µSv.
         if rt.dr.is_finite() {
             self.accumulated_dose += rt.dr * spectrum_update_delay / 3600.0;
         }
     }
 
     pub fn push_spectrum(&mut self, y_axis: &[f64], live_time: f64) {
+        // INVARIANT: Integrate positive channel-wise deltas from `previous_spectrum` so
+        // pause/resume cycles work without resetting the detector's cumulative spectrum.
         let Some(prev_spec) = &self.previous_spectrum else {
             self.previous_spectrum = Some(y_axis.to_vec());
             self.previous_live_time = Some(live_time);
@@ -158,10 +158,6 @@ impl Measurement {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Report Form Dialog
-// ---------------------------------------------------------------------------
 
 const WIND_DIRECTIONS: [&str; 9] = ["-", "N", "NW", "W", "SW", "S", "SE", "E", "NE"];
 
@@ -314,10 +310,6 @@ impl ReportFormDialog {
     }
 }
 
-// ---------------------------------------------------------------------------
-// MeasureScreen
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Default)]
 struct DetectorStatusSnapshot {
     battery: String,
@@ -387,7 +379,8 @@ impl MeasureScreen {
 
         let mut rotator = ColorRotator::new(scheme);
         let fg_color = rotator.next_color().to_egui();
-        let _ = rotator.next_color(); // skip orange, matching Python
+        // NOTE: Skip one palette slot so foreground and background curves get distinct hues.
+        let _ = rotator.next_color();
         let bg_color = rotator.next_color().to_egui();
 
         Self {
@@ -484,6 +477,8 @@ impl MeasureScreen {
             return None;
         }
 
+        // NOTE: 50 ms tolerance avoids an extra acquisition packet when live-time steps
+        // land just shy of `time_limit_seconds`.
         if self.time_limit_seconds > 0.0
             && (self.time_limit_seconds - self.active_measurement().measurement_time) < 0.05
         {
@@ -554,6 +549,8 @@ impl MeasureScreen {
             m.stop_timestamps.push(datetime::now());
         }
         m.detector_name = det;
+        // INVARIANT: Clear differential baseline on stop so a subsequent resume re-baselines
+        // instead of absorbing counts accumulated while paused.
         m.previous_spectrum = None;
         m.previous_live_time = None;
     }
@@ -933,6 +930,8 @@ impl MeasureScreen {
             ui.radio_value(&mut self.active_kind, MeasureKind::Foreground, "Foreground");
             ui.radio_value(&mut self.active_kind, MeasureKind::Background, "Background");
             if self.active_kind != prev_kind {
+                // INVARIANT: Restore `prev_kind` around `stop_measurement()` so the stop timestamp
+                // and baseline reset apply to the outgoing measurement slot.
                 let new_kind = self.active_kind;
                 self.active_kind = prev_kind;
                 self.stop_measurement();
@@ -1062,10 +1061,6 @@ impl MeasureScreen {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Plotting & Formatting Helpers
-// ---------------------------------------------------------------------------
-
 fn draw_spectrum_plot(
     plot_opt: &mut Option<Plot1D>,
     fg: &Measurement,
@@ -1193,10 +1188,6 @@ pub fn format_summary(fg: &Measurement, bg: &Measurement, spectrum_update_delay:
         bg.mean_dose_rate,
     )
 }
-
-// ---------------------------------------------------------------------------
-// Unit tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

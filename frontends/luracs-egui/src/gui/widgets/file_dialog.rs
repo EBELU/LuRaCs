@@ -80,6 +80,8 @@ impl<T: Send + 'static> PendingFileSlot<T> {
     pub fn spawn(&mut self, ctx: &egui::Context, run: impl FnOnce() -> T + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
+        // NOTE: Replacing `self.rx` abandons any previous unpolled dialog; `request_repaint()`
+        // wakes the UI loop immediately when the blocking OS file dialog closes.
         std::thread::spawn(move || {
             let res = run();
             drop(tx.send(res));
@@ -98,6 +100,8 @@ impl<T: Send + 'static> PendingFileSlot<T> {
     /// Polls the background dialog and returns its completed result if ready.
     pub fn take_ready(&mut self) -> Option<T> {
         let rx = self.rx.as_ref()?;
+        // INVARIANT: Clear `self.rx` on delivery or disconnect so a panicked/closed worker
+        // never leaves the slot stuck in a pending state.
         match rx.try_recv() {
             Ok(val) => {
                 self.rx = None;

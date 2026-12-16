@@ -28,10 +28,6 @@ use luracs_core::{MappingBuffer, SpectrogramRoi};
 use overlay::TrackOverlayPlugin;
 use tiles::{CustomUrlSource, offline_vector_style, pmtiles_is_vector};
 
-// ---------------------------------------------------------------------------
-// MapScreen
-// ---------------------------------------------------------------------------
-
 enum ActiveTiles {
     Http(HttpTiles),
     PmTiles(PmTiles),
@@ -310,7 +306,6 @@ impl MapScreen {
         let mut action_import_track = false;
         let mut action_export_geojson = false;
 
-        // --- 1. Top Toolbar ---
         let metrics = UiMetrics::from_ui(ui);
         toolbar(ui, |ui| {
             ui.menu_button("Map Options", |ui| {
@@ -380,7 +375,6 @@ impl MapScreen {
 
         ui.separator();
 
-        // --- 2. Walkers Map + Right LUT Bar + Bottom GPS / Attribution Status Strip ---
         let gps_text = self
             .latest_gps
             .as_ref()
@@ -406,6 +400,8 @@ impl MapScreen {
                         };
                         let my_position =
                             gps_pos.unwrap_or_else(|| lat_lon(55.591_592_4, 12.998_014_9));
+                        // NOTE: Temporarily take `tiles` out so `Map::new` can borrow both
+                        // `tiles` and `screen.map_state` mutably in the same call.
                         let mut tiles = screen.tiles.take();
 
                         let has_map = tiles.is_some();
@@ -577,6 +573,7 @@ impl MapScreen {
             return;
         }
         valid.sort_by(f64::total_cmp);
+        // NOTE: 1st–99th percentile bounds prevent isolated hot-spot spikes from washing out the LUT.
         let lo_idx = ((valid.len() - 1) as f64 * 0.01).round() as usize;
         let hi_idx = ((valid.len() - 1) as f64 * 0.99).round() as usize;
         let lo = valid[lo_idx];

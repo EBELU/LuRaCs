@@ -105,6 +105,8 @@ const fn sanitize_non_neg(value: f32) -> f32 {
 const fn min_floor_for_spec(spec: SizeSpec) -> f32 {
     match spec {
         SizeSpec::Fill { min } | SizeSpec::Fraction { min, .. } => sanitize_non_neg(min),
+        // NOTE: Resizable splits allow shrinking Fixed panes down to half (floored at 80 px
+        // when `px >= 80`) so sidebars stay usable without locking out divider drags.
         SizeSpec::Fixed(px) => {
             let px = sanitize_non_neg(px);
             (px * 0.5).clamp(80.0_f32.min(px), px)
@@ -238,6 +240,8 @@ pub fn solve_axis(available: f32, gap: f32, specs: &[SizeSpec]) -> Vec<f32> {
     }
 
     let total: f32 = sizes.iter().sum();
+    // INVARIANT: Resolve overflow in priority order (Fill slack -> Fraction slack -> global
+    // proportional scale) so `sum(sizes) <= usable` while respecting floors as long as possible.
     if total > usable {
         let mut deficit = total - usable;
 
@@ -283,6 +287,7 @@ pub fn solve_ratios(available: f32, gap: f32, specs: &[SizeSpec], ratios: &[f32]
         .collect();
 
     let total: f32 = sizes.iter().sum();
+    // INVARIANT: Shrink slack above floors first, then scale proportionally so `sum(sizes) <= usable`.
     if total > usable {
         let deficit = shrink_above_floor(&mut sizes, specs, total - usable, |spec| {
             Some(min_floor_for_spec(spec))
@@ -355,6 +360,7 @@ pub fn apply_drag_delta(
     ratios[a] = new_a_px / usable;
     ratios[b] = new_b_px / usable;
     let final_sum: f32 = ratios.iter().sum();
+    // INVARIANT: Re-normalize to sum to 1.0 after clamping `(a, b)` to prevent FP drift across drags.
     if final_sum.is_finite() && final_sum > 0.0 {
         for ratio in ratios.iter_mut() {
             *ratio /= final_sum;
@@ -567,6 +573,7 @@ impl<'a> Split<'a> {
                 .layout(egui::Layout::top_down(egui::Align::LEFT));
 
             ui.scope_builder(builder, |ui| {
+                // INVARIANT: Clip each pane to its allocated rect so wide child widgets cannot bleed across dividers.
                 ui.set_clip_rect(pane_rect.intersect(parent_clip));
                 match pane.scroll {
                     ScrollMode::None => (pane.body)(ui),

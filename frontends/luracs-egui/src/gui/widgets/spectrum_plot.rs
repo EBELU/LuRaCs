@@ -201,8 +201,7 @@ impl SpectrumPlotState {
 }
 
 fn plot_id_from(name: &str) -> u64 {
-    // FNV-1a, stable across runs so egui's widget state (zoom, hover) is
-    // preserved when a tab is closed and reopened.
+    // NOTE: Deterministic FNV-1a ID preserves egui zoom/hover state when a tab is closed and reopened.
     let mut h: u64 = 0xcbf29ce484222325;
     for &b in name.as_bytes() {
         h ^= b as u64;
@@ -374,9 +373,8 @@ fn configure_and_rebuild_plot(
     } else {
         rsplot::GraphGrid::Major
     });
-    // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    // In linear mode, anchor histograms at 0 (background-subtracted spectra may dip below 0
-    // if visible_y_range allows negative y_min).
+    // NOTE: Log10 axes require a strictly positive floor (`rsplot` computes `log10` internally);
+    // linear mode anchors at 0 while allowing negative background-subtracted troughs via `visible_y_range`.
     plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
     if !log {
         plot.set_y_max_pos(Some(1e16));
@@ -523,10 +521,6 @@ fn sync_bounds_and_cursor(
     refresh_cursor_state(state, spectrum_manager, settings);
 }
 
-// ===========================================================================
-// Toolbar
-// ===========================================================================
-
 fn render_toolbar(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -609,10 +603,6 @@ fn render_toolbar(
     });
 }
 
-// ===========================================================================
-// Curve data (library-agnostic)
-// ===========================================================================
-
 #[derive(Clone)]
 struct CurveData {
     x: Vec<f64>,
@@ -637,6 +627,8 @@ fn add_solid_curve(
     }
 
     let baseline = rsplot::Baseline::Scalar(if log { y_bottom.max(1e-6) } else { 0.0 });
+    // NOTE: Clamp non-positive fill vertices to `y_bottom.max(1e-6)` in log mode so `rsplot`
+    // does not drop or degenerate fill polygons at zero-count channels.
     let clamped_fill_y = |y: &[f64]| -> Vec<f64> {
         let floor = y_bottom.max(1e-6);
         y.iter()
@@ -734,10 +726,6 @@ fn add_dashed_curve(plot: &mut Plot1D, c: CurveData) {
     plot.update_curve_spec(handle, spec);
 }
 
-// ---------------------------------------------------------------------------
-// Primary / background
-// ---------------------------------------------------------------------------
-
 fn collect_primary_curves(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -824,10 +812,6 @@ fn collect_background_curves(
     out
 }
 
-// ---------------------------------------------------------------------------
-// ROI curves
-// ---------------------------------------------------------------------------
-
 struct RoiCurveGroup {
     gaussian: CurveData,
     linear: Option<CurveData>,
@@ -882,10 +866,6 @@ fn collect_roi_curves(
     out
 }
 
-// ---------------------------------------------------------------------------
-// Markers
-// ---------------------------------------------------------------------------
-
 struct MarkerData {
     x: f64,
     color: Color32,
@@ -938,8 +918,7 @@ fn collect_markers(
         }
     }
 
-    // Cursor emission lines — the matched nuclide's emissions, amber.
-    // X-rays dashed; everything else solid (mirrors Python's `update_cursor_lines`).
+    // NOTE: Cursor-matched nuclide emissions are drawn in amber; X-rays are dashed and gammas solid.
     for &(energy, is_xray, line_height) in &state.cursor_emission_lines {
         markers.push(MarkerData {
             x: energy,
@@ -976,10 +955,6 @@ fn collect_markers(
 
     markers
 }
-
-// ===========================================================================
-// Cursor text
-// ===========================================================================
 
 fn update_cursor(
     state: &mut SpectrumPlotState,
@@ -1058,7 +1033,6 @@ fn update_cursor(
         state.cursor_nuclide = None;
     }
 
-    // --- Rebuild the amber emission-lines list (Python: update_cursor_lines) ---
     state.cursor_emission_lines.clear();
     if !settings.temp.spectrum_view_emission_lines_to_cursor {
         return;
@@ -1067,8 +1041,7 @@ fn update_cursor(
         return;
     };
 
-    // Python: annihilation → just the 511 keV line; otherwise every emission
-    // of the matched nuclide.
+    // NOTE: Annihilation matches show only the 511 keV line rather than the full parent decay list.
     let emissions: Vec<EmissionSummary> = if m.is_annihilation() {
         m.energy_kev
             .as_ref()
@@ -1114,16 +1087,15 @@ fn update_cursor(
     }
 }
 
-// ===========================================================================
-// Mode transitions
-// ===========================================================================
-
 fn set_bkg_mode(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
     mode: BkgDisplayMode,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
+    // INVARIANT: Overlay and Subtract force CPS normalization so foreground and background
+    // with differing live times compare on the same rate scale; `user_cps_pref` restores the
+    // prior toggle when returning to `None`.
     match mode {
         BkgDisplayMode::None => {
             state.cps = state.user_cps_pref;
@@ -1143,10 +1115,6 @@ fn set_bkg_mode(
     state.bkg_mode = mode;
     refit_y_preserving_x(state, spectrum_manager);
 }
-
-// ===========================================================================
-// Small helpers
-// ===========================================================================
 
 fn with_alpha(c: Color32, a: u8) -> Color32 {
     let [r, g, b, _] = c.to_srgba_unmultiplied();

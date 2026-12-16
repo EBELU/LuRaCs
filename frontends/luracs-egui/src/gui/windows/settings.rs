@@ -26,13 +26,6 @@ use luracs_core::theme::{ColorScheme, ThemeManager};
 
 use super::detector_settings::{DeviceSettingsDraft, render_detector_settings_pane};
 
-// ===========================================================================
-// Draw-mode helper
-// ===========================================================================
-//
-// The Python dialog used three radio buttons that map to two bools. Keep
-// the three-button UX, represent it as a discrete enum in the draft.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum DrawMode {
     Pen,
@@ -59,13 +52,6 @@ impl DrawMode {
     }
 }
 
-// ===========================================================================
-// ColourScheme presentation
-// ===========================================================================
-//
-// The exact variant names come from `luracs_core::theme::ColorScheme`. Assumed here
-// to match the Python `ColorSchemes` values: LibreOffice / Matplotlib /
-// Catppuccin. Adjust if your enum differs.
 const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
     [
         (ColorScheme::LibreOffice, "LibreOffice"),
@@ -73,10 +59,6 @@ const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
         (ColorScheme::Catppuccin, "Catppuccin"),
     ]
 }
-
-// ===========================================================================
-// Draft
-// ===========================================================================
 
 /// Staged copy of every editable setting. Kept in lockstep with
 /// [`luracs_core::settings::Settings`] by [`SettingsDraft::from_settings`].
@@ -182,10 +164,6 @@ impl SettingsDraft {
         }
     }
 }
-
-// ===========================================================================
-// Dialog
-// ===========================================================================
 
 /// Secondary viewport identifier for [`SettingsDialog`].
 pub const VIEWPORT_ID: &str = "settings_window";
@@ -541,47 +519,38 @@ impl SettingsDialog {
         registry: &luracs_core::theme::ThemeRegistry,
         ui: &mut egui::Ui,
     ) {
-        // ---- Theme ----
         section(ui, "Theme", |ui| {
             self.render_theme_with_registry(registry, ui);
         });
 
-        // ---- Plotting ----
         section(ui, "Plotting", |ui| {
             self.render_plotting(ui);
         });
 
-        // ---- Importing ----
         section(ui, "Importing", |ui| {
             self.render_importing(ui);
         });
 
-        // ---- Scanning ----
         section(ui, "Scanning", |ui| {
             self.render_scanning(ui);
         });
 
-        // ---- GPS ----
         section(ui, "GPS & map", |ui| {
             self.render_gps(ui);
         });
 
-        // ---- Optimizer ----
         section(ui, "Optimizer", |ui| {
             self.render_optimizer(ui);
         });
 
-        // ---- Real-time ----
         section(ui, "Real-time values", |ui| {
             self.render_real_time(ui);
         });
 
-        // ---- Spectrogram ----
         section(ui, "Spectrogram", |ui| {
             self.render_spectrogram(ui);
         });
 
-        // ---- Logging ----
         section(ui, "Logging", |ui| {
             self.render_logging(ui);
         });
@@ -859,10 +828,6 @@ impl SettingsDialog {
         false // keep dialog open until the modal decides
     }
 
-    // -----------------------------------------------------------------------
-    // Apply
-    // -----------------------------------------------------------------------
-
     /// Commit every changed draft field through `Settings::update` and
     /// trigger the side-effects the old Python `edit_settings` /
     /// `edit_advanced_settings` performed on each change.
@@ -873,15 +838,14 @@ impl SettingsDialog {
         modal_stack: &mut Vec<Modal>,
     ) -> SettingsSideEffects {
         let mut effects = SettingsSideEffects::default();
-        // ---- 1. Theme (queued as AppCommand::SetTheme) ----
         let current_theme_name = settings.read_settings().theme.name.clone();
         if current_theme_name != self.draft.theme_name {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetTheme {
                     name: self.draft.theme_name.clone(),
                 });
-            // Belt-and-braces: also persist here so `settings.theme.name`
-            // is correct on this frame even before the event queue drains.
+            // NOTE: Also persist `theme.name` synchronously so readers see the new theme
+            // within this frame before `AppCommand::SetTheme` drains.
             let mut s = settings.write_settings();
             drop(s.update(
                 Category::Theme,
@@ -891,7 +855,6 @@ impl SettingsDialog {
             drop(s);
         }
 
-        // ---- 2. Everything else, under a single write lock ----
         let mut font_size_changed = false;
         let mut color_scheme_changed = false;
         let mut spectrogram_history_changed: Option<usize> = None;
@@ -1118,9 +1081,9 @@ impl SettingsDialog {
             }
 
             drop(s);
-        } // write lock released
+        }
 
-        // ---- 3. Side effects ----
+        // INVARIANT: Side effects and modal pushes run after releasing the settings write lock.
         if font_size_changed {
             apply_font_size_to_ctx(ui.ctx(), self.draft.font_size);
         }
@@ -1148,7 +1111,6 @@ impl SettingsDialog {
             tracing::info!(enabled = on, "write_to_console changed");
         }
 
-        // ---- 4. Restart warning ----
         if !restart_fields.is_empty() {
             let message = format!(
                 "The following settings require a restart of the program to \
@@ -1170,10 +1132,6 @@ impl Default for SettingsDialog {
         Self::new()
     }
 }
-
-// ===========================================================================
-// Helpers
-// ===========================================================================
 
 /// Render one settings section with a heading and separator.
 fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {

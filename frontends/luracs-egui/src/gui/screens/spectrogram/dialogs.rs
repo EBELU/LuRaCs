@@ -20,8 +20,8 @@ impl SpectrogramScreen {
         } else {
             None
         };
-        // `normalise_selector(usize::MAX)` above is a hint; the actual range
-        // is normalised against the live packet inside the dialog handler.
+        // NOTE: `usize::MAX` preserves the ordered pair here; the backend clamps the
+        // half-open row range against the live spectrogram height on export.
         self.export_dialog = Some(ExportDialogState {
             db_name: name.clone(),
             spectrum_name: name,
@@ -37,8 +37,6 @@ impl SpectrogramScreen {
         let Some(mut dialog) = self.start_dialog.take() else {
             return;
         };
-        // App fills the device list when it detects the dialog is open;
-        // see the App-side handler for that plumbing.
 
         let outcome = ModalShell::new("sg_start_dialog", "Start Spectrogram")
             .primary_label("OK")

@@ -106,7 +106,6 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     }
 }
 
-// ===========================================================================
 /// Display mode for [`SpectrumScreen`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlotMode {
@@ -223,6 +222,7 @@ impl SpectrumScreen {
         }
         self.mode = mode;
 
+        // INVARIANT: Clear ROIs on mode switch so tab-owned ROIs cannot leak across modes.
         self.gui_actions
             .push_cmd(luracs_core::AppCommand::ClearAllRois);
 
@@ -247,7 +247,6 @@ impl SpectrumScreen {
             .cloned()
             .collect();
 
-        // --- Remove dead tabs (and their owned ROIs) ---
         let dead: Vec<String> = self
             .tab_order
             .iter()
@@ -273,7 +272,6 @@ impl SpectrumScreen {
 
         self.tab_order.retain(|n| alive.contains(n));
 
-        // --- Add new tabs, inheriting feature lines ---
         let mut new_names: Vec<String> = alive
             .iter()
             .filter(|n| !self.tabs.contains_key(*n))
@@ -291,15 +289,12 @@ impl SpectrumScreen {
             self.tab_order.push(name.clone());
         }
 
-        // New spectra appeared — force a re-fit on the combined plot so its curve
-        // is visible without the user having to toggle Tabbed → Combined. In tabbed
-        // mode this is harmless (each new tab already starts with reset_pending:
-        // true), and in combined mode it's what makes data visible on first arrival.
+        // NOTE: Force a re-fit on the combined plot when new spectra arrive so the first
+        // curve becomes visible without manually toggling Tabbed -> Combined.
         if !new_names.is_empty() {
             self.combined.request_reset();
         }
 
-        // --- Fix current_tab if it points at a removed spectrum ---
         if self.current_tab.as_ref().is_none_or(|n| !alive.contains(n)) {
             self.current_tab = self.tab_order.first().cloned();
         }
@@ -430,7 +425,6 @@ impl SpectrumScreen {
             pending.push((tag.clone(), em));
         }
 
-        // Apply in a second pass (mutable borrow of spectrum_manager).
         for (tag, em) in pending {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetRoiEmission {

@@ -148,10 +148,6 @@ impl ConfirmAction {
     }
 }
 
-// ===========================================================================
-// Rendering
-// ===========================================================================
-
 enum ModalOutcome {
     Pending,
     Accepted(Option<ConfirmAction>),
@@ -206,6 +202,8 @@ pub fn render_modals_in_stack(
     stack: &mut Vec<Modal>,
     viewport: ViewportId,
 ) -> Option<ConfirmAction> {
+    // INVARIANT: LIFO per viewport — `rposition` renders only the topmost modal targeting
+    // `viewport` and re-inserts it at `idx` while pending, leaving other viewports untouched.
     let idx = stack.iter().rposition(|m| m.target == viewport)?;
     let mut modal = stack.remove(idx);
     match modal.kind.render(ui) {
@@ -217,10 +215,6 @@ pub fn render_modals_in_stack(
         ModalOutcome::Cancelled => None,
     }
 }
-
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

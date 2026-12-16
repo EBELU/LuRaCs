@@ -69,10 +69,6 @@ pub enum QuickLoad {
     Roi(PathBuf),
 }
 
-// ---------------------------------------------------------------------------
-// Modals State
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone)]
 enum PendingDelete {
     Paths {
@@ -115,10 +111,6 @@ struct EditInstrumentState {
     remark: String,
     selected_generic_template: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// DataLibraryWindow
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SpectrumLibCol {
@@ -776,10 +768,6 @@ impl DataLibraryWindow {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 enum FooterEvent {

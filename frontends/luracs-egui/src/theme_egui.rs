@@ -89,6 +89,8 @@ impl ThemeManagerExt for ThemeManager {
 
 /// Applies a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
 pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D) {
+    // NOTE: Opaque grid colors from themes would overpower plotted spectra, so derive a
+    // subtle translucent grid (alpha 28/255) from the axis color unless already translucent.
     let grid = if colors.grid.a == 255 {
         egui::Color32::from_rgba_unmultiplied(colors.axis.r, colors.axis.g, colors.axis.b, 28)
     } else {
@@ -137,6 +139,8 @@ pub fn build_visuals(theme: &ThemeDefinition) -> egui::Visuals {
     v.window_stroke = EguiStroke::new(1.0, border);
     v.window_shadow = egui::epaint::Shadow::NONE;
 
+    // NOTE: Force uniform text color so egui's built-in dark/light fallbacks cannot clash
+    // with custom theme surfaces.
     v.override_text_color = Some(text);
 
     v.widgets.noninteractive.bg_fill = bg;
@@ -178,6 +182,8 @@ pub fn apply_theme_to_ctx(theme: &ThemeDefinition, ctx: &egui::Context) {
         Variant::Dark => egui::Theme::Dark,
         Variant::Light => egui::Theme::Light,
     };
+    // NOTE: Pin both Dark and Light slots so OS theme-change events cannot silently revert
+    // egui to its built-in default palette behind `ThemeManager`.
     ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
     ctx.set_visuals_of(egui::Theme::Light, visuals);
     ctx.set_theme(match egui_theme {

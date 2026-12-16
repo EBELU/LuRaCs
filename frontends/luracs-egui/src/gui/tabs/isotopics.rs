@@ -42,10 +42,6 @@ use luracs_numerics::{PeakFinderConfig, PeakSearchDiagnostics, find_peaks_with_c
 const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
 const ROW_HEIGHT: f32 = 22.0;
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
 fn nuclide_display_name(nuclide: NuclideView<'_>) -> String {
     nuclide.id().to_name()
 }
@@ -409,10 +405,6 @@ impl NuclideFilterOptions {
     }
 }
 
-// ===========================================================================
-// Peak-search input helpers
-// ===========================================================================
-
 /// Allowed range of the sensitivity (σ) control.
 const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
 /// Smallest / largest manual Savitzky-Golay window (both odd).
@@ -486,10 +478,6 @@ fn build_search_input(
         None => (fg_y, None),
     }
 }
-
-// ===========================================================================
-// Tab state
-// ===========================================================================
 
 #[derive(Clone, Debug)]
 enum RowItem {
@@ -1397,14 +1385,6 @@ impl IsotopicsTab {
         }
     }
 }
-
-// ===========================================================================
-// Tests
-// ===========================================================================
-
-// ===========================================================================
-// Fuzzy finder & energy search
-// ===========================================================================
 
 /// Parse an energy query into `(energy_kev, half_width_kev)`.
 ///
