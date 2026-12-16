@@ -44,7 +44,10 @@ use iridium::{EmissionKind, NuclideId};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
-use super::{VLine, add_vline, apply_histogram_y_margins, padded_histogram_y_bounds};
+use super::{
+    LegendEntry, VLine, add_vline, apply_histogram_y_margins, draw_plot_legend,
+    padded_histogram_y_bounds,
+};
 
 use crate::gui::draw_rois;
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -221,6 +224,11 @@ pub fn render(
 
     let bg_curves = collect_background_curves(state, spectrum_manager, settings);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
+    let legend_entries = if state.owned_spectrum.is_none() {
+        collect_combined_legend_entries(&primary_curves, &bg_curves)
+    } else {
+        Vec::new()
+    };
     let roi_curves = collect_roi_curves(state, spectrum_manager, roi_manager, theme_def);
     let markers = collect_markers(state, spectrum_manager);
 
@@ -305,8 +313,28 @@ pub fn render(
         roi_manager,
         commands,
     );
+    if !legend_entries.is_empty() {
+        draw_plot_legend(ui, transform.area, &legend_entries);
+    }
 
     sync_bounds_and_cursor(&response, state, spectrum_manager, settings);
+}
+
+fn collect_combined_legend_entries(
+    primary_curves: &[CurveData],
+    bg_curves: &[CurveData],
+) -> Vec<LegendEntry> {
+    let mut entries: Vec<LegendEntry> = primary_curves
+        .iter()
+        .chain(bg_curves.iter())
+        .filter_map(|curve| {
+            let label = curve.legend.as_ref()?;
+            let color = curve.stroke.or(curve.fill)?;
+            Some(LegendEntry::solid(label.clone(), color))
+        })
+        .collect();
+    entries.sort_by(|a, b| a.label.cmp(&b.label));
+    entries
 }
 
 fn refresh_cursor_state(

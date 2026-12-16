@@ -12,7 +12,10 @@ use std::collections::HashMap;
 
 use crate::gui::layout::{ScrollMode, SizeSpec, Split};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
-use crate::gui::widgets::{apply_default_y_margins, padded_y_bounds, padded_y_bounds_from_iter};
+use crate::gui::widgets::{
+    LegendEntry, apply_default_y_margins, draw_plot_legend, padded_y_bounds,
+    padded_y_bounds_from_iter,
+};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -248,6 +251,8 @@ fn draw_strip_plot(
     let mut names: Vec<&String> = buffers.keys().collect();
     names.sort();
 
+    let mut legend_entries: Vec<LegendEntry> = Vec::with_capacity(names.len());
+
     for name in names {
         let color = colors.get(name).copied().unwrap_or(Color32::LIGHT_BLUE);
         let Some(buf) = buffers.get(name) else {
@@ -283,6 +288,7 @@ fn draw_strip_plot(
             name,
             CurveInterpolation::Linear,
         );
+        legend_entries.push(LegendEntry::solid(name.clone(), color));
 
         // Mean line (dashed, same color) when enabled.
         if show_mean_lines
@@ -298,7 +304,8 @@ fn draw_strip_plot(
         }
     }
 
-    plot.show(ui);
+    let response = plot.show(ui);
+    draw_plot_legend(ui, response.transform.area, &legend_entries);
 }
 
 fn draw_table(
