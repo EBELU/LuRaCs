@@ -1534,3 +1534,32 @@ pub(super) fn fit_multi_gaussian<const K: usize, const D: usize>(
         loss: c_cur,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fit_concave_continuum_rescue_separates_peak_from_curved_baseline() {
+        let u: Vec<f64> = (-12..=12).map(f64::from).collect();
+        let y: Vec<f64> = u
+            .iter()
+            .map(|&ui| {
+                let cont = 0.35_f64.mul_add(ui * ui, (-2.5_f64).mul_add(ui, 60.0));
+                let peak = 250.0 * (-0.5 * (ui / 1.8).powi(2)).exp();
+                cont + peak
+            })
+            .collect();
+
+        // Short slice returns None
+        assert!(fit_concave_continuum_rescue(&u[..8], &y[..8], 1.8, (0.6, 5.0)).is_none());
+
+        let (c0, fit, _b2) = fit_concave_continuum_rescue(&u, &y, 1.8, (0.6, 5.0))
+            .expect("concave continuum rescue should converge on synthetic peak");
+        assert!(c0.is_finite() && fit.loss.is_finite());
+        assert!(c0 > fit.loss + 50.0, "peak model should improve Cash deviance over H0");
+        assert!(fit.mu_u.abs() < 0.5);
+        assert!((fit.sigma_u - 1.8).abs() < 0.5);
+        assert!(fit.amp > 150.0);
+    }
+}

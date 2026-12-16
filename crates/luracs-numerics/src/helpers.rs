@@ -147,4 +147,55 @@ mod tests {
         assert_eq!(nanmean(&[f64::NAN, f64::INFINITY]), None);
         assert_eq!(nanmean(&[2.0, f64::NAN, 4.0]), Some(3.0));
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_median_and_nanmean_lie_within_min_max(
+                vals in prop::collection::vec(-1e6_f64..1e6_f64, 1..128)
+            ) {
+                let min_v = vals.iter().copied().fold(f64::INFINITY, f64::min);
+                let max_v = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let med = median(&vals);
+                let mean = nanmean(&vals).unwrap();
+                prop_assert!(med >= min_v - 1e-12 && med <= max_v + 1e-12);
+                prop_assert!(mean >= min_v - 1e-12 && mean <= max_v + 1e-12);
+            }
+
+            #[test]
+            fn prop_searchsorted_left_partitions_sorted_slice(
+                mut xs in prop::collection::vec(-1e4_f64..1e4_f64, 0..64),
+                q in -1e4_f64..1e4_f64,
+            ) {
+                xs.sort_by(f64::total_cmp);
+                let idx = searchsorted_left(&xs, q);
+                prop_assert!(idx <= xs.len());
+                prop_assert!(xs[..idx].iter().all(|&v| v < q));
+                prop_assert!(xs[idx..].iter().all(|&v| v >= q));
+            }
+
+            #[test]
+            fn prop_interp_exact_at_knots_and_clamps_outside(
+                steps in prop::collection::vec(0.1_f64..10.0_f64, 1..32),
+                ys_raw in prop::collection::vec(-1e3_f64..1e3_f64, 33),
+            ) {
+                let mut xs = Vec::with_capacity(steps.len() + 1);
+                let mut acc = 0.0;
+                xs.push(acc);
+                for s in steps {
+                    acc += s;
+                    xs.push(acc);
+                }
+                let ys = &ys_raw[..xs.len()];
+                for (&x, &y) in xs.iter().zip(ys.iter()) {
+                    prop_assert!((interp(x, &xs, ys) - y).abs() < 1e-9);
+                }
+                prop_assert!((interp(xs[0] - 10.0, &xs, ys) - ys[0]).abs() < 1e-12);
+                prop_assert!((interp(*xs.last().unwrap() + 10.0, &xs, ys) - *ys.last().unwrap()).abs() < 1e-12);
+            }
+        }
+    }
 }

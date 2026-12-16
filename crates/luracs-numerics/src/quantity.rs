@@ -152,7 +152,7 @@ mod tests {
         // d * d: relative σ = 2 σ_d / d (fully correlated), not sqrt(2) σ_d / d.
         let d2 = &d * &d;
         assert!((d2.value.mean() - 100.0).abs() < 1e-12);
-        assert!(f64::mul_add((100.0 * 2.0), -0.05, d2.value.std_dev()).abs() < 1e-9);
+        assert!(f64::mul_add(100.0 * 2.0, -0.05, d2.value.std_dev()).abs() < 1e-9);
         // x - x cancels exactly.
         assert_eq!((&d - &d).value.std_dev(), 0.0);
         // Independent inputs combine in quadrature.
@@ -162,7 +162,44 @@ mod tests {
         let expected = 30.0 * (0.5f64 / 10.0).hypot(0.2f64 / 3.0);
         assert!((p.value.std_dev() - expected).abs() < 1e-9);
         // Owned / mixed operand forms compile and agree.
-        let q = a / b;
+        let q = a.clone() / b.clone();
         assert!((q.value.mean() - 10.0 / 3.0).abs() < 1e-12);
+        assert_eq!(a.clone() + &b, &a + b.clone());
+        assert_eq!(a.clone() - &b, &a - b);
+        assert!((a.value.uncertain().nominal() - 10.0).abs() < 1e-12);
+        assert_eq!(Quantity::exact(5.0, Unit("keV")), Quantity::exact(5.0, Unit("keV")));
+        assert_ne!(Quantity::exact(5.0, Unit("keV")), Quantity::exact(5.0, Unit("MeV")));
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_self_subtraction_always_cancels_uncertainty(
+                mean in -1e6_f64..1e6_f64,
+                sigma in 0.0_f64..1e4_f64,
+            ) {
+                let x = Quantity::new(mean, sigma, Unit("keV"));
+                let diff = &x - &x;
+                prop_assert!((diff.value.mean()).abs() < 1e-12);
+                prop_assert_eq!(diff.value.std_dev(), 0.0);
+            }
+
+            #[test]
+            fn prop_independent_addition_combines_in_quadrature(
+                m1 in -1e5_f64..1e5_f64,
+                s1 in 0.0_f64..1e3_f64,
+                m2 in -1e5_f64..1e5_f64,
+                s2 in 0.0_f64..1e3_f64,
+            ) {
+                let a = Quantity::new(m1, s1, Unit::ONE);
+                let b = Quantity::new(m2, s2, Unit::ONE);
+                let sum = &a + &b;
+                prop_assert!((sum.value.mean() - (m1 + m2)).abs() <= 1e-9 * (m1.abs() + m2.abs() + 1.0));
+                prop_assert!((sum.value.std_dev() - s1.hypot(s2)).abs() <= 1e-9 * (s1 + s2 + 1.0));
+            }
+        }
     }
 }

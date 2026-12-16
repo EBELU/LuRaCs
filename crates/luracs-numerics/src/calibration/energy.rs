@@ -401,5 +401,42 @@ mod tests {
                 .zip(band.upper.iter())
                 .all(|(l, u)| l <= u)
         );
+
+        // Exercise sigma length mismatch and remapping sigmas onto an already-calibrated axis.
+        assert!(matches!(
+            calibrate_x_axis_with_uncertainties(&[10.0, 20.0], &[100.0, 200.0], Some(&[0.1]), 1, 100, None),
+            Err(CalibrationError::LengthMismatch { .. })
+        ));
+        let prev_axis: Vec<f64> = (0..100).map(|i| 1.5_f64.mul_add(i as f64, 5.0)).collect();
+        let remapped = calibrate_x_axis_with_uncertainties(
+            &[20.0, 50.0, 80.0],
+            &[100.0, 300.0, 500.0],
+            Some(&[0.2, 0.2, 0.2]),
+            1,
+            100,
+            Some(&prev_axis),
+        )
+        .unwrap();
+        assert_eq!(remapped.x_axis.len(), 100);
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+            #[test]
+            fn prop_calibrate_x_axis_recovers_exact_linear_map(
+                slope in 0.2_f64..10.0_f64,
+                offset in -50.0_f64..50.0_f64,
+            ) {
+                let chs = [10.0, 50.0, 120.0, 200.0];
+                let energies: Vec<f64> = chs.iter().map(|&c| slope.mul_add(c, offset)).collect();
+                let res = calibrate_x_axis(&chs, &energies, 1, 256, None).unwrap();
+                prop_assert!((res.coefficients[0] - slope).abs() < 1e-6);
+                prop_assert!((res.coefficients[1] - offset).abs() < 1e-5);
+            }
+        }
     }
 }

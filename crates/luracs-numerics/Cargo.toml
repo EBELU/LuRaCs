@@ -17,6 +17,7 @@ tracing = { workspace = true }
 zip = { workspace = true, features = ["deflate", "rayon"] }
 
 [dev-dependencies]
+proptest = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]
