@@ -494,3 +494,168 @@ fn update_library_commands_preserve_old_file_and_emit_error_when_save_fails() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn test_io_manager_commands_events_and_library_ops() {
+    use crate::core::events::{AppEvent, FileIndexEvent, SpectrumManagerEvent};
+    use crate::core::instrument_library::Instrument;
+    use crate::settings::{PathOverrides, Paths, Settings};
+    use luracs_domain::{GenericInstrument, UniqueInstrument};
+
+    let dir = std::env::temp_dir().join(format!("luracs_io_mgr_full_{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let paths = Paths::with_overrides(
+        PathOverrides::new()
+            .base(dir.clone())
+            .config(dir.join("cfg"))
+            .appdata(dir.clone())
+            .last_opened_dir(dir.clone()),
+    )
+    .unwrap();
+    let settings = Settings::with_paths(paths);
+
+    let mut io = IoManager::from_settings(&settings);
+
+    // SetTabbedSpectrumView & RunFileIndex
+    io.handle_command(&AppCommand::SetTabbedSpectrumView(true));
+    assert!(io.importer.tabbed_spectrum_view);
+    io.handle_command(&AppCommand::RunFileIndex);
+    io.load_indexed_instruments();
+
+    // SaveLibraryInstrument (Generic & Unique, create + rename)
+    let mut g = GenericInstrument {
+        model: "HPGe-M".into(),
+        ..Default::default()
+    };
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Generic(g.clone())),
+    });
+    io.load_indexed_instruments();
+    let g_key = io.generic_instrument_library.get_instrument_names()[0].clone();
+    g.remark = "updated".into();
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: Some(g_key),
+        instrument: Box::new(Instrument::Generic(g.clone())),
+    });
+    io.load_indexed_instruments();
+
+    let u = UniqueInstrument::from_template("Det-A", &g);
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Unique(u)),
+    });
+    io.load_indexed_instruments();
+    let u_key = io.unique_instrument_library.get_instrument_names()[0].clone();
+
+    // SetInstrumentCalibration / Resolution / Efficiency (single + include_all_of_model)
+    io.handle_command(&AppCommand::SetInstrumentCalibration {
+        instrument_name: u_key.clone(),
+        degree: 1,
+        coefficients: vec![1.5, 0.0],
+        ref_channels: vec![10.0, 20.0],
+        ref_energies: vec![15.0, 30.0],
+    });
+    io.handle_command(&AppCommand::SetInstrumentResolution {
+        instrument_name: u_key.clone(),
+        include_all_of_model: true,
+        params: vec![0.1, 0.01],
+        energies: vec![661.7],
+        fwhms: vec![(2.0, 0.1)],
+    });
+    io.handle_command(&AppCommand::SetInstrumentEfficiency {
+        instrument_name: u_key.clone(),
+        include_all_of_model: true,
+        params: vec![(0.5, 0.05)],
+        energies: vec![661.7],
+        efficiencies: vec![(0.02, 0.001)],
+    });
+    // Also apply directly to generic instrument key
+    let g_key2 = io.generic_instrument_library.get_instrument_names()[0].clone();
+    io.handle_command(&AppCommand::SetInstrumentResolution {
+        instrument_name: g_key2.clone(),
+        include_all_of_model: false,
+        params: vec![0.1, 0.01],
+        energies: vec![661.7],
+        fwhms: vec![(2.0, 0.1)],
+    });
+
+    // handle_event: InstrumentDiscovered (new + already-existing early return)
+    let u_new = UniqueInstrument::from_template("Det-Discovered", &g);
+    io.handle_event(&AppEvent::Spectrum(
+        SpectrumManagerEvent::InstrumentDiscovered(Box::new(u_new.clone())),
+    ));
+    io.handle_event(&AppEvent::Spectrum(
+        SpectrumManagerEvent::InstrumentDiscovered(Box::new(u_new)),
+    ));
+
+    // Re-index and exercise FileIndex ItemAdded handling + load_indexed_instruments
+    io.handle_command(&AppCommand::RunFileIndex);
+    io.load_indexed_instruments();
+    let u_paths: Vec<PathBuf> = io.file_index.unique_instrument.paths().cloned().collect();
+    for p in &u_paths {
+        io.handle_event(&AppEvent::FileIndex(FileIndexEvent::ItemAdded {
+            which: IndexKind::UniqueInstrument,
+            path: p.clone(),
+        }));
+    }
+    let g_paths: Vec<PathBuf> = io.file_index.generic_instrument.paths().cloned().collect();
+    for p in &g_paths {
+        io.handle_event(&AppEvent::FileIndex(FileIndexEvent::ItemAdded {
+            which: IndexKind::GenericInstrument,
+            path: p.clone(),
+        }));
+    }
+
+    // Export & import data library (success + failure)
+    let zip_path = dir.join("backup.zip");
+    io.export_data_library(&dir, &zip_path);
+    assert!(zip_path.exists());
+    let restore_dir = dir.join("restored");
+    io.import_data_library(&zip_path, &restore_dir);
+    io.import_data_library(&dir.join("nonexistent.zip"), &restore_dir);
+    assert!(!io.drain_events().is_empty());
+
+    // import_driver_files (real file + non-existent path)
+    let drv_src = dir.join("driver.dll");
+    std::fs::write(&drv_src, b"bin").unwrap();
+    let drv_lib = dir.join("drivers");
+    io.import_driver_files(&[drv_src, dir.join("missing.dll")], &drv_lib);
+    assert!(drv_lib.join("driver.dll").exists());
+
+    // DeleteLibraryFile + RenameLibrarySpectrogram error paths
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::Spectrum,
+        path: dir.join("no_such_spec.xml"),
+        instrument_key: None,
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::Spectrogram,
+        path: dir.join("no_such_sg.db"),
+        instrument_key: None,
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::Roi,
+        path: dir.join("no_such_roi.xml"),
+        instrument_key: None,
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::UniqueInstrument,
+        path: dir.join("no_such_u.xml"),
+        instrument_key: Some(u_key),
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::GenericInstrument,
+        path: dir.join("no_such_g.xml"),
+        instrument_key: Some(g_key2),
+    });
+    io.handle_command(&AppCommand::RenameLibrarySpectrogram {
+        old_path: dir.join("missing.db"),
+        new_path: dir.join("renamed.db"),
+    });
+    assert!(!io.drain_events().is_empty());
+
+    drop(std::fs::remove_dir_all(&dir));
+}

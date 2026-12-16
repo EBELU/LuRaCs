@@ -300,6 +300,7 @@ pub fn run_headless(
         }
     }
 
+    #[cfg(feature = "repl")]
     let exit_from_repl = frontend.exit_requested;
     tracing::info!("Headless mode stopping");
     frontend.on_shutdown();
@@ -312,18 +313,21 @@ pub fn run_headless(
     Ok(())
 }
 
-#[cfg(all(test, feature = "repl"))]
+#[cfg(test)]
 mod tests {
     use std::sync::{Arc, RwLock};
 
-    use rustyline::completion::Completer;
-    use rustyline::history::DefaultHistory;
+    use luracs_core::{AppEvent, Frontend, IoManagerEvent, RunManagerEvent};
 
-    use super::repl::ReplHelper;
-    use super::{CompletionSnapshot, ScriptEngine};
-
+    #[cfg(feature = "repl")]
     #[test]
     fn test_repl_helper_completes_commands_and_dynamic_args() {
+        use rustyline::completion::Completer;
+        use rustyline::history::DefaultHistory;
+
+        use super::repl::ReplHelper;
+        use super::{CompletionSnapshot, ScriptEngine};
+
         let snapshot = Arc::new(RwLock::new(CompletionSnapshot {
             devices: vec!["MockDet".into()],
             spectra: vec![],
@@ -404,6 +408,26 @@ mod tests {
         assert!(!ui.exit_requested);
         assert!(ack_rx.try_recv().is_ok());
 
+        // `clear` and Frontend::handle_events / drain_commands
+        stdin_tx.send(super::StdinInput::Line("clear".into())).unwrap();
+        assert!(ui.poll_stdin(&core));
+        assert!(ack_rx.try_recv().is_ok());
+        ui.handle_events(
+            &core,
+            &[
+                AppEvent::Io(IoManagerEvent::StatusMessage("ok".into())),
+                AppEvent::Io(IoManagerEvent::Error {
+                    title: "Err".into(),
+                    message: "bad".into(),
+                }),
+                AppEvent::Run(RunManagerEvent::GpsError {
+                    title: "GPS".into(),
+                    message: "lost".into(),
+                }),
+            ],
+        );
+        assert!(ui.drain_commands().is_empty());
+
         // `exit` must drop `ack_tx` (closing the channel) instead of sending an ack,
         // so the REPL thread exits cleanly before calling `rl.readline` again.
         stdin_tx.send(super::StdinInput::Line("exit".into())).unwrap();
@@ -413,6 +437,13 @@ mod tests {
             ack_rx.try_recv(),
             Err(std::sync::mpsc::TryRecvError::Disconnected)
         ));
+
+        // EOF also sets exit_requested cleanly.
+        let (eof_tx, eof_rx) = std::sync::mpsc::channel();
+        let mut eof_ui = super::HeadlessUi::new(eof_rx, None);
+        eof_tx.send(super::StdinInput::Eof).unwrap();
+        assert!(!eof_ui.poll_stdin(&core));
+        assert!(eof_ui.exit_requested);
 
         drop(std::fs::remove_dir_all(&dir));
     }

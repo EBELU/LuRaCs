@@ -301,4 +301,23 @@ mod tests {
         let (c1, c2) = rot.get_color_pair();
         assert_ne!(c1, c2);
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_color_rotator_cycles_deterministically(steps in 1_usize..64_usize) {
+                let mut r1 = ColorRotator::new(ColorScheme::Catppuccin);
+                let mut r2 = ColorRotator::new(ColorScheme::Catppuccin);
+                for i in 0..steps {
+                    prop_assert_eq!(r1.next_color(), r2.next_color());
+                    prop_assert_eq!(r1.index(), i + 1);
+                }
+                r1.reset();
+                prop_assert_eq!(r1.index(), 0);
+            }
+        }
+    }
 }
