@@ -35,6 +35,7 @@ walkers = { workspace = true, features = ["mvt", "pmtiles"] }
 [dev-dependencies]
 async-trait = { workspace = true }
 egui_kittest = { workspace = true }
+proptest = { workspace = true }
 
 [lints]
 workspace = true
