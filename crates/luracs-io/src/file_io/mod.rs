@@ -1,3 +1,6 @@
+//! Spectrum file parsers, N42 XML writers, tabular/GeoJSON exporters, SQLite
+//! spectrogram readers, ZIP library archivers, and custom nuclide loaders.
+
 mod base_parser;
 mod db_converter;
 mod db_parser;

@@ -1,3 +1,6 @@
+//! Shared XML traversal, namespace sanitization, and numeric parsing helpers
+//! for the N42, Raysid, and `RadiaCode` parsers.
+
 use std::borrow::Cow;
 
 use luracs_numerics::Quantity;

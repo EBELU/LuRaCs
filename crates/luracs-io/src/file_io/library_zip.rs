@@ -1,9 +1,7 @@
-//! Zip or unzip an entire nuclide/instrument library while preserving its
-//! directory layout.
+//! Archives and restores nuclide and instrument library directories as ZIP files.
 //!
-//! Extracted entries are safety-checked via `ZipArchive::enclosed_name`,
-//! which rejects absolute paths and `..` components — this is the Rust
-//! equivalent of Python 3.6+'s Zip Slip protection in `ZipFile.extractall`.
+//! Extraction validates every entry with [`ZipArchive::enclosed_name`] to guard
+//! against Zip Slip path traversal (absolute paths and `..` components).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -14,47 +12,65 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when archiving or extracting a library ZIP file.
 #[derive(Debug, Error)]
 pub enum LibraryZipError {
+    /// Filesystem I/O failure while reading or writing files.
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
 
+    /// ZIP container encoding or decoding error.
     #[error("zip error: {0}")]
     Zip(#[from] zip::result::ZipError),
 
+    /// Directory traversal failure while scanning the library tree.
     #[error("directory walk error: {0}")]
     Walk(#[from] walkdir::Error),
 
+    /// Archive entry failed Zip Slip path containment validation.
     #[error("refusing to extract entry {entry:?}: {reason}")]
-    UnsafeEntry { entry: String, reason: &'static str },
+    UnsafeEntry {
+        /// Raw entry path from the ZIP archive.
+        entry: String,
+        /// Explanation of why the entry was rejected.
+        reason: &'static str,
+    },
 
+    /// Discovered path could not be made relative to the canonical library root.
     #[error("path is not under library root: {0}")]
     NotUnderRoot(PathBuf),
 }
 
+/// Convenience result alias for library ZIP operations.
 pub type LibraryZipResult<T> = std::result::Result<T, LibraryZipError>;
 
-// ---------------------------------------------------------------------------
-// Zipping
-// ---------------------------------------------------------------------------
-
-/// Archive every file under `library_path`, preserving relative paths.
+/// Archives every regular file under `library_path` into `output_file`, preserving relative paths.
 ///
 /// Skipped:
 /// - `settings.json` and `app.ron` anywhere in the tree (per-machine config & UI state)
 /// - top-level non-library directories (`resources`, `cache`, `pmtiles`) when
 ///   config/resources/cache share the same root directory
-/// - directories (they are implied by their file entries)
-/// - symlinks (WalkDir is configured with `follow_links(false)`; a symlink
-///   that pointed *outside* the library would let the archive leak files
-///   from the host machine — worth skipping).
+/// - directories (implied by their file entries)
+/// - symlinks (`WalkDir` is configured with `follow_links(false)` so external
+///   targets cannot leak into the archive)
 ///
-/// The output file must not live inside `library_path`; the archive would
-/// otherwise be read while being written.
+/// `output_file` must not live inside `library_path`, or the archive would be
+/// read while being written.
+///
+/// # Errors
+///
+/// Returns [`LibraryZipError::Io`], [`LibraryZipError::Walk`],
+/// [`LibraryZipError::Zip`], or [`LibraryZipError::NotUnderRoot`] if directory
+/// traversal, path canonicalization, or archive creation fails.
+///
+/// # Examples
+///
+/// ```no_run
+/// use luracs_io::zip_library;
+///
+/// zip_library("/path/to/library", "/tmp/library_backup.zip")?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn zip_library(
     library_path: impl AsRef<Path>,
     output_file: impl AsRef<Path>,
@@ -128,13 +144,17 @@ pub fn zip_library(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Unzipping
-// ---------------------------------------------------------------------------
-
-/// Restore an archive created by `zip_library` (or any well-formed zip) into
-/// `library_path`. Creates the directory if it does not exist. Existing
-/// files with the same names are overwritten.
+/// Extracts a library archive created by [`zip_library`] into `library_path`.
+///
+/// Creates `library_path` if it does not exist and overwrites existing files
+/// with matching relative paths. Rejects any entry whose path escapes
+/// `library_path`.
+///
+/// # Errors
+///
+/// Returns [`LibraryZipError::Io`] or [`LibraryZipError::Zip`] on archive or
+/// filesystem errors, or [`LibraryZipError::UnsafeEntry`] if an entry contains
+/// absolute or parent-traversal components.
 pub fn unzip_library(
     zip_file: impl AsRef<Path>,
     library_path: impl AsRef<Path>,
@@ -172,8 +192,7 @@ pub fn unzip_library(
         let mut out = File::create(&out_path)?;
         io::copy(&mut entry, &mut out)?;
 
-        // Preserve the unix permission bits stored in the archive, matching
-        // what `extractall` does.
+        // Preserve Unix permission bits stored in the archive.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

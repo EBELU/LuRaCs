@@ -1,3 +1,6 @@
+//! Vendor-specific XML spectrum parsers for Raysid (N42 + DHS extensions) and
+//! `RadiaCode` (`<ResultDataFile>`) exports.
+
 use ndarray::Array1;
 use roxmltree::Node;
 
@@ -198,8 +201,4 @@ impl XmlParser {
         }
         Ok(data)
     }
-
-    // -----------------------------------------------------------------------
-    // N42 (with LuRaCs extensions)
-    // -----------------------------------------------------------------------
 }

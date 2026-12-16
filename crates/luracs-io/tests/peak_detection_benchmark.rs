@@ -1,10 +1,10 @@
 //! External calibrated benchmark scoring `luracs_numerics::peak_detection` against
-//! Sandia National Laboratories' InterSpec reference spectra:
+//! Sandia National Laboratories' `InterSpec` reference spectra:
 //!
 //! 1. Six calibrated `.n42` spectra with embedded `<DHS:InterSpec><Peaks>` ground-truth
-//!    centroids and Gaussian widths (`σ` in keV) across NaI, Detective-X HPGe, and Pu/U HPGe
+//!    centroids and Gaussian widths (`σ` in keV) across `NaI`, Detective-X `HPGe`, and Pu/U `HPGe`
 //!    (316 ground-truth peaks total).
-//! 2. Eighteen calibrated GADRAS DRF `.pcf` calibration-source spectra (8 HPGe + 10 3x3 NaI:
+//! 2. Eighteen calibrated GADRAS DRF `.pcf` calibration-source spectra (8 `HPGe` + 10 3x3 `NaI`:
 //!    Am-241, Cd-109, Co-57, Ba-133, Cs-137, Co-60, Na-22, Y-88, U-232, Na-22+F-18) scored
 //!    against exact IAEA/ENSDF photopeak energies.
 //!
@@ -31,8 +31,8 @@ fn benchmark_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/benchmarks")
 }
 
-/// Extract polynomial `<CoefficientValues>`, the displayed Foreground `<ChannelData>`,
-/// and embedded `<DHS:InterSpec><Peaks>` ground-truth entries from an InterSpec `.n42` file.
+/// Extracts polynomial `<CoefficientValues>`, the displayed Foreground `<ChannelData>`,
+/// and embedded `<DHS:InterSpec><Peaks>` ground-truth entries from an `InterSpec` `.n42` file.
 fn parse_interspec_n42(path: &Path) -> (Vec<f64>, Vec<f64>, Vec<InterSpecPeak>) {
     let xml = fs::read_to_string(path).expect("read .n42 XML");
 

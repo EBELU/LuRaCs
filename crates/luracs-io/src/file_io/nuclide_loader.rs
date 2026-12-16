@@ -1,23 +1,11 @@
-//! Load [`CustomNuclide`] override records from ENSDF-style JSON files.
+//! Loads [`CustomNuclide`] override records from ENSDF-style JSON files.
 //!
-//! Matches the Python loader in behaviour except where the Python code was
-//! inconsistent (see `Daughters` handling below).
-//!
-//! Behaviour preserved from Python:
-//! - Emissions whose energy is within `np.isclose` tolerance of 511 keV are
-//!   re-typed as `EmissionKind::Annihilation`, regardless of the `"Type"` field.
-//! - `parent_nuclide` is set to the parent for every emission (including
-//!   the 511-keV ones) — matching the Python loader, not `Emission::annihilation()`.
-//! - Missing `"Emissions"` is treated as empty.
-//!
-// Deviation from Python:
-// - `Daughters` entries are `[decay_mode, daughter_name, branching]`.
-//   The Python loader built `(decay_mode, daughter_name, branching)` triples
-//   despite its `list[tuple[str, float]]` annotation, so the annotation was
-//   never accurate. We drop `decay_mode` here (unused by anything downstream)
-//   and store `(daughter, branching)` matching the annotation's intent.
-//   If decay mode ever matters, widen `Nuclide.daughters` to
-//   `Vec<(NuclideId, String, f64)>`.
+//! Parsing rules:
+//! - Emissions within `rtol = 1e-5, atol = 1e-8` of 511 keV are classified as
+//!   [`EmissionKind::Annihilation`] regardless of the `"Type"` field, while
+//!   retaining `parent_nuclide = Some(parent)`.
+//! - Missing `"Emissions"` is treated as an empty list.
+//! - Each `"Daughters"` entry is `[decay_mode, daughter_name, branching]`.
 
 use std::path::{Path, PathBuf};
 
@@ -28,69 +16,96 @@ use thiserror::Error;
 
 use luracs_domain::{CustomNuclide, Emission, kev, percent};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when discovering or parsing custom nuclide JSON files.
 #[derive(Debug, Error)]
 pub enum NuclideLoadError {
+    /// Glob pattern syntax was invalid (e.g., an unclosed `[`).
     #[error("invalid glob pattern: {0}")]
     Glob(String),
 
+    /// Filesystem I/O failure while reading a nuclide JSON file.
     #[error("I/O error reading {path}: {source}")]
     Io {
+        /// Path that failed to read.
         path: PathBuf,
+        /// Underlying I/O error.
         source: std::io::Error,
     },
 
+    /// JSON syntax error while parsing a nuclide file.
     #[error("JSON parse error in {path}: {source}")]
     Json {
+        /// Path that failed to parse.
         path: PathBuf,
+        /// Underlying JSON error.
         source: serde_json::Error,
     },
 
+    /// Required JSON object key was absent.
     #[error("missing field {field:?} in {path}")]
-    MissingField { path: PathBuf, field: &'static str },
+    MissingField {
+        /// Source file path for diagnostic context.
+        path: PathBuf,
+        /// Name of the missing JSON field.
+        field: &'static str,
+    },
 
+    /// JSON field had an unexpected value type.
     #[error("field {field:?} has unexpected JSON type {actual} in {path}")]
     WrongType {
+        /// Source file path for diagnostic context.
         path: PathBuf,
+        /// Name of the JSON field.
         field: &'static str,
+        /// Actual JSON type encountered (e.g. `"number"`, `"array"`).
         actual: &'static str,
     },
 
+    /// Nuclide identifier could not be parsed into a [`NuclideId`].
     #[error("invalid nuclide identifier {id:?} in {path}")]
-    InvalidNuclide { path: PathBuf, id: String },
+    InvalidNuclide {
+        /// Source file path for diagnostic context.
+        path: PathBuf,
+        /// Raw nuclide identifier string.
+        id: String,
+    },
 
+    /// Element symbol or English name could not be resolved to an [`Element`].
     #[error("invalid element symbol {symbol:?} in {path}")]
-    InvalidElement { path: PathBuf, symbol: String },
+    InvalidElement {
+        /// Source file path for diagnostic context.
+        path: PathBuf,
+        /// Raw element symbol or name string.
+        symbol: String,
+    },
 
+    /// Field value had the expected JSON type but failed semantic validation.
     #[error("invalid value for {field:?} in {path}: {reason}")]
     InvalidValue {
+        /// Source file path for diagnostic context.
         path: PathBuf,
+        /// Name of the JSON field.
         field: &'static str,
+        /// Explanation of why the value was rejected.
         reason: String,
     },
 }
 
+/// Convenience result alias for custom nuclide loading operations.
 pub type NuclideLoadResult<T> = std::result::Result<T, NuclideLoadError>;
 
-/// Look up an element by symbol (`"Cs"`) or English name (`"Caesium"`),
-/// case-insensitively. `mendeleev::Element` has no `FromStr` / `from_symbol`
-/// in the 0.8.x line, so we scan `Element::iter()`.
-///
-/// Handles the parenthesised suffix some ENSDF entries carry — e.g.
-/// `"Radon (Thoron)"` → `"Radon"`. The suffix names an isotope or an
-/// alternative name; the element is what precedes it.
 fn lookup_element(symbol_or_name: &str) -> Option<Element> {
     Element::from_name_or_symbol(symbol_or_name)
 }
 
-// ---------------------------------------------------------------------------
-// Loading
-// ---------------------------------------------------------------------------
-
-/// Match files in a directory using a simple wildcard pattern (`*` and `?` in the filename).
+/// Matches files in a directory using a filename wildcard pattern (`*` and `?`).
+///
+/// Returns matching paths sorted lexicographically, or an empty vector if the
+/// parent directory does not exist.
+///
+/// # Errors
+///
+/// Returns `Err` if `pattern` contains an unclosed `[` character class.
 pub fn match_glob_paths(pattern: &str) -> Result<Vec<PathBuf>, String> {
     if pattern.contains('[') && !pattern.contains(']') {
         return Err(format!("unclosed character class in pattern {pattern:?}"));
@@ -153,8 +168,12 @@ fn wildcard_match(pat: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-/// Load every JSON file matching `pattern` as a `Nuclide`.
-/// Load every JSON nuclide override matching `pattern`.
+/// Loads every JSON nuclide override file matching `pattern`.
+///
+/// # Errors
+///
+/// Returns [`NuclideLoadError::Glob`] if `pattern` is malformed, or any I/O,
+/// JSON, or schema validation error encountered while reading a matched file.
 pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<CustomNuclide>> {
     let paths = match_glob_paths(pattern).map_err(NuclideLoadError::Glob)?;
     let mut out = Vec::with_capacity(paths.len());
@@ -164,6 +183,13 @@ pub fn load_nuclide_data(pattern: &str) -> NuclideLoadResult<Vec<CustomNuclide>>
     Ok(out)
 }
 
+/// Reads and parses a single [`CustomNuclide`] JSON file at `path`.
+///
+/// # Errors
+///
+/// Returns [`NuclideLoadError::Io`] if `path` cannot be read,
+/// [`NuclideLoadError::Json`] if the file is not valid JSON, or a validation
+/// error from [`nuclide_from_json`].
 pub fn nuclide_from_file(path: &Path) -> NuclideLoadResult<CustomNuclide> {
     let text = std::fs::read_to_string(path).map_err(|source| NuclideLoadError::Io {
         path: path.to_path_buf(),
@@ -176,6 +202,35 @@ pub fn nuclide_from_file(path: &Path) -> NuclideLoadResult<CustomNuclide> {
     nuclide_from_json(&value, path)
 }
 
+/// Parses a [`CustomNuclide`] from an already-deserialized JSON [`Value`].
+///
+/// `path` is used only for error reporting context.
+///
+/// # Errors
+///
+/// Returns [`NuclideLoadError::MissingField`], [`NuclideLoadError::WrongType`],
+/// [`NuclideLoadError::InvalidNuclide`], [`NuclideLoadError::InvalidElement`],
+/// or [`NuclideLoadError::InvalidValue`] if required fields are missing or malformed.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use luracs_io::nuclide_from_json;
+///
+/// let json = serde_json::json!({
+///     "Nuclide": "Cs-137",
+///     "Element": "Cesium",
+///     "citation_ref": "ENSDF",
+///     "Half-life (s)": [9.49e8, 1.0e6],
+///     "Specific activity (Bq/g)": [3.21e12, 1.0e10],
+///     "Daughters": [["(B-)", "Ba-137m", 0.944]],
+///     "Emissions": []
+/// });
+/// let nuclide = nuclide_from_json(&json, Path::new("Cs-137.json"))?;
+/// assert_eq!(nuclide.daughters.len(), 1);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<CustomNuclide> {
     let nuclide_name = get_str(data, "Nuclide", path)?;
     let nuclide_id =
@@ -231,7 +286,6 @@ pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<CustomN
             })?
             .to_string();
 
-        // arr[0] = decay mode ("(B-)", "(alpha)", "EC", "IT", …) — unused for now.
         let daughter_name = arr[1].as_str().ok_or_else(|| NuclideLoadError::WrongType {
             path: path.to_path_buf(),
             field: "Daughters[*][1]",
@@ -250,7 +304,7 @@ pub fn nuclide_from_json(data: &Value, path: &Path) -> NuclideLoadResult<CustomN
         daughters.push((daughter_id, decay_mode, branching));
     }
 
-    // Emissions may be absent, matching Python's `.get("Emissions", [])`.
+    // Missing "Emissions" defaults to an empty list.
     let emissions: Vec<Emission> = match data.get("Emissions") {
         Some(Value::Array(arr)) => arr
             .iter()
@@ -285,8 +339,7 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     let raw_type = get_str(e, "Type", path)?;
     let _raw_origin = get_str(e, "Origin", path)?;
 
-    // Replicates `not np.isclose(energy, 511)`: if close, force Annihilation
-    // type regardless of the declared one.
+    // Force Annihilation classification for lines within tolerance of 511 keV.
     let r#type = if is_annihilation_energy(energy) {
         Some(EmissionKind::Annihilation)
     } else {
@@ -294,9 +347,7 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     };
 
     Ok(Emission {
-        // Matches Python: parent is always the source nuclide, even for the
-        // 511-keV emission. `Emission::annihilation()` uses `None` instead,
-        // but the loader follows the JSON's explicit association.
+        // Retain the JSON's parent nuclide even for 511 keV annihilation lines.
         parent_nuclide: Some(parent),
         energy_kev: Some(Quantity::new(energy, energy_err, kev())),
         intensity_percent: Some(Quantity::new(intensity, intensity_err, percent())),
@@ -304,7 +355,7 @@ fn parse_emission(e: &Value, parent: NuclideId, path: &Path) -> NuclideLoadResul
     })
 }
 
-/// `np.isclose(x, 511)` with default `rtol=1e-05, atol=1e-08`.
+// Tolerance check matching `rtol = 1e-5, atol = 1e-8` around 511 keV.
 fn is_annihilation_energy(e: f64) -> bool {
     const RTOL: f64 = 1e-05;
     const ATOL: f64 = 1e-08;

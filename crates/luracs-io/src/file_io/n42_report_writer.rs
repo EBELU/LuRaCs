@@ -1,8 +1,8 @@
-//! N42 report writer — the `xml_report_writer` counterpart.
+//! N42 measurement-report XML writer.
 //!
-//! Reuses `N42Writer` for the spectrum preamble, adds a `LRC:LuRaCs /
-//! MeasurementReport` extension, and stores a human-readable summary of the
-//! report as an XML comment above the root element.
+//! Reuses [`N42Writer`] for the spectrum preamble, appends an
+//! `LRC:LuRaCs/MeasurementReport` extension, and embeds a human-readable text
+//! summary as an XML comment above the root element.
 
 use std::path::PathBuf;
 
@@ -16,12 +16,31 @@ use super::n42_writer::{
     N42Result, N42Writer, WriteOptions, XmlNode, XmlValue, append_text, append_text_attrs,
 };
 
+/// Writer that exports a [`Spectrum`] together with a [`MeasurementReport`] to N42 XML.
 pub struct N42ReportWriter<'a> {
     inner: N42Writer<'a>,
     report: &'a MeasurementReport,
 }
 
 impl<'a> N42ReportWriter<'a> {
+    /// Creates an [`N42ReportWriter`] targeting `<file_name>.xml` with an embedded text summary comment.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::n42_writer::N42Error`] if constructing the underlying
+    /// [`N42Writer`] fails.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use luracs_domain::{MeasurementReport, Spectrum};
+    /// use luracs_io::N42ReportWriter;
+    ///
+    /// let spectrum = Spectrum::new(1024, "field_sample");
+    /// let report = MeasurementReport::default();
+    /// N42ReportWriter::new(&spectrum, "field_report", &report)?.write_out()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new(
         spectrum: &'a Spectrum,
         file_name: impl Into<PathBuf>,
@@ -41,6 +60,12 @@ impl<'a> N42ReportWriter<'a> {
         Ok(Self { inner, report })
     }
 
+    /// Builds the N42 document with the `MeasurementReport` extension and writes it to `<file_name>.xml`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::n42_writer::N42Error`] if XML serialization or file
+    /// writing fails.
     pub fn write_out(&self) -> N42Result<()> {
         // Build the standard root (preamble + spectrum), then append our
         // own LRC:LuRaCs section.
@@ -56,8 +81,7 @@ impl<'a> N42ReportWriter<'a> {
     fn write_measurement_report(&self, ext: &mut XmlNode) {
         let mut branch = XmlNode::new("MeasurementReport");
 
-        // Unprefixed <Date> inherits the root default N42 namespace (matching
-        // what Python's `n42("Date")` serializes under `nsmap={None: N42}`).
+        // Unprefixed <Date> inherits the root default N42 namespace.
         append_text(
             &mut branch,
             "Date",
@@ -110,7 +134,7 @@ impl<'a> N42ReportWriter<'a> {
         branch.push(meta);
 
         // --- Foreground / Background ---
-        // Python skips a ground entirely when `start_time is None`.
+        // Omit a measurement section when its start_time is absent.
         for (name, data) in [
             ("Foreground", &self.report.fg_measurement),
             ("Background", &self.report.bg_measurement),

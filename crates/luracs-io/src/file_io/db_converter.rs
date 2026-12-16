@@ -1,10 +1,5 @@
-//! Convert a spectrogram database to XLSX, or extract a `Spectrum` from it.
-//!
-//! The three helpers below build a `Sheet` per worksheet from the concrete
-//! Rust types (`DbHeader`, `DbSummary`, `DbDataColumns`) rather than going
-//! through reflection as the Python version did. `Sheet::write` is the
-//! `zip_longest(..., fillvalue="")` equivalent: shorter columns are padded
-//! with blank cells.
+//! Exports SQLite spectrogram databases to XLSX workbooks and builds summed
+//! [`Spectrum`] snapshots from database summaries or time-window slices.
 
 use std::path::Path;
 
@@ -18,19 +13,19 @@ use luracs_domain::{Spectrum, SpectrumData};
 
 use super::db_parser::{DbDataColumns, DbHeader, DbParseError, DbParser, DbSummary};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when exporting a spectrogram database or building a spectrum from it.
 #[derive(Debug, Error)]
 pub enum DbWriterError {
+    /// Failure while constructing or saving the XLSX workbook.
     #[error("XLSX error: {0}")]
     Xlsx(#[from] XlsxError),
 
+    /// Failure while reading rows from the underlying [`DbParser`].
     #[error("database parse error: {0}")]
     DbParse(#[from] DbParseError),
 }
 
+/// Convenience result alias for [`DbWriter`] operations.
 pub type DbWriterResult<T> = std::result::Result<T, DbWriterError>;
 
 // ---------------------------------------------------------------------------
@@ -189,18 +184,19 @@ fn data_to_sheet(d: &DbDataColumns, include_spectra: bool) -> Sheet {
     s
 }
 
-// ---------------------------------------------------------------------------
-// db_writer
-// ---------------------------------------------------------------------------
-
+/// Converter that exports [`DbParser`] databases to XLSX or builds summed [`Spectrum`] values.
 pub struct DbWriter;
 
 impl DbWriter {
-    /// Export the full database to a workbook with three sheets: `Header`,
-    /// `Summary`, `Spectrogram`.
+    /// Exports the full database to an XLSX workbook with `Header`, `Summary`, and `Spectrogram` sheets.
     ///
-    /// `include_spectrogram_data = false` omits the per-channel `Ch0..ChN`
-    /// columns; all other spectrogram columns are still written.
+    /// When `include_spectrogram_data` is `false`, per-channel `Ch0..ChN`
+    /// columns are omitted while all other spectrogram columns are still written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbWriterError::DbParse`] if querying the database fails, or
+    /// [`DbWriterError::Xlsx`] if writing or saving the workbook fails.
     pub fn export_full_xlsx(
         parser: &DbParser,
         new_name: impl AsRef<Path>,
@@ -239,8 +235,21 @@ impl DbWriter {
         Ok(())
     }
 
-    /// Build a `Spectrum` from either the accumulated summary (when both
-    /// date limits are `None`) or a summed slice of the spectrogram rows.
+    /// Builds a [`Spectrum`] from the database summary or a summed spectrogram time slice.
+    ///
+    /// Uses the accumulated `summary` spectrum when both `start_time` and
+    /// `stop_time` are `None`; otherwise sums all spectrogram rows within the
+    /// inclusive range and scales calibration coefficients by `header.concat`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbWriterError::DbParse`] if querying the header, summary, or
+    /// spectrogram rows fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`DbDataColumns`] violates its internal invariant that
+    /// `timestamps` and `timestamps_datetime` have equal lengths.
     pub fn build_spectrum_from_db(
         parser: &DbParser,
         new_name: impl AsRef<Path>,
@@ -259,8 +268,6 @@ impl DbWriter {
 
         let mut new_spectrum = Spectrum::new(header.channels, stem.clone());
         new_spectrum.instrument_id = Some(header.device_id.clone());
-        // Python also passed `device_id=`; its own __init__ ignores unknown
-        // kwargs, so no field exists for it here.
 
         let (y_axis, live_time, start_date, end_date) =
             if start_time.is_none() && stop_time.is_none() {
@@ -301,8 +308,7 @@ impl DbWriter {
             start_date: Some(start_date),
             end_date: Some(end_date),
             spectrum_name: Some(stem),
-            // Python tried to set this to `header.device_id` (a String) on a
-            // field typed as `UniqueInstrument` — a bug; leave it empty.
+            // The database header records only a device ID string, not a full UniqueInstrument.
             instrument: None,
         };
         new_spectrum.set_foreground(spectrum_data, None);

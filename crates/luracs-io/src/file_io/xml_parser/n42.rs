@@ -1,3 +1,5 @@
+//! N42-2006 through N42-2020 spectrum, ROI, and `LuRaCs` instrument-extension parser.
+
 use luracs_numerics::Quantity;
 use ndarray::Array1;
 use roxmltree::Node;

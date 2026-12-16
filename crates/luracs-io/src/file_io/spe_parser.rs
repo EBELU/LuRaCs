@@ -1,17 +1,15 @@
 //! Ortec `.Spe` text-format parser.
 //!
-//! Sections handled: `$DATE_MEA`, `$MEAS_TIM`, `$DATA`, `$ENER_FIT`, `$ROI`.
-//! Unknown sections are skipped line by line.
+//! Handles `$DATE_MEA`, `$MEAS_TIM`, `$DATA`, `$ENER_FIT`, and `$ROI` sections
+//! while skipping unknown sections line by line.
 //!
-//! Notes on fidelity:
-//! - `$ROI` bounds are channel indices (u32 pairs), not keV. Python parsed
-//!   them into a local list and then silently dropped them; here they are
-//!   stored and reachable via `roi_bounds()`.
-//! - If `$ENER_FIT` is absent, `get_spectrum()` returns an uncalibrated
-//!   Spectrum (channel axis). Python would have raised TypeError on
-//!   `None[::-1]`; we prefer a usable result.
+//! Format notes:
+//! - `$ROI` bounds are channel-index `(u32, u32)` pairs (not keV), exposed via
+//!   [`SpeParser::roi_bounds`].
+//! - If `$ENER_FIT` is absent, [`SpeParser`] produces an uncalibrated
+//!   [`Spectrum`] on the raw channel axis.
 //! - Truncated `$DATA` sections (fewer values than `end - start + 1`) are
-//!   accepted with the actual length used as `channels`, matching Python.
+//!   accepted with the actual count of parsed values used as `channels`.
 
 use std::path::Path;
 
@@ -23,39 +21,68 @@ use thiserror::Error;
 use crate::file_io::{ParsedData, SpectrumParser};
 use luracs_domain::{Spectrum, SpectrumData};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when reading or parsing an Ortec `.Spe` file.
 #[derive(Debug, Error)]
 pub enum SpeParseError {
+    /// Filesystem I/O failure while reading the `.Spe` file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Required data line after a section header was missing.
     #[error("missing line after {section} in {file}")]
-    MissingLine { section: &'static str, file: String },
+    MissingLine {
+        /// Section header tag (e.g. `"$DATA"`).
+        section: &'static str,
+        /// Source file or logical spectrum name.
+        file: String,
+    },
 
+    /// Section header or body contained malformed values.
     #[error("invalid {section} header in {file}: {reason}")]
     InvalidHeader {
+        /// Section header tag (e.g. `"$ENER_FIT"`).
         section: &'static str,
+        /// Source file or logical spectrum name.
         file: String,
+        /// Description of the parse failure.
         reason: String,
     },
 
+    /// `$DATE_MEA` timestamp did not match `MM/DD/YYYY HH:MM:SS`.
     #[error("invalid date {value:?} in {file} (expected MM/DD/YYYY HH:MM:SS)")]
-    InvalidDate { file: String, value: String },
+    InvalidDate {
+        /// Source file or logical spectrum name.
+        file: String,
+        /// Raw timestamp string that failed to parse.
+        value: String,
+    },
 }
 
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
-
+/// Parser for Ortec `.Spe` ASCII gamma-ray spectrum files.
 pub struct SpeParser {
     spectrum: Spectrum,
     roi_bounds: Vec<(u32, u32)>,
 }
 
 impl SpeParser {
+    /// Reads and parses an Ortec `.Spe` file from `path`.
+    ///
+    /// Non-UTF-8 bytes in legacy headers are decoded lossily.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpeParseError::Io`] if `path` cannot be read, or a format error
+    /// variant if any recognized section is truncated or malformed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use luracs_io::{SpeParser, SpectrumParser};
+    ///
+    /// let parser = SpeParser::open("sample.spe")?;
+    /// let spectrum = parser.get_spectrum()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SpeParseError> {
         let path = path.as_ref();
         let name = path
@@ -64,7 +91,7 @@ impl SpeParser {
             .unwrap_or("unknown")
             .to_string();
 
-        // Python opens with errors="ignore"; lossy decode is the closest match.
+        // Decode lossily to tolerate non-UTF-8 bytes in legacy Ortec headers.
         let bytes = std::fs::read(path)?;
         let content = String::from_utf8_lossy(&bytes);
         let parsed = Self::parse(&content, name)?;
@@ -77,6 +104,25 @@ impl SpeParser {
         Ok(parsed)
     }
 
+    /// Parses an Ortec `.Spe` document from an in-memory string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpeParseError::MissingLine`], [`SpeParseError::InvalidHeader`],
+    /// or [`SpeParseError::InvalidDate`] if a recognized section is incomplete
+    /// or contains unparseable values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_io::{SpeParser, SpectrumParser};
+    ///
+    /// let spe = "$MEAS_TIM:\n10 12\n$DATA:\n0 2\n5\n15\n25\n";
+    /// let parser = SpeParser::parse(spe, "sample.spe".into())?;
+    /// let spectrum = parser.get_spectrum()?;
+    /// assert_eq!(spectrum.channels, 3);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn parse(content: &str, name: String) -> Result<Self, SpeParseError> {
         let lines: Vec<&str> = content.lines().collect();
 
@@ -124,6 +170,7 @@ impl SpeParser {
         })
     }
 
+    /// Consumes the parser and converts the parsed spectrum into [`ParsedData`].
     pub fn into_data(self) -> ParsedData {
         let spec = self.spectrum;
         ParsedData {
@@ -141,7 +188,7 @@ impl SpeParser {
         }
     }
 
-    /// Raw channel-index bounds from `$ROI`. Empty if the section is absent.
+    /// Returns raw channel-index bounds from `$ROI`, or an empty slice if absent.
     pub fn roi_bounds(&self) -> &[(u32, u32)] {
         &self.roi_bounds
     }
@@ -333,8 +380,7 @@ fn build_spe_spectrum(
         y_axis,
         channels,
         total_counts,
-        // Python would store None here; we use 0.0, which the cps path
-        // in Spectrum treats identically ("unavailable").
+        // Use 0.0 when live time is absent; Spectrum treats 0.0 as unavailable for CPS.
         live_time: live_time.unwrap_or(0.0),
         real_time,
         avg_dose_rate: None,

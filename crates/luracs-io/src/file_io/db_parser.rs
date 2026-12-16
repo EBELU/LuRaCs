@@ -1,12 +1,9 @@
-//! SQLite parser for spectrogram / spectrum-log databases.
+//! SQLite parser for spectrogram and spectrum-log databases.
 //!
-//! Tables read:
-//! - `header`      — device metadata (one row, id = 1)
-//! - `summary`     — accumulated spectrum + totals (one row, id = 1)
-//! - `spectrogram` — time-series of spectra, cps, dose rate, GPS, meta
-//!
-//! Bug fix vs. Python: `get_spectrogram_rows` now includes `meta` in its
-//! SELECT (the Python omitted it but the row-unpack step expected it).
+//! Reads three tables: `header` (device metadata, `id = 1`), `summary`
+//! (accumulated spectrum and totals, `id = 1`), and `spectrogram` (time-series
+//! spectra, count rate, dose rate, temperature, GPS coordinates, and JSON
+//! metadata).
 
 use flate2::read::ZlibDecoder;
 use jiff::ZonedDateTime;
@@ -19,81 +16,108 @@ use std::io::Read;
 use std::path::Path;
 use thiserror::Error;
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when opening or querying a spectrogram SQLite database.
 #[derive(Debug, Error)]
 pub enum DbParseError {
+    /// Underlying SQLite driver error.
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    /// I/O error while reading or inflating compressed metadata blobs.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// JSON deserialization failure for calibration coefficients or row metadata.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// Decompression failure for a stored spectrum blob.
     #[error("decompression error: {0}")]
     Decompress(#[from] CompressionError),
 
+    /// Required `header` row (`id = 1`) was missing.
     #[error("no header row found in database")]
     NoHeader,
 
+    /// Required `summary` row (`id = 1`) was missing.
     #[error("no summary row found in database")]
     NoSummary,
 
+    /// Stored Unix timestamp (seconds) could not be converted to a datetime.
     #[error("invalid unix timestamp: {0}")]
     InvalidTimestamp(i64),
 
+    /// Flattened spectrogram buffer length did not match `(rows, channels)`.
     #[error("spectra buffer is not row-major shape ({rows}, {channels}): {msg}")]
     ShapeMismatch {
+        /// Number of spectrogram rows.
         rows: usize,
+        /// Number of channels per spectrum from the header.
         channels: usize,
+        /// Underlying `ndarray` shape error message.
         msg: String,
     },
 
+    /// Query attempted after [`DbParser::close`] released the connection.
     #[error("DbParser has been closed")]
     Closed,
 }
 
+/// Convenience result alias for spectrogram database operations.
 pub type DbResult<T> = std::result::Result<T, DbParseError>;
 
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
-
+/// Device and acquisition metadata stored in the database `header` table.
 #[derive(Debug, Clone)]
 pub struct DbHeader {
+    /// Database creation timestamp.
     pub created: ZonedDateTime,
+    /// Detector or logging device identifier.
     pub device_id: String,
+    /// Number of channels per stored spectrum.
     pub channels: usize,
+    /// Hardware channel concatenation factor (`1` means no binning).
     pub concat: i64,
+    /// Interval between saved spectrogram rows, in seconds.
     pub save_interval: f64,
-    /// Polynomial coefficients (matches `Spectrum::apply_calibration`).
+    /// Energy calibration polynomial coefficients (matching [`luracs_domain::Spectrum::apply_calibration`]).
     pub calibration: Vec<f64>,
+    /// Raw metadata string from the header row.
     pub meta: String,
 }
 
+/// Accumulated totals stored in the database `summary` table.
 #[derive(Debug, Clone)]
 pub struct DbSummary {
+    /// Total measurement duration, in seconds.
     pub total_duration: f64,
+    /// Total accumulated dose.
     pub total_dose: f64,
+    /// Timestamp of the last summary update.
     pub last_update: ZonedDateTime,
+    /// Summed channel counts across the full acquisition.
     pub total_spectrum: Array1<f64>,
 }
 
+/// Columnar spectrogram slice returned by [`DbParser`] time-series queries.
 #[derive(Debug, Clone)]
 pub struct DbDataColumns {
+    /// Row timestamps as Unix epoch seconds.
     pub timestamps: Array1<f64>,
+    /// Row timestamps converted to [`ZonedDateTime`].
     pub timestamps_datetime: Vec<ZonedDateTime>,
+    /// Sensor temperatures in degrees Celsius (`NaN` when absent or zero).
     pub temperatures: Array1<f32>,
+    /// Average count rates in counts/s.
     pub avg_cps: Array1<f32>,
+    /// Average dose rates (`NaN` when absent or zero).
     pub avg_dr: Array1<f32>,
+    /// GPS longitudes in decimal degrees (`NaN` when absent).
     pub longitude: Array1<f64>,
+    /// GPS latitudes in decimal degrees (`NaN` when absent).
     pub latitude: Array1<f64>,
-    /// One row per timestamp, one column per channel.
+    /// Channel count matrix with shape `(rows, channels)`.
     pub spectra: Array2<i32>,
+    /// Inflated per-row JSON metadata objects.
     pub meta: Vec<JsonValue>,
 }
 
@@ -112,20 +136,32 @@ struct SpectrogramRow {
     meta_blob: Option<Vec<u8>>,
 }
 
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
-
+/// Reader for SQLite spectrogram and spectrum-log databases.
 pub struct DbParser {
-    /// `Option` so `close()` can drop the underlying handle. Read methods
-    /// return `Closed` if the parser was closed.
+    // `Option` allows `close()` to drop the underlying SQLite handle early.
     connection: Option<Connection>,
     channels: usize,
 }
 
 impl DbParser {
-    /// Open a database from a file path. Immediately reads the header,
-    /// matching Python's `__init__`.
+    /// Opens a spectrogram SQLite database at `path` and reads its header.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbParseError::Sqlite`] if the file cannot be opened or
+    /// queried, [`DbParseError::NoHeader`] if the `header` row is missing, or
+    /// [`DbParseError::Json`] / [`DbParseError::InvalidTimestamp`] if header
+    /// fields are malformed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use luracs_io::DbParser;
+    ///
+    /// let parser = DbParser::open("recording.db")?;
+    /// let header = parser.get_header()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn open(path: impl AsRef<Path>) -> DbResult<Self> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
@@ -133,7 +169,13 @@ impl DbParser {
         tracing::debug!(path = %path.display(), channels = parser.channels, "Opened spectrogram database");
         Ok(parser)
     }
-    /// Wrap an existing `rusqlite::Connection`.
+
+    /// Wraps an existing [`rusqlite::Connection`] and validates its `header` row.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error produced by [`Self::get_header`] while loading the
+    /// channel count from `header`.
     pub fn from_connection(conn: Connection) -> DbResult<Self> {
         let mut parser = Self {
             connection: Some(conn),
@@ -143,9 +185,20 @@ impl DbParser {
         parser.channels = header.channels;
         Ok(parser)
     }
+
+    /// Closes the underlying SQLite connection; subsequent queries return [`DbParseError::Closed`].
     pub fn close(&mut self) {
-        self.connection = None; // Drop closes the underlying handle.
+        self.connection = None;
     }
+
+    /// Reads the single device metadata row from the `header` table (`id = 1`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbParseError::Closed`] if the parser was closed,
+    /// [`DbParseError::NoHeader`] if no row exists, [`DbParseError::Sqlite`] on
+    /// query failure, [`DbParseError::Json`] if calibration JSON is invalid, or
+    /// [`DbParseError::InvalidTimestamp`] if `created` cannot be converted.
     pub fn get_header(&self) -> DbResult<DbHeader> {
         let mut stmt = self.conn()?.prepare(
             "SELECT created, device_id, channels, calibration,
@@ -182,6 +235,14 @@ impl DbParser {
             meta,
         })
     }
+    /// Reads the accumulated spectrum and totals from the `summary` table (`id = 1`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbParseError::Closed`] if closed, [`DbParseError::NoSummary`]
+    /// if no summary row exists, [`DbParseError::Sqlite`] on query failure,
+    /// [`DbParseError::Decompress`] if the spectrum blob is corrupt, or
+    /// [`DbParseError::InvalidTimestamp`] if `last_update` is invalid.
     pub fn get_summary(&self) -> DbResult<DbSummary> {
         let mut stmt = self.conn()?.prepare(
             "SELECT accumulated_spectrum, total_duration, total_dose, last_update
@@ -214,8 +275,13 @@ impl DbParser {
             total_spectrum,
         })
     }
-    /// All spectrogram rows whose timestamp falls within the range, ordered
-    /// oldest to newest. `start_date` / `end_date` are inclusive.
+    /// Queries all spectrogram rows within the inclusive `[start_date, end_date]` range, ordered oldest to newest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbParseError::Closed`] if closed, [`DbParseError::Sqlite`] on
+    /// query failure, or decompression, JSON, timestamp, or shape errors while
+    /// unpacking rows.
     pub fn get_spectrogram_by_date(
         &self,
         start_date: Option<ZonedDateTime>,
@@ -253,12 +319,13 @@ impl DbParser {
         }
         self.rows_to_datacolumns(rows)
     }
-    /// The `nr_of_rows` most recent spectrogram rows, ordered oldest to
-    /// newest (matches Python's `list(reversed(...))`).
+    /// Queries the `nr_of_rows` most recent spectrogram rows, returned oldest to newest.
     ///
-    /// Note: unlike the Python original, this query includes `meta`. The
-    /// Python omitted it while the row builder expected it, which raised
-    /// `ValueError` at runtime.
+    /// # Errors
+    ///
+    /// Returns [`DbParseError::Closed`] if closed, [`DbParseError::Sqlite`] on
+    /// query failure, or decompression, JSON, timestamp, or shape errors while
+    /// unpacking rows.
     pub fn get_spectrogram_rows(&self, nr_of_rows: usize) -> DbResult<DbDataColumns> {
         let mut stmt = self.conn()?.prepare(
             "SELECT timestamp, avg_cps, avg_dr, temperature,
@@ -301,7 +368,7 @@ impl DbParser {
             timestamps.push(r.timestamp);
             timestamps_datetime.push(dt);
 
-            // Preserve Python's "0 means unknown → NaN" semantics.
+            // Sensor values are stored in milli-units; 0 encodes an unknown reading -> NaN.
             temperatures.push(match r.temperature {
                 Some(t) if t != 0.0 => (t / 1000.0) as f32,
                 _ => f32::NAN,
@@ -373,6 +440,11 @@ pub mod tests {
     use luracs_numerics::compress_spectrum;
     use std::io::Write;
 
+    /// Builds an in-memory SQLite database populated with sample `header`, `summary`, and `spectrogram` rows.
+    ///
+    /// # Panics
+    ///
+    /// Panics if SQLite schema creation, spectrum compression, or fixture insertion fails.
     pub fn build_test_db_connection() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(

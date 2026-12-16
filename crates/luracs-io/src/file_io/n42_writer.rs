@@ -1,13 +1,8 @@
-//! N42 XML writer for spectra and (LuRaCs-extension) ROIs / instruments.
+//! N42-2011 XML writer for spectra, ROIs, and instrument definitions.
 //!
-//! Namespace note: the Python uses `nsmap={None: N42, "LRC": ext}`, so N42
-//! tags serialize unprefixed (inheriting the root default NS) and extension
-//! tags get an `LRC:` prefix. Some elements in the Python (`EnergyCalibration`,
-//! `ChannelData`, `Peaks`, `Roi`, …) are created without an explicit namespace
-//! but serialize with the same bytes as `n42(...)`/`LRC(...)` versions. We
-//! reproduce the bytes exactly; consumers that parse with namespace support
-//! see the elements in N42 or LRC depending on context, matching what any
-//! N42-aware tool would see from the Python output.
+//! Serializes standard N42 elements under the default N42 namespace and
+//! `LuRaCs`-specific extensions (`Peaks`, `Instrument`, `MeasurementReport`)
+//! under the `LRC:` namespace prefix.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,20 +26,21 @@ use luracs_numerics::{BkgType, FitType, compress_spectrum, encode_base64};
 const NS: &str = "http://physics.nist.gov/N42/2011/N42";
 const MY: &str = "https://example.com/n42/extensions";
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when serializing or writing an N42 XML file.
 #[derive(Debug, Error)]
 pub enum N42Error {
+    /// Filesystem I/O failure while writing the output XML file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// XML event serialization failure.
     #[error("XML write error: {0}")]
     Xml(String),
+    /// Zlib compression or base64 encoding failure (e.g. for response matrices).
     #[error("compression / base64 error: {0}")]
     Codec(String),
 }
 
+/// Convenience result alias for N42 XML writing operations.
 pub type N42Result<T> = std::result::Result<T, N42Error>;
 
 impl From<quick_xml::Error> for N42Error {
@@ -53,22 +49,26 @@ impl From<quick_xml::Error> for N42Error {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Minimal XML tree
-// ---------------------------------------------------------------------------
-
+/// Lightweight in-memory XML DOM node used to assemble N42 documents.
 #[derive(Debug, Clone)]
 pub enum XmlNode {
+    /// XML element with tag name, attributes, optional text content, and child nodes.
     Element {
+        /// Element tag name (may include a namespace prefix such as `"LRC:LuRaCs"`).
         name: String,
+        /// Ordered `(key, value)` attribute pairs.
         attrs: Vec<(String, String)>,
+        /// Optional inline text content.
         text: Option<String>,
+        /// Ordered child elements or comments.
         children: Vec<Self>,
     },
+    /// XML comment (`<!-- ... -->`).
     Comment(String),
 }
 
 impl XmlNode {
+    /// Creates an empty [`XmlNode::Element`] with the given tag `name`.
     pub fn new(name: impl Into<String>) -> Self {
         Self::Element {
             name: name.into(),
@@ -77,12 +77,16 @@ impl XmlNode {
             children: Vec::new(),
         }
     }
+
+    /// Appends an attribute `(key, value)` to an element node and returns `self`.
     pub fn attr(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         if let Self::Element { attrs, .. } = &mut self {
             attrs.push((key.into(), value.into()));
         }
         self
     }
+
+    /// Appends `child` to an element node's children list.
     pub fn push(&mut self, child: Self) {
         if let Self::Element { children, .. } = self {
             children.push(child);
@@ -129,23 +133,27 @@ impl XmlNode {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Value helper (mirrors `write_text_to_SubElement`'s data)
-// ---------------------------------------------------------------------------
-
+/// Formatted text payload for an XML leaf element.
 #[derive(Debug, Clone)]
 pub enum XmlValue {
+    /// Single text token.
     Scalar(String),
+    /// Whitespace-separated list of tokens.
     List(Vec<String>),
 }
 
 impl XmlValue {
+    /// Wraps a single string as [`XmlValue::Scalar`].
     pub fn scalar(s: impl Into<String>) -> Self {
         Self::Scalar(s.into())
     }
+
+    /// Formats a floating-point number as [`XmlValue::Scalar`].
     pub fn float(v: f64) -> Self {
         Self::Scalar(v.to_string())
     }
+
+    /// Collects an iterator of strings into a space-delimited [`XmlValue::List`].
     pub fn strings(v: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self::List(v.into_iter().map(|x| x.into()).collect())
     }
@@ -174,10 +182,12 @@ fn text_node(name: &str, value: XmlValue, attrs: &[(&str, &str)]) -> XmlNode {
     n
 }
 
+/// Appends a child element `<name>value</name>` to `parent`.
 pub fn append_text(parent: &mut XmlNode, name: &str, value: XmlValue) {
     parent.push(text_node(name, value, &[]));
 }
 
+/// Appends a child element `<name attrs...>value</name>` to `parent`.
 pub fn append_text_attrs(
     parent: &mut XmlNode,
     name: &str,
@@ -187,15 +197,16 @@ pub fn append_text_attrs(
     parent.push(text_node(name, value, attrs));
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
+/// Section-selection flags controlling what [`N42Writer`] emits.
 #[derive(Debug, Clone)]
 pub struct WriteOptions {
+    /// Whether to include the `<EnergyCalibration>` and `<RadMeasurement>` spectrum sections.
     pub export_spectrum: bool,
+    /// Whether to include the `<LRC:LuRaCs><Peaks>` ROI section when ROIs are present.
     pub export_rois: bool,
+    /// Whether to include the `<LRC:LuRaCs><Instrument>` section when an instrument is attached.
     pub export_instrument: bool,
+    /// Optional XML comment placed immediately after the XML declaration.
     pub comment: Option<String>,
 }
 
@@ -210,7 +221,23 @@ impl Default for WriteOptions {
     }
 }
 
-/// Convenience function matching the Python's default `write_in_constructor=True`.
+/// Writes `spectrum` to `<path>.xml` using default [`WriteOptions`].
+///
+/// # Errors
+///
+/// Returns [`N42Error`] if XML construction, response-matrix compression, or
+/// file writing fails.
+///
+/// # Examples
+///
+/// ```no_run
+/// use luracs_domain::Spectrum;
+/// use luracs_io::write_n42_file;
+///
+/// let spectrum = Spectrum::new(1024, "sample");
+/// write_n42_file(&spectrum, "sample.xml")?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn write_n42_file(spectrum: &Spectrum, path: impl AsRef<Path>) -> N42Result<()> {
     N42Writer::new(
         spectrum,
@@ -220,6 +247,7 @@ pub fn write_n42_file(spectrum: &Spectrum, path: impl AsRef<Path>) -> N42Result<
     .write_out()
 }
 
+/// Serializer that converts a [`Spectrum`] into an N42-2011 XML document.
 pub struct N42Writer<'a> {
     spectrum: &'a Spectrum,
     file_name: PathBuf,
@@ -227,6 +255,11 @@ pub struct N42Writer<'a> {
 }
 
 impl<'a> N42Writer<'a> {
+    /// Creates an [`N42Writer`] targeting `<file_name>.xml` with the given `opts`.
+    ///
+    /// # Errors
+    ///
+    /// Currently infallible; returns [`N42Result`] for forward compatibility.
     pub fn new(
         spectrum: &'a Spectrum,
         file_name: impl Into<PathBuf>,
@@ -239,11 +272,37 @@ impl<'a> N42Writer<'a> {
         })
     }
 
+    /// Builds the N42 XML tree and writes it to `<file_name>.xml`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`N42Error::Codec`] if response-matrix encoding fails,
+    /// [`N42Error::Xml`] on serialization error, or [`N42Error::Io`] if writing
+    /// the output file fails.
     pub fn write_out(&self) -> N42Result<()> {
         let root = self.build_root()?;
         self.write_root(&root)
     }
 
+    /// Constructs the in-memory `<RadInstrumentData>` [`XmlNode`] tree without touching disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`N42Error::Codec`] if an attached instrument's response matrix
+    /// fails compression.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_domain::Spectrum;
+    /// use luracs_io::{N42Writer, WriteOptions, XmlNode};
+    ///
+    /// let spectrum = Spectrum::new(4, "demo");
+    /// let writer = N42Writer::new(&spectrum, "demo", WriteOptions::default())?;
+    /// let root = writer.build_root()?;
+    /// assert!(matches!(root, XmlNode::Element { ref name, .. } if name == "RadInstrumentData"));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn build_root(&self) -> N42Result<XmlNode> {
         let uuid = Uuid::new_v4().to_string();
         let now = datetime::to_rfc3339(&datetime::now());
@@ -315,7 +374,12 @@ impl<'a> N42Writer<'a> {
         Ok(root)
     }
 
-    /// Serialize an arbitrary root (e.g. one a caller has extended).
+    /// Serializes `root` (for example, a tree extended by a caller) to `<file_name>.xml`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`N42Error::Xml`] if XML formatting fails, or [`N42Error::Io`] if
+    /// writing the file fails.
     pub fn write_root(&self, root: &XmlNode) -> N42Result<()> {
         let path = self.file_name.with_extension("xml");
         let mut buf = Vec::with_capacity(64 * 1024);
@@ -393,7 +457,7 @@ fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec
         .map_or_else(String::new, datetime::to_rfc3339);
     append_text(&mut rad, "StartDateTime", XmlValue::scalar(start_text));
 
-    // RealTimeDuration: skip when zero (Python truthiness).
+    // Omit RealTimeDuration when zero (unavailable).
     if let Some(rt) = data.real_time
         && rt != 0.0
     {
@@ -419,8 +483,7 @@ fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec
         XmlValue::scalar(format!("PT{:.2}S", data.live_time)),
     );
 
-    // Rounded counts, space-separated. `ChannelData` is unprefixed in the
-    // Python (inconsistent with siblings but preserved).
+    // Serialize integer-rounded channel counts as space-separated text.
     let rounded: Vec<i64> = data.y_axis.iter().map(|v| v.round() as i64).collect();
     append_text_attrs(
         &mut spectrum,
@@ -584,7 +647,12 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
 // Instrument extension
 // ---------------------------------------------------------------------------
 
-/// Write a standalone stub N42 XML file containing only a `GenericInstrument`.
+/// Writes a standalone stub N42 XML file containing only a [`GenericInstrument`].
+///
+/// # Errors
+///
+/// Returns [`N42Error`] if response-matrix encoding, XML serialization, or file
+/// writing fails.
 pub fn write_generic_instrument_xml(
     instrument: &GenericInstrument,
     file_name: impl Into<PathBuf>,
@@ -628,7 +696,6 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
     );
     write_generic_instrument_fields(instrument, &mut section)?;
 
-    // --- Calibration (UniqueInstrument only) ---
     // --- Calibration (UniqueInstrument only) ---
     if let Some(coeffs) = &instrument.calibration_coefficients {
         let mut cal = XmlNode::new("Calibration");
