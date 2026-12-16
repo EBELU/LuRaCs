@@ -44,7 +44,7 @@ pub use state::MobileState;
 /// Panics if Tauri fails to build the application from its compile-time context.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    drop(rustls::crypto::ring::default_provider().install_default());
+    drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let log_buffer = luracs_core::logging::init_logging(cfg!(debug_assertions))
         .unwrap_or_else(|_| Arc::new(LogBuffer::new(4096)));
     tracing::info!(

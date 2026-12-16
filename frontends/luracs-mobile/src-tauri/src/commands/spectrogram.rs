@@ -200,11 +200,11 @@ fn map_ground_measurement(dto: Option<GroundMeasurementDto>) -> GroundMeasuremen
     };
     let start_time = g
         .start_timestamp_ms
-        .and_then(|ms| datetime::from_unix_millis(ms));
+        .and_then(datetime::from_unix_millis);
     let stop_timestamps = g
         .stop_timestamps_ms
         .into_iter()
-        .filter_map(|ms| datetime::from_unix_millis(ms))
+        .filter_map(datetime::from_unix_millis)
         .collect();
     GroundMeasurement {
         detector_name: g.detector_name,

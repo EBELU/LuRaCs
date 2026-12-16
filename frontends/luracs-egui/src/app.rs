@@ -453,12 +453,11 @@ impl Gui {
 
     /// Enables or disables the simplified single-pane Si interface mode.
     ///
-    /// Matches the legacy tab-index choice (`Map` in Si-only builds, `Measure`
-    /// in standard builds).
+    /// Switches to [`TopTab::Measure`] when enabled.
     pub const fn set_si_mode(&mut self, enabled: bool) {
         self.si_mode = enabled;
         if enabled {
-            self.top_tab = if false { TopTab::Map } else { TopTab::Measure };
+            self.top_tab = TopTab::Measure;
         }
     }
 
