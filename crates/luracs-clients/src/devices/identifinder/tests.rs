@@ -449,3 +449,16 @@ async fn test_identifinder_restart_reset_and_misc_only_frames() {
     assert!(saw_restarted, "expected start_acquisition after stop_acquisition to restart SSE stream");
     assert!(sse_connections.load(Ordering::SeqCst) >= 2);
 }
+
+mod prop_tests {
+    use super::super::protocol::{parse_seconds, parse_stream_line};
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_identifinder_protocol_parsers_never_panic(line in ".*") {
+            drop(parse_stream_line(&line));
+            let _ = parse_seconds(Some(&serde_json::Value::String(line)));
+        }
+    }
+}

@@ -780,3 +780,31 @@ async fn test_radiacode_clears_partial_rx_buf_on_timeout_and_recv_error() {
     ));
     assert!(rx_buf.is_empty(), "rx_buf must be cleared on recv error");
 }
+
+mod prop_tests {
+    use super::super::protocol::{decode_data_buf, decode_spectrum, encode_request};
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_radiacode_decoders_never_panic_on_arbitrary_bytes(
+            bytes in prop::collection::vec(any::<u8>(), 0..256)
+        ) {
+            drop(decode_data_buf(&bytes, 1_700_000_000.0));
+            drop(decode_spectrum(&bytes, 0));
+            drop(decode_spectrum(&bytes, 1));
+        }
+
+        #[test]
+        fn prop_radiacode_encode_request_has_valid_header_and_length(
+            cmd in any::<u16>(),
+            seq in 0_u8..32_u8,
+            payload in prop::collection::vec(any::<u8>(), 0..64),
+        ) {
+            let frame = encode_request(cmd, seq, &payload);
+            prop_assert_eq!(frame.len(), 8 + payload.len());
+            let body_len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+            prop_assert_eq!(body_len, 4 + payload.len());
+        }
+    }
+}

@@ -109,3 +109,35 @@ impl DeviceCommand {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_device_command_labels_cover_all_variants() {
+        let cases: &[(DeviceCommand, &str)] = &[
+            (DeviceCommand::ResetSpectrum, "reset_spectrum"),
+            (DeviceCommand::StartAcquisition, "start_acquisition"),
+            (DeviceCommand::StopAcquisition, "stop_acquisition"),
+            (DeviceCommand::SetCalibration(vec![]), "set_calibration"),
+            (DeviceCommand::SetHvEnabled(true), "set_hv_enabled"),
+            (DeviceCommand::SetHv(500.0), "set_hv"),
+            (DeviceCommand::SetLld(10.0), "set_lld"),
+            (DeviceCommand::SetUld(1000.0), "set_uld"),
+            (DeviceCommand::SetFineGain(1.0), "set_fine_gain"),
+            (
+                DeviceCommand::SetSetting {
+                    id: "hv".into(),
+                    value: SettingValue::Float(500.0),
+                },
+                "set_setting",
+            ),
+            (DeviceCommand::RefreshSettings, "refresh_settings"),
+            (DeviceCommand::Shutdown, "shutdown"),
+        ];
+        for (cmd, expected) in cases {
+            assert_eq!(cmd.label(), *expected);
+        }
+    }
+}
