@@ -15,6 +15,7 @@ use luracs_core::{AppCommand, AppCore, NewRoi};
 use rgb::RGB8;
 use textplots::{Chart, ColorPlot, Shape};
 
+// INVARIANT: Caps nested `exec` script calls to prevent cyclic scripts from overflowing the stack.
 const MAX_EXEC_DEPTH: usize = 8;
 
 /// Execution environment for [`ScriptEngine`].
@@ -677,6 +678,8 @@ pub fn tokenize(line: &str) -> Result<Vec<String>, String> {
     shlex::split(stripped).ok_or_else(|| "unclosed quote or trailing backslash".to_string())
 }
 
+// NOTE: Treat `#` as a comment only at token boundaries (after whitespace) outside quotes,
+// matching POSIX shell rules so mid-token `#` characters are preserved.
 fn strip_unquoted_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
     let mut prev_whitespace = true;
@@ -1018,6 +1021,7 @@ fn handle_plot(
             .map(|(&x, &y)| {
                 let scaled = y / divisor;
                 let y_val = if log_scale {
+                    // NOTE: Offset by +1 before log10 so zero-count channels map to 0.0 instead of -inf.
                     (scaled.max(0.0) + 1.0).log10()
                 } else {
                     scaled
@@ -1046,6 +1050,7 @@ fn handle_plot(
         });
     let xmin = emin.map_or(data_xmin, |v| v as f32);
     let mut xmax = emax.map_or(data_xmax, |v| v as f32);
+    // INVARIANT: `textplots` requires a non-degenerate X span (`xmin < xmax`).
     if (xmax - xmin).abs() < f32::EPSILON {
         xmax = xmin + 1.0;
     }

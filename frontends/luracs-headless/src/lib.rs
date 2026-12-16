@@ -91,9 +91,9 @@ impl HeadlessUi {
                     self.pending_commands.extend(out.commands);
                     if out.exit_requested {
                         self.exit_requested = true;
-                        // Close the ack channel so the REPL thread breaks out of its loop
-                        // instead of calling `rl.readline` and re-entering terminal raw mode
-                        // right as the process shuts down.
+                        // INVARIANT: Close `ack_tx` so the REPL thread breaks out of its loop
+                        // instead of calling `rl.readline` and re-entering raw terminal mode
+                        // during shutdown.
                         self.ack_tx = None;
                         break;
                     }
@@ -226,6 +226,8 @@ mod repl {
                         if stdin_tx.send(StdinInput::Line(line)).is_err() {
                             break;
                         }
+                        // NOTE: Wait for the main loop to finish printing output before
+                        // re-entering raw mode for the next prompt.
                         if ack_rx.recv().is_err() {
                             break;
                         }
@@ -342,6 +344,8 @@ pub fn run_headless(
     let exit_from_repl = frontend.exit_requested;
     tracing::info!("Headless mode stopping");
     frontend.on_shutdown();
+    // INVARIANT: Drop `frontend` (closing `ack_tx`) before joining the REPL thread so it
+    // exits cleanly; skip join on Ctrl+C because `rl.readline` remains blocked on stdin.
     drop(frontend);
     #[cfg(feature = "repl")]
     if exit_from_repl && let Some(handle) = repl_handle {

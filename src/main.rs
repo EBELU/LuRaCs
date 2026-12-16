@@ -39,14 +39,12 @@
     clippy::partial_pub_fields,
     reason = "self-imposed: allow mixed pub and priv"
 )]
-// === Explicitly allowed runtime patterns ===
 #![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     clippy::dbg_macro,
     reason = "self-imposed: allow printing for diagnostics"
 )]
-// === Platform and environment ===
 #![expect(
     clippy::host_endian_bytes,
     reason = "intentional: allow endian-specific code"
@@ -63,7 +61,6 @@
     clippy::std_instead_of_alloc,
     reason = "intentional: prefer std over alloc"
 )]
-// === Language constructs ===
 #![expect(
     clippy::question_mark_used,
     reason = "intentional: prefer ? for readability"
@@ -72,7 +69,6 @@
     clippy::as_conversions,
     reason = "intentional: Other lints will warn for weird casts"
 )]
-// === Cryptographically important ===
 #![expect(
     clippy::integer_division_remainder_used,
     reason = "intentional: Comment out if intent is to be cryptographically sound"
@@ -112,8 +108,8 @@ struct Cli {
     #[arg(long)]
     debug: bool,
 
-    // Underscore aliases keep the Python-era flag spellings (`--map_url`, ...)
-    // working alongside clap's default kebab-case (`--map-url`, ...).
+    // NOTE: Underscore aliases preserve legacy flag spellings (`--map_url`, ...)
+    // alongside clap's default kebab-case (`--map-url`, ...).
     #[arg(long, alias = "import_spectrum", num_args = 1..)]
     import_spectrum: Option<Vec<PathBuf>>,
 
@@ -214,7 +210,8 @@ fn dispatch_cli_args(
 
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Install the process-wide rustls crypto provider before any TLS client initializes.
+    // INVARIANT: Install the process-wide rustls crypto provider before any TLS client
+    // initializes, or rustls panics when multiple providers exist in the dependency graph.
     drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let cli = Cli::parse();
 
