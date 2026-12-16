@@ -101,6 +101,7 @@ impl DigiDartDriver {
     }
 
     async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
+        // NOTE: CLEAR takes [start_ch=0, max_channels=0x8000] to cover all conversion-gain sizes.
         protocol::cmd_checked(
             &*self.link,
             "CLEAR",
@@ -177,8 +178,8 @@ impl DeviceDriver for DigiDartDriver {
         let total_counts: f64 = counts.iter().sum();
         let dead_time = compute_dead_time_pct(live_time, real_time);
 
-        // Cache this spectrum so an immediate `read_spectrum()` on the same poll cycle
-        // does not perform a redundant full-spectrum USB transfer.
+        // NOTE: Cache this spectrum so an immediate `read_spectrum()` on the same poll cycle
+        // avoids a redundant full-spectrum USB transfer.
         *self
             .cached_spectrum
             .lock()
@@ -331,7 +332,7 @@ impl DeviceDriver for DigiDartDriver {
             DEFAULT_TIMEOUT,
         )
         .await?;
-        // START may return non-zero micro warning bits (0x08/0x10/0x20)
+        // NOTE: START may return non-zero micro warning bits (0x08/0x10/0x20); only macro_err is fatal.
         let (macro_err, _) =
             protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT).await?;
         if macro_err != 0 {
@@ -395,6 +396,7 @@ impl DeviceDriver for DigiDartDriver {
         .await?;
         drop(_io);
 
+        // NOTE: digiDART firmware has no SHOW_ULD readback opcode; report cached ULD or full-scale channels.
         let uld = self
             .last_uld
             .lock()

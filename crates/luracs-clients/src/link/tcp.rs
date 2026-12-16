@@ -137,7 +137,7 @@ impl DeviceLink for TcpLink {
                 Err(LinkError::Disconnected(format!("TCP write failed: {e}")))
             }
             Err(_) => {
-                // Drop the writer half so a timed-out partial write cannot desync framing.
+                // INVARIANT: Drop the writer half so a timed-out partial write cannot desync protocol framing.
                 *guard = None;
                 self.set_status(LinkStatus::Disconnected);
                 Err(LinkError::Timeout(self.write_timeout))
@@ -244,9 +244,12 @@ impl DeviceLink for TcpLink {
             match connect_res {
                 Ok(Ok(stream)) => {
                     let (rx, tx) = stream.into_split();
-                    // Acquire reader then writer in a fixed order so halves never split across sockets.
+                    // INVARIANT: Always lock `reader` before `writer` (matching `close()`) to prevent deadlock
+                    // and keep both halves paired to the same underlying socket.
                     let mut reader_guard = self.reader.lock().await;
                     let mut writer_guard = self.writer.lock().await;
+                    // INVARIANT: Re-check `closed` and `generation` under both locks so a concurrent
+                    // `close()` or newer reconnect cannot be overwritten by a stale socket.
                     if self.closed.load(Ordering::Acquire)
                         || self.close_token.is_cancelled()
                         || self.generation.load(Ordering::Acquire) != start_gen

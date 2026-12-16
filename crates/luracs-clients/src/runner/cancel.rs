@@ -90,7 +90,8 @@ impl Default for CancelToken {
 
 async fn wait_for_true(mut rx: watch::Receiver<bool>) {
     if rx.wait_for(|&v| v).await.is_err() {
-        // Sender dropped without cancelling; this watcher can never become true.
+        // NOTE: Sender dropped without cancelling; pend forever rather than returning,
+        // otherwise `select_all` would falsely treat this dropped parent as cancelled.
         std::future::pending::<()>().await;
     }
 }

@@ -64,15 +64,15 @@ impl CpsEstimator {
             return None;
         }
         if delta_live < 0.0 || delta_counts < 0.0 {
-            // Hardware counters reset externally without calling `reset()`:
-            // re-anchor baseline so the very next observation produces a valid CPS.
+            // INVARIANT: Hardware counters reset externally without calling `reset()`;
+            // re-anchor baseline so the next observation produces a valid CPS.
             self.last_total_counts = Some(total_counts);
             self.last_livetime_secs = Some(livetime_secs);
             return None;
         }
         if delta_live < 1e-3 {
-            // Sub-millisecond or non-advancing livetime (paused, duplicate, or jitter):
-            // do not advance baseline so subsequent valid samples use the last good baseline.
+            // INVARIANT: Sub-millisecond or stalled live time (paused/duplicate/jitter);
+            // keep the existing baseline intact rather than dividing by near-zero.
             return None;
         }
 

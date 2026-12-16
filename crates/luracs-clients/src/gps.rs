@@ -49,6 +49,7 @@ fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
     let after_dollar = line.strip_prefix('$')?;
     match after_dollar.split_once('*') {
         Some((body, checksum_hex)) => {
+            // NOTE: Reject leading signs like "+F" that `u8::from_str_radix` would otherwise accept.
             if checksum_hex.len() != 2 || !checksum_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return None;
             }
@@ -141,6 +142,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
         let Some(&stype) = fields.first() else {
             continue;
         };
+        // INVARIANT: ASCII + length-6 check guarantees `&stype[..3]` and `&stype[3..]` never split UTF-8.
         if !stype.is_ascii() || stype.len() != 6 || !VALID_GNSS_TALKERS.contains(&&stype[..3]) {
             continue;
         }
@@ -170,7 +172,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                     lat = rmc_lat;
                     lon = rmc_lon;
                 }
-                // RMC speed is in knots; convert to m/s.
+                // NOTE: NMEA RMC speed is in knots (1 knot = 0.514444 m/s).
                 speed = parse_finite_f64(fields[7]).map(|v| v * 0.514_444);
                 course = parse_finite_f64(fields[8]);
                 matched = true;
@@ -294,6 +296,7 @@ impl GpsState {
             } else {
                 self.data.fix_type
             },
+            // INVARIANT: Sentences without fix status (e.g. GSV) yield `None` and preserve prior validity.
             valid: parsed.valid.unwrap_or(self.data.valid),
             update_rate,
             source: self.data.source.clone(),
@@ -455,7 +458,7 @@ impl Gps {
 
         self.mock = None;
         self.port.open(port_name, baud_rate)?;
-        // Preserve merged fix data across reopen, but reset the rate counter to
+        // NOTE: Preserve merged fix data across reopen, but reset the rate counter to
         // avoid rate inflation across sessions.
         self.state.reset_rate();
         tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
@@ -566,6 +569,7 @@ impl Gps {
 
     pub(crate) fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {
         self.buffer.extend_from_slice(bytes);
+        // INVARIANT: Cap the line buffer so malformed/newline-free serial streams cannot grow unbounded.
         if self.buffer.len() > MAX_NMEA_BUFFER_BYTES {
             let excess = self.buffer.len() - MAX_NMEA_BUFFER_BYTES;
             self.buffer.drain(..excess);

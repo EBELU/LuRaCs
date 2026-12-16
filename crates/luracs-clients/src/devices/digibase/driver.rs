@@ -94,6 +94,7 @@ impl DigiBaseDriver {
 
     /// Trigger HV ADC readback (toggle bit 610) and read the updated status register.
     async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
+        // NOTE: Rising edge on bit 610 latches a fresh HV ADC sample; wait 10 ms for conversion.
         let mut reg = self.ensure_status_locked().await?;
         reg.set_bit(610, false);
         self.sync_write_status(&reg).await?;
@@ -104,6 +105,7 @@ impl DigiBaseDriver {
     }
 
     async fn clear_counters_locked(&self) -> Result<(), DeviceError> {
+        // NOTE: Pulsing bit 608 high then low clears hardware live-time and real-time counters.
         let mut reg = self.ensure_status_locked().await?;
         reg.set_bit(608, true);
         self.sync_write_status(&reg).await?;
@@ -153,6 +155,7 @@ impl DeviceDriver for DigiBaseDriver {
 
         let _io = self.io_lock.lock().await;
         let reg = self.read_hv_adc_locked().await?;
+        // NOTE: Suppress noise counts and reset CPS baseline while PMT HV bias is below 10 V.
         if reg.hv_readback() < 10.0 {
             self.cps_estimator
                 .lock()

@@ -25,6 +25,7 @@ pub const MAX_CONV_GAIN: u32 = 16_384;
 /// Upper channel-count safety cap accepted by [`read_spectrum`].
 pub const MAX_CHANNELS: usize = 32_768;
 
+// NOTE: digiDART fine-gain DAC uses 3 * 2^16 = 196,608 steps per unit gain.
 const FINE_GAIN_STEP: f64 = 1.0 / 196_608.0;
 /// Minimum amplifier fine-gain multiplier supported by `digiDART`.
 pub const FINE_GAIN_MIN: f64 = 0.45;
@@ -96,6 +97,7 @@ pub enum Opcode {
 /// (`[n_cmd: u16 LE][reply_len: u16 LE][params: u32 BE...]`).
 #[must_use]
 pub fn encode_command(opcode: u16, reply_len: u16, params: &[u32]) -> Vec<u8> {
+    // NOTE: Command header (opcode, reply_len) is little-endian while 32-bit parameters are big-endian.
     let mut buf = Vec::with_capacity(4 + params.len() * 4);
     buf.extend_from_slice(&opcode.to_le_bytes());
     buf.extend_from_slice(&reply_len.to_le_bytes());
@@ -298,6 +300,7 @@ pub async fn read_spectrum(
         );
         let r = send_recv(link, &pkt, reply_len, timeout).await?;
 
+        // NOTE: Spectrum reply status word is big-endian, whereas channel count words are little-endian.
         let status = u32::from_be_bytes(r[0..4].try_into().unwrap());
         if status != 0 {
             return Err(DeviceError::Hardware(format!(

@@ -256,8 +256,8 @@ impl DeviceDriver for RadiacodeDriver {
             )));
         }
 
-        // Update polynomial calibration coefficients in [a2, a1, a0] order
-        // (descending order used by SpectrumManager polynomial evaluation)
+        // NOTE: SpectrumManager evaluates polynomials in descending [a2, a1, a0] order,
+        // whereas RadiaCode wire headers store ascending [a0, a1, a2].
         let calib = [f64::from(a2), f64::from(a1), f64::from(a0)];
         *self.calib_coeff.lock().unwrap_or_else(PoisonError::into_inner) = calib;
 
@@ -300,8 +300,7 @@ impl DeviceDriver for RadiacodeDriver {
             ));
         }
 
-        // GUI / SpectrumManager supplies descending polynomial [a2, a1, a0].
-        // RadiaCode hardware registers expect ascending order [a0, a1, a2].
+        // NOTE: GUI supplies descending [a2, a1, a0]; RadiaCode registers expect ascending [a0, a1, a2].
         let a0 = coeffs[2] as f32;
         let a1 = coeffs[1] as f32;
         let a2 = coeffs[0] as f32;
@@ -350,7 +349,7 @@ impl DeviceDriver for RadiacodeDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = WrappedStatusPackage::default();
 
-        // 1. Initial handshake
+        // NOTE: `SetExchange` must precede all other commands after connect/reconnect to initialize framing.
         let seq = self.next_seq();
         protocol::execute_transaction_buffered(
             &*self.link,
@@ -362,9 +361,9 @@ impl DeviceDriver for RadiacodeDriver {
         )
         .await?;
 
-        // 2. Synchronize device clock
         let seq = self.next_seq();
         let now = jiff::ZonedDateTime::now();
+        // NOTE: `SetTime` encodes the year as an offset from 2000 (u8).
         let year_offset = now.year().saturating_sub(2000).clamp(0, 255) as u8;
         let time_payload = [
             now.day() as u8,
@@ -386,7 +385,6 @@ impl DeviceDriver for RadiacodeDriver {
         )
         .await?;
 
-        // 3. Detect spectrum format version from configuration string
         let cfg_res = self.read_configuration_locked(&mut rx_buf).await;
         drop(rx_buf);
         match cfg_res {

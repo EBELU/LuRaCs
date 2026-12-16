@@ -53,6 +53,7 @@ impl EnergyRange {
     }
 }
 
+// NOTE: RaySID TX2 inner checksum is the wrapping 32-bit sum of zero-padded little-endian 4-byte words.
 fn calculate_array_crc(data: &[u8]) -> u32 {
     let mut crc = 0u32;
     for chunk in data.chunks(4) {
@@ -113,6 +114,7 @@ pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
 /// Builds a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
 #[must_use]
 pub fn build_spectrum_request(start_ch: u16, end_ch: u16) -> Vec<u8> {
+    // NOTE: Command 0x3E takes a half-open [start, end_excl) range in big-endian.
     let end_excl = end_ch.saturating_add(1);
     let mut data = Vec::with_capacity(5);
     data.push(0x3E);
@@ -168,6 +170,7 @@ pub fn verify_cps_checksum(packet: &[u8]) -> bool {
     calc_b0 == exp_b0 && calc_b1 == exp_b1
 }
 
+// NOTE: RaySID packs floats into u16 as mantissa (v % 6000) * 10^(v / 6000).
 fn unpack_value(v: u16) -> f64 {
     let mult10 = u32::from(v / 6000);
     let res = f64::from(v % 6000);
@@ -203,6 +206,7 @@ pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
         }
         let dtype = data[base];
         let raw_u16 = u16::from_le_bytes([data[base + 1], data[base + 2]]);
+        // NOTE: Firmware scales unpacked CPS/dose by 600; dose (dtype 1) is in 0.01 uSv/h (uR/h).
         let value = unpack_value(raw_u16) / 600.0;
         if dtype == 0 {
             cps = Some(value);
@@ -241,6 +245,7 @@ pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
         return None;
     }
     let temp_raw = u16::from_le_bytes([data[2], data[3]]);
+    // NOTE: Temperature is encoded in 0.1 °C with a +100.0 °C offset.
     let temperature = f64::from(temp_raw) / 10.0 - 100.0;
     let battery = (u16::from_le_bytes([data[4], data[5]]) & 0xFF) as u8;
     let charging = (data[6] & 0x01) != 0;
@@ -310,6 +315,7 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     if data.len() < 7 {
         return None;
     }
+    // NOTE: Length byte 0x00 encodes a full 256-byte packet.
     let total_bytes = if data[0] == 0 {
         256
     } else {
@@ -324,6 +330,7 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
         return None;
     }
 
+    // NOTE: Packet types 0x30/0x31/0x32 encode 1x, 3x, and 9x rebinned spectrum chunks.
     let channel_div: usize = match pkt[1] {
         0x30 => 1,
         0x31 => 3,
@@ -356,6 +363,7 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
         let header = body[state.pos];
         state.pos += 1;
 
+        // NOTE: Header byte 0x00 is a sentinel for a single 24-bit big-endian signed delta (point_type 4).
         let (point_type, point_amount) = if header == 0 {
             (4u8, 1usize)
         } else {

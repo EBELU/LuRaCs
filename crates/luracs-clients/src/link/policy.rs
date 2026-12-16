@@ -49,6 +49,7 @@ impl BackoffStrategy {
             } => {
                 let factor = multiplier.powf(f64::from(attempt));
                 let secs = initial.as_secs_f64() * factor;
+                // NOTE: Guard against NaN/overflow so `Duration::from_secs_f64` never panics on large attempts.
                 if secs.is_nan() || secs < 0.0 {
                     return Duration::ZERO;
                 }
@@ -220,7 +221,6 @@ impl ReconnectPolicy {
             return None;
         }
 
-        // Check if any composable limit is exceeded.
         for limit in &self.limits {
             if limit.is_exceeded(attempt, elapsed) {
                 return None;

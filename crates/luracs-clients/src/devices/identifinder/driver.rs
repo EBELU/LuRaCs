@@ -75,6 +75,7 @@ impl IdentifinderDriver {
         device_name: impl Into<String>,
     ) -> Result<Self, DeviceError> {
         drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
+        // NOTE: Omit global `.timeout()` so the long-lived SSE stream is bounded only by per-chunk `sse_idle_timeout`.
         let stream_client = reqwest::Client::builder()
             .connect_timeout(COMMAND_TIMEOUT)
             .build()
@@ -215,6 +216,8 @@ impl IdentifinderDriver {
             existing.abort();
         }
 
+        // INVARIANT: Generation counter prevents an aborted prior stream task from poisoning
+        // `stream_error` after `on_reconnect()` starts a fresh stream.
         let my_gen = self.stream_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         *self
             .stream_error
@@ -278,6 +281,7 @@ impl IdentifinderDriver {
                 };
                 match chunk_res {
                     Ok(Ok(Some(chunk))) => {
+                        // INVARIANT: Bound the SSE line buffer to 1 MiB so a newline-free stream cannot exhaust memory.
                         if line_buf.len().saturating_add(chunk.len()) > MAX_SSE_LINE_BUF_BYTES {
                             record_error(LinkError::Disconnected(format!(
                                 "IdentiFINDER SSE line buffer exceeded {MAX_SSE_LINE_BUF_BYTES} bytes without newline"
@@ -478,6 +482,7 @@ impl DeviceDriver for IdentifinderDriver {
     }
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
+        // INVARIANT: Always stop the background SSE task even if the HTTP "Stop" command fails.
         let res = self.command("Stop").await;
         self.stop_stream();
         drop(res?);

@@ -42,6 +42,8 @@ pub fn identify_usb_device(
 ) -> Option<DeviceKind> {
     match (vendor_id, product_id) {
         (radiacode::VENDOR_ID, radiacode::PRODUCT_ID) => Some(DeviceKind::Radiacode),
+        // NOTE: `digibase` and `digidart` share ORTEC VID 0x0A2D; match `digidart`'s exact
+        // PID before the `digibase` wildcard fallback that catches variant digiBase PIDs.
         (digibase::VENDOR_ID, digibase::PRODUCT_ID_RH) => Some(DeviceKind::DigiBase),
         (digidart::VENDOR_ID, digidart::PRODUCT_ID) => Some(DeviceKind::DigiDart),
         (digibase::VENDOR_ID, _) => Some(DeviceKind::DigiBase),

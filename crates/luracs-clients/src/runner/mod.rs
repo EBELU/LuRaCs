@@ -78,6 +78,8 @@ impl DeviceHandle {
 
     /// Requests the runner task to stop gracefully without awaiting completion.
     pub async fn stop(&self) {
+        // NOTE: Send Shutdown before cancelling so a runner parked on `command_rx` exits cleanly,
+        // while `cancel` aborts any in-flight poll or reconnect backoff sleep.
         drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         self.cancel.cancel();
     }
@@ -249,7 +251,7 @@ impl DeviceRunner {
             drop(events_tx.send(ev));
         };
 
-        // Runner is always spawned on an already-connected driver; only emit
+        // INVARIANT: Runner is always spawned on an already-connected driver; only emit
         // `DeviceState::Connecting` if a subsequent poll error triggers reconnect recovery.
         let mut is_connected = true;
         let mut consecutive_transient_errors: u32 = 0;
@@ -269,7 +271,6 @@ impl DeviceRunner {
 
             let iter_start = Instant::now();
 
-            // 1. Process pending commands
             loop {
                 match self.command_rx.try_recv() {
                     Ok(cmd) => {
@@ -292,7 +293,6 @@ impl DeviceRunner {
                 break;
             }
 
-            // 2. Refresh and sanitize poll delays
             let cfg = self
                 .config
                 .read()
@@ -310,7 +310,7 @@ impl DeviceRunner {
                 ((cfg.spectrum_update_delay / loop_delay).ceil() as usize).max(1);
             let mut had_transient_error = false;
 
-            // 3. Poll Real-Time measurements
+            // NOTE: `biased;` ensures cancellation takes priority over an immediately-ready driver future.
             let rt_res = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
@@ -343,7 +343,6 @@ impl DeviceRunner {
                 PollStep::Fatal => break,
             }
 
-            // 4. Poll Status
             let status_res = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
@@ -376,7 +375,6 @@ impl DeviceRunner {
                 PollStep::Fatal => break,
             }
 
-            // 5. Poll Spectrum (at spectrum interval)
             loops_since_spectrum += 1;
             if loops_since_spectrum >= spectrum_interval {
                 loops_since_spectrum = 0;
@@ -413,11 +411,12 @@ impl DeviceRunner {
                 }
             }
 
+            // INVARIANT: Only reset the 3-strike counter after an entire poll cycle succeeds
+            // without transient errors, so alternating endpoint failures still trigger reconnect.
             if !had_transient_error {
                 consecutive_transient_errors = 0;
             }
 
-            // 6. Poll GPS if supported
             let gps_opt = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
@@ -438,7 +437,6 @@ impl DeviceRunner {
                 break;
             }
 
-            // 7. Sleep for remaining loop delay (or report overrun)
             let target = Duration::from_secs_f64(loop_delay);
             let elapsed = iter_start.elapsed();
             if let Some(remaining) = target.checked_sub(elapsed) {
@@ -473,7 +471,8 @@ impl DeviceRunner {
             }
         }
 
-        // Guaranteed teardown on every exit path (normal, fatal, cancel).
+        // INVARIANT: Teardown always runs before emitting `DeviceState::Stopped` so the
+        // underlying link is released before observers react to the stopped state.
         self.cleanup(&name).await;
         if emit_stopped {
             send_event(DeviceEvent::DeviceStateUpdated {
@@ -676,6 +675,7 @@ impl DeviceRunner {
                                     attempt = on_reconnect_attempts + 1,
                                     "Driver on_reconnect failed: {e}"
                                 );
+                                // NOTE: `on_reconnect()` retries share the link's backoff policy and elapsed deadline.
                                 let next_delay = if retryable {
                                     policy.next_attempt(on_reconnect_attempts, start_time.elapsed())
                                 } else {

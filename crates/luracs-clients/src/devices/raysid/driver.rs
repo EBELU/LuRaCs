@@ -135,13 +135,14 @@ impl RaysidDriver {
     /// any previously running workers.
     pub fn start_workers(&self) {
         self.stop_workers();
+        // INVARIANT: Generation counter prevents stale aborted workers from overwriting
+        // `stream_error` after `on_reconnect()` restarts the workers.
         let my_gen = self.worker_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         *self
             .stream_error
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
 
-        // 1. RX notification frame reassembly & decode worker
         let link_rx = self.link.clone();
         let rt_cache = self.latest_realtime.clone();
         let status_cache = self.latest_status.clone();
@@ -172,7 +173,6 @@ impl RaysidDriver {
             }
         });
 
-        // 2. Keepalive ping worker
         let link_tx = self.link.clone();
         let active_tab = self.active_tab.clone();
         let stream_err_tx = self.stream_error.clone();
@@ -269,7 +269,7 @@ pub fn process_rx_buffer(
     while buf.len() >= 2 {
         let pkt_type = buf[1];
         if !matches!(pkt_type, 0x01 | 0x02 | 0x03 | 0x06 | 0x17 | 0x30..=0x32) {
-            // Unknown packet type — clear buffer immediately to resync
+            // NOTE: Unknown packet type indicates framing desync; flush buffer to resync on next notification.
             buf.clear();
             break;
         }
@@ -298,6 +298,7 @@ pub fn process_rx_buffer(
                 }
             }
             0x02 => {
+                // NOTE: Discard status packets reporting non-zero firmware UART framing errors.
                 if let Some(st) = protocol::decode_status_packet(&packet)
                     && st.uart_errors == 0
                 {

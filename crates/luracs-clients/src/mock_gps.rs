@@ -189,21 +189,17 @@ impl MockGps {
             .start_time
             .map_or(0.0, |t| now.duration_since(t).as_secs_f64());
 
-        // Angular velocity (radians/second)
         let angular_velocity = if self.radius > 0.0 {
             self.speed / self.radius
         } else {
             0.0
         };
 
-        // Circular movement
         self.angle = angular_velocity * elapsed;
 
-        // Position relative to circle center
         let east = self.radius * self.angle.cos();
         let north = self.radius * self.angle.sin();
 
-        // Convert meters to geographic coordinates
         let latitude = self.center_lat + north / METERS_PER_DEGREE_LAT;
         let lat_rad = self.center_lat.to_radians();
         let meters_per_deg_lon = METERS_PER_DEGREE_LAT * lat_rad.cos();
@@ -213,7 +209,7 @@ impl MockGps {
             self.center_lon
         };
 
-        // Calculate direction of movement (degrees from north)
+        // Tangent heading in degrees clockwise from north.
         let course = (-self.angle.sin())
             .atan2(self.angle.cos())
             .to_degrees()
@@ -222,7 +218,6 @@ impl MockGps {
         self.packets_received += 1;
         let update_rate = self.packets_received as f64 / elapsed.max(1.0);
 
-        // Small simulated altitude variation
         let altitude = 1.5f64.mul_add((self.angle * 2.0).sin(), 35.0);
 
         let timestamp = SystemTime::now()
@@ -329,6 +324,7 @@ fn format_nmea_coord(decimal_deg: f64, is_lat: bool) -> (String, &'static str) {
     let abs = decimal_deg.abs();
     let mut deg = abs.floor() as u32;
     let mut min = (abs - f64::from(deg)) * 60.0;
+    // NOTE: Carry into the next degree so `{min:07.4}` never formats "60.0000" (rejected by NMEA parsers).
     if min >= 59.999_95 {
         deg += 1;
         min = 0.0;

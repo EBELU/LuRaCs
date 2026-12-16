@@ -107,8 +107,8 @@ pub fn register_usb_fd_opener(opener: UsbFdOpener) {
 }
 
 struct NusbInterfaceHandle {
-    // Field order matters: release `interface`, then close `_device` (`OwnedFd`),
-    // then run `_close_guard` to release any platform-owned USB connection.
+    // INVARIANT: Rust drops fields in declaration order: release `interface` before `_device`
+    // (`OwnedFd`), and both before `_close_guard` closes the platform-owned USB connection.
     interface: Interface,
     _device: Device,
     _close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
@@ -409,7 +409,7 @@ impl DeviceLink for UsbLink {
     }
 
     async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
-        // USB is fail-fast by design (reconnection policy is for BT/wireless)
+        // NOTE: USB is fail-fast by design; automatic reconnect is reserved for wireless/network links.
         tracing::debug!(device = %self.name, "Rejecting reconnect on fail-fast USB link");
         Err(LinkError::Fatal(
             "USB link does not support auto-reconnection".into(),

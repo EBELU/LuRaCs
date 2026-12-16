@@ -22,6 +22,7 @@ use uuid::Uuid;
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
 
+// NOTE: 18 bytes fits safely inside the BLE 4.0 default 23-byte ATT MTU (20-byte payload minus framing headroom).
 const DEFAULT_BLE_CHUNK_SIZE: usize = 18;
 
 /// Discovered BLE peripheral summary returned by [`BleBackend::scan`].
@@ -273,7 +274,7 @@ impl BtleplugBackend {
 
         let scan_result =
             Self::discover_peripheral(&adapter, target_name, target_address, cancel).await;
-        // Always stop scanning regardless of success, timeout, error, or cancellation.
+        // INVARIANT: Always stop BLE scanning on every exit path so the adapter is not left scanning.
         if let Err(e) = adapter.stop_scan().await {
             tracing::debug!(target = %target_name, error = %e, "BLE stop_scan returned error");
         }
@@ -500,6 +501,7 @@ impl BleBackend for BtleplugBackend {
 
         let wait_cancel = async {
             if cancel.wait_for(|&v| v).await.is_err() {
+                // NOTE: Sender dropped without cancelling; pend so `select!` waits for the scan duration.
                 std::future::pending::<()>().await;
             }
         };
@@ -833,6 +835,8 @@ impl BleLink {
             self.set_status(LinkStatus::Connected);
             guard.replace(new_inner)
         };
+        // INVARIANT: Disconnect the displaced peripheral after dropping `self.inner` so
+        // concurrent I/O or `close()` cannot deadlock waiting on the mutex.
         if let Some(old_inner) = old {
             old_inner.peripheral.disconnect().await;
         }
@@ -977,8 +981,8 @@ impl DeviceLink for BleLink {
                 return Err(LinkError::Disconnected("BLE link closed".into()));
             }
 
-            // Combine caller cancel and close token so `close()` also aborts in-flight scans.
-            // Wrapped in `AbortOnDrop` so dropping/cancelling `reconnect()` never leaks the task.
+            // NOTE: Bridge `close_tok` into `attempt_cancel` so `close()` aborts in-flight scans;
+            // `AbortOnDrop` ensures the bridge task never leaks if `reconnect()` is dropped.
             let attempt_cancel = cancel.child();
             let attempt_cancel_for_close = attempt_cancel.clone();
             let close_tok_watcher = close_tok.clone();
@@ -1017,6 +1021,8 @@ impl DeviceLink for BleLink {
                     self.set_status(LinkStatus::Disconnected);
                     return Err(LinkError::Disconnected("BLE link closed".into()));
                 }
+                // NOTE: Treat `NotFound` as retryable during reconnect because a rebooting
+                // peripheral may not resume advertising immediately.
                 Err(e) if e.is_recoverable() || matches!(e, LinkError::NotFound(_)) => {
                     tracing::debug!(
                         device = %self.name,

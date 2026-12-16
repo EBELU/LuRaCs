@@ -49,6 +49,7 @@ struct SimpleRng(u64);
 
 impl SimpleRng {
     const fn new(seed: u64) -> Self {
+        // NOTE: Xorshift64 has an absorbing state at 0; substitute a non-zero seed.
         Self(if seed == 0 {
             0x9E37_79B9_7F4A_7C15
         } else {
@@ -66,7 +67,7 @@ impl SimpleRng {
     }
 
     fn next_f64(&mut self) -> f64 {
-        // Uniform in (0, 1]
+        // INVARIANT: Strictly positive in (0, 1] so `u1.ln()` in Box-Muller `normal()` is always finite.
         ((self.next_u64() >> 11) + 1) as f64 / ((1u64 << 53) as f64)
     }
 

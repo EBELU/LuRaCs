@@ -61,6 +61,7 @@ impl HttpLink {
         probe_path: &str,
         policy: ReconnectPolicy,
     ) -> Result<Self, DeviceError> {
+        // NOTE: Install the rustls crypto provider once before building `reqwest::Client`; ignore if already installed.
         drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
         let trimmed = base_url.trim_end_matches('/').to_string();
         let normalized_probe = if probe_path.is_empty() || probe_path.starts_with('/') {
@@ -351,7 +352,7 @@ impl DetectiveXDriver {
         }
 
         let mut coeffs = resp.calibration_type.equation_model.coefficients;
-        // Reverse to descending polynomial order [a_n, ..., a1, a0] for SpectrumManager.
+        // NOTE: Reverse ascending API coefficients [a0, a1, ...] to descending [a_n, ..., a0] for SpectrumManager.
         coeffs.reverse();
 
         *self
@@ -456,6 +457,7 @@ impl DeviceDriver for DetectiveXDriver {
                 && lon.is_finite()
                 && (-90.0..=90.0).contains(&lat)
                 && (-180.0..=180.0).contains(&lon)
+                // NOTE: Detective X reports (0.0, 0.0) when onboard GNSS has no fix.
                 && !(lat == 0.0 && lon == 0.0)
             {
                 GpsData {
@@ -484,6 +486,7 @@ impl DeviceDriver for DetectiveXDriver {
         }
 
         let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
+        // NOTE: Detective X reports HPGe crystal temperature in Kelvin.
         let temp_c = status.crystal_temperature - 273.15;
 
         Ok(WrappedStatusPackage {
@@ -535,7 +538,6 @@ impl DeviceDriver for DetectiveXDriver {
             .latest_dead_time
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = f64::NAN;
-        // Verify connectivity, fetch calibration, and start acquisition
         let _ = self.read_status().await?;
         drop(self.fetch_calibration().await?);
         self.start_acquisition().await?;

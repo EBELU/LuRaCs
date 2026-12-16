@@ -202,6 +202,7 @@ impl StatusRegister {
     /// Returns the measured HV ADC readback in volts (after toggling bit `610`).
     #[must_use]
     pub fn hv_readback(&self) -> f64 {
+        // NOTE: 10-bit HV ADC readback is split across bits 24..32 (low) and 13..15 (high) at 1.25 V/LSB.
         let low = self.get_bits(24, 32);
         let high = self.get_bits(13, 15);
         f64::from(low | (high << 8)) * 1.25
@@ -267,6 +268,7 @@ impl StatusRegister {
                 "digiBase fine gain {val} out of range [{FINE_GAIN_MIN}, {FINE_GAIN_MAX})"
             )));
         }
+        // NOTE: Fine gain uses Q2.22 fixed-point (1.0 = 0x0040_0000); bit 23 (0x0080_0000) latches the target.
         let raw = (val * f64::from(0x0040_0000u32)) as u32;
         self.set_bits(128, 152, raw | 0x0080_0000);
         Ok(())
@@ -297,7 +299,7 @@ pub async fn send_and_read(
         }
         let chunk = link.recv(remaining).await?;
         if chunk.is_empty() {
-            // USB zero-length packets (ZLPs) can precede or interleave bulk payload chunks.
+            // NOTE: USB zero-length packets (ZLPs) can precede or interleave bulk payload chunks.
             tokio::task::yield_now().await;
             continue;
         }
@@ -336,8 +338,7 @@ pub async fn write_status_register(
     pkt.push(0x00);
     pkt.extend_from_slice(reg.as_bytes());
     link.send(&pkt).await?;
-    // Read acknowledgment byte(s) if returned by device; ignore timeout on empty ack,
-    // but propagate non-timeout transport errors.
+    // NOTE: Drain optional ack byte(s); a timeout means no ack was sent, but propagate transport errors.
     match link.recv(timeout.min(ACK_TIMEOUT)).await {
         Ok(_) | Err(LinkError::Timeout(_)) => Ok(()),
         Err(e) => Err(DeviceError::Link(e)),

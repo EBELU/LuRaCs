@@ -100,6 +100,7 @@ pub fn encode_request(cmd: u16, seq: u8, args: &[u8]) -> Vec<u8> {
     req.extend_from_slice(&(payload_len as u32).to_le_bytes());
     req.extend_from_slice(&cmd.to_le_bytes());
     req.push(0x00);
+    // NOTE: RadiaCode sequence byte sets bit 7 (0x80) and wraps modulo 32.
     req.push(0x80 | (seq % 32));
     req.extend_from_slice(args);
     req
@@ -132,7 +133,8 @@ pub async fn execute_transaction_buffered(
     let expected_seq = 0x80 | (seq % 32);
     let start = Instant::now();
 
-    // Read until we have the 4-byte length prefix
+    // INVARIANT: Clear `rx_buf` on timeout, link, or framing error so partial bytes
+    // cannot desync subsequent transactions.
     let resp_len = loop {
         if rx_buf.len() >= 4 {
             let len = u32::from_le_bytes(rx_buf[0..4].try_into().unwrap()) as usize;
@@ -170,7 +172,6 @@ pub async fn execute_transaction_buffered(
         )));
     };
 
-    // Read remaining bytes of the packet
     while rx_buf.len() < total_len {
         let elapsed = start.elapsed();
         if elapsed >= timeout {
@@ -274,6 +275,7 @@ pub async fn read_virtual_string_buffered(
     }
 
     let mut data = resp[8..].to_vec();
+    // NOTE: Some firmware versions append a trailing NUL byte beyond the declared `flen`.
     if data.len() == flen + 1 && data.last() == Some(&0) {
         data.pop();
     }
@@ -447,6 +449,7 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
         let u16_val = u16::from_le_bytes(data[0..2].try_into().unwrap());
         data = &data[2..];
 
+        // NOTE: v1 RLE header packs a 12-bit run length (bits 4..15) and 4-bit delta encoding width (bits 0..3).
         let cnt = ((u16_val >> 4) & 0x0FFF) as usize;
         let vlen = u16_val & 0x0F;
 
@@ -571,6 +574,7 @@ pub fn decode_data_buf(
             let _rt_flags = data[14];
             data = &data[15..];
 
+            // NOTE: Firmware reports dose_rate in R/h (1 R/h ≈ 1e4 uSv/h) and relative errors in 0.1% units.
             latest_rt = Some(WrappedRealTimePackage {
                 cps: f64::from(count_rate),
                 dr: f64::from(dose_rate) * 1e4,
@@ -591,6 +595,7 @@ pub fn decode_data_buf(
             let _flags = u16::from_le_bytes(data[12..14].try_into().unwrap());
             data = &data[14..];
 
+            // NOTE: Temperature is encoded in 0.01 °C with a +20.00 °C (2000) offset; battery is in 0.01% units.
             let temp_c = (f64::from(temperature) - 2000.0) / 100.0;
             let battery_pct = (charge_level / 100).min(100) as u8;
 
