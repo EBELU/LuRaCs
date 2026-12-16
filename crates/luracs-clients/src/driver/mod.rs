@@ -24,21 +24,26 @@ pub use helpers::{
 };
 pub use rate_estimator::CpsEstimator;
 
-/// Errors arising during protocol parsing or command processing.
+/// Errors arising during protocol parsing, transport I/O, or command processing.
 #[derive(Debug, Error)]
 pub enum DeviceError {
+    /// Underlying transport link I/O or connection failure.
     #[error("link I/O failure: {0}")]
     Link(#[from] LinkError),
 
+    /// Malformed response frame, checksum mismatch, or invalid parameter value.
     #[error("protocol decoding / CRC error: {0}")]
     Protocol(String),
 
+    /// Requested operation is not supported by this detector model.
     #[error("not supported by this hardware: {0}")]
     NotSupported(&'static str),
 
+    /// Detector firmware explicitly rejected a command or reported a fault.
     #[error("hardware reported error: {0}")]
     Hardware(String),
 
+    /// Driver was accessed before completing initialization.
     #[error("device is not initialized")]
     Uninitialized,
 }
@@ -46,16 +51,24 @@ pub enum DeviceError {
 /// Metadata describing a connected detector.
 #[derive(Debug, Clone)]
 pub struct DeviceInfo {
+    /// Display name uniquely identifying this detector instance.
     pub name: String,
+    /// Hardware model string reported by the driver or firmware.
     pub model: String,
+    /// Canonical detector family enum.
     pub kind: DeviceKind,
+    /// Number of MCA spectrum channels.
     pub channels: usize,
+    /// Active transport connection type.
     pub connection_type: ConnectionType,
+    /// Coarse capability categories supported by this detector.
     pub supported_settings: Vec<SupportedSetting>,
+    /// Detailed per-setting descriptors for dynamic UI generation.
     pub settings_schema: Vec<SettingDescriptor>,
 }
 
-/// Build the standard HV & Amplifier [`SettingDescriptor`] list with hardware-specific ranges.
+/// Builds the standard HV and amplifier [`SettingDescriptor`] list with
+/// hardware-specific bounds.
 #[must_use]
 pub fn hv_and_amp_schema(
     max_hv_volts: f64,
@@ -121,7 +134,8 @@ pub fn hv_and_amp_schema(
     ]
 }
 
-/// Build a polynomial energy calibration [`SettingDescriptor`].
+/// Builds a polynomial energy calibration [`SettingDescriptor`] of the given
+/// `degree`.
 #[must_use]
 pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
     let mut default_coeffs = vec![0.0; degree + 1];
@@ -137,80 +151,152 @@ pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
     }
 }
 
-/// Control interface for instruments with adjustable High Voltage and Analog Front-End
-/// (e.g. digiBase, digiDART).
+/// Control interface for instruments with adjustable high voltage and analog
+/// front-end settings (such as `digiBase` and `digiDART`).
 #[async_trait]
 pub trait HvControl: Send + Sync {
+    /// Enables or disables the detector high-voltage bias supply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport failure or hardware rejection.
     async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError>;
+
+    /// Sets the target high-voltage bias in volts (`V`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `volts` is out of range or
+    /// non-finite, or [`DeviceError::Link`]/[`DeviceError::Hardware`] on I/O
+    /// or hardware failure.
     async fn set_hv(&self, volts: f64) -> Result<(), DeviceError>;
+
+    /// Sets the lower-level discriminator (LLD) threshold in channels.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] if `lld` is out of range or the hardware write fails.
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError>;
+
+    /// Sets the upper-level discriminator (ULD) threshold in channels.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] if `uld` is out of range or the hardware write fails.
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError>;
+
+    /// Sets the amplifier fine-gain multiplier.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] if `gain` is out of range or the hardware write fails.
     async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError>;
 }
 
-/// Clean protocol driver interface.
+/// Protocol driver contract implemented by all radiation detector backends.
 #[async_trait]
 pub trait DeviceDriver: Send + Sync {
-    /// Device metadata (name, model, channel count, etc.).
+    /// Returns static device metadata (name, model, channel count, and schema).
     fn info(&self) -> DeviceInfo;
 
-    // --- Core Telemetry I/O ---
-
-    /// Retrieve the latest real-time measurements (CPS, Dose Rate).
+    /// Reads the latest real-time count-rate (`counts/s`) and dose-rate (`uSv/h`)
+    /// measurements.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport, protocol, or hardware failure.
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError>;
 
-    /// Retrieve the latest status package (battery, temperature, voltage).
+    /// Reads the latest housekeeping status snapshot (battery, temperature, HV).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport, protocol, or hardware failure.
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError>;
 
-    /// Retrieve the current spectrum.
+    /// Reads the current gamma-ray spectrum snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport, protocol, or hardware failure.
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError>;
 
-    /// Optional GPS data if the instrument has an onboard GPS receiver
-    /// (e.g. Detective X, IdentiFinder).
+    /// Reads onboard GPS fix data if the instrument includes a GNSS receiver
+    /// (such as Detective X or `identiFINDER`).
     async fn read_gps(&self) -> Option<GpsData> {
         None
     }
 
-    // --- State Recovery ---
-
-    /// Called by the `DeviceRunner` after the underlying `DeviceLink` successfully
-    /// reconnects. Re-syncs sequence numbers, re-enables acquisition, etc.
+    /// Restores driver protocol state after [`DeviceRunner`](crate::runner::DeviceRunner)
+    /// reconnects the underlying [`DeviceLink`](crate::link::DeviceLink).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] if re-synchronizing the device fails.
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
         Ok(())
     }
 
-    // --- Lifecycle and Acquisition Hooks ---
-
+    /// Starts or resumes spectrum acquisition on the detector.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport or hardware command failure.
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
         Ok(())
     }
 
+    /// Pauses or stops spectrum acquisition on the detector.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport or hardware command failure.
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
         Ok(())
     }
 
+    /// Clears the accumulated spectrum and live-time counters on the detector.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport or hardware command failure.
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
         Ok(())
     }
 
+    /// Writes energy calibration polynomial coefficients to the detector.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::NotSupported`] by default, or [`DeviceError`] if
+    /// writing calibration coefficients fails.
     async fn set_calibration(&self, _coeffs: &[f64]) -> Result<(), DeviceError> {
         Err(DeviceError::NotSupported("calibration write"))
     }
 
-    /// Access to HV control interface if supported by this instrument.
+    /// Returns the [`HvControl`] interface if supported by this instrument.
     fn hv_control(&self) -> Option<&dyn HvControl> {
         None
     }
 
-    /// Read current hardware setting values (keyed by [`SettingDescriptor::id`]).
+    /// Reads current hardware setting values keyed by [`SettingDescriptor::id`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] if querying hardware settings fails.
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
         Ok(HashMap::new())
     }
 
-    /// Apply a single hardware setting by [`SettingDescriptor::id`].
+    /// Applies a single hardware setting identified by [`SettingDescriptor::id`].
     ///
-    /// Default implementation routes standard HV/amplifier and calibration IDs
-    /// to [`Self::hv_control`] and [`Self::set_calibration`].
+    /// The default implementation routes standard HV/amplifier and calibration
+    /// IDs to [`Self::hv_control`] and [`Self::set_calibration`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::NotSupported`] for unknown or unsupported
+    /// settings, or propagates any [`DeviceError`] from the underlying setter.
     async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
         match (id, value) {
             ("hv_enabled", SettingValue::Bool(enabled)) => match self.hv_control() {
@@ -249,11 +335,8 @@ pub trait DeviceDriver: Send + Sync {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Example concrete driver (skeleton)
-// ---------------------------------------------------------------------------
-
-/// Bare-minimum concrete `DeviceDriver`, useful as a test driver and template.
+/// Minimal concrete [`DeviceDriver`] returning static placeholder telemetry,
+/// useful as a test fixture or driver template.
 pub struct DummyDevice {
     name: String,
     connection: ConnectionType,
@@ -261,6 +344,7 @@ pub struct DummyDevice {
 }
 
 impl DummyDevice {
+    /// Creates a new [`DummyDevice`] labeled with `address.display_name()`.
     #[must_use]
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
         Self {

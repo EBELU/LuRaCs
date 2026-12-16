@@ -16,21 +16,40 @@ use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{DeviceLink, MockLink};
 use crate::mock_client::MockDevice;
 
-/// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
+/// Supported detector hardware families (plus [`DeviceKind::Custom`] for
+/// registered test or plugin drivers).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceKind {
+    /// ORTEC Detective X `HPGe` radioisotope identifier (HTTP REST).
     DetectiveX,
+    /// FLIR identiFINDER R400 handheld radioisotope identifier (TCP/HTTP).
     Identifinder400,
+    /// `RaySID` portable CsI(Tl) gamma spectrometer (BLE).
     Raysid,
+    /// `RadiaCode` CsI(Tl) / GAGG scintillation spectrometer (USB/BLE).
     Radiacode,
+    /// ORTEC digiBASE / digiBASE-RH PMT base MCA (USB).
     DigiBase,
+    /// ORTEC digiDART portable MCA (USB).
     DigiDart,
+    /// Built-in synthetic Cs-137 mock detector.
     Mock,
+    /// Custom or test driver registered via [`register_driver`].
     Custom(String),
 }
 
 impl DeviceKind {
-    /// Parse a CLI or BLE-advertised device name into a `DeviceKind`.
+    /// Parses a CLI, USB product, or BLE-advertised device name into a
+    /// [`DeviceKind`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_clients::DeviceKind;
+    ///
+    /// assert_eq!(DeviceKind::from_name("RadiaCode-102"), DeviceKind::Radiacode);
+    /// assert_eq!(DeviceKind::from_name("mock"), DeviceKind::Mock);
+    /// ```
     #[must_use]
     pub fn from_name(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();
@@ -69,9 +88,12 @@ impl fmt::Display for DeviceKind {
     }
 }
 
-/// A connected `DeviceDriver` paired with its `DeviceLink` for supervision by `DeviceRunner`.
+/// A connected [`DeviceDriver`] paired with its [`DeviceLink`] for supervision
+/// by [`DeviceRunner`](crate::runner::DeviceRunner).
 pub struct ConnectedDriver {
+    /// Protocol driver instance handling telemetry and hardware commands.
     pub driver: Box<dyn DeviceDriver>,
+    /// Underlying transport link monitored for reconnection and teardown.
     pub link: Box<dyn DeviceLink>,
 }
 
@@ -92,7 +114,7 @@ pub struct ConnectOptions {
     pub use_gps: bool,
 }
 
-/// Register a custom or test `DeviceDriver` factory under `type_key`.
+/// Registers a custom or test [`DeviceDriver`] factory under `type_key`.
 pub fn register_driver<F>(type_key: &'static str, factory: F)
 where
     F: Fn(DeviceAddress, ConnectionType) -> Result<ConnectedDriver, DeviceError>
@@ -109,7 +131,7 @@ where
         .insert(type_key, Arc::new(factory));
 }
 
-/// Look up a registered custom driver factory by exact key.
+/// Looks up a registered custom driver factory by exact key.
 #[must_use]
 pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
     driver_registry()
@@ -150,8 +172,15 @@ fn ble_target(address: &DeviceAddress) -> (String, Option<String>) {
     }
 }
 
-/// Connect to a detector (real hardware, mock, or registered custom driver) using default
-/// [`ConnectOptions`] and return a `(DeviceDriver, DeviceLink)` pair ready for `DeviceRunner::spawn`.
+/// Connects to a detector (real hardware, mock, or registered custom driver)
+/// using default [`ConnectOptions`] and returns a [`ConnectedDriver`] ready
+/// for [`DeviceRunner::spawn`](crate::runner::DeviceRunner::spawn).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::NotSupported`] if `conn_type` is incompatible with
+/// `kind` or if a custom driver key is unregistered, or propagates any
+/// transport/initialization [`DeviceError`].
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_device(
     address: DeviceAddress,
@@ -161,8 +190,14 @@ pub async fn connect_device(
     connect_device_with_options(kind, conn_type, address, ConnectOptions::default()).await
 }
 
-/// Connect to a detector with explicit [`ConnectOptions`], validating that `conn_type` is
-/// supported by `kind`.
+/// Connects to a detector with explicit [`ConnectOptions`], validating that
+/// `conn_type` is supported by `kind`.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::NotSupported`] if `conn_type` is incompatible with
+/// `kind` or if a custom driver key is unregistered, or propagates any
+/// transport/initialization [`DeviceError`].
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_device_with_options(
     kind: DeviceKind,

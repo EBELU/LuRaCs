@@ -1,4 +1,5 @@
-//! High-level `DeviceDriver` implementation for the RaySID BLE gamma spectrometer.
+//! High-level [`DeviceDriver`] implementation for the `RaySID` BLE gamma
+//! spectrometer.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -21,7 +22,7 @@ use crate::link::{DeviceLink, LinkError};
 const RX_TIMEOUT: Duration = Duration::from_secs(2);
 const PING_INTERVAL: Duration = Duration::from_secs(10);
 
-/// RaySID BLE gamma spectrometer driver.
+/// `RaySID` BLE gamma spectrometer driver.
 pub struct RaysidDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
@@ -43,7 +44,8 @@ impl Drop for RaysidDriver {
 }
 
 impl RaysidDriver {
-    /// Construct a new RaySID driver wrapping a `DeviceLink` (typically `BleLink` or `MockLink`).
+    /// Constructs a new `RaySID` driver wrapping a [`DeviceLink`] (typically
+    /// [`BleLink`](crate::link::BleLink) or [`MockLink`](crate::link::MockLink)).
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
             link,
@@ -66,10 +68,13 @@ impl RaysidDriver {
             ping_task: Mutex::new(None),
         }
     }
+
+    /// Returns the shared [`DeviceLink`] backing this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
+
     fn check_stream_health(&self) -> Result<(), DeviceError> {
         let err = self
             .stream_error
@@ -81,13 +86,25 @@ impl RaysidDriver {
         }
         Ok(())
     }
-    /// Send a raw RaySID command wrapped in TX2 framing.
+
+    /// Sends a raw `RaySID` command payload wrapped in TX2 framing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `payload` exceeds
+    /// [`protocol::MAX_TX2_PAYLOAD_LEN`], or [`DeviceError::Link`] if sending
+    /// over the link fails.
     pub async fn send_command(&self, payload: &[u8]) -> Result<(), DeviceError> {
         let pkt = protocol::build_tx2_packet(payload)?;
         self.link.send(&pkt).await?;
         Ok(())
     }
-    /// Switch RaySID energy range and reset the accumulated spectrum.
+
+    /// Switches the `RaySID` energy range and resets the accumulated spectrum.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`DeviceError`] from [`Self::send_command`].
     pub async fn set_energy_range(&self, range: EnergyRange) -> Result<(), DeviceError> {
         let cmd = protocol::build_reset_packet(range);
         self.send_command(&cmd).await?;
@@ -101,13 +118,21 @@ impl RaysidDriver {
             .reset();
         Ok(())
     }
-    /// Notify the device of the active UI tab (affects streaming priority on RaySID).
+
+    /// Notifies the device of the active UI tab (controlling streaming priority
+    /// on `RaySID`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`DeviceError`] from [`Self::send_command`].
     pub async fn set_active_tab(&self, tab: u8) -> Result<(), DeviceError> {
         self.active_tab.store(tab, Ordering::Relaxed);
         let ping = protocol::build_ping_packet(tab, Self::unix_secs());
         self.send_command(&ping).await
     }
-    /// Spawn background RX frame decoder and keepalive ping workers.
+
+    /// Spawns background RX frame decoder and keepalive ping workers, replacing
+    /// any previously running workers.
     pub fn start_workers(&self) {
         self.stop_workers();
         let my_gen = self.worker_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
@@ -187,6 +212,7 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(ping_handle);
     }
+    /// Stops and aborts the background RX and keepalive ping worker tasks.
     pub fn stop_workers(&self) {
         self.worker_gen.fetch_add(1, Ordering::SeqCst);
         let rx = self
@@ -233,7 +259,7 @@ pub(super) fn record_stream_error(
     }
 }
 
-/// Extract and dispatch all complete `[len][type][...]` packets from `buf`.
+/// Extracts and dispatches all complete `[len][type][...]` packets from `buf`.
 pub fn process_rx_buffer(
     buf: &mut Vec<u8>,
     rt_cache: &Mutex<WrappedRealTimePackage>,

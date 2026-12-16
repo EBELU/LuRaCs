@@ -1,8 +1,8 @@
-//! Isolated device runner.
+//! Isolated async detector runner.
 //!
-//! Supervises one `DeviceDriver` and `DeviceLink` inside an isolated Tokio task,
-//! guaranteeing that a panic, disconnection, or failure in one detector cannot
-//! spill over to any other detector.
+//! Supervises one [`DeviceDriver`] and [`DeviceLink`] inside an isolated Tokio
+//! task, catching panics and handling transient errors and link reconnection
+//! without affecting other detectors.
 
 pub mod cancel;
 pub mod events;
@@ -36,12 +36,18 @@ pub struct DeviceHandle {
 }
 
 impl DeviceHandle {
+    /// Returns the display name of the supervised detector.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Send a command to this detector (e.g. start, stop, reset spectrum).
+    /// Sends a [`DeviceCommand`] asynchronously to the supervised detector task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`mpsc::error::SendError`] if the runner task has already exited
+    /// and closed its command receiver.
     pub async fn send_command(
         &self,
         cmd: DeviceCommand,
@@ -49,7 +55,12 @@ impl DeviceHandle {
         self.command_tx.send(cmd).await
     }
 
-    /// Non-blocking command send for synchronous callers (UI, `RunManager`).
+    /// Attempts to enqueue a [`DeviceCommand`] without blocking.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`mpsc::error::TrySendError::Full`] if the command channel is
+    /// full, or [`mpsc::error::TrySendError::Closed`] if the runner has exited.
     pub fn try_send_command(
         &self,
         cmd: DeviceCommand,
@@ -57,7 +68,7 @@ impl DeviceHandle {
         self.command_tx.try_send(cmd)
     }
 
-    /// Check if the background task has completed or exited.
+    /// Returns `true` if the background runner task has completed or exited.
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.join_handle
@@ -65,13 +76,13 @@ impl DeviceHandle {
             .is_none_or(JoinHandle::is_finished)
     }
 
-    /// Gracefully request the runner to stop.
+    /// Requests the runner task to stop gracefully without awaiting completion.
     pub async fn stop(&self) {
         drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         self.cancel.cancel();
     }
 
-    /// Request the runner to stop and wait for its task to exit (releasing the link).
+    /// Requests the runner task to stop and awaits its exit, releasing the link.
     pub async fn shutdown(mut self) {
         drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         self.cancel.cancel();
@@ -80,7 +91,7 @@ impl DeviceHandle {
         }
     }
 
-    /// Abort the runner task immediately.
+    /// Cancels the token and aborts the runner task immediately.
     pub fn abort(&self) {
         self.cancel.cancel();
         if let Some(handle) = &self.join_handle {
@@ -116,7 +127,7 @@ const fn is_transient_error(err: &DeviceError) -> bool {
     )
 }
 
-/// The background supervisor engine for a single detector.
+/// Background supervisor engine for a single detector.
 pub struct DeviceRunner {
     name: String,
     driver: Box<dyn DeviceDriver>,
@@ -128,10 +139,11 @@ pub struct DeviceRunner {
 }
 
 impl DeviceRunner {
-    /// Spawn an isolated detector runner task with a fresh [`CancelToken`].
+    /// Spawns an isolated detector runner task with a fresh [`CancelToken`].
     ///
-    /// Even if the underlying driver panics, the panic is caught and isolated,
-    /// emitting `DeviceEvent::TaskPanicked` and marking only this detector as `Error`.
+    /// Panics inside the driver are caught and isolated, emitting
+    /// [`DeviceEvent::TaskPanicked`] and marking only this detector as
+    /// [`DeviceState::Error`].
     pub fn spawn(
         driver: Box<dyn DeviceDriver>,
         link: Box<dyn DeviceLink>,
@@ -141,7 +153,7 @@ impl DeviceRunner {
         Self::spawn_with_cancel(driver, link, config, events_tx, CancelToken::new())
     }
 
-    /// Spawn an isolated detector runner task observing `cancel`.
+    /// Spawns an isolated detector runner task observing `cancel`.
     ///
     /// Derives a child [`CancelToken`] so dropping the returned [`DeviceHandle`]
     /// cancels only this runner without cancelling a shared parent token.
@@ -736,10 +748,6 @@ impl DeviceRunner {
         ErrorOutcome::Fatal
     }
 }
-
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

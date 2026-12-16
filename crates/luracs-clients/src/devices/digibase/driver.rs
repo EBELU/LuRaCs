@@ -1,4 +1,5 @@
-//! High-level `DeviceDriver` and `HvControl` implementation for ORTEC/AMETEK digiBase.
+//! High-level [`DeviceDriver`] and [`HvControl`] implementation for ORTEC/AMETEK
+//! `digiBase`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,7 +24,7 @@ use std::collections::HashMap;
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_CHANNEL: f64 = (NUM_CHANNELS - 1) as f64;
 
-/// ORTEC/AMETEK digiBase protocol driver.
+/// ORTEC/AMETEK `digiBase` protocol driver.
 pub struct DigiBaseDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
@@ -34,7 +35,7 @@ pub struct DigiBaseDriver {
 }
 
 impl DigiBaseDriver {
-    /// Construct a new digiBase driver wrapping an active `DeviceLink`.
+    /// Constructs a new `digiBase` driver wrapping an active [`DeviceLink`].
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
             link,
@@ -46,6 +47,7 @@ impl DigiBaseDriver {
         }
     }
 
+    /// Returns the shared [`DeviceLink`] backing this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link

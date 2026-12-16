@@ -2,12 +2,13 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// RAII guard that sets an `hv_ramping` flag to `true` on construction and resets it
-/// to `false` on drop (including early returns, errors, or future cancellation).
+/// RAII guard that sets an `hv_ramping` flag to `true` on construction and
+/// resets it to `false` on drop (including early returns, errors, or future
+/// cancellation).
 pub struct HvRampingGuard<'a>(&'a AtomicBool);
 
 impl<'a> HvRampingGuard<'a> {
-    /// Set `flag` to `true` and return a guard that clears it on drop.
+    /// Sets `flag` to `true` and returns a guard that clears it on drop.
     #[must_use]
     pub fn new(flag: &'a AtomicBool) -> Self {
         flag.store(true, Ordering::Release);
@@ -21,8 +22,19 @@ impl Drop for HvRampingGuard<'_> {
     }
 }
 
-/// Compute dead-time percentage `(real_secs - live_secs) / real_secs * 100.0`,
-/// clamped to `[0.0, 100.0]`. Returns `f64::NAN` for non-finite inputs or `real_secs <= 0.0`.
+/// Computes dead-time percentage `(real_secs - live_secs) / real_secs * 100.0`,
+/// clamped to `[0.0, 100.0]`.
+///
+/// Returns `f64::NAN` for non-finite inputs or when `real_secs <= 0.0`.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::driver::compute_dead_time_pct;
+///
+/// assert!((compute_dead_time_pct(8.0, 10.0) - 20.0).abs() < 1e-9);
+/// assert!(compute_dead_time_pct(1.0, 0.0).is_nan());
+/// ```
 #[must_use]
 pub fn compute_dead_time_pct(live_secs: f64, real_secs: f64) -> f64 {
     if real_secs > 0.0 && real_secs.is_finite() && live_secs.is_finite() {
@@ -32,11 +44,20 @@ pub fn compute_dead_time_pct(live_secs: f64, real_secs: f64) -> f64 {
     }
 }
 
-/// Convert a dose-rate `value` in SI `Sv/h` units (`nSv/h`, `µSv/h`, `mSv/h`, `Sv/h`,
-/// tolerating mojibake `'Â'` prefixes and ASCII `'u'` / Greek `'μ'` / micro `'µ'`)
-/// to `µSv/h`.
+/// Converts a dose-rate `value` in SI `Sv/h` units (`nSv/h`, `µSv/h`, `mSv/h`,
+/// `Sv/h`, tolerating mojibake `'Â'` prefixes and ASCII `'u'` / Greek `'μ'` /
+/// micro `'µ'`) to `uSv/h`.
 ///
 /// Returns `None` if `unit` is unrecognized or the scaled result is non-finite.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::driver::scale_dose_rate_to_micro_sv_per_hour;
+///
+/// assert_eq!(scale_dose_rate_to_micro_sv_per_hour(150.0, "nSv/h"), Some(0.15));
+/// assert_eq!(scale_dose_rate_to_micro_sv_per_hour(1.5, "mSv/h"), Some(1500.0));
+/// ```
 #[must_use]
 pub fn scale_dose_rate_to_micro_sv_per_hour(value: f64, unit: &str) -> Option<f64> {
     if !value.is_finite() {

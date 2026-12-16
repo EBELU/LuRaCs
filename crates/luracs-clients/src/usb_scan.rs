@@ -5,17 +5,35 @@ use crate::devices::{DeviceKind, digibase, digidart, radiacode};
 /// Metadata for a discovered USB device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbDeviceInfo {
+    /// USB Vendor ID (VID).
     pub vendor_id: u16,
+    /// USB Product ID (PID).
     pub product_id: u16,
+    /// Optional USB serial number string.
     pub serial: Option<String>,
+    /// USB product description string (or `"USB <vid>:<pid>"` fallback).
     pub product: String,
+    /// Platform USB bus identifier.
     pub bus_id: String,
+    /// Device address on the USB bus.
     pub device_address: u8,
+    /// Automatically recognized detector kind, if matched by VID/PID or name.
     pub detected_kind: Option<DeviceKind>,
+    /// `true` when the device matches a known radiation detector vendor/model.
     pub is_priority: bool,
 }
 
-/// Identify a USB radiation detector from its USB VID/PID, falling back to product name.
+/// Identifies a USB radiation detector from its USB VID/PID, falling back to
+/// case-insensitive substring matching on `product_name`.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::{DeviceKind, identify_usb_device};
+///
+/// assert_eq!(identify_usb_device(0x0483, 0xF123, ""), Some(DeviceKind::Radiacode));
+/// assert_eq!(identify_usb_device(0x1234, 0x5678, "ORTEC digiBase"), Some(DeviceKind::DigiBase));
+/// ```
 #[must_use]
 pub fn identify_usb_device(
     vendor_id: u16,
@@ -42,7 +60,16 @@ pub fn identify_usb_device(
     }
 }
 
-/// Identify a BLE radiation detector from its advertised device name.
+/// Identifies a BLE radiation detector from its advertised device name.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::{DeviceKind, identify_ble_device};
+///
+/// assert_eq!(identify_ble_device("RadiaCode-102"), Some(DeviceKind::Radiacode));
+/// assert_eq!(identify_ble_device("RaySID-01"), Some(DeviceKind::Raysid));
+/// ```
 #[must_use]
 pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
     let lower = device_name.to_ascii_lowercase();
@@ -55,7 +82,14 @@ pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
     }
 }
 
-/// Enumerate connected USB devices synchronously, returning an error if bus enumeration fails.
+/// Enumerates connected USB devices synchronously.
+///
+/// On Android, returns an empty list because USB enumeration is handled by the
+/// platform bridge.
+///
+/// # Errors
+///
+/// Returns `Err(String)` if the underlying `nusb` bus enumeration fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
     #[cfg(not(target_os = "android"))]
@@ -99,7 +133,8 @@ pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
     }
 }
 
-/// Enumerate connected USB devices synchronously, returning an empty list on error.
+/// Enumerates connected USB devices synchronously, logging and returning an
+/// empty list if bus enumeration fails.
 #[must_use]
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn scan_usb_devices() -> Vec<UsbDeviceInfo> {

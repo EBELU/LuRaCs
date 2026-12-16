@@ -1,6 +1,7 @@
 //! Device link layer: hardware transport abstraction and reconnection engine.
 //!
-//! Separates low-level protocol encoders from physical I/O over USB, BLE, and Network.
+//! Separates low-level protocol encoders from physical I/O over USB, BLE, and
+//! TCP network transports.
 
 pub mod ble;
 pub mod mock;
@@ -28,40 +29,52 @@ pub use usb::UsbLink;
 pub enum LinkStatus {
     /// Actively connected and ready for I/O.
     Connected,
-    /// Establishing initial connection.
+    /// Establishing the initial connection.
     Connecting,
-    /// Actively attempting reconnection after link drop.
-    Reconnecting { attempt: u32, next_retry: Duration },
-    /// Link cleanly closed / stopped.
+    /// Actively attempting reconnection after a link drop.
+    Reconnecting {
+        /// Zero-based reconnection attempt counter.
+        attempt: u32,
+        /// Backoff delay before the next connection attempt.
+        next_retry: Duration,
+    },
+    /// Link cleanly closed or stopped.
     Disconnected,
-    /// Unrecoverable failure.
+    /// Unrecoverable transport failure with diagnostic detail.
     Failed(String),
 }
 
-/// Errors occurring at the link / transport level.
+/// Errors occurring at the link or transport level.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum LinkError {
+    /// Operation timed out waiting for a response or transfer completion.
     #[error("timeout waiting for response after {0:?}")]
     Timeout(Duration),
 
+    /// Temporary transport error that may succeed on retry.
     #[error("transient transport I/O error: {0}")]
     Transient(String),
 
+    /// Underlying transport connection was dropped or closed.
     #[error("connection lost / disconnected: {0}")]
     Disconnected(String),
 
+    /// Target peripheral or endpoint was not found on the bus.
     #[error("device not found on bus: {0}")]
     NotFound(String),
 
+    /// Operating system denied permission to open or claim the device.
     #[error("permission denied accessing device: {0}")]
     PermissionDenied(String),
 
+    /// Non-recoverable transport or initialization failure.
     #[error("fatal unrecoverable transport failure: {0}")]
     Fatal(String),
 }
 
 impl LinkError {
-    /// True if an automatic reconnect or retry can potentially resolve the problem.
+    /// Returns `true` if an automatic retry or reconnection can potentially
+    /// resolve this error.
     #[must_use]
     pub const fn is_recoverable(&self) -> bool {
         matches!(
@@ -71,34 +84,61 @@ impl LinkError {
     }
 }
 
-/// Unified interface for physical communication channels (USB, BLE, Network, Mock).
+/// Unified interface for physical communication channels (USB, BLE, TCP, and mock).
 #[async_trait]
 pub trait DeviceLink: Send + Sync {
-    /// Human-readable descriptor of the link (e.g. `"USB:0483:f123:12345"`, `"BLE:Radiacode-1234"`).
+    /// Returns a human-readable descriptor of the link (for example,
+    /// `"USB:0483:f123:12345"` or `"BLE:Radiacode-1234"`).
     fn address_name(&self) -> &str;
 
-    /// Current connection status.
+    /// Returns the current connection status.
     fn status(&self) -> LinkStatus;
 
-    /// Transport's reconnection policy.
+    /// Returns the transport's reconnection policy.
     fn reconnect_policy(&self) -> &ReconnectPolicy;
 
-    /// Send raw bytes to the device.
+    /// Sends raw bytes to the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if the link is disconnected, times out, or fails
+    /// to write to the underlying transport.
     async fn send(&self, data: &[u8]) -> Result<(), LinkError>;
 
-    /// Receive raw bytes from the device with a timeout.
+    /// Receives raw bytes from the device, failing if no bytes arrive within
+    /// `timeout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Timeout`] if `timeout` elapses, or another
+    /// [`LinkError`] on disconnect or transport failure.
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError>;
 
-    /// Half-duplex transaction: send request and await response.
+    /// Performs a half-duplex transaction by sending `request` and awaiting a
+    /// response within `timeout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if either [`Self::send`] or [`Self::recv`] fails.
     async fn transaction(&self, request: &[u8], timeout: Duration) -> Result<Vec<u8>, LinkError> {
         self.send(request).await?;
         self.recv(timeout).await
     }
 
-    /// Explicitly reconnect the link according to policy, observing `cancel`.
+    /// Reconnects the link according to [`Self::reconnect_policy`], stopping
+    /// promptly if `cancel` is triggered.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if reconnection is unsupported, cancelled, or
+    /// exhausts the configured policy limits.
     async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError>;
 
-    /// Close and release the underlying device resources.
+    /// Closes the transport and releases underlying device resources.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if releasing the underlying transport fails.
     async fn close(&self) -> Result<(), LinkError>;
 }
 

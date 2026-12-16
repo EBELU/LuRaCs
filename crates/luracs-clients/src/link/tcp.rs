@@ -1,4 +1,5 @@
-//! TCP transport link for network-connected spectrometers (e.g. Detective X, IdentiFinder).
+//! TCP transport link for network-connected spectrometers (such as Detective X
+//! and `identiFINDER`).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -40,12 +41,22 @@ pub struct TcpLink {
 }
 
 impl TcpLink {
-    /// Connect to a spectrometer over TCP.
+    /// Connects to a spectrometer over TCP with [`ReconnectPolicy::never`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Timeout`] if the 3 s connect timeout elapses, or
+    /// [`LinkError::Disconnected`] if the TCP handshake fails.
     pub async fn connect(host: impl Into<String>, port: u16) -> Result<Self, LinkError> {
         Self::connect_with_policy(host, port, ReconnectPolicy::never()).await
     }
 
-    /// Connect to a spectrometer over TCP with an explicit reconnection policy.
+    /// Connects to a spectrometer over TCP with an explicit [`ReconnectPolicy`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Timeout`] if the 3 s connect timeout elapses, or
+    /// [`LinkError::Disconnected`] if the TCP handshake fails.
     pub async fn connect_with_policy(
         host: impl Into<String>,
         port: u16,
@@ -77,7 +88,7 @@ impl TcpLink {
         })
     }
 
-    /// Override the per-`send()` write timeout (default 5 seconds).
+    /// Overrides the per-`send()` write timeout (default `5 s`).
     #[must_use]
     pub const fn with_write_timeout(mut self, timeout: Duration) -> Self {
         self.write_timeout = timeout;

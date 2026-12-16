@@ -1,32 +1,44 @@
-//! Shared detector data types and address/poll configs.
+//! Shared detector data packages, connection addresses, settings descriptors,
+//! and polling configuration types.
 
 use ndarray::Array1;
 
-// ---------------------------------------------------------------------------
-// Connection / state
-// ---------------------------------------------------------------------------
-
+/// Physical or logical transport used to communicate with a detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionType {
+    /// Universal Serial Bus (bulk or serial).
     Usb,
+    /// Bluetooth Low Energy GATT transport.
     Ble,
+    /// TCP or HTTP network transport.
     Network,
 }
 
+/// Lifecycle state of a detector connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum DeviceState {
+    /// Initial state before any connection attempt.
     Uninitialized = 0,
+    /// Connection handshake is in progress.
     Connecting,
+    /// Transport is open and polling is active.
     Connected,
+    /// Initial connection attempt failed.
     ConnectionFailed,
+    /// An established connection dropped unexpectedly.
     ConnectionLost,
+    /// Graceful shutdown has been requested.
     Stopping,
+    /// Device runner has stopped cleanly.
     Stopped,
+    /// Device entered an unrecoverable error state.
     Error,
 }
 
 impl DeviceState {
+    /// Converts a raw `u8` discriminant into a [`DeviceState`], falling back to
+    /// [`DeviceState::Uninitialized`] for unrecognized values.
     pub const fn from_u8(v: u8) -> Self {
         match v {
             1 => Self::Connecting,
@@ -41,31 +53,50 @@ impl DeviceState {
     }
 }
 
+/// Coarse capability category advertised by a detector driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupportedSetting {
+    /// Energy calibration polynomial coefficients.
     Calibration,
+    /// High-voltage bias, discriminator thresholds, and amplifier fine gain.
     HvAndAmp,
 }
 
-/// UI-agnostic descriptor for a single hardware setting exposed by a [`DeviceDriver`](crate::driver::DeviceDriver).
+/// UI-agnostic descriptor for the value type and constraints of a hardware
+/// setting exposed by a [`DeviceDriver`](crate::driver::DeviceDriver).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingKind {
+    /// Boolean toggle (e.g. high-voltage enable).
     Bool,
+    /// Floating-point parameter bounded to `[min, max]`.
     Float {
+        /// Minimum allowed value in `unit`.
         min: f64,
+        /// Maximum allowed value in `unit`.
         max: f64,
+        /// Suggested UI step increment in `unit`.
         step: f64,
+        /// Display unit suffix (e.g. `"V"`, `"keV"`, or `""`).
         unit: &'static str,
     },
+    /// Integer parameter bounded to `[min, max]`.
     Int {
+        /// Minimum allowed value in `unit`.
         min: i64,
+        /// Maximum allowed value in `unit`.
         max: i64,
+        /// Display unit suffix (e.g. `"ch"` or `""`).
         unit: &'static str,
     },
+    /// Discrete selection from a fixed list of option labels.
     Choice {
+        /// Allowed option strings.
         options: Vec<String>,
     },
+    /// Polynomial energy calibration `[c0, c1, ..., c_degree]` mapping channel
+    /// index to energy in `keV`.
     CalibrationPoly {
+        /// Polynomial degree (number of coefficients is `degree + 1`).
         degree: usize,
     },
 }
@@ -73,34 +104,48 @@ pub enum SettingKind {
 /// Concrete runtime value for a hardware setting.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingValue {
+    /// Boolean toggle value.
     Bool(bool),
+    /// Floating-point setting value.
     Float(f64),
+    /// Integer setting value.
     Int(i64),
+    /// Selected option label from a [`SettingKind::Choice`] list.
     Choice(String),
+    /// Energy calibration polynomial coefficients.
     CalibrationPoly(Vec<f64>),
 }
 
 /// Metadata describing one adjustable hardware parameter for a detector type.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingDescriptor {
+    /// Stable machine identifier passed to
+    /// [`DeviceDriver::apply_setting`](crate::driver::DeviceDriver::apply_setting).
     pub id: &'static str,
+    /// Logical UI section name (e.g. `"High Voltage"`, `"Amplifier"`).
     pub group: &'static str,
+    /// Human-readable setting label.
     pub label: &'static str,
+    /// Value type, range bounds, and unit metadata.
     pub kind: SettingKind,
+    /// Default value used before hardware settings are read back.
     pub default_value: SettingValue,
 }
 
-// ---------------------------------------------------------------------------
-// Data packages
-// ---------------------------------------------------------------------------
-
+/// Real-time count-rate and dose-rate telemetry snapshot from a detector.
 #[derive(Debug, Clone)]
 pub struct WrappedRealTimePackage {
+    /// Count rate in `counts/s` (CPS).
     pub cps: f64,
+    /// Ambient dose-equivalent rate in `uSv/h`.
     pub dr: f64,
+    /// Fractional dead time in `[0.0, 1.0]`, or `NaN` when not reported.
     pub dead_time: f64,
+    /// Relative or absolute count-rate uncertainty, or `NaN` when not reported.
     pub cps_error: f64,
+    /// Relative or absolute dose-rate uncertainty, or `NaN` when not reported.
     pub dr_error: f64,
+    /// Unix timestamp in seconds when the sample was captured.
     pub timestamp: f64,
 }
 
@@ -117,22 +162,37 @@ impl Default for WrappedRealTimePackage {
     }
 }
 
+/// Housekeeping and hardware status snapshot from a detector.
+///
+/// Unreported floating-point fields default to `f64::NAN`.
 #[derive(Debug, Clone)]
 pub struct WrappedStatusPackage {
-    /// `None` when the device doesn't report a battery percentage
-    /// (Python's `int = np.nan` default collapses to "unknown").
+    /// Battery state of charge in percent (`0..=100`), or `None` when not
+    /// reported by the hardware.
     pub battery: Option<u8>,
+    /// Internal detector temperature in `°C`, or `NaN` when unavailable.
     pub temperature: f64,
+    /// Whether external charging power is currently active.
     pub charging: bool,
+    /// Accumulated dose in `uSv`, or `NaN` when unavailable.
     pub total_dose: f64,
+    /// Cumulative detector uptime in seconds, or `NaN` when unavailable.
     pub total_uptime: f64,
+    /// Measured high-voltage bias in `V`, or `NaN` when unavailable.
     pub voltage: f64,
+    /// Configured target high-voltage bias in `V`, or `NaN` when unavailable.
     pub desired_voltage: f64,
+    /// Lower-level discriminator threshold in channels, or `NaN` when unavailable.
     pub lower_level_discriminator: f64,
+    /// Upper-level discriminator threshold in channels, or `NaN` when unavailable.
     pub upper_level_discriminator: f64,
+    /// Amplifier fine-gain multiplier, or `NaN` when unavailable.
     pub fine_gain: f64,
+    /// Current connection lifecycle state, if known.
     pub device_state: Option<DeviceState>,
+    /// Active transport type, if known.
     pub connection_type: Option<ConnectionType>,
+    /// Unix timestamp in seconds when the status was captured.
     pub timestamp: f64,
 }
 
@@ -156,12 +216,18 @@ impl Default for WrappedStatusPackage {
     }
 }
 
+/// Gamma-ray spectrum snapshot read from a detector.
 #[derive(Debug, Clone)]
 pub struct WrappedSpectrumPackage {
+    /// Channel counts array (one entry per MCA channel).
     pub y_axis: Array1<f64>,
+    /// Acquisition live time in seconds.
     pub live_time: f64,
+    /// Acquisition real (elapsed) time in seconds, when reported separately.
     pub real_time: Option<f64>,
+    /// Energy calibration polynomial coefficients, when reported by the device.
     pub calib_coeff: Option<Vec<f64>>,
+    /// Unix timestamp in seconds when the spectrum was captured.
     pub timestamp: f64,
 }
 
@@ -177,31 +243,48 @@ impl Default for WrappedSpectrumPackage {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Address (per-connection-type payload)
-// ---------------------------------------------------------------------------
-
+/// Transport-specific locator identifying a target detector.
 #[derive(Debug, Clone)]
 pub enum DeviceAddress {
+    /// USB device identified by vendor ID, product ID, and optional serial string.
     Usb {
+        /// USB Vendor ID (VID).
         vendor_id: u16,
+        /// USB Product ID (PID).
         product_id: u16,
+        /// Optional USB serial number used to disambiguate identical devices.
         serial: Option<String>,
     },
+    /// Bluetooth Low Energy peripheral identified by advertised name and/or MAC address.
     Ble {
+        /// Advertised BLE device name (or substring).
         name: String,
+        /// Optional platform BLE address (e.g. MAC address).
         address: Option<String>,
     },
+    /// Network endpoint identified by host/IP and TCP port.
     Network {
+        /// Hostname or IPv4/IPv6 literal.
         host: String,
+        /// TCP port number.
         port: u16,
     },
-    /// Free-form address for devices that auto-discover or take a
-    /// non-standard locator (e.g. a file path, a COM number).
+    /// Free-form locator for devices that auto-discover or use a custom
+    /// identifier (such as a mock name, file path, or COM port).
     Other(String),
 }
 
 impl DeviceAddress {
+    /// Formats a concise human-readable display string for this address.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_clients::DeviceAddress;
+    ///
+    /// let addr = DeviceAddress::from_network_str("http://192.168.1.50:8080/api");
+    /// assert_eq!(addr.display_name(), "NET:192.168.1.50:8080");
+    /// ```
     pub fn display_name(&self) -> String {
         match self {
             Self::Usb {
@@ -228,8 +311,18 @@ impl DeviceAddress {
         }
     }
 
-    /// Parse an IPv4/IPv6, `host:port`, `[ipv6]:port`, or `http(s)://host:port/path` string into
-    /// [`DeviceAddress::Network`] (defaulting to port 80).
+    /// Parses an IPv4/IPv6 literal, `host:port`, `[ipv6]:port`, or
+    /// `http(s)://host:port/path` string into [`DeviceAddress::Network`],
+    /// defaulting to port `80` when omitted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_clients::DeviceAddress;
+    ///
+    /// let addr = DeviceAddress::from_network_str("::1");
+    /// assert_eq!(addr.display_name(), "NET:[::1]:80");
+    /// ```
     pub fn from_network_str(address: &str) -> Self {
         let trimmed = address.trim();
         let stripped = trimmed
@@ -266,13 +359,12 @@ impl DeviceAddress {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Poll config (was Settings.Advanced)
-// ---------------------------------------------------------------------------
-
+/// Polling interval configuration for [`DeviceRunner`](crate::runner::DeviceRunner).
 #[derive(Debug, Clone, Copy)]
 pub struct PollConfig {
+    /// Delay between real-time and status polling iterations in seconds.
     pub update_loop_delay: f64,
+    /// Delay between spectrum readback iterations in seconds.
     pub spectrum_update_delay: f64,
 }
 
@@ -286,11 +378,15 @@ impl Default for PollConfig {
 }
 
 impl PollConfig {
+    /// Minimum allowed polling delay in seconds (`50 ms`).
     pub const MIN_DELAY_SECS: f64 = 0.05;
+    /// Maximum allowed polling delay in seconds (`1 hour`).
     pub const MAX_DELAY_SECS: f64 = 3600.0;
+    /// Default polling delay in seconds (`1 s`).
     pub const DEFAULT_DELAY_SECS: f64 = 1.0;
 
-    /// Clamp a poll delay in seconds into `0.05..=3600.0`, falling back to `1.0` for NaN/infinite.
+    /// Clamps a poll delay in seconds into `0.05..=3600.0`, falling back to
+    /// `1.0` for `NaN` or infinite inputs.
     #[must_use]
     pub const fn sanitize_delay(secs: f64) -> f64 {
         if !secs.is_finite() {
@@ -300,7 +396,22 @@ impl PollConfig {
         }
     }
 
-    /// Return a copy of this configuration with both delays sanitized into `0.05..=3600.0`.
+    /// Returns a copy of this configuration with both delays clamped into
+    /// `0.05..=3600.0` seconds.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_clients::PollConfig;
+    ///
+    /// let cfg = PollConfig {
+    ///     update_loop_delay: f64::NAN,
+    ///     spectrum_update_delay: 0.001,
+    /// }
+    /// .sanitized();
+    /// assert!((cfg.update_loop_delay - 1.0).abs() < f64::EPSILON);
+    /// assert!((cfg.spectrum_update_delay - PollConfig::MIN_DELAY_SECS).abs() < f64::EPSILON);
+    /// ```
     #[must_use]
     pub const fn sanitized(self) -> Self {
         Self {

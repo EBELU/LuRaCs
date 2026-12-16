@@ -1,6 +1,6 @@
-//! Radiacode radiation detector client (101 / 102 / 103).
+//! `RadiaCode` radiation detector client (101 / 102 / 103).
 //!
-//! Provides native async USB and BLE connectivity, protocol encoding/decoding,
+//! Provides native async USB and BLE connectivity, protocol framing,
 //! spectrum decompression, and fault-isolated driver execution.
 
 pub mod driver;
@@ -20,8 +20,13 @@ pub use protocol::{
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{BleLink, DeviceLink, UsbLink};
 
-/// Connect to a RadiaCode device over native async USB.
-// Todo: small name change to `open_usb` to match `open_ble` and `connect_ble`.
+/// Connects to a `RadiaCode` device over native async USB and performs the
+/// initial handshake and clock sync.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if opening the USB device fails or the initial
+/// protocol handshake fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn open_usb(serial: Option<&str>) -> Result<RadiacodeDriver, DeviceError> {
     let link = UsbLink::open(
@@ -43,9 +48,10 @@ pub async fn open_usb(serial: Option<&str>) -> Result<RadiacodeDriver, DeviceErr
     Ok(driver)
 }
 
-/// Create a RadiaCode driver for Bluetooth Low Energy (BLE) communication.
+/// Creates a [`RadiacodeDriver`] configured for BLE communication without
+/// connecting immediately.
 ///
-/// Connection and reconnection backoff are managed automatically by the underlying `BleLink`.
+/// Connection and reconnection backoff are managed by the underlying [`BleLink`].
 #[must_use]
 pub fn open_ble(target_name: impl Into<String>) -> RadiacodeDriver {
     let name_str = target_name.into();
@@ -53,7 +59,13 @@ pub fn open_ble(target_name: impl Into<String>) -> RadiacodeDriver {
     RadiacodeDriver::new(Arc::new(link), name_str)
 }
 
-/// Connect to a RadiaCode detector over Bluetooth Low Energy.
+/// Connects to a `RadiaCode` detector over Bluetooth Low Energy and performs
+/// the initial handshake and clock sync.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if BLE discovery/connection or the initial protocol
+/// handshake fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_ble(target_name: impl Into<String>) -> Result<RadiacodeDriver, DeviceError> {
     let name_str = target_name.into();
@@ -68,7 +80,8 @@ pub async fn connect_ble(target_name: impl Into<String>) -> Result<RadiacodeDriv
     Ok(driver)
 }
 
-/// Construct a `RadiacodeDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+/// Constructs a [`RadiacodeDriver`] from an existing [`DeviceLink`] (such as
+/// [`MockLink`](crate::link::MockLink)).
 #[must_use]
 pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> RadiacodeDriver {
     RadiacodeDriver::new(link, name)

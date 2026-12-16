@@ -1,6 +1,5 @@
-//! Low-level Radiacode protocol framing, virtual string handling, and decoders.
-//!
-//! Ported and adapted from the official Python Radiacode library.
+//! Low-level `RadiaCode` binary protocol framing, virtual string I/O, and
+//! spectrum/telemetry decoders.
 
 use std::time::{Duration, Instant};
 
@@ -8,61 +7,92 @@ use crate::device_wrapper_base::{WrappedRealTimePackage, WrappedStatusPackage};
 use crate::driver::DeviceError;
 use crate::link::{DeviceLink, LinkError};
 
-/// Default hardware IDs for USB and BLE.
+/// USB Vendor ID for `RadiaCode` instruments (`STMicroelectronics`).
 pub const VENDOR_ID: u16 = 0x0483;
+/// USB Product ID for `RadiaCode` instruments.
 pub const PRODUCT_ID: u16 = 0xF123;
+/// USB interface index claimed for `RadiaCode` bulk I/O.
 pub const USB_INTERFACE: u8 = 0;
+/// USB bulk IN endpoint address.
 pub const USB_IN_ENDPOINT: u8 = 0x81;
+/// USB bulk OUT endpoint address.
 pub const USB_OUT_ENDPOINT: u8 = 0x01;
 
+/// BLE GATT characteristic UUID used for writing requests to `RadiaCode`.
 pub const BLE_WRITE_UUID: uuid::Uuid = uuid::uuid!("e63215e6-7003-49d8-96b0-b024798fb901");
+/// BLE GATT characteristic UUID used for receiving response notifications.
 pub const BLE_NOTIFY_UUID: uuid::Uuid = uuid::uuid!("e63215e7-7003-49d8-96b0-b024798fb901");
 
-/// Maximum allowed RadiaCode response payload length (64 KiB).
+/// Maximum allowed `RadiaCode` response payload length (`64 KiB`).
 pub const MAX_PACKET_LEN: usize = 65_536;
 
 /// Maximum allowed decoded spectrum channel count in `decode_counts_v1`.
 const MAX_SPECTRUM_CHANNELS: usize = 4096;
 
-/// Radiacode binary command identifiers.
+/// `RadiaCode` binary command identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum Command {
+    /// Queries basic device status flags.
     GetStatus = 0x0005,
+    /// Initializes host-device packet exchange parameters.
     SetExchange = 0x0007,
+    /// Queries firmware version information.
     GetVersion = 0x000A,
+    /// Queries the device serial number.
     GetSerial = 0x000B,
+    /// Queries firmware image metadata.
     FwImageGetInfo = 0x0012,
+    /// Queries firmware signature bytes.
     FwSignature = 0x0101,
+    /// Reads hardware configuration bytes.
     RdHwConfig = 0x0807,
+    /// Reads a virtual special-function register (SFR).
     RdVirtSfr = 0x0824,
+    /// Writes a virtual special-function register (SFR).
     WrVirtSfr = 0x0825,
+    /// Reads a [`VirtualString`] payload by identifier.
     RdVirtString = 0x0826,
+    /// Writes a [`VirtualString`] payload by identifier.
     WrVirtString = 0x0827,
+    /// Reads raw flash memory.
     RdFlash = 0x081C,
+    /// Sets the device real-time clock.
     SetTime = 0x0A04,
 }
 
-/// Radiacode Virtual String (VS) identifiers.
+/// `RadiaCode` Virtual String (VS) identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum VirtualString {
+    /// Key-value device configuration text.
     Configuration = 0x0002,
+    /// Firmware descriptor metadata.
     FwDescriptor = 0x0003,
+    /// Device serial number string.
     SerialNumber = 0x0008,
+    /// Text message buffer.
     TextMessage = 0x000F,
+    /// Memory snapshot buffer.
     MemSnapshot = 0x00E0,
+    /// Streaming real-time and rare-data telemetry records.
     DataBuf = 0x0100,
+    /// Special-function register descriptor file.
     SfrFile = 0x0101,
+    /// Current gamma-ray spectrum (write empty payload to reset).
     Spectrum = 0x0200,
+    /// Quadratic energy calibration coefficients `[a0, a1, a2]`.
     EnergyCalib = 0x0202,
+    /// Accumulated spectrum buffer.
     SpecAccum = 0x0205,
+    /// Differential spectrum buffer.
     SpecDiff = 0x0206,
+    /// Spectrum reset virtual string.
     SpecReset = 0x0207,
 }
 
-/// Encode a request frame according to Radiacode packet framing:
-/// `[4-byte len] [2-byte cmd] [0x00] [0x80 | (seq % 32)] [args...]`
+/// Encodes a request frame according to `RadiaCode` packet framing:
+/// `[4-byte len] [2-byte cmd] [0x00] [0x80 | (seq % 32)] [args...]`.
 #[must_use]
 pub fn encode_request(cmd: u16, seq: u8, args: &[u8]) -> Vec<u8> {
     let payload_len = 4 + args.len();
@@ -75,8 +105,19 @@ pub fn encode_request(cmd: u16, seq: u8, args: &[u8]) -> Vec<u8> {
     req
 }
 
-/// Execute a synchronous request-response transaction over any `DeviceLink`,
+/// Executes a synchronous request-response transaction over any [`DeviceLink`],
 /// preserving trailing coalesced bytes in `rx_buf` across calls.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on transport failure or timeout, or
+/// [`DeviceError::Protocol`] if the response exceeds [`MAX_PACKET_LEN`],
+/// is shorter than the 4-byte header, or has a mismatched command/sequence byte.
+///
+/// # Panics
+///
+/// Does not panic in practice; slice lengths are checked before fixed-size
+/// little-endian conversions.
 pub async fn execute_transaction_buffered(
     link: &dyn DeviceLink,
     rx_buf: &mut Vec<u8>,
@@ -171,7 +212,12 @@ pub async fn execute_transaction_buffered(
     Ok(payload[4..].to_vec())
 }
 
-/// Execute a synchronous request-response transaction over any `DeviceLink`.
+/// Executes a synchronous request-response transaction over any [`DeviceLink`]
+/// using a temporary receive buffer.
+///
+/// # Errors
+///
+/// Propagates any [`DeviceError`] from [`execute_transaction_buffered`].
 pub async fn execute_transaction(
     link: &dyn DeviceLink,
     cmd: u16,
@@ -183,7 +229,17 @@ pub async fn execute_transaction(
     execute_transaction_buffered(link, &mut rx_buf, cmd, seq, args, timeout).await
 }
 
-/// Read a Virtual String (RD_VIRT_STRING) using a persistent RX buffer.
+/// Reads a [`VirtualString`] (`RD_VIRT_STRING`) using a persistent RX buffer.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Hardware`] if the device returns a non-`1` status
+/// code, [`DeviceError::Protocol`] if the response is truncated or length
+/// mismatches, or [`DeviceError::Link`] on transport failure.
+///
+/// # Panics
+///
+/// Does not panic in practice; header length (`>= 8` bytes) is checked first.
 pub async fn read_virtual_string_buffered(
     link: &dyn DeviceLink,
     rx_buf: &mut Vec<u8>,
@@ -232,7 +288,11 @@ pub async fn read_virtual_string_buffered(
     Ok(data)
 }
 
-/// Read a Virtual String (RD_VIRT_STRING) from the device.
+/// Reads a [`VirtualString`] (`RD_VIRT_STRING`) from the device.
+///
+/// # Errors
+///
+/// Propagates any [`DeviceError`] from [`read_virtual_string_buffered`].
 pub async fn read_virtual_string(
     link: &dyn DeviceLink,
     seq: u8,
@@ -243,7 +303,18 @@ pub async fn read_virtual_string(
     read_virtual_string_buffered(link, &mut rx_buf, seq, vs_id, timeout).await
 }
 
-/// Write data to a Virtual String (WR_VIRT_STRING) using a persistent RX buffer.
+/// Writes `data` to a [`VirtualString`] (`WR_VIRT_STRING`) using a persistent
+/// RX buffer.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Hardware`] if the device returns a non-`1` status
+/// code, [`DeviceError::Protocol`] if the response omits the 4-byte return
+/// code, or [`DeviceError::Link`] on transport failure.
+///
+/// # Panics
+///
+/// Does not panic in practice; response length (`>= 4` bytes) is checked first.
 pub async fn write_virtual_string_buffered(
     link: &dyn DeviceLink,
     rx_buf: &mut Vec<u8>,
@@ -282,7 +353,11 @@ pub async fn write_virtual_string_buffered(
     Ok(())
 }
 
-/// Write data to a Virtual String (WR_VIRT_STRING) on the device.
+/// Writes `data` to a [`VirtualString`] (`WR_VIRT_STRING`) on the device.
+///
+/// # Errors
+///
+/// Propagates any [`DeviceError`] from [`write_virtual_string_buffered`].
 pub async fn write_virtual_string(
     link: &dyn DeviceLink,
     seq: u8,
@@ -294,21 +369,34 @@ pub async fn write_virtual_string(
     write_virtual_string_buffered(link, &mut rx_buf, seq, vs_id, data, timeout).await
 }
 
-// ---------------------------------------------------------------------------
-// Spectrum Decoding
-// ---------------------------------------------------------------------------
-
+/// Decoded `RadiaCode` spectrum payload from [`VirtualString::Spectrum`].
 #[derive(Debug, Clone)]
 pub struct DecodedSpectrum {
+    /// Spectrum acquisition duration in seconds.
     pub duration_secs: u32,
+    /// Constant energy calibration term `a0` (`keV`).
     pub a0: f32,
+    /// Linear energy calibration term `a1` (`keV/ch`).
     pub a1: f32,
+    /// Quadratic energy calibration term `a2` (`keV/ch^2`).
     pub a2: f32,
+    /// Decoded per-channel counts.
     pub counts: Vec<u32>,
 }
 
-/// Decodes VS::SPECTRUM raw binary payload supporting format version 0 (raw u32)
-/// and format version 1 (run-length encoded deltas).
+/// Decodes a [`VirtualString::Spectrum`] binary payload supporting format
+/// version `0` (raw `u32` counts) and format version `1` (run-length encoded
+/// deltas).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Protocol`] if `data` is shorter than the 16-byte
+/// header, `format_version` is unsupported, or v1 delta decoding encounters
+/// unexpected EOF, overflow, or excessive channel counts.
+///
+/// # Panics
+///
+/// Does not panic in practice; header length (`>= 16` bytes) is checked first.
 pub fn decode_spectrum(data: &[u8], format_version: u32) -> Result<DecodedSpectrum, DeviceError> {
     if data.len() < 16 {
         return Err(DeviceError::Protocol(format!(
@@ -446,11 +534,13 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
     Ok(counts)
 }
 
-// ---------------------------------------------------------------------------
-// DataBuf Decoding
-// ---------------------------------------------------------------------------
-
-/// Decodes VS::DATA_BUF extracting the latest real-time package and status package.
+/// Decodes a [`VirtualString::DataBuf`] payload, returning the latest
+/// real-time and housekeeping status packages found in the buffer.
+///
+/// # Panics
+///
+/// Does not panic in practice; record lengths are bounds-checked before
+/// fixed-size little-endian conversions.
 #[must_use]
 pub fn decode_data_buf(
     mut data: &[u8],

@@ -1,10 +1,23 @@
-//! Zero-dependency cooperative cancellation token backed by `tokio::sync::watch`.
+//! Cooperative cancellation token backed by `tokio::sync::watch`.
 
 use std::sync::Arc;
 
 use tokio::sync::watch;
 
 /// Cooperative cancellation token supporting parent-to-child propagation.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::CancelToken;
+///
+/// let root = CancelToken::new();
+/// let child = root.child();
+/// assert!(!child.is_cancelled());
+///
+/// root.cancel();
+/// assert!(child.is_cancelled());
+/// ```
 #[derive(Clone, Debug)]
 pub struct CancelToken {
     tx: Arc<watch::Sender<bool>>,
@@ -13,7 +26,7 @@ pub struct CancelToken {
 }
 
 impl CancelToken {
-    /// Create a new uncancelled root token.
+    /// Creates a new uncancelled root token.
     #[must_use]
     pub fn new() -> Self {
         let (tx, rx) = watch::channel(false);
@@ -24,7 +37,7 @@ impl CancelToken {
         }
     }
 
-    /// Trigger cancellation on this token and all derived child tokens.
+    /// Triggers cancellation on this token and all derived child tokens.
     pub fn cancel(&self) {
         self.tx.send_replace(true);
     }
@@ -53,8 +66,8 @@ impl CancelToken {
         drop(futures_util::future::select_all(futs).await);
     }
 
-    /// Create a child token that is cancelled whenever this token is cancelled,
-    /// without cancelling the parent when the child is cancelled.
+    /// Creates a child token that is cancelled whenever this token is
+    /// cancelled, without cancelling the parent when the child is cancelled.
     #[must_use]
     pub fn child(&self) -> Self {
         let (tx, rx) = watch::channel(self.is_cancelled());

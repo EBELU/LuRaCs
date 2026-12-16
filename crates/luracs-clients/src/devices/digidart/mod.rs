@@ -1,4 +1,4 @@
-//! ORTEC digiDART USB radiation detector client.
+//! ORTEC `digiDART` USB radiation detector client.
 
 pub mod driver;
 pub mod protocol;
@@ -13,7 +13,13 @@ pub use protocol::{EP_IN, EP_OUT, PRODUCT_ID, VENDOR_ID};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{DeviceLink, UsbLink};
 
-/// Connect to an ORTEC digiDART over native async USB.
+/// Connects to an ORTEC `digiDART` over native async USB, queries conversion
+/// gain, clears the spectrum, and starts acquisition.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if opening the USB device fails or the initial
+/// handshake fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn open_usb(serial: Option<&str>) -> Result<DigiDartDriver, DeviceError> {
     let link = UsbLink::open(VENDOR_ID, PRODUCT_ID, serial, 0, EP_IN, EP_OUT).await?;
@@ -23,7 +29,8 @@ pub async fn open_usb(serial: Option<&str>) -> Result<DigiDartDriver, DeviceErro
     Ok(driver)
 }
 
-/// Construct a `DigiDartDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+/// Constructs a [`DigiDartDriver`] from an existing [`DeviceLink`] (such as
+/// [`MockLink`](crate::link::MockLink)).
 #[must_use]
 pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiDartDriver {
     DigiDartDriver::new(link, name)

@@ -1,8 +1,7 @@
-//! Mock device wrapper for development and testing.
+//! Simulated detector driver for offline development and testing.
 //!
-//! Port of `luracs.clients.mock_client.MockClientWrapper`. Registered under
-//! `"mock"`, connected by `--debug`. Emits a synthetic Cs-137 spectrum
-//! (accumulating across samples), Poisson-like CPS values, and fixed status.
+//! Emits an accumulating synthetic Cs-137 spectrum over 1024 channels,
+//! Gaussian-fluctuating count/dose rates, and in-memory HV/calibration state.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -17,13 +16,8 @@ use super::device_wrapper_base::{
 };
 use super::driver::{DeviceDriver, DeviceError, DeviceInfo, HvControl};
 
-// ---------------------------------------------------------------------------
-// Cs-137 template
-// ---------------------------------------------------------------------------
-//
-// Python: `cs137temp = np.array([...]) + 1`. The `+1` guarantees every bin
-// has nonzero probability (needed by `np.random.choice`). We keep the raw
-// counts and add 1 at sample time.
+// Raw Cs-137 template counts; `+1` is added at sample time so every bin has
+// non-zero sampling probability.
 
 const CS137_RAW: [u32; 128] = [
     32, 47, 49, 68, 70, 63, 69, 69, 70, 81, 78, 64, 52, 44, 39, 35, 32, 30, 29, 28, 28, 27, 25, 19,
@@ -43,10 +37,6 @@ fn cs137_template() -> &'static [f64; 128] {
         out
     })
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -155,10 +145,6 @@ fn derive_mock_name(address: &DeviceAddress) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
-
 struct MockState {
     /// Poll-loop control flag. Set by `start()`, cleared by `stop()`.
     running: bool,
@@ -215,13 +201,22 @@ impl MockState {
     }
 }
 
-// ---------------------------------------------------------------------------
-// MockDevice
-// ---------------------------------------------------------------------------
-
 const MOCK_SUPPORTED: [SupportedSetting; 2] =
     [SupportedSetting::Calibration, SupportedSetting::HvAndAmp];
 
+/// Synthetic 1024-channel gamma-ray spectrometer implementing [`DeviceDriver`]
+/// and [`HvControl`] in memory.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::{ConnectionType, DeviceAddress, DeviceDriver, MockDevice};
+///
+/// let dev = MockDevice::new(DeviceAddress::Other("Mock-1".into()), ConnectionType::Usb);
+/// let info = dev.info();
+/// assert_eq!(info.name, "Mock-1");
+/// assert_eq!(info.channels, 1024);
+/// ```
 pub struct MockDevice {
     name: String,
     connection: ConnectionType,
@@ -230,6 +225,8 @@ pub struct MockDevice {
 }
 
 impl MockDevice {
+    /// Creates a new running [`MockDevice`] with 1024 channels and default
+    /// Cs-137 energy calibration.
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
         let channels = 1024;
         Self {
@@ -246,8 +243,6 @@ impl MockDevice {
             poisoned.into_inner()
         })
     }
-
-    // ---- Sync snapshot helpers -----------------------------------------
 
     fn snapshot_realtime(&self) -> WrappedRealTimePackage {
         let mut state = self.lock_state();

@@ -99,7 +99,8 @@ pub type UsbFdOpener =
 #[cfg(unix)]
 static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
 
-/// Register a platform USB FD opener used by `UsbLink::open` (e.g. for sandboxed or mobile hosts).
+/// Registers a platform USB FD opener used by [`UsbLink::open`] (for example,
+/// on sandboxed or mobile hosts).
 #[cfg(unix)]
 pub fn register_usb_fd_opener(opener: UsbFdOpener) {
     drop(USB_FD_OPENER.set(opener));
@@ -270,7 +271,13 @@ pub struct UsbLink {
 }
 
 impl UsbLink {
-    /// Open a connection to a matching USB device asynchronously.
+    /// Opens a USB bulk connection to the matching device asynchronously.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::NotFound`] if no matching USB device is attached,
+    /// [`LinkError::PermissionDenied`] if opening or claiming `interface_number`
+    /// is denied, or [`LinkError::Fatal`] on bus enumeration errors.
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub async fn open(
         vendor_id: u16,

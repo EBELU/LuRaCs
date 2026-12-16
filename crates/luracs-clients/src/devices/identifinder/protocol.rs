@@ -1,51 +1,68 @@
-//! IdentiFINDER R400 HTTP/SignalR protocol DTOs and stream line parser.
-//!
-//! Ported from `luracs/clients/identifinder_client/identifinder.py`.
+//! FLIR `identiFINDER` R400 HTTP/SignalR protocol DTOs and stream line parser.
 
 use serde::Deserialize;
 
+/// Default MCA channel count for the `identiFINDER` R400.
 pub const DEFAULT_CHANNELS: usize = 1024;
 
+/// HTTP endpoint paths exposed by the `identiFINDER` virtual PHA web service.
 pub mod endpoints {
+    /// REST command endpoint (`/virtualPha/api/?action=...`).
     pub const API: &str = "/virtualPha/api/";
+    /// Server-Sent Events (`SignalR`) live telemetry stream endpoint.
     pub const SIGNALR: &str = "/virtualPha/signalR";
 }
 
+/// Top-level `SignalR` JSON envelope containing a batch of message payloads.
 #[derive(Debug, Deserialize)]
 pub struct SignalRMessage {
+    /// Optional list of [`SignalRPayload`] items under the `"M"` key.
     #[serde(rename = "M")]
     pub messages: Option<Vec<SignalRPayload>>,
 }
 
+/// Single telemetry/spectrum payload delivered inside a [`SignalRMessage`].
 #[derive(Debug, Deserialize)]
 pub struct SignalRPayload {
+    /// Whether the instrument marked this payload as valid.
     #[serde(default)]
     pub success: bool,
+    /// Whether spectrum acquisition is currently running.
     #[serde(default)]
     pub running: bool,
+    /// Optional auxiliary timing, dose-rate, and count-rate metadata.
     #[serde(rename = "Misc")]
     pub misc: Option<MiscDto>,
+    /// Optional 1024-channel spectrum counts array.
     #[serde(rename = "Spectrum")]
     pub spectrum: Option<Vec<f64>>,
 }
 
+/// Miscellaneous telemetry fields attached to a [`SignalRPayload`].
 #[derive(Debug, Deserialize, Default)]
 pub struct MiscDto {
+    /// Active acquisition mode label reported by firmware.
     #[serde(rename = "AcquisitionMode")]
     pub acquisition_mode: Option<String>,
+    /// Optional instrument location string.
     #[serde(rename = "Location")]
     pub location: Option<String>,
+    /// Acquisition live time as a JSON number or unit-suffixed string (e.g. `"54.0 s"`).
     #[serde(rename = "LiveTime")]
     pub live_time: Option<serde_json::Value>,
+    /// Acquisition real time as a JSON number or unit-suffixed string.
     #[serde(rename = "RealTime")]
     pub real_time: Option<serde_json::Value>,
+    /// Dose-rate reading as a JSON number or unit-suffixed string (e.g. `"0.12 uSv/h"`).
     #[serde(rename = "DoseRate")]
     pub dose_rate: Option<serde_json::Value>,
+    /// Gamma count-rate reading as a JSON number or unit-suffixed string (e.g. `"120 cps"`).
     #[serde(rename = "GammaRate")]
     pub gamma_rate: Option<serde_json::Value>,
 }
 
-/// Parse a single SSE (`data: {...}`) or raw SignalR JSON line into all successful payloads.
+/// Parses a single SSE (`data: {...}`) or raw `SignalR` JSON line into all
+/// payloads with `success == true`.
 #[must_use]
 pub fn parse_stream_line(line: &str) -> Vec<SignalRPayload> {
     let text = line.trim();
@@ -127,7 +144,8 @@ fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
     Some((val, unit))
 }
 
-/// Parse seconds from `"54.0 s"`, `"54.0 S"`, `"1.5 min"`, `"500 ms"`, `"0.5 h"`, or a JSON number.
+/// Parses a duration in seconds from strings such as `"54.0 s"`, `"1.5 min"`,
+/// `"500 ms"`, `"0.5 h"`, or a JSON number, returning `0.0` on invalid inputs.
 #[must_use]
 pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
     match val {
@@ -151,9 +169,9 @@ pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
     }
 }
 
-/// Extract a leading floating-point value (including scientific notation) and normalize SI
-/// dose-rate units (`nSv/h`, `µSv/h`, `mSv/h`, `Sv/h`) to `µSv/h` and count-rate units
-/// (`cps`, `kcps`, `Mcps`, `cpm`) to `cps`.
+/// Extracts a leading floating-point value (including scientific notation) and
+/// normalizes SI dose-rate units (`nSv/h`, `µSv/h`, `mSv/h`, `Sv/h`) to
+/// `uSv/h` and count-rate units (`cps`, `kcps`, `Mcps`, `cpm`) to `counts/s`.
 #[must_use]
 pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
     match val {

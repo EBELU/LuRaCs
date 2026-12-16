@@ -1,34 +1,37 @@
-//! Low-level RaySID BLE Transparent UART protocol encoders, decoders, and checksums.
-//!
-//! Ported from the reversed RaySID Android app protocol (`RaysidClient`).
+//! Low-level `RaySID` BLE Transparent UART protocol encoders, decoders, and
+//! checksums.
 
 use uuid::{Uuid, uuid};
 
 use crate::driver::DeviceError;
 
+/// Microchip Transparent UART BLE GATT service UUID.
 pub const SERVICE_UUID: Uuid = uuid!("49535343-fe7d-4ae5-8fa9-9fafd205e455");
+/// BLE GATT notify characteristic UUID for incoming `RaySID` frames.
 pub const RX_UUID: Uuid = uuid!("49535343-1e4d-4bd9-ba61-23c647249616");
+/// BLE GATT write characteristic UUID for outgoing TX2 command frames.
 pub const TX_UUID: Uuid = uuid!("49535343-8841-43f4-a8d4-ecbe34729bb3");
 
+/// Number of MCA spectrum channels reported by `RaySID`.
 pub const NUM_CHANNELS: usize = 1800;
 
-/// Maximum payload bytes in a TX2 packet (total framed length = payload + 8 <= 255).
+/// Maximum payload bytes in a TX2 packet (total framed length `payload + 8 <= 255`).
 pub const MAX_TX2_PAYLOAD_LEN: usize = 247;
 
-/// RaySID spectrum energy range presets for reset (`0x10`).
+/// `RaySID` spectrum energy range presets for reset (`0x10`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EnergyRange {
-    /// 25 .. 1000 keV
+    /// Low range (`25..=1000 keV`).
     Low = 8,
-    /// 30 .. 2000 keV
+    /// Mid range (`30..=2000 keV`).
     Mid = 4,
-    /// 40 .. 3500 keV
+    /// High range (`40..=3500 keV`).
     High = 2,
 }
 
 impl EnergyRange {
-    /// Canonical setting string matching `settings_schema`.
+    /// Returns the canonical setting string matching `settings_schema`.
     #[must_use]
     pub const fn as_setting_str(self) -> &'static str {
         match self {
@@ -38,7 +41,7 @@ impl EnergyRange {
         }
     }
 
-    /// Parse a setting choice string into an `EnergyRange`.
+    /// Parses a setting choice string into an [`EnergyRange`].
     #[must_use]
     pub fn from_setting_str(s: &str) -> Option<Self> {
         match s {
@@ -49,10 +52,6 @@ impl EnergyRange {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Checksums & Packet Encoding (TX2)
-// ---------------------------------------------------------------------------
 
 fn calculate_array_crc(data: &[u8]) -> u32 {
     let mut crc = 0u32;
@@ -70,10 +69,12 @@ fn crc2(data: &[u8]) -> u8 {
     data.iter().fold(0u8, |acc, &b| acc ^ b)
 }
 
-/// Build a TX2-framed RaySID command packet:
-/// `[0xFF][crc2][0xEE][crc1: u32 BE][data...][total_len: u8]`
+/// Builds a TX2-framed `RaySID` command packet:
+/// `[0xFF][crc2][0xEE][crc1: u32 BE][data...][total_len: u8]`.
 ///
-/// Returns `Err(DeviceError::Protocol(_))` if `data.len() > MAX_TX2_PAYLOAD_LEN` (247).
+/// # Errors
+///
+/// Returns [`DeviceError::Protocol`] if `data.len() > MAX_TX2_PAYLOAD_LEN` (`247`).
 pub fn build_tx2_packet(data: &[u8]) -> Result<Vec<u8>, DeviceError> {
     if data.len() > MAX_TX2_PAYLOAD_LEN {
         return Err(DeviceError::Protocol(format!(
@@ -99,7 +100,7 @@ pub fn build_tx2_packet(data: &[u8]) -> Result<Vec<u8>, DeviceError> {
     Ok(pkt)
 }
 
-/// Build a keepalive/tab ping command (`0x12`).
+/// Builds a keepalive/tab ping command (`0x12`).
 #[must_use]
 pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
     let mut data = Vec::with_capacity(6);
@@ -109,7 +110,7 @@ pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
     data
 }
 
-/// Build a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
+/// Builds a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
 #[must_use]
 pub fn build_spectrum_request(start_ch: u16, end_ch: u16) -> Vec<u8> {
     let end_excl = end_ch.saturating_add(1);
@@ -120,17 +121,13 @@ pub fn build_spectrum_request(start_ch: u16, end_ch: u16) -> Vec<u8> {
     data
 }
 
-/// Build a spectrum reset + energy range command (`0x10`).
+/// Builds a spectrum reset and energy range command (`0x10`).
 #[must_use]
 pub const fn build_reset_packet(range: EnergyRange) -> [u8; 2] {
     [0x10, range as u8]
 }
 
-// ---------------------------------------------------------------------------
-// Checksums & Packet Decoding (RX)
-// ---------------------------------------------------------------------------
-
-/// 24-bit XOR checksum over 3-byte big-endian words.
+/// Computes the 24-bit XOR checksum over 3-byte big-endian words.
 #[must_use]
 pub fn checksum_decode(data: &[u8]) -> u32 {
     let mut out = 0u32;
@@ -143,7 +140,7 @@ pub fn checksum_decode(data: &[u8]) -> u32 {
     out & 0x00FF_FFFF
 }
 
-/// Verify 24-bit spectrum packet checksum (last 3 bytes LE).
+/// Verifies a 24-bit spectrum packet checksum (last 3 bytes little-endian).
 #[must_use]
 pub fn verify_spectrum_checksum(packet: &[u8]) -> bool {
     if packet.len() < 6 {
@@ -155,7 +152,8 @@ pub fn verify_spectrum_checksum(packet: &[u8]) -> bool {
     checksum_decode(payload) == expected
 }
 
-/// Verify CPS packet checksum (`packet[1..len-4]` top 16 bits match `[len-3, len-4]`).
+/// Verifies a CPS packet checksum (`packet[1..len-4]` top 16 bits match
+/// `[len-3, len-4]`).
 #[must_use]
 pub fn verify_cps_checksum(packet: &[u8]) -> bool {
     if packet.len() < 6 {
@@ -176,13 +174,17 @@ fn unpack_value(v: u16) -> f64 {
     res * 10.0_f64.powi(mult10 as i32)
 }
 
+/// Decoded real-time count rate and dose rate from a `0x17` packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedCps {
+    /// Gamma count rate in `counts/s`.
     pub cps: f64,
+    /// Ambient dose-equivalent rate in `uSv/h`.
     pub dose_rate: f64,
 }
 
-/// Decode a `0x17` CPS / Dose Rate packet.
+/// Decodes a `0x17` CPS and dose-rate packet, returning `None` on overload or
+/// missing fields.
 #[must_use]
 pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
     if data.len() >= 15 && data[14] > 1 {
@@ -215,17 +217,24 @@ pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
     })
 }
 
+/// Decoded hardware status fields from a `0x02` packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedStatus {
+    /// Battery state of charge in percent (`0..=100`).
     pub battery: u8,
+    /// Detector temperature in `°C`.
     pub temperature: f64,
+    /// Whether the battery is currently charging.
     pub charging: bool,
+    /// Whether the temperature sensor reports an in-range reading.
     pub temp_ok: bool,
+    /// Whether any spectrum channel has saturated.
     pub channel_full: bool,
+    /// Cumulative UART framing error counter reported by firmware.
     pub uart_errors: u16,
 }
 
-/// Decode a `0x02` status packet.
+/// Decodes a `0x02` status packet.
 #[must_use]
 pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
     if data.len() < 14 {
@@ -250,15 +259,20 @@ pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
     })
 }
 
+/// Decoded spectrum metadata from a `0x01` packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedMeta {
+    /// Total accumulated spectrum counts.
     pub counts: u32,
+    /// Spectrum acquisition uptime in seconds (`1/12 s` firmware ticks).
     pub uptime_secs: f64,
+    /// Accumulated energy sum reported by firmware.
     pub energy: u32,
+    /// Overflow counts above the active energy range.
     pub high_energy_counts: u32,
 }
 
-/// Decode a `0x01` spectrum metadata packet.
+/// Decodes a `0x01` spectrum metadata packet.
 #[must_use]
 pub fn decode_meta_packet(data: &[u8]) -> Option<DecodedMeta> {
     if data.len() < 17 {
@@ -279,14 +293,19 @@ pub fn decode_meta_packet(data: &[u8]) -> Option<DecodedMeta> {
     })
 }
 
+/// Decoded contiguous range of spectrum channels from a `0x30`/`0x31`/`0x32`
+/// compressed packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedSpectrumChunk {
+    /// Inclusive starting channel index.
     pub start_ch: usize,
+    /// Exclusive ending channel index.
     pub end_ch: usize,
+    /// Decoded channel counts for `start_ch..end_ch`.
     pub values: Vec<f64>,
 }
 
-/// Decode a `0x30`, `0x31`, or `0x32` compressed spectrum chunk packet.
+/// Decodes a `0x30`, `0x31`, or `0x32` compressed spectrum chunk packet.
 pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     if data.len() < 7 {
         return None;
@@ -483,13 +502,18 @@ impl SpectrumDecodeState<'_> {
     }
 }
 
-/// Accumulates 1,800-channel spectrum chunks and metadata from RaySID.
+/// Accumulates 1,800-channel spectrum chunks and metadata from `RaySID`.
 #[derive(Debug, Clone)]
 pub struct SpectrumAccumulator {
+    /// Per-channel counts buffer of length [`NUM_CHANNELS`].
     pub spectrum: Vec<f64>,
+    /// Latest total count metadata from `0x01` packets.
     pub counts: u32,
+    /// Latest acquisition uptime in seconds from `0x01` packets.
     pub uptime_secs: f64,
+    /// Latest accumulated energy sum from `0x01` packets.
     pub energy: u32,
+    /// Latest high-energy overflow counts from `0x01` packets.
     pub high_energy_counts: u32,
 }
 
@@ -500,6 +524,8 @@ impl Default for SpectrumAccumulator {
 }
 
 impl SpectrumAccumulator {
+    /// Creates a zero-initialized [`SpectrumAccumulator`] with [`NUM_CHANNELS`]
+    /// channels.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -511,6 +537,7 @@ impl SpectrumAccumulator {
         }
     }
 
+    /// Zeroes all spectrum channels and metadata counters.
     pub fn reset(&mut self) {
         self.spectrum.fill(0.0);
         self.counts = 0;
@@ -519,6 +546,7 @@ impl SpectrumAccumulator {
         self.high_energy_counts = 0;
     }
 
+    /// Copies a decoded [`DecodedSpectrumChunk`] into the accumulator buffer.
     pub fn insert(&mut self, chunk: &DecodedSpectrumChunk) {
         if (chunk.start_ch == 0 && chunk.end_ch == 0) || chunk.start_ch >= self.spectrum.len() {
             return;
@@ -528,6 +556,7 @@ impl SpectrumAccumulator {
         self.spectrum[chunk.start_ch..chunk.start_ch + len].copy_from_slice(&chunk.values[..len]);
     }
 
+    /// Updates spectrum metadata counters from a decoded `0x01` packet.
     pub const fn update_meta(&mut self, meta: &DecodedMeta) {
         self.counts = meta.counts;
         self.uptime_secs = meta.uptime_secs;

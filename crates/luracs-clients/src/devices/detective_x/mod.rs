@@ -13,8 +13,9 @@ pub use protocol::DEFAULT_PORT;
 
 use crate::driver::{DeviceDriver, DeviceError};
 
-/// Normalize a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
-/// or `"http://192.168.1.10:8080"`) into a base URL (`"http://..."`).
+/// Normalizes a user-supplied address (for example, `"192.168.1.10"`,
+/// `"localhost:8000"`, or `"http://192.168.1.10:8080/"`) into a base URL
+/// without a trailing slash (`"http://..."`).
 #[must_use]
 pub fn normalize_base_url(address: &str) -> String {
     let trimmed = address.trim().trim_end_matches('/');
@@ -25,7 +26,13 @@ pub fn normalize_base_url(address: &str) -> String {
     }
 }
 
-/// Connect to an ORTEC Detective X instrument over HTTP.
+/// Connects to an ORTEC Detective X instrument over HTTP, fetches calibration,
+/// and starts acquisition.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if building the HTTP client fails, the instrument is
+/// unreachable, calibration cannot be decoded, or starting acquisition fails.
 pub async fn connect_network(
     address: &str,
     use_gps: bool,

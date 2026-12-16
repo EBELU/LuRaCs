@@ -1,4 +1,5 @@
-//! High-level `DeviceDriver` and `HvControl` implementation for ORTEC digiDART.
+//! High-level [`DeviceDriver`] and [`HvControl`] implementation for ORTEC
+//! `digiDART`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,7 +33,7 @@ struct CachedSpectrum {
     fetched_at: Instant,
 }
 
-/// ORTEC digiDART protocol driver.
+/// ORTEC `digiDART` protocol driver.
 pub struct DigiDartDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
@@ -45,7 +46,7 @@ pub struct DigiDartDriver {
 }
 
 impl DigiDartDriver {
-    /// Construct a new digiDART driver wrapping an active `DeviceLink`.
+    /// Constructs a new `digiDART` driver wrapping an active [`DeviceLink`].
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
             link,
@@ -59,6 +60,7 @@ impl DigiDartDriver {
         }
     }
 
+    /// Returns the shared [`DeviceLink`] backing this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link

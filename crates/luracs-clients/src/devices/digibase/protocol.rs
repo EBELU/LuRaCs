@@ -1,6 +1,5 @@
-//! Low-level ORTEC/AMETEK digiBase protocol framing and 640-bit status register.
-//!
-//! Ported from `luracs/clients/digibase_client/digibase.py`.
+//! Low-level ORTEC/AMETEK `digiBase` protocol framing and 640-bit status
+//! register.
 
 use std::time::{Duration, Instant};
 
@@ -9,25 +8,30 @@ use crate::link::{DeviceLink, LinkError};
 
 /// USB Vendor ID for ORTEC/AMETEK instruments.
 pub const VENDOR_ID: u16 = 0x0A2D;
-/// USB Product ID for standard digiBase.
+/// USB Product ID for standard `digiBase`.
 pub const PRODUCT_ID_STD: u16 = 0x0013;
-/// USB Product ID for digiBase-RH.
+/// USB Product ID for `digiBase-RH`.
 pub const PRODUCT_ID_RH: u16 = 0x001F;
-/// Standard USB endpoints for digiBase (non-RH).
+/// USB bulk OUT endpoint for standard `digiBase` (non-RH).
 pub const STD_OUT_ENDPOINT: u8 = 0x02;
+/// USB bulk IN endpoint for standard `digiBase` (non-RH).
 pub const STD_IN_ENDPOINT: u8 = 0x82;
-/// Normal-operation USB endpoints for digiBase-RH.
+/// USB bulk OUT endpoint for `digiBase-RH` in normal operation.
 pub const RH_OUT_ENDPOINT: u8 = 0x08;
+/// USB bulk IN endpoint for `digiBase-RH` in normal operation.
 pub const RH_IN_ENDPOINT: u8 = 0x82;
 
+/// Number of MCA spectrum channels reported by `digiBase`.
 pub const NUM_CHANNELS: usize = 1024;
+/// Byte length of the 640-bit hardware status/control register.
 pub const STATUS_REG_BYTES: usize = 80;
+/// Byte length of the 1024-channel `u32` spectrum payload.
 pub const SPECTRUM_BYTES: usize = NUM_CHANNELS * 4;
 /// Maximum HV setpoint supported by the 1.25 V DAC steps (`959 * 1.25 V = 1198.75 V`).
 pub const MAX_HV_VOLTS: f64 = 1198.75;
-/// Minimum fine gain supported by digiBase hardware.
+/// Minimum fine gain supported by `digiBase` hardware.
 pub const FINE_GAIN_MIN: f64 = 0.25;
-/// Exclusive upper bound on fine gain supported by digiBase hardware.
+/// Exclusive upper bound on fine gain supported by `digiBase` hardware.
 pub const FINE_GAIN_MAX: f64 = 2.0;
 /// Short timeout used when reading optional USB acknowledgment bytes.
 pub const ACK_TIMEOUT: Duration = Duration::from_millis(50);
@@ -36,12 +40,16 @@ pub const ACK_TIMEOUT: Duration = Duration::from_millis(50);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ExtGateMode {
+    /// External gating disabled.
     Off = 0,
+    /// Coincidence gating mode.
     Coincidence = 1,
+    /// External gate enabled.
     Enabled = 3,
 }
 
-/// 640-bit (80-byte, little-endian) digiBase hardware control/status register.
+/// 640-bit (80-byte, little-endian) `digiBase` hardware control and status
+/// register.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusRegister {
     bytes: [u8; STATUS_REG_BYTES],
@@ -56,7 +64,11 @@ impl Default for StatusRegister {
 }
 
 impl StatusRegister {
-    /// Construct from an 80-byte little-endian slice.
+    /// Constructs a [`StatusRegister`] from an 80-byte little-endian slice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `data.len() < STATUS_REG_BYTES`.
     pub fn from_slice(data: &[u8]) -> Result<Self, DeviceError> {
         if data.len() < STATUS_REG_BYTES {
             return Err(DeviceError::Protocol(format!(
@@ -69,12 +81,13 @@ impl StatusRegister {
         Ok(Self { bytes })
     }
 
+    /// Returns the raw 80-byte little-endian register image.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; STATUS_REG_BYTES] {
         &self.bytes
     }
 
-    /// Read a single bit at `idx` (`0..640`).
+    /// Reads a single bit at `idx` (`0..640`), returning `false` if out of bounds.
     #[must_use]
     pub const fn get_bit(&self, idx: usize) -> bool {
         debug_assert!(idx < 640);
@@ -86,7 +99,7 @@ impl StatusRegister {
         ((self.bytes[byte_idx] >> bit_idx) & 1) != 0
     }
 
-    /// Set a single bit at `idx` (`0..640`).
+    /// Sets a single bit at `idx` (`0..640`), ignoring out-of-bounds indices.
     pub const fn set_bit(&mut self, idx: usize, val: bool) {
         debug_assert!(idx < 640);
         if idx >= STATUS_REG_BYTES * 8 {
@@ -101,7 +114,7 @@ impl StatusRegister {
         }
     }
 
-    /// Read an unsigned integer from bit range `[start..stop)` (up to 32 bits).
+    /// Reads an unsigned integer from bit range `[start..stop)` (up to 32 bits).
     #[must_use]
     pub fn get_bits(&self, start: usize, stop: usize) -> u32 {
         debug_assert!(start < stop && stop <= 640 && (stop - start) <= 32);
@@ -117,7 +130,7 @@ impl StatusRegister {
         out
     }
 
-    /// Write an unsigned integer into bit range `[start..stop)` (up to 32 bits).
+    /// Writes an unsigned integer into bit range `[start..stop)` (up to 32 bits).
     pub fn set_bits(&mut self, start: usize, stop: usize, val: u32) {
         debug_assert!(start < stop && stop <= 640 && (stop - start) <= 32);
         if start >= stop || stop > STATUS_REG_BYTES * 8 || (stop - start) > 32 {
@@ -128,45 +141,53 @@ impl StatusRegister {
         }
     }
 
-    // ---- Typed register fields ----
-
+    /// Returns whether spectrum acquisition is currently enabled (bit `1`).
     #[must_use]
     pub const fn acq_running(&self) -> bool {
         self.get_bit(1)
     }
 
+    /// Enables or disables spectrum acquisition (bit `1`).
     pub const fn set_acq_running(&mut self, running: bool) {
         self.set_bit(1, running);
     }
 
+    /// Returns whether high-voltage bias output is enabled (bit `6`).
     #[must_use]
     pub const fn hv_enabled(&self) -> bool {
         self.get_bit(6)
     }
 
+    /// Enables or disables high-voltage bias output (bit `6`).
     pub const fn set_hv_enabled(&mut self, enabled: bool) {
         self.set_bit(6, enabled);
     }
 
-    /// Acquisition livetime in seconds (20 ms / 50 Hz ticks).
+    /// Returns acquisition live time in seconds (`20 ms` / `50 Hz` ticks).
     #[must_use]
     pub fn livetime_secs(&self) -> f64 {
         f64::from(self.get_bits(224, 256)) / 50.0
     }
 
-    /// Acquisition realtime in seconds (20 ms / 50 Hz ticks).
+    /// Returns acquisition real time in seconds (`20 ms` / `50 Hz` ticks).
     #[must_use]
     pub fn realtime_secs(&self) -> f64 {
         f64::from(self.get_bits(288, 320)) / 50.0
     }
 
-    /// HV setpoint in Volts (1.25 V increments).
+    /// Returns the HV target setpoint in volts (`1.25 V` increments).
     #[must_use]
     pub fn hv_target(&self) -> f64 {
         f64::from(self.get_bits(336, 352)) * 1.25
     }
 
-    /// Set HV target in Volts (must be in `0.0..=1198.75`, rounded to 1.25 V steps).
+    /// Sets the HV target setpoint in volts (`0.0..=1198.75`, rounded to
+    /// `1.25 V` steps).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `volts` is non-finite or outside
+    /// `[0.0, MAX_HV_VOLTS]`.
     pub fn set_hv_target(&mut self, volts: f64) -> Result<(), DeviceError> {
         if !volts.is_finite() || !(0.0..=MAX_HV_VOLTS).contains(&volts) {
             return Err(DeviceError::Protocol(format!(
@@ -178,7 +199,7 @@ impl StatusRegister {
         Ok(())
     }
 
-    /// HV ADC readback in Volts (call after toggling bit 610).
+    /// Returns the measured HV ADC readback in volts (after toggling bit `610`).
     #[must_use]
     pub fn hv_readback(&self) -> f64 {
         let low = self.get_bits(24, 32);
@@ -186,18 +207,18 @@ impl StatusRegister {
         f64::from(low | (high << 8)) * 1.25
     }
 
-    /// Lower-level discriminator (bits `170..180`).
+    /// Returns the lower-level discriminator threshold (bits `170..180`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
     /// These bit offsets were inherited verbatim from upstream `physkael/digiBase`;
-    /// do NOT alter them without verifying against physical digiBase hardware.
+    /// do NOT alter them without verifying against physical `digiBase` hardware.
     #[must_use]
     pub fn lld(&self) -> u32 {
         self.get_bits(170, 180)
     }
 
-    /// Set lower-level discriminator (bits `170..180`).
+    /// Sets the lower-level discriminator threshold (bits `170..180`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
@@ -207,7 +228,7 @@ impl StatusRegister {
         self.set_bits(170, 180, val & 0x3FF);
     }
 
-    /// Upper-level discriminator (bits `176..192`).
+    /// Returns the upper-level discriminator threshold (bits `176..192`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
@@ -218,7 +239,7 @@ impl StatusRegister {
         self.get_bits(176, 192)
     }
 
-    /// Set upper-level discriminator (bits `176..192`).
+    /// Sets the upper-level discriminator threshold (bits `176..192`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
@@ -228,11 +249,18 @@ impl StatusRegister {
         self.set_bits(176, 192, val & 0xFFFF);
     }
 
+    /// Returns the active amplifier fine-gain multiplier (bits `96..128`).
     #[must_use]
     pub fn fine_gain(&self) -> f64 {
         f64::from(self.get_bits(96, 128)) / f64::from(0x0040_0000u32)
     }
 
+    /// Sets the target amplifier fine-gain multiplier in `[0.25, 2.0)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `val` is non-finite or outside
+    /// `[FINE_GAIN_MIN, FINE_GAIN_MAX)`.
     pub fn set_fine_gain(&mut self, val: f64) -> Result<(), DeviceError> {
         if !val.is_finite() || !(FINE_GAIN_MIN..FINE_GAIN_MAX).contains(&val) {
             return Err(DeviceError::Protocol(format!(
@@ -245,11 +273,13 @@ impl StatusRegister {
     }
 }
 
-// ---------------------------------------------------------------------------
-// USB Command Helpers
-// ---------------------------------------------------------------------------
-
-/// Send a command and read at least `expected_len` bytes across one or more `recv` calls.
+/// Sends a command and reads at least `expected_len` bytes across one or more
+/// [`DeviceLink::recv`] calls.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on send/receive failure or if `timeout`
+/// elapses before `expected_len` bytes arrive.
 pub async fn send_and_read(
     link: &dyn DeviceLink,
     cmd: &[u8],
@@ -277,7 +307,12 @@ pub async fn send_and_read(
     Ok(buf)
 }
 
-/// Read the 80-byte status register (`0x01`).
+/// Reads the 80-byte status register (`0x01`).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on USB transfer failure or timeout, or
+/// [`DeviceError::Protocol`] if the reply is shorter than 80 bytes.
 pub async fn read_status_register(
     link: &dyn DeviceLink,
     timeout: Duration,
@@ -286,7 +321,12 @@ pub async fn read_status_register(
     StatusRegister::from_slice(&data)
 }
 
-/// Write the 80-byte status register (`0x00` + 80 bytes).
+/// Writes the 80-byte status register (`0x00` followed by 80 bytes).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] if sending fails or reading the optional
+/// acknowledgment fails with a non-timeout transport error.
 pub async fn write_status_register(
     link: &dyn DeviceLink,
     reg: &StatusRegister,
@@ -304,7 +344,12 @@ pub async fn write_status_register(
     }
 }
 
-/// Clear the 1024-channel spectrum (`0x02` + 4096 zero bytes).
+/// Clears the 1024-channel spectrum (`0x02` followed by 4096 zero bytes).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] if sending fails or reading the optional
+/// acknowledgment fails with a non-timeout transport error.
 pub async fn clear_spectrum(link: &dyn DeviceLink, timeout: Duration) -> Result<(), DeviceError> {
     let mut pkt = vec![0u8; 1 + SPECTRUM_BYTES];
     pkt[0] = 0x02;
@@ -315,7 +360,12 @@ pub async fn clear_spectrum(link: &dyn DeviceLink, timeout: Duration) -> Result<
     }
 }
 
-/// Read the 1024-channel spectrum (`0x80`), returning counts as `Vec<f64>`.
+/// Reads the 1024-channel spectrum (`0x80`), returning counts as `Vec<f64>`.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on USB transfer failure or timeout, or
+/// [`DeviceError::Protocol`] if fewer than [`SPECTRUM_BYTES`] bytes arrive.
 pub async fn read_spectrum_counts(
     link: &dyn DeviceLink,
     timeout: Duration,
