@@ -60,7 +60,7 @@ pub enum CalibrationError {
 }
 
 /// Convenience result alias for [`CalibrationError`].
-pub type CalibrationnResult<T> = std::result::Result<T, CalibrationError>;
+pub type EnergyCalibrationResult<T> = std::result::Result<T, CalibrationError>;
 
 /// Output of a polynomial energy-axis calibration.
 #[derive(Debug, Clone)]
@@ -127,7 +127,7 @@ pub fn calibrate_x_axis(
     polynomial_degree: usize,
     axis_len: usize,
     current_x_axis: Option<&[f64]>,
-) -> CalibrationnResult<CalibrationResult> {
+) -> EnergyCalibrationResult<CalibrationResult> {
     calibrate_x_axis_with_uncertainties(
         ref_channel_points,
         ref_energy_points,
@@ -163,7 +163,7 @@ pub fn calibrate_x_axis_with_uncertainties(
     polynomial_degree: usize,
     axis_len: usize,
     current_x_axis: Option<&[f64]>,
-) -> CalibrationnResult<CalibrationResult> {
+) -> EnergyCalibrationResult<CalibrationResult> {
     if ref_channel_points.len() != ref_energy_points.len() {
         return Err(CalibrationError::LengthMismatch {
             channels: ref_channel_points.len(),

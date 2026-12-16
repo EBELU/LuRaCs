@@ -8,7 +8,7 @@ use super::ml_em::{FWHM_C, MlEmOptions, ml_em};
 
 #[inline]
 fn get_sigma(k: f64, energy: f64) -> f64 {
-    k * energy.sqrt() * energy / FWHM_C
+    k * energy.sqrt() / FWHM_C
 }
 
 /// Build a row-normalized Gaussian response matrix.
@@ -83,7 +83,8 @@ fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatri
 /// Performs Richardson–Lucy deconvolution using an energy-dependent Gaussian PSF.
 ///
 /// Builds a sparse Gaussian response matrix truncated at `±5 sigma` with
-/// `sigma(E) = k * E^(3/2) / FWHM_C`, then delegates to [`ml_em`].
+/// `sigma(E) = k * sqrt(E) / FWHM_C` (from `FWHM(E) / E = k / sqrt(E)`),
+/// then delegates to [`ml_em`].
 ///
 /// # Panics
 ///
@@ -163,5 +164,12 @@ mod tests {
             &MlEmOptions { iterations: 2 },
         );
         assert_eq!(deconv_big.len(), n_big);
+    }
+
+    #[test]
+    fn get_sigma_follows_sqrt_energy_resolution_model() {
+        // For R(E) = k / sqrt(E), FWHM(E) = k * sqrt(E), so sigma(E) = k * sqrt(E) / FWHM_C.
+        let s = get_sigma(FWHM_C, 100.0);
+        assert!((s - 10.0).abs() < 1e-12, "expected 10.0, got {s}");
     }
 }

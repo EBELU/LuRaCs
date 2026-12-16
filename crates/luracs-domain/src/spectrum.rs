@@ -176,8 +176,11 @@ impl Spectrum {
             Array1::from_iter((0..self.channels).map(|i| polyval(&coefficients, i as f64)));
 
         let len = coefficients.len();
-        self.calibrated =
-            !(len >= 2 && coefficients[len - 1] == 0.0 && coefficients[len - 2] == 1.0);
+        let is_identity = len >= 2
+            && coefficients[len - 1] == 0.0
+            && coefficients[len - 2] == 1.0
+            && coefficients[..len - 2].iter().all(|&c| c == 0.0);
+        self.calibrated = !is_identity;
         self.calibration_coefficients = Some(coefficients);
     }
 
@@ -502,5 +505,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn apply_calibration_detects_higher_degree_non_identity() {
+        let mut spec = Spectrum::new(8, "QuadCal");
+        spec.apply_calibration(vec![0.01, 1.0, 0.0]);
+        assert!(spec.calibrated);
+
+        spec.apply_calibration(vec![0.0, 1.0, 0.0]);
+        assert!(!spec.calibrated);
+
+        spec.apply_calibration(vec![1.0, 0.0]);
+        assert!(!spec.calibrated);
     }
 }
