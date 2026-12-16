@@ -1,7 +1,7 @@
-//! High-level `DeviceDriver` implementation for the IdentiFINDER R400.
+//! [`DeviceDriver`] implementation for the FLIR `identiFINDER` R400.
 //!
-//! Uses `reqwest` for `/virtualPha/api/` commands and a background SSE/SignalR
-//! stream task on `/virtualPha/signalR` for live spectrum and telemetry updates.
+//! Sends `/virtualPha/api/` commands via [`HttpLink`] and consumes live telemetry
+//! and spectra from a background `/virtualPha/signalR` SSE stream task.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,12 +20,12 @@ use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, compute_dead_time_pct
 use crate::link::{LinkError, ReconnectPolicy};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+// NOTE: Cap the incomplete SSE line buffer at 1 MiB to guard against unbounded growth
+// if the instrument sends malformed chunks without a newline terminator.
 const MAX_SSE_LINE_BUF_BYTES: usize = 1024 * 1024;
 const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
-// 1 MiB
-
-/// IdentiFINDER R400 protocol driver.
+/// FLIR `identiFINDER` R400 protocol driver backed by [`HttpLink`] and a `SignalR` SSE stream.
 pub struct IdentifinderDriver {
     link: Arc<HttpLink>,
     stream_client: reqwest::Client,
@@ -85,6 +85,7 @@ fn apply_payload(
 }
 
 impl IdentifinderDriver {
+    /// Returns the base URL of the instrument HTTP interface.
     #[must_use]
     pub fn base_url(&self) -> &str {
         self.link.base_url()
@@ -102,7 +103,13 @@ impl IdentifinderDriver {
         Ok(())
     }
 
-    /// Execute a `/virtualPha/api/?action=<action>` command.
+    /// Executes a `/virtualPha/api/?action=<action>` command and returns its JSON response.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if the URL or JSON payload is invalid,
+    /// [`DeviceError::Hardware`] if the instrument returns `"success": false` or a non-5xx HTTP error,
+    /// or [`DeviceError::Link`] on network/timeout errors.
     pub async fn command(&self, action: &str) -> Result<serde_json::Value, DeviceError> {
         let mut url = reqwest::Url::parse(&format!("{}{}", self.link.base_url(), endpoints::API))
             .map_err(|err| DeviceError::Protocol(format!("Invalid API URL: {err}")))?;
@@ -137,11 +144,16 @@ impl IdentifinderDriver {
             .unwrap_or_default()
             .as_secs_f64()
     }
+    /// Triggers onboard nuclide identification via `action=Identify`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by [`Self::command`].
     pub async fn identify_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Identify").await
     }
 
-    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
+    /// Returns the shared [`HttpLink`] owned by this driver for supervision by [`DeviceRunner`](crate::runner::DeviceRunner).
     #[must_use]
     pub const fn link(&self) -> &Arc<HttpLink> {
         &self.link
@@ -164,7 +176,11 @@ impl IdentifinderDriver {
         }
     }
 
-    /// Construct a new IdentiFINDER R400 driver targeting `base_url` (e.g. `"http://192.168.154.141"`).
+    /// Constructs a new `identiFINDER` R400 driver targeting `base_url` (e.g. `"http://192.168.154.141"`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Link`] if constructing either HTTP client fails.
     pub fn new(
         base_url: impl Into<String>,
         device_name: impl Into<String>,
@@ -177,10 +193,15 @@ impl IdentifinderDriver {
         )?);
         Self::with_link(link, device_name)
     }
+    /// Saves the current spectrum on the instrument via `action=Save`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by [`Self::command`].
     pub async fn save_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Save").await
     }
-    /// Start the background SSE/SignalR stream task if not already running.
+    /// Starts the background SSE/SignalR stream task if not already running cleanly.
     pub fn start_stream(&self) {
         let mut guard = self
             .stream_task
@@ -201,6 +222,8 @@ impl IdentifinderDriver {
             existing.abort();
         }
 
+        // INVARIANT: Bump `stream_gen` on every restart/stop so a previously aborted SSE task
+        // finishing concurrently cannot overwrite `stream_error` for the newer generation.
         let my_gen = self
             .stream_gen
             .fetch_add(1, Ordering::SeqCst)
@@ -315,7 +338,7 @@ impl IdentifinderDriver {
         *guard = Some(handle);
         drop(guard);
     }
-    /// Stop the background SSE/SignalR stream task.
+    /// Stops and aborts the background SSE/SignalR stream task.
     pub fn stop_stream(&self) {
         self.stream_gen.fetch_add(1, Ordering::SeqCst);
         let handle = self
@@ -328,7 +351,11 @@ impl IdentifinderDriver {
         }
     }
 
-    /// Construct a new IdentiFINDER R400 driver backed by an existing shared [`HttpLink`].
+    /// Constructs a new `identiFINDER` R400 driver backed by an existing shared [`HttpLink`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Link`] if building the long-lived SSE `reqwest::Client` fails.
     pub fn with_link(
         link: Arc<HttpLink>,
         device_name: impl Into<String>,

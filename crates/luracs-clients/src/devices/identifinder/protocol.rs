@@ -1,41 +1,54 @@
-//! IdentiFINDER R400 HTTP/SignalR protocol DTOs and stream line parser.
-//!
-//! Ported from `luracs/clients/identifinder_client/identifinder.py`.
+//! FLIR `identiFINDER` R400 HTTP/SignalR DTOs and SSE stream line parser.
 
 use serde::Deserialize;
 
+/// Default MCA channel count for the `identiFINDER` R400.
 pub const DEFAULT_CHANNELS: usize = 1024;
 
+/// Miscellaneous telemetry fields embedded in a [`SignalRPayload`].
 #[derive(Debug, Deserialize, Default)]
 pub struct MiscDto {
+    /// Current acquisition mode string (e.g. `"Finder"`, `"Ident"`).
     #[serde(rename = "AcquisitionMode")]
     pub acquisition_mode: Option<String>,
+    /// Optional instrument location label.
     #[serde(rename = "Location")]
     pub location: Option<String>,
+    /// Live acquisition time as a JSON number or unit-suffixed string (e.g. `"54.0 s"`).
     #[serde(rename = "LiveTime")]
     pub live_time: Option<serde_json::Value>,
+    /// Real acquisition time as a JSON number or unit-suffixed string.
     #[serde(rename = "RealTime")]
     pub real_time: Option<serde_json::Value>,
+    /// Dose rate as a JSON number or unit-suffixed string (e.g. `"0.12 µSv/h"`).
     #[serde(rename = "DoseRate")]
     pub dose_rate: Option<serde_json::Value>,
+    /// Gamma count rate as a JSON number or unit-suffixed string (e.g. `"1.5 kcps"`).
     #[serde(rename = "GammaRate")]
     pub gamma_rate: Option<serde_json::Value>,
 }
 
+/// `SignalR` message envelope containing zero or more [`SignalRPayload`] entries.
 #[derive(Debug, Deserialize)]
 pub struct SignalRMessage {
+    /// Array of hub message payloads (`"M"`).
     #[serde(rename = "M")]
     pub messages: Option<Vec<SignalRPayload>>,
 }
 
+/// Single telemetry/spectrum payload inside a [`SignalRMessage`].
 #[derive(Debug, Deserialize)]
 pub struct SignalRPayload {
+    /// Whether the instrument marked this payload as valid.
     #[serde(default)]
     pub success: bool,
+    /// Whether spectrum acquisition is currently running.
     #[serde(default)]
     pub running: bool,
+    /// Optional real-time and timing metadata.
     #[serde(rename = "Misc")]
     pub misc: Option<MiscDto>,
+    /// Optional 1024-channel gamma spectrum counts.
     #[serde(rename = "Spectrum")]
     pub spectrum: Option<Vec<f64>>,
 }
@@ -95,9 +108,8 @@ fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
     Some((val, unit))
 }
 
-/// Extract a leading floating-point value (including scientific notation) and normalize SI
-/// dose-rate units (`nSv/h`, `µSv/h`, `mSv/h`, `Sv/h`) to `µSv/h` and count-rate units
-/// (`cps`, `kcps`, `Mcps`, `cpm`) to `cps`.
+/// Extracts a leading floating-point value and normalizes SI dose-rate units (`nSv/h`,
+/// `µSv/h`, `mSv/h`, `Sv/h`) to `µSv/h` and count-rate units (`cps`, `kcps`, `Mcps`, `cpm`) to `cps`.
 #[must_use]
 pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
     match val {
@@ -124,7 +136,7 @@ pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
     }
 }
 
-/// Parse seconds from `"54.0 s"`, `"54.0 S"`, `"1.5 min"`, `"500 ms"`, `"0.5 h"`, or a JSON number.
+/// Parses a duration in seconds from `"54.0 s"`, `"1.5 min"`, `"500 ms"`, `"0.5 h"`, or a JSON number.
 #[must_use]
 pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
     match val {
@@ -148,7 +160,7 @@ pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
     }
 }
 
-/// Parse a single SSE (`data: {...}`) or raw SignalR JSON line into all successful payloads.
+/// Parses a single SSE (`data: {...}`) or raw `SignalR` JSON line into all successful [`SignalRPayload`]s.
 #[must_use]
 pub fn parse_stream_line(line: &str) -> Vec<SignalRPayload> {
     let text = line.trim();
@@ -175,7 +187,10 @@ pub fn parse_stream_line(line: &str) -> Vec<SignalRPayload> {
         .collect()
 }
 
+/// HTTP endpoint paths for the `identiFINDER` R400 virtual PHA interface.
 pub mod endpoints {
+    /// Command endpoint accepting `?action=<Start|Stop|Clear|Identify|Save>`.
     pub const API: &str = "/virtualPha/api/";
+    /// Server-Sent Events / `SignalR` telemetry stream endpoint.
     pub const SIGNALR: &str = "/virtualPha/signalR";
 }

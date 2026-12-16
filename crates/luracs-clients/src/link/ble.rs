@@ -1,7 +1,7 @@
-//! Bluetooth Low Energy (BLE) link implemented using native async `btleplug`.
+//! Native async Bluetooth Low Energy (BLE) GATT transport link backed by `btleplug`.
 //!
-//! Applies composable reconnection policies (`ReconnectPolicy`) with backoff
-//! and termination limits.
+//! Supports pluggable platform backends ([`BleBackend`]), MTU-safe write chunking,
+//! and composable [`ReconnectPolicy`] backoff with cooperative cancellation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -24,13 +24,20 @@ use crate::runner::CancelToken;
 
 static CUSTOM_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
 
+// NOTE: Default BLE 4.0 ATT MTU is 23 bytes (20-byte payload after 3-byte ATT header);
+// 18 bytes leaves a 2-byte margin for legacy detector GATT stacks (RadiaCode / RaySID).
 const DEFAULT_BLE_CHUNK_SIZE: usize = 18;
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-/// Platform BLE backend responsible for scanning, connecting, and subscribing to notifications.
+/// Platform BLE backend responsible for scanning, connecting, and subscribing to GATT notifications.
 #[async_trait]
 pub trait BleBackend: Send + Sync {
+    /// Discovers and connects to a peripheral matching `target_name` and subscribes to `notify_uuid`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if scanning, connection, service discovery, or subscription fails.
     async fn connect(
         &self,
         target_name: &str,
@@ -38,10 +45,14 @@ pub trait BleBackend: Send + Sync {
         notify_uuid: Uuid,
     ) -> Result<BleConnected, LinkError>;
 
-    /// Connect while cooperatively observing `cancel`.
+    /// Connects while cooperatively observing `cancel`.
     ///
     /// Backends that support cooperative scan cancellation (such as `BtleplugBackend`)
     /// override this to stop BLE scanning cleanly before returning.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Disconnected`] if cancelled, or propagates any error from [`Self::connect`].
     async fn connect_cancellable(
         &self,
         target_name: &str,
@@ -59,7 +70,11 @@ pub trait BleBackend: Send + Sync {
         }
     }
 
-    /// Connect with an optional hardware/MAC address while cooperatively observing `cancel`.
+    /// Connects using an optional hardware/MAC address while cooperatively observing `cancel`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Disconnected`] if cancelled, or propagates any error from [`Self::connect_cancellable`].
     async fn connect_cancellable_with_address(
         &self,
         target_name: &str,
@@ -77,10 +92,14 @@ pub trait BleBackend: Send + Sync {
             .await
     }
 
-    /// Connect to a peripheral using an optional hardware/MAC address alongside `target_name`.
+    /// Connects to a peripheral using an optional hardware/MAC address alongside `target_name`.
     ///
-    /// Backends that support address-based disambiguation (such as `BtleplugBackend`)
-    /// override this to prefer matching `target_address` before falling back to `target_name`.
+    /// Backends that support address-based disambiguation override this to prefer
+    /// matching `target_address` before falling back to `target_name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if discovery, connection, or characteristic setup fails.
     async fn connect_with_address(
         &self,
         target_name: &str,
@@ -96,6 +115,11 @@ pub trait BleBackend: Send + Sync {
         self.connect(target, write_uuid, notify_uuid).await
     }
 
+    /// Scans for nearby BLE peripherals for up to `duration` or until `cancel` becomes `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string if BLE scanning is unsupported or fails on the adapter.
     async fn scan(
         &self,
         _duration: Duration,
@@ -107,15 +131,20 @@ pub trait BleBackend: Send + Sync {
 
 /// Active BLE connection returned by [`BleBackend::connect`].
 pub struct BleConnected {
+    /// Connected peripheral handle for GATT writes and disconnect.
     pub peripheral: Arc<dyn BlePeripheralHandle>,
+    /// Channel receiving raw GATT notification payloads.
     pub notify_rx: mpsc::Receiver<Vec<u8>>,
 }
 
 /// Discovered BLE peripheral summary returned by [`BleBackend::scan`].
 #[derive(Debug, Clone)]
 pub struct BleDeviceInfo {
+    /// Advertised local name, if present in the advertisement packet.
     pub name: Option<String>,
+    /// Platform-specific BLE address (MAC or UUID string).
     pub address: String,
+    /// Received signal strength indicator in `dBm`, if reported.
     pub rssi: Option<i16>,
 }
 
@@ -143,8 +172,14 @@ struct BleLinkInner {
 /// Handle to an active BLE peripheral connection.
 #[async_trait]
 pub trait BlePeripheralHandle: Send + Sync {
+    /// Disconnects the peripheral and stops any background notification forwarding task.
     async fn disconnect(&self);
 
+    /// Writes a single MTU-sized chunk to the configured GATT write characteristic without response.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if the GATT write fails or the peripheral is disconnected.
     async fn write_without_response(&self, chunk: &[u8]) -> Result<(), LinkError>;
 }
 
@@ -176,14 +211,18 @@ fn default_ble_backend() -> Arc<dyn BleBackend> {
     }
 }
 
-/// Register a custom platform [`BleBackend`] used by [`BleLink::new`] and [`scan_ble_peripherals`].
+/// Registers a custom platform [`BleBackend`] used by [`BleLink::new`] and [`scan_ble_peripherals`].
 pub fn register_ble_backend(backend: Arc<dyn BleBackend>) {
     if CUSTOM_BLE_BACKEND.set(backend).is_ok() {
         tracing::debug!("Registered custom BLE backend");
     }
 }
 
-/// Scan for nearby BLE peripherals using the active platform [`BleBackend`].
+/// Scans for nearby BLE peripherals using the active platform [`BleBackend`].
+///
+/// # Errors
+///
+/// Returns an error string if the active BLE backend fails to initialize or scan.
 pub async fn scan_ble_peripherals(
     duration: Duration,
     cancel: watch::Receiver<bool>,
@@ -247,7 +286,12 @@ impl std::fmt::Debug for BleConnected {
 }
 
 impl BleLink {
-    /// Connect immediately to the configured BLE peripheral.
+    /// Connects immediately to the configured BLE peripheral.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError`] if the peripheral cannot be discovered, connected, or subscribed,
+    /// or if [`DeviceLink::close`] is called concurrently during setup.
     pub async fn connect(&self) -> Result<(), LinkError> {
         self.closed.store(false, Ordering::Release);
         {
@@ -324,7 +368,7 @@ impl BleLink {
             .clone()
     }
 
-    /// Construct a new BLE link with a composable reconnection policy.
+    /// Constructs a new BLE link with an explicit [`ReconnectPolicy`].
     #[must_use]
     pub fn new(
         target_name: impl Into<String>,
@@ -373,14 +417,14 @@ impl BleLink {
         }
     }
 
-    /// Configure the GATT write chunk size in bytes (minimum 1, default 18).
+    /// Configures the GATT write chunk size in bytes (minimum `1`, default `18`).
     #[must_use]
     pub fn with_chunk_size(mut self, chunk_size: usize) -> Self {
         self.chunk_size = chunk_size.max(1);
         self
     }
 
-    /// Construct a BLE link with default composable policy (exponential backoff, 10 retries, 2m max).
+    /// Constructs a BLE link with [`ReconnectPolicy::ble_default`].
     #[must_use]
     pub fn with_default_policy(
         target_name: impl Into<String>,
@@ -395,7 +439,7 @@ impl BleLink {
         )
     }
 
-    /// Configure an optional BLE peripheral hardware/MAC address for disambiguation.
+    /// Configures an optional BLE peripheral hardware/MAC address for disambiguation.
     #[must_use]
     pub fn with_target_address(mut self, target_address: Option<String>) -> Self {
         let normalized = target_address.filter(|a| !a.is_empty());

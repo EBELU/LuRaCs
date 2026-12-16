@@ -1,4 +1,4 @@
-//! High-level `DeviceDriver` and `HvControl` implementation for ORTEC/AMETEK digiBase.
+//! [`DeviceDriver`] and [`HvControl`] implementation for ORTEC/AMETEK `digiBase` and `digiBase-RH`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,8 +49,8 @@ impl DigiBaseDriver {
             .as_secs_f64()
     }
 
-    /// Return the cached status register, reading it from hardware first if not yet initialized
-    /// so an all-zero register is never written to hardware.
+    // INVARIANT: Never write an uninitialized all-zero `StatusRegister` to hardware;
+    // read the live register first whenever the cache is empty.
     async fn ensure_status_locked(&self) -> Result<StatusRegister, DeviceError> {
         let cached = self
             .status_reg
@@ -63,12 +63,13 @@ impl DigiBaseDriver {
         self.sync_read_status().await
     }
 
+    /// Returns the shared [`DeviceLink`] owned by this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
 
-    /// Construct a new digiBase driver wrapping an active `DeviceLink`.
+    /// Constructs a new `digiBase` driver wrapping an active [`DeviceLink`].
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
             link,
@@ -80,7 +81,8 @@ impl DigiBaseDriver {
         }
     }
 
-    /// Trigger HV ADC readback (toggle bit 610) and read the updated status register.
+    // NOTE: Hardware quirk — `digiBase` only refreshes the HV ADC readback bits after a
+    // rising edge on bit 610 followed by a ~10 ms ADC conversion settle window.
     async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
         let mut reg = self.ensure_status_locked().await?;
         reg.set_bit(610, false);

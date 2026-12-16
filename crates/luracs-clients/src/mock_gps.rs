@@ -1,27 +1,51 @@
-//! Simulated GPS client compatible with the real GPS interface.
+//! Simulated circular-track GPS client compatible with [`Gps`](crate::Gps).
 //!
-//! Port of `luracs.clients.mock_gps.MockGPS`. Simulates a detector moving in a
-//! circle around a geographic center (by default Lund University, Sweden) at a
-//! fixed radius and speed, generating realistic NMEA-equivalent `GpsData` fixes
-//! at a fixed interval (1 Hz by default).
+//! Moves around a geographic center (Lund University by default) at a configurable
+//! radius and ground speed, generating [`GpsData`] fixes and checksummed NMEA-0183
+//! sentences at a fixed interval.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::gps_data::GpsData;
 
+/// Default orbit center latitude in decimal degrees (Lund University, Sweden).
 pub const DEFAULT_CENTER_LAT: f64 = 55.589_443_533_631_39;
+/// Default orbit center longitude in decimal degrees (Lund University, Sweden).
 pub const DEFAULT_CENTER_LON: f64 = 13.001_056_311_555_528;
+/// Default circular orbit radius in meters (`m`).
 pub const DEFAULT_RADIUS_METERS: f64 = 25.0;
+/// Default simulated ground speed in meters per second (`m/s`).
 pub const DEFAULT_SPEED_MPS: f64 = 1.0;
+/// Default interval between generated fixes (`1 Hz`).
 pub const DEFAULT_UPDATE_INTERVAL: Duration = Duration::from_millis(1000);
+/// Approximate arc length of one degree of latitude in meters (`m/deg`).
 pub const METERS_PER_DEGREE_LAT: f64 = 111_320.0;
 
+/// Simulated GPS receiver that orbits a geographic center at constant speed.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::MockGps;
+///
+/// let mut mock = MockGps::new();
+/// assert!(mock.open());
+/// assert!(mock.data().valid);
+/// assert!(mock.to_nmea_sentences().contains("$GPGGA,"));
+/// mock.close();
+/// assert!(!mock.is_open());
+/// ```
 #[derive(Debug, Clone)]
 pub struct MockGps {
+    /// Orbit center latitude in decimal degrees.
     pub center_lat: f64,
+    /// Orbit center longitude in decimal degrees.
     pub center_lon: f64,
+    /// Circular orbit radius in meters (`m`).
     pub radius: f64,
+    /// Ground speed along the circular track in meters per second (`m/s`).
     pub speed: f64,
+    /// Minimum elapsed time between successive simulated fixes.
     pub update_interval: Duration,
 
     start_time: Option<Instant>,
@@ -61,22 +85,24 @@ fn with_nmea_checksum(body: &str) -> String {
 }
 
 impl MockGps {
-    /// Stop the GPS simulation. Matches Python's `close()`.
+    /// Stops the GPS simulation and clears timing state.
     pub const fn close(&mut self) {
         self.is_open = false;
         self.start_time = None;
         self.last_update = None;
     }
 
+    /// Returns the most recently generated [`GpsData`] fix.
     pub const fn data(&self) -> &GpsData {
         &self.data
     }
 
+    /// Returns `true` if the simulation is currently open.
     pub const fn is_open(&self) -> bool {
         self.is_open
     }
 
-    /// Create a simulated GPS client with default Lund University coordinates.
+    /// Creates a simulated GPS client orbiting the default Lund University coordinates.
     pub fn new() -> Self {
         Self::with_params(
             DEFAULT_CENTER_LAT,
@@ -87,7 +113,7 @@ impl MockGps {
         )
     }
 
-    /// Start the GPS simulation. Matches Python's `open()`.
+    /// Starts the GPS simulation and immediately computes an initial fix.
     pub fn open(&mut self) -> bool {
         if self.is_open {
             return true;
@@ -104,12 +130,12 @@ impl MockGps {
         true
     }
 
+    /// Returns the number of simulated fixes generated since [`Self::open`].
     pub const fn packets_received(&self) -> u64 {
         self.packets_received
     }
 
-    /// Advance the simulation if `update_interval` has elapsed.
-    /// Returns `true` if a new GPS fix was generated this frame.
+    /// Advances the simulation if `update_interval` has elapsed, returning `true` when updated.
     pub fn poll(&mut self) -> bool {
         if !self.is_open {
             return false;
@@ -130,8 +156,7 @@ impl MockGps {
         }
     }
 
-    /// Round-trip the current simulated fix through the real NMEA parser, XOR
-    /// checksum verifier, and `GpsState::merge` via `Gps::feed_nmea_bytes`.
+    /// Round-trips the current simulated fix through the NMEA-0183 parser and merge state.
     #[must_use]
     pub fn round_trip_through_nmea(&self) -> GpsData {
         let mut gps = crate::gps::Gps::new();
@@ -140,9 +165,8 @@ impl MockGps {
         gps.data().clone()
     }
 
-    /// Render the current simulated fix as checksummed NMEA-0183 sentences
-    /// (`$GPGGA`, `$GPRMC`, `$GPGSA`, `$GPGSV`) suitable for feeding into
-    /// [`crate::gps::Gps::feed_nmea_bytes`].
+    /// Renders the current simulated fix as checksummed NMEA-0183 sentences
+    /// (`$GPGGA`, `$GPRMC`, `$GPGSA`, `$GPGSV`) parseable by [`crate::parse_gps`].
     #[must_use]
     pub fn to_nmea_sentences(&self) -> String {
         let d = &self.data;
@@ -256,7 +280,7 @@ impl MockGps {
         };
     }
 
-    /// Create a simulated GPS client with custom circular orbit parameters.
+    /// Creates a simulated GPS client with custom circular-orbit parameters.
     pub fn with_params(
         center_lat: f64,
         center_lon: f64,
@@ -308,10 +332,6 @@ impl Default for MockGps {
         Self::new()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

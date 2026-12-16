@@ -1,6 +1,4 @@
-//! High-level `DeviceDriver` implementation for RadiaCode 101/102/103.
-//!
-//! Provides structured telemetry polling, spectrum acquisition, and calibration control.
+//! [`DeviceDriver`] implementation for `RadiaCode` 101/102/103/110 over USB and BLE.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
@@ -23,7 +21,7 @@ use crate::link::{BleLink, DeviceLink};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2500);
 
-/// RadiaCode device protocol driver.
+/// `RadiaCode` device protocol driver.
 pub struct RadiacodeDriver {
     link: Arc<dyn DeviceLink>,
     /// Serializes all link transactions and holds the persistent RX buffer for coalesced frames.
@@ -37,8 +35,11 @@ pub struct RadiacodeDriver {
     calib_coeff: Mutex<[f64; 3]>,
 }
 
-/// Connect to a RadiaCode detector over Bluetooth Low Energy with an optional BLE address
-/// for peripheral disambiguation.
+/// Connects to a `RadiaCode` detector over BLE using an optional hardware address for disambiguation.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if BLE connection or the initial handshake fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_ble_with_address(
     target_name: impl Into<String>,
@@ -61,13 +62,13 @@ pub async fn connect_ble_with_address(
 }
 
 impl RadiacodeDriver {
-    /// Link reference.
+    /// Returns the shared [`DeviceLink`] owned by this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
 
-    /// Construct a new driver wrapping an active communication link.
+    /// Constructs a new `RadiaCode` driver wrapping an active [`DeviceLink`].
     pub fn new(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> Self {
         Self {
             link,
@@ -91,9 +92,14 @@ impl RadiacodeDriver {
             .as_secs_f64()
     }
     fn next_seq(&self) -> u8 {
+        // NOTE: RadiaCode frame headers carry a 5-bit sequence number (`0..32`) with bit 7 set (`0x80`).
         self.seq.fetch_add(1, Ordering::SeqCst) % 32
     }
-    /// Read raw string configuration (CP1251 / UTF-8) from instrument.
+    /// Reads the raw configuration text (`VirtualString::Configuration`) from the instrument.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport timeout, framing error, or non-1 device retcode.
     pub async fn read_configuration(&self) -> Result<String, DeviceError> {
         let mut rx_buf = self.io_lock.lock().await;
         self.read_configuration_locked(&mut rx_buf).await
@@ -111,7 +117,11 @@ impl RadiacodeDriver {
         .await?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
     }
-    /// Read hardware serial number string.
+    /// Reads the hardware serial number string (`VirtualString::SerialNumber`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] on transport timeout, framing error, or non-1 device retcode.
     pub async fn read_serial_number(&self) -> Result<String, DeviceError> {
         let mut rx_buf = self.io_lock.lock().await;
         let seq = self.next_seq();
@@ -166,7 +176,6 @@ impl DeviceDriver for RadiacodeDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = WrappedStatusPackage::default();
 
-        // 1. Initial handshake
         let seq = self.next_seq();
         protocol::execute_transaction_buffered(
             &*self.link,
@@ -178,7 +187,6 @@ impl DeviceDriver for RadiacodeDriver {
         )
         .await?;
 
-        // 2. Synchronize device clock
         let seq = self.next_seq();
         let now = jiff::ZonedDateTime::now();
         let year_offset = now.year().saturating_sub(2000).clamp(0, 255) as u8;
@@ -202,7 +210,6 @@ impl DeviceDriver for RadiacodeDriver {
         )
         .await?;
 
-        // 3. Detect spectrum format version from configuration string
         let cfg_res = self.read_configuration_locked(&mut rx_buf).await;
         drop(rx_buf);
         match cfg_res {

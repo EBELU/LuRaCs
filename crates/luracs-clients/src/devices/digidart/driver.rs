@@ -1,4 +1,4 @@
-//! High-level `DeviceDriver` and `HvControl` implementation for ORTEC digiDART.
+//! [`DeviceDriver`] and [`HvControl`] implementation for the ORTEC `digiDART` USB MCA.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -64,12 +64,13 @@ impl DigiDartDriver {
         self.hv_ramping.load(Ordering::Acquire)
     }
 
+    /// Returns the shared [`DeviceLink`] owned by this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
 
-    /// Construct a new digiDART driver wrapping an active `DeviceLink`.
+    /// Constructs a new `digiDART` driver wrapping an active [`DeviceLink`].
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
             link,
@@ -93,6 +94,7 @@ impl DigiDartDriver {
             protocol::query_u32_1(&*self.link, "SHOW_TRUE", Opcode::ShowTrue, DEFAULT_TIMEOUT)
                 .await?;
 
+        // NOTE: digiDART live/true time registers tick at 50 Hz (20 ms per tick).
         let live_time = f64::from(live_ticks) * 0.020;
         let real_time = f64::from(true_ticks) * 0.020;
         Ok((counts, live_time, real_time))
@@ -169,7 +171,8 @@ impl DeviceDriver for DigiDartDriver {
             DEFAULT_TIMEOUT,
         )
         .await?;
-        // START may return non-zero micro warning bits (0x08/0x10/0x20)
+        // NOTE: Firmware quirk — `START` returns non-zero micro warning bits (0x08/0x10/0x20)
+        // under normal conditions (e.g. preset not reached); only `macro_err != 0` is fatal.
         let (macro_err, _) =
             protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT).await?;
         if macro_err != 0 {

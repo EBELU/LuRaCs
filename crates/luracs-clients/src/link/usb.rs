@@ -1,7 +1,7 @@
-//! USB transport link implemented using native async `nusb`.
+//! Native async USB bulk transport link backed by `nusb`.
 //!
-//! Fail-fast without reconnection loops (as requested: reconnection policy is
-//! specifically for Bluetooth / wireless carriers).
+//! Uses a fail-fast [`ReconnectPolicy::never`] policy; automatic reconnection is
+//! reserved for wireless and network transports.
 
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
@@ -27,8 +27,9 @@ static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
 struct NusbBackend;
 
 struct NusbInterfaceHandle {
-    // Field order matters: release `interface`, then close `_device` (`OwnedFd`),
-    // then run `_close_guard` to release any platform-owned USB connection.
+    // INVARIANT: Rust drops struct fields in declaration order. `interface` must be released
+    // before `_device` closes the underlying `OwnedFd`, and `_close_guard` must run last so
+    // any platform host (e.g. Android `UsbDeviceConnection`) closes only after `nusb` is done.
     interface: Interface,
     _device: Device,
     _close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
@@ -124,7 +125,7 @@ fn matches_usb_device(
     serial.is_none_or(|expected| dev_serial == Some(expected))
 }
 
-/// Register a platform USB FD opener used by `UsbLink::open` (e.g. for sandboxed or mobile hosts).
+/// Registers a platform USB file-descriptor opener used by [`UsbLink::open`] on sandboxed or mobile hosts.
 #[cfg(unix)]
 pub fn register_usb_fd_opener(opener: UsbFdOpener) {
     drop(USB_FD_OPENER.set(opener));
@@ -306,7 +307,13 @@ impl UsbLink {
         })
     }
 
-    /// Open a connection to a matching USB device asynchronously.
+    /// Opens a bulk USB link to the first device matching `(vendor_id, product_id, serial)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::NotFound`] if no matching device is attached,
+    /// [`LinkError::PermissionDenied`] if OS permissions or interface claiming fails,
+    /// or [`LinkError::Fatal`] on USB stack initialization errors.
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub async fn open(
         vendor_id: u16,

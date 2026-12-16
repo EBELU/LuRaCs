@@ -1,4 +1,4 @@
-//! RaySID BLE gamma spectrometer client.
+//! `RaySID` Bluetooth Low Energy gamma spectrometer client.
 
 pub mod driver;
 pub mod protocol;
@@ -14,14 +14,21 @@ pub use protocol::{EnergyRange, NUM_CHANNELS, RX_UUID, SERVICE_UUID, TX_UUID};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{BleLink, DeviceLink};
 
-/// Connect to a RaySID detector over Bluetooth Low Energy.
+/// Connects to a `RaySID` detector over Bluetooth Low Energy and starts its background workers.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if BLE discovery or connection fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_ble(target_name: impl Into<String>) -> Result<RaysidDriver, DeviceError> {
     connect_ble_with_address(target_name, None).await
 }
 
-/// Connect to a RaySID detector over Bluetooth Low Energy with an optional BLE address
-/// for peripheral disambiguation.
+/// Connects to a `RaySID` detector over BLE using an optional hardware address for disambiguation.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if BLE discovery or connection fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_ble_with_address(
     target_name: impl Into<String>,
@@ -42,13 +49,13 @@ pub async fn connect_ble_with_address(
     Ok(driver)
 }
 
-/// Construct a `RaysidDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+/// Constructs a [`RaysidDriver`] backed by an existing [`DeviceLink`] (such as [`MockLink`](crate::link::MockLink)).
 #[must_use]
 pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> RaysidDriver {
     RaysidDriver::new(link, name)
 }
 
-/// Create a RaySID driver over Bluetooth Low Energy (`BleLink` with default exponential backoff).
+/// Creates an unconnected [`RaysidDriver`] configured with [`BleLink::with_default_policy`].
 #[must_use]
 pub fn open_ble(target_name: impl Into<String>) -> RaysidDriver {
     let name = target_name.into();

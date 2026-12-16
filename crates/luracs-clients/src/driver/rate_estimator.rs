@@ -1,10 +1,20 @@
-//! Reusable count-rate (CPS) estimator for hardware detectors that only provide
-//! cumulative spectra and livetimes (e.g. digiBase, digiDART, Detective X).
+//! Differential count-rate (`counts/s`) estimator for cumulative-spectrum detectors.
 //!
-//! Replaces duplicated buffering and subtraction logic across Python drivers.
+//! Used by instruments such as `digiBase`, `digiDART`, and Detective X that expose
+//! cumulative channel counts and live time rather than an instantaneous CPS register.
 
-/// Computes differential count-rate (Counts Per Second) from consecutive
-/// cumulative spectrum observations and livetime counters.
+/// Computes differential count rate (`counts/s`) from consecutive cumulative
+/// spectrum count totals and live-time counters (in seconds).
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::driver::CpsEstimator;
+///
+/// let mut est = CpsEstimator::new();
+/// assert_eq!(est.update(100.0, 10.0), None);
+/// assert_eq!(est.update(150.0, 11.0), Some(50.0));
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct CpsEstimator {
     last_total_counts: Option<f64>,
@@ -12,6 +22,7 @@ pub struct CpsEstimator {
 }
 
 impl CpsEstimator {
+    /// Creates a new estimator with no recorded baseline.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -20,20 +31,18 @@ impl CpsEstimator {
         }
     }
 
-    /// Reset internal history (e.g. when acquisition starts or spectrum is cleared).
+    /// Clears the stored baseline (for example when acquisition restarts or the spectrum resets).
     pub const fn reset(&mut self) {
         self.last_total_counts = None;
         self.last_livetime_secs = None;
     }
 
-    /// Update with the latest cumulative counts and livetime.
+    /// Records the latest cumulative counts and live time (`s`) and returns the differential CPS.
     ///
-    /// Returns:
-    /// - `None` on non-finite inputs, the first observation (establishing baseline),
-    ///   an external hardware counter reset (`delta_live < 0.0 || delta_counts < 0.0`,
-    ///   which re-anchors the baseline to the new reading), or if `delta_live < 1e-3`
-    ///   (without advancing or poisoning the baseline).
-    /// - `Some(cps)` on subsequent updates where `delta_live >= 1e-3` and `delta_counts >= 0.0`.
+    /// Returns `None` on non-finite inputs, on the first sample (which establishes the
+    /// baseline), on external counter resets (`delta_live < 0.0 || delta_counts < 0.0`,
+    /// which re-anchor the baseline), or when `delta_live < 1e-3 s` (leaving the previous
+    /// baseline intact).
     pub fn update(&mut self, total_counts: f64, livetime_secs: f64) -> Option<f64> {
         if !total_counts.is_finite() || !livetime_secs.is_finite() {
             return None;

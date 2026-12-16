@@ -1,3 +1,32 @@
+//! Radiation detector drivers, transport links, acquisition runners, and GPS readers.
+//!
+//! This crate owns hardware communication for all supported gamma-ray spectrometers
+//! and auxiliary GPS receivers:
+//!
+//! - **Detector drivers** ([`devices`]): `RadiaCode` (USB/BLE), `RaySID` (BLE),
+//!   ORTEC `digiBase` (USB), ORTEC `digiDART` (USB), ORTEC Detective X (HTTP/network),
+//!   FLIR `identiFINDER` R400 (TCP/HTTP), and the in-memory [`MockDevice`] simulator.
+//! - **Driver abstraction** ([`driver`]): [`DeviceDriver`] and [`HvControl`] traits,
+//!   [`DeviceError`], [`DeviceInfo`], dead-time/dose-rate helpers, and [`driver::CpsEstimator`].
+//! - **Transport links** ([`link`]): USB, BLE, TCP, and [`link::MockLink`] implementations
+//!   of [`link::DeviceLink`] with [`link::ReconnectPolicy`] backoff.
+//! - **Acquisition runtime** ([`runner`]): [`DeviceRunner`], [`DeviceHandle`],
+//!   [`DeviceCommand`], [`DeviceEvent`], and [`CancelToken`] for background polling.
+//! - **GPS & discovery**: NMEA-0183 serial/mock GPS ([`Gps`], [`MockGps`], [`GpsData`],
+//!   [`parse_gps`]) and USB/BLE auto-detection ([`usb_scan`]).
+//!
+//! # Examples
+//!
+//! Connect to the built-in [`MockDevice`] and inspect its metadata:
+//!
+//! ```
+//! use luracs_clients::{ConnectionType, DeviceAddress, DeviceDriver, MockDevice};
+//!
+//! let dev = MockDevice::new(DeviceAddress::Other("Demo".into()), ConnectionType::Usb);
+//! assert_eq!(dev.info().name, "Demo");
+//! assert_eq!(dev.info().channels, 1024);
+//! ```
+
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::multiple_crate_versions)]
 #![allow(missing_debug_implementations)]

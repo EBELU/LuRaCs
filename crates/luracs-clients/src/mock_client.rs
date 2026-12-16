@@ -1,8 +1,7 @@
-//! Mock device wrapper for development and testing.
+//! In-memory mock radiation detector for development, demos, and tests.
 //!
-//! Port of `luracs.clients.mock_client.MockClientWrapper`. Registered under
-//! `"mock"`, connected by `--debug`. Emits a synthetic Cs-137 spectrum
-//! (accumulating across samples), Poisson-like CPS values, and fixed status.
+//! Emits a time-scaled synthetic Cs-137 spectrum over 1024 channels, Gaussian-jittered
+//! count/dose rates, and mutable in-memory HV/amplifier/calibration settings.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -17,14 +16,8 @@ use super::device_wrapper_base::{
 };
 use super::driver::{DeviceDriver, DeviceError, DeviceInfo, HvControl};
 
-// ---------------------------------------------------------------------------
-// Cs-137 template
-// ---------------------------------------------------------------------------
-//
-// Python: `cs137temp = np.array([...]) + 1`. The `+1` guarantees every bin
-// has nonzero probability (needed by `np.random.choice`). We keep the raw
-// counts and add 1 at sample time.
-
+// NOTE: Raw Cs-137 template weights; `+1` is added in `cs137_template()` so every
+// bin retains nonzero sampling probability.
 const CS137_RAW: [u32; 128] = [
     32, 47, 49, 68, 70, 63, 69, 69, 70, 81, 78, 64, 52, 44, 39, 35, 32, 30, 29, 28, 28, 27, 25, 19,
     13, 8, 6, 5, 5, 5, 9, 21, 40, 44, 27, 10, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -39,23 +32,28 @@ const MOCK_MAX_FINE_GAIN: f64 = 2.0;
 const MOCK_MAX_HV_VOLTS: f64 = 1200.0;
 const MOCK_MIN_FINE_GAIN: f64 = 0.5;
 
-// ---------------------------------------------------------------------------
-// MockDevice
-// ---------------------------------------------------------------------------
-
 const MOCK_SUPPORTED: [SupportedSetting; 2] =
     [SupportedSetting::Calibration, SupportedSetting::HvAndAmp];
 
+/// Synthetic [`DeviceDriver`] and [`HvControl`] implementation emitting Cs-137 spectra.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::{ConnectionType, DeviceAddress, DeviceDriver, MockDevice};
+///
+/// let dev = MockDevice::new(DeviceAddress::Other("Mock-1".into()), ConnectionType::Usb);
+/// let info = dev.info();
+/// assert_eq!(info.name, "Mock-1");
+/// assert_eq!(info.channels, 1024);
+/// assert!(dev.hv_control().is_some());
+/// ```
 pub struct MockDevice {
     name: String,
     connection: ConnectionType,
     channels: usize,
     mock: Mutex<MockState>,
 }
-
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
 
 struct MockState {
     /// Poll-loop control flag. Set by `start()`, cleared by `stop()`.
@@ -127,10 +125,6 @@ fn derive_mock_name(address: &DeviceAddress) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -172,6 +166,7 @@ impl MockDevice {
         })
     }
 
+    /// Creates a new 1024-channel mock detector deriving its display name from `address`.
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
         let channels = 1024;
         Self {
@@ -181,8 +176,6 @@ impl MockDevice {
             mock: Mutex::new(MockState::new(channels)),
         }
     }
-
-    // ---- Sync snapshot helpers -----------------------------------------
 
     fn snapshot_realtime(&self) -> WrappedRealTimePackage {
         let mut state = self.lock_state();

@@ -1,4 +1,4 @@
-//! TCP transport link for network-connected spectrometers (e.g. Detective X, IdentiFinder).
+//! Async TCP transport link for network-connected spectrometers (e.g. `identiFINDER`, Detective X).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -16,7 +16,7 @@ use crate::runner::CancelToken;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Network TCP transport link.
+/// Asynchronous TCP [`DeviceLink`] with split read/write halves and configurable reconnection.
 pub struct TcpLink {
     name: String,
     host: String,
@@ -40,12 +40,22 @@ fn format_socket_addr(host: &str, port: u16) -> String {
 }
 
 impl TcpLink {
-    /// Connect to a spectrometer over TCP.
+    /// Connects to a spectrometer over TCP using [`ReconnectPolicy::never`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Timeout`] if the 3-second connect deadline expires, or
+    /// [`LinkError::Disconnected`] if the TCP connection is refused or unreachable.
     pub async fn connect(host: impl Into<String>, port: u16) -> Result<Self, LinkError> {
         Self::connect_with_policy(host, port, ReconnectPolicy::never()).await
     }
 
-    /// Connect to a spectrometer over TCP with an explicit reconnection policy.
+    /// Connects to a spectrometer over TCP with an explicit [`ReconnectPolicy`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LinkError::Timeout`] if the 3-second connect deadline expires, or
+    /// [`LinkError::Disconnected`] if the TCP connection fails.
     pub async fn connect_with_policy(
         host: impl Into<String>,
         port: u16,
@@ -85,7 +95,7 @@ impl TcpLink {
         *guard = new_status;
     }
 
-    /// Override the per-`send()` write timeout (default 5 seconds).
+    /// Overrides the per-[`DeviceLink::send`] write timeout (default `5 s`).
     #[must_use]
     pub const fn with_write_timeout(mut self, timeout: Duration) -> Self {
         self.write_timeout = timeout;
@@ -102,6 +112,8 @@ impl DeviceLink for TcpLink {
     async fn close(&self) -> Result<(), LinkError> {
         self.closed.store(true, Ordering::Release);
         self.close_token.cancel();
+        // INVARIANT: Always lock `reader` before `writer` (matching `reconnect()`) to prevent
+        // AB-BA deadlocks and keep both socket halves atomically paired.
         let mut reader_guard = self.reader.lock().await;
         let mut writer_guard = self.writer.lock().await;
         *reader_guard = None;
@@ -181,7 +193,8 @@ impl DeviceLink for TcpLink {
             match connect_res {
                 Ok(Ok(stream)) => {
                     let (rx, tx) = stream.into_split();
-                    // Acquire reader then writer in a fixed order so halves never split across sockets.
+                    // INVARIANT: Lock `reader` before `writer` (matching `close()`) so
+                    // halves are swapped atomically and never split across sockets.
                     let mut reader_guard = self.reader.lock().await;
                     let mut writer_guard = self.writer.lock().await;
                     if self.closed.load(Ordering::Acquire)
@@ -261,7 +274,8 @@ impl DeviceLink for TcpLink {
                 Err(LinkError::Disconnected(format!("TCP write failed: {e}")))
             }
             Err(_) => {
-                // Drop the writer half so a timed-out partial write cannot desync framing.
+                // INVARIANT: Drop the writer half on write timeout because `write_all` may have
+                // transmitted a partial frame; reusing it would corrupt framing on the wire.
                 *guard = None;
                 self.set_status(LinkStatus::Disconnected);
                 Err(LinkError::Timeout(self.write_timeout))

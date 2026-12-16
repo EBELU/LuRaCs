@@ -1,6 +1,4 @@
-//! ORTEC Detective X network detector client.
-//!
-//! Communicates via the Detective X HTTP/JSON REST API using `reqwest`.
+//! ORTEC Detective X HTTP/JSON REST detector client.
 
 pub mod driver;
 pub mod protocol;
@@ -13,7 +11,12 @@ pub use protocol::DEFAULT_PORT;
 
 use crate::driver::{DeviceDriver, DeviceError};
 
-/// Connect to an ORTEC Detective X instrument over HTTP.
+/// Connects to an ORTEC Detective X instrument over HTTP and starts acquisition.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if building the HTTP client fails or the initial status,
+/// calibration, or start-acquisition requests fail.
 pub async fn connect_network(
     address: &str,
     use_gps: bool,
@@ -25,8 +28,8 @@ pub async fn connect_network(
     Ok(driver)
 }
 
-/// Normalize a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
-/// or `"http://192.168.1.10:8080"`) into a base URL (`"http://..."`).
+/// Normalizes a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
+/// or `"http://192.168.1.10:8080"`) into an `http(s)://...` base URL without a trailing slash.
 #[must_use]
 pub fn normalize_base_url(address: &str) -> String {
     let trimmed = address.trim().trim_end_matches('/');

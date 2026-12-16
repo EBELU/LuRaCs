@@ -1,4 +1,4 @@
-//! High-level `DeviceDriver` implementation for the RaySID BLE gamma spectrometer.
+//! [`DeviceDriver`] implementation for the `RaySID` BLE gamma spectrometer.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -22,7 +22,7 @@ const PING_INTERVAL: Duration = Duration::from_secs(10);
 
 const RX_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// RaySID BLE gamma spectrometer driver.
+/// `RaySID` BLE gamma spectrometer driver.
 pub struct RaysidDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
@@ -37,7 +37,7 @@ pub struct RaysidDriver {
     ping_task: Mutex<Option<JoinHandle<()>>>,
 }
 
-/// Extract and dispatch all complete `[len][type][...]` packets from `buf`.
+/// Extracts and dispatches all complete `[len][type][...]` packets currently buffered in `buf`.
 pub fn process_rx_buffer(
     buf: &mut Vec<u8>,
     rt_cache: &Mutex<WrappedRealTimePackage>,
@@ -47,11 +47,12 @@ pub fn process_rx_buffer(
     while buf.len() >= 2 {
         let pkt_type = buf[1];
         if !matches!(pkt_type, 0x01 | 0x02 | 0x03 | 0x06 | 0x17 | 0x30..=0x32) {
-            // Unknown packet type — clear buffer immediately to resync
+            // NOTE: Framing has no sync header; clear on unknown packet type to resynchronize.
             buf.clear();
             break;
         }
 
+        // NOTE: A leading length byte of `0` encodes a 256-byte payload.
         let expected_len = if buf[0] == 0 {
             256
         } else {
@@ -156,12 +157,13 @@ impl RaysidDriver {
             .unwrap_or_default()
             .as_secs_f64()
     }
+    /// Returns the shared [`DeviceLink`] owned by this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
         &self.link
     }
 
-    /// Construct a new RaySID driver wrapping a `DeviceLink` (typically `BleLink` or `MockLink`).
+    /// Constructs a new `RaySID` driver wrapping a [`DeviceLink`] (typically [`BleLink`](crate::link::BleLink) or [`MockLink`](crate::link::MockLink)).
     pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
         Self {
             link,
@@ -184,19 +186,32 @@ impl RaysidDriver {
             ping_task: Mutex::new(None),
         }
     }
-    /// Send a raw RaySID command wrapped in TX2 framing.
+    /// Sends a raw `RaySID` command payload wrapped in TX2 framing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `payload` exceeds [`protocol::MAX_TX2_PAYLOAD_LEN`],
+    /// or [`DeviceError::Link`] if transmitting over the link fails.
     pub async fn send_command(&self, payload: &[u8]) -> Result<(), DeviceError> {
         let pkt = protocol::build_tx2_packet(payload)?;
         self.link.send(&pkt).await?;
         Ok(())
     }
-    /// Notify the device of the active UI tab (affects streaming priority on RaySID).
+    /// Notifies the device of the active UI tab (controls telemetry streaming priority on `RaySID`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error from [`Self::send_command`].
     pub async fn set_active_tab(&self, tab: u8) -> Result<(), DeviceError> {
         self.active_tab.store(tab, Ordering::Relaxed);
         let ping = protocol::build_ping_packet(tab, Self::unix_secs());
         self.send_command(&ping).await
     }
-    /// Switch RaySID energy range and reset the accumulated spectrum.
+    /// Switches the `RaySID` energy range and resets the accumulated spectrum.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error from [`Self::send_command`].
     pub async fn set_energy_range(&self, range: EnergyRange) -> Result<(), DeviceError> {
         let cmd = protocol::build_reset_packet(range);
         self.send_command(&cmd).await?;
@@ -210,9 +225,11 @@ impl RaysidDriver {
             .reset();
         Ok(())
     }
-    /// Spawn background RX frame decoder and keepalive ping workers.
+    /// Spawns background RX notification decoder and keepalive ping workers.
     pub fn start_workers(&self) {
         self.stop_workers();
+        // INVARIANT: Increment `worker_gen` on every restart/stop so aborted RX/ping tasks
+        // from a previous generation cannot record stale errors into `stream_error`.
         let my_gen = self
             .worker_gen
             .fetch_add(1, Ordering::SeqCst)
@@ -222,7 +239,6 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
 
-        // 1. RX notification frame reassembly & decode worker
         let link_rx = self.link.clone();
         let rt_cache = self.latest_realtime.clone();
         let status_cache = self.latest_status.clone();
@@ -253,13 +269,11 @@ impl RaysidDriver {
             }
         });
 
-        // 2. Keepalive ping worker
         let link_tx = self.link.clone();
         let active_tab = self.active_tab.clone();
         let stream_err_tx = self.stream_error.clone();
         let gen_tx = self.worker_gen.clone();
         let ping_handle = tokio::spawn(async move {
-            // Initial spectrum request + ping
             if let Ok(spec_req) = protocol::build_tx2_packet(&protocol::build_spectrum_request(
                 0,
                 (NUM_CHANNELS - 1) as u16,
@@ -292,6 +306,7 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(ping_handle);
     }
+    /// Stops and aborts the background RX decoder and keepalive ping tasks.
     pub fn stop_workers(&self) {
         self.worker_gen.fetch_add(1, Ordering::SeqCst);
         let rx = self

@@ -5,17 +5,35 @@ use crate::devices::{DeviceKind, digibase, digidart, radiacode};
 /// Metadata for a discovered USB device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbDeviceInfo {
+    /// 16-bit USB vendor identifier (VID).
     pub vendor_id: u16,
+    /// 16-bit USB product identifier (PID).
     pub product_id: u16,
+    /// Optional USB serial number string.
     pub serial: Option<String>,
+    /// Product description string, or a formatted `USB vid:pid` fallback.
     pub product: String,
+    /// Platform-specific USB bus identifier.
     pub bus_id: String,
+    /// Bus-local USB device address.
     pub device_address: u8,
+    /// Recognized detector family, if the VID/PID or product name matched.
     pub detected_kind: Option<DeviceKind>,
+    /// Whether this device belongs to a known detector vendor and should be sorted first in UI lists.
     pub is_priority: bool,
 }
 
-/// Identify a BLE radiation detector from its advertised device name.
+/// Identifies a BLE radiation detector from its advertised device name.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::{DeviceKind, identify_ble_device};
+///
+/// assert_eq!(identify_ble_device("RadiaCode-102"), Some(DeviceKind::Radiacode));
+/// assert_eq!(identify_ble_device("RaySID-01"), Some(DeviceKind::Raysid));
+/// assert_eq!(identify_ble_device("UnknownSensor"), None);
+/// ```
 #[must_use]
 pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
     let lower = device_name.to_ascii_lowercase();
@@ -28,13 +46,25 @@ pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
     }
 }
 
-/// Identify a USB radiation detector from its USB VID/PID, falling back to product name.
+/// Identifies a USB radiation detector from its USB VID/PID, falling back to the product name.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::{DeviceKind, identify_usb_device};
+///
+/// assert_eq!(identify_usb_device(0x0483, 0xF123, ""), Some(DeviceKind::Radiacode));
+/// assert_eq!(identify_usb_device(0x0A2D, 0x0005, ""), Some(DeviceKind::DigiDart));
+/// assert_eq!(identify_usb_device(0x0A2D, 0x001F, ""), Some(DeviceKind::DigiBase));
+/// ```
 #[must_use]
 pub fn identify_usb_device(
     vendor_id: u16,
     product_id: u16,
     product_name: &str,
 ) -> Option<DeviceKind> {
+    // INVARIANT: ORTEC VID 0x0A2D is shared by digiBase (0x001F and legacy PIDs)
+    // and digiDART (0x0005); exact PID arms must precede the `(digibase::VENDOR_ID, _)` fallback.
     match (vendor_id, product_id) {
         (radiacode::VENDOR_ID, radiacode::PRODUCT_ID) => Some(DeviceKind::Radiacode),
         (digibase::VENDOR_ID, digibase::PRODUCT_ID_RH) => Some(DeviceKind::DigiBase),
@@ -55,7 +85,7 @@ pub fn identify_usb_device(
     }
 }
 
-/// Enumerate connected USB devices synchronously, returning an empty list on error.
+/// Enumerates connected USB devices synchronously, returning an empty list on error.
 #[must_use]
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn scan_usb_devices() -> Vec<UsbDeviceInfo> {
@@ -68,7 +98,12 @@ pub fn scan_usb_devices() -> Vec<UsbDeviceInfo> {
     }
 }
 
-/// Enumerate connected USB devices synchronously, returning an error if bus enumeration fails.
+/// Enumerates connected USB devices synchronously.
+///
+/// # Errors
+///
+/// Returns an error string if the OS USB bus enumeration fails. Always returns
+/// `Ok(Vec::new())` on Android where direct host-bus enumeration is unavailable.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
     #[cfg(not(target_os = "android"))]

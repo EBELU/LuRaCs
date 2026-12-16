@@ -1,4 +1,4 @@
-//! Concrete detector client implementations and modern driver factory.
+//! Concrete detector drivers, transport factories, and the [`DeviceKind`] registry.
 
 pub mod detective_x;
 pub mod digibase;
@@ -19,26 +19,36 @@ use crate::mock_client::MockDevice;
 /// Optional connection parameters for [`connect_device_with_options`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConnectOptions {
-    /// Enable onboard GPS polling when supported by the instrument (e.g. Detective X).
+    /// Enables onboard GPS polling when supported by the instrument (e.g. Detective X).
     pub use_gps: bool,
 }
 
-/// A connected `DeviceDriver` paired with its `DeviceLink` for supervision by `DeviceRunner`.
+/// Connected [`DeviceDriver`] paired with its [`DeviceLink`] for supervision by [`DeviceRunner`](crate::runner::DeviceRunner).
 pub struct ConnectedDriver {
+    /// Protocol driver owning device state and telemetry parsing.
     pub driver: Box<dyn DeviceDriver>,
+    /// Underlying physical or mock link supervised by the runner.
     pub link: Box<dyn DeviceLink>,
 }
 
-/// Supported detector hardware kinds (plus `Custom` for test/plugin drivers).
+/// Supported detector hardware families (plus [`DeviceKind::Custom`] for plugins and tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceKind {
+    /// ORTEC Detective X networked `HPGe` spectrometer.
     DetectiveX,
+    /// FLIR `identiFINDER` R400 networked spectrometer.
     Identifinder400,
+    /// `RaySID` Bluetooth Low Energy CsI(Tl) spectrometer.
     Raysid,
+    /// `RadiaCode` 101/102/103/110 USB or BLE spectrometer.
     Radiacode,
+    /// ORTEC/AMETEK `digiBase` or `digiBase-RH` USB MCA tube base.
     DigiBase,
+    /// ORTEC `digiDART` portable USB MCA.
     DigiDart,
+    /// Built-in synthetic [`MockDevice`] simulator.
     Mock,
+    /// Custom or test driver registered via [`register_driver`].
     Custom(String),
 }
 
@@ -75,8 +85,12 @@ fn ble_target(address: &DeviceAddress) -> (String, Option<String>) {
     }
 }
 
-/// Connect to a detector (real hardware, mock, or registered custom driver) using default
-/// [`ConnectOptions`] and return a `(DeviceDriver, DeviceLink)` pair ready for `DeviceRunner::spawn`.
+/// Connects to a detector using default [`ConnectOptions`] and returns a [`ConnectedDriver`].
+///
+/// # Errors
+///
+/// Returns [`DeviceError::NotSupported`] if `conn_type` is incompatible with `kind` or
+/// a [`DeviceKind::Custom`] key is not registered, or propagates any transport/handshake error.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_device(
     address: DeviceAddress,
@@ -86,8 +100,14 @@ pub async fn connect_device(
     connect_device_with_options(kind, conn_type, address, ConnectOptions::default()).await
 }
 
-/// Connect to a detector with explicit [`ConnectOptions`], validating that `conn_type` is
+/// Connects to a detector with explicit [`ConnectOptions`], validating that `conn_type` is
 /// supported by `kind`.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::NotSupported`] if `conn_type` is unsupported for `kind` or
+/// `kind` is an unregistered [`DeviceKind::Custom`], or propagates any link/protocol error
+/// from the chosen driver's connect sequence.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_device_with_options(
     kind: DeviceKind,
@@ -234,7 +254,7 @@ fn driver_registry() -> &'static RwLock<HashMap<&'static str, Arc<DriverFactory>
     REGISTRY.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-/// Look up a registered custom driver factory by exact key.
+/// Looks up a registered custom driver factory by exact key.
 #[must_use]
 pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
     driver_registry()
@@ -247,7 +267,7 @@ pub fn match_driver_to_str(name: &str) -> Option<Arc<DriverFactory>> {
         .cloned()
 }
 
-/// Register a custom or test `DeviceDriver` factory under `type_key`.
+/// Registers a custom or test [`DeviceDriver`] factory under `type_key`.
 pub fn register_driver<F>(type_key: &'static str, factory: F)
 where
     F: Fn(DeviceAddress, ConnectionType) -> Result<ConnectedDriver, DeviceError>
@@ -265,7 +285,17 @@ where
 }
 
 impl DeviceKind {
-    /// Parse a CLI or BLE-advertised device name into a `DeviceKind`.
+    /// Parses a CLI or BLE-advertised device name into a [`DeviceKind`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_clients::DeviceKind;
+    ///
+    /// assert_eq!(DeviceKind::from_name("RadiaCode-102"), DeviceKind::Radiacode);
+    /// assert_eq!(DeviceKind::from_name("identiFINDER R400"), DeviceKind::Identifinder400);
+    /// assert_eq!(DeviceKind::from_name("mock"), DeviceKind::Mock);
+    /// ```
     #[must_use]
     pub fn from_name(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();

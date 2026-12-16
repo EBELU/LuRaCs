@@ -1,4 +1,4 @@
-//! ORTEC/AMETEK digiBase USB radiation detector client.
+//! ORTEC/AMETEK `digiBase` and `digiBase-RH` USB radiation detector client.
 
 pub mod driver;
 pub mod protocol;
@@ -17,13 +17,18 @@ pub use protocol::{
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{DeviceLink, UsbLink};
 
-/// Construct a `DigiBaseDriver` from any existing `DeviceLink` (e.g. `MockLink`).
+/// Constructs a [`DigiBaseDriver`] backed by an existing [`DeviceLink`] (such as [`MockLink`](crate::link::MockLink)).
 #[must_use]
 pub fn from_link(link: Arc<dyn DeviceLink>, name: impl Into<String>) -> DigiBaseDriver {
     DigiBaseDriver::new(link, name)
 }
 
-/// Connect to an ORTEC digiBase or digiBase-RH over native async USB.
+/// Connects to an ORTEC `digiBase` or `digiBase-RH` over USB and initializes acquisition.
+///
+/// # Errors
+///
+/// Returns [`DeviceError`] if opening the USB bulk endpoints fails or the initial
+/// status read / spectrum clear / start sequence fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn open_usb(
     product_id: u16,

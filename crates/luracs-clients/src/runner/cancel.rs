@@ -1,10 +1,27 @@
-//! Zero-dependency cooperative cancellation token backed by `tokio::sync::watch`.
+//! Cooperative hierarchical cancellation token backed by `tokio::sync::watch`.
 
 use std::sync::Arc;
 
 use tokio::sync::watch;
 
-/// Cooperative cancellation token supporting parent-to-child propagation.
+/// Cooperative cancellation token supporting one-way parent-to-child propagation.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::CancelToken;
+///
+/// let root = CancelToken::new();
+/// let child = root.child();
+///
+/// child.cancel();
+/// assert!(child.is_cancelled());
+/// assert!(!root.is_cancelled());
+///
+/// let sibling = root.child();
+/// root.cancel();
+/// assert!(sibling.is_cancelled());
+/// ```
 #[derive(Clone, Debug)]
 pub struct CancelToken {
     tx: Arc<watch::Sender<bool>>,
@@ -20,12 +37,12 @@ async fn wait_for_true(mut rx: watch::Receiver<bool>) {
 }
 
 impl CancelToken {
-    /// Trigger cancellation on this token and all derived child tokens.
+    /// Triggers cancellation on this token and all derived child tokens.
     pub fn cancel(&self) {
         self.tx.send_replace(true);
     }
 
-    /// Resolves immediately if already cancelled, otherwise awaits cancellation.
+    /// Resolves immediately if already cancelled, otherwise awaits cancellation of this token or any ancestor.
     pub async fn cancelled(&self) {
         if self.is_cancelled() {
             return;
@@ -41,8 +58,7 @@ impl CancelToken {
         drop(futures_util::future::select_all(futs).await);
     }
 
-    /// Create a child token that is cancelled whenever this token is cancelled,
-    /// without cancelling the parent when the child is cancelled.
+    /// Creates a child token cancelled whenever this token is cancelled, without propagating child cancellation upward.
     #[must_use]
     pub fn child(&self) -> Self {
         let (tx, rx) = watch::channel(self.is_cancelled());
@@ -62,7 +78,7 @@ impl CancelToken {
         *self.rx.borrow() || self.parents.iter().any(|p| *p.borrow())
     }
 
-    /// Create a new uncancelled root token.
+    /// Creates a new uncancelled root token.
     #[must_use]
     pub fn new() -> Self {
         let (tx, rx) = watch::channel(false);

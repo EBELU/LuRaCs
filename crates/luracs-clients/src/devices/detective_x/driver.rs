@@ -1,6 +1,4 @@
-//! High-level `DeviceDriver` implementation for the ORTEC Detective X.
-//!
-//! Communicates with the Detective X REST API (`/remote/v1/...`) using `reqwest`.
+//! [`DeviceDriver`] and [`HttpLink`] implementation for the ORTEC Detective X REST API (`/remote/v1/...`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -33,9 +31,8 @@ pub struct DetectiveXDriver {
     latest_gps: Mutex<Option<GpsData>>,
     latest_dead_time: Mutex<f64>,
 }
-// 16384 channels
 
-/// `DeviceLink` adapter for `reqwest`-backed network devices supervised by `DeviceRunner`.
+/// [`DeviceLink`] adapter for `reqwest`-backed network instruments supervised by [`DeviceRunner`](crate::runner::DeviceRunner).
 pub struct HttpLink {
     name: String,
     base_url: String,
@@ -48,7 +45,7 @@ pub struct HttpLink {
 }
 
 impl DetectiveXDriver {
-    /// Base URL of the instrument REST API.
+    /// Returns the base URL of the instrument REST API.
     #[must_use]
     pub fn base_url(&self) -> &str {
         self.link.base_url()
@@ -59,7 +56,12 @@ impl DetectiveXDriver {
             .unwrap_or_default()
             .as_secs_f64()
     }
-    /// Query and cache polynomial energy calibration coefficients (reversed to descending order).
+    /// Queries and caches polynomial energy calibration coefficients in descending degree order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if the instrument reports a non-`"Polynomial"` model
+    /// or malformed JSON, or [`DeviceError::Link`]/[`DeviceError::Hardware`] on HTTP failure.
     pub async fn fetch_calibration(&self) -> Result<Vec<f64>, DeviceError> {
         let resp: CalibrationResponse = self.get_json(endpoints::CALIBRATION).await?;
         let model = &resp.calibration_type.equation_model.model;
@@ -70,7 +72,8 @@ impl DetectiveXDriver {
         }
 
         let mut coeffs = resp.calibration_type.equation_model.coefficients;
-        // Reverse to descending polynomial order [a_n, ..., a1, a0] for SpectrumManager.
+        // NOTE: Detective X returns ascending `[a0, a1, ..., a_n]`; reverse to descending
+        // `[a_n, ..., a1, a0]` expected by LuRaCs spectrum consumers.
         coeffs.reverse();
 
         *self
@@ -95,7 +98,7 @@ impl DetectiveXDriver {
         resp.json::<T>().await.map_err(Self::map_reqwest_err)
     }
 
-    /// Shared [`HttpLink`] owned by this driver for supervision by `DeviceRunner`.
+    /// Returns the shared [`HttpLink`] owned by this driver for supervision by [`DeviceRunner`](crate::runner::DeviceRunner).
     #[must_use]
     pub const fn link(&self) -> &Arc<HttpLink> {
         &self.link
@@ -118,7 +121,11 @@ impl DetectiveXDriver {
         }
     }
 
-    /// Construct a new Detective X driver targeting `base_url` (e.g. `"http://192.168.1.50"`).
+    /// Constructs a new Detective X driver targeting `base_url` (e.g. `"http://192.168.1.50"`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Link`] if constructing the underlying `reqwest::Client` fails.
     pub fn new(
         base_url: impl Into<String>,
         device_name: impl Into<String>,
@@ -146,7 +153,7 @@ impl DetectiveXDriver {
         Ok(())
     }
 
-    /// Construct a new Detective X driver backed by an existing shared [`HttpLink`].
+    /// Constructs a new Detective X driver backed by an existing shared [`HttpLink`].
     #[must_use]
     pub fn with_link(link: Arc<HttpLink>, device_name: impl Into<String>, use_gps: bool) -> Self {
         Self {
@@ -278,6 +285,7 @@ impl DeviceDriver for DetectiveXDriver {
         }
 
         let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
+        // NOTE: Detective X reports HPGe crystal temperature in Kelvin; convert to Celsius.
         let temp_c = status.crystal_temperature - 273.15;
 
         Ok(WrappedStatusPackage {
@@ -308,13 +316,13 @@ impl DeviceDriver for DetectiveXDriver {
 }
 
 impl HttpLink {
-    /// Base URL configured on this HTTP link.
+    /// Returns the base URL configured on this HTTP link.
     #[must_use]
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
 
-    /// Underlying `reqwest::Client` shared by HTTP drivers.
+    /// Returns the underlying `reqwest::Client` shared by HTTP drivers.
     #[must_use]
     pub const fn client(&self) -> &reqwest::Client {
         &self.client
@@ -342,14 +350,22 @@ impl HttpLink {
         }
     }
 
-    /// Construct an `HttpLink` with the default network reconnection policy and root probe path.
+    /// Constructs an [`HttpLink`] with [`ReconnectPolicy::network_default`] and the root probe path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if building the default `reqwest::Client` fails.
     #[must_use]
     pub fn new(base_url: &str) -> Self {
         Self::new_with_probe(base_url, "", ReconnectPolicy::network_default())
             .expect("failed to build default reqwest HTTP client")
     }
 
-    /// Construct an `HttpLink` with an explicit health probe path and reconnection policy.
+    /// Constructs an [`HttpLink`] with an explicit health probe path and [`ReconnectPolicy`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Link`] if building the `reqwest::Client` fails.
     pub fn new_with_probe(
         base_url: &str,
         probe_path: &str,
@@ -383,7 +399,7 @@ impl HttpLink {
         })
     }
 
-    /// Full health probe URL used during [`DeviceLink::reconnect`].
+    /// Returns the full health probe URL used during [`DeviceLink::reconnect`].
     #[must_use]
     pub fn probe_url(&self) -> &str {
         &self.probe_url

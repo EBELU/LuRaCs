@@ -1,6 +1,4 @@
-//! Low-level ORTEC/AMETEK digiBase protocol framing and 640-bit status register.
-//!
-//! Ported from `luracs/clients/digibase_client/digibase.py`.
+//! Low-level ORTEC/AMETEK `digiBase` USB protocol framing and 640-bit status register.
 
 use std::time::{Duration, Instant};
 
@@ -9,27 +7,30 @@ use crate::link::{DeviceLink, LinkError};
 
 /// Short timeout used when reading optional USB acknowledgment bytes.
 pub const ACK_TIMEOUT: Duration = Duration::from_millis(50);
-/// Exclusive upper bound on fine gain supported by digiBase hardware.
+/// Exclusive upper bound on fine gain supported by `digiBase` hardware.
 pub const FINE_GAIN_MAX: f64 = 2.0;
-/// Minimum fine gain supported by digiBase hardware.
+/// Minimum fine gain supported by `digiBase` hardware.
 pub const FINE_GAIN_MIN: f64 = 0.25;
 /// Maximum HV setpoint supported by the 1.25 V DAC steps (`959 * 1.25 V = 1198.75 V`).
 pub const MAX_HV_VOLTS: f64 = 1198.75;
-
+/// Number of MCA channels in a `digiBase` spectrum.
 pub const NUM_CHANNELS: usize = 1024;
-/// USB Product ID for digiBase-RH.
+/// USB Product ID for `digiBase-RH`.
 pub const PRODUCT_ID_RH: u16 = 0x001F;
-/// USB Product ID for standard digiBase.
+/// USB Product ID for standard `digiBase`.
 pub const PRODUCT_ID_STD: u16 = 0x0013;
+/// USB bulk IN endpoint for `digiBase-RH`.
 pub const RH_IN_ENDPOINT: u8 = 0x82;
-/// Normal-operation USB endpoints for digiBase-RH.
+/// USB bulk OUT endpoint for `digiBase-RH`.
 pub const RH_OUT_ENDPOINT: u8 = 0x08;
+/// Byte length of a raw 1024-channel `u32` little-endian spectrum (`4096` bytes).
 pub const SPECTRUM_BYTES: usize = NUM_CHANNELS * 4;
+/// Byte length of the 640-bit hardware status/control register (`80` bytes).
 pub const STATUS_REG_BYTES: usize = 80;
+/// USB bulk IN endpoint for standard `digiBase`.
 pub const STD_IN_ENDPOINT: u8 = 0x82;
-/// Standard USB endpoints for digiBase (non-RH).
+/// USB bulk OUT endpoint for standard `digiBase`.
 pub const STD_OUT_ENDPOINT: u8 = 0x02;
-
 /// USB Vendor ID for ORTEC/AMETEK instruments.
 pub const VENDOR_ID: u16 = 0x0A2D;
 
@@ -37,18 +38,26 @@ pub const VENDOR_ID: u16 = 0x0A2D;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ExtGateMode {
+    /// External gating disabled.
     Off = 0,
+    /// Coincidence gating mode.
     Coincidence = 1,
+    /// External gate enabled.
     Enabled = 3,
 }
 
-/// 640-bit (80-byte, little-endian) digiBase hardware control/status register.
+/// 640-bit (80-byte, little-endian) `digiBase` hardware control and status register.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusRegister {
     bytes: [u8; STATUS_REG_BYTES],
 }
 
-/// Clear the 1024-channel spectrum (`0x02` + 4096 zero bytes).
+/// Clears the 1024-channel spectrum (`0x02` followed by 4096 zero bytes).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] if sending the clear frame fails or a non-timeout
+/// transport error occurs while draining the optional acknowledgment.
 pub async fn clear_spectrum(link: &dyn DeviceLink, timeout: Duration) -> Result<(), DeviceError> {
     let mut pkt = vec![0u8; 1 + SPECTRUM_BYTES];
     pkt[0] = 0x02;
@@ -59,7 +68,12 @@ pub async fn clear_spectrum(link: &dyn DeviceLink, timeout: Duration) -> Result<
     }
 }
 
-/// Read the 1024-channel spectrum (`0x80`), returning counts as `Vec<f64>`.
+/// Reads the 1024-channel spectrum (`0x80`), returning per-channel counts as `Vec<f64>`.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on USB transfer failure or [`DeviceError::Protocol`] if
+/// fewer than [`SPECTRUM_BYTES`] bytes are received.
 pub async fn read_spectrum_counts(
     link: &dyn DeviceLink,
     timeout: Duration,
@@ -80,7 +94,12 @@ pub async fn read_spectrum_counts(
     Ok(counts)
 }
 
-/// Read the 80-byte status register (`0x01`).
+/// Reads the 80-byte hardware status register (`0x01`).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on USB transfer failure or [`DeviceError::Protocol`] if
+/// the response is shorter than [`STATUS_REG_BYTES`].
 pub async fn read_status_register(
     link: &dyn DeviceLink,
     timeout: Duration,
@@ -89,11 +108,12 @@ pub async fn read_status_register(
     StatusRegister::from_slice(&data)
 }
 
-// ---------------------------------------------------------------------------
-// USB Command Helpers
-// ---------------------------------------------------------------------------
-
-/// Send a command and read at least `expected_len` bytes across one or more `recv` calls.
+/// Sends `cmd` and reads at least `expected_len` bytes across one or more [`DeviceLink::recv`] calls.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] if sending fails, reading fails, or `timeout` elapses
+/// before `expected_len` bytes arrive.
 pub async fn send_and_read(
     link: &dyn DeviceLink,
     cmd: &[u8],
@@ -111,7 +131,7 @@ pub async fn send_and_read(
         }
         let chunk = link.recv(remaining).await?;
         if chunk.is_empty() {
-            // USB zero-length packets (ZLPs) can precede or interleave bulk payload chunks.
+            // NOTE: USB zero-length packets (ZLPs) can precede or interleave bulk payload chunks.
             tokio::task::yield_now().await;
             continue;
         }
@@ -121,7 +141,12 @@ pub async fn send_and_read(
     Ok(buf)
 }
 
-/// Write the 80-byte status register (`0x00` + 80 bytes).
+/// Writes the 80-byte hardware status register (`0x00` + 80 bytes).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] if sending fails or a non-timeout error occurs while
+/// draining the optional USB acknowledgment.
 pub async fn write_status_register(
     link: &dyn DeviceLink,
     reg: &StatusRegister,
@@ -131,8 +156,7 @@ pub async fn write_status_register(
     pkt.push(0x00);
     pkt.extend_from_slice(reg.as_bytes());
     link.send(&pkt).await?;
-    // Read acknowledgment byte(s) if returned by device; ignore timeout on empty ack,
-    // but propagate non-timeout transport errors.
+    // NOTE: Some firmware revisions emit an ACK byte while others do not; treat timeout as benign.
     match link.recv(timeout.min(ACK_TIMEOUT)).await {
         Ok(_) | Err(LinkError::Timeout(_)) => Ok(()),
         Err(e) => Err(DeviceError::Link(e)),
@@ -140,24 +164,29 @@ pub async fn write_status_register(
 }
 
 impl StatusRegister {
-    // ---- Typed register fields ----
-
+    /// Returns `true` if spectrum acquisition is currently enabled (bit `1`).
     #[must_use]
     pub const fn acq_running(&self) -> bool {
         self.get_bit(1)
     }
 
+    /// Returns the raw 80-byte little-endian register image.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; STATUS_REG_BYTES] {
         &self.bytes
     }
 
+    /// Returns the current amplifier fine-gain multiplier decoded from bits `96..128`.
     #[must_use]
     pub fn fine_gain(&self) -> f64 {
         f64::from(self.get_bits(96, 128)) / f64::from(0x0040_0000u32)
     }
 
-    /// Construct from an 80-byte little-endian slice.
+    /// Constructs a [`StatusRegister`] from an 80-byte little-endian slice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `data.len() < STATUS_REG_BYTES`.
     pub fn from_slice(data: &[u8]) -> Result<Self, DeviceError> {
         if data.len() < STATUS_REG_BYTES {
             return Err(DeviceError::Protocol(format!(
@@ -170,7 +199,7 @@ impl StatusRegister {
         Ok(Self { bytes })
     }
 
-    /// Read a single bit at `idx` (`0..640`).
+    /// Reads a single bit at `idx` (`0..640`), returning `false` if out of range.
     #[must_use]
     pub const fn get_bit(&self, idx: usize) -> bool {
         debug_assert!(idx < 640);
@@ -182,7 +211,7 @@ impl StatusRegister {
         ((self.bytes[byte_idx] >> bit_idx) & 1) != 0
     }
 
-    /// Read an unsigned integer from bit range `[start..stop)` (up to 32 bits).
+    /// Reads an unsigned integer from bit range `start..stop` (up to 32 bits).
     #[must_use]
     pub fn get_bits(&self, start: usize, stop: usize) -> u32 {
         debug_assert!(start < stop && stop <= 640 && (stop - start) <= 32);
@@ -198,12 +227,13 @@ impl StatusRegister {
         out
     }
 
+    /// Returns `true` if high-voltage power is enabled (bit `6`).
     #[must_use]
     pub const fn hv_enabled(&self) -> bool {
         self.get_bit(6)
     }
 
-    /// HV ADC readback in Volts (call after toggling bit 610).
+    /// Returns the measured HV ADC readback in volts (`V`); call after toggling bit `610`.
     #[must_use]
     pub fn hv_readback(&self) -> f64 {
         let low = self.get_bits(24, 32);
@@ -211,40 +241,41 @@ impl StatusRegister {
         f64::from(low | (high << 8)) * 1.25
     }
 
-    /// HV setpoint in Volts (1.25 V increments).
+    /// Returns the target HV setpoint in volts (`V`, 1.25 V steps).
     #[must_use]
     pub fn hv_target(&self) -> f64 {
         f64::from(self.get_bits(336, 352)) * 1.25
     }
 
-    /// Acquisition livetime in seconds (20 ms / 50 Hz ticks).
+    /// Returns accumulated acquisition live time in seconds (`20 ms` / `50 Hz` ticks).
     #[must_use]
     pub fn livetime_secs(&self) -> f64 {
         f64::from(self.get_bits(224, 256)) / 50.0
     }
 
-    /// Lower-level discriminator (bits `170..180`).
+    /// Returns the lower-level discriminator threshold in channels (bits `170..180`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
     /// These bit offsets were inherited verbatim from upstream `physkael/digiBase`;
-    /// do NOT alter them without verifying against physical digiBase hardware.
+    /// do NOT alter them without verifying against physical `digiBase` hardware.
     #[must_use]
     pub fn lld(&self) -> u32 {
         self.get_bits(170, 180)
     }
 
-    /// Acquisition realtime in seconds (20 ms / 50 Hz ticks).
+    /// Returns accumulated acquisition real time in seconds (`20 ms` / `50 Hz` ticks).
     #[must_use]
     pub fn realtime_secs(&self) -> f64 {
         f64::from(self.get_bits(288, 320)) / 50.0
     }
 
+    /// Sets or clears the acquisition-running bit (bit `1`).
     pub const fn set_acq_running(&mut self, running: bool) {
         self.set_bit(1, running);
     }
 
-    /// Set a single bit at `idx` (`0..640`).
+    /// Sets or clears a single bit at `idx` (`0..640`).
     pub const fn set_bit(&mut self, idx: usize, val: bool) {
         debug_assert!(idx < 640);
         if idx >= STATUS_REG_BYTES * 8 {
@@ -259,7 +290,7 @@ impl StatusRegister {
         }
     }
 
-    /// Write an unsigned integer into bit range `[start..stop)` (up to 32 bits).
+    /// Writes an unsigned integer into bit range `start..stop` (up to 32 bits).
     pub fn set_bits(&mut self, start: usize, stop: usize, val: u32) {
         debug_assert!(start < stop && stop <= 640 && (stop - start) <= 32);
         if start >= stop || stop > STATUS_REG_BYTES * 8 || (stop - start) > 32 {
@@ -270,6 +301,11 @@ impl StatusRegister {
         }
     }
 
+    /// Encodes the amplifier fine-gain multiplier into bits `128..152`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `val` is non-finite or outside `[FINE_GAIN_MIN, FINE_GAIN_MAX)`.
     pub fn set_fine_gain(&mut self, val: f64) -> Result<(), DeviceError> {
         if !val.is_finite() || !(FINE_GAIN_MIN..FINE_GAIN_MAX).contains(&val) {
             return Err(DeviceError::Protocol(format!(
@@ -277,15 +313,21 @@ impl StatusRegister {
             )));
         }
         let raw = (val * f64::from(0x0040_0000u32)) as u32;
+        // NOTE: Bit 23 (`0x0080_0000`) latches the new gain word on the digiBase FPGA.
         self.set_bits(128, 152, raw | 0x0080_0000);
         Ok(())
     }
 
+    /// Enables or disables the high-voltage supply bit (bit `6`).
     pub const fn set_hv_enabled(&mut self, enabled: bool) {
         self.set_bit(6, enabled);
     }
 
-    /// Set HV target in Volts (must be in `0.0..=1198.75`, rounded to 1.25 V steps).
+    /// Sets the target HV setpoint in volts (`0.0..=MAX_HV_VOLTS`, quantized to `1.25 V` steps).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `volts` is non-finite or outside `[0.0, MAX_HV_VOLTS]`.
     pub fn set_hv_target(&mut self, volts: f64) -> Result<(), DeviceError> {
         if !volts.is_finite() || !(0.0..=MAX_HV_VOLTS).contains(&volts) {
             return Err(DeviceError::Protocol(format!(
@@ -297,7 +339,7 @@ impl StatusRegister {
         Ok(())
     }
 
-    /// Set lower-level discriminator (bits `170..180`).
+    /// Sets the lower-level discriminator threshold in channels (bits `170..180`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
@@ -307,7 +349,7 @@ impl StatusRegister {
         self.set_bits(170, 180, val & 0x3FF);
     }
 
-    /// Set upper-level discriminator (bits `176..192`).
+    /// Sets the upper-level discriminator threshold in channels (bits `176..192`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.
@@ -317,7 +359,7 @@ impl StatusRegister {
         self.set_bits(176, 192, val & 0xFFFF);
     }
 
-    /// Upper-level discriminator (bits `176..192`).
+    /// Returns the upper-level discriminator threshold in channels (bits `176..192`).
     ///
     /// # Warning
     /// Bits `170..180` (`lld`) and `176..192` (`uld`) overlap on bits `176..180`.

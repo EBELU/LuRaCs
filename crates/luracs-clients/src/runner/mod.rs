@@ -1,8 +1,8 @@
-//! Isolated device runner.
+//! Isolated per-detector background supervision task.
 //!
-//! Supervises one `DeviceDriver` and `DeviceLink` inside an isolated Tokio task,
-//! guaranteeing that a panic, disconnection, or failure in one detector cannot
-//! spill over to any other detector.
+//! Runs one [`DeviceDriver`] and [`DeviceLink`] inside a panic-isolated Tokio task,
+//! handling polling intervals, command dispatch, transient error tolerance, link
+//! reconnection, and guaranteed teardown.
 
 pub mod cancel;
 pub mod events;
@@ -68,7 +68,7 @@ const fn is_transient_error(err: &DeviceError) -> bool {
 }
 
 impl DeviceHandle {
-    /// Abort the runner task immediately.
+    /// Cancels and aborts the runner task immediately without waiting for teardown.
     pub fn abort(&self) {
         self.cancel.cancel();
         if let Some(handle) = &self.join_handle {
@@ -76,7 +76,7 @@ impl DeviceHandle {
         }
     }
 
-    /// Check if the background task has completed or exited.
+    /// Returns `true` if the background runner task has already exited.
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.join_handle
@@ -84,12 +84,18 @@ impl DeviceHandle {
             .is_none_or(JoinHandle::is_finished)
     }
 
+    /// Returns the detector instance name owned by this runner.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Send a command to this detector (e.g. start, stop, reset spectrum).
+    /// Sends a [`DeviceCommand`] asynchronously to the supervised detector task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`mpsc::error::SendError`] if the runner task has already exited and
+    /// dropped its command receiver.
     pub async fn send_command(
         &self,
         cmd: DeviceCommand,
@@ -97,8 +103,11 @@ impl DeviceHandle {
         self.command_tx.send(cmd).await
     }
 
-    /// Request the runner to stop and wait for its task to exit (releasing the link).
+    /// Requests a graceful stop and awaits runner exit so the underlying link is released.
     pub async fn shutdown(mut self) {
+        // INVARIANT: Enqueue `Shutdown` before triggering `cancel()` so a task parked on
+        // command reception sees the explicit stop command, while a task blocked in I/O
+        // or reconnect backoff still wakes immediately via the cancellation token.
         drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         self.cancel.cancel();
         if let Some(handle) = self.join_handle.take() {
@@ -106,13 +115,19 @@ impl DeviceHandle {
         }
     }
 
-    /// Gracefully request the runner to stop.
+    /// Requests a graceful stop without waiting for the background task to finish.
     pub async fn stop(&self) {
+        // INVARIANT: Send `Shutdown` before `cancel()` for the same reason as `shutdown()`.
         drop(self.command_tx.send(DeviceCommand::Shutdown).await);
         self.cancel.cancel();
     }
 
-    /// Non-blocking command send for synchronous callers (UI, `RunManager`).
+    /// Attempts to enqueue a [`DeviceCommand`] without blocking (for synchronous UI callers).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`mpsc::error::TrySendError::Full`] if the 32-slot command queue is full,
+    /// or [`mpsc::error::TrySendError::Closed`] if the runner task has exited.
     pub fn try_send_command(
         &self,
         cmd: DeviceCommand,
@@ -129,6 +144,8 @@ impl Drop for DeviceHandle {
 
 impl DeviceRunner {
     async fn cleanup(&self, name: &str) {
+        // INVARIANT: Always stop acquisition (bounded by `STOP_ACQUISITION_TIMEOUT`) BEFORE
+        // closing the link so the stop command can still reach hardware without hanging teardown.
         match tokio::time::timeout(STOP_ACQUISITION_TIMEOUT, self.driver.stop_acquisition()).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
@@ -386,6 +403,9 @@ impl DeviceRunner {
                 PollStep::Value(val)
             }
             Err(e) => {
+                // NOTE: 3-strike tolerance absorbs isolated USB/BLE/HTTP hiccups (timeouts or
+                // single-frame decode glitches) without tearing down a healthy link; the counter
+                // resets after any fully clean poll iteration.
                 if is_transient_error(&e) {
                     *consecutive_transient_errors += 1;
                     if *consecutive_transient_errors <= MAX_CONSECUTIVE_TRANSIENT_ERRORS {
@@ -441,7 +461,6 @@ impl DeviceRunner {
 
             let iter_start = Instant::now();
 
-            // 1. Process pending commands
             loop {
                 match self.command_rx.try_recv() {
                     Ok(cmd) => {
@@ -464,7 +483,6 @@ impl DeviceRunner {
                 break;
             }
 
-            // 2. Refresh and sanitize poll delays
             let cfg = self
                 .config
                 .read()
@@ -482,7 +500,8 @@ impl DeviceRunner {
                 ((cfg.spectrum_update_delay / loop_delay).ceil() as usize).max(1);
             let mut had_transient_error = false;
 
-            // 3. Poll Real-Time measurements
+            // INVARIANT: All `tokio::select!` blocks in this loop use `biased;` with
+            // `cancel.cancelled()` first so shutdown always preempts ready driver I/O or commands.
             let rt_res = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
@@ -515,7 +534,6 @@ impl DeviceRunner {
                 PollStep::Fatal => break,
             }
 
-            // 4. Poll Status
             let status_res = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
@@ -548,7 +566,6 @@ impl DeviceRunner {
                 PollStep::Fatal => break,
             }
 
-            // 5. Poll Spectrum (at spectrum interval)
             loops_since_spectrum += 1;
             if loops_since_spectrum >= spectrum_interval {
                 loops_since_spectrum = 0;
@@ -589,7 +606,6 @@ impl DeviceRunner {
                 consecutive_transient_errors = 0;
             }
 
-            // 6. Poll GPS if supported
             let gps_opt = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
@@ -610,7 +626,6 @@ impl DeviceRunner {
                 break;
             }
 
-            // 7. Sleep for remaining loop delay (or report overrun)
             let target = Duration::from_secs_f64(loop_delay);
             let elapsed = iter_start.elapsed();
             if let Some(remaining) = target.checked_sub(elapsed) {
@@ -655,10 +670,10 @@ impl DeviceRunner {
         }
     }
 
-    /// Spawn an isolated detector runner task with a fresh [`CancelToken`].
+    /// Spawns an isolated detector runner task with a fresh [`CancelToken`].
     ///
-    /// Even if the underlying driver panics, the panic is caught and isolated,
-    /// emitting `DeviceEvent::TaskPanicked` and marking only this detector as `Error`.
+    /// Panics inside the driver are caught at the task boundary and reported as
+    /// [`DeviceEvent::TaskPanicked`] without affecting other detectors.
     pub fn spawn(
         driver: Box<dyn DeviceDriver>,
         link: Box<dyn DeviceLink>,
@@ -668,7 +683,7 @@ impl DeviceRunner {
         Self::spawn_with_cancel(driver, link, config, events_tx, CancelToken::new())
     }
 
-    /// Spawn an isolated detector runner task observing `cancel`.
+    /// Spawns an isolated detector runner task observing `cancel`.
     ///
     /// Derives a child [`CancelToken`] so dropping the returned [`DeviceHandle`]
     /// cancels only this runner without cancelling a shared parent token.
@@ -736,10 +751,6 @@ impl DeviceRunner {
         }
     }
 }
-
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

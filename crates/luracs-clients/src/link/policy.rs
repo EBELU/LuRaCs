@@ -1,23 +1,28 @@
-//! Composable reconnection policy for transport links (primarily Bluetooth/BLE).
-//!
-//! Reconnection is separated into:
-//! - **BackoffStrategy**: How delay between retry attempts evolves (constant, linear, exponential).
-//! - **ReconnectLimit**: Composable termination boundaries (max retry count, max elapsed duration).
+//! Composable reconnection policies combining backoff strategies and termination limits.
 
 use std::time::Duration;
 
 /// Progression of delays between consecutive reconnection attempts.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackoffStrategy {
+    /// Fixed delay between every retry attempt.
     Constant(Duration),
+    /// Linearly increasing delay `min(initial + step * attempt, max)`.
     Linear {
+        /// Delay before the first retry (`attempt == 0`).
         initial: Duration,
+        /// Increment added per subsequent retry.
         step: Duration,
+        /// Upper bound on the computed delay.
         max: Duration,
     },
+    /// Exponentially increasing delay `min(initial * multiplier^attempt, max)`.
     Exponential {
+        /// Delay before the first retry (`attempt == 0`).
         initial: Duration,
+        /// Multiplicative growth factor per attempt.
         multiplier: f64,
+        /// Upper bound on the computed delay.
         max: Duration,
     },
 }
@@ -25,22 +30,42 @@ pub enum BackoffStrategy {
 /// Composable termination limits for reconnection loops.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconnectLimit {
-    /// Discontinue reconnection after `N` failed attempts.
+    /// Discontinues reconnection after `N` failed attempts.
     MaxAttempts(u32),
-    /// Discontinue reconnection after total elapsed time exceeds `Duration`.
+    /// Discontinues reconnection once total elapsed time reaches `Duration`.
     MaxElapsed(Duration),
 }
 
-/// Composable reconnection policy.
+/// Composable reconnection policy combining a [`BackoffStrategy`] with zero or more [`ReconnectLimit`]s.
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use luracs_clients::link::ReconnectPolicy;
+///
+/// let policy = ReconnectPolicy::exponential(
+///     Duration::from_millis(100),
+///     2.0,
+///     Duration::from_millis(500),
+/// )
+/// .with_max_attempts(3);
+///
+/// assert_eq!(policy.next_attempt(0, Duration::ZERO), Some(Duration::from_millis(100)));
+/// assert_eq!(policy.next_attempt(1, Duration::from_millis(100)), Some(Duration::from_millis(200)));
+/// assert_eq!(policy.next_attempt(3, Duration::from_millis(700)), None);
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReconnectPolicy {
+    /// Delay schedule used between retry attempts.
     pub strategy: BackoffStrategy,
+    /// Termination conditions checked before each attempt.
     pub limits: Vec<ReconnectLimit>,
     enabled: bool,
 }
 
 impl BackoffStrategy {
-    /// Calculate backoff delay for an attempt index (0-based).
+    /// Calculates the backoff delay for a zero-based attempt index.
     #[must_use]
     pub fn delay_for_attempt(&self, attempt: u32) -> Duration {
         match self {
@@ -56,6 +81,8 @@ impl BackoffStrategy {
             } => {
                 let factor = multiplier.powf(f64::from(attempt));
                 let secs = initial.as_secs_f64() * factor;
+                // INVARIANT: Guard NaN, negative, and infinite values before `Duration::from_secs_f64`,
+                // which panics on non-finite or negative inputs (e.g. huge `attempt` counts).
                 if secs.is_nan() || secs < 0.0 {
                     return Duration::ZERO;
                 }
@@ -70,7 +97,7 @@ impl BackoffStrategy {
 }
 
 impl ReconnectLimit {
-    /// Returns true if this limit has been reached or exceeded.
+    /// Returns `true` if this limit has been reached or exceeded.
     #[must_use]
     pub const fn is_exceeded(&self, attempt: u32, elapsed: Duration) -> bool {
         match self {
@@ -81,8 +108,7 @@ impl ReconnectLimit {
 }
 
 impl ReconnectPolicy {
-    /// Default policy recommended for Bluetooth BLE detectors:
-    /// Initial 500ms, 1.5x backoff, capped at 10s, up to 10 attempts or 2 minutes.
+    /// Returns the default policy for BLE detectors (`500 ms` initial, `1.5x` backoff, `10 s` cap, 10 attempts / 2 min).
     #[must_use]
     pub fn ble_default() -> Self {
         Self::exponential(Duration::from_millis(500), 1.5, Duration::from_secs(10))
@@ -90,7 +116,7 @@ impl ReconnectPolicy {
             .with_max_elapsed(Duration::from_secs(120))
     }
 
-    /// Build a constant delay policy.
+    /// Builds a constant-delay reconnection policy.
     #[must_use]
     pub const fn constant(delay: Duration) -> Self {
         Self {
@@ -100,7 +126,7 @@ impl ReconnectPolicy {
         }
     }
 
-    /// Build an exponential backoff policy.
+    /// Builds an exponential-backoff reconnection policy.
     #[must_use]
     pub const fn exponential(initial: Duration, multiplier: f64, max: Duration) -> Self {
         Self {
@@ -114,7 +140,7 @@ impl ReconnectPolicy {
         }
     }
 
-    /// Whether this policy allows any reconnection at all.
+    /// Returns `true` if this policy permits at least one reconnection attempt.
     #[must_use]
     pub fn is_reconnectable(&self) -> bool {
         if !self.enabled {
@@ -130,7 +156,7 @@ impl ReconnectPolicy {
         true
     }
 
-    /// Build a linear backoff policy.
+    /// Builds a linear-backoff reconnection policy.
     #[must_use]
     pub const fn linear(initial: Duration, step: Duration, max: Duration) -> Self {
         Self {
@@ -140,8 +166,7 @@ impl ReconnectPolicy {
         }
     }
 
-    /// Default policy recommended for network (TCP/HTTP) detectors:
-    /// Initial 500ms, 2.0x backoff, capped at 10s, up to 10 attempts or 2 minutes.
+    /// Returns the default policy for network detectors (`500 ms` initial, `2.0x` backoff, `10 s` cap, 10 attempts / 2 min).
     #[must_use]
     pub fn network_default() -> Self {
         Self::exponential(Duration::from_millis(500), 2.0, Duration::from_secs(10))
@@ -149,7 +174,7 @@ impl ReconnectPolicy {
             .with_max_elapsed(Duration::from_secs(120))
     }
 
-    /// Non-reconnecting policy (fails immediately, used for USB and non-reconnecting links).
+    /// Returns a fail-fast non-reconnecting policy (used for USB links).
     #[must_use]
     pub const fn never() -> Self {
         Self {
@@ -159,17 +184,16 @@ impl ReconnectPolicy {
         }
     }
 
-    /// Evaluate the policy for the given attempt count and total elapsed time.
+    /// Evaluates the policy for the given zero-based `attempt` count and total `elapsed` time.
     ///
-    /// Returns `Some(delay)` to wait before the next attempt, or `None` if
-    /// any of the composable limits have been reached (signaling give up).
+    /// Returns `Some(delay)` to wait before the next attempt, or `None` once any
+    /// configured [`ReconnectLimit`] has been reached.
     #[must_use]
     pub fn next_attempt(&self, attempt: u32, elapsed: Duration) -> Option<Duration> {
         if !self.is_reconnectable() {
             return None;
         }
 
-        // Check if any composable limit is exceeded.
         for limit in &self.limits {
             if limit.is_exceeded(attempt, elapsed) {
                 return None;
@@ -179,29 +203,25 @@ impl ReconnectPolicy {
         Some(self.strategy.delay_for_attempt(attempt))
     }
 
-    /// Attach a custom limit to the policy.
+    /// Appends a custom [`ReconnectLimit`] to this policy.
     #[must_use]
     pub fn with_limit(mut self, limit: ReconnectLimit) -> Self {
         self.limits.push(limit);
         self
     }
 
-    /// Attach a max attempts limit.
+    /// Appends a [`ReconnectLimit::MaxAttempts`] limit to this policy.
     #[must_use]
     pub fn with_max_attempts(self, attempts: u32) -> Self {
         self.with_limit(ReconnectLimit::MaxAttempts(attempts))
     }
 
-    /// Attach a max cumulative duration limit.
+    /// Appends a [`ReconnectLimit::MaxElapsed`] limit to this policy.
     #[must_use]
     pub fn with_max_elapsed(self, max: Duration) -> Self {
         self.with_limit(ReconnectLimit::MaxElapsed(max))
     }
 }
-
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

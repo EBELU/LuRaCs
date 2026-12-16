@@ -1,106 +1,142 @@
-//! Detective X JSON DTOs, endpoints, and ISO-8601 duration parsing.
-//!
-//! Ported from `luracs/clients/detective_x_client/detective_x.py`.
+//! Detective X JSON DTOs, REST endpoints, and ISO-8601 duration parsing.
 
 use serde::Deserialize;
 
 use crate::driver::{DeviceError, scale_dose_rate_to_micro_sv_per_hour};
 
-/// Default HTTP port for Detective X REST API.
+/// Default HTTP port for the Detective X REST API.
 pub const DEFAULT_PORT: u16 = 80;
 
+/// Top-level JSON response from [`endpoints::CALIBRATION`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct CalibrationResponse {
+    /// Calibration equation wrapper.
     pub calibration_type: CalibrationTypeDto,
 }
 
+/// Calibration type container inside [`CalibrationResponse`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct CalibrationTypeDto {
+    /// Energy calibration equation model and coefficients.
     pub equation_model: EquationModelDto,
 }
 
+/// Single detector channel entry in [`DoseCountMeasurementDto::count_dose_data`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct CountDoseItemDto {
+    /// Detector channel type (e.g. `"Gamma"`, `"Neutron"`).
     pub detector_type: String,
+    /// Measurement window label (e.g. `"Current"`).
     pub remark: String,
+    /// One or more dose-rate representations in different units.
     pub dose_rate: Vec<DoseRateEntryDto>,
+    /// Count-rate reading and unit.
     pub count_rate: CountRateEntryDto,
 }
 
+/// Count-rate value and unit label inside [`CountDoseItemDto`].
 #[derive(Debug, Deserialize)]
 pub struct CountRateEntryDto {
+    /// Unit string (expected `"cps"`).
     pub unit: String,
+    /// Measured count rate.
     pub value: f64,
 }
 
+/// Measurement payload wrapper inside [`DoseCountRateResponse`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct DoseCountMeasurementDto {
+    /// List of detector count-rate / dose-rate entries.
     pub count_dose_data: Vec<CountDoseItemDto>,
 }
 
+/// Top-level JSON response from [`endpoints::DOSE_COUNT_RATE`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct DoseCountRateResponse {
+    /// Dose and count-rate measurement container.
     pub measurement: DoseCountMeasurementDto,
 }
 
+/// Dose-rate value and unit label inside [`CountDoseItemDto`].
 #[derive(Debug, Deserialize)]
 pub struct DoseRateEntryDto {
+    /// Unit string (e.g. `"µSv/h"`, `"nSv/h"`, `"mSv/h"`).
     pub unit: String,
+    /// Measured dose rate in `unit`.
     pub value: f64,
 }
 
+/// Calibration equation model descriptor inside [`CalibrationTypeDto`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct EquationModelDto {
+    /// Equation model name (only `"Polynomial"` is supported).
     pub model: String,
+    /// Ascending-degree polynomial coefficients `[a0, a1, ...]` in `keV`.
     pub coefficients: Vec<f64>,
 }
 
+/// Instrument health and GPS fields inside [`InstrumentStatusResponse`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct InstrumentStatusDto {
+    /// Battery charge percentage (`0.0..=100.0`).
     pub battery: f64,
+    /// `HPGe` crystal temperature in Kelvin (`K`).
     pub crystal_temperature: f64,
+    /// Optional `[latitude, longitude]` pair in decimal degrees.
     #[serde(default)]
     pub coordinates: Vec<f64>,
 }
 
-// ---------------------------------------------------------------------------
-// JSON DTOs
-// ---------------------------------------------------------------------------
-
+/// Top-level JSON response from [`endpoints::INSTRUMENT_STATUS`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct InstrumentStatusResponse {
+    /// Instrument status payload.
     pub instrument_status: InstrumentStatusDto,
 }
 
+/// Spectrum channel array and ISO-8601 acquisition durations inside [`SpectrumMeasurementDto`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct SpectrumDto {
+    /// Per-channel gamma counts.
     pub channel_data: Vec<f64>,
+    /// Live acquisition time formatted as an ISO-8601 duration (e.g. `"PT12.5S"`).
     pub live_time: String,
+    /// Real (wall-clock) acquisition time formatted as an ISO-8601 duration.
     pub real_time: String,
 }
 
+/// Measurement payload wrapper inside [`SpectrumResponse`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct SpectrumMeasurementDto {
+    /// Spectrum data and timing fields.
     pub spectrum: SpectrumDto,
 }
 
+/// Top-level JSON response from [`endpoints::SPECTRUM`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct SpectrumResponse {
+    /// Spectrum measurement container.
     pub measurement: SpectrumMeasurementDto,
 }
 
-/// Extract `(cps, dose_rate_uSv_h)` from a `DoseCountRateResponse`.
+/// Extracts `(cps, dose_rate_usv_h)` from the `"Gamma"` / `"Current"` entry of a [`DoseCountRateResponse`].
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Protocol`] if no `"Gamma"` / `"Current"` entry is present,
+/// the count-rate unit is not `"cps"`, the count rate is non-finite, or no supported
+/// `Sv/h` dose-rate entry can be scaled.
 pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64), DeviceError> {
     let gamma_current = resp
         .measurement
@@ -143,14 +179,23 @@ pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64),
     Ok((cps, dose_rate_usv_h))
 }
 
-// ---------------------------------------------------------------------------
-// Parsing helpers
-// ---------------------------------------------------------------------------
-
-/// Parse ISO 8601 duration strings produced by Detective X (e.g. `"PT12.34s"`, `"P1DT2H3M4.5S"`).
+/// Parses an ISO-8601 duration string produced by Detective X (e.g. `"PT12.34S"`, `"P1DT2H3M4.5S"`) into seconds.
 ///
-/// Rejects negative or non-finite/overflowing durations as well as duplicate or out-of-order
-/// designators (`D`, `H`, `M`, `S`).
+/// Rejects negative, non-finite, overflowing, duplicate, or out-of-order designators (`D`, `H`, `M`, `S`).
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Protocol`] if `raw` is not a valid non-negative ISO-8601 duration.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::devices::detective_x::protocol::parse_iso_duration;
+///
+/// assert_eq!(parse_iso_duration("PT1M30.5S").unwrap(), 90.5);
+/// assert_eq!(parse_iso_duration("P1DT2H").unwrap(), 93_600.0);
+/// assert!(parse_iso_duration("-PT5S").is_err());
+/// ```
 pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
     let invalid = || DeviceError::Protocol(format!("invalid ISO duration {raw:?}"));
     let s = raw.trim();
@@ -243,14 +288,20 @@ pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
     Ok(total_secs)
 }
 
-/// REST API endpoint paths.
+/// Detective X REST API endpoint paths.
 pub mod endpoints {
+    /// Clears the accumulated spectrum (`PUT`).
     pub const ACQ_CLEAR: &str = "/remote/v1/remote/acq/clear";
+    /// Starts spectrum acquisition (`PUT`).
     pub const ACQ_START: &str = "/remote/v1/remote/acq/start";
+    /// Stops spectrum acquisition (`PUT`).
     pub const ACQ_STOP: &str = "/remote/v1/remote/acq/stop";
+    /// Returns the energy calibration equation (`GET`).
     pub const CALIBRATION: &str = "/remote/v1/calibration";
+    /// Returns current gamma/neutron count and dose rates (`GET`).
     pub const DOSE_COUNT_RATE: &str = "/remote/v1/measurement/doseCountRate";
-
+    /// Returns battery, crystal temperature, and optional GPS coordinates (`GET`).
     pub const INSTRUMENT_STATUS: &str = "/remote/v1/instrumentStatus";
+    /// Returns channel counts, live time, and real time (`GET`).
     pub const SPECTRUM: &str = "/remote/v1/measurement/spectrum";
 }

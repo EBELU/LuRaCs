@@ -1,52 +1,24 @@
-//! NMEA GPS reader.
+//! Non-blocking NMEA-0183 serial GPS reader and pure sentence parser.
 //!
-//! Combines two responsibilities from the Python original:
-//! - Pure NMEA parsing (`parse_gps`) and coordinate helpers
-//! - A `Gps` handle that owns the serial port and maintains merge state
+//! Provides [`parse_gps`] for stateless NMEA parsing (GGA, RMC, GSA, GSV across
+//! `$GP`/`$GN`/`$GL`/`$GA`/`$GB`/`$BD` talkers) and [`Gps`] for non-blocking
+//! frame-driven polling over a serial port or [`MockGps`](crate::MockGps).
 //!
-//! Replaces Qt's `QSerialPort` + `sigUpdated` signal with a `poll()` method
-//! the GUI calls once per frame. No threads, no channels; the serial read
-//! is non-blocking via `bytes_to_read`.
-//!
-//! ## Merge behaviour preserved from Python
-//!
-//! - `Some(x)` fields overwrite; `None` fields keep their old value.
-//! - `satellites`, `satellites_in_view`, `fix_type`: value `0` means
-//!   "not reported" and keeps the old value (so a GGA with 0 sats doesn't
-//!   erase the count from a previous fix).
-//! - `valid`: updated only by sentences that report fix validity (GGA / RMC / GSA);
-//!   sentences without fix status (such as GSV) preserve the previous `valid` state.
-//! - `timestamp`: only advances when a new latitude arrives.
-//! - `update_rate`: `round(packets / max(elapsed_secs, 1))`.
-//!
-//! ## One deliberate fix vs Python
-//!
-//! `open()` resets `packets_received` and `update_rate`. Python didn't, so
-//! reopening the port after a session left the rate spiralling for the
-//! first few sentences. The merge state (`data`) is preserved across open /
-//! close to match Python's behaviour.
+//! Merge semantics across sequential sentences: `Some(x)` fields overwrite while
+//! `None` and zero counts (`satellites`, `satellites_in_view`, `fix_type`) preserve
+//! prior values; `valid` is updated only by sentences that report fix status
+//! (GGA/RMC/GSA); `timestamp` advances only when a new latitude arrives.
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
-// ---------------------------------------------------------------------------
-// GPSData
-// ---------------------------------------------------------------------------
-
 pub use crate::gps_data::GpsData;
-
-// ---------------------------------------------------------------------------
-// NMEA parsing (pure)
-// ---------------------------------------------------------------------------
 
 const MAX_NMEA_BUFFER_BYTES: usize = 4096;
 const VALID_GNSS_TALKERS: &[&str] = &["$GP", "$GN", "$GL", "$GA", "$GB", "$BD"];
 
-// ---------------------------------------------------------------------------
-// Gps handle
-// ---------------------------------------------------------------------------
-
+/// Non-blocking NMEA-0183 GPS handle backed by a serial port or [`MockGps`](crate::MockGps).
 pub struct Gps {
     port: PlatformSerialPort,
     mock: Option<super::mock_gps::MockGps>,
@@ -54,23 +26,18 @@ pub struct Gps {
     state: GpsState,
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned when opening a serial GPS device.
 #[derive(Debug, Error)]
 pub enum GpsError {
+    /// Underlying serial-port open or configuration failure.
     #[cfg(not(target_os = "android"))]
     #[error("serial port: {0}")]
     Serial(#[from] serialport::Error),
 
+    /// Serial GPS transport is not supported on the current target platform.
     #[error("GPS transport unsupported on this platform: {0}")]
     Unsupported(String),
 }
-
-// ---------------------------------------------------------------------------
-// Merge state
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct GpsState {
@@ -95,21 +62,14 @@ struct PlatformSerialPort {
 #[derive(Default)]
 struct PlatformSerialPort;
 
+/// Convenience result alias using [`GpsError`].
 pub type Result<T> = std::result::Result<T, GpsError>;
-
-// ---------------------------------------------------------------------------
-// Platform serial port adapter
-// ---------------------------------------------------------------------------
 
 #[cfg(not(target_os = "android"))]
 trait SerialByteSource: Send {
     fn bytes_to_read(&self) -> std::io::Result<u32>;
     fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
 }
-
-// ---------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------
 
 fn fmt_opt(v: Option<f64>, width: usize, decimals: usize) -> String {
     v.map_or_else(
@@ -118,7 +78,7 @@ fn fmt_opt(v: Option<f64>, width: usize, decimals: usize) -> String {
     )
 }
 
-/// Human-readable one-line GPS status. Matches the Python `format_gps`.
+/// Formats a [`GpsData`] snapshot as a single human-readable status line.
 pub fn format_gps(data: &GpsData) -> String {
     format!(
         "Source: {} | Lat: {} | Lon: {} | Alt: {} m | Speed: {} m/s | Course: {}° | Sats: {:2}/{:2} | HDOP: {} | Rate: {} Hz | Fix: {}",
@@ -184,12 +144,23 @@ fn parse_finite_f64(value: &str) -> Option<f64> {
     value.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Parse one or more NMEA sentences into a `GpsData`.
+/// Parses one or more NMEA-0183 sentences into a [`GpsData`] snapshot.
 ///
-/// Supported: GGA, RMC, GSA, GSV across GNSS talkers (`$GP`, `$GN`, `$GL`,
-/// `$GA`, `$GB`, `$BD`). Multiple sentences in `nmea` are merged into the
-/// returned value (later fields override earlier ones, with the specific
-/// exceptions documented at the top of this module).
+/// Supports `GGA`, `RMC`, `GSA`, and `GSV` sentences across standard GNSS talkers
+/// (`$GP`, `$GN`, `$GL`, `$GA`, `$GB`, `$BD`). Sentences with a `*XX` checksum are
+/// verified via XOR before parsing.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::parse_gps;
+///
+/// let gga = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47";
+/// let fix = parse_gps(gga);
+/// assert!(fix.valid);
+/// assert_eq!(fix.satellites, 8);
+/// assert!((fix.latitude.unwrap() - 48.1173).abs() < 1e-4);
+/// ```
 pub fn parse_gps(nmea: &str) -> GpsData {
     parse_nmea(nmea).data
 }
@@ -298,15 +269,12 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
     }
 }
 
-/// Verify an NMEA `*XX` XOR checksum when present and return the sentence without `*XX`.
-///
-/// If no `*` is present, the sentence is returned unchanged. If `*` is present,
-/// the trailing checksum must be exactly two ASCII hex digits matching the XOR
-/// of all bytes between `$` and `*`.
 fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
     let after_dollar = line.strip_prefix('$')?;
     match after_dollar.split_once('*') {
         Some((body, checksum_hex)) => {
+            // INVARIANT: Require exactly two ASCII hex digits because `u8::from_str_radix`
+            // accepts a leading `+` sign (e.g. `"+F"`), which is not a valid NMEA checksum.
             if checksum_hex.len() != 2 || !checksum_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return None;
             }
@@ -333,6 +301,7 @@ impl SerialByteSource for Box<dyn serialport::SerialPort> {
 }
 
 impl Gps {
+    /// Closes the active serial port or mock GPS and clears the line buffer.
     pub fn close(&mut self) {
         let was_open = self.is_open();
         self.port.close();
@@ -346,6 +315,7 @@ impl Gps {
         }
     }
 
+    /// Returns the most recently merged [`GpsData`] fix.
     pub fn data(&self) -> &GpsData {
         self.mock
             .as_ref()
@@ -354,6 +324,8 @@ impl Gps {
 
     pub(crate) fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {
         self.buffer.extend_from_slice(bytes);
+        // INVARIANT: Cap the incomplete-line buffer at 4 KiB by dropping the oldest bytes
+        // so a noisy serial stream without newlines cannot grow memory without bound.
         if self.buffer.len() > MAX_NMEA_BUFFER_BYTES {
             let excess = self.buffer.len() - MAX_NMEA_BUFFER_BYTES;
             self.buffer.drain(..excess);
@@ -381,10 +353,12 @@ impl Gps {
         updated
     }
 
+    /// Returns `true` if this handle is currently backed by [`MockGps`](crate::MockGps).
     pub const fn is_mock(&self) -> bool {
         self.mock.is_some()
     }
 
+    /// Returns `true` if either a serial port or a mock GPS session is open.
     pub fn is_open(&self) -> bool {
         self.port.is_open()
             || self
@@ -393,6 +367,7 @@ impl Gps {
                 .is_some_and(super::mock_gps::MockGps::is_open)
     }
 
+    /// Creates a closed [`Gps`] handle with default empty fix state.
     pub fn new() -> Self {
         Self {
             port: PlatformSerialPort::default(),
@@ -402,15 +377,21 @@ impl Gps {
         }
     }
 
-    /// Open a mock GPS simulation.
+    /// Creates a [`Gps`] handle immediately opened against a simulated [`MockGps`](crate::MockGps).
     pub fn new_mock() -> Self {
         let mut gps = Self::new();
         gps.open_mock();
         gps
     }
 
-    /// Open the serial port (or a simulated GPS if `port_name` is `"Mock"`).
-    /// A short timeout lets each `poll()` return promptly even if no data arrives.
+    /// Opens a serial port (or switches to [`MockGps`](crate::MockGps) when `port_name` is `"Mock"`).
+    ///
+    /// Preserves the last merged fix across reopens while resetting the update-rate counter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GpsError::Serial`] if opening or configuring the OS serial port fails,
+    /// or [`GpsError::Unsupported`] on platforms without serial GPS support (Android).
     pub fn open(&mut self, port_name: &str, baud_rate: u32) -> Result<()> {
         if port_name.eq_ignore_ascii_case("mock") {
             self.open_mock();
@@ -419,14 +400,14 @@ impl Gps {
 
         self.mock = None;
         self.port.open(port_name, baud_rate)?;
-        // Preserve data across reopen (matching Python), but reset the
-        // rate counter — the Python bug was rate inflation across sessions.
+        // NOTE: Preserve last fix across reopen, but reset rate counters so a new session
+        // does not inherit a stale elapsed-time denominator.
         self.state.reset_rate();
         tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
         Ok(())
     }
 
-    /// Open a simulated GPS client directly.
+    /// Opens a simulated [`MockGps`](crate::MockGps) source and closes any active serial port.
     pub fn open_mock(&mut self) {
         let mut mock = super::mock_gps::MockGps::new();
         mock.open();
@@ -436,6 +417,7 @@ impl Gps {
         tracing::info!("Opened mock GPS");
     }
 
+    /// Returns the total number of matched NMEA sentences (or mock fixes) received since open.
     pub fn packets_received(&self) -> u64 {
         self.mock.as_ref().map_or(
             self.state.packets_received,
@@ -443,10 +425,10 @@ impl Gps {
         )
     }
 
-    /// Drain available bytes from the port, parse complete lines, and merge
-    /// them into the current state (or advance the mock GPS simulation).
+    /// Drains available serial bytes, merges any complete NMEA sentences, and returns `true` on update.
     ///
-    /// Returns `true` if at least one sentence was parsed or a new mock fix was generated.
+    /// Logs and swallows fatal serial I/O errors; use [`Self::poll_checked`] when callers
+    /// need to detect disconnects.
     pub fn poll(&mut self) -> bool {
         match self.poll_checked() {
             Ok(Some(_)) => true,
@@ -458,13 +440,14 @@ impl Gps {
         }
     }
 
-    /// Drain available bytes from the port, parse complete lines, and merge
-    /// them into the current state (or advance the mock GPS simulation).
+    /// Drains available serial bytes (or advances the mock GPS) and returns the updated fix.
     ///
-    /// Returns:
-    /// - `Ok(Some(data))` if at least one valid sentence was parsed or a new mock fix was generated.
-    /// - `Ok(None)` if no new complete sentence arrived (including transient timeouts).
-    /// - `Err(msg)` on fatal serial I/O errors (e.g. disconnected USB GPS).
+    /// Returns `Ok(Some(data))` when at least one valid sentence or mock fix was processed,
+    /// or `Ok(None)` when no complete sentence arrived (including transient timeouts).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string on fatal serial I/O failures (such as a disconnected USB dongle).
     pub fn poll_checked(&mut self) -> std::result::Result<Option<GpsData>, String> {
         if let Some(mock) = self.mock.as_mut() {
             return Ok(mock.poll().then(|| mock.data().clone()));
@@ -622,10 +605,6 @@ impl PlatformSerialPort {
         Ok(0)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
