@@ -16,54 +16,99 @@ struct Canvas {
 /// Generic vector icon identifiers for workbench chrome, toolbars, and panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconId {
+    /// Three-line hamburger menu glyph.
     Menu,
+    /// Shelved books library glyph.
     Library,
+    /// Concentric target crosshair glyph.
     Crosshair,
+    /// Folded-corner document glyph.
     Docs,
+    /// Eight-tooth gear settings glyph.
     Settings,
+    /// Corner focus brackets with centered dot.
     Focus,
+    /// Multi-peak line chart over axes.
     LineChart,
+    /// 3×3 grid with highlighted center cell.
     Grid,
+    /// Folded three-panel map glyph.
     Map,
+    /// Stopwatch / measurement timer glyph.
     Measure,
+    /// Orbital atom ring with nucleus and satellites.
     Atom,
+    /// Oscilloscope waveform glyph.
     Waveform,
+    /// Square range brackets glyph.
     RangeBrackets,
+    /// Circled information (`i`) glyph.
     Info,
+    /// Sliders / property inspector glyph.
     Inspector,
+    /// Graduated ruler / calibration glyph.
     Ruler,
+    /// Gaussian bell-curve glyph.
     BellCurve,
+    /// Smooth spline curve glyph.
     Curve,
+    /// Stacked horizontal waves glyph.
     Waves,
+    /// Vertical peak marker glyph.
     PeakMarker,
+    /// Pulse / heartbeat trace glyph.
     Pulse,
+    /// Terminal / command console prompt glyph.
     Console,
+    /// Lined log list glyph.
     Log,
+    /// Magnifying glass search glyph.
     Search,
+    /// Right-pointing play triangle glyph.
     Play,
+    /// Solid stop square glyph.
     Stop,
+    /// Plus (`+`) add glyph.
     Plus,
+    /// Diagonal cross (`×`) close glyph.
     Close,
+    /// Downward-pointing chevron glyph.
     ChevronDown,
+    /// Rightward-pointing chevron glyph.
     ChevronRight,
+    /// Double left-pointing chevron (`«`) collapse glyph.
     ChevronsLeft,
+    /// Double right-pointing chevron (`»`) collapse glyph.
     ChevronsRight,
+    /// USB trident connector glyph.
     Usb,
+    /// Bluetooth rune glyph.
     Bluetooth,
+    /// Network / globe connectivity glyph.
     Network,
+    /// GPS satellite / location pin glyph.
     Gps,
+    /// CPU / hardware chip glyph.
     Cpu,
+    /// Circular reset / reload arrow glyph.
     Reset,
+    /// Floating pane / detach window glyph.
     Float,
+    /// External window / pop-out arrow glyph.
     ExternalLink,
+    /// Return-in-app down-left arrow glyph.
     ArrowDownLeft,
+    /// Stacked layers / re-dock glyph.
     Layers,
+    /// Checkmark selection glyph.
     Check,
+    /// Warning triangle with exclamation glyph.
     AlertTriangle,
+    /// Circled error cross glyph.
     XCircle,
 }
 
-/// Helper to create a centered square [`Rect`] of side `size` inside `outer`.
+/// Computes a centered square [`Rect`] of side `size` clamped to fit inside `outer`.
 #[must_use]
 pub fn icon_rect_in(outer: Rect, size: f32) -> Rect {
     Rect::from_center_size(
@@ -72,7 +117,7 @@ pub fn icon_rect_in(outer: Rect, size: f32) -> Rect {
     )
 }
 
-/// Paint a crisp geometric vector icon inside `rect` with `color`.
+/// Paints a crisp geometric vector icon inside `rect` with `color`.
 #[allow(clippy::too_many_lines)]
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
     let c = Canvas::new(rect, color);
@@ -530,6 +575,8 @@ impl Canvas {
     }
 
     fn new(rect: Rect, color: Color32) -> Self {
+        // INVARIANT: Map normalized `[0.0, 1.0]` glyph coordinates into a centered inset square
+        // with stroke width clamped to `[1.2, 2.0]` pt so strokes never clip `rect` at small sizes.
         let side = rect.width().min(rect.height()).max(1.0);
         let inset = (side * 0.12).min(2.0);
         let inner = 2.0f32.mul_add(-inset, side).max(1.0);

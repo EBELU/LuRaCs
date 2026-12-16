@@ -178,6 +178,8 @@ where
     let mut flyout_resizing = false;
     let area_id = dock_id.with(("flyout", flyout.side));
 
+    // NOTE: Render flyouts on `Order::Foreground` so they overlay docked leaves and in-app
+    // floating windows (`Order::Middle`) without shifting layout geometry.
     Area::new(area_id)
         .order(Order::Foreground)
         .fixed_pos(flyout_rect.min)
@@ -342,6 +344,8 @@ where
             }
         });
 
+    // INVARIANT: Dismiss flyout on outside click only when no popup/menu was open and the click
+    // landed outside both the flyout (including its resize strip) and its owning collapsed strip.
     if !toggled_this_frame
         && !flyout_resizing
         && !close_flyout

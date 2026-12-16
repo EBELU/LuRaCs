@@ -35,21 +35,21 @@ pub struct SectionStack {
 }
 
 impl Section {
-    /// Set whether the section starts expanded on first frame (default `true`).
+    /// Sets whether the section starts expanded on first frame (default `true`).
     #[must_use]
     pub const fn default_open(mut self, open: bool) -> Self {
         self.default_open = open;
         self
     }
 
-    /// Control whether a 1 px hairline divider is painted above the header (default `true`).
+    /// Controls whether a 1 px hairline divider is painted above the header (default `true`).
     #[must_use]
     pub const fn divider(mut self, show: bool) -> Self {
         self.show_divider = show;
         self
     }
 
-    /// Create a collapsible section keyed by `id_salt` with display `title`.
+    /// Creates a collapsible section keyed by `id_salt` with display `title`.
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, title: impl Into<String>) -> Self {
         Self {
@@ -60,7 +60,7 @@ impl Section {
         }
     }
 
-    /// Render the section into `ui`.
+    /// Renders the section into `ui`.
     pub fn show<R>(self, ui: &mut Ui, add_body: impl FnOnce(&mut Ui) -> R) -> SectionResponse<R> {
         let tokens = tokens_from_ctx(ui.ctx());
         let state_id = ui.make_persistent_id(self.id).with("craft_section_open");
@@ -156,7 +156,7 @@ impl Section {
 }
 
 impl SectionStack {
-    /// Create a new [`SectionStack`] keyed by `id_salt`.
+    /// Creates a new [`SectionStack`] keyed by `id_salt`.
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
@@ -164,7 +164,7 @@ impl SectionStack {
         }
     }
 
-    /// Render the stack container into `ui`.
+    /// Renders the stack container into `ui`.
     pub fn show<R>(self, ui: &mut Ui, add_sections: impl FnOnce(&mut Ui) -> R) -> R {
         ui.push_id(self.id, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;

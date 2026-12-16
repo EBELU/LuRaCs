@@ -8,9 +8,13 @@ use crate::icons::{IconId, paint_icon};
 /// A single item displayed on a [`ToolRail`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RailItem {
+    /// Stable identifier returned in [`RailOutput::clicked`] when the item is activated.
     pub id: String,
+    /// Vector icon rendered centered inside the rail slot.
     pub icon: IconId,
+    /// Accessible name and hover tooltip text for the rail button.
     pub label: String,
+    /// Whether this item is currently active (renders selected fill and 2 pt left accent bar).
     pub active: bool,
 }
 
@@ -91,14 +95,14 @@ fn paint_rail_item(
 }
 
 impl RailItem {
-    /// Set whether this item is currently active.
+    /// Sets whether this item is currently active.
     #[must_use]
     pub const fn active(mut self, active: bool) -> Self {
         self.active = active;
         self
     }
 
-    /// Create an inactive rail item.
+    /// Creates an inactive rail item.
     #[must_use]
     pub fn new(id: impl Into<String>, icon: IconId, label: impl Into<String>) -> Self {
         Self {
@@ -116,7 +120,7 @@ impl<'a> ToolRail<'a> {
     /// Default vector icon size inside each rail slot.
     pub const ICON_SIZE: f32 = 18.0;
 
-    /// Create a new [`ToolRail`] with top and bottom sections.
+    /// Creates a new [`ToolRail`] with top and bottom sections.
     #[must_use]
     pub fn new(
         id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -131,7 +135,7 @@ impl<'a> ToolRail<'a> {
         }
     }
 
-    /// Render the vertical rail into `ui`.
+    /// Renders the vertical rail into `ui`.
     pub fn show(self, ui: &mut Ui) -> RailOutput {
         let tokens = tokens_from_ctx(ui.ctx());
         let height = ui.available_height().max(1.0);
@@ -176,7 +180,8 @@ impl<'a> ToolRail<'a> {
             }
         }
 
-        // Bottom utility section items (anchored from bottom upward).
+        // INVARIANT: Anchor bottom utility items upward while clamping below `y + gap` so
+        // top and bottom rail sections never overlap on short viewports.
         let bottom_total = if self.bottom_items.is_empty() {
             0.0
         } else {
@@ -207,7 +212,7 @@ impl<'a> ToolRail<'a> {
         }
     }
 
-    /// Override the rail width (default `40.0 px`).
+    /// Overrides the rail width in logical points (default `40.0`).
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = width;

@@ -28,7 +28,7 @@ pub enum SplitAxis {
     Vertical,
 }
 
-/// Compute the 5 compass cell rectangles (`Center`, `Left`, `Right`, `Top`, `Bottom`) centered in `rect`.
+/// Computes the 5 compass cell rectangles (`Center`, `Left`, `Right`, `Top`, `Bottom`) centered in `rect`.
 ///
 /// Returns `None` if `rect` is too small to host the compass without overflowing.
 #[must_use]
@@ -63,7 +63,7 @@ pub fn compass_cells(rect: Rect) -> Option<[(DropZone, Rect); 5]> {
     ])
 }
 
-/// Compute the translucent preview [`Rect`] for a [`DropZone`] inside `rect`.
+/// Computes the translucent preview [`Rect`] for a [`DropZone`] inside `rect`.
 #[must_use]
 pub fn drop_preview_rect(rect: Rect, zone: DropZone) -> Rect {
     let mid_x = rect.center().x;
@@ -77,15 +77,29 @@ pub fn drop_preview_rect(rect: Rect, zone: DropZone) -> Rect {
     }
 }
 
-/// Determine which [`DropZone`] of `rect` contains `pos`, or `None` if outside `rect`.
+/// Determines which [`DropZone`] of `rect` contains `pos`, or `None` if outside `rect`.
 ///
 /// Hit-tests the centered 5-zone compass squares first before falling back to the outer 25% edge zones.
+///
+/// # Examples
+///
+/// ```
+/// use egui::{Pos2, Rect};
+/// use luracs_ui_kit::{DropZone, drop_zone_for_point};
+///
+/// let rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(200.0, 200.0));
+/// assert_eq!(drop_zone_for_point(rect, Pos2::new(100.0, 100.0)), Some(DropZone::Center));
+/// assert_eq!(drop_zone_for_point(rect, Pos2::new(10.0, 100.0)), Some(DropZone::Left));
+/// assert_eq!(drop_zone_for_point(rect, Pos2::new(250.0, 100.0)), None);
+/// ```
 #[must_use]
 pub fn drop_zone_for_point(rect: Rect, pos: Pos2) -> Option<DropZone> {
     if !rect.contains(pos) || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return None;
     }
 
+    // INVARIANT: Test the centered compass cells before the outer 25% edge bands so dropping
+    // directly on a compass button always wins over ambient edge proximity.
     if let Some(cells) = compass_cells(rect) {
         for (zone, cell_rect) in cells {
             if cell_rect.contains(pos) {
@@ -117,7 +131,7 @@ pub fn drop_zone_for_point(rect: Rect, pos: Pos2) -> Option<DropZone> {
     }
 }
 
-/// Paint a translucent Craft drop preview and 5-zone compass over `rect`.
+/// Paints a translucent Craft drop preview and 5-zone compass over `rect`.
 pub fn paint_drop_overlay(
     painter: &Painter,
     rect: Rect,

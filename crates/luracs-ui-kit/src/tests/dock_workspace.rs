@@ -675,10 +675,6 @@ fn dock_workspace_serde_round_trip_and_fingerprint() {
     assert_ne!(fp1, ws.fingerprint());
 }
 
-// -----------------------------------------------------------------------
-// DockWorkspace unit tests
-// -----------------------------------------------------------------------
-
 #[test]
 fn dock_workspace_split_focus_dedup_remove_and_prune() {
     let mut ws = DockWorkspace::new_leaf(vec![TestTab::Spectrum]);
@@ -714,10 +710,6 @@ fn dock_workspace_split_focus_dedup_remove_and_prune() {
     assert!(matches!(ws.root, DockNode::Leaf { id, .. } if id == root_id));
     assert_eq!(ws.focused_leaf, Some(root_id));
 }
-
-// -----------------------------------------------------------------------
-// Native OS floating windows (Stage 1 #2)
-// -----------------------------------------------------------------------
 
 #[test]
 fn floating_group_native_default_serde_backcompat_and_fingerprint() {

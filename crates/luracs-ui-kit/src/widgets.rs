@@ -18,11 +18,16 @@ pub struct Badge {
 /// Semantic tone for [`Badge`] and status indicators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BadgeTone {
+    /// Neutral muted pill using button surface fill and muted text.
     #[default]
     Neutral,
+    /// Primary brand accent tint and foreground.
     Accent,
+    /// Positive / healthy status tint and foreground.
     Success,
+    /// Caution / degraded status tint and foreground.
     Warning,
+    /// Error / failure status tint and foreground.
     Error,
 }
 
@@ -37,7 +42,9 @@ pub struct Divider {
 /// Orientation of a Craft [`Divider`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DividerAxis {
+    /// Horizontal hairline spanning the parent's available width.
     Horizontal,
+    /// Vertical hairline spanning the explicit length or available height.
     Vertical,
 }
 
@@ -62,7 +69,7 @@ pub struct Segmented {
 }
 
 impl Badge {
-    /// Create a neutral badge with `text`.
+    /// Creates a neutral badge with `text`.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self {
@@ -71,7 +78,7 @@ impl Badge {
         }
     }
 
-    /// Render the badge into `ui`.
+    /// Renders the badge into `ui`.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let font = FontId::proportional(tokens.typography.small);
@@ -97,7 +104,7 @@ impl Badge {
         response
     }
 
-    /// Set the semantic tone of the badge.
+    /// Sets the semantic tone of the badge.
     #[must_use]
     pub const fn tone(mut self, tone: BadgeTone) -> Self {
         self.tone = tone;
@@ -106,7 +113,7 @@ impl Badge {
 }
 
 impl BadgeTone {
-    /// Resolve `(background, foreground)` colors from the active Craft tokens.
+    /// Resolves `(background, foreground)` colors from the active Craft tokens.
     #[must_use]
     pub fn colors(self, tokens: &luracs_ui_theme::Tokens) -> (Color32, Color32) {
         match self {
@@ -132,7 +139,7 @@ impl BadgeTone {
 }
 
 impl Divider {
-    /// Create a horizontal hairline divider.
+    /// Creates a horizontal hairline divider.
     #[must_use]
     pub const fn horizontal() -> Self {
         Self {
@@ -142,7 +149,7 @@ impl Divider {
         }
     }
 
-    /// Override explicit divider length along its main axis (useful for single-line
+    /// Overrides explicit divider length along its main axis (useful for single-line
     /// vertical dividers inside scrollable or wrapping horizontal rows).
     #[must_use]
     pub const fn length(mut self, length: f32) -> Self {
@@ -150,13 +157,13 @@ impl Divider {
         self
     }
 
-    /// Render the divider into `ui`.
+    /// Renders the divider into `ui`.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let thickness = self.thickness.max(1.0);
         match self.axis {
             DividerAxis::Horizontal => {
-                // Anchor to the parent's horizontal available range (matching `egui::Separator`)
+                // INVARIANT: Anchor to the parent's horizontal available range (matching `egui::Separator`)
                 // while allocating zero horizontal width so auto-sizing windows never inflate and
                 // centered layouts (`ui.vertical_centered`) never overflow past the right edge.
                 let avail_x = ui.available_rect_before_wrap().x_range();
@@ -188,14 +195,14 @@ impl Divider {
         }
     }
 
-    /// Override line thickness in logical points (default `1.0 px`).
+    /// Overrides line thickness in logical points (default `1.0 px`).
     #[must_use]
     pub const fn thickness(mut self, thickness: f32) -> Self {
         self.thickness = thickness;
         self
     }
 
-    /// Create a vertical hairline divider.
+    /// Creates a vertical hairline divider.
     #[must_use]
     pub const fn vertical() -> Self {
         Self {
@@ -207,42 +214,42 @@ impl Divider {
 }
 
 impl IconButton {
-    /// Style the button with primary accent emphasis.
+    /// Styles the button with primary accent emphasis.
     #[must_use]
     pub const fn accent(mut self, accent: bool) -> Self {
         self.accent = accent;
         self
     }
 
-    /// Mark the button as toggled / active.
+    /// Marks the button as toggled / active.
     #[must_use]
     pub const fn active(mut self, active: bool) -> Self {
         self.active = active;
         self
     }
 
-    /// Style the button as a destructive / danger action.
+    /// Styles the button as a destructive / danger action.
     #[must_use]
     pub const fn danger(mut self, danger: bool) -> Self {
         self.danger = danger;
         self
     }
 
-    /// Enable or disable interaction.
+    /// Enables or disables interaction.
     #[must_use]
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// Attach an optional text label beside the icon.
+    /// Attaches an optional text label beside the icon.
     #[must_use]
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
     }
 
-    /// Create a new icon button with default size (`28.0 px`).
+    /// Creates a new icon button with default size (`28.0 px`).
     #[must_use]
     pub const fn new(icon: IconId) -> Self {
         Self {
@@ -257,7 +264,7 @@ impl IconButton {
         }
     }
 
-    /// Render the button into `ui`.
+    /// Renders the button into `ui`.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let height = self.size.max(18.0);
@@ -375,14 +382,14 @@ impl IconButton {
         response
     }
 
-    /// Set button height (and square width when no label is set).
+    /// Sets button height in logical points (and square width when no label is set).
     #[must_use]
     pub const fn size(mut self, size: f32) -> Self {
         self.size = size;
         self
     }
 
-    /// Attach a hover tooltip.
+    /// Attaches a hover tooltip.
     #[must_use]
     pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = Some(tooltip.into());
@@ -391,14 +398,14 @@ impl IconButton {
 }
 
 impl Segmented {
-    /// Override control height (defaults to `tokens.size.control_height`).
+    /// Overrides control height in logical points (defaults to `tokens.size.control_height`).
     #[must_use]
     pub const fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
     }
 
-    /// Create a new segmented control keyed by `id_salt`.
+    /// Creates a new segmented control keyed by `id_salt`.
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
@@ -407,7 +414,7 @@ impl Segmented {
         }
     }
 
-    /// Render the segmented control, mutating `current` when the user clicks an option.
+    /// Renders the segmented control, mutating `current` when the user clicks an option.
     pub fn show<T: PartialEq + Copy>(
         self,
         ui: &mut Ui,

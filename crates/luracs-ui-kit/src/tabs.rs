@@ -29,13 +29,16 @@ const OVERFLOW_MIN_TAB_W: f32 = 56.0;
 /// Side of a horizontal dock workspace that a panel strip can collapse into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CollapseSide {
+    /// Collapse toward the left workspace edge (`«` button).
     Left,
+    /// Collapse toward the right workspace edge (`»` button).
     Right,
 }
 
 /// Craft 11-tick upright grip marks painted in `tokens.colors.line.grip`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GripMarks {
+    /// Fill color for each vertical grip tick.
     pub color: Color32,
 }
 
@@ -63,8 +66,11 @@ pub enum TabContextAction {
 /// Descriptor for a single tab in [`TabStrip`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabItem {
+    /// Display title rendered in the tab button and overflow menu.
     pub title: String,
+    /// Optional leading vector icon painted before `title`.
     pub icon: Option<IconId>,
+    /// Whether this tab shows a close (`×`) button and responds to middle-click close.
     pub closable: bool,
 }
 
@@ -127,7 +133,7 @@ pub struct TabStripOutput {
     pub response: Response,
 }
 
-/// Compute the `(insert_index, insert_x)` drop slot for a tab dragged over a [`TabStrip`].
+/// Computes the `(insert_index, insert_x)` drop slot for a tab dragged over a [`TabStrip`].
 ///
 /// Iterates `tab_rects` and returns the first tab whose horizontal midpoint is to the right of
 /// `pointer_x`, placing the insertion bar at that tab's left edge. Otherwise appends after the
@@ -298,7 +304,7 @@ fn draw_overflow_tab_row(
     (row_clicked, row_closed)
 }
 
-/// Paint a crisp `2.0 px` vertical accent insertion bar with `6.0 × 2.0 px` horizontal end-caps
+/// Paints a crisp `2.0 px` vertical accent insertion bar with `6.0 × 2.0 px` horizontal end-caps
 /// at `insert_x` inside `strip_rect`, clamped and clipped to `strip_rect`.
 pub fn paint_tab_insert_bar(
     painter: &egui::Painter,
@@ -336,13 +342,13 @@ pub fn paint_tab_insert_bar(
 }
 
 impl GripMarks {
-    /// Construct grip marks with `color`.
+    /// Constructs grip marks with `color`.
     #[must_use]
     pub const fn new(color: Color32) -> Self {
         Self { color }
     }
 
-    /// Paint the centered 11-tick row inside `strip`.
+    /// Paints the centered 11-tick row inside `strip`.
     pub fn paint_in(self, painter: &egui::Painter, strip: Rect) {
         let count = f32::from(GRIP_TICK_COUNT);
         let total_w = count.mul_add(GRIP_TICK_WIDTH, (count - 1.0) * GRIP_TICK_GAP);
@@ -366,21 +372,21 @@ impl GripMarks {
 }
 
 impl TabItem {
-    /// Set whether this tab displays a close button.
+    /// Sets whether this tab displays a close button.
     #[must_use]
     pub const fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
     }
 
-    /// Attach an optional leading vector icon.
+    /// Attaches an optional leading vector icon.
     #[must_use]
     pub const fn icon(mut self, icon: Option<IconId>) -> Self {
         self.icon = icon;
         self
     }
 
-    /// Create a closable tab item without an icon.
+    /// Creates a closable tab item without an icon.
     #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
         Self {
@@ -392,7 +398,7 @@ impl TabItem {
 }
 
 impl<'a> TabStrip<'a> {
-    /// Resolve the 2 px top indicator color for the active tab based on focus state.
+    /// Resolves the 2 px top indicator color for the active tab based on focus state.
     ///
     /// Focused strips use the bright Craft accent; unfocused strips use `line.button_edge`
     /// so the active leaf stays legible across all dark and light Craft themes while remaining
@@ -406,35 +412,35 @@ impl<'a> TabStrip<'a> {
         }
     }
 
-    /// Show a compact `«`/`»` collapse button at the trailing edge of a docked side-column strip.
+    /// Configures a compact `«`/`»` collapse button at the trailing edge of a docked side-column strip.
     #[must_use]
     pub const fn collapse_side(mut self, side: Option<CollapseSide>) -> Self {
         self.collapse_side = side;
         self
     }
 
-    /// Enable or disable right-click context menus on tabs and the trailing grip band.
+    /// Enables or disables right-click context menus on tabs and the trailing grip band.
     #[must_use]
     pub const fn context_menu(mut self, enable: bool) -> Self {
         self.enable_context_menu = enable;
         self
     }
 
-    /// Mark whether this strip belongs to a floating group (controls context-menu labels).
+    /// Marks whether this strip belongs to a floating group (controls context-menu labels).
     #[must_use]
     pub const fn floating(mut self, is_floating: bool) -> Self {
         self.is_floating = is_floating;
         self
     }
 
-    /// Highlight the strip as the currently focused dock leaf.
+    /// Highlights the strip as the currently focused dock leaf.
     #[must_use]
     pub const fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
         self
     }
 
-    /// Resolve the effective strip height for the active typography scale.
+    /// Resolves the effective strip height in logical points for the active typography scale.
     #[must_use]
     pub const fn height_for_tokens(tokens: &luracs_ui_theme::Tokens) -> f32 {
         let scaled = tokens.typography.body + 12.0;
@@ -445,21 +451,21 @@ impl<'a> TabStrip<'a> {
         }
     }
 
-    /// Enable or disable pointer interactions (e.g. when a modal is open).
+    /// Enables or disables pointer interactions (e.g. when a modal is open).
     #[must_use]
     pub const fn interactive(mut self, interactive: bool) -> Self {
         self.interactive = interactive;
         self
     }
 
-    /// Mark whether this floating strip is hosted in a native OS window.
+    /// Marks whether this floating strip is hosted in a native OS window.
     #[must_use]
     pub const fn native_window(mut self, is_native: bool) -> Self {
         self.is_native_window = is_native;
         self
     }
 
-    /// Create a new [`TabStrip`] for `tabs` with `active` index highlighted.
+    /// Creates a new [`TabStrip`] for `tabs` with `active` index highlighted.
     #[must_use]
     pub fn new(
         id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -481,7 +487,7 @@ impl<'a> TabStrip<'a> {
         }
     }
 
-    /// Render the tab strip into `ui`.
+    /// Renders the tab strip into `ui`.
     pub fn show(self, ui: &mut Ui) -> TabStripOutput {
         let tokens = tokens_from_ctx(ui.ctx());
         let height = Self::height_for_tokens(&tokens);
@@ -522,9 +528,8 @@ impl<'a> TabStrip<'a> {
         let mut drag_pos = None;
         let mut drag_stopped = None;
 
-        // Compute ideal tab widths and clamp/overflow if needed.
-        // Reserve space for the trailing grip band whenever `show_grip` is enabled and the strip
-        // is wide enough so narrow multi-tab windows never starve the grip handle below 8 px.
+        // INVARIANT: Reserve space for trailing controls (collapse, native toggle, overflow, grip)
+        // before sizing tabs so narrow multi-tab strips never starve the grip handle below 8 pt.
         let show_collapse_btn = self.collapse_side.is_some()
             && !self.is_floating
             && strip_rect.width() > COLLAPSE_BTN_W + 40.0;
@@ -584,6 +589,8 @@ impl<'a> TabStrip<'a> {
             })
             .collect();
 
+        // INVARIANT: When overflowing, shift `visible_range` so `clamped_active` is always
+        // rendered inside the visible window.
         let clamped_active = self.active.min(self.tabs.len().saturating_sub(1));
         let visible_range = if has_overflow {
             let max_visible = ((avail_for_tabs / OVERFLOW_MIN_TAB_W).floor() as usize)
@@ -1309,14 +1316,15 @@ impl<'a> TabStrip<'a> {
         }
     }
 
-    /// Show or hide the trailing 11-tick [`GripMarks`] (default `true`).
+    /// Shows or hides the trailing 11-tick [`GripMarks`] (default `true`).
     #[must_use]
     pub const fn show_grip(mut self, show: bool) -> Self {
         self.show_grip = show;
         self
     }
 
-    /// Set the top-left and top-right corner radius (default `0` for square docked strips).
+    /// Sets the top-left and top-right corner radius in logical points (default `0` for square
+    /// docked strips).
     #[must_use]
     pub const fn top_corner_radius(mut self, radius: u8) -> Self {
         self.top_corner_radius = radius;

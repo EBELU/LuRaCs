@@ -88,22 +88,22 @@ pub trait DockTabViewer {
     /// Tab key type stored in [`DockWorkspace`].
     type Tab;
 
-    /// Whether the tab shows a close button and can be closed by the user.
+    /// Returns whether the tab shows a close button and can be closed by the user.
     fn closable(&self, tab: &Self::Tab) -> bool {
         let _ = tab;
         true
     }
 
-    /// Optional vector icon shown before the tab title.
+    /// Returns an optional vector icon shown before the tab title.
     fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
         let _ = tab;
         None
     }
 
-    /// Display title shown in the tab strip.
+    /// Returns the display title shown in the tab strip.
     fn title(&mut self, tab: &Self::Tab) -> String;
 
-    /// Render the active tab's body contents.
+    /// Renders the active tab's body contents.
     fn ui(&mut self, ui: &mut Ui, tab: &mut Self::Tab);
 }
 
@@ -719,14 +719,14 @@ impl DockArea {
         });
     }
 
-    /// Enable or disable splitter and tab drag interaction (e.g. set `false` while a modal is open).
+    /// Enables or disables splitter and tab drag interaction (e.g. set `false` while a modal is open).
     #[must_use]
     pub const fn interactive(mut self, interactive: bool) -> Self {
         self.interactive = interactive;
         self
     }
 
-    /// Enable locked mode (e.g. SI Mode): hides tab strips, disables dragging/closing/splitting,
+    /// Enables locked mode (e.g. SI Mode): hides tab strips, disables dragging/closing/splitting,
     /// and renders the active panel body full-bleed.
     #[must_use]
     pub const fn locked(mut self, locked: bool) -> Self {
@@ -734,7 +734,7 @@ impl DockArea {
         self
     }
 
-    /// Create a new [`DockArea`] keyed by `id_salt`.
+    /// Creates a new [`DockArea`] keyed by `id_salt`.
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
@@ -744,7 +744,7 @@ impl DockArea {
         }
     }
 
-    /// Render `workspace` into `ui` using `viewer`.
+    /// Renders `workspace` into `ui` using `viewer`.
     pub fn show<K, V>(self, ui: &mut Ui, workspace: &mut DockWorkspace<K>, viewer: &mut V)
     where
         K: Clone + PartialEq + Eq + Hash + Send + Sync + 'static,
@@ -1370,7 +1370,8 @@ impl DockArea {
             }
         }
 
-        // Apply deferred structural mutations after rendering.
+        // INVARIANT: Apply deferred structural mutations after rendering so split/close/float
+        // actions never invalidate rects or `LeafId`s mid-frame.
         for action in actions {
             match action {
                 DockAction::SelectTab { leaf, index } => {

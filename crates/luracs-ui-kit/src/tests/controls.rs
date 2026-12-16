@@ -457,10 +457,6 @@ fn number_field_live_commit_false_defers_until_enter_or_blur() {
     assert_eq!(harness.state().changed_count, 2);
 }
 
-// -----------------------------------------------------------------------
-// Craft form controls (NumberField, CraftSlider, CraftSelect)
-// -----------------------------------------------------------------------
-
 #[test]
 fn number_field_scrub_type_commit_cancel_clamp_and_disabled() {
     struct State {

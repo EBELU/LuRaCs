@@ -17,10 +17,6 @@ use luracs_ui_theme::{Tokens, tokens_from_ctx};
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 
-// ---------------------------------------------------------------------------
-// CraftSelect
-// ---------------------------------------------------------------------------
-
 /// Flat Craft dropdown select control with a vector `ChevronDown` trigger and a
 /// Craft-styled scrollable popup menu listing options with `IconId::Check` on the active option.
 #[derive(Clone, Debug)]
@@ -33,10 +29,6 @@ pub struct CraftSelect {
     max_height: Option<f32>,
     a11y_label: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// CraftSlider
-// ---------------------------------------------------------------------------
 
 /// Thin `4 px` Craft track slider with filled accent bar, crisp `12 px` circular thumb,
 /// optional trailing formatted value readout, keyboard navigation, and AccessKit `Role::Slider`.
@@ -52,10 +44,6 @@ pub struct CraftSlider<'a, T: Numeric> {
     show_value: bool,
     a11y_label: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// NumberField
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
 struct NumberEditState {
@@ -148,10 +136,6 @@ fn format_scientific_clean(val: f64) -> String {
     format!("{clean_mantissa}e{exp}")
 }
 
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
 fn hash_salt(salt: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     salt.hash(&mut hasher);
@@ -174,17 +158,17 @@ fn trim_trailing_zeros(mut s: String) -> String {
 }
 
 impl CraftSelect {
-    /// Set an explicit AccessKit accessible label (defaults to `selected_text`).
+    /// Sets an explicit AccessKit accessible label (defaults to `selected_text`).
     #[must_use]
     pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
         self.a11y_label = Some(label.into());
         self
     }
 
-    /// Convenience drop-in for slice-backed selectors.
+    /// Renders a slice-backed [`CraftSelect`] with options formatted via `label_fn`.
     ///
-    /// Renders a [`CraftSelect`] with all `options` formatted via `label_fn`, mutating `current`
-    /// and returning the trigger [`Response`] with `changed()` set whenever `current` changes.
+    /// Mutates `current` and returns the trigger [`Response`] with `changed()` set whenever
+    /// `current` changes.
     pub fn from_slice<T: PartialEq + Clone>(
         ui: &mut Ui,
         id_salt: impl Hash,
@@ -208,7 +192,7 @@ impl CraftSelect {
         resp
     }
 
-    /// Override the trigger height in logical points (defaults to `tokens.size.control_height`,
+    /// Overrides the trigger height in logical points (defaults to `tokens.size.control_height`,
     /// always at least `tokens.typography.body + 6.0`).
     #[must_use]
     pub const fn height(mut self, height: f32) -> Self {
@@ -216,14 +200,14 @@ impl CraftSelect {
         self
     }
 
-    /// Override the maximum popup menu scroll height in logical points.
+    /// Overrides the maximum popup menu scroll height in logical points.
     #[must_use]
     pub const fn max_height(mut self, height: f32) -> Self {
         self.max_height = Some(height);
         self
     }
 
-    /// Create a new Craft select trigger keyed by `id_salt` displaying `selected_text`.
+    /// Creates a new Craft select trigger keyed by `id_salt` displaying `selected_text`.
     #[must_use]
     pub fn new(id_salt: impl Hash, selected_text: impl Into<String>) -> Self {
         Self {
@@ -237,7 +221,7 @@ impl CraftSelect {
         }
     }
 
-    /// Render a single Craft-styled option row inside a [`CraftSelect`] popup.
+    /// Renders a single Craft-styled option row inside a [`CraftSelect`] popup.
     ///
     /// Paints Craft hover/selected fills and a leading [`IconId::Check`] when `selected` is true.
     pub fn option(ui: &mut Ui, selected: bool, label: &str) -> Response {
@@ -303,7 +287,7 @@ impl CraftSelect {
         resp
     }
 
-    /// Render an option row that mutates `current` to `value` and closes the popup on click.
+    /// Renders an option row that mutates `current` to `value` and closes the popup on click.
     pub fn option_value<T: PartialEq>(
         ui: &mut Ui,
         current: &mut T,
@@ -322,14 +306,14 @@ impl CraftSelect {
         resp
     }
 
-    /// Override the minimum popup menu width in logical points.
+    /// Overrides the minimum popup menu width in logical points.
     #[must_use]
     pub const fn popup_width(mut self, width: f32) -> Self {
         self.popup_width = Some(width);
         self
     }
 
-    /// Render the select trigger and scrollable popup menu into `ui`.
+    /// Renders the select trigger and scrollable popup menu into `ui`.
     ///
     /// Returns the trigger [`Response`]. Use [`Self::option`] or [`Self::option_value`] inside
     /// `add_contents` for Craft-styled rows with `IconId::Check`.
@@ -370,8 +354,8 @@ impl CraftSelect {
         };
         let resp = ui.interact(rect, trigger_id, sense);
 
-        // Consume Escape before Popup::menu so pressing Escape closes ONLY this dropdown
-        // and never propagates to close an enclosing CraftDialog / ModalShell / ViewportShell.
+        // NOTE: Consume Escape before `Popup::menu` so pressing Escape closes only this dropdown
+        // and never propagates to close an enclosing `CraftDialog` / `ModalShell` / `ViewportShell`.
         let was_open = enabled && egui::Popup::is_id_open(ui.ctx(), popup_id);
         let escape_closed = was_open
             && ui
@@ -497,7 +481,7 @@ impl CraftSelect {
         resp
     }
 
-    /// Override the trigger width in logical points (defaults to content-sized, min `110.0 px`).
+    /// Overrides the trigger width in logical points (defaults to content-sized, min `110.0 px`).
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
@@ -506,28 +490,28 @@ impl CraftSelect {
 }
 
 impl<'a, T: Numeric> CraftSlider<'a, T> {
-    /// Set an explicit AccessKit accessible label.
+    /// Sets an explicit AccessKit accessible label.
     #[must_use]
     pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
         self.a11y_label = Some(label.into());
         self
     }
 
-    /// Set decimal precision for floating-point readouts.
+    /// Sets decimal precision for floating-point readouts.
     #[must_use]
     pub const fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = Some(decimals);
         self
     }
 
-    /// Set an explicit persistent ID salt (defaults to egui's auto ID).
+    /// Sets an explicit persistent ID salt (defaults to `egui`'s auto ID).
     #[must_use]
     pub fn id_salt(mut self, salt: impl Hash) -> Self {
         self.id_salt = Some(hash_salt(salt));
         self
     }
 
-    /// Create a new Craft slider bound to `value` over `range`.
+    /// Creates a new Craft slider bound to `value` over `range`.
     #[must_use]
     pub fn new(value: &'a mut T, range: RangeInclusive<T>) -> Self {
         let lo = range.start().to_f64();
@@ -545,7 +529,7 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
         }
     }
 
-    /// Override the numeric range.
+    /// Overrides the numeric range.
     #[must_use]
     pub fn range(mut self, range: RangeInclusive<T>) -> Self {
         let lo = range.start().to_f64();
@@ -554,7 +538,7 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
         self
     }
 
-    /// Render the slider into `ui`, returning a [`Response`] with `changed()` set
+    /// Renders the slider into `ui`, returning a [`Response`] with `changed()` set
     /// whenever the bound value was modified.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
@@ -815,7 +799,7 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
         resp
     }
 
-    /// Toggle whether the trailing value readout is displayed (default `true`).
+    /// Toggles whether the trailing value readout is displayed (default `true`).
     #[must_use]
     pub const fn show_value(mut self, show: bool) -> Self {
         self.show_value = show;
@@ -831,21 +815,21 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
         clamp_and_convert::<T>(stepped, Some(&self.range))
     }
 
-    /// Snap slider values to discrete increments of `step` from the range minimum.
+    /// Snaps slider values to discrete increments of `step` from the range minimum.
     #[must_use]
     pub const fn step(mut self, step: f64) -> Self {
         self.step = Some(step);
         self
     }
 
-    /// Append a trailing unit suffix to the value readout (e.g. `" pt"`).
+    /// Appends a trailing unit suffix to the value readout (e.g. `" pt"`).
     #[must_use]
     pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
         self.suffix = Some(suffix.into());
         self
     }
 
-    /// Set the slider track width in logical points (default `160.0 px`).
+    /// Sets the slider track width in logical points (default `160.0 px`).
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
@@ -854,28 +838,28 @@ impl<'a, T: Numeric> CraftSlider<'a, T> {
 }
 
 impl<'a, T: Numeric> NumberField<'a, T> {
-    /// Set an explicit AccessKit accessible label.
+    /// Sets an explicit AccessKit accessible label.
     #[must_use]
     pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
         self.a11y_label = Some(label.into());
         self
     }
 
-    /// Set maximum decimal places displayed for floating-point values.
+    /// Sets maximum decimal places displayed for floating-point values.
     #[must_use]
     pub const fn decimals(mut self, decimals: usize) -> Self {
         self.decimals = Some(decimals);
         self
     }
 
-    /// Set exact fixed decimal places displayed for floating-point values.
+    /// Sets exact fixed decimal places displayed for floating-point values.
     #[must_use]
     pub const fn fixed_decimals(mut self, decimals: usize) -> Self {
         self.fixed_decimals = Some(decimals);
         self
     }
 
-    /// Override the field height in logical points (defaults to `tokens.size.control_height`,
+    /// Overrides the field height in logical points (defaults to `tokens.size.control_height`,
     /// always at least `tokens.typography.body + 6.0`).
     #[must_use]
     pub const fn height(mut self, height: f32) -> Self {
@@ -883,28 +867,30 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         self
     }
 
-    /// Set an explicit persistent ID salt (defaults to egui's auto ID).
+    /// Sets an explicit persistent ID salt (defaults to `egui`'s auto ID).
     #[must_use]
     pub fn id_salt(mut self, salt: impl Hash) -> Self {
         self.id_salt = Some(hash_salt(salt));
         self
     }
 
-    /// Alias for [`Self::prefix`] for inline leading labels (e.g. `"Width"`).
+    /// Sets an inline leading label (alias for [`Self::prefix`], e.g. `"Width"`).
     #[must_use]
     pub fn label(self, label: impl Into<String>) -> Self {
         self.prefix(label)
     }
 
-    /// Control whether typed text commits live on every keystroke (`true`, default) or
-    /// only on `Enter` / focus loss (`false`). Drag-scrubbing and arrow keys always commit live.
+    /// Controls whether typed text commits live on every keystroke (`true`, default) or
+    /// only on `Enter` / focus loss (`false`).
+    ///
+    /// Drag-scrubbing and arrow keys always commit live.
     #[must_use]
     pub const fn live_commit(mut self, live_commit: bool) -> Self {
         self.live_commit = live_commit;
         self
     }
 
-    /// Create a new Craft [`NumberField`] bound to `value`.
+    /// Creates a new Craft [`NumberField`] bound to `value`.
     #[must_use]
     pub const fn new(value: &'a mut T) -> Self {
         Self {
@@ -923,14 +909,14 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         }
     }
 
-    /// Set a leading muted inline prefix (e.g. `"E₀"`).
+    /// Sets a leading muted inline prefix (e.g. `"E₀"`).
     #[must_use]
     pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
         self.prefix = Some(prefix.into());
         self
     }
 
-    /// Clamp scrubbed and typed values to `range`.
+    /// Clamps scrubbed and typed values to `range`.
     #[must_use]
     pub fn range(mut self, range: RangeInclusive<T>) -> Self {
         let lo = range.start().to_f64();
@@ -939,7 +925,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         self
     }
 
-    /// Render the numeric field into `ui`, returning a [`Response`] with `changed()` set
+    /// Renders the numeric field into `ui`, returning a [`Response`] with `changed()` set
     /// whenever the bound value was modified.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
@@ -1008,7 +994,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         let mut changed = false;
 
         if let Some(mut edit_state) = existing_edit {
-            // --- Click-to-type inline TextEdit mode ---
+            // Click-to-type inline TextEdit mode.
             let bg = tokens.colors.surface.field;
             let clip_rect = rect.shrink2(Vec2::new(pad_x * 0.5, 1.0));
             if ui.is_rect_visible(rect) {
@@ -1131,7 +1117,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             return resp;
         }
 
-        // --- Display / Drag-to-scrub mode ---
+        // Display / drag-to-scrub mode.
         let sense = if enabled {
             Sense::click_and_drag()
         } else {
@@ -1328,27 +1314,27 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         resp
     }
 
-    /// Set horizontal drag-to-scrub sensitivity in value units per logical pixel.
+    /// Sets horizontal drag-to-scrub sensitivity in value units per logical pixel.
     #[must_use]
     pub const fn speed(mut self, speed: f64) -> Self {
         self.speed = Some(speed);
         self
     }
 
-    /// Set a trailing muted inline unit/suffix (e.g. `" keV"`).
+    /// Sets a trailing muted inline unit/suffix (e.g. `" keV"`).
     #[must_use]
     pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
         self.suffix = Some(suffix.into());
         self
     }
 
-    /// Alias for [`Self::suffix`] for inline trailing units (e.g. `"pt"`).
+    /// Sets an inline trailing unit (alias for [`Self::suffix`], e.g. `"pt"`).
     #[must_use]
     pub fn unit(self, unit: impl Into<String>) -> Self {
         self.suffix(unit)
     }
 
-    /// Override the field width in logical points (default `96.0 px`, scaled with font size).
+    /// Overrides the field width in logical points (default `96.0 px`, scaled with font size).
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = Some(width);

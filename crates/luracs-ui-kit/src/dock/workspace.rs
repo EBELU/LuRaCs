@@ -1,4 +1,8 @@
-//! Serializable binary split tree (`DockNode`) and workspace state (`DockWorkspace`).
+//! Serializable binary split tree ([`DockNode`]) and workspace state ([`DockWorkspace`]).
+//!
+//! Enforces tree structural invariants: split fractions clamped to
+//! `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]`, empty leaves pruned and single-child splits
+//! collapsed, active tab indices clamped to valid bounds, and monotonic [`LeafId`] allocation.
 
 use std::hash::{Hash, Hasher};
 
@@ -26,19 +30,26 @@ pub enum DockNode<K> {
     Empty,
     /// Tabbed leaf container.
     Leaf {
+        /// Unique identifier for this leaf within its [`DockWorkspace`].
         id: LeafId,
+        /// Ordered tabs hosted in this leaf (non-empty after pruning).
         tabs: Vec<K>,
+        /// Zero-based index of the currently active tab in `tabs`.
         active: usize,
     },
     /// Binary split between two child nodes.
     Split {
+        /// Orientation of the split (`Horizontal` side-by-side or `Vertical` stacked).
         axis: SplitAxis,
+        /// Clamped proportion `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]` allocated to `first`.
         fraction: f32,
         /// Initial/factory split fraction restored when the user double-clicks the splitter.
         /// `None` in older serialized `layouts.json` files falls back to `0.5`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default_fraction: Option<f32>,
+        /// Leading child node (left for horizontal splits, top for vertical splits).
         first: Box<Self>,
+        /// Trailing child node (right for horizontal splits, bottom for vertical splits).
         second: Box<Self>,
     },
 }
@@ -46,17 +57,25 @@ pub enum DockNode<K> {
 /// Serializable docking workspace owning a binary split tree and optional floating groups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DockWorkspace<K> {
+    /// Root node of the docked binary split tree.
     pub root: DockNode<K>,
+    /// Currently focused docked leaf or floating group, if any.
     pub focused_leaf: Option<LeafId>,
+    /// Monotonic counter used to allocate the next unique [`LeafId`].
     pub next_leaf_id: u64,
+    /// Detached floating tab groups (rendered either in-app or in native OS viewports).
     #[serde(default = "Vec::new")]
     pub floating: Vec<FloatingGroup<K>>,
+    /// Whether the collapsible outer-left column is currently collapsed into an icon strip.
     #[serde(default)]
     pub collapsed_left: bool,
+    /// Whether the collapsible outer-right column is currently collapsed into an icon strip.
     #[serde(default)]
     pub collapsed_right: bool,
+    /// User-resized width (`pt`) for the left flyout overlay, or `None` for [`DEFAULT_FLYOUT_WIDTH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flyout_width_left: Option<f32>,
+    /// User-resized width (`pt`) for the right flyout overlay, or `None` for [`DEFAULT_FLYOUT_WIDTH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flyout_width_right: Option<f32>,
 }
@@ -64,20 +83,21 @@ pub struct DockWorkspace<K> {
 /// A detached floating tab group torn off from the docked tree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FloatingGroup<K> {
+    /// Unique identifier for this floating group within its [`DockWorkspace`].
     pub id: LeafId,
+    /// Ordered tabs hosted in this floating group.
     pub tabs: Vec<K>,
+    /// Zero-based index of the currently active tab in `tabs`.
     pub active: usize,
+    /// Top-left position `[x, y]` in logical points (viewport-relative when in-app, screen-relative when native).
     pub pos: [f32; 2],
+    /// Window dimensions `[width, height]` in logical points.
     pub size: [f32; 2],
     /// Whether this floating group is rendered in a native OS window (`true`)
     /// rather than an in-app floating area (`false`).
     #[serde(default)]
     pub native: bool,
 }
-
-// ---------------------------------------------------------------------------
-// Internal tree traversal helpers
-// ---------------------------------------------------------------------------
 
 struct Fnv1aHasher(u64);
 
@@ -178,7 +198,8 @@ fn backfill_default_fractions_in<K>(node: &mut DockNode<K>, reference: &DockNode
     }
 }
 
-/// Clamp split fraction to `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]`.
+/// Clamps a split fraction to `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]`, falling back to `0.5`
+/// for non-finite inputs.
 #[must_use]
 pub const fn clamp_fraction(fraction: f32) -> f32 {
     if fraction.is_finite() {
@@ -398,6 +419,8 @@ fn max_leaf_id_in<K>(node: &DockNode<K>) -> u64 {
     }
 }
 
+// INVARIANT: Prune empty leaves bottom-up and collapse single-child splits so no reachable
+// `DockNode::Split` ever holds an `Empty` child and no `DockNode::Leaf` ever holds zero tabs.
 fn prune_node<K>(node: &mut DockNode<K>) {
     match node {
         DockNode::Empty => {}
@@ -489,6 +512,8 @@ const fn sanitize_flyout_width(width: Option<f32>) -> Option<f32> {
     }
 }
 
+// INVARIANT: Clamp active tab indices to `tabs.len() - 1` and normalize all split fractions
+// to `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]` before pruning or rendering.
 fn sanitize_node<K>(node: &mut DockNode<K>) {
     match node {
         DockNode::Empty => {}
@@ -609,13 +634,13 @@ impl<K> DockWorkspace<K> {
         id
     }
 
-    /// Fill missing `default_fraction` values on matching splits from `reference`
+    /// Fills missing `default_fraction` values on matching splits from `reference`
     /// (for migrating older serialized workspaces without clobbering current ratios).
     pub fn backfill_default_fractions_from(&mut self, reference: &Self) {
         backfill_default_fractions_in(&mut self.root, &reference.root);
     }
 
-    /// Collect `(leaf_id, tab_index, &tab)` for every tab in the collapsible left side branch.
+    /// Collects `(leaf_id, tab_index, &tab)` for every tab in the collapsible left side branch.
     #[must_use]
     pub fn collect_tabs_in_left_branch(&self) -> Vec<(LeafId, usize, &K)> {
         let mut out = Vec::new();
@@ -627,7 +652,7 @@ impl<K> DockWorkspace<K> {
         out
     }
 
-    /// Collect `(leaf_id, tab_index, &tab)` for every tab in the collapsible right side branch.
+    /// Collects `(leaf_id, tab_index, &tab)` for every tab in the collapsible right side branch.
     #[must_use]
     pub fn collect_tabs_in_right_branch(&self) -> Vec<(LeafId, usize, &K)> {
         let mut out = Vec::new();
@@ -639,13 +664,13 @@ impl<K> DockWorkspace<K> {
         out
     }
 
-    /// Return `true` if `id` exists as a docked leaf or floating group in this workspace.
+    /// Returns `true` if `id` exists as a docked leaf or floating group in this workspace.
     #[must_use]
     pub fn contains_group(&self, id: LeafId) -> bool {
         contains_leaf(&self.root, id) || self.floating.iter().any(|g| g.id == id)
     }
 
-    /// Return the first leaf id in the docked tree, if any.
+    /// Returns the first leaf id in the docked tree, if any.
     #[must_use]
     pub fn first_leaf_id(&self) -> Option<LeafId> {
         first_leaf_id_in(&self.root)
@@ -728,7 +753,7 @@ impl<K> DockWorkspace<K> {
             .and_then(|g| g.tabs.get(g.active).or_else(|| g.tabs.first()))
     }
 
-    /// Return the active tab of the currently focused leaf (falling back to the first docked leaf,
+    /// Returns the active tab of the currently focused leaf (falling back to the first docked leaf,
     /// or the first floating group when `root` is empty).
     #[must_use]
     pub fn focused_tab(&self) -> Option<&K> {
@@ -746,7 +771,7 @@ impl<K> DockWorkspace<K> {
             .and_then(|g| g.tabs.get(g.active).or_else(|| g.tabs.first()))
     }
 
-    /// Return `true` when the workspace has an outer left side column that can be collapsed into
+    /// Returns `true` when the workspace has an outer left side column that can be collapsed into
     /// a compact vertical Craft icon strip.
     #[must_use]
     pub fn has_collapsible_left(&self) -> bool {
@@ -754,7 +779,7 @@ impl<K> DockWorkspace<K> {
             .is_some_and(|(node, is_narrow)| is_collapsible_side_node(node, is_narrow))
     }
 
-    /// Return `true` when the workspace has an outer right side column that can be collapsed into
+    /// Returns `true` when the workspace has an outer right side column that can be collapsed into
     /// a compact vertical Craft icon strip.
     #[must_use]
     pub fn has_collapsible_right(&self) -> bool {
@@ -762,7 +787,7 @@ impl<K> DockWorkspace<K> {
             .is_some_and(|(node, is_narrow)| is_collapsible_side_node(node, is_narrow))
     }
 
-    /// Return `true` when the root horizontal split contains at least three horizontal columns
+    /// Returns `true` when the root horizontal split contains at least three horizontal columns
     /// (allowing both outer left and outer right columns to collapse while leaving a center area).
     #[must_use]
     pub fn has_distinct_center(&self) -> bool {
@@ -791,7 +816,7 @@ impl<K> DockWorkspace<K> {
         }
     }
 
-    /// Return all open tabs across docked leaves and floating groups.
+    /// Returns all open tabs across docked leaves and floating groups.
     #[must_use]
     pub fn iter_tabs(&self) -> Vec<&K> {
         let mut out = Vec::new();
@@ -814,7 +839,7 @@ impl<K> DockWorkspace<K> {
         })
     }
 
-    /// Create an empty [`DockWorkspace`].
+    /// Creates an empty [`DockWorkspace`].
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -829,7 +854,20 @@ impl<K> DockWorkspace<K> {
         }
     }
 
-    /// Create a workspace initialized with a single root leaf containing `tabs`.
+    /// Creates a workspace initialized with a single root leaf containing `tabs`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_ui_kit::{DockWorkspace, DropZone};
+    ///
+    /// let mut ws = DockWorkspace::new_leaf(vec!["Spectrum", "Log"]);
+    /// let root_leaf = ws.first_leaf_id().unwrap();
+    /// let right_leaf = ws.split_leaf(root_leaf, DropZone::Right, 0.7, vec!["Inspector"]).unwrap();
+    ///
+    /// assert_eq!(ws.iter_tabs().len(), 3);
+    /// assert_eq!(ws.focused_leaf, Some(right_leaf));
+    /// ```
     #[must_use]
     pub fn new_leaf(tabs: Vec<K>) -> Self {
         if tabs.is_empty() {
@@ -875,7 +913,9 @@ impl<K> DockWorkspace<K> {
             .or_else(|| self.floating.first().map(|g| g.id));
     }
 
-    /// Sanitize deserialized or externally-mutated workspace state:
+    /// Sanitizes deserialized or externally-mutated workspace state.
+    ///
+    /// Enforces all structural invariants:
     /// - Clamps non-finite or out-of-range split fractions to `[MIN_SPLIT_FRACTION, MAX_SPLIT_FRACTION]`.
     /// - Prunes empty leaves and collapses single-child splits.
     /// - Prunes empty floating groups and clamps non-finite/too-small floating `pos`/`size` (`>= 120.0`).
@@ -906,7 +946,7 @@ impl<K> DockWorkspace<K> {
         self.repair_focus();
     }
 
-    /// Set the active tab index of `leaf_id` and mark it focused.
+    /// Sets the active tab index of `leaf_id` and marks it focused.
     pub fn set_active_tab(&mut self, leaf_id: LeafId, index: usize) -> bool {
         if set_active_in(&mut self.root, leaf_id, index) {
             self.focused_leaf = Some(leaf_id);
@@ -922,7 +962,7 @@ impl<K> DockWorkspace<K> {
         false
     }
 
-    /// Collapse or expand the outer left side column.
+    /// Collapses or expands the outer left side column.
     pub fn set_collapsed_left(&mut self, collapsed: bool) {
         if collapsed {
             if self.has_collapsible_left() {
@@ -944,7 +984,7 @@ impl<K> DockWorkspace<K> {
         }
     }
 
-    /// Collapse or expand the outer right side column.
+    /// Collapses or expands the outer right side column.
     pub fn set_collapsed_right(&mut self, collapsed: bool) {
         if collapsed {
             if self.has_collapsible_right() {
@@ -966,7 +1006,7 @@ impl<K> DockWorkspace<K> {
         }
     }
 
-    /// Set whether floating group `id` is hosted in a native OS window (`true`) or an in-app
+    /// Sets whether floating group `id` is hosted in a native OS window (`true`) or an in-app
     /// floating area (`false`).
     ///
     /// Returns `true` if the floating group exists and its `native` flag changed.
@@ -980,7 +1020,7 @@ impl<K> DockWorkspace<K> {
         false
     }
 
-    /// Snapshot each split's current `fraction` as its `default_fraction` so
+    /// Snapshots each split's current `fraction` as its `default_fraction` so
     /// double-clicking a splitter resets to this saved baseline.
     pub fn snapshot_default_fractions(&mut self) {
         snapshot_default_fractions_in(&mut self.root);
@@ -1002,7 +1042,7 @@ impl<K> DockWorkspace<K> {
 }
 
 impl<K: PartialEq> DockWorkspace<K> {
-    /// Re-dock an entire group (typically a [`FloatingGroup`]) into an empty `root`, preserving
+    /// Re-docks an entire group (typically a [`FloatingGroup`]) into an empty `root`, preserving
     /// all tabs in order and its active tab.
     ///
     /// Returns `false` if `root` is not [`DockNode::Empty`] or `source_leaf` is not a non-empty group.
@@ -1024,7 +1064,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         true
     }
 
-    /// Re-dock an open tab (typically from a floating group) into an empty `root`,
+    /// Re-docks an open tab (typically from a floating group) into an empty `root`,
     /// creating a new root leaf.
     ///
     /// Returns `false` if `root` is not [`DockNode::Empty`] or `tab` is not open.
@@ -1043,7 +1083,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         true
     }
 
-    /// Find the first docked leaf containing any tab from `candidates`.
+    /// Finds the first docked leaf containing any tab from `candidates`.
     #[must_use]
     pub fn find_first_leaf_with_any(&self, candidates: &[K]) -> Option<LeafId> {
         find_leaf_with_any_in(&self.root, candidates)
@@ -1059,7 +1099,7 @@ impl<K: PartialEq> DockWorkspace<K> {
             .map(|g| (&mut g.tabs, &mut g.active))
     }
 
-    /// Float an entire docked leaf (`source_leaf`) as a single [`FloatingGroup`], preserving all
+    /// Floats an entire docked leaf (`source_leaf`) as a single [`FloatingGroup`], preserving all
     /// tabs in order and its active tab.
     ///
     /// Returns `None` if `source_leaf` is not a non-empty docked leaf (e.g. already floating).
@@ -1094,7 +1134,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         Some(id)
     }
 
-    /// Focus `tab` if already open anywhere in the workspace, or open it in the focused (or first) leaf.
+    /// Focuses `tab` if already open anywhere in the workspace, or opens it in the focused (or first) leaf.
     ///
     /// Returns `true` if `tab` was newly inserted, or `false` if it was already open and merely focused.
     pub fn focus_or_open(&mut self, tab: K) -> bool {
@@ -1102,7 +1142,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         self.focus_or_open_in_leaf(tab, target)
     }
 
-    /// Focus `tab` if already open anywhere, or open it in `target_leaf` (falling back to first leaf or new root).
+    /// Focuses `tab` if already open anywhere, or opens it in `target_leaf` (falling back to first leaf or new root).
     ///
     /// Returns `true` if `tab` was newly inserted, or `false` if it was already open and merely focused.
     pub fn focus_or_open_in_leaf(&mut self, tab: K, target_leaf: Option<LeafId>) -> bool {
@@ -1157,7 +1197,7 @@ impl<K: PartialEq> DockWorkspace<K> {
                 .any(|g| g.id == target && !g.tabs.is_empty())
     }
 
-    /// Move all tabs from `source_leaf` (docked or floating) into `target_leaf` (docked or floating)
+    /// Moves all tabs from `source_leaf` (docked or floating) into `target_leaf` (docked or floating)
     /// at `insert_idx`, preserving tab order and activating `source_leaf`'s active tab.
     ///
     /// Returns `false` as a safe no-op if `source_leaf == target_leaf` or either group does not exist.
@@ -1218,7 +1258,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         }
     }
 
-    /// Reorder `tab` within `target_leaf` or move `tab` from another docked leaf or floating group
+    /// Reorders `tab` within `target_leaf` or moves `tab` from another docked leaf or floating group
     /// into `target_leaf` at `insert_idx`.
     ///
     /// - **Same-leaf reordering:** adjusts `insert_idx` when `old_idx < insert_idx`, clamps to
@@ -1266,7 +1306,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         true
     }
 
-    /// Return `true` if `tab` is currently the active tab of its leaf or floating group.
+    /// Returns `true` if `tab` is currently the active tab of its leaf or floating group.
     #[must_use]
     pub fn is_panel_active(&self, tab: &K) -> bool {
         is_active_tab_in(&self.root, tab)
@@ -1276,7 +1316,7 @@ impl<K: PartialEq> DockWorkspace<K> {
                 .any(|g| g.tabs.get(g.active).is_some_and(|t| t == tab))
     }
 
-    /// Return `true` if `tab` is open in any docked leaf or floating group.
+    /// Returns `true` if `tab` is open in any docked leaf or floating group.
     #[must_use]
     pub fn is_panel_open(&self, tab: &K) -> bool {
         contains_tab_in(&self.root, tab)
@@ -1286,7 +1326,7 @@ impl<K: PartialEq> DockWorkspace<K> {
                 .any(|g| g.tabs.iter().any(|t| t == tab))
     }
 
-    /// Move an entire docked leaf or floating group (`source_leaf`) to a docked `target_leaf` at `zone`.
+    /// Moves an entire docked leaf or floating group (`source_leaf`) to a docked `target_leaf` at `zone`.
     ///
     /// - `Left` / `Right` / `Top` / `Bottom`: splits `target_leaf` with all tabs from `source_leaf`
     ///   in their original order, preserving `source_leaf`'s active tab.
@@ -1327,7 +1367,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         moved
     }
 
-    /// Move `tab` to `target_leaf` at `zone` (`Center` merges as tab; edges split `target_leaf`).
+    /// Moves `tab` to `target_leaf` at `zone` (`Center` merges as tab; edges split `target_leaf`).
     ///
     /// Returns `false` as a safe no-op if `tab` is the sole tab in `target_leaf` or `target_leaf` does not exist.
     pub fn move_tab(&mut self, tab: K, target_leaf: LeafId, zone: DropZone) -> bool {
@@ -1373,7 +1413,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         }
     }
 
-    /// Re-dock a [`FloatingGroup`] back into the docked tree (e.g. on grip double-click).
+    /// Re-docks a [`FloatingGroup`] back into the docked tree (e.g. on grip double-click).
     ///
     /// If `root` is empty, creates a new root leaf with all tabs; otherwise splits the focused
     /// (or first) docked leaf on the right, preserving all tabs and active tab.
@@ -1398,7 +1438,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         }
     }
 
-    /// Remove `tab` from whichever docked leaf or floating group owns it.
+    /// Removes `tab` from whichever docked leaf or floating group owns it.
     ///
     /// Automatically prunes empty leaves and collapses single-child splits.
     pub fn remove_tab(&mut self, tab: &K) -> bool {
@@ -1426,7 +1466,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         removed
     }
 
-    /// Split `leaf_id` along `direction` with clamped `fraction`, inserting `new_tabs`.
+    /// Splits `leaf_id` along `direction` with clamped `fraction`, inserting `new_tabs`.
     ///
     /// - `Left` / `Right` creates a [`SplitAxis::Horizontal`] split.
     /// - `Top` / `Bottom` creates a [`SplitAxis::Vertical`] split.
@@ -1502,7 +1542,7 @@ impl<K: PartialEq> DockWorkspace<K> {
         Some((group.tabs, group.active))
     }
 
-    /// Tear `tab` out of its current leaf into a new floating window group.
+    /// Tears `tab` out of its current leaf into a new floating window group.
     ///
     /// Returns `None` if `tab` is not open or is already the sole tab in a floating group.
     pub fn tear_off_tab(&mut self, tab: K, pos: [f32; 2], size: [f32; 2]) -> Option<LeafId> {
@@ -1533,7 +1573,7 @@ impl<K: PartialEq> DockWorkspace<K> {
 }
 
 impl<K: Hash> DockWorkspace<K> {
-    /// Compute a fast, deterministic 64-bit FNV-1a structural + fraction fingerprint
+    /// Computes a fast, deterministic 64-bit FNV-1a structural and fraction fingerprint
     /// for dirty-save detection.
     #[must_use]
     pub fn fingerprint(&self) -> u64 {

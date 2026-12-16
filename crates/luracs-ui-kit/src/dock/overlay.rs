@@ -65,8 +65,8 @@ pub(super) fn find_strip_hit<'a>(
     pointer: Pos2,
     ignore_floating: Option<LeafId>,
 ) -> StripLookup<'a> {
-    // 1. Check the actual front-most egui layer at `pointer` first so floating z-order and
-    //    floating-body occlusion are respected strictly.
+    // INVARIANT: Check the actual front-most `egui` layer at `pointer` first so floating z-order
+    // and floating-body occlusion are strictly respected before falling back to docked strips.
     if let Some(top_layer) = ctx.layer_id_at(pointer)
         && let Some(fw) = floating_targets
             .iter()
@@ -200,8 +200,8 @@ pub(super) fn paint_group_drag_ghost(
 }
 
 fn strip_hit_rect(strip_rect: Rect) -> Rect {
-    // Expand downward only (+2 px) so we never cross 1 px upward across a vertical splitter
-    // into the upper leaf's body.
+    // INVARIANT: Expand downward only (+2 pt) so hit-testing never crosses 1 pt upward across a
+    // vertical splitter into the upper leaf's body.
     Rect::from_min_max(
         strip_rect.min,
         Pos2::new(strip_rect.max.x, strip_rect.max.y + 2.0),

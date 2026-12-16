@@ -37,7 +37,7 @@ pub struct CraftDialogOutput<R> {
 }
 
 impl CraftDialog {
-    /// Size the dialog height to fit its body and wrapping footer up to `max_size.y`
+    /// Configures whether the dialog height fits its body and wrapping footer up to `max_size.y`
     /// (default `false`, which uses a fixed `default_size` box).
     #[must_use]
     pub const fn auto_height(mut self, enabled: bool) -> Self {
@@ -45,56 +45,56 @@ impl CraftDialog {
         self
     }
 
-    /// Show or hide the header close button (default `true`).
+    /// Shows or hides the header close button (default `true`).
     #[must_use]
     pub const fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
         self
     }
 
-    /// Enable or disable closing when clicking the dimmed backdrop (default `true`).
+    /// Enables or disables closing when clicking the dimmed backdrop (default `true`).
     #[must_use]
     pub const fn close_on_backdrop(mut self, enabled: bool) -> Self {
         self.close_on_backdrop = enabled;
         self
     }
 
-    /// Enable or disable closing on Escape (default `true`).
+    /// Enables or disables closing on Escape (default `true`).
     #[must_use]
     pub const fn close_on_escape(mut self, enabled: bool) -> Self {
         self.close_on_escape = enabled;
         self
     }
 
-    /// Enable or disable reporting `confirmed = true` on Enter (default `false`).
+    /// Enables or disables reporting `confirmed = true` on Enter (default `false`).
     #[must_use]
     pub const fn confirm_on_enter(mut self, enabled: bool) -> Self {
         self.confirm_on_enter = enabled;
         self
     }
 
-    /// Set the preferred dialog dimensions.
+    /// Sets the preferred dialog dimensions in logical points.
     #[must_use]
     pub const fn default_size(mut self, size: Vec2) -> Self {
         self.default_size = size;
         self
     }
 
-    /// Set maximum dialog dimensions.
+    /// Sets the maximum dialog dimensions in logical points.
     #[must_use]
     pub const fn max_size(mut self, size: Vec2) -> Self {
         self.max_size = size;
         self
     }
 
-    /// Set minimum dialog dimensions.
+    /// Sets the minimum dialog dimensions in logical points.
     #[must_use]
     pub const fn min_size(mut self, size: Vec2) -> Self {
         self.min_size = size;
         self
     }
 
-    /// Create a new modal dialog keyed by `id_salt` with `title`.
+    /// Creates a new modal dialog keyed by `id_salt` with `title`.
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, title: impl Into<String>) -> Self {
         Self {
@@ -111,7 +111,7 @@ impl CraftDialog {
         }
     }
 
-    /// Render the dialog into `ctx` when `*open` is `true`.
+    /// Renders the dialog into `ctx` when `*open` is `true`.
     pub fn show<R>(
         self,
         ctx: &Context,
@@ -129,7 +129,7 @@ impl CraftDialog {
 
         let tokens = tokens_from_ctx(ctx);
         let screen = ctx.content_rect();
-        // Snapshot keyboard focus before rendering body so a TextEdit/DragValue that
+        // NOTE: Snapshot keyboard focus before rendering `body` so a TextEdit/DragValue that
         // surrenders focus on Enter during `body(ui)` cannot accidentally confirm the dialog
         // on the same frame.
         let had_keyboard_focus_before_body = ctx.egui_wants_keyboard_input();
@@ -307,13 +307,13 @@ impl CraftDialog {
                 });
             });
 
-        // Clicking or dragging an interactable backdrop Area in Order::Foreground promotes it
-        // above the dialog Area; restore the dialog layer on top whenever that happens.
+        // INVARIANT: Clicking or dragging an interactable backdrop `Area` in `Order::Foreground`
+        // promotes it above the dialog `Area`; restore the dialog layer on top whenever that occurs.
         if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
             ctx.move_to_top(dialog_resp.response.layer_id);
         }
 
-        // Keyboard shortcuts evaluated after body/footer so inner popups/inputs take priority.
+        // NOTE: Evaluate keyboard shortcuts after body/footer so inner popups/inputs take priority.
         if !closed
             && self.closable
             && self.close_on_escape

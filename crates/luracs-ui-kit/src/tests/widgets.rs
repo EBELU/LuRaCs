@@ -2,10 +2,6 @@ use egui::{Color32, Key, Vec2};
 
 use super::*;
 
-// -----------------------------------------------------------------------
-// Vector icons
-// -----------------------------------------------------------------------
-
 #[test]
 fn all_icons_paint_cleanly_with_tofu_policy() {
     let mut harness = Harness::builder()
@@ -23,10 +19,6 @@ fn all_icons_paint_cleanly_with_tofu_policy() {
     harness.run();
     assert_eq!(IconId::ALL.len(), 45);
 }
-
-// -----------------------------------------------------------------------
-// Tab-bar drag reordering & cross-leaf insertion tests
-// -----------------------------------------------------------------------
 
 #[test]
 fn compute_tab_insert_slot_resolves_gaps_and_empty_strip() {
@@ -1066,10 +1058,6 @@ fn tool_rail_renders_items_selects_on_click_and_exposes_a11y_labels() {
     assert_eq!(harness.state().active, "settings");
     assert_eq!(harness.state().clicked, vec!["detectors", "settings"]);
 }
-
-// -----------------------------------------------------------------------
-// Widgets, Bars, Rail, Sections, Tabs, Dialog
-// -----------------------------------------------------------------------
 
 #[test]
 fn widgets_segmented_and_icon_button_interact() {

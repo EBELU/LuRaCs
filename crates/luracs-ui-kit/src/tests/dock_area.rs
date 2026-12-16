@@ -1685,10 +1685,6 @@ fn dock_area_overflow_drag_reorder_uses_visible_start_offset() {
     );
 }
 
-// -----------------------------------------------------------------------
-// DockArea headless egui_kittest tests (drag-resize, double-click reset, locked mode)
-// -----------------------------------------------------------------------
-
 #[test]
 fn dock_area_splitter_drag_resize_and_double_click_reset() {
     struct State {

@@ -160,9 +160,9 @@ pub(super) fn render_floating<K, V>(
             continue;
         }
 
-        // If this group transitioned from native -> in-app (either via action or programmatically),
-        // clear the cached native viewport geometry and force a clean position reset so stale
-        // `egui::AreaState` from before pop-out never overrides the returned position.
+        // INVARIANT: When a group transitions from native -> in-app, clear cached native viewport
+        // geometry and force a clean position reset so stale `egui::AreaState` from before pop-out
+        // never overrides the returned position.
         let init_geom_key = rcx.dock_id.with(("native_init_geom", group.id));
         let return_pos_key = rcx.dock_id.with(("return_in_app_pos", group.id));
         let returned_from_native: Option<Pos2> = ui.ctx().data_mut(|d| {
@@ -245,6 +245,8 @@ pub(super) fn render_floating<K, V>(
             .or_else(|| rcx.snap_in_app_floating_pos.then_some(clamped_pos));
 
         let mut captured_strip: Option<StripTarget> = None;
+        // NOTE: In-app floating windows live on `Order::Middle`, beneath transient flyout panes
+        // and modal dialogs on `Order::Foreground`.
         let mut area = Area::new(area_id)
             .order(Order::Middle)
             .constrain_to(viewport)
@@ -520,7 +522,7 @@ pub(super) fn render_native_floating_group<K, V>(
         .get(group.active)
         .map_or_else(|| "Floating Panel".to_owned(), |t| t.title.clone());
 
-    // Cache the initial geometry once when entering native mode so `ViewportBuilder::patch()`
+    // INVARIANT: Cache initial geometry once when entering native mode so `ViewportBuilder::patch()`
     // never emits spurious `OuterPosition`/`InnerSize` commands back to the OS WM every frame.
     let init_geom_key = rcx.dock_id.with(("native_init_geom", group.id));
     let native_init_ids_key = rcx.dock_id.with("native_init_ids");
@@ -680,7 +682,7 @@ pub(super) fn render_native_floating_group<K, V>(
             };
 
             if class == ViewportClass::EmbeddedWindow {
-                // In egui 0.38, `EmbeddedWindow` means egui already wrapped `vui` inside an
+                // NOTE: In `egui` 0.38, `EmbeddedWindow` means `egui` already wrapped `vui` inside an
                 // embedded `egui::Window` on the parent viewport; render directly into `vui`.
                 // Do not inspect `close_requested()` here because in embedded mode it mirrors
                 // the root viewport's close request rather than a secondary OS window close.

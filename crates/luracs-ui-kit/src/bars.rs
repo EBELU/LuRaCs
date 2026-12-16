@@ -44,7 +44,7 @@ pub struct StatusReadout {
 }
 
 impl Bar {
-    /// Resolve the nominal height for this bar kind from the active tokens.
+    /// Resolves the nominal height in logical points for this bar kind from `tokens`.
     #[must_use]
     pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
         match self.kind {
@@ -79,7 +79,7 @@ impl Bar {
         }
     }
 
-    /// Create a new chrome bar with the given `id_salt` and [`BarKind`].
+    /// Creates a new chrome bar with the given `id_salt` and [`BarKind`].
     #[must_use]
     pub fn new(id_salt: impl std::hash::Hash + std::fmt::Debug, kind: BarKind) -> Self {
         Self {
@@ -88,7 +88,7 @@ impl Bar {
         }
     }
 
-    /// Render the bar into `ui` and invoke `add_contents` in a horizontally centered row.
+    /// Renders the bar into `ui` and invokes `add_contents` in a horizontally centered row.
     pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
         let tokens = tokens_from_ctx(ui.ctx());
         let height = self.height(&tokens);
@@ -137,21 +137,21 @@ impl Bar {
 }
 
 impl StatusPill {
-    /// Make the pill clickable with subtle hover/pressed background feedback.
+    /// Configures whether the pill is clickable with subtle hover/pressed background feedback.
     #[must_use]
     pub const fn clickable(mut self, clickable: bool) -> Self {
         self.clickable = clickable;
         self
     }
 
-    /// Set an explicit indicator dot color.
+    /// Sets an explicit indicator dot color.
     #[must_use]
     pub const fn dot(mut self, color: Color32) -> Self {
         self.dot = Some(color);
         self
     }
 
-    /// Create a status pill with `text` and no dot.
+    /// Creates a status pill with `text` and no dot.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self {
@@ -162,7 +162,7 @@ impl StatusPill {
         }
     }
 
-    /// Render the status pill into `ui`.
+    /// Renders the status pill into `ui`.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let font = FontId::proportional(tokens.typography.small);
@@ -254,7 +254,7 @@ impl StatusPill {
         response
     }
 
-    /// Set a semantic [`BadgeTone`] for the pill background and dot.
+    /// Sets a semantic [`BadgeTone`] for the pill background and dot.
     #[must_use]
     pub const fn tone(mut self, tone: BadgeTone) -> Self {
         self.tone = Some(tone);
@@ -263,7 +263,7 @@ impl StatusPill {
 }
 
 impl StatusReadout {
-    /// Create a status readout with `label` and monospace `value`.
+    /// Creates a status readout with `label` and monospace `value`.
     #[must_use]
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
@@ -272,7 +272,7 @@ impl StatusReadout {
         }
     }
 
-    /// Render the readout into `ui`.
+    /// Renders the readout into `ui`.
     pub fn show(self, ui: &mut Ui) -> Response {
         let tokens = tokens_from_ctx(ui.ctx());
         let label_font = FontId::proportional(tokens.typography.small);
