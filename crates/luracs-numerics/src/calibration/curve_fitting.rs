@@ -166,6 +166,7 @@ pub fn fit_efficiency_curve_with_band(
             model.guess(energies_kev, efficiencies, &mut params);
 
             let weights = efficiency_sigmas.map_or(Weights::Unweighted, |sigmas| {
+                // NOTE: First-order error propagation into log-efficiency space gives sigma_{ln(y)} ≈ sigma_y / y.
                 let rel: Vec<f64> = efficiencies
                     .iter()
                     .zip(sigmas.iter())
@@ -428,6 +429,8 @@ pub fn fit_efficiency_pspline(
         return Err(CalibrationFitError::InvalidData);
     }
 
+    // INVARIANT: Cubic B-spline needs >= 4 basis functions and <= n data points;
+    // order-2 L2 smoothness prior penalizes curvature in ln(eff) vs ln(E).
     let k = n_basis.clamp(4, n.min(12));
     let spline = BSpline::cubic_uniform("ps_", x_min, x_max, k)?;
     let model = Model::from(spline.clone());
@@ -458,6 +461,7 @@ pub fn fit_efficiency_pspline(
         .map(|id| rep.value(id).unwrap_or(0.0))
         .collect();
 
+    // NOTE: Clamp query energies to [x_min, x_max] because B-spline basis is only defined on its knot span.
     let eval_ln_e: Vec<f64> = eval_energies
         .iter()
         .map(|&e| e.ln().clamp(x_min, x_max))

@@ -31,6 +31,7 @@ pub const fn map_index(index: isize, len: usize, mode: EdgeMode) -> Option<usize
             if len == 1 {
                 return Some(0);
             }
+            // NOTE: Non-repeating mirror reflection is periodic with period 2 * (n - 1).
             let period = 2 * (n - 1);
             let i = index.rem_euclid(period);
             Some((if i < n { i } else { period - i }) as usize)
@@ -78,6 +79,7 @@ pub fn for_each_window<F>(signal: &[f64], window_size: usize, edge_mode: EdgeMod
 where
     F: FnMut(&[f64]),
 {
+    // INVARIANT: Callers pass an odd window_size so radius = window_size / 2 centers each window on sample i.
     let n = signal.len();
     let radius = window_size / 2;
 

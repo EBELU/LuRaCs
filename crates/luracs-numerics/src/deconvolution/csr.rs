@@ -9,6 +9,7 @@ pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
 pub const SPARSE_CUTOFF: f64 = 1e-12;
 
 /// Minimum row count at which sparse operations dispatch to parallel Rayon iterators.
+// NOTE: Below 512 rows, Rayon synchronization and per-thread reduction outweigh serial SpMV cost.
 pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
 /// Compressed sparse row (CSR) matrix storing non-zero `f64` detector response weights.
@@ -63,6 +64,8 @@ impl CsrMatrix {
         nrows: usize,
         ncols: usize,
     ) -> Result<Self, &'static str> {
+        // INVARIANT: offsets.len() == nrows + 1, offsets[0] == 0, offsets[nrows] == nnz,
+        // offsets is non-decreasing, and every col in indices is < ncols.
         if offsets.len() != nrows + 1 {
             return Err("offsets length must be nrows + 1");
         }

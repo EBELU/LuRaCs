@@ -56,6 +56,7 @@ pub(super) fn validate_spectrum_inputs(
     {
         return Err(PeakFinderError::NegativeVariance);
     }
+    // INVARIANT: Downstream searchsorted_left and positive local_dx require strictly increasing x.
     if spectrum_x.windows(2).any(|w| w[1] <= w[0]) {
         return Err(PeakFinderError::NonMonotonicX);
     }
@@ -71,6 +72,7 @@ pub(super) fn estimate_skellam_fallback_variance(y: &[f64], y_sm3: &[f64]) -> Ve
     }
     let diffs: Vec<f64> = y.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
     let mad_diff = median(&diffs) / MAD_NORMAL_SCALE;
+    // NOTE: For uncorrelated noise, Var(y[i+1] - y[i]) = 2 * Var(y), hence the 0.5 factor.
     let base_var = (0.5 * mad_diff * mad_diff).max(1e-6);
     y.iter()
         .zip(y_sm3.iter())

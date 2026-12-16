@@ -196,6 +196,7 @@ pub(super) fn try_rayleigh_doublet_rescue(
     let y_minor = win.y_sm3[c1].min(win.y_sm3[c2]);
     let base_mid = df.b1.mul_add(0.5 * (df.mu1_u + df.mu2_u), df.b0);
     let prom_minor = (y_minor - base_mid).max(1.0);
+    // NOTE: Saddle dip must exceed both 3*sigma Poisson noise at the valley and 18% of the minor peak's prominence.
     let dip_req = (3.0 * y_val.abs().max(1.0).sqrt()).max(0.18 * prom_minor);
     if y_minor - y_val < dip_req {
         return None;
@@ -490,6 +491,8 @@ pub(super) fn try_sub_sparrow_blend_split(
     ev: &EvaluatedCandidate,
     sigma_exp: f64,
 ) -> Option<(DoubleFit, f64, f64)> {
+    // NOTE: Sub-Sparrow blends (0.75..2.2*sigma separation) lack a visible dip, so splitting
+    // relies on high SNR/deviance and statistically significant width excess over sigma_exp.
     if ev.snr_currie < SUB_SPARROW_MIN_SNR || ev.dc < SUB_SPARROW_MIN_DC {
         return None;
     }

@@ -49,6 +49,8 @@ pub struct PolyfitResult {
 /// Exact binomial matrix mapping ascending pivoted coefficients `[c_0, …, c_d]`
 /// around `x0` to descending un-pivoted coefficients `[a_d, …, a_0]`.
 fn unpivot_matrix(degree: usize, x0: f64) -> DMatrix<f64> {
+    // INVARIANT: Row index `degree - j` reverses ascending pivoted [c_0, ..., c_d] into
+    // descending [a_d, ..., a_0] order matching `crate::helpers::polyval`.
     let p = degree + 1;
     let mut t = DMatrix::<f64>::zeros(p, p);
     for k in 0..p {
@@ -126,6 +128,8 @@ pub fn polyfit_weighted(
     let mut params = model.make_params().map_err(|_| PolyfitError::SvdFailed)?;
     model.guess(x, y, &mut params);
 
+    // NOTE: Input weights are inverse standard deviations (1 / sigma_i, matching numpy.polyfit),
+    // while rslmfit Weights::Direct applies squared weights w_i^2 to residuals.
     let weights = w.map_or(Weights::Unweighted, |wv| {
         Weights::Direct(wv.iter().map(|&wi| wi * wi).collect())
     });

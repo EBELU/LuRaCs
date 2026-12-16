@@ -38,7 +38,7 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
         let min = nsigma.mul_add(-s, energy);
         let max = nsigma.mul_add(s, energy);
 
-        // Find the Gaussian support in the sorted axis.
+        // INVARIANT: axis must be sorted ascending for partition_point to bound the ±nsigma support.
         let low = axis.partition_point(|&v| v < min);
         let high = axis.partition_point(|&v| v <= max);
 
@@ -113,6 +113,7 @@ pub fn richardson_lucy(
 
     let sigma = Array1::from_iter(axis.iter().map(|&energy| get_sigma(k, energy)));
 
+    // NOTE: Truncate Gaussian PSF at ±5 sigma (>99.99994% of area) to keep the CSR matrix banded.
     let matrix = build_gaussian_response(
         axis.as_slice().expect("axis must be contiguous"),
         sigma.as_slice().expect("sigma must be contiguous"),

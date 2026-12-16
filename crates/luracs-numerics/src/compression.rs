@@ -66,6 +66,7 @@ pub type CompressionResult<T> = std::result::Result<T, CompressionError>;
 ///
 /// Returns [`CompressionError::Io`] if the zlib encoder fails to write or finish.
 pub fn compress_spectrum(counts: &[u32]) -> CompressionResult<Vec<u8>> {
+    // INVARIANT: Wire payload is packed little-endian u32 counts (4 bytes/channel) in RFC 1950 zlib level-6 framing.
     let mut raw = Vec::with_capacity(counts.len() * 4);
     for c in counts {
         raw.extend_from_slice(&c.to_le_bytes());
@@ -115,6 +116,7 @@ pub fn decompress_spectrum(blob: &[u8], channel_count: usize) -> CompressionResu
         });
     }
 
+    // NOTE: Slice to `..needed` so any trailing bytes beyond `channel_count * 4` are ignored.
     let mut out = Vec::with_capacity(channel_count);
     for chunk in raw[..needed].as_chunks::<4>().0 {
         out.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));

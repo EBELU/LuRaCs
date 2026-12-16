@@ -211,10 +211,6 @@ fn single_anchor_sigma_x(x_i: f64, x0: f64, dx_med: f64, e_ref: f64, sig_x_ref: 
     sig_x_ref * 0.65_f64.mul_add((e_eff / e_ref).sqrt(), 0.35)
 }
 
-// ---------------------------------------------------------------------------
-// Stage 1: Coarse blind resolution profile from multi-scale filter anchors
-// ---------------------------------------------------------------------------
-
 /// Fit a coarse per-channel width prediction `σ_pred[i]` (in channels) from
 /// Pass-1 matched-filter anchors `(idx, x_i, s_x, s_ch)`.
 pub(super) fn fit_resolution_profile(
@@ -370,10 +366,6 @@ pub(super) fn fit_resolution_profile(
     (0..n).map(|i| prior_sigma_ch(i, base)).collect()
 }
 
-// ---------------------------------------------------------------------------
-// Stage 2: Refined physical quadrature Fano/scintillation resolution model
-// ---------------------------------------------------------------------------
-
 pub(super) struct PhysicalResolution {
     x0: f64,
     x_span: f64,
@@ -393,6 +385,7 @@ impl PhysicalResolution {
     /// with `a0 >= floor_a0`, `a1 >= 0`, and `a2 >= 0`.
     fn fit_nnls_3(t: &[f64], v: &[f64], w: &[f64], allow_quad_t: bool) -> (f64, f64, f64) {
         let min_v = v.iter().copied().fold(f64::INFINITY, f64::min);
+        // NOTE: 0.0225 = 0.15^2 enforces an electronic-noise floor >= 15% of the narrowest observed sigma.
         let floor_a0 = (0.0225 * min_v).max(1e-9);
         let sw = w.iter().sum::<f64>().max(1e-12);
         let v_mean = w
@@ -861,6 +854,8 @@ impl ResolutionModel {
         if i_lld >= n {
             return 1.0;
         }
+        // NOTE: 1 / (sqrt(2*pi) * sigma_ch) is the local density of independent Gaussian
+        // resolution elements per channel.
         let inv_sqrt_2pi = 1.0 / (2.0 * std::f64::consts::PI).sqrt();
         let mut sum = 0.0_f64;
         for (i, (&x_i, &dx_i)) in spectrum_x

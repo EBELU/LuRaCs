@@ -382,6 +382,8 @@ pub(super) fn compute_currie_snr(
                     bkg_sum += b2.mul_add(ui * ui, b1.mul_add(ui, b0)).max(0.0);
                 }
             }
+            // NOTE: Currie net-area variance Var(A) = A + 2*B (2*B accounts for both
+            // gross-window counts and baseline-estimation variance).
             let var = 2.0f64.mul_add(bkg_sum, area).max(1e-6);
             area / var.sqrt()
         }
@@ -727,6 +729,8 @@ pub(super) fn discriminate_candidates(
     let max_sig_ch = (0.03 * n as f64).clamp(8.0, 32.0);
     let res_model = ResolutionModel::from_anchors(&evals, x0, x_max, dx_med, i_lld, n, max_sig_ch);
     let n_eff = res_model.effective_trials(spectrum_x, &dx_all, i_lld);
+    // NOTE: Look-elsewhere Wilks correction adds 2*ln(N_eff / N_0) when N_eff > N_0
+    // to hold the spectrum-wide false-positive rate constant across independent resolution elements.
     let dc_min = 2.0_f64.mul_add((n_eff / LOOK_ELSEWHERE_N0).max(1.0).ln(), base_dc_min);
     let ll_res = res_model.calibrated();
 
@@ -1020,6 +1024,8 @@ fn build_and_split_rois(
     let mut kept: Vec<ValidatedPeak> = Vec::with_capacity(validated.len());
     for pk in validated {
         let is_dup = kept.iter().any(|k| {
+            // INVARIANT: Sibling components from the same multiplet split share pair_id
+            // and must not deduplicate each other.
             if pk.pair_id.is_some() && pk.pair_id == k.pair_id {
                 return false;
             }

@@ -27,6 +27,7 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     if x >= xp[xp.len() - 1] {
         return fp[fp.len() - 1];
     }
+    // INVARIANT: xp must be sorted ascending; boundary guards above ensure 0 < idx < xp.len().
     let idx = xp.partition_point(|&val| val < x);
     let x0 = xp[idx - 1];
     let x1 = xp[idx];
@@ -85,7 +86,8 @@ pub fn median(x: &[f64]) -> f64 {
     if n % 2 == 1 {
         upper_val
     } else {
-        // Even length: mean of the two central values
+        // NOTE: After select_nth_unstable_by(mid), every element in sorted[..mid] is <= upper_val,
+        // so its maximum is the exact lower middle element in O(n) without a full sort.
         let lower_val = sorted[..mid]
             .iter()
             .copied()

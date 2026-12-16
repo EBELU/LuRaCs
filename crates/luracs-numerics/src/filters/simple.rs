@@ -18,7 +18,6 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
     let inv_w = 1.0 / window_size as f64;
     let mut out = Vec::with_capacity(n);
 
-    // Helper for running sum over a contiguous slice `src` producing `count` outputs
     let mut push_sliding_means = |src: &[f64], count: usize| {
         if count == 0 {
             return;
@@ -27,6 +26,7 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
         out.push(sum * inv_w);
 
         for i in 1..count {
+            // NOTE: Periodic full-window re-summation bounds floating-point drift and clears transient NaN/Inf.
             if i % DRIFT_RESET_INTERVAL == 0 {
                 sum = src[i..i + window_size].iter().sum();
             } else {

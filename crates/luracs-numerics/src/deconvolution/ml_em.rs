@@ -33,6 +33,7 @@ fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
     if matrix.nrows() >= PARALLEL_ROW_THRESHOLD {
         let ncols = matrix.ncols();
 
+        // NOTE: Per-thread accumulators avoid atomic contention during R^T scatter.
         let result = (0..matrix.nrows())
             .into_par_iter()
             .fold(
@@ -163,6 +164,7 @@ pub fn ml_em(
     for _ in 0..opts.iterations {
         forward(matrix, &x, &mut estimate);
 
+        // NOTE: EPSILON prevents 0/0 when empty channels have est == 0 or sensitivity == 0.
         for ((r, &yi), &est) in ratio.iter_mut().zip(y.iter()).zip(estimate.iter()) {
             *r = yi / (est + EPSILON);
         }

@@ -69,6 +69,8 @@ pub fn savgol_coeffs(
     polyorder: usize,
     deriv: usize,
 ) -> SavgolResult<Vec<f64>> {
+    // INVARIANT: Odd window_length creates a symmetric [-half..=half] grid centered at 0
+    // so row `deriv` of V⁺ scaled by `deriv!` evaluates the exact central derivative.
     if window_length == 0 || window_length.is_multiple_of(2) {
         return Err(SavgolError::EvenWindow(window_length));
     }

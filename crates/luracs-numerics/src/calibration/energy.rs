@@ -199,6 +199,7 @@ pub fn calibrate_x_axis_with_uncertainties(
                 .map(|&x| interp(x, current, &fp))
                 .collect();
             let mapped_sigmas = ref_channel_sigmas.map(|sigmas| {
+                // NOTE: Transform energy-space centroid sigma to channel space via central-difference |d(ch)/dE|.
                 ref_channel_points
                     .iter()
                     .zip(sigmas.iter())
@@ -310,6 +311,8 @@ fn fit_calibration_with_rslmfit(
     let poly = Polynomial::new("cal_", degree);
     let model = Model::from(poly.clone());
     let mut params = model.make_params().ok()?;
+    // INVARIANT: rslmfit Polynomial indexes coefficients ascending (0..=degree),
+    // whereas CalibrationResult.coefficients is descending [a_n, ..., a_0].
     for k in 0..=degree {
         let seed_c = seed_high_first.get(degree - k).copied().unwrap_or(0.0);
         params.set(poly.coeff(k), seed_c).ok()?;
@@ -344,6 +347,7 @@ fn fit_calibration_with_rslmfit(
         coeffs_high_first.push(c);
     }
 
+    // NOTE: Pointwise confidence band requires dof > 0 (strictly more points than parameters).
     let band = if !band_grid.is_empty() && report.dof > 0 {
         report
             .eval_confidence_band(band_grid, 0.95)

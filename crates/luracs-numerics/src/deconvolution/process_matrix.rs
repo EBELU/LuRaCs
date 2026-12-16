@@ -113,9 +113,7 @@ fn interpolate_point(
     y_1: &[f64],
     y_2: &[f64],
 ) -> f64 {
-    // Guard on `k` — the Cython source reads `E_i_regions[k-1]` and
-    // `E_i_regions[k]` without bounds checks, so out-of-range `j_k` would
-    // read arbitrary memory. We return NaN, which the sparsity filter drops.
+    // NOTE: Out-of-range j_k returns NaN so the sparsity filter drops it cleanly.
     let k = match find_index_from_energy(j_k, e_i_regions) {
         Some(k) if k > 0 && k < e_i_regions.len() => k,
         _ => return f64::NAN,
@@ -150,6 +148,8 @@ fn interpolate_response_row(
 ) {
     debug_assert_eq!(row_buffer.len(), req_e_axis.len());
 
+    // NOTE: Pair-production threshold 2 * m_e c^2 = 1022 keV; escape-peak regions
+    // are only included when both bracketing reference rows lie above threshold.
     let has_escape_peaks = low_e > 1022.0;
     let max_req = req_e_axis.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
@@ -219,8 +219,7 @@ fn compute_row(
         &mut row_buffer,
     );
 
-    // NaN-aware normalisation: `np.nansum` treats NaN as 0. Any NaN entries
-    // stay NaN (NaN / x = NaN) and are dropped by the sparsity filter below.
+    // NOTE: Exclude NaN entries from the row sum; remaining NaNs fail `v > SPARSITY_THRESHOLD` and are dropped.
     let nansum: f64 = row_buffer.iter().filter(|v| !v.is_nan()).sum();
     for v in row_buffer.iter_mut() {
         *v /= nansum;

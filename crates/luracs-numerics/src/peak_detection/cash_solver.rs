@@ -123,6 +123,8 @@ pub(super) fn solve_linear<const D: usize>(
 fn eval_loss_with(y: &[f64], mode: LossMode<'_>, mut model_at: impl FnMut(usize) -> f64) -> f64 {
     match mode {
         LossMode::PoissonCash => {
+            // NOTE: Cash / Baker-Cousins deviance C = 2 * sum(m_i - y_i - y_i * ln(m_i / y_i));
+            // y_i == 0 contributes 2 * m_i by continuity.
             let mut sum = 0.0_f64;
             for (idx, &yi) in y.iter().enumerate() {
                 let ms = model_at(idx).max(1e-12);
@@ -164,6 +166,8 @@ fn try_eval_poisson_loss_with(
 
 fn project_positive_endpoints(b0: &mut f64, b1: &mut f64, u_first: f64, u_last: f64) -> bool {
     const EPS_M: f64 = 1e-5;
+    // INVARIANT: u is sorted with u_first <= 0 <= u_last, so positivity at both
+    // endpoints guarantees b0 + b1 * u >= EPS_M across the entire window.
     if *b0 + *b1 * u_first >= EPS_M && *b0 + *b1 * u_last >= EPS_M {
         return true;
     }
@@ -356,6 +360,8 @@ pub(super) fn fit_single_gaussian(
     let sig0 = s_seed.clamp(sig_lo, sig_hi);
     let mu_lim = (2.8 * s_seed + 2.5).min(0.42 * du);
 
+    // NOTE: Parameterizing width as p[4] = ln(sigma) enforces sigma > 0 and makes
+    // (I^-1)_{4,4} equal to (SE(sigma) / sigma)^2 directly.
     let mut p = [
         b0_init,
         b1_init,
@@ -1031,6 +1037,8 @@ pub(super) fn erfc_approx(x: f64) -> f64 {
 pub(super) fn left_emg_tail(z: f64, r: f64) -> f64 {
     let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
     let zr = z + r;
+    // NOTE: Branch on z + r >= 0 so erfcx_nonneg's argument stays non-negative and
+    // exp(r*z + 0.5*r^2) never overflows in the right tail.
     if zr >= 0.0 {
         0.5 * (-0.5 * z * z).exp() * erfcx_nonneg(zr * inv_sqrt2)
     } else {
@@ -1462,6 +1470,8 @@ pub(super) fn fit_multi_gaussian<const K: usize, const D: usize>(
                     (p[3 + 2 * k] + alpha * dp[3 + 2 * k]).max(0.0),
                 );
             }
+            // INVARIANT: Centroids stay sorted and separated by >= min_sep inside [-mu_lim, mu_lim]
+            // after every step to prevent component collapse or label swapping.
             pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
 
             let psig_n = np_[2].exp();

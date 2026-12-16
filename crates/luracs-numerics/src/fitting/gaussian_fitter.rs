@@ -146,11 +146,9 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         return Err(FitError::EmptyBounds);
     }
 
-    // ---- 1. Data preparation --------------------------------------------
     let (y_axis, y_axis_uncert) =
         prepare_fit_data(fg_y_axis, fg_live_time, bg_y_axis, bg_live_time);
 
-    // ---- 2. Region ------------------------------------------------------
     let region_min = bounds
         .iter()
         .fold(f64::INFINITY, |acc, (l, u)| acc.min(*l).min(*u));
@@ -170,7 +168,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     let uncert_floor = region_uncert_floor(u_region);
     let x_mid = 0.5 * (x_region[0] + x_region[x_region.len() - 1]);
 
-    // ---- 3. Flank continuum seed ----------------------------------------
     let (flank_coeffs, flank_poly_cov, poly_order) = fit_and_subtract_background(
         x_axis,
         &y_axis,
@@ -184,7 +181,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         opts.bkg_est_channels,
     )?;
 
-    // ---- 4. Initial peak guesses on net `y_net_region` ------------------
     let (guesses, active_bounds) =
         initial_peak_guesses(&x_region, &y_net_region, &y_gross_region, bounds)?;
     let n_peaks = guesses.len();
@@ -205,6 +201,8 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         BkgType::Linear => 2,
         BkgType::Quadratic | BkgType::Stepped => 3,
     };
+    // NOTE: Stepped continuum couples ErfcStep to peak center/sigma and PoissonCash
+    // requires non-negative gross counts, so both force joint optimization when DOF allows.
     let use_joint_continuum = (opts.continuum_mode == ContinuumMode::Joint
         || opts.bkg_type == BkgType::Stepped
         || opts.weighting == RoiWeighting::PoissonCash)
@@ -257,7 +255,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         }
     };
 
-    // ---- 5. Build composable rslmfit model & run primary + fallback ---
     let region_bounds = (region_min, region_max);
     let fit_spec = ComposedRoiModel::build(
         opts.fit_type,
@@ -402,7 +399,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         }
     };
 
-    // ---- 6. Extract parameters, covariance, and per-peak accounting -----
     let (bkg_coeffs, bkg_cov_pivoted, bkg_poly_order, step_val) = if use_joint_continuum {
         fit_spec.extract_continuum(&report, x_mid)
     } else {
@@ -479,10 +475,6 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         converged: true,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Composable model builder
-// ---------------------------------------------------------------------------
 
 enum PeakHandle {
     Gaussian(Gaussian),
@@ -733,6 +725,8 @@ impl ComposedRoiModel {
                         .fold(f64::NEG_INFINITY, |acc, &(_, u)| acc.max(u));
                     let half_span = (0.5 * (region_hi - region_lo)).max(dx_reg);
                     let c0_pos = c0.max(1e-3);
+                    // NOTE: Bounding |c1| <= 0.95 * c0 / half_span keeps the linear continuum
+                    // strictly positive at both ROI edges for Poisson Cash / PG-stat.
                     let max_slope = 0.95 * c0_pos / half_span;
                     params
                         .set(lin.coeff(0), c0_pos)
@@ -828,10 +822,6 @@ impl ComposedRoiModel {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Validation & covariance extraction
-// ---------------------------------------------------------------------------
-
 fn validate_report(
     spec: &ComposedRoiModel,
     report: &FitReport<f64>,
@@ -845,6 +835,7 @@ fn validate_report(
     } else {
         1.0
     };
+    // NOTE: Reject sub-bin spikes (< 0.6 * dx) and continuum-absorbing Gaussians (> 1.5 * region span).
     let min_sigma = 0.6 * dx_reg;
     let max_sigma = 1.5 * (region_max - region_min).max(dx_reg);
 
@@ -1025,14 +1016,12 @@ fn propagate_background_covariance(
         }
     }
 
+    // NOTE: Sandwich propagation Cov_bkg = (J^T J)^+ J^T (X_r Cov_poly X_r^T) J (J^T J)^+
+    // folds flank-continuum uncertainty into FlankLocked peak parameter covariance.
     let bkg_cov = &xr * pc * xr.transpose();
     let cov_background = &jtj_inv * j.transpose() * bkg_cov * &j * &jtj_inv;
     Ok(cov + cov_background)
 }
-
-// ---------------------------------------------------------------------------
-// Data prep, flank seeding, initial guesses
-// ---------------------------------------------------------------------------
 
 fn region_uncert_floor(u_region: &[f64]) -> f64 {
     let max_u = u_region
@@ -1247,6 +1236,8 @@ fn fit_and_subtract_background(
 /// Convert descending polynomial coefficients `[c_n, ..., c_0]` to pivoted
 /// ascending coefficients `[p0, p1, ...]` around `x0`.
 fn descending_to_pivoted(desc: &[f64], x0: f64) -> Vec<f64> {
+    // INVARIANT: External coefficients use descending [c_n, ..., c_0] (polyval), while
+    // rslmfit Polynomial/Quadratic uses ascending [p0, p1, ...] pivoted at x0.
     match desc {
         [c1, c0] => vec![c1.mul_add(x0, *c0), *c1],
         [c2, c1, c0] => vec![
@@ -1273,10 +1264,6 @@ fn pivoted_to_descending(piv: &[f64], x0: f64) -> Vec<f64> {
         _ => vec![0.0],
     }
 }
-
-// ---------------------------------------------------------------------------
-// Per-peak accounting & uncertainty propagation
-// ---------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_fitted_peaks(
@@ -1450,10 +1437,6 @@ fn evaluate_fitted_peaks(
 
     results
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

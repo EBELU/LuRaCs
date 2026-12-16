@@ -122,6 +122,8 @@ fn build_padded(src: &[f64], first_nz: usize, pad: usize) -> Vec<f64> {
     if n == 0 {
         return out;
     }
+    // NOTE: Replicate src[first_nz] across the zero-count LLD region so the LLD cutoff
+    // does not inject a synthetic step edge into the Mexican-hat response.
     let clamp_idx = first_nz.min(n - 1);
     let left_val = src[clamp_idx];
     let right_val = src[n - 1];
@@ -280,6 +282,8 @@ fn adaptive_lls_snip(y: &[f64], first_nz: usize, sig_pred: &[f64]) -> Vec<f64> {
     let y_sm = smooth_binomial(&y[first_nz..], smooth_passes);
     let n_sub = y_sm.len();
 
+    // NOTE: LLS transform v = ln(ln(sqrt(y + 1) + 1) + 1) compresses peak dynamic range;
+    // decreasing half-width p from p_max down to 1 clips narrow peaks without eroding continuum.
     let mut v: Vec<f64> = y_sm
         .iter()
         .map(|&yi| (yi.max(0.0) + 1.0).sqrt().ln_1p().ln_1p())
