@@ -1,11 +1,7 @@
-//! Canberra `.TKA` text-format parser.
+//! Canberra `.TKA` ASCII spectrum parser.
 //!
-//! Layout: line 1 = live time (integer), line 2 = real time (integer),
-//! each subsequent line = one channel count.
-//!
-//! Bug fix vs. Python: `get_spectrum()` in the original never called
-//! `set_foreground`, so the returned Spectrum was always empty. This port
-//! returns the fully-populated spectrum.
+//! Framing: line 1 is live time in seconds, line 2 is real time in seconds,
+//! and every subsequent line is one non-negative integer channel count.
 
 use std::path::Path;
 
@@ -15,27 +11,41 @@ use thiserror::Error;
 use crate::file_io::{ParsedData, SpectrumParser};
 use luracs_domain::{Spectrum, SpectrumData};
 
+/// Errors returned while reading or parsing a Canberra `.TKA` file.
 #[derive(Debug, Error)]
 pub enum TkaParseError {
+    /// Filesystem I/O error while reading the `.TKA` file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Required header line (live time or real time) is missing.
     #[error("missing {what} in {file}")]
-    MissingLine { file: String, what: &'static str },
+    MissingLine {
+        /// Source file name for diagnostics.
+        file: String,
+        /// Description of the missing header field.
+        what: &'static str,
+    },
 
+    /// Numeric value on a header or channel line failed to parse.
     #[error("invalid number on line {line} of {file}: {value:?}")]
     InvalidNumber {
+        /// Source file name for diagnostics.
         file: String,
+        /// 1-based line number where parsing failed.
         line: usize,
+        /// Raw line text that failed to parse.
         value: String,
     },
 }
 
+/// Parser for Canberra `.TKA` ASCII spectrum files.
 pub struct TkaParser {
     spectrum: Spectrum,
 }
 
 impl TkaParser {
+    /// Consumes the parser and returns the parsed payload as [`ParsedData`].
     pub fn into_data(self) -> ParsedData {
         let spec = self.spectrum;
         ParsedData {
@@ -53,6 +63,12 @@ impl TkaParser {
         }
     }
 
+    /// Reads and parses a Canberra `.TKA` file from disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TkaParseError::Io`] if the file cannot be read, or a parse
+    /// error if the header or any channel count line is missing or non-numeric.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, TkaParseError> {
         let path = path.as_ref();
         let name = path
@@ -71,7 +87,29 @@ impl TkaParser {
         Ok(parsed)
     }
 
+    /// Parses a Canberra `.TKA` document from an in-memory string.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_io::{SpectrumParser, TkaParser};
+    ///
+    /// let tka = "10\n12\n5\n15\n25\n";
+    /// let parser = TkaParser::parse(tka, "sample.tka".into())?;
+    /// let spectrum = parser.get_spectrum()?;
+    /// assert_eq!(spectrum.channels, 3);
+    /// assert_eq!(spectrum.foreground.as_ref().unwrap().total_counts, 45);
+    /// # Ok::<(), luracs_io::TkaParseError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TkaParseError::MissingLine`] if fewer than two header lines are
+    /// present, or [`TkaParseError::InvalidNumber`] if live time, real time, or
+    /// any channel count fails to parse.
     pub fn parse(content: &str, name: String) -> Result<Self, TkaParseError> {
+        // INVARIANT: Canberra `.TKA` framing is strictly positional:
+        // line 1 = live time (s), line 2 = real time (s), lines 3.. = channel counts.
         let mut lines = content.lines();
 
         let live_raw = lines.next().ok_or_else(|| TkaParseError::MissingLine {

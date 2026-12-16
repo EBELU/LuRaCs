@@ -1,8 +1,8 @@
-//! N42 report writer — the `xml_report_writer` counterpart.
+//! ANSI N42.42 measurement report XML writer.
 //!
-//! Reuses `N42Writer` for the spectrum preamble, adds a `LRC:LuRaCs /
-//! MeasurementReport` extension, and stores a human-readable summary of the
-//! report as an XML comment above the root element.
+//! Wraps [`N42Writer`] to emit the standard spectrum preamble, appends a
+//! `<LRC:LuRaCs><MeasurementReport>` extension, and embeds a human-readable
+//! summary as an XML comment above the root element.
 
 use std::path::PathBuf;
 
@@ -16,14 +16,11 @@ use super::n42_writer::{
     N42Result, N42Writer, WriteOptions, XmlNode, XmlValue, append_text, append_text_attrs,
 };
 
+/// Writer that serializes a [`Spectrum`] and [`MeasurementReport`] into an N42 XML file.
 pub struct N42ReportWriter<'a> {
     inner: N42Writer<'a>,
     report: &'a MeasurementReport,
 }
-
-// ---------------------------------------------------------------------------
-// Text report (embedded as an XML comment)
-// ---------------------------------------------------------------------------
 
 fn format_text_report(r: &MeasurementReport) -> String {
     format!(
@@ -91,16 +88,10 @@ Stops: {bg_stops}\n\
     )
 }
 
-// ---------------------------------------------------------------------------
-// Python-compatible formatting helpers
-// ---------------------------------------------------------------------------
-
-/// `datetime.isoformat()` for an aware datetime: `"2024-01-01T00:00:00+01:00"` (offset preserved).
 fn py_isoformat(dt: &ZonedDateTime) -> String {
     datetime::to_rfc3339(dt)
 }
 
-/// `str([...])` for a list of datetimes.
 fn py_list_dt(items: &[ZonedDateTime]) -> String {
     format!(
         "[{}]",
@@ -112,20 +103,17 @@ fn py_list_dt(items: &[ZonedDateTime]) -> String {
     )
 }
 
-/// `str(round(v))` — round-half-to-even, integer result.
 fn py_round_int(v: f64) -> String {
     format!("{}", v.round_ties_even() as i64)
 }
 
-/// `str(round(v, n))` — round to `n` decimals then format without trailing
-/// zeros beyond the requested precision (Rust's `Debug` for `f64` matches
-/// Python's `str(float)` for finite values).
+// NOTE: Round to `decimals` places then format via `Debug` to omit trailing
+// zeros beyond the requested precision.
 fn py_round_str(v: f64, decimals: u32) -> String {
     let rounded: f64 = format!("{:.*}", decimals as usize, v).parse().unwrap_or(v);
     format!("{:?}", rounded)
 }
 
-/// `str(datetime)` — `"2024-01-01 00:00:00+00:00"` (space instead of `T`).
 fn py_str_dt(dt: &ZonedDateTime) -> String {
     dt.strftime("%Y-%m-%d %H:%M:%S%:z").to_string()
 }
@@ -184,6 +172,11 @@ fn write_ground_measurement(branch: &mut XmlNode, name: &str, data: &GroundMeasu
 }
 
 impl<'a> N42ReportWriter<'a> {
+    /// Creates a report writer targeting `file_name` (the `.xml` extension is appended on write).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::n42_writer::N42Error`] if initializing the underlying [`N42Writer`] fails.
     pub fn new(
         spectrum: &'a Spectrum,
         file_name: impl Into<PathBuf>,
@@ -206,15 +199,13 @@ impl<'a> N42ReportWriter<'a> {
     fn write_measurement_report(&self, ext: &mut XmlNode) {
         let mut branch = XmlNode::new("MeasurementReport");
 
-        // Unprefixed <Date> inherits the root default N42 namespace (matching
-        // what Python's `n42("Date")` serializes under `nsmap={None: N42}`).
+        // NOTE: Unprefixed `<Date>` inherits the root default N42 namespace.
         append_text(
             &mut branch,
             "Date",
             XmlValue::scalar(py_isoformat(&self.report.date)),
         );
 
-        // --- MetaData ---
         let mut meta = XmlNode::new("MetaData");
         append_text(
             &mut meta,
@@ -259,8 +250,7 @@ impl<'a> N42ReportWriter<'a> {
         );
         branch.push(meta);
 
-        // --- Foreground / Background ---
-        // Python skips a ground entirely when `start_time is None`.
+        // NOTE: Omit foreground/background sections when `start_time` is absent.
         for (name, data) in [
             ("Foreground", &self.report.fg_measurement),
             ("Background", &self.report.bg_measurement),
@@ -274,9 +264,12 @@ impl<'a> N42ReportWriter<'a> {
         ext.push(branch);
     }
 
+    /// Builds the N42 XML tree with the `<LRC:LuRaCs><MeasurementReport>` extension and writes it to disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::n42_writer::N42Error`] if XML construction, serialization, or writing fails.
     pub fn write_out(&self) -> N42Result<()> {
-        // Build the standard root (preamble + spectrum), then append our
-        // own LRC:LuRaCs section.
         let mut root = self.inner.build_root()?;
 
         let mut ext = XmlNode::new("LRC:LuRaCs").attr("version", "1");

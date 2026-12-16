@@ -1,3 +1,5 @@
+//! Shared XML traversal, duration/timestamp parsing, and N42 `CountedZeroes` helpers.
+
 use std::borrow::Cow;
 
 use luracs_numerics::Quantity;
@@ -42,10 +44,6 @@ pub(super) fn build_spectrum(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Text / attribute helpers
-// ---------------------------------------------------------------------------
-
 pub(super) fn child<'a, 'input>(
     node: Node<'a, 'input>,
     ns: Option<&'a str>,
@@ -87,6 +85,9 @@ pub(super) fn combine_quantity_pairs(
 }
 
 pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
+    // INVARIANT: ANSI N42.42 `CountedZeroes` run-length encoding encodes `run`
+    // consecutive zero channels as the pair `(0, run)`. A lone trailing `0`
+    // with no following count is emitted verbatim.
     let mut result: Vec<f64> = Vec::new();
     let mut i = 0;
     while i < values.len() {
@@ -156,10 +157,6 @@ pub(super) fn is_annihilation_origin(s: &str) -> bool {
         "annih." | "annih" | "annihilation"
     )
 }
-
-// ---------------------------------------------------------------------------
-// Format-specific helpers
-// ---------------------------------------------------------------------------
 
 pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Option<&str>) {
     if let Some(s) = value {
@@ -235,12 +232,15 @@ pub(super) fn parse_pair_at(
     parse_pair(child(node, ns, local).and_then(|n| n.text()))
 }
 
-/// Parse ISO-8601 timestamps, preserving explicit offsets (`Z`, `+01:00`) or IANA
-/// annotations. Zone-less timestamps are interpreted as UTC.
+// NOTE: Preserves explicit offsets (`Z`, `+01:00`) or IANA annotations;
+// zone-less timestamps are interpreted as UTC.
 pub(super) fn safe_iso(text: Option<&str>) -> Option<jiff::ZonedDateTime> {
     luracs_domain::datetime::parse_lenient(text?)
 }
 
+// NOTE: Some Raysid and legacy N42 exports emit `<DHS:...>` or `<n42:...>`
+// tags without declaring those prefixes on `<RadInstrumentData>`, which
+// `roxmltree` rejects; inject the standard `xmlns:*` bindings before parsing.
 pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
     let mut extra = String::new();
     if xml.contains("<DHS:") && !xml.contains("xmlns:DHS") {

@@ -1,17 +1,12 @@
-//! Ortec `.Spe` text-format parser.
+//! ORTEC `.Spe` ASCII spectrum parser.
 //!
-//! Sections handled: `$DATE_MEA`, `$MEAS_TIM`, `$DATA`, `$ENER_FIT`, `$ROI`.
-//! Unknown sections are skipped line by line.
+//! Parses `$DATE_MEA`, `$MEAS_TIM`, `$DATA`, `$ENER_FIT`, and `$ROI` sections;
+//! unrecognized sections are skipped line by line.
 //!
-//! Notes on fidelity:
-//! - `$ROI` bounds are channel indices (u32 pairs), not keV. Python parsed
-//!   them into a local list and then silently dropped them; here they are
-//!   stored and reachable via `roi_bounds()`.
-//! - If `$ENER_FIT` is absent, `get_spectrum()` returns an uncalibrated
-//!   Spectrum (channel axis). Python would have raised TypeError on
-//!   `None[::-1]`; we prefer a usable result.
+//! - `$ROI` bounds are channel-index pairs exposed via [`SpeParser::roi_bounds`].
+//! - Missing `$ENER_FIT` yields an uncalibrated [`Spectrum`].
 //! - Truncated `$DATA` sections (fewer values than `end - start + 1`) are
-//!   accepted with the actual length used as `channels`, matching Python.
+//!   accepted with the actual count determining [`Spectrum::channels`].
 
 use std::path::Path;
 
@@ -23,33 +18,44 @@ use thiserror::Error;
 use crate::file_io::{ParsedData, SpectrumParser};
 use luracs_domain::{Spectrum, SpectrumData};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned while reading or parsing an ORTEC `.Spe` file.
 #[derive(Debug, Error)]
 pub enum SpeParseError {
+    /// Filesystem I/O error while reading the `.Spe` file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Expected payload line missing immediately after a section header.
     #[error("missing line after {section} in {file}")]
-    MissingLine { section: &'static str, file: String },
+    MissingLine {
+        /// Section tag (for example `"$DATA"`).
+        section: &'static str,
+        /// Source file name for diagnostics.
+        file: String,
+    },
 
+    /// Malformed header or numeric token inside a section.
     #[error("invalid {section} header in {file}: {reason}")]
     InvalidHeader {
+        /// Section tag where parsing failed.
         section: &'static str,
+        /// Source file name for diagnostics.
         file: String,
+        /// Description of the malformed token or field count.
         reason: String,
     },
 
+    /// Measurement date failed `MM/DD/YYYY HH:MM:SS` parsing.
     #[error("invalid date {value:?} in {file} (expected MM/DD/YYYY HH:MM:SS)")]
-    InvalidDate { file: String, value: String },
+    InvalidDate {
+        /// Source file name for diagnostics.
+        file: String,
+        /// Raw date string from `$DATE_MEA`.
+        value: String,
+    },
 }
 
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
-
+/// Parser for ORTEC `.Spe` ASCII spectrum files.
 pub struct SpeParser {
     spectrum: Spectrum,
     roi_bounds: Vec<(u32, u32)>,
@@ -71,8 +77,8 @@ fn build_spe_spectrum(
         y_axis,
         channels,
         total_counts,
-        // Python would store None here; we use 0.0, which the cps path
-        // in Spectrum treats identically ("unavailable").
+        // NOTE: Missing `$MEAS_TIM` defaults to `0.0` s, which `Spectrum`
+        // treats as unavailable when computing count rates.
         live_time: live_time.unwrap_or(0.0),
         real_time,
         avg_dose_rate: None,
@@ -121,6 +127,8 @@ fn parse_spe_data_section(
         file: name.to_string(),
         reason: format!("bad end: {:?}", parts[1]),
     })?;
+    // INVARIANT: `$DATA` declares inclusive `[start, end]` channel indices,
+    // followed by whitespace-separated counts spanning one or more lines.
     let count = (end - start + 1).max(0) as usize;
 
     let mut data = Vec::new();
@@ -136,7 +144,7 @@ fn parse_spe_data_section(
     Ok(data)
 }
 
-/// `$DATE_MEA` is a zone-less wall-clock time; interpret it in the system time zone.
+// NOTE: `$DATE_MEA` has no timezone offset; interpret wall-clock time in the system timezone.
 fn parse_spe_date(s: &str, file: &str) -> Result<ZonedDateTime, SpeParseError> {
     let invalid = || SpeParseError::InvalidDate {
         file: file.to_string(),
@@ -168,8 +176,9 @@ fn parse_spe_ener_fit(lines: &[&str], i: usize, name: &str) -> Result<Vec<f64>, 
         })?;
         coeffs.push(v);
     }
-    // Ortec writes [a0, a1, …] (constant first); reverse for
-    // the polyval convention [a_n, …, a0] used by Spectrum.
+    // INVARIANT: ORTEC `$ENER_FIT` lists polynomial coefficients ascending
+    // `[a0, a1, ...]` (constant term first); reverse to descending `[a_n, ..., a0]`
+    // for `Spectrum::apply_calibration` (Horner/polyval order).
     coeffs.reverse();
     Ok(coeffs)
 }
@@ -251,6 +260,7 @@ fn parse_spe_roi_section(
 }
 
 impl SpeParser {
+    /// Consumes the parser and returns the parsed payload as [`ParsedData`].
     pub fn into_data(self) -> ParsedData {
         let spec = self.spectrum;
         ParsedData {
@@ -268,6 +278,14 @@ impl SpeParser {
         }
     }
 
+    /// Reads and parses an ORTEC `.Spe` file from disk.
+    ///
+    /// Non-UTF-8 bytes in vendor headers are decoded lossily.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpeParseError::Io`] if the file cannot be read, or a parse
+    /// error variant if any recognized section header or value is malformed.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SpeParseError> {
         let path = path.as_ref();
         let name = path
@@ -276,7 +294,8 @@ impl SpeParser {
             .unwrap_or("unknown")
             .to_string();
 
-        // Python opens with errors="ignore"; lossy decode is the closest match.
+        // NOTE: Legacy ORTEC files may contain Latin-1/OEM bytes in `$SPEC_ID`;
+        // lossy UTF-8 decoding avoids failing on non-UTF-8 comments.
         let bytes = std::fs::read(path)?;
         let content = String::from_utf8_lossy(&bytes);
         let parsed = Self::parse(&content, name)?;
@@ -289,6 +308,26 @@ impl SpeParser {
         Ok(parsed)
     }
 
+    /// Parses an ORTEC `.Spe` document from an in-memory string.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use luracs_io::{SpeParser, SpectrumParser};
+    ///
+    /// let spe = "$MEAS_TIM:\n10 12\n$DATA:\n0 2\n5\n15\n25\n$ENER_FIT:\n0.0 2.5\n";
+    /// let parser = SpeParser::parse(spe, "sample.spe".into())?;
+    /// let spectrum = parser.get_spectrum()?;
+    /// assert_eq!(spectrum.channels, 3);
+    /// assert!(spectrum.calibrated);
+    /// # Ok::<(), luracs_io::SpeParseError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpeParseError::MissingLine`], [`SpeParseError::InvalidHeader`],
+    /// or [`SpeParseError::InvalidDate`] if a recognized `$`-section is
+    /// truncated or malformed.
     pub fn parse(content: &str, name: String) -> Result<Self, SpeParseError> {
         let lines: Vec<&str> = content.lines().collect();
 
@@ -336,7 +375,7 @@ impl SpeParser {
         })
     }
 
-    /// Raw channel-index bounds from `$ROI`. Empty if the section is absent.
+    /// Returns raw `(start_channel, end_channel)` bounds from `$ROI`, or an empty slice if absent.
     pub fn roi_bounds(&self) -> &[(u32, u32)] {
         &self.roi_bounds
     }
@@ -348,8 +387,9 @@ impl SpectrumParser for SpeParser {
     fn get_spectrum(&self) -> Result<Spectrum, Self::Error> {
         Ok(self.spectrum.clone())
     }
-    // Spe ROIs are bare channel bounds, not full `Roi` objects — expose
-    // them via `roi_bounds()` and keep the trait default (empty) here.
+    // NOTE: `.Spe` `$ROI` entries carry only channel-index pairs rather than
+    // full `Roi` records, so they are exposed via `roi_bounds()` instead of
+    // overriding `SpectrumParser::get_rois`.
 }
 
 #[cfg(test)]

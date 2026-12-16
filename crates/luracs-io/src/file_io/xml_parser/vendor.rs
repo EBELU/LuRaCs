@@ -1,3 +1,5 @@
+//! Vendor-specific XML spectrum parsers for `RadiaCode` and Raysid exports.
+
 use ndarray::Array1;
 use roxmltree::Node;
 
@@ -10,10 +12,6 @@ use super::helpers::{
 use super::{DHS, N42, ParsedData, XmlParser, XmlParserResult};
 
 impl XmlParser {
-    // -----------------------------------------------------------------------
-    // RadiaCode
-    // -----------------------------------------------------------------------
-
     pub(super) fn parse_radiacode(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
 
@@ -31,6 +29,8 @@ impl XmlParser {
             let mut coeffs: Vec<f64> = descendants(coeffs_node, None, "Coefficient")
                 .filter_map(|n| n.text().and_then(|t| t.parse().ok()))
                 .collect();
+            // NOTE: RadiaCode lists calibration coefficients ascending;
+            // reverse to descending Horner order and cap at quadratic (3 terms).
             coeffs.reverse();
             coeffs.truncate(3);
             if !coeffs.is_empty() {
@@ -122,7 +122,8 @@ impl XmlParser {
         data.instrument_class_code = get_descendant_text(root, Some(N42), "RadInstrumentClassCode");
         data.remark = get_descendant_text(root, Some(N42), "Remark");
 
-        // Calibration is a degree-3 polynomial fit to energy boundary values.
+        // NOTE: Raysid exports per-channel `<EnergyBoundaryValues>` instead of
+        // polynomial coefficients; fit a cubic polynomial over positive entries.
         if let Some(ec) = descendant(root, Some(N42), "EnergyCalibration")
             && let Some(ebv) = child(ec, Some(N42), "EnergyBoundaryValues")
             && let Some(text) = ebv.text()
@@ -139,8 +140,9 @@ impl XmlParser {
             }
         }
 
-        // `<DHS:Raysid>` sits at the root level in Raysid N42 exports (check `meas` as fallback).
-        // Unprefixed children inside `<DHS:Raysid>` inherit the default `N42` namespace.
+        // NOTE: `<DHS:Raysid>` sits at the root level in Raysid N42 exports
+        // (with per-measurement fallback); unprefixed children inherit the
+        // default `N42` namespace.
         let root_dose = child(root, Some(DHS), "Raysid")
             .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
             .and_then(|n| n.text())
@@ -193,7 +195,4 @@ impl XmlParser {
         }
         Ok(data)
     }
-    // -----------------------------------------------------------------------
-    // N42 (with LuRaCs extensions)
-    // -----------------------------------------------------------------------
 }

@@ -1,9 +1,8 @@
-//! Zip or unzip an entire nuclide/instrument library while preserving its
-//! directory layout.
+//! Portable ZIP archiving and extraction for nuclide and instrument libraries.
 //!
-//! Extracted entries are safety-checked via `ZipArchive::enclosed_name`,
-//! which rejects absolute paths and `..` components — this is the Rust
-//! equivalent of Python 3.6+'s Zip Slip protection in `ZipFile.extractall`.
+//! Guards against Zip-Slip path traversal via [`zip::read::ZipFile::enclosed_name`],
+//! skips symlinks on export, and excludes machine-local configuration and UI state
+//! files (`settings.json`, `app.ron`, `layouts.json`, and their atomic temp files).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -14,33 +13,37 @@ use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned while archiving or extracting a library ZIP.
 #[derive(Debug, Error)]
 pub enum LibraryZipError {
+    /// Filesystem I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
 
+    /// ZIP container read/write error.
     #[error("zip error: {0}")]
     Zip(#[from] zip::result::ZipError),
 
+    /// Directory traversal error while walking the library tree.
     #[error("directory walk error: {0}")]
     Walk(#[from] walkdir::Error),
 
+    /// Archive entry failed Zip-Slip containment validation.
     #[error("refusing to extract entry {entry:?}: {reason}")]
-    UnsafeEntry { entry: String, reason: &'static str },
+    UnsafeEntry {
+        /// Raw archive member name that was rejected.
+        entry: String,
+        /// Human-readable reason the entry was rejected.
+        reason: &'static str,
+    },
 
+    /// Canonicalized file path unexpectedly fell outside the library root.
     #[error("path is not under library root: {0}")]
     NotUnderRoot(PathBuf),
 }
 
+/// Convenience result alias for library ZIP operations.
 pub type LibraryZipResult<T> = std::result::Result<T, LibraryZipError>;
-
-// ---------------------------------------------------------------------------
-// Zipping
-// ---------------------------------------------------------------------------
 
 /// Returns `true` for machine-local configuration / UI state files (and their
 /// atomic-write temp files) that must never be bundled into portable data
@@ -56,15 +59,17 @@ fn is_machine_local_file(path: &Path) -> bool {
         || name == "app.ron.tmp"
 }
 
-// ---------------------------------------------------------------------------
-// Unzipping
-// ---------------------------------------------------------------------------
-
-/// Restore an archive created by `zip_library` (or any well-formed zip) into
-/// `library_path`. Creates the directory if it does not exist. Existing
-/// files with the same names are overwritten, except machine-local config/UI
-/// files (`settings.json`, `app.ron`, `layouts.json`, and their atomic temp
-/// files) which are skipped so local settings and dock layouts are preserved.
+/// Extracts a library archive into `library_path`, creating it if missing.
+///
+/// Existing files with matching names are overwritten, except machine-local
+/// configuration and UI state files (`settings.json`, `app.ron`, `layouts.json`,
+/// and their atomic `.tmp` files), which are skipped to preserve local state.
+///
+/// # Errors
+///
+/// Returns [`LibraryZipError::UnsafeEntry`] if any archive entry escapes
+/// `library_path` (Zip-Slip), [`LibraryZipError::Zip`] if the archive is
+/// malformed, or [`LibraryZipError::Io`] on filesystem errors.
 pub fn unzip_library(
     zip_file: impl AsRef<Path>,
     library_path: impl AsRef<Path>,
@@ -80,8 +85,9 @@ pub fn unzip_library(
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
 
-        // `enclosed_name()` returns None for absolute paths or paths
-        // containing `..`. This is the Zip Slip guard.
+        // INVARIANT: Zip-Slip defense — `enclosed_name()` rejects absolute
+        // paths and `..` traversal components so extraction cannot escape
+        // `library_path`.
         let entry_name = entry.name()?.into_owned();
         let safe_name = entry.enclosed_name().ok_or(LibraryZipError::UnsafeEntry {
             entry: entry_name,
@@ -106,8 +112,7 @@ pub fn unzip_library(
         let mut out = File::create(&out_path)?;
         io::copy(&mut entry, &mut out)?;
 
-        // Preserve the unix permission bits stored in the archive, matching
-        // what `extractall` does.
+        // NOTE: Restore Unix mode bits stored in the archive when present.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -126,20 +131,31 @@ pub fn unzip_library(
     Ok(())
 }
 
-/// Archive every file under `library_path`, preserving relative paths.
+/// Archives every regular file under `library_path` into `output_file`, preserving relative paths.
 ///
-/// Skipped:
-/// - `settings.json`, `app.ron`, `layouts.json` (and their atomic temp files)
-///   anywhere in the tree (per-machine config & UI state)
-/// - top-level non-library directories (`resources`, `cache`, `pmtiles`) when
-///   config/resources/cache share the same root directory
-/// - directories (they are implied by their file entries)
-/// - symlinks (WalkDir is configured with `follow_links(false)`; a symlink
-///   that pointed *outside* the library would let the archive leak files
-///   from the host machine — worth skipping).
+/// Skips machine-local config/UI files (`settings.json`, `app.ron`,
+/// `layouts.json`, and their atomic `.tmp` files), top-level runtime/bundled
+/// directories (`resources`, `cache`, `pmtiles`), directories, and symlinks.
 ///
-/// The output file must not live inside `library_path`; the archive would
-/// otherwise be read while being written.
+/// The caller must ensure `output_file` does not reside inside `library_path`,
+/// otherwise the archive could be read while being written.
+///
+/// # Examples
+///
+/// ```no_run
+/// use luracs_io::{unzip_library, zip_library};
+///
+/// zip_library("/path/to/library", "/tmp/library-backup.zip")?;
+/// unzip_library("/tmp/library-backup.zip", "/path/to/restored-library")?;
+/// # Ok::<(), luracs_io::LibraryZipError>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns [`LibraryZipError::Io`] if `library_path` cannot be canonicalized or
+/// files cannot be read/created, [`LibraryZipError::Walk`] on directory walk
+/// errors, [`LibraryZipError::NotUnderRoot`] if a path falls outside the
+/// canonicalized root, or [`LibraryZipError::Zip`] on ZIP encoding errors.
 pub fn zip_library(
     library_path: impl AsRef<Path>,
     output_file: impl AsRef<Path>,
@@ -152,10 +168,11 @@ pub fn zip_library(
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut file_count = 0usize;
 
+    // INVARIANT: Do not follow symlinks so a symlink pointing outside
+    // `library_path` cannot exfiltrate arbitrary host files into the archive.
     for entry in WalkDir::new(&library_path).follow_links(false) {
         let entry = entry?;
 
-        // Skip directories and symlinks; only regular files get archived.
         if !entry.file_type().is_file() {
             continue;
         }
@@ -170,8 +187,8 @@ pub fn zip_library(
             .strip_prefix(&library_path)
             .map_err(|_| LibraryZipError::NotUnderRoot(path.to_path_buf()))?;
 
-        // Skip top-level runtime/bundled directories that may live alongside
-        // the user libraries under the consolidated base directory.
+        // NOTE: Exclude top-level runtime/bundled directories that may share
+        // the consolidated base directory alongside user libraries.
         if matches!(
             rel.components().next(),
             Some(Component::Normal(s)) if matches!(s.to_str(), Some("resources" | "cache" | "pmtiles"))
@@ -179,8 +196,9 @@ pub fn zip_library(
             continue;
         }
 
-        // Zip spec requires forward slashes regardless of platform; reject
-        // `ParentDir`/`RootDir` components in the arcname for good measure.
+        // INVARIANT: ZIP specification mandates forward-slash separators and
+        // relative paths; filtering to `Component::Normal` strips any root or
+        // parent-dir segments.
         let arcname = rel
             .components()
             .filter_map(|c| match c {

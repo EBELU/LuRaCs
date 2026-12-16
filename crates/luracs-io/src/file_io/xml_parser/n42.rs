@@ -1,3 +1,5 @@
+//! ANSI N42.42 parser and `<LRC:LuRaCs>` ROI/instrument extension decoder.
+
 use luracs_numerics::Quantity;
 use ndarray::Array1;
 use roxmltree::Node;
@@ -133,10 +135,6 @@ fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
 }
 
 impl XmlParser {
-    // -----------------------------------------------------------------------
-    // Instrument
-    // -----------------------------------------------------------------------
-
     fn parse_instrument(ext_root: Node<'_, '_>) -> XmlParserResult<Option<InstrumentData>> {
         let Some(instrument) = descendant(ext_root, Some(N42), "Instrument") else {
             return Ok(None);
@@ -220,8 +218,8 @@ impl XmlParser {
         meta_only: bool,
     ) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
-        // Derive the N42 namespace from the root element so N42-2006, N42-2011,
-        // N42-2012 (e.g. InterSpec/ORTEC/Mirion), and N42-2020 all parse cleanly.
+        // NOTE: Derive the N42 namespace from the root element so N42-2006,
+        // N42-2011, N42-2012 (InterSpec/ORTEC/Mirion), and N42-2020 all parse cleanly.
         let n42 = root.tag_name().namespace();
 
         data.instrument_id = get_descendant_text(root, n42, "RadInstrumentIdentifier");
@@ -236,6 +234,9 @@ impl XmlParser {
                 .split_whitespace()
                 .filter_map(|s| s.parse().ok())
                 .collect();
+            // INVARIANT: N42 `<CoefficientValues>` lists terms ascending
+            // `[a0, a1, ...]`; reverse to descending `[a_n, ..., a0]` for
+            // `Spectrum::apply_calibration`.
             coeffs.reverse();
             if !coeffs.is_empty() {
                 data.calibration = Some(coeffs);
@@ -299,10 +300,6 @@ impl XmlParser {
 
         Ok(data)
     }
-
-    // -----------------------------------------------------------------------
-    // ROIs
-    // -----------------------------------------------------------------------
 
     fn parse_rois_v1(ext_root: Node<'_, '_>) -> (Vec<Roi>, Vec<Option<PeakExtras>>) {
         let mut peaks = Vec::new();

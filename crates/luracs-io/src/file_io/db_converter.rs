@@ -1,10 +1,7 @@
-//! Convert a spectrogram database to XLSX, or extract a `Spectrum` from it.
+//! Converters from spectrogram SQLite databases to XLSX workbooks and [`Spectrum`] values.
 //!
-//! The three helpers below build a `Sheet` per worksheet from the concrete
-//! Rust types (`DbHeader`, `DbSummary`, `DbDataColumns`) rather than going
-//! through reflection as the Python version did. `Sheet::write` is the
-//! `zip_longest(..., fillvalue="")` equivalent: shorter columns are padded
-//! with blank cells.
+//! Each worksheet (`Header`, `Summary`, `Spectrogram`) is constructed column-wise
+//! and padded with blank cells for uneven column lengths.
 
 use std::path::Path;
 
@@ -18,10 +15,6 @@ use luracs_domain::{Spectrum, SpectrumData};
 
 use super::db_parser::{DbDataColumns, DbHeader, DbParseError, DbParser, DbSummary};
 
-// ---------------------------------------------------------------------------
-// Cell / Sheet — the write primitive
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone)]
 enum Cell {
     Str(String),
@@ -30,25 +23,22 @@ enum Cell {
     Empty,
 }
 
-// ---------------------------------------------------------------------------
-// db_writer
-// ---------------------------------------------------------------------------
-
+/// Namespace for spectrogram database conversion and XLSX export helpers.
 pub struct DbWriter;
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned while converting or exporting a spectrogram database.
 #[derive(Debug, Error)]
 pub enum DbWriterError {
+    /// Excel workbook construction or save error.
     #[error("XLSX error: {0}")]
     Xlsx(#[from] XlsxError),
 
+    /// Database query or decompression error from [`DbParser`].
     #[error("database parse error: {0}")]
     DbParse(#[from] DbParseError),
 }
 
+/// Convenience result alias for [`DbWriter`] operations.
 pub type DbWriterResult<T> = std::result::Result<T, DbWriterError>;
 
 struct Sheet {
@@ -111,10 +101,6 @@ fn data_to_sheet(d: &DbDataColumns, include_spectra: bool) -> Sheet {
     s
 }
 
-// ---------------------------------------------------------------------------
-// Per-struct sheet builders
-// ---------------------------------------------------------------------------
-
 fn header_to_sheet(h: &DbHeader) -> Sheet {
     let mut s = Sheet::new();
     s.scalar("created", Cell::Str(datetime::to_rfc3339(&h.created)));
@@ -157,15 +143,29 @@ impl Cell {
             Self::Float(f) => {
                 ws.write_number(row, col, *f)?;
             }
-            Self::Empty => {} // leave the cell blank
+            Self::Empty => {}
         }
         Ok(())
     }
 }
 
 impl DbWriter {
-    /// Build a `Spectrum` from either the accumulated summary (when both
-    /// date limits are `None`) or a summed slice of the spectrogram rows.
+    /// Builds a [`Spectrum`] from the database summary or a time-bounded spectrogram slice.
+    ///
+    /// When both `start_time` and `stop_time` are `None`, uses the pre-accumulated
+    /// `summary` spectrum; otherwise sums all spectrogram rows in the inclusive
+    /// range `[start_time, stop_time]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbWriterError::DbParse`] if reading the header, summary, or
+    /// spectrogram rows from `parser` fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`DbDataColumns`] violates its parallel-length invariant (i.e.
+    /// `timestamps_datetime` is non-empty while `timestamps` is empty), which
+    /// cannot occur for data returned by [`DbParser`].
     pub fn build_spectrum_from_db(
         parser: &DbParser,
         new_name: impl AsRef<Path>,
@@ -184,8 +184,6 @@ impl DbWriter {
 
         let mut new_spectrum = Spectrum::new(header.channels, stem.clone());
         new_spectrum.instrument_id = Some(header.device_id.clone());
-        // Python also passed `device_id=`; its own __init__ ignores unknown
-        // kwargs, so no field exists for it here.
 
         let (y_axis, live_time, start_date, end_date) =
             if start_time.is_none() && stop_time.is_none() {
@@ -198,7 +196,6 @@ impl DbWriter {
             } else {
                 let data = parser.get_spectrogram_by_date(start_time, stop_time)?;
 
-                // Sum over timestamps (axis 0) → one value per channel.
                 let y_axis: Array1<f64> = data
                     .spectra
                     .map_axis(Axis(0), |col| col.iter().map(|&v| v as f64).sum::<f64>());
@@ -226,14 +223,12 @@ impl DbWriter {
             start_date: Some(start_date),
             end_date: Some(end_date),
             spectrum_name: Some(stem),
-            // Python tried to set this to `header.device_id` (a String) on a
-            // field typed as `UniqueInstrument` — a bug; leave it empty.
             instrument: None,
         };
         new_spectrum.set_foreground(spectrum_data, None);
 
-        // Scale each coefficient by `concat^i` when the device concatenated
-        // multiple physical channels into one logical channel.
+        // NOTE: Scale each polynomial coefficient by `concat^i` when physical
+        // channels were binned into fewer logical channels (`E(c) = sum a_i (concat * c)^i`).
         let mut calibration = header.calibration.clone();
         if header.concat != 1 {
             let c = header.concat as f64;
@@ -248,11 +243,17 @@ impl DbWriter {
         Ok(new_spectrum)
     }
 
-    /// Export the full database to a workbook with three sheets: `Header`,
-    /// `Summary`, `Spectrogram`.
+    /// Exports the full database to an XLSX workbook with `Header`, `Summary`, and `Spectrogram` sheets.
     ///
-    /// `include_spectrogram_data = false` omits the per-channel `Ch0..ChN`
-    /// columns; all other spectrogram columns are still written.
+    /// Setting `include_spectrogram_data` to `false` omits the per-channel
+    /// `Ch0..ChN` columns while keeping all timestamp, rate, temperature, GPS,
+    /// and metadata columns.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DbWriterError::DbParse`] if querying `parser` fails, or
+    /// [`DbWriterError::Xlsx`] if worksheet serialization or saving to
+    /// `new_name` fails.
     pub fn export_full_xlsx(
         parser: &DbParser,
         new_name: impl AsRef<Path>,

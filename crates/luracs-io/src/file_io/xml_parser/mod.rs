@@ -1,9 +1,9 @@
-//! N42 / Raysid / RadiaCode XML parsers.
+//! XML spectrum parsers for ANSI N42.42, Raysid, and `RadiaCode` files.
 //!
-//! Detects the format from the root element:
-//!   * `<ResultDataFile>` → RadiaCode
-//!   * `<RadInstrumentData>` with `RadInstrumentInformation[@id="Raysid"]` → Raysid
-//!   * `<RadInstrumentData>` otherwise → N42 (with LuRaCs extensions)
+//! Dispatches automatically based on the XML root element:
+//! - `<ResultDataFile>` — `RadiaCode` spectrum XML
+//! - `<RadInstrumentData>` with `RadInstrumentInformation[@id="Raysid"]` — Raysid N42
+//! - `<RadInstrumentData>` otherwise — standard ANSI N42.42 (with optional `<LRC:LuRaCs>` extensions)
 
 mod helpers;
 mod n42;
@@ -26,82 +26,106 @@ pub(super) const LRC: &str = "https://example.com/n42/extensions";
 
 pub(super) const N42: &str = "http://physics.nist.gov/N42/2011/N42";
 
+/// Instrument metadata parsed from a `<LRC:LuRaCs><Instrument>` extension.
 #[derive(Debug, Clone)]
 pub enum InstrumentData {
+    /// Generic detector model template (`generic_instrument="true"`).
     Generic(GenericInstrument),
+    /// Calibrated, unit-specific detector (`generic_instrument="false"`).
     Unique(UniqueInstrument),
 }
 
-// ---------------------------------------------------------------------------
-// Parsed data types
-// ---------------------------------------------------------------------------
-
+/// Complete intermediate payload extracted by [`XmlParser`], [`super::SpeParser`], or [`super::TkaParser`].
 #[derive(Debug, Clone)]
 pub struct ParsedData {
+    /// Spectrum or file display name (typically the file stem).
     pub name: String,
+    /// Detector model name, if present in the file metadata.
     pub instrument_model: Option<String>,
+    /// Detector serial or identifier string, if present.
     pub instrument_id: Option<String>,
+    /// N42 instrument class code (for example `"Radionuclide Identifier"`).
     pub instrument_class_code: Option<String>,
+    /// Energy calibration polynomial coefficients in descending degree order (`[a_n, ..., a0]`, keV).
     pub calibration: Option<Vec<f64>>,
+    /// Free-form remark or comment text.
     pub remark: Option<String>,
+    /// Foreground channel counts and timing metadata.
     pub foreground: Option<SpectrumData>,
+    /// Background channel counts and timing metadata, if embedded.
     pub background: Option<SpectrumData>,
+    /// Parsed regions of interest (ROIs).
     pub peaks: Vec<Roi>,
+    /// Auxiliary fitted peak summary values parallel to [`Self::peaks`].
     pub peak_data: Vec<Option<PeakExtras>>,
+    /// Embedded `LuRaCs` instrument definition, if present.
     pub instrument: Option<InstrumentData>,
 }
 
+/// Auxiliary scalar peak-fit summaries parsed alongside an N42 `<Roi>` element.
 #[derive(Debug, Clone, Default)]
 pub struct PeakExtras {
+    /// Fitted peak centroid in keV.
     pub centroid: Option<f64>,
+    /// 1-sigma uncertainty of [`Self::centroid`] in keV.
     pub centroid_err: Option<f64>,
+    /// Fitted Gaussian standard deviation in keV.
     pub sigma: Option<f64>,
+    /// 1-sigma uncertainty of [`Self::sigma`] in keV.
     pub sigma_err: Option<f64>,
+    /// Fitted peak amplitude in counts.
     pub amplitude: Option<f64>,
+    /// 1-sigma uncertainty of [`Self::amplitude`] in counts.
     pub amplitude_err: Option<f64>,
+    /// Integrated peak area in counts.
     pub peak_area: Option<f64>,
 }
 
-// ---------------------------------------------------------------------------
-// Header
-// ---------------------------------------------------------------------------
-
+/// Lightweight metadata header extracted from an XML spectrum file.
 pub struct XmlHeader {
+    /// Spectrum or file display name.
     pub name: String,
+    /// Detector model name, if present.
     pub instrument_model: Option<String>,
+    /// Detector serial or identifier string, if present.
     pub instrument_id: Option<String>,
+    /// N42 instrument class code, if present.
     pub instrument_class_code: Option<String>,
+    /// Energy calibration polynomial coefficients in descending degree order (`[a_n, ..., a0]`, keV).
     pub calibration: Option<Vec<f64>>,
+    /// Free-form remark text, if present.
     pub remark: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned while opening or parsing an XML spectrum file.
 #[derive(Debug, Error)]
 pub enum XmlParseError {
+    /// Filesystem I/O error while reading the XML file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// Malformed XML syntax reported by `roxmltree`.
     #[error("XML parse error: {0}")]
     Xml(#[from] roxmltree::Error),
+    /// Unrecognized XML root element tag.
     #[error("unknown XML root format: {0}")]
     UnknownFormat(String),
+    /// Polynomial fit failed while deriving Raysid energy calibration from boundary values.
     #[error("polyfit failed: {0}")]
     Polyfit(#[from] PolyfitError),
 }
 
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
-
+/// Parser for ANSI N42.42, Raysid, and `RadiaCode` XML spectrum files.
 pub struct XmlParser {
+    /// Path to the parsed XML file on disk.
     pub path: PathBuf,
+    /// File stem derived from [`Self::path`] (or `"unknown"` if absent).
     pub file_name: String,
+    /// Whether channel count arrays were skipped during parsing.
     pub meta_only: bool,
     data: ParsedData,
 }
 
+/// Convenience result alias for [`XmlParser`] operations.
 pub type XmlParserResult<T> = std::result::Result<T, XmlParseError>;
 
 impl ParsedData {
@@ -141,14 +165,17 @@ impl XmlParser {
         }
     }
 
+    /// Returns a clone of the parsed background spectrum, if present.
     pub fn get_background_spectrum(&self) -> Option<SpectrumData> {
         self.data.background.clone()
     }
 
+    /// Returns a clone of the parsed foreground spectrum, if present.
     pub fn get_foreground_spectrum(&self) -> Option<SpectrumData> {
         self.data.foreground.clone()
     }
 
+    /// Returns a cloned [`XmlHeader`] containing instrument identifiers, calibration, and remarks.
     pub fn get_header(&self) -> XmlHeader {
         XmlHeader {
             name: self.data.name.clone(),
@@ -160,18 +187,24 @@ impl XmlParser {
         }
     }
 
+    /// Returns a reference to the embedded `LuRaCs` instrument definition, if present.
     pub const fn get_instrument(&self) -> Option<&InstrumentData> {
         self.data.instrument.as_ref()
     }
 
+    /// Returns auxiliary peak-fit summaries parallel to [`Self::get_rois`].
     pub fn get_roi_data(&self) -> &[Option<PeakExtras>] {
         &self.data.peak_data
     }
 
+    /// Returns all ROIs parsed from the `<LRC:LuRaCs><Peaks>` section.
     pub fn get_rois(&self) -> &[Roi] {
         &self.data.peaks
     }
 
+    /// Assembles a complete [`Spectrum`] from the parsed foreground, background, calibration, instrument, and ROIs.
+    ///
+    /// Returns `None` if no foreground measurement was present in the file.
     pub fn get_spectrum(&self) -> Option<Spectrum> {
         let fg = self.get_foreground_spectrum()?;
         let header = self.get_header();
@@ -199,6 +232,29 @@ impl XmlParser {
         Some(spec)
     }
 
+    /// Opens and parses an N42, Raysid, or `RadiaCode` XML file from disk.
+    ///
+    /// When `meta_only` is `true`, N42 `<ChannelData>` payloads are skipped to
+    /// speed up directory indexing.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use luracs_io::XmlParser;
+    ///
+    /// let parser = XmlParser::open("spectrum.n42", false)?;
+    /// if let Some(spectrum) = parser.get_spectrum() {
+    ///     println!("{} channels", spectrum.channels);
+    /// }
+    /// # Ok::<(), luracs_io::XmlParseError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`XmlParseError::Io`] if the file cannot be read,
+    /// [`XmlParseError::Xml`] if the document is not well-formed XML,
+    /// [`XmlParseError::UnknownFormat`] if the root element is unrecognized, or
+    /// [`XmlParseError::Polyfit`] if Raysid calibration fitting fails.
     pub fn open(path: impl AsRef<Path>, meta_only: bool) -> XmlParserResult<Self> {
         let path = path.as_ref().to_path_buf();
         let file_name = path
@@ -229,10 +285,12 @@ impl XmlParser {
 }
 
 impl XmlParser {
+    /// Returns a cloned copy of the embedded instrument definition, if present.
     pub fn get_instrument_owned(&self) -> Option<InstrumentData> {
         self.data.instrument.clone()
     }
 
+    /// Consumes the parser and returns the underlying [`ParsedData`].
     pub fn into_data(self) -> ParsedData {
         self.data
     }

@@ -1,9 +1,7 @@
-//! Save spectra, instruments, and ROIs into the internal library directories
-//! as N42 XML files.
+//! Internal library writers for spectra, instruments, and ROIs.
 //!
-//! Port of `luracs.utils.save_to_internal`. Each function takes the target
-//! library directory explicitly — the Python version read `Settings.Paths`,
-//! which we don't want to reintroduce as a global.
+//! Serializes domain objects into caller-supplied library directories as
+//! ANSI N42.42 XML files via [`N42Writer`] and [`write_generic_instrument_xml`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,34 +11,37 @@ use thiserror::Error;
 use crate::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument_xml};
 use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
 
-// ---------------------------------------------------------------------------
-// Instrument
-// ---------------------------------------------------------------------------
-
-/// Either instrument kind. Replaces Python's `UniqueInstrument | GenericInstrument`.
+/// Borrowed reference to either a unique or generic instrument.
 pub enum InstrumentRef<'a> {
+    /// Calibrated, serial-numbered detector instance.
     Unique(&'a UniqueInstrument),
+    /// Detector model template shared across unique instances.
     Generic(&'a GenericInstrument),
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Errors returned when saving domain objects to internal library directories.
 #[derive(Debug, Error)]
 pub enum SaveError {
+    /// Underlying filesystem error while creating directories or writing files.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// N42 XML serialization error from [`N42Writer`].
     #[error("N42 write error: {0}")]
     N42(#[from] N42Error),
 }
 
+/// Convenience result alias for internal library save operations.
 pub type SaveResult<T> = std::result::Result<T, SaveError>;
 
-/// Write an instrument to its library as a stub XML file.
+/// Writes an instrument to its library directory as a stub N42 XML file.
 ///
-/// - Unique instruments go to `unique_library` under `instrument.name`.
-/// - Generic instruments go to `generic_library` under `instrument.model`.
+/// Unique instruments are written to `unique_library/<name>.xml`; generic
+/// instruments are written to `generic_library/<model>.xml`.
+///
+/// # Errors
+///
+/// Returns [`SaveError::Io`] if the target directory cannot be created, or
+/// [`SaveError::N42`] if XML serialization or writing fails.
 pub fn save_instrument_to_library(
     instrument: InstrumentRef<'_>,
     unique_library: &Path,
@@ -81,16 +82,15 @@ pub fn save_instrument_to_library(
     }
 }
 
-// ---------------------------------------------------------------------------
-// ROIs
-// ---------------------------------------------------------------------------
-
-/// Write the ROIs *of a spectrum* to `<library>/<spectrum.name>.xml`.
+/// Writes the ROIs of `spectrum` to `<library>/<spectrum.name>.xml`.
 ///
-/// Matches `save_rois_to_internal(dummy_spectrum)` in Python: the spectrum
-/// is a carrier for its rois and its name. The file contains only the
-/// `<LRC:LuRaCs>/<Peaks>` section (`export_spectrum: false,
-/// export_instrument: false`).
+/// The output file contains only the `<LRC:LuRaCs>/<Peaks>` section
+/// (`export_spectrum: false`, `export_instrument: false`).
+///
+/// # Errors
+///
+/// Returns [`SaveError::Io`] if `library` cannot be created, or
+/// [`SaveError::N42`] if XML serialization or writing fails.
 pub fn save_rois_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<PathBuf> {
     std::fs::create_dir_all(library)?;
     let stem = library.join(&spectrum.name);
@@ -112,14 +112,14 @@ pub fn save_rois_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<P
     Ok(new_file)
 }
 
-// ---------------------------------------------------------------------------
-// Spectrum
-// ---------------------------------------------------------------------------
-
-/// Write `spectrum` to `<library>/<spectrum.name>.xml`.
+/// Writes `spectrum` to `<library>/<spectrum.name>.xml`.
 ///
-/// The `.xml` extension is appended by `N42Writer::write_out`; the stem is
-/// what the caller passes.
+/// The `.xml` extension is appended by [`N42Writer::write_out`].
+///
+/// # Errors
+///
+/// Returns [`SaveError::Io`] if `library` cannot be created, or
+/// [`SaveError::N42`] if XML serialization or writing fails.
 pub fn save_spectrum_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<PathBuf> {
     std::fs::create_dir_all(library)?;
     let stem = library.join(&spectrum.name);

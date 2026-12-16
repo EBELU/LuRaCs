@@ -1,44 +1,53 @@
-//! Base trait for spectrum-file parsers.
+//! Common trait and instrument union for spectrum-file parsers.
 //!
-//! Each concrete format (SQLite log, MCA, list-mode, …) implements this
-//! trait. Only `get_spectrum` is required; `get_rois` and `get_instrument`
-//! have defaults matching the Python ABC.
+//! Concrete format parsers implement [`SpectrumParser`]; only
+//! [`SpectrumParser::get_spectrum`] is required, while ROI and instrument
+//! extraction default to empty.
 
 use std::sync::Arc;
 
 use luracs_domain::{GenericInstrument, Roi, Spectrum, UniqueInstrument};
 
-/// Optional instrument payload a parser may attach to a spectrum.
+/// Instrument metadata optionally extracted by a [`SpectrumParser`].
 ///
-/// Python's return type is `UniqueInstrument | GenericInstrument | None`.
-/// We keep that union explicit because the two Rust types are distinct
-/// (unlike Python, where inheritance blurs the line). `Spectrum.instrument`
-/// stores `Option<Arc<UniqueInstrument>>`, so callers must upgrade a
-/// `Generic` value with `UniqueInstrument::from_template` if they want to
-/// attach it.
+/// [`Spectrum::instrument`] stores `Option<Arc<UniqueInstrument>>`, so callers
+/// upgrading a [`Self::Generic`] payload must call
+/// [`UniqueInstrument::from_template`].
 #[derive(Debug, Clone)]
 pub enum ParsedInstrument {
+    /// Generic detector model template without unit-specific serial/calibration.
     Generic(Arc<GenericInstrument>),
+    /// Unit-specific calibrated detector instance.
     Unique(Arc<UniqueInstrument>),
 }
 
+/// Common interface implemented by all spectrum-file parsers.
 pub trait SpectrumParser {
-    /// Concrete parser error type. Keeping it associated (rather than a
-    /// shared `dyn Error`) lets each format have its own error enum while
-    /// the trait stays zero-cost.
+    /// Format-specific error type returned by fallible extraction methods.
     type Error;
 
-    /// Default: no instrument. Matches the Python ABC returning `None`.
+    /// Returns parsed instrument metadata, or `None` if the format carries none.
     fn get_instrument(&self) -> Option<ParsedInstrument> {
         None
     }
 
-    /// Default: no ROIs. Parsers that extract ROI metadata override this.
+    /// Extracts regions of interest (ROIs) embedded in the file.
+    ///
+    /// Defaults to an empty `Vec` for formats without ROI metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] if ROI metadata is malformed or cannot be read.
     fn get_rois(&self) -> Result<Vec<Roi>, Self::Error> {
         Ok(Vec::new())
     }
 
-    /// Produce a fully populated `Spectrum`. The only required method.
+    /// Parses and returns a populated [`Spectrum`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Self::Error`] if the underlying file is unreadable, truncated,
+    /// or fails format validation.
     fn get_spectrum(&self) -> Result<Spectrum, Self::Error>;
 }
 

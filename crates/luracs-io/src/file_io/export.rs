@@ -1,17 +1,11 @@
-//! CSV and XLSX export for spectra and ROIs.
+//! CSV and XLSX exporters for spectra and regions of interest (ROIs).
 //!
-//! Both formats consume the same `Cell`-based rows, so the columns are
-//! defined once. Previously the Python code duplicated the ROI table twice
-//! and had a `[None] * 7` where it should have been `[None] * 12`; the
-//! `roi_row` / `write_roi_table` pair below keeps headers and rows in lockstep.
+//! Both formats consume the same `Cell`-based row builders so column headers
+//! and cell positions stay in lockstep across [`csv_export`] and [`xlsx_export`].
 
 use ndarray::Array1;
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError};
 use std::path::{Path, PathBuf};
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 use luracs_domain::{Emission, Roi, Spectrum};
 use thiserror::Error;
@@ -41,22 +35,13 @@ const ROI_HEADERS: [&str; 20] = [
     "Intensity [%]",
 ];
 
-// ---------------------------------------------------------------------------
-// Headers — single source of truth
-// ---------------------------------------------------------------------------
-
 const SPECTRUM_HEADERS: [&str; 3] = ["Energy/Channel [keV]", "Counts", "CPS"];
-
-// ---------------------------------------------------------------------------
-// Cell — the shared value representation both writers consume
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 enum Cell {
     Text(String),
     Number(f64),
-    /// Matches Python's `round(value, decimals)`. `decimals == 0` is
-    /// Python's plain `round(value)` (banker's rounding).
+    // NOTE: Rounded via `format!("{:.*}")` (round-half-to-even).
     Rounded {
         value: f64,
         decimals: u32,
@@ -64,18 +49,23 @@ enum Cell {
     Empty,
 }
 
+/// Errors returned while exporting spectra or ROIs to CSV or XLSX.
 #[derive(Debug, Error)]
 pub enum CsvXlsxError {
+    /// Filesystem I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// CSV serialization error.
     #[error("CSV error: {0}")]
     Csv(#[from] csv::Error),
 
+    /// Excel workbook serialization error.
     #[error("XLSX error: {0}")]
     Xlsx(#[from] rust_xlsxwriter::XlsxError),
 }
 
+/// Convenience result alias for CSV and XLSX export operations.
 pub type CsvXlsxResult<T> = std::result::Result<T, CsvXlsxError>;
 
 fn background_rows(spectrum: &Spectrum) -> Option<Vec<[Cell; 3]>> {
@@ -176,8 +166,8 @@ fn roi_row(roi: &Roi) -> [Cell; ROI_COLS] {
             ]);
         }
         None => {
-            // 12 fit columns, matching the header — the Python code used 7,
-            // which misaligned every subsequent column in rows without a fit.
+            // INVARIANT: Pad all 12 fit columns so subsequent nuclide columns
+            // stay aligned with `ROI_HEADERS`.
             row.extend(std::iter::repeat_n(Cell::Empty, 12));
         }
     }
@@ -208,7 +198,7 @@ fn roi_row(roi: &Roi) -> [Cell; ROI_COLS] {
         .unwrap_or_else(|_| unreachable!("roi_row must produce exactly ROI_COLS cells"))
 }
 
-/// Round using `format!`, which matches Python's banker's rounding.
+// NOTE: `format!("{:.*}")` performs round-half-to-even for decimal places.
 fn round_to(value: f64, decimals: u32) -> f64 {
     if !value.is_finite() {
         return value;
@@ -217,10 +207,6 @@ fn round_to(value: f64, decimals: u32) -> f64 {
         .parse()
         .unwrap_or(value)
 }
-
-// ---------------------------------------------------------------------------
-// Row builders — the only place column data is produced
-// ---------------------------------------------------------------------------
 
 fn spectrum_rows(spectrum: &Spectrum) -> Vec<[Cell; 3]> {
     let acc = spectrum
@@ -268,7 +254,7 @@ fn write_cell(
                 ws.write_number_with_format(row, col, rounded, &fmt)?;
             }
         }
-        Cell::Empty => { /* leave the cell blank */ }
+        Cell::Empty => {}
     }
     Ok(())
 }
@@ -286,13 +272,16 @@ impl Cell {
     }
 }
 
-// ---------------------------------------------------------------------------
-// CSV writer
-// ---------------------------------------------------------------------------
-
+/// CSV export functions for spectra and ROIs.
 pub mod csv_export {
     use super::*;
 
+    /// Exports an iterator of ROIs to a `.csv` file with the standard 20-column ROI header.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CsvXlsxError::Csv`] or [`CsvXlsxError::Io`] if the output file
+    /// cannot be created, written, or flushed.
     pub fn rois<'a>(
         rois: impl IntoIterator<Item = &'a Roi>,
         path: impl AsRef<Path>,
@@ -310,8 +299,12 @@ pub mod csv_export {
         Ok(())
     }
 
-    /// Export ROIs from several spectra into one table, prefixing each row with the
-    /// owning spectrum's name (`Spectrum` column) followed by the standard ROI columns.
+    /// Exports ROIs from multiple spectra into one `.csv` table with a leading `Spectrum` column.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CsvXlsxError::Csv`] or [`CsvXlsxError::Io`] if the output file
+    /// cannot be created, written, or flushed.
     pub fn rois_with_spectrum<'a, S: AsRef<str> + 'a>(
         rows: impl IntoIterator<Item = (S, &'a Roi)>,
         path: impl AsRef<Path>,
@@ -332,6 +325,12 @@ pub mod csv_export {
         Ok(())
     }
 
+    /// Exports a spectrum's foreground energy/channel axis, counts, and count rate (CPS) to `.csv`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CsvXlsxError::Csv`] or [`CsvXlsxError::Io`] if the output file
+    /// cannot be created, written, or flushed.
     pub fn spectrum(spectrum: &Spectrum, path: impl AsRef<Path>) -> CsvXlsxResult<()> {
         let out_path = with_extension(path, "csv");
         let mut wtr = csv::Writer::from_path(&out_path)?;
@@ -560,23 +559,28 @@ mod tests {
     }
 }
 
-// ---------------------------------------------------------------------------
-// XLSX writer
-// ---------------------------------------------------------------------------
+/// Excel (`.xlsx`) export functions for spectra and ROIs.
 pub mod xlsx_export {
     use super::*;
 
-    /// Options for XLSX export. `instrument` is accepted for API stability
-    /// but not written yet — the Python version stubbed it out with
-    /// `if export_instrument and False`, so this preserves that behaviour.
+    /// Worksheet selection flags for [`spectrum_with`].
+    ///
+    /// `instrument` is retained for API compatibility and currently has no effect.
     #[derive(Debug, Clone, Copy)]
     pub struct Options {
+        /// Include foreground and (when present) background spectrum sheets.
         pub spectra: bool,
+        /// Include the `ROIs` sheet when the spectrum has at least one ROI.
         pub rois: bool,
+        /// Reserved flag for instrument metadata export (currently unused).
         pub instrument: bool,
     }
 
-    /// ROI-only XLSX export (single "ROIs" sheet).
+    /// Exports an iterator of ROIs to a single-sheet (`ROIs`) `.xlsx` workbook.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CsvXlsxError::Xlsx`] if worksheet serialization or saving fails.
     pub fn rois<'a>(
         rois: impl IntoIterator<Item = &'a Roi>,
         path: impl AsRef<Path>,
@@ -596,12 +600,20 @@ pub mod xlsx_export {
         Ok(())
     }
 
-    /// Export with the default option set (foreground + background + ROIs).
+    /// Exports a spectrum to `.xlsx` using [`Options::default`] (foreground, background, and ROIs).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CsvXlsxError::Xlsx`] if worksheet serialization or saving fails.
     pub fn spectrum(spectrum: &Spectrum, path: impl AsRef<Path>) -> CsvXlsxResult<()> {
         spectrum_with(spectrum, path, Options::default())
     }
 
-    /// Export with explicit options.
+    /// Exports a spectrum to `.xlsx` with explicit worksheet selection `opts`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CsvXlsxError::Xlsx`] if worksheet serialization or saving fails.
     pub fn spectrum_with(
         spectrum: &Spectrum,
         path: impl AsRef<Path>,
@@ -610,8 +622,6 @@ pub mod xlsx_export {
         let mut workbook = Workbook::new();
         let mut sheets_written = 0usize;
 
-        // `worksheet_from_index` returns `Result` in current rust_xlsxwriter;
-        // `?` is the right way to unwrap it.
         macro_rules! next_sheet {
             ($name:expr) => {{
                 let ws = workbook.add_worksheet();
@@ -640,8 +650,7 @@ pub mod xlsx_export {
             write_roi_table(ws, &rows)?;
         }
 
-        // If nothing was written, keep the workbook valid by renaming the
-        // default sheet instead of removing it.
+        // INVARIANT: XLSX workbooks require at least one worksheet to be valid.
         if sheets_written == 0 {
             let ws = workbook.add_worksheet();
             ws.set_name("Empty")?;

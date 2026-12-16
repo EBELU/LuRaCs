@@ -1,3 +1,5 @@
+//! Spectrum parsers, writers, exporters, nuclide loaders, and library archive I/O.
+
 mod base_parser;
 mod db_converter;
 mod db_parser;

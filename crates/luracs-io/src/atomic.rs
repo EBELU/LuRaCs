@@ -1,9 +1,9 @@
 //! Crash-safe atomic file writer.
 //!
 //! Adapted from `storytold/craft-libs` (`crates/atomic/src/lib.rs`, MIT OR Apache-2.0).
-//! Creates parent directories if needed, stages bytes in a unique sibling `.tmp` file,
-//! flushes via `sync_all()`, atomically renames over the destination, and cleans up
-//! the staging file on any error.
+//! Ensures target files are never partially written by staging payloads in a unique
+//! sibling `.tmp` file, flushing with [`File::sync_all`], atomically renaming over
+//! the destination, and cleaning up the staging file on any error.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -18,10 +18,24 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// flushed with [`File::sync_all`], and renamed over `path`. On any write, sync,
 /// or rename failure, the staging file is removed and `path` is left untouched.
 ///
+/// # Examples
+///
+/// ```
+/// use luracs_io::atomic_write;
+///
+/// let dir = std::env::temp_dir().join(format!("luracs_io_doc_atomic_{}", std::process::id()));
+/// let target = dir.join("settings.json");
+/// atomic_write(&target, br#"{"version":1}"#)?;
+/// assert_eq!(std::fs::read(&target)?, br#"{"version":1}"#);
+/// std::fs::remove_dir_all(&dir)?;
+/// # Ok::<(), std::io::Error>(())
+/// ```
+///
 /// # Errors
 ///
 /// Returns an [`io::Error`] if `path` has no file name, parent directories cannot
-/// be created, the staging file cannot be created/written/synced, or the rename fails.
+/// be created, the staging file cannot be created, written, or synced, or the
+/// rename fails.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let file_name = path
         .file_name()
@@ -42,8 +56,12 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         _ => PathBuf::from("."),
     };
 
+    // INVARIANT: Stage in the destination's parent directory so `fs::rename`
+    // stays on the same filesystem and replaces `path` atomically.
     let (mut file, tmp_path) = create_unique_stage(&dir, &file_name)?;
 
+    // INVARIANT: Flush data to storage and close the handle before renaming so
+    // `path` never exposes partial writes and non-Unix platforms allow rename.
     let write_res = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
 
@@ -62,6 +80,8 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn create_unique_stage(dir: &Path, file_name: &str) -> io::Result<(File, PathBuf)> {
+    // INVARIANT: `create_new(true)` (`O_EXCL`) guarantees exclusive creation so
+    // concurrent writers in the same directory never clobber each other's stage.
     for _ in 0..16 {
         let candidate = sibling_temp_path(dir, file_name);
         match OpenOptions::new()
@@ -86,7 +106,9 @@ fn sibling_temp_path(dir: &Path, file_name: &str) -> PathBuf {
     dir.join(format!(".{file_name}.{pid}.{seq}.tmp"))
 }
 
-/// Best-effort parent directory flush on Unix so the rename survives power loss.
+// NOTE: Best-effort parent directory fsync on Unix ensures the rename entry
+// survives power loss; failures are ignored on platforms/filesystems that
+// disallow syncing directory descriptors.
 fn sync_parent_dir(dir: &Path) {
     #[cfg(unix)]
     if let Ok(folder) = File::open(dir) {
