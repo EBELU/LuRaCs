@@ -2,15 +2,12 @@
 //! status bar.
 
 use eframe::egui;
-use luracs_ui_kit::{
-    Badge, BadgeTone, Bar, BarKind, Divider, IconButton, IconId, StatusPill, StatusReadout,
-    paint_icon,
-};
-use luracs_ui_kit::theme::tokens_from_ctx;
 
+use crate::gui::widgets::{Badge, BadgeTone, Divider, IconButton, IconId, paint_icon};
 use crate::gui::workbench::WorkspacePreset;
 use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
 use crate::gui::{MenuAction, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
+use crate::theme_egui::{Tokens, tokens_from_ctx};
 
 /// Actions emitted by [`render_menu_bar`] and [`render_options_bar`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,11 +83,7 @@ pub struct StatusStripInfo {
     pub locked: bool,
 }
 
-fn apply_flat_menu_bar_style(
-    ui: &mut egui::Ui,
-    tokens: &luracs_ui_kit::theme::Tokens,
-    ultra_compact: bool,
-) {
+fn apply_flat_menu_bar_style(ui: &mut egui::Ui, tokens: &Tokens, ultra_compact: bool) {
     let style = ui.style_mut();
     style.spacing.button_padding = if ultra_compact {
         egui::vec2(5.0, 2.0)
@@ -386,7 +379,114 @@ fn layout_truncated_singleline(
     painter.layout_job(job)
 }
 
-/// Renders Row 1: the Craft desktop Menu Bar (`BarKind::Menu`):
+fn render_bar_strip(
+    ui: &mut egui::Ui,
+    height: f32,
+    border_top: bool,
+    border_bottom: bool,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let tokens = tokens_from_ctx(ui.ctx());
+    let frame = egui::Frame::NONE
+        .fill(tokens.colors.surface.chrome)
+        .inner_margin(egui::Margin::symmetric(tokens.size.pad_sm as i8, 2));
+    let resp = frame.show(ui, |ui| {
+        ui.set_min_height((height - 4.0).max(18.0));
+        ui.horizontal_centered(add_contents);
+    });
+    let rect = resp.response.rect;
+    let stroke = egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider);
+    if border_top {
+        ui.painter()
+            .line_segment([rect.left_top(), rect.right_top()], stroke);
+    }
+    if border_bottom {
+        ui.painter()
+            .line_segment([rect.left_bottom(), rect.right_bottom()], stroke);
+    }
+}
+
+fn render_status_pill(
+    ui: &mut egui::Ui,
+    label: &str,
+    dot: Option<egui::Color32>,
+    tone: Option<BadgeTone>,
+    clickable: bool,
+) -> egui::Response {
+    let tokens = tokens_from_ctx(ui.ctx());
+    let font = egui::FontId::proportional(tokens.typography.small);
+    let fg = match tone {
+        Some(BadgeTone::Success) => tokens.colors.status.success,
+        Some(BadgeTone::Warning) => tokens.colors.status.warning,
+        Some(BadgeTone::Error) => tokens.colors.status.error,
+        Some(BadgeTone::Accent) => tokens.colors.accent.accent,
+        _ => tokens.colors.text.primary,
+    };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+    let dot_w = if dot.is_some() || tone.is_some() {
+        10.0
+    } else {
+        0.0
+    };
+    let pad_x = tokens.size.pad_sm + 2.0;
+    let height = (galley.size().y + 6.0).max(20.0);
+    let size = egui::vec2(2.0f32.mul_add(pad_x, dot_w + galley.size().x), height);
+    let sense = if clickable {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            if clickable {
+                egui::Role::Button
+            } else {
+                egui::Role::Label
+            },
+            ui.is_enabled(),
+            label,
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let cr = egui::CornerRadius::same((height * 0.5).round().clamp(0.0, 255.0) as u8);
+        let bg = if clickable && resp.hovered() {
+            tokens.colors.state.hover
+        } else {
+            tokens.colors.surface.button
+        };
+        ui.painter().rect_filled(rect, cr, bg);
+        let mut x = rect.left() + pad_x;
+        if let Some(dot_color) = dot.or_else(|| tone.map(|_| fg)) {
+            ui.painter()
+                .circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.0, dot_color);
+            x += dot_w;
+        }
+        ui.painter().galley(
+            egui::pos2(x, galley.size().y.mul_add(-0.5, rect.center().y)),
+            galley,
+            fg,
+        );
+    }
+    resp
+}
+
+fn render_status_readout(ui: &mut egui::Ui, label: &str, value: &str) -> egui::Response {
+    let tokens = tokens_from_ctx(ui.ctx());
+    let text = if label.is_empty() {
+        value.to_owned()
+    } else {
+        format!("{label}: {value}")
+    };
+    ui.label(
+        egui::RichText::new(text)
+            .monospace()
+            .size(tokens.typography.small)
+            .color(tokens.colors.text.primary),
+    )
+}
+
+/// Renders Row 1: the Craft desktop Menu Bar:
 /// - Left: all 8 top-level menus (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
 ///   `Tools`, `Options`, `Help`) directly visible with flat Craft styling (folding middle
 ///   menus into `...` only on narrow/large-font viewports so `File`, `View`, `Options`,
@@ -397,10 +497,9 @@ pub fn render_menu_bar(ui: &mut egui::Ui, menu_state: &MenuBarViewState) -> Vec<
     let total_width = ui.available_width();
     let em = ui.text_style_height(&egui::TextStyle::Body);
     let ultra_compact = total_width < (em * 42.0).max(580.0);
+    let bar_h = tokens.size.menu_bar_height.max(tokens.typography.body + 10.0);
 
-    let bar = Bar::new("top_menu_bar", BarKind::Menu);
-
-    bar.show(ui, |ui| {
+    render_bar_strip(ui, bar_h, false, true, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             apply_flat_menu_bar_style(ui, &tokens, ultra_compact);
 
@@ -423,11 +522,11 @@ pub fn render_menu_bar(ui: &mut egui::Ui, menu_state: &MenuBarViewState) -> Vec<
     actions
 }
 
-/// Renders Row 2: the slim Craft Options & Instrument Telemetry Bar (`BarKind::Options`):
+/// Renders Row 2: the slim Craft Options & Instrument Telemetry Bar:
 /// - Left: live instrument telemetry & acquisition cluster (clickable connected detector
-///   `StatusPill`, live `CPS` / `μSv/h` `StatusReadout`, `GPS` `StatusPill`, and `Start`/`Stop`
+///   status pill, live `CPS` / `μSv/h` readout, `GPS` status pill, and `Start`/`Stop`
 ///   acquisition `IconButton`).
-/// - Right: PhotoCraft-style trailing `Search` `IconButton` + `Workspace Switcher` dropdown
+/// - Right: trailing `Search` `IconButton` + `Workspace Switcher` dropdown
 ///   (or `SI Mode` warning badge + `Exit SI Mode…` button when locked).
 pub fn render_options_bar(
     ui: &mut egui::Ui,
@@ -447,10 +546,10 @@ pub fn render_options_bar(
     let rename_edit_w = (em * 10.0).max(120.0);
     let save_edit_w = (em * 13.0).max(160.0);
 
-    let bar = Bar::new("top_options_bar", BarKind::Options);
-    let ctrl_h = (bar.height(&tokens) - 8.0).max(24.0);
+    let bar_h = tokens.size.bar_height.max(tokens.typography.body + 16.0);
+    let ctrl_h = (bar_h - 8.0).max(24.0);
 
-    bar.show(ui, |ui| {
+    render_bar_strip(ui, bar_h, false, true, |ui| {
         if compact {
             ui.spacing_mut().item_spacing.x = 4.0;
         }
@@ -458,30 +557,23 @@ pub fn render_options_bar(
         // --- Left cluster: Live Instrument Telemetry & Acquisition controls ---
         let has_devices = !telemetry.connected_devices.is_empty();
         let (dev_label, dev_tip) = format_device_badge(&telemetry.connected_devices, compact);
-        let dev_pill = if has_devices {
-            StatusPill::new(dev_label).tone(BadgeTone::Success)
+        let dev_resp = if has_devices {
+            render_status_pill(ui, &dev_label, None, Some(BadgeTone::Success), true)
         } else {
-            StatusPill::new(dev_label).dot(tokens.colors.text.disabled)
+            render_status_pill(ui, &dev_label, Some(tokens.colors.text.disabled), None, true)
         };
-        if dev_pill
-            .clickable(true)
-            .show(ui)
-            .on_hover_text(dev_tip)
-            .clicked()
-        {
+        if dev_resp.on_hover_text(dev_tip).clicked() {
             actions.push(RibbonAction::ToggleConnectionsHub);
         }
 
         // Live CPS / μSv/h readout (when available)
         if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
-            Divider::vertical().show(ui);
-            StatusReadout::new("", display_text)
-                .show(ui)
-                .on_hover_text(full_text);
+            Divider::vertical().length(ctrl_h - 6.0).show(ui);
+            render_status_readout(ui, "", &display_text).on_hover_text(full_text);
         }
 
         // GPS status indicator pill
-        Divider::vertical().show(ui);
+        Divider::vertical().length(ctrl_h - 6.0).show(ui);
         let gps_color = if telemetry.gps_connected {
             tokens.colors.status.success
         } else {
@@ -492,13 +584,10 @@ pub fn render_options_bar(
         } else {
             "GPS disconnected"
         };
-        StatusPill::new("GPS")
-            .dot(gps_color)
-            .show(ui)
-            .on_hover_text(gps_tip);
+        render_status_pill(ui, "GPS", Some(gps_color), None, false).on_hover_text(gps_tip);
 
         // Start / Stop acquisition toggle (disabled with tooltip when no connected devices)
-        Divider::vertical().show(ui);
+        Divider::vertical().length(ctrl_h - 6.0).show(ui);
         let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
         let acq_icon = if telemetry.acquiring {
             IconId::Stop
@@ -783,10 +872,12 @@ pub fn render_options_bar(
 
 /// Renders the slim Craft bottom status bar (`24 px`).
 pub fn render_status_strip(ui: &mut egui::Ui, info: &StatusStripInfo) {
-    Bar::new("bottom_status_bar", BarKind::Status).show(ui, |ui| {
-        StatusReadout::new("", &info.spectrum_summary).show(ui);
-        Divider::vertical().show(ui);
-        StatusPill::new(&info.calibration_status).show(ui);
+    let tokens = tokens_from_ctx(ui.ctx());
+    let bar_h = tokens.size.status_height.max(tokens.typography.small + 10.0);
+    render_bar_strip(ui, bar_h, true, false, |ui| {
+        render_status_readout(ui, "", &info.spectrum_summary);
+        Divider::vertical().length(bar_h - 8.0).show(ui);
+        render_status_pill(ui, &info.calibration_status, None, None, false);
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let layout_value = if info.locked {
@@ -794,7 +885,7 @@ pub fn render_status_strip(ui: &mut egui::Ui, info: &StatusStripInfo) {
             } else {
                 info.active_layout_name.clone()
             };
-            StatusReadout::new("Layout", layout_value).show(ui);
+            render_status_readout(ui, "Layout", &layout_value);
         });
     });
 }
@@ -843,13 +934,13 @@ mod tests {
         }
 
         let size = egui::vec2(800.0, 600.0);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
-                    luracs_ui_kit::theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+                    crate::theme_egui::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                     egui::Panel::top("menu_bar")
                         .resizable(false)
                         .frame(egui::Frame::NONE)
@@ -942,13 +1033,13 @@ mod tests {
         assert!(store.select_preset(&long_id));
 
         let size = egui::vec2(800.0, 600.0);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
-                    luracs_ui_kit::theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+                    crate::theme_egui::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                     egui::Panel::top("menu_bar")
                         .resizable(false)
                         .frame(egui::Frame::NONE)
@@ -1045,7 +1136,7 @@ mod tests {
         let mut store = LayoutStore::default();
         assert!(store.select_preset("si_mode"));
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1112,7 +1203,7 @@ mod tests {
         }
 
         for size in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 600.0)] {
-            let mut harness = Harness::builder()
+            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
                 .with_size(size)
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -1266,7 +1357,7 @@ mod tests {
         let _second_user_id = store.save_current_as("Night Shift");
         assert!(store.select_preset("analysis"));
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1429,7 +1520,7 @@ mod tests {
 
     #[test]
     fn status_strip_renders_locked_unlocked_and_multi_spectrum_summary() {
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 200.0))
             .with_accessibility_check(false)
             .build_ui_state(

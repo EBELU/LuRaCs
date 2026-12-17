@@ -245,7 +245,7 @@ mod tests {
             actions: Vec<ConfirmAction>,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(

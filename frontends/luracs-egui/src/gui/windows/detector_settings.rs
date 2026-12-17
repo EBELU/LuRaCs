@@ -100,15 +100,15 @@ pub fn render_detector_settings_pane(
         ui.label(format!("State: {state:?}"));
         if let Some(s) = &status {
             if s.voltage.is_finite() {
-                luracs_ui_kit::Divider::vertical().length(sep_h).show(ui);
+                crate::gui::widgets::Divider::vertical().length(sep_h).show(ui);
                 ui.label(format!("HV: {:.1} V", s.voltage));
             }
             if s.temperature.is_finite() {
-                luracs_ui_kit::Divider::vertical().length(sep_h).show(ui);
+                crate::gui::widgets::Divider::vertical().length(sep_h).show(ui);
                 ui.label(format!("Temp: {:.1} °C", s.temperature));
             }
             if let Some(b) = s.battery {
-                luracs_ui_kit::Divider::vertical().length(sep_h).show(ui);
+                crate::gui::widgets::Divider::vertical().length(sep_h).show(ui);
                 ui.label(format!("Battery: {b}%"));
             }
         }
@@ -140,7 +140,7 @@ pub fn render_detector_settings_pane(
     });
 
     ui.add_space(4.0);
-    luracs_ui_kit::Divider::horizontal().show(ui);
+    crate::gui::widgets::Divider::horizontal().show(ui);
     ui.add_space(4.0);
 
     if dev.settings_schema.is_empty() {
@@ -179,7 +179,7 @@ pub fn render_detector_settings_pane(
     let hw_feedback = run_manager.device_setting_feedback(&dev.name);
     if let Some((id, res)) = hw_feedback {
         ui.add_space(6.0);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
         match res {
             Ok(()) => {
                 ui.weak(format!("Applied '{id}' successfully."));
@@ -193,7 +193,7 @@ pub fn render_detector_settings_pane(
         }
     } else if let Some(note) = &draft.local_note {
         ui.add_space(6.0);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
         ui.weak(note);
     }
 }
@@ -242,8 +242,8 @@ fn render_setting_row(
             SettingValue::Float(num),
         ) => {
             ui.label(format!("{}:", desc.label));
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            let mut nf = luracs_ui_kit::NumberField::new(num)
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let mut nf = crate::gui::widgets::NumberField::new(num)
                 .id_salt(("det_setting_float", device_name, desc.id))
                 .speed(*step)
                 .range(*min..=*max)
@@ -271,8 +271,8 @@ fn render_setting_row(
         }
         (SettingKind::Int { min, max, unit }, SettingValue::Int(num)) => {
             ui.label(format!("{}:", desc.label));
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            let mut nf = luracs_ui_kit::NumberField::new(num)
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let mut nf = crate::gui::widgets::NumberField::new(num)
                 .id_salt(("det_setting_int", device_name, desc.id))
                 .speed(1.0)
                 .range(*min..=*max)
@@ -300,13 +300,13 @@ fn render_setting_row(
         }
         (SettingKind::Choice { options }, SettingValue::Choice(selected)) => {
             ui.label(format!("{}:", desc.label));
-            luracs_ui_kit::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::new(
                 ("det_setting_choice", device_name, desc.id),
                 selected.as_str(),
             )
             .show(ui, |ui| {
                 for opt in options {
-                    luracs_ui_kit::CraftSelect::option_value(ui, selected, opt.clone(), opt);
+                    crate::gui::widgets::CraftSelect::option_value(ui, selected, opt.clone(), opt);
                 }
             });
             if ui.button("Set").clicked() {
@@ -330,11 +330,11 @@ fn render_setting_row(
             ui.label(format!("{}:", desc.label));
             ui.vertical(|ui| {
                 let em =
-                    (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+                    (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 for (i, c) in coeffs.iter_mut().take(needed).enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(format!("a{i}:"));
-                        luracs_ui_kit::NumberField::new(c)
+                        crate::gui::widgets::NumberField::new(c)
                             .id_salt(("det_setting_cal_poly", device_name, desc.id, i))
                             .speed(0.01)
                             .decimals(6)

@@ -343,9 +343,9 @@ impl CalibrationWindow {
         do_calc: &mut bool,
     ) {
         self.render_spectrum_bar(ui, spectrum_manager, spectra);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
         self.render_points_table(ui);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
         self.render_coeff_controls(ui);
 
         ui.horizontal_wrapped(|ui| {
@@ -369,17 +369,17 @@ impl CalibrationWindow {
         });
     }
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Degree:");
-            luracs_ui_kit::NumberField::new(&mut self.poly_degree)
+            crate::gui::widgets::NumberField::new(&mut self.poly_degree)
                 .id_salt("cal_poly_degree")
                 .range(0..=3)
                 .width(60.0 * em)
                 .show(ui);
             for i in 0..4 {
                 ui.add_enabled_ui(i <= self.poly_degree, |ui| {
-                    luracs_ui_kit::NumberField::new(&mut self.poly_coeffs_asc[i])
+                    crate::gui::widgets::NumberField::new(&mut self.poly_coeffs_asc[i])
                         .id_salt(("cal_poly_coeff", i))
                         .prefix(format!("a{i}"))
                         .speed(0.01)
@@ -487,18 +487,18 @@ impl CalibrationWindow {
             sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
             ui.strong("");
             ui.end_row();
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             for (idx, row) in self.rows.iter_mut().enumerate() {
                 ui.checkbox(&mut row.checked, "");
                 ui.label(&row.roi_name);
                 ui.label(&row.nuclide);
-                luracs_ui_kit::NumberField::new(&mut row.measured)
+                crate::gui::widgets::NumberField::new(&mut row.measured)
                     .id_salt(("cal_measured", idx))
                     .speed(0.5)
                     .decimals(2)
                     .width(88.0 * em)
                     .show(ui);
-                luracs_ui_kit::NumberField::new(&mut row.reference)
+                crate::gui::widgets::NumberField::new(&mut row.reference)
                     .id_salt(("cal_reference", idx))
                     .speed(0.5)
                     .decimals(2)
@@ -553,11 +553,11 @@ impl CalibrationWindow {
         toolbar(ui, |ui| {
             ui.label("Spectrum:");
             let prev = self.selected_spectrum.clone();
-            luracs_ui_kit::CraftSelect::new("cal_spec_combo", &self.selected_spectrum)
+            crate::gui::widgets::CraftSelect::new("cal_spec_combo", &self.selected_spectrum)
                 .width(180.0)
                 .show(ui, |ui| {
                     for s in spectra {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.selected_spectrum,
                             s.clone(),
@@ -702,7 +702,7 @@ mod tests {
         };
 
         let (dir1, win1, sm1, io1) = make_state("480");
-        let mut h_min = Harness::builder()
+        let mut h_min = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(880.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -731,7 +731,7 @@ mod tests {
         let plot_span_min = assign_min.min.y - calc_min.max.y;
 
         let (dir2, win2, sm2, io2) = make_state("600");
-        let mut h_default = Harness::builder()
+        let mut h_default = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(880.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -838,7 +838,7 @@ mod tests {
         win.poly_degree = 1;
 
         let mut harness =
-            Harness::builder()
+            Harness::builder().with_context_setup(crate::app::install_craft_runtime)
                 .with_accessibility_check(false)
                 .build_ui_state(
                     |ui,

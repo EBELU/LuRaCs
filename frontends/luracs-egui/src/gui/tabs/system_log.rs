@@ -26,7 +26,7 @@ impl SystemLogTab {
     /// Renders the filter toolbar and scrollable monospace log output.
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(
                 tokens.size.pad_sm as i8,
@@ -41,7 +41,7 @@ impl SystemLogTab {
                             .hint_text("Search logs…"),
                     );
                     if !self.filter.is_empty()
-                        && luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Close)
+                        && crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Close)
                             .tooltip("Clear filter")
                             .show(ui)
                             .clicked()
@@ -55,7 +55,7 @@ impl SystemLogTab {
                 });
             });
 
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         let lines = log_buffer.snapshot();
         let needle = self.filter.trim().to_ascii_lowercase();
@@ -100,7 +100,9 @@ mod tests {
 
         let tab = SystemLogTab::default();
         let buf_ref = Arc::clone(&buf);
-        let mut harness = Harness::new_ui_state(
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .build_ui_state(
             |ui, (tab, buf): &mut (SystemLogTab, Arc<LogBuffer>)| {
                 tab.render(ui, buf);
             },

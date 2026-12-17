@@ -7,9 +7,9 @@ use super::SettingsDialog;
 impl SettingsDialog {
     pub(super) fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
         use luracs_core::command_registry::{CommandCategory, CommandRegistry};
-        use luracs_ui_kit::{Badge, BadgeTone};
+        use crate::gui::widgets::{Badge, BadgeTone};
 
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
         let platform = craft_keymap::egui::platform(ui.ctx());
         let macos = platform.is_mac();
         let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);

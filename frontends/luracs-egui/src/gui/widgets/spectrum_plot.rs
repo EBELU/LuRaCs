@@ -299,7 +299,7 @@ fn collect_background_curves(
 fn collect_markers(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
-    tokens: &luracs_ui_kit::theme::Tokens,
+    tokens: &crate::theme_egui::Tokens,
 ) -> Vec<MarkerData> {
     let emission_color = if tokens.dark_mode {
         Color32::LIGHT_BLUE
@@ -841,7 +841,7 @@ pub fn render(
         Vec::new()
     };
     let roi_curves = collect_roi_curves(state, spectrum_manager, roi_manager, theme_def);
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let markers = collect_markers(state, spectrum_manager, &tokens);
 
     let y_bottom = if state.log {
@@ -1005,7 +1005,7 @@ fn render_toolbar(
         }
 
         let mut new_mode = state.bkg_mode;
-        luracs_ui_kit::CraftSelect::new("spectrum_bkg_mode", state.bkg_mode.label())
+        crate::gui::widgets::CraftSelect::new("spectrum_bkg_mode", state.bkg_mode.label())
             .width(combo_w)
             .show(ui, |ui| {
                 for m in [
@@ -1013,7 +1013,7 @@ fn render_toolbar(
                     BkgDisplayMode::Overlay,
                     BkgDisplayMode::Subtract,
                 ] {
-                    luracs_ui_kit::CraftSelect::option_value(ui, &mut new_mode, m, m.label());
+                    crate::gui::widgets::CraftSelect::option_value(ui, &mut new_mode, m, m.label());
                 }
             });
         if new_mode != state.bkg_mode {
@@ -1511,7 +1511,7 @@ mod tests {
         plot_state.x_range = (0.0, 1280.0);
         plot_state.cursor_x = 661.7;
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(960.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(

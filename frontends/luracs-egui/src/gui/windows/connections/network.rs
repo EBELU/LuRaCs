@@ -61,11 +61,11 @@ impl NetworkWindow {
             ui.end_row();
 
             ui.label("Device Type:");
-            luracs_ui_kit::CraftSelect::new("network_device_kind", self.kind.label()).show(
+            crate::gui::widgets::CraftSelect::new("network_device_kind", self.kind.label()).show(
                 ui,
                 |ui| {
                     for kind in NetworkDeviceKind::ALL {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.kind,
                             kind,

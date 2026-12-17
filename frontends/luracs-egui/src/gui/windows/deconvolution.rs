@@ -442,18 +442,18 @@ impl DeconvolutionWindow {
     }
 
     fn draw_instrument_combo(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let current = self
             .selected_instrument
             .as_ref()
             .and_then(|k| self.instruments.iter().find(|(kk, _)| kk == k))
             .map(|(_, d)| d.clone())
             .unwrap_or_else(|| MISSING_VALUE.into());
-        luracs_ui_kit::CraftSelect::new("deconv_instrument_combo", current)
+        crate::gui::widgets::CraftSelect::new("deconv_instrument_combo", current)
             .width(280.0 * em)
             .show(ui, |ui| {
                 for (key, display) in self.instruments.clone() {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.selected_instrument,
                         Some(key),
@@ -467,21 +467,21 @@ impl DeconvolutionWindow {
         form_grid(ui, "deconv_form", 2, |ui| {
             // Algorithm selector
             ui.label("Algorithm");
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             let current = match self.algorithm {
                 Algorithm::Rl => "Generalized Richardson-Lucy",
                 Algorithm::Mlem => "ML-EM",
             };
-            luracs_ui_kit::CraftSelect::new("deconv_algorithm_combo", current)
+            crate::gui::widgets::CraftSelect::new("deconv_algorithm_combo", current)
                 .width(280.0 * em)
                 .show(ui, |ui| {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.algorithm,
                         Algorithm::Rl,
                         "Generalized Richardson-Lucy",
                     );
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.algorithm,
                         Algorithm::Mlem,
@@ -531,9 +531,9 @@ impl DeconvolutionWindow {
         if let Some(Some(path)) = self.response_file_slot.take_ready() {
             self.mlem_response_path = path.display().to_string();
         }
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.label("Iterations");
-        luracs_ui_kit::NumberField::new(&mut self.mlem_iterations)
+        crate::gui::widgets::NumberField::new(&mut self.mlem_iterations)
             .id_salt("deconv_mlem_iterations")
             .range(1..=100_000)
             .width(110.0 * em)
@@ -602,9 +602,9 @@ impl DeconvolutionWindow {
     }
 
     fn draw_rl_rows(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.label("Iterations");
-        luracs_ui_kit::NumberField::new(&mut self.rl_iterations)
+        crate::gui::widgets::NumberField::new(&mut self.rl_iterations)
             .id_salt("deconv_rl_iterations")
             .range(1..=100_000)
             .width(110.0 * em)
@@ -625,18 +625,18 @@ impl DeconvolutionWindow {
     }
 
     fn draw_spectrum_combo(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let current = self
             .selected_spectrum
             .as_ref()
             .and_then(|k| self.spectra.iter().find(|(kk, _)| kk == k))
             .map(|(_, d)| d.clone())
             .unwrap_or_else(|| MISSING_VALUE.into());
-        luracs_ui_kit::CraftSelect::new("deconv_spectrum_combo", current)
+        crate::gui::widgets::CraftSelect::new("deconv_spectrum_combo", current)
             .width(280.0 * em)
             .show(ui, |ui| {
                 for (key, display) in self.spectra.clone() {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.selected_spectrum,
                         Some(key),
@@ -943,7 +943,7 @@ mod tests {
 
         let viewport_w = 620.0;
         let viewport_h = 340.0;
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(viewport_w, viewport_h))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1100,7 +1100,7 @@ mod tests {
         let settings: SharedSettings =
             Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(620.0, 340.0))
             .with_accessibility_check(false)
             .build_ui_state(

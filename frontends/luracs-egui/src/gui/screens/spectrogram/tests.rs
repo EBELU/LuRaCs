@@ -68,7 +68,7 @@ fn pending_message_renders_modal_and_clears_on_ok() {
     assert!(screen.pending_message.is_some());
     assert!(screen.has_open_modal());
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(900.0, 600.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -130,7 +130,7 @@ fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
         devices: Vec<String>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(900.0, 900.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -313,7 +313,7 @@ fn test_kittest_edit_roi_dialog_apply_and_delete() {
     let mut screen = SpectrogramScreen::new(None);
     screen.edit_roi_dialog = Some(EditRoiDialogState::from_roi(&roi));
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1000.0, 680.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -396,7 +396,7 @@ fn test_kittest_spectrogram_screen_controls_and_dialogs() {
         actions: Vec<GuiAction>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1000.0, 680.0))
         .with_accessibility_check(false)
         .build_ui_state(

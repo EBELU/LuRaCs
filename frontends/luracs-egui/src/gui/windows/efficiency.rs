@@ -737,6 +737,7 @@ impl EfficiencyWindow {
         self.auto_assign_sources(spectrum_manager, peaks);
     }
 
+    /// Returns whether the efficiency window still needs initial instrument/spectrum setup.
     #[cfg(test)]
     #[must_use]
     pub const fn needs_init_for_test(&self) -> bool {
@@ -947,10 +948,10 @@ impl EfficiencyWindow {
                     let mut win = win_cell.borrow_mut();
                     win.last_controls_rect = ui.clip_rect();
                     win.render_peaks_table(ui, &peaks);
-                    luracs_ui_kit::Divider::horizontal().show(ui);
+                    crate::gui::widgets::Divider::horizontal().show(ui);
                     win.render_sources_toolbar(ui);
                     win.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
-                    luracs_ui_kit::Divider::horizontal().show(ui);
+                    crate::gui::widgets::Divider::horizontal().show(ui);
                     win.render_instrument_and_calc(
                         ui,
                         &generic_instruments,
@@ -1054,14 +1055,14 @@ impl EfficiencyWindow {
         peaks: &[PeakRow],
     ) {
         let mut area_changed = false;
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            luracs_ui_kit::CraftSelect::new("eff_instr_combo", &self.selected_instrument).show(
+            crate::gui::widgets::CraftSelect::new("eff_instr_combo", &self.selected_instrument).show(
                 ui,
                 |ui| {
                     for k in generic_instruments {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.selected_instrument,
                             k.clone(),
@@ -1069,10 +1070,10 @@ impl EfficiencyWindow {
                         );
                     }
                     if !generic_instruments.is_empty() && !unique_instruments.is_empty() {
-                        luracs_ui_kit::Divider::horizontal().show(ui);
+                        crate::gui::widgets::Divider::horizontal().show(ui);
                     }
                     for k in unique_instruments {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.selected_instrument,
                             k.clone(),
@@ -1082,7 +1083,7 @@ impl EfficiencyWindow {
                 },
             );
             ui.label("Detector area:");
-            if luracs_ui_kit::NumberField::new(&mut self.detector_area_cm2)
+            if crate::gui::widgets::NumberField::new(&mut self.detector_area_cm2)
                 .id_salt("eff_detector_area")
                 .range(0.0..=1e12)
                 .speed(0.1)
@@ -1093,7 +1094,7 @@ impl EfficiencyWindow {
             {
                 area_changed = true;
             }
-            if luracs_ui_kit::NumberField::new(&mut self.detector_area_unc_cm2)
+            if crate::gui::widgets::NumberField::new(&mut self.detector_area_unc_cm2)
                 .id_salt("eff_detector_area_unc")
                 .a11y_label("Detector area uncertainty (± cm²)")
                 .range(0.0..=1e12)
@@ -1208,12 +1209,12 @@ impl EfficiencyWindow {
                 let selected_text = current_src_idx
                     .and_then(|i| source_labels.get(i))
                     .map_or(MISSING_VALUE, String::as_str);
-                luracs_ui_kit::CraftSelect::new(("eff_peak_src", &row.tag), selected_text).show(
+                crate::gui::widgets::CraftSelect::new(("eff_peak_src", &row.tag), selected_text).show(
                     ui,
                     |ui| {
                         for (si, label) in source_labels.iter().enumerate() {
                             let is_sel = current_src_idx == Some(si);
-                            if luracs_ui_kit::CraftSelect::option(ui, is_sel, label).clicked() {
+                            if crate::gui::widgets::CraftSelect::option(ui, is_sel, label).clicked() {
                                 self.peak_sources.insert(row.tag.clone(), si);
                                 ui.close();
                             }
@@ -1254,14 +1255,14 @@ impl EfficiencyWindow {
         let (act_start_txt, act_end_txt) = d.live_activity_texts();
         let meas_dur_txt = d.measurement_duration_text();
 
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "eff_source_form", 4, |ui| {
             // Row 1: Nuclide + Half Life
             ui.label("Nuclide:");
             let prev_nuc = d.nuclide.clone();
-            luracs_ui_kit::CraftSelect::new("eff_src_nuc", &d.nuclide).show(ui, |ui| {
+            crate::gui::widgets::CraftSelect::new("eff_src_nuc", &d.nuclide).show(ui, |ui| {
                 for n in nuclides {
-                    luracs_ui_kit::CraftSelect::option_value(ui, &mut d.nuclide, n.clone(), n);
+                    crate::gui::widgets::CraftSelect::option_value(ui, &mut d.nuclide, n.clone(), n);
                 }
             });
             if d.nuclide != prev_nuc {
@@ -1281,17 +1282,17 @@ impl EfficiencyWindow {
             }
             ui.label("Half Life:");
             ui.horizontal(|ui| {
-                luracs_ui_kit::NumberField::new(&mut d.half_life_val)
+                crate::gui::widgets::NumberField::new(&mut d.half_life_val)
                     .id_salt("eff_src_half_life")
                     .range(0.0..=1e14)
                     .speed(0.1)
                     .width(96.0 * em)
                     .show(ui);
-                luracs_ui_kit::CraftSelect::new("eff_hl_u", d.half_life_unit.symbol())
+                crate::gui::widgets::CraftSelect::new("eff_hl_u", d.half_life_unit.symbol())
                     .width(64.0 * em)
                     .show(ui, |ui| {
                         for &u in TimeUnit::ALL {
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut d.half_life_unit,
                                 u,
@@ -1305,24 +1306,24 @@ impl EfficiencyWindow {
             // Row 2: Ref Activity + Spectrum
             ui.label("Ref Activity:");
             ui.horizontal(|ui| {
-                luracs_ui_kit::NumberField::new(&mut d.activity_val)
+                crate::gui::widgets::NumberField::new(&mut d.activity_val)
                     .id_salt("eff_src_activity")
                     .range(0.0..=1e9)
                     .speed(1.0)
                     .width(96.0 * em)
                     .show(ui);
                 ui.label("±");
-                luracs_ui_kit::NumberField::new(&mut d.activity_uncert)
+                crate::gui::widgets::NumberField::new(&mut d.activity_uncert)
                     .id_salt("eff_src_activity_unc")
                     .range(0.0..=1e9)
                     .speed(0.5)
                     .width(88.0 * em)
                     .show(ui);
-                luracs_ui_kit::CraftSelect::new("eff_act_u", d.activity_unit.symbol())
+                crate::gui::widgets::CraftSelect::new("eff_act_u", d.activity_unit.symbol())
                     .width(68.0 * em)
                     .show(ui, |ui| {
                         for &u in ActivityUnit::ALL {
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut d.activity_unit,
                                 u,
@@ -1333,9 +1334,9 @@ impl EfficiencyWindow {
             });
             ui.label("Spectrum:");
             let prev_spec = d.spectrum.clone();
-            luracs_ui_kit::CraftSelect::new("eff_src_spec", &d.spectrum).show(ui, |ui| {
+            crate::gui::widgets::CraftSelect::new("eff_src_spec", &d.spectrum).show(ui, |ui| {
                 for s in spectra {
-                    luracs_ui_kit::CraftSelect::option_value(ui, &mut d.spectrum, s.clone(), s);
+                    crate::gui::widgets::CraftSelect::option_value(ui, &mut d.spectrum, s.clone(), s);
                 }
             });
             if d.spectrum != prev_spec {
@@ -1383,7 +1384,7 @@ impl EfficiencyWindow {
             let mut dist_changed = false;
             let mut dist_u_changed = false;
             ui.horizontal(|ui| {
-                dist_changed = luracs_ui_kit::NumberField::new(&mut d.distance_cm)
+                dist_changed = crate::gui::widgets::NumberField::new(&mut d.distance_cm)
                     .id_salt("eff_src_distance")
                     .range(0.0..=1e6)
                     .speed(0.1)
@@ -1391,7 +1392,7 @@ impl EfficiencyWindow {
                     .width(110.0 * em)
                     .show(ui)
                     .changed();
-                dist_u_changed = luracs_ui_kit::NumberField::new(&mut d.distance_uncert_cm)
+                dist_u_changed = crate::gui::widgets::NumberField::new(&mut d.distance_uncert_cm)
                     .id_salt("eff_src_distance_unc")
                     .a11y_label("Distance uncertainty (± cm)")
                     .range(0.0..=1e6)
@@ -1415,7 +1416,7 @@ impl EfficiencyWindow {
             ui.label("Solid Angle:");
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(d.manual_solid_angle, |ui| {
-                    luracs_ui_kit::NumberField::new(&mut d.solid_angle)
+                    crate::gui::widgets::NumberField::new(&mut d.solid_angle)
                         .id_salt("eff_src_solid_angle")
                         .range(0.0..=1e6)
                         .speed(1e-5)
@@ -1423,7 +1424,7 @@ impl EfficiencyWindow {
                         .suffix(" sr")
                         .width(120.0 * em)
                         .show(ui);
-                    luracs_ui_kit::NumberField::new(&mut d.solid_angle_uncert)
+                    crate::gui::widgets::NumberField::new(&mut d.solid_angle_uncert)
                         .id_salt("eff_src_solid_angle_unc")
                         .range(0.0..=1e6)
                         .speed(1e-6)
@@ -1823,7 +1824,7 @@ mod tests {
 
         let width = 1120.0_f32;
         let height = 760.0_f32;
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(width, height))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1866,9 +1867,8 @@ mod tests {
             .query_all_by_role(egui::accesskit::Role::SpinButton)
             .filter(|n| {
                 let ak = n.accesskit_node();
-                ak.value()
-                    .or_else(|| ak.label())
-                    .is_some_and(|text| text.contains("± ") && text.contains(" sr"))
+                let matches = |text: String| text.contains("± ") && text.contains(" sr");
+                ak.label().is_some_and(matches) || ak.value().is_some_and(matches)
             })
             .collect();
         assert!(
@@ -2092,7 +2092,7 @@ mod tests {
             noop(),
             noop(),
         );
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1120.0, 760.0))
             .with_accessibility_check(false)
             .build_ui_state(

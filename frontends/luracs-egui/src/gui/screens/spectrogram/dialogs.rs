@@ -291,14 +291,14 @@ impl SpectrogramScreen {
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
                 let em =
-                    (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+                    (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 form_grid(ui, "sg_start_grid", 2, |ui| {
                     ui.label("Instrument:");
-                    luracs_ui_kit::CraftSelect::new("sg_start_device", &dialog.device).show(
+                    crate::gui::widgets::CraftSelect::new("sg_start_device", &dialog.device).show(
                         ui,
                         |ui| {
                             for d in &dialog.devices {
-                                luracs_ui_kit::CraftSelect::option_value(
+                                crate::gui::widgets::CraftSelect::option_value(
                                     ui,
                                     &mut dialog.device,
                                     d.clone(),
@@ -314,7 +314,7 @@ impl SpectrogramScreen {
                     ui.end_row();
 
                     ui.label("Interval (s):");
-                    luracs_ui_kit::NumberField::new(&mut dialog.interval)
+                    crate::gui::widgets::NumberField::new(&mut dialog.interval)
                         .id_salt("sg_start_interval")
                         .speed(0.1)
                         .range(0.001..=1_000_000.0)

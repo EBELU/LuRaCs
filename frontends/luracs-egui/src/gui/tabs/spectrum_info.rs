@@ -196,7 +196,7 @@ impl SpectrumInfoTab {
                                 save_spec = Some(name.clone());
                                 ui.close();
                             }
-                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            crate::gui::widgets::Divider::horizontal().show(ui);
                             if let Some(conn) = &connection
                                 && ui.button("Disconnect & Remove").clicked()
                             {

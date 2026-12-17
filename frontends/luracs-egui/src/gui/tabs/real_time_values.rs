@@ -49,7 +49,7 @@ fn draw_strip_plot(
     let mut names: Vec<&String> = buffers.keys().collect();
     names.sort();
 
-    let fallback_color = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx())
+    let fallback_color = crate::theme_egui::tokens_from_ctx(ui.ctx())
         .colors
         .accent
         .accent;
@@ -384,7 +384,7 @@ mod tests {
 
         type BufMap = HashMap<String, Vec<f64>>;
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (cps, dr): &mut (BufMap, BufMap)| {

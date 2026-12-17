@@ -17,7 +17,7 @@
 //!   spectrum/spectrogram/map/measure views, inspector/status tabs, reusable
 //!   plot/table/modal widgets, and floating tool dialogs (including settings).
 //! - [`theme_egui`] — adapters between `luracs_domain` / `luracs_core::theme`
-//!   palettes, [`craft_theme::Resolved`], and `luracs_ui_kit::theme` tokens.
+//!   palettes and [`craft_theme::Resolved`] tokens.
 //!
 //! # Quickstart
 //!
@@ -40,6 +40,8 @@
 #![allow(dead_code, reason = "egui UI API used by tests and staged panels")]
 #![allow(missing_debug_implementations)]
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
+
+extern crate craft_ui_contract as craft_ui;
 
 pub mod app;
 pub mod gui;

@@ -126,11 +126,11 @@ impl UsbWindow {
 
         ui.horizontal(|ui| {
             ui.label("Device Type:");
-            luracs_ui_kit::CraftSelect::new("usb_device_kind", self.selected_kind.label()).show(
+            crate::gui::widgets::CraftSelect::new("usb_device_kind", self.selected_kind.label()).show(
                 ui,
                 |ui| {
                     for kind in UsbDeviceKind::ALL {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.selected_kind,
                             kind,
@@ -141,7 +141,7 @@ impl UsbWindow {
             );
         });
 
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         if self.scanning {
             ui.label("Scanning USB bus...");

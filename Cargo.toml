@@ -24,7 +24,6 @@ members = [
     "crates/luracs-domain",
     "crates/luracs-io",
     "crates/luracs-numerics",
-    "crates/luracs-ui-kit",
     "frontends/luracs-egui",
     "frontends/luracs-headless",
 ]
@@ -89,6 +88,7 @@ async-trait = "0.1.92"
 base64 = "0.23.1"
 clap = "4.6.10"
 craft-atomic = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-behavior = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-color-ui = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-csv = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-dialogs = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
@@ -109,10 +109,8 @@ craft-ui-widgets = { git = "https://github.com/elongatedsquid/craft-libs.git", b
 craft-window = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-xml = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-zip = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
-csv = "1.4.0"
 directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false }
-egui = { version = "0.38.0", default-features = false }
 egui_commonmark = "0.27"
 egui_histogram_lut = { git = "https://github.com/elongatedsquid/egui_histogram_lut.git" }
 egui_kittest = "0.38.0"
@@ -126,7 +124,6 @@ luracs-egui = { path = "frontends/luracs-egui" }
 luracs-headless = { path = "frontends/luracs-headless" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }
-luracs-ui-kit = { path = "crates/luracs-ui-kit" }
 nalgebra = "0.35.0"
 ndarray = "0.17.2"
 ndarray-npy = "0.11.0"
@@ -136,10 +133,8 @@ proptest = "1"
 quick-xml = "0.42.0"
 rayon = "1.12.0"
 reqwest = { version = "0.13.5", default-features = false }
-rfd = "0.18.0"
 rgb = "0.8.53"
 ricemath-uncertain = "0.1.1"
-roxmltree = "0.21.3"
 rslmfit = { git = "https://github.com/elongatedsquid/rslmfit", branch = "dev" }
 rsplot = { git = "https://github.com/elongatedsquid/rsplot.git" }
 rusqlite = "0.44.0"

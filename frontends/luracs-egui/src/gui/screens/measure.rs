@@ -718,7 +718,7 @@ impl MeasureScreen {
                     q0 = ui.max_rect();
                 }
                 let avail = ui.available_size();
-                let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+                let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
                 let control_cr = egui::CornerRadius::same(
                     tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
                 );
@@ -845,8 +845,8 @@ impl MeasureScreen {
             ui.label("Detector:");
             let current_det = self.selected_detector.clone();
             let mut chosen = current_det.clone();
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            luracs_ui_kit::CraftSelect::new(
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            crate::gui::widgets::CraftSelect::new(
                 "measure_detector_combo",
                 if current_det.is_empty() {
                     "(none)"
@@ -857,7 +857,7 @@ impl MeasureScreen {
             .width(180.0 * em)
             .show(ui, |ui| {
                 for det in &self.detectors {
-                    luracs_ui_kit::CraftSelect::option_value(ui, &mut chosen, det.clone(), det);
+                    crate::gui::widgets::CraftSelect::option_value(ui, &mut chosen, det.clone(), det);
                 }
             });
             if chosen != current_det {
@@ -906,7 +906,7 @@ impl MeasureScreen {
         let pending_detector_change = self.render_detector_status_row(ui);
         self.render_timer_row(ui);
         let (request_start, request_clear, request_report) = self.render_controls_row(ui);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
         self.render_central_grid(ui, spectrum_update_delay);
 
         (
@@ -917,23 +917,23 @@ impl MeasureScreen {
         )
     }
     fn render_timer_row(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         toolbar(ui, |ui| {
             ui.strong("Timer");
             ui.label("Hours:");
-            luracs_ui_kit::NumberField::new(&mut self.hours)
+            crate::gui::widgets::NumberField::new(&mut self.hours)
                 .id_salt("measure_timer_hours")
                 .range(0..=100)
                 .width(60.0 * em)
                 .show(ui);
             ui.label("Minutes:");
-            luracs_ui_kit::NumberField::new(&mut self.minutes)
+            crate::gui::widgets::NumberField::new(&mut self.minutes)
                 .id_salt("measure_timer_minutes")
                 .range(0..=59)
                 .width(60.0 * em)
                 .show(ui);
             ui.label("Seconds:");
-            luracs_ui_kit::NumberField::new(&mut self.seconds)
+            crate::gui::widgets::NumberField::new(&mut self.seconds)
                 .id_salt("measure_timer_seconds")
                 .range(0..=59)
                 .width(60.0 * em)
@@ -1165,9 +1165,9 @@ impl ReportFormDialog {
             ui.text_edit_singleline(&mut self.location);
             ui.end_row();
 
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             ui.label("Longitude (°):");
-            luracs_ui_kit::NumberField::new(&mut self.longitude)
+            crate::gui::widgets::NumberField::new(&mut self.longitude)
                 .id_salt("report_longitude")
                 .range(-180.0..=180.0)
                 .speed(0.0001)
@@ -1177,7 +1177,7 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Latitude (°):");
-            luracs_ui_kit::NumberField::new(&mut self.latitude)
+            crate::gui::widgets::NumberField::new(&mut self.latitude)
                 .id_salt("report_latitude")
                 .range(-90.0..=90.0)
                 .speed(0.0001)
@@ -1191,13 +1191,13 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Wind Direction:");
-            luracs_ui_kit::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::new(
                 "report_wind_dir",
                 WIND_DIRECTIONS[self.wind_direction_idx],
             )
             .show(ui, |ui| {
                 for (i, dir) in WIND_DIRECTIONS.iter().enumerate() {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.wind_direction_idx,
                         i,
@@ -1208,7 +1208,7 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Wind Speed (m/s):");
-            luracs_ui_kit::NumberField::new(&mut self.wind_speed)
+            crate::gui::widgets::NumberField::new(&mut self.wind_speed)
                 .id_salt("report_wind_speed")
                 .range(0.0..=100.0)
                 .speed(0.1)
@@ -1218,7 +1218,7 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Air Temperature (°C):");
-            luracs_ui_kit::NumberField::new(&mut self.air_temperature)
+            crate::gui::widgets::NumberField::new(&mut self.air_temperature)
                 .id_salt("report_air_temp")
                 .range(-100.0..=100.0)
                 .speed(0.1)
@@ -1245,7 +1245,7 @@ impl ReportFormDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
@@ -1274,7 +1274,7 @@ mod tests {
             let mut ms = MeasureScreen::new(None, ColorScheme::default());
             ms.on_device_connected("DetA");
 
-            let mut harness = Harness::builder()
+            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
                 .with_size(egui::vec2(w, h))
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -1332,7 +1332,7 @@ mod tests {
 
         // 1. ReportFormDialog closed noop & open form
         let mut dlg = ReportFormDialog::default();
-        let mut closed = Harness::builder().build_ui(|ui| {
+        let mut closed = Harness::builder().with_context_setup(crate::app::install_craft_runtime).build_ui(|ui| {
             assert!(!dlg.render(ui));
         });
         closed.run();
@@ -1344,7 +1344,7 @@ mod tests {
             submitted: bool,
             closed: bool,
         }
-        let mut dlg_harness = Harness::builder()
+        let mut dlg_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(450.0, 460.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1391,7 +1391,7 @@ mod tests {
             clear: bool,
             report: bool,
         }
-        let mut ms_harness = Harness::builder()
+        let mut ms_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(920.0, 640.0))
             .with_accessibility_check(false)
             .build_ui_state(

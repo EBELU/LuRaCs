@@ -96,7 +96,7 @@ impl DetectorsTab {
         let mut names = run_manager.list_devices();
 
         if names.is_empty() {
-            let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
                 ui.label(
                     egui::RichText::new("No detectors connected.").color(tokens.colors.text.muted),
@@ -194,7 +194,7 @@ impl DetectorsTab {
                         disconnect_target = Some(name.clone());
                         ui.close();
                     }
-                    luracs_ui_kit::Divider::horizontal().show(ui);
+                    crate::gui::widgets::Divider::horizontal().show(ui);
                     if ui.button("Reset Spectrum").clicked() {
                         pending_cmds.push(AppCommand::SendDeviceCommand {
                             name: name.clone(),
@@ -238,15 +238,15 @@ impl DetectorsTab {
                 );
                 let state = row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
                 let badge_tone = match state {
-                    DeviceState::Connected => luracs_ui_kit::BadgeTone::Success,
+                    DeviceState::Connected => crate::gui::widgets::BadgeTone::Success,
                     DeviceState::Connecting | DeviceState::Stopping => {
-                        luracs_ui_kit::BadgeTone::Warning
+                        crate::gui::widgets::BadgeTone::Warning
                     }
                     DeviceState::ConnectionFailed
                     | DeviceState::ConnectionLost
-                    | DeviceState::Error => luracs_ui_kit::BadgeTone::Error,
+                    | DeviceState::Error => crate::gui::widgets::BadgeTone::Error,
                     DeviceState::Stopped | DeviceState::Uninitialized => {
-                        luracs_ui_kit::BadgeTone::Neutral
+                        crate::gui::widgets::BadgeTone::Neutral
                     }
                 };
 
@@ -254,7 +254,7 @@ impl DetectorsTab {
                 ui.label(battery);
                 ui.label(charging);
                 ui.label(voltage);
-                luracs_ui_kit::Badge::new(format!("{state:?}"))
+                crate::gui::widgets::Badge::new(format!("{state:?}"))
                     .tone(badge_tone)
                     .show(ui);
                 ui.label(&dev.model);

@@ -279,7 +279,7 @@ impl SpectrogramRoisTab {
                                 specs
                                     .into_iter()
                                     .map(|spec| {
-                                        let fallback = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx())
+                                        let fallback = crate::theme_egui::tokens_from_ctx(ui.ctx())
                                             .colors
                                             .accent
                                             .accent;
@@ -340,10 +340,10 @@ impl SpectrogramRoisTab {
                                 remove_calc_idx = Some(idx);
                             }
                             ui.label(&calc.label);
-                            luracs_ui_kit::CraftSelect::new(("calc_sg1", &calc.label), &calc.sg1)
+                            crate::gui::widgets::CraftSelect::new(("calc_sg1", &calc.label), &calc.sg1)
                                 .show(ui, |ui| {
                                     for s in &sg_names {
-                                        luracs_ui_kit::CraftSelect::option_value(
+                                        crate::gui::widgets::CraftSelect::option_value(
                                             ui,
                                             &mut calc.sg1,
                                             s.clone(),
@@ -351,7 +351,7 @@ impl SpectrogramRoisTab {
                                         );
                                     }
                                 });
-                            luracs_ui_kit::CraftSelect::new(
+                            crate::gui::widgets::CraftSelect::new(
                                 ("calc_r1", &calc.label),
                                 if calc.roi1.is_empty() {
                                     "Select ROI"
@@ -365,7 +365,7 @@ impl SpectrogramRoisTab {
                                         .roi_registry
                                         .get(tag)
                                         .map_or(tag.as_str(), |r| r.alias.as_str());
-                                    luracs_ui_kit::CraftSelect::option_value(
+                                    crate::gui::widgets::CraftSelect::option_value(
                                         ui,
                                         &mut calc.roi1,
                                         tag.clone(),
@@ -373,14 +373,14 @@ impl SpectrogramRoisTab {
                                     );
                                 }
                             });
-                            luracs_ui_kit::CraftSelect::new(
+                            crate::gui::widgets::CraftSelect::new(
                                 ("calc_op", &calc.label),
                                 calc.op.label(),
                             )
                             .width(metrics.clamp_em(3.5, 48.0, 72.0))
                             .show(ui, |ui| {
                                 for op in [CalcOp::Add, CalcOp::Sub, CalcOp::Div] {
-                                    luracs_ui_kit::CraftSelect::option_value(
+                                    crate::gui::widgets::CraftSelect::option_value(
                                         ui,
                                         &mut calc.op,
                                         op,
@@ -388,10 +388,10 @@ impl SpectrogramRoisTab {
                                     );
                                 }
                             });
-                            luracs_ui_kit::CraftSelect::new(("calc_sg2", &calc.label), &calc.sg2)
+                            crate::gui::widgets::CraftSelect::new(("calc_sg2", &calc.label), &calc.sg2)
                                 .show(ui, |ui| {
                                     for s in &sg_names {
-                                        luracs_ui_kit::CraftSelect::option_value(
+                                        crate::gui::widgets::CraftSelect::option_value(
                                             ui,
                                             &mut calc.sg2,
                                             s.clone(),
@@ -399,7 +399,7 @@ impl SpectrogramRoisTab {
                                         );
                                     }
                                 });
-                            luracs_ui_kit::CraftSelect::new(
+                            crate::gui::widgets::CraftSelect::new(
                                 ("calc_r2", &calc.label),
                                 if calc.roi2.is_empty() {
                                     "Select ROI"
@@ -413,7 +413,7 @@ impl SpectrogramRoisTab {
                                         .roi_registry
                                         .get(tag)
                                         .map_or(tag.as_str(), |r| r.alias.as_str());
-                                    luracs_ui_kit::CraftSelect::option_value(
+                                    crate::gui::widgets::CraftSelect::option_value(
                                         ui,
                                         &mut calc.roi2,
                                         tag.clone(),
@@ -464,7 +464,7 @@ impl SpectrogramRoisTab {
                                         .collect();
                                     let x: Vec<f64> =
                                         (0..len).map(|i| ((len - 1 - i) as f64) * dt).collect();
-                                    let calc_color = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx())
+                                    let calc_color = crate::theme_egui::tokens_from_ctx(ui.ctx())
                                         .colors
                                         .accent
                                         .accent;
@@ -551,7 +551,7 @@ mod tests {
         tab.on_counts_updated("Spectrogram_Alpha_Long", &Arc::new(counts));
         tab.add_calc_roi();
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 240.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -663,7 +663,7 @@ mod tests {
 
         let tab = SpectrogramRoisTab::new(ColorScheme::default());
         let mut harness =
-            Harness::builder()
+            Harness::builder().with_context_setup(crate::app::install_craft_runtime)
                 .with_accessibility_check(false)
                 .build_ui_state(
                     |ui,

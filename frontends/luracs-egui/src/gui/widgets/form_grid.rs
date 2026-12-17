@@ -94,7 +94,7 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     fn click_select_all(selected_count: usize, total_count: usize) -> Option<bool> {
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(200.0, 100.0))
             .build_ui_state(
                 move |ui, result: &mut Option<bool>| {
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn data_table_and_form_grid_render_cleanly() {
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (table_rendered, form_rendered): &mut (bool, bool)| {

@@ -3,14 +3,16 @@
 use std::path::Path;
 use std::time::Duration;
 
+use craft_ui_contract::contract::{Bind, Entry, Show as _};
+use craft_ui_widgets::choice::{Segmented as CraftSegmented, SegmentedLayout};
 use eframe::egui;
-use luracs_ui_kit::{Divider, IconButton, IconId, TabItem, TabStrip};
-use luracs_ui_kit::theme::tokens_from_ctx;
 use tokio::runtime::Handle;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::events::ConnectionCommand;
+use crate::gui::widgets::{Divider, IconButton, IconId};
 use crate::gui::{BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow};
+use crate::theme_egui::tokens_from_ctx;
 
 const BACKDROP_ALPHA: u8 = 120;
 const HUB_BODY_HEIGHT: f32 = 300.0;
@@ -183,11 +185,7 @@ impl ConnectionsHubState {
         // INVARIANT: Escape closes the hub only when neither the Drivers
         // delete-confirmation modal nor a foreground ROOT `ModalShell` is open
         // above it, so nested modals always dismiss one layer at a time.
-        if !interaction_blocked
-            && ui
-                .ctx()
-                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
+        if !interaction_blocked && crate::gui::chrome::consume_escape(ui.ctx()) {
             ctx_data.ble.cancel_scan();
             ctx_data.drivers.clear_pending_delete();
             self.close();
@@ -269,26 +267,23 @@ impl ConnectionsHubState {
                         });
                         ui.add_space(4.0);
 
-                        // 5-tab Craft TabStrip with vector icons and overflow support
-                        let tab_items: [TabItem; 5] = ConnectionTab::ALL.map(|tab| {
-                            TabItem::new(tab.label())
-                                .icon(Some(tab.icon()))
-                                .closable(false)
-                        });
-                        let active_idx = ConnectionTab::ALL
-                            .iter()
-                            .position(|t| *t == self.active_tab)
-                            .unwrap_or(0);
-                        let tab_out = TabStrip::new("connections_hub_tabs", &tab_items, active_idx)
-                            .show_grip(false)
-                            .focused(true)
-                            .interactive(!interaction_blocked)
-                            .show(ui);
-                        if let Some(sel_idx) = tab_out.selected
-                            && let Some(&tab) = ConnectionTab::ALL.get(sel_idx)
-                            && tab != self.active_tab
-                        {
-                            switched_tab = Some(tab);
+                        // 5-tab Craft segmented tab bar
+                        let tab_entries: [Entry<ConnectionTab>; 5] =
+                            ConnectionTab::ALL.map(|tab| Entry::new(tab, tab.label()));
+                        let mut current_tab = self.active_tab;
+                        let _tab_out = ui
+                            .add_enabled_ui(!interaction_blocked, |ui| {
+                                CraftSegmented::new(
+                                    "Connections",
+                                    Bind::bound(&mut current_tab),
+                                    &tab_entries,
+                                )
+                                .layout(SegmentedLayout::Wrap)
+                                .show(ui)
+                            })
+                            .inner;
+                        if current_tab != self.active_tab {
+                            switched_tab = Some(current_tab);
                         }
                         ui.add_space(6.0);
 
@@ -602,16 +597,16 @@ mod tests {
         let mut hub = ConnectionsHubState::new();
         hub.open_tab(ConnectionTab::Usb);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let tokens = luracs_ui_kit::theme::resolve_tokens(
-                        luracs_ui_kit::theme::Scheme::Flat,
-                        luracs_ui_kit::theme::Brightness::MediumDark,
+                    let tokens = crate::theme_egui::resolve_tokens(
+                        crate::theme_egui::Scheme::Flat,
+                        crate::theme_egui::Brightness::MediumDark,
                     );
-                    luracs_ui_kit::theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    crate::theme_egui::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                     st.hub.show(
                         ui,
                         ConnectionsHubContext {
@@ -679,7 +674,7 @@ mod tests {
         let mut hub = ConnectionsHubState::new();
         hub.open_tab(ConnectionTab::Usb);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(960.0, 680.0))
             .with_accessibility_check(false)
             .build_ui_state(

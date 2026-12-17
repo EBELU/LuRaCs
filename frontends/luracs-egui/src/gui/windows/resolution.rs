@@ -424,15 +424,15 @@ impl ResolutionWindow {
         do_calc: &mut bool,
     ) {
         self.render_peaks_table(ui, peaks);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            luracs_ui_kit::CraftSelect::new("res_instr_combo", &self.selected_instrument).show(
+            crate::gui::widgets::CraftSelect::new("res_instr_combo", &self.selected_instrument).show(
                 ui,
                 |ui| {
                     for k in instruments {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.selected_instrument,
                             k.clone(),
@@ -701,7 +701,7 @@ mod tests {
             let mut win = ResolutionWindow::new(None);
             win.result_text = "R(E) = 1.8000/SQRT(E)   R² = 0.9999".into();
 
-            let mut harness = Harness::builder()
+            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
                 .with_size(egui::vec2(width, height))
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -823,7 +823,7 @@ mod tests {
             .add_instrument(luracs_core::Instrument::Unique(u))
             .unwrap();
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
             |ui, (w, sm, io, closed): &mut (ResolutionWindow, SpectrumManager, IoManager, bool)| {

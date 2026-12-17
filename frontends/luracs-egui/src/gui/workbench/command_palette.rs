@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use luracs_core::command_registry::{AvailabilityContext, CommandCategory, CommandRegistry};
-use luracs_ui_kit::{Badge, BadgeTone, Divider, IconId, paint_icon};
-use luracs_ui_kit::theme::tokens_from_ctx;
+use crate::gui::widgets::{Badge, BadgeTone, Divider, IconId, paint_icon};
+use crate::theme_egui::tokens_from_ctx;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
@@ -298,7 +298,7 @@ impl CommandPaletteState {
         // must retain keyboard and Escape precedence).
         let mut selection_changed = false;
         if !blocked_by_modal {
-            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            if crate::gui::chrome::consume_escape(ctx) {
                 self.close();
                 return None;
             }
@@ -594,7 +594,7 @@ mod tests {
         palette.open();
         assert!(palette.is_open());
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1000.0, 700.0))
             .with_accessibility_check(false)
             .build_ui_state(

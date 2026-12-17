@@ -258,7 +258,7 @@ mod tests {
 
         // 1. DocumentationWindow: ViewportShell::Resizable (Escape closes) + Split::horizontal sidebar
         let doc_dir = dir.clone();
-        let mut doc_harness = Harness::builder()
+        let mut doc_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(860.0, 620.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -290,7 +290,7 @@ mod tests {
         );
 
         // 2. BibliographyWindow: ViewportShell::Resizable (Escape closes)
-        let mut bib_harness = Harness::builder()
+        let mut bib_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(860.0, 620.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -343,7 +343,7 @@ mod tests {
 
         // 1. DocumentationWindow
         let doc_dir = dir.clone();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, win: &mut DocumentationWindow| {
@@ -376,7 +376,7 @@ mod tests {
         assert!(bib.cached_content.contains("Could not load"));
         bib.loaded_path = None;
 
-        let mut bib_harness = Harness::builder()
+        let mut bib_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, win: &mut BibliographyWindow| {

@@ -1,15 +1,16 @@
-//! [`luracs_ui_kit::dock::DockTabViewer`] bridging [`PanelId`] tabs to `LuRaCs` screens and dock panels.
+//! [`craft_ui_panels::docking::DockPanels`] bridging [`PanelId`] tabs to `LuRaCs` screens and dock panels.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use craft_behavior::dock::Permissions;
+use craft_ui_contract::contract::{BodyCx, PlainData};
+use craft_ui_panels::docking::{DockPanels, PanelSpec, PanelSpecs};
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_core::AppCore;
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::WrappedSpectrogramData;
-use luracs_ui_kit::IconId;
-use luracs_ui_kit::dock::DockTabViewer;
 
 use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
@@ -29,7 +30,31 @@ pub struct DockModalState {
     pub active_modal_panel: Option<PanelId>,
 }
 
-/// [`DockTabViewer`] rendering all `LuRaCs` workbench panels.
+/// [`PanelSpecs`] model supplying panel titles, vector icons, `host_body` flags, and lock permissions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PlainData)]
+pub struct WorkbenchPanelSpecs {
+    /// `true` when the active workspace preset is locked (SI Mode).
+    pub locked: bool,
+}
+
+impl PanelSpecs<PanelId> for WorkbenchPanelSpecs {
+    fn spec(&self, panel: &PanelId) -> PanelSpec {
+        let mut spec = PanelSpec::new(panel.title());
+        spec.icon = Some(panel.icon().spec());
+        spec.host_body = true;
+        spec
+    }
+
+    fn permissions(&self, _panel: &PanelId) -> Permissions {
+        if self.locked {
+            Permissions::PROTECTED
+        } else {
+            Permissions::ALL
+        }
+    }
+}
+
+/// [`DockPanels`] rendering all `LuRaCs` workbench panels.
 pub struct WorkbenchTabViewer<'a> {
     /// Core managers, settings, theme registry, and log buffer.
     pub core: &'a AppCore,
@@ -117,22 +142,8 @@ impl DockModalState {
     }
 }
 
-impl DockTabViewer for WorkbenchTabViewer<'_> {
-    type Tab = PanelId;
-
-    fn closable(&self, tab: &Self::Tab) -> bool {
-        !self.locked && tab.closable()
-    }
-
-    fn icon(&mut self, tab: &Self::Tab) -> Option<IconId> {
-        Some(tab.icon())
-    }
-
-    fn title(&mut self, tab: &Self::Tab) -> String {
-        tab.title().to_owned()
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
+    fn body(&mut self, tab: &PanelId, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
         self.panel_rects.insert(*tab, ui.max_rect());
 
         let enabled = !self.modals.is_panel_blocked(*tab);
@@ -391,13 +402,14 @@ mod tests {
     struct TempDirGuard(PathBuf);
 
     #[test]
-    fn analysis_preset_inspector_collapses_to_icon_strip_and_focus_or_open_reveals_it() {
+    fn analysis_preset_inspector_closes_and_focus_or_open_reveals_it() {
         let dir = TempDirGuard::new("analysis_collapse_inspector");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
+            .with_context_setup(crate::app::install_craft_runtime)
             .build_ui_state(
                 |ui, app: &mut EguiApp| {
                     ui.ctx()
@@ -408,16 +420,6 @@ mod tests {
             );
         harness.run();
 
-        let dock = &harness.state().gui.workbench.active_preset().dock_state;
-        assert!(
-            !dock.has_collapsible_left(),
-            "Analysis main Spectrum+Bottom column must not be collapsible"
-        );
-        assert!(
-            dock.has_collapsible_right(),
-            "Analysis right Inspector column must be collapsible"
-        );
-
         let spec_before = harness
             .state()
             .gui
@@ -426,50 +428,36 @@ mod tests {
             .copied()
             .expect("Spectrum rendered");
 
-        // Collapse right Inspector pane via the tab strip button.
-        harness.get_by_label("Collapse right panel").click();
-        harness.run();
+        // Closing the Inspector expands Spectrum across the reclaimed width.
         assert!(
             harness
-                .state()
+                .state_mut()
                 .gui
                 .workbench
-                .active_preset()
-                .dock_state
-                .collapsed_right,
-            "Clicking Collapse right panel must set collapsed_right = true"
+                .remove_tab(PanelId::Inspector)
         );
+        harness.run();
         let spec_after = harness
             .state()
             .gui
             .last_panel_rects
             .get(&PanelId::Spectrum)
             .copied()
-            .expect("Spectrum rendered after collapse");
+            .expect("Spectrum rendered after closing Inspector");
         assert!(
             spec_after.width() > spec_before.width() + 100.0,
-            "Collapsing Inspector must expand Spectrum width ({} -> {})",
+            "Closing Inspector must expand Spectrum width ({} -> {})",
             spec_before.width(),
             spec_after.width()
         );
 
-        // focus_or_open(PanelId::Inspector) must automatically expand the collapsed right branch.
+        // focus_or_open(PanelId::Inspector) reopens and renders Inspector visibly.
         harness
             .state_mut()
             .gui
             .workbench
             .focus_or_open(PanelId::Inspector);
         harness.run();
-        assert!(
-            !harness
-                .state()
-                .gui
-                .workbench
-                .active_preset()
-                .dock_state
-                .collapsed_right,
-            "focus_or_open(Inspector) must expand collapsed right branch"
-        );
         let insp_rect = harness
             .state()
             .gui
@@ -521,7 +509,7 @@ mod tests {
         let dir = TempDirGuard::new("footer_close_lock");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -579,7 +567,7 @@ mod tests {
         let dir = TempDirGuard::new("menu_routing");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -674,7 +662,7 @@ mod tests {
             let dir = TempDirGuard::new(&format!("promoted_{size_label}"));
             let app = make_headless_app(&dir.0);
 
-            let mut harness = Harness::builder()
+            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
                 .with_size(size)
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -714,7 +702,7 @@ mod tests {
         let dir = TempDirGuard::new("promoted_modals");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(

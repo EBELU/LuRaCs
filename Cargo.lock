@@ -4246,6 +4246,7 @@ name = "luracs-egui"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "craft-behavior",
  "craft-color-ui",
  "craft-dialogs",
  "craft-keymap",
@@ -4255,6 +4256,9 @@ dependencies = [
  "craft-theme-editor",
  "craft-theme-store",
  "craft-ui-contract",
+ "craft-ui-panels",
+ "craft-ui-patterns",
+ "craft-ui-shell",
  "craft-ui-widgets",
  "craft-window",
  "eframe",
@@ -4268,7 +4272,6 @@ dependencies = [
  "luracs-headless",
  "luracs-io",
  "luracs-numerics",
- "luracs-ui-kit",
  "ndarray",
  "ndarray-npy",
  "nucleo-matcher",
@@ -4345,17 +4348,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "zip",
-]
-
-[[package]]
-name = "luracs-ui-kit"
-version = "0.1.0"
-dependencies = [
- "craft-theme",
- "egui",
- "egui_kittest",
- "serde",
- "serde_json",
 ]
 
 [[package]]

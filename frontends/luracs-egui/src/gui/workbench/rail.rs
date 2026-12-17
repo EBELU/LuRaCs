@@ -1,10 +1,12 @@
 //! Slim 40 px vertical Craft Activity Rail along the left edge of the workbench.
 
 use eframe::egui;
-use luracs_ui_kit::{IconId, RailItem, ToolRail};
+
+use crate::gui::widgets::{IconButton, IconId};
+use crate::theme_egui::tokens_from_ctx;
 
 /// Fixed width of the left Activity Rail in logical pixels.
-pub const ACTIVITY_RAIL_WIDTH: f32 = ToolRail::DEFAULT_WIDTH;
+pub const ACTIVITY_RAIL_WIDTH: f32 = 40.0;
 
 /// Active/open indicators consumed by [`render_activity_rail`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -23,7 +25,7 @@ pub struct RailViewState {
     pub locked: bool,
 }
 
-/// Renders the Craft vertical [`ToolRail`] with crisp vector icons
+/// Renders the Craft vertical activity rail with crisp vector icons
 /// (`Library`, `Detectors`, `Docs` at top; `SiMode`, `Settings` at bottom).
 /// Emits canonical [`CommandRegistry`](luracs_core::command_registry::CommandRegistry) IDs,
 /// and returns an empty list while drawing nothing when `state.locked` is `true` (SI mode).
@@ -32,40 +34,79 @@ pub fn render_activity_rail(ui: &mut egui::Ui, state: &RailViewState) -> Vec<&'s
         return Vec::new();
     }
 
-    let top_items = [
-        RailItem::new("panel.data_library.focus", IconId::Library, "Data Library")
-            .active(state.data_library_open),
-        RailItem::new("panel.detectors.focus", IconId::Crosshair, "Detectors")
-            .active(state.detectors_open),
-        RailItem::new("help.documentation.open", IconId::Docs, "Documentation")
-            .active(state.documentation_open),
+    let tokens = tokens_from_ctx(ui.ctx());
+    let rail_width = tokens.size.rail_width;
+    let top_items: [(&'static str, IconId, &'static str, bool); 3] = [
+        (
+            "panel.data_library.focus",
+            IconId::Library,
+            "Data Library",
+            state.data_library_open,
+        ),
+        (
+            "panel.detectors.focus",
+            IconId::Crosshair,
+            "Detectors",
+            state.detectors_open,
+        ),
+        (
+            "help.documentation.open",
+            IconId::Docs,
+            "Documentation",
+            state.documentation_open,
+        ),
     ];
-    let bottom_items = [
-        RailItem::new("options.si_mode.toggle", IconId::Focus, "Toggle SI Mode")
-            .active(state.si_mode),
-        RailItem::new("options.settings.open", IconId::Settings, "Settings")
-            .active(state.settings_open),
+    let bottom_items: [(&'static str, IconId, &'static str, bool); 2] = [
+        (
+            "options.si_mode.toggle",
+            IconId::Focus,
+            "Toggle SI Mode",
+            state.si_mode,
+        ),
+        (
+            "options.settings.open",
+            IconId::Settings,
+            "Settings",
+            state.settings_open,
+        ),
     ];
-
-    let rail_width = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).size.rail_width;
-    let out = ToolRail::new("luracs_activity_rail", &top_items, &bottom_items)
-        .width(rail_width)
-        .show(ui);
 
     let mut actions = Vec::new();
-    if let Some(id) = out.clicked.as_deref() {
-        let cmd_id = match id {
-            "panel.data_library.focus" => Some("panel.data_library.focus"),
-            "panel.detectors.focus" => Some("panel.detectors.focus"),
-            "help.documentation.open" => Some("help.documentation.open"),
-            "options.si_mode.toggle" => Some("options.si_mode.toggle"),
-            "options.settings.open" => Some("options.settings.open"),
-            _ => None,
-        };
-        if let Some(cmd) = cmd_id {
-            actions.push(cmd);
-        }
-    }
+    let frame = egui::Frame::NONE
+        .fill(tokens.colors.surface.chrome)
+        .inner_margin(egui::Margin::symmetric(4, 6));
+    frame.show(ui, |ui| {
+        ui.set_min_width(rail_width - 8.0);
+        ui.set_min_height(ui.available_height());
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = tokens.size.gap_sm;
+            for (cmd, icon, tooltip, active) in top_items {
+                if IconButton::new(icon)
+                    .active(active)
+                    .size(30.0)
+                    .tooltip(tooltip)
+                    .show(ui)
+                    .clicked()
+                {
+                    actions.push(cmd);
+                }
+            }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.y = tokens.size.gap_sm;
+                for (cmd, icon, tooltip, active) in bottom_items.into_iter().rev() {
+                    if IconButton::new(icon)
+                        .active(active)
+                        .size(30.0)
+                        .tooltip(tooltip)
+                        .show(ui)
+                        .clicked()
+                    {
+                        actions.push(cmd);
+                    }
+                }
+            });
+        });
+    });
 
     actions
 }
@@ -84,9 +125,10 @@ mod tests {
             actions: Vec<&'static str>,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
+            .with_context_setup(crate::app::install_craft_runtime)
             .build_ui_state(
                 |ui, st: &mut State| {
                     if !st.view.locked {
@@ -131,7 +173,7 @@ mod tests {
         assert!(harness.query_by_label("Detectors").is_none());
         assert!(harness.query_by_label("Settings").is_none());
 
-        let mut locked_harness = Harness::builder()
+        let mut locked_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(200.0, 200.0))
             .with_accessibility_check(false)
             .build_ui_state(

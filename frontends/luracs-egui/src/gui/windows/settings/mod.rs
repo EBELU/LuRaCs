@@ -123,7 +123,7 @@ pub enum SettingsNavSelection {
 /// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
 /// truncation with hover tooltip.
 fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let enabled = ui.is_enabled();
     let height = ui
         .spacing()
@@ -886,7 +886,7 @@ impl SettingsDialog {
         }
 
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
         let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
         let active_nav = self.selected_nav.clone();
         let mut next_nav: Option<SettingsNavSelection> = None;
@@ -934,7 +934,7 @@ impl SettingsDialog {
                             }
 
                             ui.add_space(8.0);
-                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            crate::gui::widgets::Divider::horizontal().show(ui);
                             ui.add_space(6.0);
                             ui.label(
                                 egui::RichText::new("CONNECTED DETECTORS")

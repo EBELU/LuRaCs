@@ -8,7 +8,7 @@ use luracs_core::theme::ThemeRegistry;
 #[test]
 fn os_close_reverts_active_live_preview_after_discard_confirmation() {
     use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_kit::theme::{Scheme, tokens_from_ctx};
+    use crate::theme_egui::{Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_os_close_revert_{}",
@@ -27,7 +27,7 @@ fn os_close_reverts_active_live_preview_after_discard_confirmation() {
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(720.0, 560.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -108,7 +108,7 @@ fn repeated_os_close_while_dirty_does_not_push_duplicate_discard_modal() {
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(720.0, 560.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -189,7 +189,7 @@ fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
         modal_stack: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(720.0, 560.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -264,7 +264,7 @@ fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
 #[test]
 fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
     use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_kit::theme::{Brightness, Density, Scheme, tokens_from_ctx};
+    use crate::theme_egui::{Brightness, Density, Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_craft_stage_{}",
@@ -283,7 +283,7 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(720.0, 560.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -498,7 +498,7 @@ fn settings_layouts_section_displays_path_and_emits_actions() {
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(720.0, 560.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -580,7 +580,7 @@ fn settings_layouts_section_displays_path_and_emits_actions() {
 
 #[test]
 fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
-    use luracs_ui_kit::theme::{Density, tokens_from_ctx};
+    use crate::theme_egui::{Density, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_density_{}",
@@ -597,7 +597,7 @@ fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(820.0, 620.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -702,7 +702,7 @@ fn test_settings_dialog_kittest_sections_and_helpers() {
 
     let registry = ThemeRegistry::with_builtins();
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, (dlg, reg): &mut (SettingsDialog, ThemeRegistry)| {
@@ -728,9 +728,9 @@ fn test_settings_dialog_kittest_sections_and_helpers() {
     harness.run();
     assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Brush);
 
-    luracs_ui_kit::theme::apply_tokens_to_ctx(
+    crate::theme_egui::apply_tokens_to_ctx(
         &harness.ctx,
-        &luracs_ui_kit::theme::tokens_from_ctx(&harness.ctx),
+        &crate::theme_egui::tokens_from_ctx(&harness.ctx),
         16.0,
     );
     drop(std::fs::remove_dir_all(&dir));
@@ -753,7 +753,7 @@ fn test_settings_dialog_shortcuts_editor_filter_capture_conflict_cancel_and_appl
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(860.0, 640.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1000,7 +1000,7 @@ fn test_settings_dialog_two_pane_connected_detectors_isolation_and_disconnect() 
     dlg.selected_nav = SettingsNavSelection::Detector("DigiA".into());
     let reg = ThemeRegistry::with_builtins();
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(660.0, 520.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1087,14 +1087,14 @@ fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(800.0, 600.0))
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut State| {
-                luracs_ui_kit::theme::apply_tokens_to_ctx(
+                crate::theme_egui::apply_tokens_to_ctx(
                     ui.ctx(),
-                    &luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()),
+                    &crate::theme_egui::tokens_from_ctx(ui.ctx()),
                     24.0,
                 );
                 let tm = st.app.core.theme_manager().unwrap();
@@ -1158,7 +1158,7 @@ fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
 #[test]
 fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply() {
     use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_kit::theme::{Brightness, tokens_from_ctx};
+    use crate::theme_egui::{Brightness, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_reselect_tone_{}",
@@ -1181,7 +1181,7 @@ fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply()
         modals: Vec<Modal>,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(720.0, 560.0))
         .with_max_steps(10)
         .with_accessibility_check(false)

@@ -110,12 +110,12 @@ impl SerialGpsWindow {
             ui.end_row();
 
             ui.label("Baud Rate:");
-            luracs_ui_kit::CraftSelect::new("serial_gps_baud", self.baud_rate.to_string()).show(
+            crate::gui::widgets::CraftSelect::new("serial_gps_baud", self.baud_rate.to_string()).show(
                 ui,
                 |ui| {
                     for baud in BAUD_RATES {
                         let label = baud.to_string();
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.baud_rate,
                             baud,

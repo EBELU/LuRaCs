@@ -934,7 +934,7 @@ impl DataLibraryWindow {
             self.status_message = None;
         }
 
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         match self.active_tab {
             DataLibraryTab::Spectrum => self

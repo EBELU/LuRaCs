@@ -223,7 +223,7 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
     if status.text.is_empty() {
         return;
     }
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let color = match status.level {
         StatusLevel::Info => tokens.colors.status.info,
         StatusLevel::Warning => tokens.colors.status.warning,
@@ -235,6 +235,25 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
             .sense(egui::Sense::hover()),
     );
     response.on_hover_text(status.text);
+}
+
+/// Consumes a non-repeating `Escape` key press once per pass, bridging both raw `egui`
+/// input and `craft-ui-contract`'s input filter.
+pub fn consume_escape(ctx: &egui::Context) -> bool {
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return true;
+    }
+    if craft_ui_contract::runtime::keys::escape_places(ctx).is_empty() {
+        return false;
+    }
+    let pass_nr = ctx.cumulative_pass_nr();
+    let id = egui::Id::unique("luracs_chrome_escape_consumed_pass");
+    let already_consumed = ctx.data(|d| d.get_temp::<u64>(id) == Some(pass_nr));
+    if already_consumed {
+        return false;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, pass_nr));
+    true
 }
 
 const fn sanitize_dim(value: f32) -> f32 {
@@ -302,7 +321,7 @@ impl<'a> ModalShell<'a> {
     ) -> ModalOutcome {
         let ctx = ui.ctx();
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ctx);
+        let tokens = crate::theme_egui::tokens_from_ctx(ctx);
 
         let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
             .max(MIN_MODAL_WIDTH)
@@ -310,52 +329,118 @@ impl<'a> ModalShell<'a> {
         let max_h = (viewport_rect.height() - MODAL_VIEWPORT_MARGIN).max(MIN_MODAL_HEIGHT);
 
         let mut outcome = ModalOutcome::None;
-        let mut open = true;
 
-        let dialog_out = luracs_ui_kit::CraftDialog::new((self.id, "modal_dialog"), self.title)
-            .default_size(egui::vec2(max_w, max_h))
-            .min_size(egui::vec2(MIN_MODAL_WIDTH, MIN_MODAL_HEIGHT))
-            .max_size(egui::vec2(max_w, max_h))
-            .closable(true)
-            .close_on_backdrop(false)
-            .close_on_escape(true)
-            .confirm_on_enter(!self.destructive)
-            .auto_height(true)
-            .show(ctx, &mut open, body, |ui| {
-                render_footer_bar(ui, footer_left, |ui| {
-                    if let Some(cancel) = self.cancel_label {
-                        let cancel_button = egui::Button::new(
-                            egui::RichText::new(cancel).color(tokens.colors.text.primary),
-                        )
-                        .fill(tokens.colors.surface.button);
-                        if ui.add(cancel_button).clicked() {
-                            outcome = ModalOutcome::Cancelled;
-                        }
-                    }
+        // Keyboard shortcuts: Escape cancels; Enter confirms non-destructive modals.
+        let escape_pressed = consume_escape(ctx);
+        let enter_pressed = !self.destructive
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
 
-                    let primary_button = if self.destructive {
-                        egui::Button::new(
-                            egui::RichText::new(self.primary_label)
-                                .color(tokens.colors.text.on_accent),
-                        )
-                        .fill(tokens.colors.status.error)
-                    } else {
-                        egui::Button::new(
-                            egui::RichText::new(self.primary_label)
-                                .color(tokens.colors.text.on_accent),
-                        )
-                        .fill(tokens.colors.accent.accent)
-                    };
-                    if ui.add(primary_button).clicked() {
-                        outcome = ModalOutcome::Confirmed;
-                    }
-                });
+        // Click-blocking dimmed backdrop.
+        egui::Area::new(egui::Id::unique((self.id, "modal_backdrop")))
+            .order(egui::Order::Foreground)
+            .fixed_pos(viewport_rect.min)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(120),
+                );
             });
 
+        let cr = egui::CornerRadius::same(
+            tokens
+                .shape
+                .floating_radius
+                .round()
+                .clamp(0.0, 255.0) as u8,
+        );
+        let frame = egui::Frame::NONE
+            .fill(tokens.colors.surface.panel)
+            .stroke(egui::Stroke::new(
+                tokens.shape.stroke_width,
+                tokens.colors.line.border,
+            ))
+            .corner_radius(cr)
+            .inner_margin(egui::Margin::same(tokens.size.pad_md as i8));
+
+        let dialog_area = egui::Area::new(egui::Id::unique((self.id, "modal_dialog")))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                ui.set_min_width(MIN_MODAL_WIDTH);
+                ui.set_max_width(max_w);
+                ui.set_max_height(max_h);
+                frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading(self.title);
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if crate::gui::widgets::IconButton::new(
+                                    crate::gui::widgets::IconId::Close,
+                                )
+                                .size(24.0)
+                                .tooltip("Close")
+                                .show(ui)
+                                .clicked()
+                                {
+                                    outcome = ModalOutcome::Cancelled;
+                                }
+                            },
+                        );
+                    });
+                    crate::gui::widgets::Divider::horizontal().show(ui);
+                    ui.add_space(4.0);
+
+                    let body_max_h = (max_h - 110.0).max(60.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt((self.id, "modal_body_scroll"))
+                        .max_height(body_max_h)
+                        .show(ui, body);
+
+                    ui.add_space(6.0);
+                    crate::gui::widgets::Divider::horizontal().show(ui);
+                    ui.add_space(4.0);
+
+                    render_footer_bar(ui, footer_left, |ui| {
+                        if let Some(cancel) = self.cancel_label {
+                            let cancel_button = egui::Button::new(
+                                egui::RichText::new(cancel).color(tokens.colors.text.primary),
+                            )
+                            .fill(tokens.colors.surface.button);
+                            if ui.add(cancel_button).clicked() {
+                                outcome = ModalOutcome::Cancelled;
+                            }
+                        }
+
+                        let primary_button = if self.destructive {
+                            egui::Button::new(
+                                egui::RichText::new(self.primary_label)
+                                    .color(tokens.colors.text.on_accent),
+                            )
+                            .fill(tokens.colors.status.error)
+                        } else {
+                            egui::Button::new(
+                                egui::RichText::new(self.primary_label)
+                                    .color(tokens.colors.text.on_accent),
+                            )
+                            .fill(tokens.colors.accent.accent)
+                        };
+                        if ui.add(primary_button).clicked() {
+                            outcome = ModalOutcome::Confirmed;
+                        }
+                    });
+                });
+            });
+        ctx.move_to_top(dialog_area.response.layer_id);
+
         if outcome == ModalOutcome::None {
-            if dialog_out.closed {
+            if escape_pressed {
                 outcome = ModalOutcome::Cancelled;
-            } else if dialog_out.confirmed {
+            } else if enter_pressed {
                 outcome = ModalOutcome::Confirmed;
             }
         }
@@ -511,7 +596,7 @@ impl<'a> ViewportShell<'a> {
                 // and no unsaved changes exist; otherwise the modal or dirty-guard owns Escape.
                 if !self.modal_open
                     && !self.dirty
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    && consume_escape(ui.ctx())
                 {
                     outcome.close_requested = true;
                 }
@@ -613,7 +698,7 @@ mod tests {
             confirm_btn: egui::Rect,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(480.0, 140.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -674,7 +759,7 @@ mod tests {
             apply_btn: egui::Rect,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(220.0, 140.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -734,7 +819,7 @@ mod tests {
 
     #[test]
     fn modal_shell_backdrop_click_keeps_modal_buttons_clickable() {
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -785,7 +870,7 @@ mod tests {
 
     #[test]
     fn modal_shell_destructive_ignores_enter() {
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -826,7 +911,7 @@ mod tests {
 
     #[test]
     fn modal_shell_escape_cancels_and_enter_confirms_non_destructive() {
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -865,7 +950,7 @@ mod tests {
             outcome: ViewportOutcome,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -933,7 +1018,7 @@ mod tests {
             close_requested: bool,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -950,11 +1035,7 @@ mod tests {
                         ui,
                         |ui| {
                             ui.label("Body");
-                            if state.popup_open
-                                && ui.input_mut(|i| {
-                                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                                })
-                            {
+                            if state.popup_open && consume_escape(ui.ctx()) {
                                 state.popup_open = false;
                             }
                         },

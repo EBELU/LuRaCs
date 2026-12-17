@@ -506,14 +506,14 @@ impl SpectrogramScreen {
             Split::horizontal("spectrogram_main_split")
                 .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+                    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
                     egui::Frame::NONE
                         .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                         .show(ui, |ui| {
                             let (screen, cmds) = &mut *state_cell.borrow_mut();
                             screen.render_controls(spectrogram_manager, cmds, devices, ui);
                             ui.add_space(tokens.size.gap_xs);
-                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            crate::gui::widgets::Divider::horizontal().show(ui);
                             ui.add_space(tokens.size.gap_xs);
                             screen.render_info_pane(spectrogram_data, ui);
                             // Save/restore per-spectrogram LUT state after any selection change in controls.
@@ -668,7 +668,7 @@ impl SpectrogramScreen {
             }
         });
 
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         // Spectrogram selector
         let available: Vec<String> = spectrogram_manager
@@ -680,11 +680,11 @@ impl SpectrogramScreen {
             .selected_spectrogram
             .clone()
             .unwrap_or_else(|| "(none)".into());
-        luracs_ui_kit::CraftSelect::new("spectrogram_selection", current_label)
+        crate::gui::widgets::CraftSelect::new("spectrogram_selection", current_label)
             .width(ui.available_width().max(120.0))
             .show(ui, |ui| {
                 for name in &available {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.selected_spectrogram,
                         Some(name.clone()),
@@ -693,7 +693,7 @@ impl SpectrogramScreen {
                 }
             });
 
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         // Stop / Resume / menu
         ui.horizontal(|ui| {
@@ -736,10 +736,10 @@ impl SpectrogramScreen {
                 if ui.button("Accumulated to Spectrum").clicked() {
                     self.begin_export(false);
                 }
-                luracs_ui_kit::Divider::horizontal().show(ui);
+                crate::gui::widgets::Divider::horizontal().show(ui);
                 ui.checkbox(&mut self.show_break_lines, "Show Break Lines");
                 ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
-                luracs_ui_kit::Divider::horizontal().show(ui);
+                crate::gui::widgets::Divider::horizontal().show(ui);
                 if ui.button("Add ROI").clicked() {
                     self.add_roi_dialog = Some(AddRoiDialogState::default());
                 }

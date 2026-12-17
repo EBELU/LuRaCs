@@ -413,7 +413,7 @@ impl SpectrumRoisTab {
         self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
         ui.add_enabled_ui(!self.info_open, |ui| {
             self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
-            luracs_ui_kit::Divider::horizontal().show(ui);
+            crate::gui::widgets::Divider::horizontal().show(ui);
             self.render_roi_table(ui, spectrum_manager, roi_manager);
         });
 
@@ -445,14 +445,14 @@ impl SpectrumRoisTab {
 
                 let mut copy_clicked = false;
                 toolbar(ui, |ui| {
-                    luracs_ui_kit::CraftSelect::new("roi_info_combo", selected_label)
+                    crate::gui::widgets::CraftSelect::new("roi_info_combo", selected_label)
                         .width(180.0)
                         .show(ui, |ui| {
                             for tag in &tags {
                                 let label = roi_manager
                                     .get_roi(tag)
                                     .map_or_else(|| tag.clone(), |r| r.alias.clone());
-                                luracs_ui_kit::CraftSelect::option_value(
+                                crate::gui::widgets::CraftSelect::option_value(
                                     ui,
                                     &mut self.info_selected_tag,
                                     tag.clone(),
@@ -471,7 +471,7 @@ impl SpectrumRoisTab {
                     ui.ctx().copy_text(text.clone());
                 }
 
-                luracs_ui_kit::Divider::horizontal().show(ui);
+                crate::gui::widgets::Divider::horizontal().show(ui);
 
                 egui::ScrollArea::both()
                     .id_salt("roi_info_text_scroll")
@@ -495,7 +495,7 @@ impl SpectrumRoisTab {
     ) {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
         if rows.is_empty() {
-            let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No ROIs.").color(tokens.colors.text.muted));
             });
@@ -550,7 +550,7 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(
                 tokens.size.pad_sm as i8,
@@ -656,7 +656,7 @@ mod tests {
         let tag = rm.add_roi(roi);
         rm.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -724,7 +724,7 @@ mod tests {
         .unwrap();
 
         let roi_mgr = luracs_core::RoiManager::new();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui,

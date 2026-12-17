@@ -10,23 +10,28 @@ pub mod viewer;
 
 use std::path::{Path, PathBuf};
 
-use luracs_ui_kit::dock::{DockWorkspace, LeafId};
+use craft_behavior::dock::Workspace;
+use craft_ui_contract::contract::Tracked;
 
 pub use command_palette::{CommandPaletteState, PaletteCommand};
 pub use connections_hub::{
     ConnectionTab, ConnectionsHubContext, ConnectionsHubOutcome, ConnectionsHubState,
 };
 pub use inspector::{InspectorContext, SelectionContext, render_inspector};
-pub use layouts::{CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset};
+pub use layouts::{
+    CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset, workspace_find_anchor,
+    workspace_focus_or_open, workspace_is_panel_active, workspace_is_panel_open, workspace_panels,
+    workspace_remove_panel,
+};
 pub use rail::{ACTIVITY_RAIL_WIDTH, RailViewState, render_activity_rail};
 pub use ribbon::{
     RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, render_menu_bar,
     render_options_bar, render_status_strip,
 };
-pub use viewer::{DockModalState, WorkbenchTabViewer};
+pub use viewer::{DockModalState, WorkbenchPanelSpecs, WorkbenchTabViewer};
 
 /// Runtime workbench state owning the active [`LayoutStore`] and persistence lifecycle.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct WorkbenchState {
     /// Active and user-saved workspace presets persisted in `layouts.json`.
     pub store: LayoutStore,
@@ -36,15 +41,18 @@ pub struct WorkbenchState {
     pub pre_si_preset_id: Option<String>,
     /// Currently inspected entity driving [`PanelId::Inspector`].
     pub selection: SelectionContext,
+    /// Panel currently holding focus in the active dock area.
+    pub focused_panel: Option<PanelId>,
+    /// Tracked [`WorkbenchPanelSpecs`] shared with `craft_ui_patterns::patterns::dock::DockArea`.
+    pub panel_specs: Tracked<WorkbenchPanelSpecs>,
     /// `true` when the dock tree or preset list has unsaved changes.
     pub dirty: bool,
 }
 
-/// Returns `true` if `panel` is currently the active tab of its leaf or floating group
-/// in `dock_state`.
+/// Returns `true` if `panel` is currently the active tab of its group in `dock_state`.
 #[must_use]
-pub fn is_panel_active_in_dock(dock_state: &DockWorkspace<PanelId>, panel: PanelId) -> bool {
-    dock_state.is_panel_active(&panel)
+pub fn is_panel_active_in_dock(dock_state: &Workspace<PanelId>, panel: PanelId) -> bool {
+    workspace_is_panel_active(dock_state, panel)
 }
 
 impl WorkbenchState {
@@ -86,38 +94,32 @@ impl WorkbenchState {
         self.save_if_dirty();
     }
 
-    /// Returns the first leaf ID in the active dock tree containing any panel in `candidates`.
+    /// Returns the first open panel in `candidates` found in the active dock tree, usable as an anchor.
     #[must_use]
-    pub fn find_first_leaf_with_any(&self, candidates: &[PanelId]) -> Option<LeafId> {
-        self.store
-            .active_preset()
-            .dock_state
-            .find_first_leaf_with_any(candidates)
+    pub fn find_first_leaf_with_any(&self, candidates: &[PanelId]) -> Option<PanelId> {
+        workspace_find_anchor(&self.store.active_preset().dock_state, candidates)
     }
 
-    /// Focuses `panel` if already open, or appends it to the focused (or first) leaf
+    /// Focuses `panel` if already open, or appends it to the focused (or first) group
     /// when the active preset is unlocked.
     pub fn focus_or_open(&mut self, panel: PanelId) {
-        let preset = self.store.active_preset_mut();
-        if !preset.dock_state.is_panel_open(&panel) && preset.locked {
-            return;
-        }
-        if preset.dock_state.focus_or_open(panel) {
-            self.dirty = true;
-        }
+        let anchor = self.focused_panel;
+        self.focus_or_open_in_leaf(panel, anchor);
     }
 
-    /// Focuses `panel` if already open, or appends it to `preferred_leaf` (falling back
-    /// to focused/first leaf) when unlocked.
-    pub(crate) fn focus_or_open_in_leaf(&mut self, panel: PanelId, preferred_leaf: Option<LeafId>) {
+    /// Focuses `panel` if already open, or appends it beside `preferred_anchor` (falling back
+    /// to first active panel) when unlocked.
+    pub(crate) fn focus_or_open_in_leaf(
+        &mut self,
+        panel: PanelId,
+        preferred_anchor: Option<PanelId>,
+    ) {
         let preset = self.store.active_preset_mut();
-        if !preset.dock_state.is_panel_open(&panel) && preset.locked {
+        if !workspace_is_panel_open(&preset.dock_state, panel) && preset.locked {
             return;
         }
-        if preset
-            .dock_state
-            .focus_or_open_in_leaf(panel, preferred_leaf)
-        {
+        if workspace_focus_or_open(&mut preset.dock_state, panel, preferred_anchor) {
+            self.focused_panel = Some(panel);
             self.dirty = true;
         }
     }
@@ -125,7 +127,16 @@ impl WorkbenchState {
     /// Returns the currently focused tab's [`PanelId`], if any.
     #[must_use]
     pub fn focused_tab(&self) -> Option<PanelId> {
-        self.store.active_preset().dock_state.focused_tab().copied()
+        let ws = &self.store.active_preset().dock_state;
+        self.focused_panel
+            .filter(|p| workspace_is_panel_open(ws, *p))
+            .or_else(|| {
+                ws.layout()
+                    .root
+                    .as_ref()
+                    .and_then(craft_behavior::dock::first_active)
+                    .copied()
+            })
     }
 
     /// Derives `layouts.json` next to `persistence_file` and loads the store.
@@ -141,30 +152,30 @@ impl WorkbenchState {
         self.store.active_preset().locked
     }
 
-    /// Returns `true` if `panel` is currently the active tab of its leaf or floating group.
+    /// Returns `true` if `panel` is currently the active tab of its group.
     #[must_use]
     pub fn is_panel_active(&self, panel: PanelId) -> bool {
-        self.store
-            .active_preset()
-            .dock_state
-            .is_panel_active(&panel)
+        workspace_is_panel_active(&self.store.active_preset().dock_state, panel)
     }
 
     /// Returns `true` if `panel` exists anywhere in the active preset's dock tree.
     #[must_use]
     pub fn is_panel_open(&self, panel: PanelId) -> bool {
-        self.store.active_preset().dock_state.is_panel_open(&panel)
+        workspace_is_panel_open(&self.store.active_preset().dock_state, panel)
     }
 
     /// Loads `layouts.json` from `layouts_path`, falling back to built-in defaults.
     #[must_use]
     pub fn load(layouts_path: PathBuf) -> Self {
         let store = LayoutStore::load_or_default(&layouts_path);
+        let locked = store.active_preset().locked;
         Self {
             store,
             layouts_path,
             pre_si_preset_id: None,
             selection: SelectionContext::None,
+            focused_panel: None,
+            panel_specs: Tracked::new(WorkbenchPanelSpecs { locked }),
             dirty: false,
         }
     }
@@ -174,12 +185,15 @@ impl WorkbenchState {
         self.dirty = true;
     }
 
-    /// Removes `panel` from whichever leaf owns it (no-op in locked presets).
+    /// Removes `panel` from whichever group owns it (no-op in locked presets).
     pub fn remove_tab(&mut self, panel: PanelId) -> bool {
         if self.is_locked() {
             return false;
         }
-        if self.store.active_preset_mut().dock_state.remove_tab(&panel) {
+        if workspace_remove_panel(&mut self.store.active_preset_mut().dock_state, panel) {
+            if self.focused_panel == Some(panel) {
+                self.focused_panel = None;
+            }
             self.dirty = true;
             true
         } else {
@@ -247,7 +261,7 @@ mod tests {
         let dir = TempDirGuard::new("all_presets");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -276,37 +290,25 @@ mod tests {
         let mut wb = WorkbenchState::load(layouts_path);
 
         // Spectrum is already open in the default analysis preset.
-        let before_count = wb
-            .store
-            .active_preset()
-            .dock_state
-            .iter_tabs()
+        let before_count = workspace_panels(&wb.store.active_preset().dock_state)
             .into_iter()
-            .filter(|&&p| p == PanelId::Spectrum)
+            .filter(|&p| p == PanelId::Spectrum)
             .count();
         assert_eq!(before_count, 1);
 
         wb.focus_or_open(PanelId::Spectrum);
-        let after_existing = wb
-            .store
-            .active_preset()
-            .dock_state
-            .iter_tabs()
+        let after_existing = workspace_panels(&wb.store.active_preset().dock_state)
             .into_iter()
-            .filter(|&&p| p == PanelId::Spectrum)
+            .filter(|&p| p == PanelId::Spectrum)
             .count();
         assert_eq!(after_existing, 1);
 
         // SpectrumDerivatives is not open initially; opening twice must only add it once.
         wb.focus_or_open(PanelId::SpectrumDerivatives);
         wb.focus_or_open(PanelId::SpectrumDerivatives);
-        let deriv_count = wb
-            .store
-            .active_preset()
-            .dock_state
-            .iter_tabs()
+        let deriv_count = workspace_panels(&wb.store.active_preset().dock_state)
             .into_iter()
-            .filter(|&&p| p == PanelId::SpectrumDerivatives)
+            .filter(|&p| p == PanelId::SpectrumDerivatives)
             .count();
         assert_eq!(deriv_count, 1);
         assert!(wb.dirty);

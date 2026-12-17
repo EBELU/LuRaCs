@@ -18,7 +18,7 @@ pub(super) fn color_scheme_label(scheme: ColorScheme) -> &'static str {
 }
 
 pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     ui.label(
         egui::RichText::new(title)
             .size(tokens.typography.heading)
@@ -26,7 +26,7 @@ pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egu
             .color(tokens.colors.text.primary),
     );
     ui.add_space(tokens.size.gap_xs);
-    luracs_ui_kit::Divider::horizontal().show(ui);
+    crate::gui::widgets::Divider::horizontal().show(ui);
     ui.add_space(tokens.size.gap_md);
     body(ui);
     ui.add_space(tokens.size.gap_md);
@@ -34,10 +34,10 @@ pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egu
 
 impl SettingsDialog {
     pub(super) fn render_gps(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_gps_grid", 2, |ui| {
             ui.label("Sample frequency");
-            luracs_ui_kit::NumberField::new(&mut self.draft.gps_sample_frequency)
+            crate::gui::widgets::NumberField::new(&mut self.draft.gps_sample_frequency)
                 .range(0.1..=100.0)
                 .speed(0.1)
                 .suffix(" Hz")
@@ -46,14 +46,14 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Point alpha");
-            luracs_ui_kit::CraftSlider::new(&mut self.draft.gps_point_alpha, 0..=255)
+            crate::gui::widgets::CraftSlider::new(&mut self.draft.gps_point_alpha, 0..=255)
                 .id_salt("settings_gps_point_alpha")
                 .a11y_label("Point alpha")
                 .show(ui);
             ui.end_row();
 
             ui.label("Move-to-max rate");
-            luracs_ui_kit::NumberField::new(&mut self.draft.gps_move_to_current_max_rate_s)
+            crate::gui::widgets::NumberField::new(&mut self.draft.gps_move_to_current_max_rate_s)
                 .range(0.1..=60.0)
                 .speed(0.1)
                 .suffix(" s")
@@ -138,7 +138,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_logging(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_logging_grid", 2, |ui| {
             ui.label("Calculations");
             ui.checkbox(
@@ -163,7 +163,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Log buffer length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.logging_buffer_length)
+            crate::gui::widgets::NumberField::new(&mut self.draft.logging_buffer_length)
                 .range(10..=100_000)
                 .width(110.0 * em)
                 .show(ui);
@@ -177,17 +177,17 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_optimizer(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_optimizer_grid", 2, |ui| {
             ui.label("Max iterations");
-            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_max_iter)
+            crate::gui::widgets::NumberField::new(&mut self.draft.optimizer_max_iter)
                 .range(1..=10_000)
                 .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
             ui.label("Tolerance");
-            luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_tolerance)
+            crate::gui::widgets::NumberField::new(&mut self.draft.optimizer_tolerance)
                 .range(1e-9..=1.0)
                 .speed(1e-6)
                 .decimals(9)
@@ -211,9 +211,9 @@ impl SettingsDialog {
             });
             ui.end_row();
 
-            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             ui.label("Energy x max");
-            luracs_ui_kit::NumberField::new(&mut self.draft.energy_max)
+            crate::gui::widgets::NumberField::new(&mut self.draft.energy_max)
                 .range(100.0..=10_000.0)
                 .suffix(" keV")
                 .speed(10.0)
@@ -228,10 +228,10 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_real_time(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_real_time_grid", 2, |ui| {
             ui.label("Values buffer length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.real_time_values_buffer_length)
+            crate::gui::widgets::NumberField::new(&mut self.draft.real_time_values_buffer_length)
                 .range(1..=10_000)
                 .width(110.0 * em)
                 .show(ui);
@@ -240,10 +240,10 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_scanning(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_scanning_grid", 2, |ui| {
             ui.label("Update loop delay");
-            luracs_ui_kit::NumberField::new(&mut self.draft.update_loop_delay_s)
+            crate::gui::widgets::NumberField::new(&mut self.draft.update_loop_delay_s)
                 .range(0.5..=1024.0)
                 .speed(0.5)
                 .suffix(" s")
@@ -252,7 +252,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Spectrum update delay");
-            luracs_ui_kit::NumberField::new(&mut self.draft.spectrum_update_delay_s)
+            crate::gui::widgets::NumberField::new(&mut self.draft.spectrum_update_delay_s)
                 .range(0.5..=1024.0)
                 .speed(0.5)
                 .suffix(" s")
@@ -261,7 +261,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("GUI scan length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.ui_scan_length)
+            crate::gui::widgets::NumberField::new(&mut self.draft.ui_scan_length)
                 .range(1..=100)
                 .suffix(" s")
                 .width(110.0 * em)
@@ -269,7 +269,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Headless scan length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.headless_scan_length)
+            crate::gui::widgets::NumberField::new(&mut self.draft.headless_scan_length)
                 .range(1..=100)
                 .suffix(" s")
                 .width(110.0 * em)
@@ -279,17 +279,17 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
             ui.label("History length");
-            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_history_length)
+            crate::gui::widgets::NumberField::new(&mut self.draft.spectrogram_history_length)
                 .range(32..=100_000)
                 .width(110.0 * em)
                 .show(ui);
             ui.end_row();
 
             ui.label("ROI display duration");
-            luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_roi_display_duration_s)
+            crate::gui::widgets::NumberField::new(&mut self.draft.spectrogram_roi_display_duration_s)
                 .range(1.0..=3600.0)
                 .speed(1.0)
                 .suffix(" s")
@@ -317,12 +317,12 @@ impl SettingsDialog {
 
         form_grid(ui, "settings_theme_grid", 2, |ui| {
             ui.label("Theme");
-            luracs_ui_kit::CraftSelect::new("settings_theme_combo", &label)
+            crate::gui::widgets::CraftSelect::new("settings_theme_combo", &label)
                 .width(180.0)
                 .a11y_label("Theme")
                 .show(ui, |ui| {
                     for theme in registry.iter() {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.draft.theme_name,
                             theme.meta.name.clone(),
@@ -333,12 +333,12 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Surface Style");
-            luracs_ui_kit::Segmented::new("settings_craft_scheme").show(
+            crate::gui::widgets::Segmented::new("settings_craft_scheme").show(
                 ui,
                 &mut self.draft.appearance.scheme,
                 &[
-                    (luracs_ui_kit::theme::Scheme::Flat, "Flat"),
-                    (luracs_ui_kit::theme::Scheme::Quiet, "Quiet"),
+                    (crate::theme_egui::Scheme::Flat, "Flat"),
+                    (crate::theme_egui::Scheme::Quiet, "Quiet"),
                 ],
             );
             ui.end_row();
@@ -348,19 +348,19 @@ impl SettingsDialog {
                 .draft
                 .appearance
                 .brightness
-                .map_or("Theme Default", luracs_ui_kit::theme::Brightness::label);
-            luracs_ui_kit::CraftSelect::new("settings_craft_brightness", tone_label)
+                .map_or("Theme Default", crate::theme_egui::Brightness::label);
+            crate::gui::widgets::CraftSelect::new("settings_craft_brightness", tone_label)
                 .width(180.0)
                 .a11y_label("Craft Tone")
                 .show(ui, |ui| {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.draft.appearance.brightness,
                         None,
                         "Theme Default",
                     );
-                    for tone in luracs_ui_kit::theme::Brightness::ALL {
-                        luracs_ui_kit::CraftSelect::option_value(
+                    for tone in crate::theme_egui::Brightness::ALL {
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.draft.appearance.brightness,
                             Some(tone),
@@ -371,18 +371,18 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("UI Density");
-            luracs_ui_kit::Segmented::new("settings_craft_density").show(
+            crate::gui::widgets::Segmented::new("settings_craft_density").show(
                 ui,
                 &mut self.draft.appearance.density,
                 &[
-                    (luracs_ui_kit::theme::Density::Compact, "Compact"),
-                    (luracs_ui_kit::theme::Density::Comfortable, "Comfortable"),
+                    (crate::theme_egui::Density::Compact, "Compact"),
+                    (crate::theme_egui::Density::Comfortable, "Comfortable"),
                 ],
             );
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
-            luracs_ui_kit::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::new(
                 "settings_color_scheme_combo",
                 color_scheme_label(self.draft.color_rotator_scheme),
             )
@@ -390,7 +390,7 @@ impl SettingsDialog {
             .a11y_label("Plot Colour Scheme")
             .show(ui, |ui| {
                 for (scheme, label) in color_scheme_choices() {
-                    luracs_ui_kit::CraftSelect::option_value(
+                    crate::gui::widgets::CraftSelect::option_value(
                         ui,
                         &mut self.draft.color_rotator_scheme,
                         scheme,
@@ -401,7 +401,7 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Font size");
-            luracs_ui_kit::CraftSlider::new(&mut self.draft.font_size, 8..=48)
+            crate::gui::widgets::CraftSlider::new(&mut self.draft.font_size, 8..=48)
                 .id_salt("settings_font_size_slider")
                 .suffix(" pt")
                 .a11y_label("Font size")
@@ -432,7 +432,7 @@ impl SettingsDialog {
         }
 
         // Collapsible live Craft Theme Inspector powered by `craft-theme-editor`.
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
         ui.add_space(tokens.size.gap_md);
         ui.horizontal(|ui| {
             let toggle_label = if self.show_theme_inspector {
@@ -444,7 +444,7 @@ impl SettingsDialog {
                 self.show_theme_inspector = !self.show_theme_inspector;
             }
             if self.show_theme_inspector {
-                luracs_ui_kit::Segmented::new("settings_theme_inspector_tab").show(
+                crate::gui::widgets::Segmented::new("settings_theme_inspector_tab").show(
                     ui,
                     &mut self.theme_inspector_tab,
                     &[

@@ -12,7 +12,7 @@ use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::{AppCommand, AppCore};
 use luracs_domain::{CountField, Roi};
-use luracs_ui_kit::{
+use crate::gui::widgets::{
     Badge, BadgeTone, Divider, IconButton, IconId, Section, SectionStack, Segmented,
 };
 
@@ -862,7 +862,7 @@ mod tests {
             },
         );
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1025,7 +1025,7 @@ mod tests {
             .expect("seeded ROI")
             .clone();
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1243,7 +1243,7 @@ mod tests {
             .expect("seeded ROI")
             .clone();
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1326,11 +1326,13 @@ mod tests {
     fn spectrum_created_renamed_and_removed_events_keep_inspector_selection_synced() {
         let dir = TempDirGuard::new("inspector_spectrum_events");
         let app = crate::app::tests::make_headless_app(&dir.0);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     app.render_ui(ui);
                 },
                 app,

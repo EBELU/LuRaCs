@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+craft-behavior = { workspace = true }
 craft-color-ui = { workspace = true, features = ["ui"] }
 craft-dialogs = { workspace = true }
 craft-keymap = { workspace = true, features = ["egui"] }
@@ -13,6 +14,9 @@ craft-theme = { workspace = true }
 craft-theme-editor = { workspace = true }
 craft-theme-store = { workspace = true, features = ["ui"] }
 craft-ui-contract = { workspace = true }
+craft-ui-panels = { workspace = true }
+craft-ui-patterns = { workspace = true }
+craft-ui-shell = { workspace = true }
 craft-ui-widgets = { workspace = true }
 craft-window = { workspace = true, features = ["ui"] }
 jiff = { workspace = true, features = ["serde"] }
@@ -25,7 +29,6 @@ luracs-domain = { workspace = true }
 luracs-headless = { workspace = true }
 luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }
-luracs-ui-kit = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
 ndarray-npy = { workspace = true }
 nucleo-matcher = { workspace = true }

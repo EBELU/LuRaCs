@@ -17,7 +17,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 1. USB: Rescan left, [Cancel | Connect] right
     let usb = UsbWindow::new();
-    let mut usb_harness = Harness::builder()
+    let mut usb_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -50,7 +50,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 2. BLE: Rescan left, [Cancel | Connect] right
     let ble = BluetoothWindow::new();
-    let mut ble_harness = Harness::builder()
+    let mut ble_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -83,7 +83,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 3. Network: [Cancel | Connect] right
     let net = NetworkWindow::new();
-    let mut net_harness = Harness::builder()
+    let mut net_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(380.0, 200.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -113,7 +113,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 4. Serial GPS: Rescan left, [Cancel | Connect] right
     let gps = SerialGpsWindow::new();
-    let mut gps_harness = Harness::builder()
+    let mut gps_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -161,7 +161,7 @@ fn driver_library_delete_requires_destructive_confirmation() {
     dlg.prepare_for_open();
 
     let dir_clone = dir.clone();
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(420.0, 320.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -332,7 +332,7 @@ fn test_kittest_bluetooth_window() {
         rescan: bool,
         close: bool,
     }
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(460.0, 380.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -424,7 +424,7 @@ fn test_kittest_driver_library_dialog() {
         closed: bool,
     }
     let dir_clone = dir.clone();
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(420.0, 320.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -498,7 +498,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         req: Option<ConnectionCommand>,
         closed: bool,
     }
-    let mut net_harness = Harness::builder()
+    let mut net_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(400.0, 220.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -557,7 +557,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         req: Option<ConnectionCommand>,
         closed: bool,
     }
-    let mut gps_harness = Harness::builder()
+    let mut gps_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(460.0, 340.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -661,7 +661,7 @@ fn test_kittest_usb_window() {
         rescan: bool,
         close: bool,
     }
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(480.0, 380.0))
         .with_accessibility_check(false)
         .build_ui_state(

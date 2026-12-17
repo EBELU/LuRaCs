@@ -514,7 +514,7 @@ pub fn draw_menus(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction
 
 fn menu_divider(ui: &mut egui::Ui) {
     ui.add_space(2.0);
-    luracs_ui_kit::Divider::horizontal().show(ui);
+    crate::gui::widgets::Divider::horizontal().show(ui);
     ui.add_space(2.0);
 }
 
@@ -569,7 +569,7 @@ mod tests {
             ui_state: MenuBarViewState,
             cmds: Vec<MenuAction>,
         }
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(900.0, 400.0))
             .build_ui_state(
                 |ui, st: &mut State| {

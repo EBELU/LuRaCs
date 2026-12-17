@@ -335,7 +335,7 @@ fn render_roi_bands(
         RoiInteraction::DraggingEdge { tag, edge } => Some((tag.as_str(), *edge)),
         _ => None,
     };
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(painter.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(painter.ctx());
 
     // Sort visible ROIs deterministically left-to-right so overlapping labels stagger
     // consistently without frame-to-frame flicker.
@@ -624,16 +624,16 @@ fn render_roi_edit_modal(
             ui,
             |ui| {
                 ui.strong(&draft.tag);
-                luracs_ui_kit::Divider::horizontal().show(ui);
+                crate::gui::widgets::Divider::horizontal().show(ui);
                 form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
                     ui.text_edit_singleline(&mut draft.alias);
                     ui.end_row();
 
-                    let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
+                    let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
                         .max(1.0);
                     ui.label("Lower bound:");
-                    luracs_ui_kit::NumberField::new(&mut draft.roi_bound.0)
+                    crate::gui::widgets::NumberField::new(&mut draft.roi_bound.0)
                         .speed(0.5)
                         .suffix(" keV")
                         .width(124.0 * em)
@@ -642,7 +642,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Upper bound:");
-                    luracs_ui_kit::NumberField::new(&mut draft.roi_bound.1)
+                    crate::gui::widgets::NumberField::new(&mut draft.roi_bound.1)
                         .speed(0.5)
                         .suffix(" keV")
                         .width(124.0 * em)
@@ -656,22 +656,22 @@ fn render_roi_edit_modal(
                         FitType::SkewedGaussian => "Skewed Gaussian",
                         FitType::None => "None",
                     };
-                    luracs_ui_kit::CraftSelect::new("roi_edit_fit_type", fit_type_label)
+                    crate::gui::widgets::CraftSelect::new("roi_edit_fit_type", fit_type_label)
                         .width(160.0)
                         .show(ui, |ui| {
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut draft.fit_type,
                                 FitType::Gaussian,
                                 "Gaussian",
                             );
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut draft.fit_type,
                                 FitType::SkewedGaussian,
                                 "Skewed Gaussian",
                             );
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut draft.fit_type,
                                 FitType::None,
@@ -681,31 +681,31 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Background:");
-                    luracs_ui_kit::CraftSelect::new(
+                    crate::gui::widgets::CraftSelect::new(
                         "roi_edit_bkg_type",
                         format!("{:?}", draft.bkg_type),
                     )
                     .width(160.0)
                     .show(ui, |ui| {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut draft.bkg_type,
                             BkgType::Linear,
                             "Linear",
                         );
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut draft.bkg_type,
                             BkgType::Quadratic,
                             "Quadratic",
                         );
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut draft.bkg_type,
                             BkgType::Stepped,
                             "Stepped",
                         );
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut draft.bkg_type,
                             BkgType::None,
@@ -715,7 +715,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Bkg channels:");
-                    luracs_ui_kit::NumberField::new(&mut draft.bkg_est_channels)
+                    crate::gui::widgets::NumberField::new(&mut draft.bkg_est_channels)
                         .range(1..=64)
                         .suffix(" ch")
                         .width(104.0 * em)
@@ -737,7 +737,7 @@ fn render_roi_edit_modal(
                         },
                         NuclideId::to_name,
                     );
-                    luracs_ui_kit::CraftSelect::new("roi_edit_nuclide", nuclide_label)
+                    crate::gui::widgets::CraftSelect::new("roi_edit_nuclide", nuclide_label)
                         .width(180.0)
                         .popup_width(200.0)
                         .show(ui, |ui| {
@@ -746,18 +746,18 @@ fn render_roi_edit_modal(
                                     .hint_text("Filter nuclides...")
                                     .desired_width(180.0),
                             );
-                            luracs_ui_kit::Divider::horizontal().show(ui);
+                            crate::gui::widgets::Divider::horizontal().show(ui);
 
                             let none_selected =
                                 draft.selected_nuclide.is_none() && !is_annihilation;
-                            if luracs_ui_kit::CraftSelect::option(ui, none_selected, "None")
+                            if crate::gui::widgets::CraftSelect::option(ui, none_selected, "None")
                                 .clicked()
                             {
                                 draft.selected_nuclide = None;
                                 draft.emission = None;
                                 ui.close();
                             }
-                            if luracs_ui_kit::CraftSelect::option(
+                            if crate::gui::widgets::CraftSelect::option(
                                 ui,
                                 is_annihilation,
                                 "Annihilation (511 keV)",
@@ -780,10 +780,10 @@ fn render_roi_edit_modal(
                                 .collect();
                             prioritized.sort_by_key(|id| (id.a(), id.z()));
                             if !prioritized.is_empty() {
-                                luracs_ui_kit::Divider::horizontal().show(ui);
+                                crate::gui::widgets::Divider::horizontal().show(ui);
                                 for id in &prioritized {
                                     let selected = draft.selected_nuclide == Some(*id);
-                                    if luracs_ui_kit::CraftSelect::option(
+                                    if crate::gui::widgets::CraftSelect::option(
                                         ui,
                                         selected,
                                         &id.to_name(),
@@ -814,11 +814,11 @@ fn render_roi_edit_modal(
                                     break;
                                 }
                                 if !added_sep {
-                                    luracs_ui_kit::Divider::horizontal().show(ui);
+                                    crate::gui::widgets::Divider::horizontal().show(ui);
                                     added_sep = true;
                                 }
                                 let selected = draft.selected_nuclide == Some(id);
-                                if luracs_ui_kit::CraftSelect::option(ui, selected, &id.to_name())
+                                if crate::gui::widgets::CraftSelect::option(ui, selected, &id.to_name())
                                     .clicked()
                                 {
                                     draft.selected_nuclide = Some(id);
@@ -830,7 +830,7 @@ fn render_roi_edit_modal(
                                 shown += 1;
                             }
                             if truncated {
-                                luracs_ui_kit::Divider::horizontal().show(ui);
+                                crate::gui::widgets::Divider::horizontal().show(ui);
                                 ui.weak("Type above to narrow results...");
                             }
                         });
@@ -851,10 +851,10 @@ fn render_roi_edit_modal(
                         format_emission_label,
                     );
                     ui.add_enabled_ui(selected_nuclide_rec.is_some(), |ui| {
-                        luracs_ui_kit::CraftSelect::new("roi_edit_emission", emission_label)
+                        crate::gui::widgets::CraftSelect::new("roi_edit_emission", emission_label)
                             .width(180.0)
                             .show(ui, |ui| {
-                                if luracs_ui_kit::CraftSelect::option(
+                                if crate::gui::widgets::CraftSelect::option(
                                     ui,
                                     draft.emission.is_none(),
                                     "None",
@@ -867,7 +867,7 @@ fn render_roi_edit_modal(
                                 if let Some(nuc) = selected_nuclide_rec {
                                     for em in sorted_emissions_for_nuclide(nuc) {
                                         let is_sel = draft.emission.as_ref() == Some(&em);
-                                        if luracs_ui_kit::CraftSelect::option(
+                                        if crate::gui::widgets::CraftSelect::option(
                                             ui,
                                             is_sel,
                                             &format_emission_label(&em),
@@ -889,22 +889,22 @@ fn render_roi_edit_modal(
                         luracs_core::RoiWeighting::PoissonSigma => "Poisson (σ)",
                         luracs_core::RoiWeighting::PoissonCash => "Poisson (Cash)",
                     };
-                    luracs_ui_kit::CraftSelect::new("roi_edit_weighting", weight_label)
+                    crate::gui::widgets::CraftSelect::new("roi_edit_weighting", weight_label)
                         .width(160.0)
                         .show(ui, |ui| {
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut draft.weighting,
                                 luracs_core::RoiWeighting::Unweighted,
                                 "Unweighted",
                             );
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut draft.weighting,
                                 luracs_core::RoiWeighting::PoissonSigma,
                                 "Poisson (σ)",
                             );
-                            luracs_ui_kit::CraftSelect::option_value(
+                            crate::gui::widgets::CraftSelect::option_value(
                                 ui,
                                 &mut draft.weighting,
                                 luracs_core::RoiWeighting::PoissonCash,
@@ -914,7 +914,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
                 });
 
-                luracs_ui_kit::Divider::horizontal().show(ui);
+                crate::gui::widgets::Divider::horizontal().show(ui);
                 ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
                 ui.checkbox(&mut draft.movable, "Movable");
             },
@@ -1223,7 +1223,7 @@ mod tests {
             commands: Vec<luracs_core::AppCommand>,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(

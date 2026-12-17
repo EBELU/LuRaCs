@@ -61,7 +61,7 @@ fn command_palette_shortcut_and_connections_hub_routing() {
     let app = make_headless_app(&dir);
     app.core.settings.write_settings().session.last_network_ip = "10.1.2.3".to_owned();
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -323,7 +323,7 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
     use crate::theme_egui::apply_startup_theme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use luracs_ui_kit::theme::{Scheme, tokens_from_ctx};
+    use crate::theme_egui::{Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_external_theme_live_preview_{}",
@@ -337,7 +337,7 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
         .settings_dialog
         .open_with(&app.core.settings.read_settings());
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -396,7 +396,7 @@ fn main_shell_dock_si_mode_roundtrip_preserves_preset_and_rects() {
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 900.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -476,7 +476,7 @@ fn main_shell_proportional_split_ignores_persisted_top_area_height() {
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 1200.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -558,7 +558,7 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     use crate::theme_egui::apply_startup_theme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use luracs_ui_kit::theme::{Scheme, tokens_from_ctx};
+    use crate::theme_egui::{Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_rail_toggle_settings_revert_{}",
@@ -572,7 +572,7 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
         .settings_dialog
         .open_with(&app.core.settings.read_settings());
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
@@ -817,7 +817,7 @@ fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
     app.core.tick(&mut app.gui);
     app.gui.spectrogram_screen.selected_roi = Some(sg_roi_tag.clone());
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 900.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1001,7 +1001,7 @@ fn test_kittest_app_render_ui_all_tabs() {
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1200.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1052,7 +1052,7 @@ fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
     app.gui
         .toast_with_tone(ToastTone::Success, "Saved layout cleanly");
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, app: &mut EguiApp| {
@@ -1188,7 +1188,7 @@ fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
         app: EguiApp,
         close_cmd_count: usize,
     }
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, st: &mut ShortcutTestState| {
@@ -1308,7 +1308,7 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         .keymap
         .set_override("panel.console.focus", luracs_core::KeyChord::parse("Alt+9"));
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1451,7 +1451,7 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(

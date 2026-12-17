@@ -4,9 +4,8 @@ use eframe::egui;
 use luracs_clients::DeviceCommand;
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, AppCore};
-use luracs_ui_kit::dock::DockArea;
 
-use super::{DOCK_PANELS, Gui, SCREEN_PANELS, ToastTone, WORKBENCH_DOCK_ID};
+use super::{DOCK_PANELS, Gui, SCREEN_PANELS, ToastTone};
 use crate::gui::workbench::{
     ConnectionTab, LayoutStore, PaletteCommand, PanelId, RibbonAction, SelectionContext,
 };
@@ -643,7 +642,6 @@ impl Gui {
                 GuiAction::ResetBuiltInLayouts => {
                     self.workbench.store.reset_all_built_ins();
                     self.workbench.pre_si_preset_id = None;
-                    DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                     self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
@@ -675,7 +673,6 @@ impl Gui {
                     Ok(store) => {
                         self.workbench.store = store;
                         self.workbench.pre_si_preset_id = None;
-                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
                         self.workbench.mark_dirty();
                         self.workbench.save_if_dirty();
                         self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
@@ -815,11 +812,7 @@ impl Gui {
                 }
             }
             RibbonAction::DeleteUserPreset(id) => {
-                let was_active = self.workbench.store.active_preset_id() == id;
                 if self.workbench.store.delete_user_preset(&id) {
-                    if was_active {
-                        DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
-                    }
                     self.workbench.mark_dirty();
                     self.workbench.save_if_dirty();
                 }

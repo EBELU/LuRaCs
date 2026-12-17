@@ -7,7 +7,7 @@
 //! - Row 2 Craft Options & Instrument Telemetry Bar (workspace preset pills + `+` layout
 //!   menu on the left, live device/CPS/GPS/Start telemetry cluster on the right)
 //! - the left Craft Activity Rail (quick vector-icon panel toggles, SI Mode lock, Settings)
-//! - the central `luracs_ui_kit::dock::DockArea` workbench hosting 20 dockable panels
+//! - the central [`craft_ui_patterns::patterns::dock::DockArea`] workbench hosting 20 dockable panels
 //!   (screens, analytical/library tools, info/ROI/log docks, and contextual Inspector)
 //!   persisted as workspace presets in `layouts.json`
 //! - the slim bottom status strip (active spectrum summary, calibration, layout)
@@ -36,6 +36,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use craft_ui_contract::contract::Bind;
+use craft_ui_panels::docking::DockConfig;
+use craft_ui_patterns::patterns::dock::DockArea;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_clients::DeviceState;
@@ -48,15 +51,13 @@ use luracs_core::{
     RoiManagerEvent, RunManager, RunManagerEvent, SpectrogramManager, SpectrogramManagerEvent,
     SpectrumManager, SpectrumManagerEvent, resolve_connection_command,
 };
-use luracs_ui_kit::dock::DockArea;
-use luracs_ui_kit::theme::tokens_from_ctx;
-
 use crate::gui::workbench::{
     CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalState,
     PanelId, RailViewState, RibbonState, RibbonTelemetry, SelectionContext, StatusStripInfo,
     WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_menu_bar, render_options_bar,
-    render_status_strip,
+    render_status_strip, workspace_remove_panel,
 };
+use crate::theme_egui::tokens_from_ctx;
 use crate::gui::{
     BibliographyWindow, BluetoothWindow, CalibrationWindow, ConnectionCommand, ConsoleTab,
     DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog,
@@ -1090,12 +1091,15 @@ impl Gui {
                 self.last_panel_rects.clear();
 
                 let locked = self.workbench.is_locked();
-                let before_fp = self
+                let before_rev = self
                     .workbench
                     .store
                     .active_preset()
                     .dock_state
-                    .fingerprint();
+                    .revision();
+                if self.workbench.panel_specs.locked != locked {
+                    self.workbench.panel_specs.edit(|s| s.locked = locked);
+                }
 
                 let mut viewer = WorkbenchTabViewer {
                     core,
@@ -1130,20 +1134,31 @@ impl Gui {
                     panel_rects: &mut self.last_panel_rects,
                 };
 
-                if std::mem::take(&mut self.pending_clear_dock_transient) {
-                    DockArea::clear_transient_state::<PanelId>(ui.ctx(), WORKBENCH_DOCK_ID);
-                }
+                let _ = std::mem::take(&mut self.pending_clear_dock_transient);
 
-                ui.add_enabled_ui(!modals.root_modal_open, |ui| {
-                    DockArea::new(WORKBENCH_DOCK_ID)
-                        .locked(locked)
-                        .interactive(!modals.any_open())
-                        .show(
-                            ui,
-                            &mut self.workbench.store.active_preset_mut().dock_state,
+                let dock_out = ui
+                    .add_enabled_ui(!modals.root_modal_open, |ui| {
+                        let preset = self.workbench.store.active_preset_mut();
+                        let config = DockConfig::default();
+                        let mut area = DockArea::new(
+                            WORKBENCH_DOCK_ID,
+                            Bind::bound(&mut preset.dock_state),
+                            &self.workbench.panel_specs,
                             &mut viewer,
+                            config,
                         );
-                });
+                        if locked || modals.any_open() {
+                            area = area.locked();
+                        }
+                        if let Some(current) = self.workbench.focused_panel {
+                            area = area.current_panel(current);
+                        }
+                        area.show(ui)
+                    })
+                    .inner;
+                if let Some(focused) = dock_out.picked.or(dock_out.pressed).or(dock_out.focused) {
+                    self.workbench.focused_panel = Some(focused);
+                }
 
                 inspector_actions = viewer.inspector_actions;
                 let close_requested_panels = viewer.close_requested_panels;
@@ -1151,18 +1166,18 @@ impl Gui {
                 if !locked {
                     let dock_state = &mut self.workbench.store.active_preset_mut().dock_state;
                     for panel in close_requested_panels {
-                        if dock_state.remove_tab(&panel) {
+                        if workspace_remove_panel(dock_state, panel) {
                             closed_any = true;
                         }
                     }
                 }
-                let after_fp = self
+                let after_rev = self
                     .workbench
                     .store
                     .active_preset()
                     .dock_state
-                    .fingerprint();
-                if closed_any || before_fp != after_fp {
+                    .revision();
+                if closed_any || before_rev != after_rev {
                     self.workbench.mark_dirty();
                 }
                 if !ui.ctx().input(|i| i.pointer.any_down()) {
@@ -1513,13 +1528,12 @@ impl Gui {
         self.bibliography_dialog.render(ui, &bib_path);
     }
 
-    fn reset_active_workspace_preset(&mut self, ctx: &egui::Context) {
+    fn reset_active_workspace_preset(&mut self, _ctx: &egui::Context) {
         if self.workbench.is_locked() {
             return;
         }
         let id = self.workbench.store.active_preset_id().to_owned();
         if self.workbench.store.reset_built_in(&id) {
-            DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
             self.workbench.mark_dirty();
             self.workbench.save_if_dirty();
             self.toast_with_tone(ToastTone::Success, "Active layout reset to default.");
@@ -1550,9 +1564,8 @@ impl Gui {
             .map(|name| (*name).clone())
     }
 
-    fn select_workspace_preset(&mut self, ctx: &egui::Context, id: &str) {
+    fn select_workspace_preset(&mut self, _ctx: &egui::Context, id: &str) {
         if !self.workbench.is_locked() && self.workbench.select_preset(id) {
-            DockArea::clear_transient_state::<PanelId>(ctx, WORKBENCH_DOCK_ID);
             self.si_mode = self.workbench.store.active_preset_id() == "si_mode";
         }
     }

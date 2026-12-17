@@ -24,7 +24,7 @@ fn data_library_export_disabled_when_empty_and_status_clears_on_tab_change() {
         app: EguiApp,
     }
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(900.0, 580.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -148,7 +148,7 @@ fn test_data_library_app_handlers_load_edit_delete() {
         app: EguiApp,
         closed: bool,
     }
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(820.0, 200.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -319,7 +319,7 @@ fn test_kittest_data_library_tabs_selection_and_delete() {
     let mut win = DataLibraryWindow::new();
     win.open();
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
         .with_size(egui::vec2(820.0, 520.0))
         .with_accessibility_check(false)
         .build_ui_state(

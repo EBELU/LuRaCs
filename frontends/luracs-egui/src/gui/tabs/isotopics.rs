@@ -486,7 +486,7 @@ fn render_one_plot(
     plot.set_graph_y_label("", YAxis::Left);
     plot.set_x_min_pos(Some(0.0));
 
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     if let Some(y) = y_data {
         let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
         plot.add_curve(&x, y, tokens.colors.text.primary);
@@ -872,9 +872,7 @@ impl IsotopicsTab {
         nuclide_library: &NuclideLibrary,
         parent_enabled: bool,
     ) {
-        if parent_enabled
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
+        if parent_enabled && crate::gui::chrome::consume_escape(ctx) {
             self.filter_menu_open = false;
             return;
         }
@@ -889,7 +887,7 @@ impl IsotopicsTab {
         let frame_inset = f32::from(frame_margin) * 2.0;
         let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
 
-        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ctx);
+        let tokens = crate::theme_egui::tokens_from_ctx(ctx);
         let floating_cr =
             egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
         let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
@@ -920,7 +918,7 @@ impl IsotopicsTab {
                                             .color(tokens.colors.text.muted),
                                     );
                                     ui.add_space(2.0);
-                                    luracs_ui_kit::Divider::horizontal().show(ui);
+                                    crate::gui::widgets::Divider::horizontal().show(ui);
                                     ui.add_space(4.0);
 
                                     // Dataset filter
@@ -929,7 +927,7 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    luracs_ui_kit::CraftSelect::new(
+                                    crate::gui::widgets::CraftSelect::new(
                                         "isotopics_filter_source",
                                         self.filter_options.source.label(),
                                     )
@@ -940,7 +938,7 @@ impl IsotopicsTab {
                                             SourceFilter::DdepOnly,
                                             SourceFilter::EnsdfWithEmissions,
                                         ] {
-                                            luracs_ui_kit::CraftSelect::option_value(
+                                            crate::gui::widgets::CraftSelect::option_value(
                                                 ui,
                                                 &mut self.filter_options.source,
                                                 opt,
@@ -957,7 +955,7 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    luracs_ui_kit::CraftSelect::new(
+                                    crate::gui::widgets::CraftSelect::new(
                                         "isotopics_filter_radiation",
                                         self.filter_options.radiation.label(),
                                     )
@@ -971,7 +969,7 @@ impl IsotopicsTab {
                                             RadiationFilter::Alpha,
                                             RadiationFilter::Beta,
                                         ] {
-                                            luracs_ui_kit::CraftSelect::option_value(
+                                            crate::gui::widgets::CraftSelect::option_value(
                                                 ui,
                                                 &mut self.filter_options.radiation,
                                                 opt,
@@ -988,7 +986,7 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    luracs_ui_kit::CraftSelect::new(
+                                    crate::gui::widgets::CraftSelect::new(
                                         "isotopics_filter_halflife",
                                         self.filter_options.min_half_life.label(),
                                     )
@@ -1002,7 +1000,7 @@ impl IsotopicsTab {
                                             MinHalfLifeFilter::OneDay,
                                             MinHalfLifeFilter::OneYear,
                                         ] {
-                                            luracs_ui_kit::CraftSelect::option_value(
+                                            crate::gui::widgets::CraftSelect::option_value(
                                                 ui,
                                                 &mut self.filter_options.min_half_life,
                                                 opt,
@@ -1031,7 +1029,7 @@ impl IsotopicsTab {
                                     }
 
                                     ui.add_space(6.0);
-                                    luracs_ui_kit::Divider::horizontal().show(ui);
+                                    crate::gui::widgets::Divider::horizontal().show(ui);
                                     ui.add_space(4.0);
 
                                     ui.label(
@@ -1121,7 +1119,7 @@ impl IsotopicsTab {
         let filter_btn_w = row_h + 4.0;
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
         let clear_btn_w = if has_selected {
-            let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
             let font_id = egui::TextStyle::Button.resolve(ui.style());
             let text_w = ui
                 .painter()
@@ -1283,15 +1281,15 @@ impl IsotopicsTab {
             .as_ref()
             .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
             .unwrap_or_else(|| "(none)".into());
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let is_tabbed_synced = active_tab_spectrum.is_some();
         let combo_w = ui.available_width().max(80.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {
-            luracs_ui_kit::CraftSelect::new("isotopics_search_spectrum", selected_name)
+            crate::gui::widgets::CraftSelect::new("isotopics_search_spectrum", selected_name)
                 .width(combo_w)
                 .show(ui, |ui| {
                     for (name, key) in &names {
-                        luracs_ui_kit::CraftSelect::option_value(
+                        crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.search_spectrum,
                             Some(key.clone()),
@@ -1305,7 +1303,7 @@ impl IsotopicsTab {
 
         ui.add_space(4.0);
         ui.label("Sensitivity (σ)");
-        luracs_ui_kit::NumberField::new(&mut self.sensitivity_sigma)
+        crate::gui::widgets::NumberField::new(&mut self.sensitivity_sigma)
             .id_salt("isotopics_sensitivity_sigma")
             .range(SENSITIVITY_RANGE)
             .speed(0.05)
@@ -1318,7 +1316,7 @@ impl IsotopicsTab {
             );
 
         ui.add_space(4.0);
-        luracs_ui_kit::Section::new("isotopics_peak_search_advanced", "Advanced")
+        crate::gui::widgets::Section::new("isotopics_peak_search_advanced", "Advanced")
             .default_open(false)
             .show(ui, |ui| {
                 ui.checkbox(&mut self.split_blends, "Split blended peaks")
@@ -1334,7 +1332,7 @@ impl IsotopicsTab {
                     ui.horizontal(|ui| {
                         ui.label("Channels");
                         let mut wl_f = self.search_window_length as f64;
-                        if luracs_ui_kit::NumberField::new(&mut wl_f)
+                        if crate::gui::widgets::NumberField::new(&mut wl_f)
                             .id_salt("isotopics_manual_window_channels")
                             .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
                             .speed(1.0)
@@ -1653,7 +1651,7 @@ mod tests {
             .track_selected_nuclide(co60, true, DEFAULT_ROW_COLOR.to_domain());
         assert_eq!(sm.nuclide_library.selected().len(), 2);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1710,7 +1708,7 @@ mod tests {
         let (dir, _sm, _roi_mgr, _settings) = make_test_env("derivatives_split");
         let tab = IsotopicsTab::new(None);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(860.0, 620.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1752,7 +1750,7 @@ mod tests {
         let mut tab = IsotopicsTab::new(None);
         tab.filter_menu_open = true;
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1948,7 +1946,7 @@ mod tests {
         .unwrap();
 
         let roi_mgr = luracs_core::RoiManager::new();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui,

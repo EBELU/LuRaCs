@@ -86,7 +86,7 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::hover());
 
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let metrics = UiMetrics::from_ui(ui);
     let card_w = metrics
         .clamp_em(36.0, 300.0, 520.0)
@@ -121,10 +121,10 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
                     ui.vertical_centered(|ui| {
                         let (icon_rect, _) =
                             ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
-                        luracs_ui_kit::paint_icon(
+                        crate::gui::widgets::paint_icon(
                             ui.painter(),
                             icon_rect,
-                            luracs_ui_kit::IconId::LineChart,
+                            crate::gui::widgets::IconId::LineChart,
                             tokens.colors.accent.accent,
                         );
                         ui.add_space(6.0);
@@ -138,7 +138,7 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
                         );
                         ui.add_space(12.0);
                         toolbar(ui, |ui| {
-                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Plus)
+                            if crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Plus)
                                 .label("Import Spectrum…")
                                 .accent(true)
                                 .show(ui)
@@ -146,14 +146,14 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
                             {
                                 gui_actions.push(crate::gui::GuiAction::OpenImportDialog);
                             }
-                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Library)
+                            if crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Library)
                                 .label("Open Data Library")
                                 .show(ui)
                                 .clicked()
                             {
                                 gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
                             }
-                            if luracs_ui_kit::IconButton::new(luracs_ui_kit::IconId::Crosshair)
+                            if crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Crosshair)
                                 .label("Connect Detector…")
                                 .show(ui)
                                 .clicked()
@@ -430,7 +430,7 @@ impl SpectrumScreen {
                 ui.add_enabled_ui(!modal_open, |ui| {
                     render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
                 });
-                luracs_ui_kit::Divider::horizontal().show(ui);
+                crate::gui::widgets::Divider::horizontal().show(ui);
 
                 match self.current_tab.clone() {
                     Some(current) => {
@@ -615,7 +615,7 @@ mod tests {
             actions: crate::gui::GuiActionQueue,
             viewport_rect: egui::Rect,
         }
-        let mut empty_harness = Harness::builder()
+        let mut empty_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -657,7 +657,7 @@ mod tests {
             cur: Option<String>,
             strip_rect: egui::Rect,
         }
-        let mut tab_harness = Harness::builder()
+        let mut tab_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -796,7 +796,7 @@ mod tests {
         assert!(pos_high < pos_mid && pos_mid < pos_low);
 
         let tabs = vec!["SpecA".to_string(), "SpecB".to_string()];
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (tabs, cur): &mut (Vec<String>, Option<String>)| {

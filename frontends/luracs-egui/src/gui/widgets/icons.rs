@@ -1,9 +1,12 @@
-//! Crisp vector-painted geometric icons for the Craft UI kit.
+//! Crisp domain-specific vector icons for `LuRaCs` scientific instrumentation and workbench UI.
 //!
-//! Every icon is rendered directly via [`egui::Painter`] primitives (`1.5 px` stroke),
-//! guaranteeing crisp rendering at any DPI with zero emoji or missing-glyph tofu.
+//! Implements [`craft_ui_contract::primitives::Glyph`] so domain icons can be passed directly into
+//! `craft-ui-widgets` and `craft-ui-panels` components as [`craft_ui_contract::primitives::IconSpec`].
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+use craft_ui_contract::contract::{MemoKey, MemoProps};
+use craft_ui_contract::primitives::{Glyph, IconSpec};
+use craft_ui_contract::style::UiTokens;
+use eframe::egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
 /// Normalized `[0.0, 1.0]` coordinate mapper into a centered square inside `rect`.
 struct Canvas {
@@ -13,11 +16,9 @@ struct Canvas {
     color: Color32,
 }
 
-/// Generic vector icon identifiers for workbench chrome, toolbars, and panels.
+/// Domain vector icon identifiers for `LuRaCs` scientific panels, hardware, and workbench chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconId {
-    /// Three-line hamburger menu glyph.
-    Menu,
     /// Shelved books library glyph.
     Library,
     /// Concentric target crosshair glyph.
@@ -74,12 +75,6 @@ pub enum IconId {
     Close,
     /// Downward-pointing chevron glyph.
     ChevronDown,
-    /// Rightward-pointing chevron glyph.
-    ChevronRight,
-    /// Double left-pointing chevron (`«`) collapse glyph.
-    ChevronsLeft,
-    /// Double right-pointing chevron (`»`) collapse glyph.
-    ChevronsRight,
     /// USB trident connector glyph.
     Usb,
     /// Bluetooth rune glyph.
@@ -92,20 +87,77 @@ pub enum IconId {
     Cpu,
     /// Circular reset / reload arrow glyph.
     Reset,
-    /// Floating pane / detach window glyph.
-    Float,
-    /// External window / pop-out arrow glyph.
-    ExternalLink,
-    /// Return-in-app down-left arrow glyph.
-    ArrowDownLeft,
     /// Stacked layers / re-dock glyph.
     Layers,
-    /// Checkmark selection glyph.
-    Check,
-    /// Warning triangle with exclamation glyph.
-    AlertTriangle,
-    /// Circled error cross glyph.
-    XCircle,
+}
+
+impl IconId {
+    /// Returns a `&'static` reference to this variant for use with [`craft_ui_contract::primitives::IconSpec`].
+    #[must_use]
+    pub const fn as_static(self) -> &'static Self {
+        match self {
+            Self::Library => &Self::Library,
+            Self::Crosshair => &Self::Crosshair,
+            Self::Docs => &Self::Docs,
+            Self::Settings => &Self::Settings,
+            Self::Focus => &Self::Focus,
+            Self::LineChart => &Self::LineChart,
+            Self::Grid => &Self::Grid,
+            Self::Map => &Self::Map,
+            Self::Measure => &Self::Measure,
+            Self::Atom => &Self::Atom,
+            Self::Waveform => &Self::Waveform,
+            Self::RangeBrackets => &Self::RangeBrackets,
+            Self::Info => &Self::Info,
+            Self::Inspector => &Self::Inspector,
+            Self::Ruler => &Self::Ruler,
+            Self::BellCurve => &Self::BellCurve,
+            Self::Curve => &Self::Curve,
+            Self::Waves => &Self::Waves,
+            Self::PeakMarker => &Self::PeakMarker,
+            Self::Pulse => &Self::Pulse,
+            Self::Console => &Self::Console,
+            Self::Log => &Self::Log,
+            Self::Search => &Self::Search,
+            Self::Play => &Self::Play,
+            Self::Stop => &Self::Stop,
+            Self::Plus => &Self::Plus,
+            Self::Close => &Self::Close,
+            Self::ChevronDown => &Self::ChevronDown,
+            Self::Usb => &Self::Usb,
+            Self::Bluetooth => &Self::Bluetooth,
+            Self::Network => &Self::Network,
+            Self::Gps => &Self::Gps,
+            Self::Cpu => &Self::Cpu,
+            Self::Reset => &Self::Reset,
+            Self::Layers => &Self::Layers,
+        }
+    }
+
+    /// Wraps this icon as a [`craft_ui_contract::primitives::IconSpec`] for `craft-ui-*` widgets.
+    #[must_use]
+    pub fn spec(self) -> IconSpec<'static> {
+        IconSpec::glyph(self.as_static())
+    }
+}
+
+impl MemoProps for IconId {
+    fn key(&self, key: &mut MemoKey) {
+        key.feed_hash(self);
+    }
+}
+
+impl Glyph for IconId {
+    fn paint(
+        &self,
+        painter: &Painter,
+        _tokens: &UiTokens,
+        rect: Rect,
+        color: Color32,
+        _mirrored: bool,
+    ) {
+        paint_icon(painter, rect, *self, color);
+    }
 }
 
 /// Computes a centered square [`Rect`] of side `size` clamped to fit inside `outer`.
@@ -118,15 +170,9 @@ pub fn icon_rect_in(outer: Rect, size: f32) -> Rect {
 }
 
 /// Paints a crisp geometric vector icon inside `rect` with `color`.
-#[allow(clippy::too_many_lines)]
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
     let c = Canvas::new(rect, color);
     match icon {
-        IconId::Menu => {
-            c.line(painter, 0.12, 0.24, 0.88, 0.24);
-            c.line(painter, 0.12, 0.50, 0.88, 0.50);
-            c.line(painter, 0.12, 0.76, 0.88, 0.76);
-        }
         IconId::Library => {
             c.rect(painter, 0.10, 0.16, 0.30, 0.84, 0.04);
             c.rect(painter, 0.36, 0.16, 0.56, 0.84, 0.04);
@@ -137,7 +183,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::Crosshair => {
-            // Concentric target rings with four axis ticks.
             c.circle(painter, 0.50, 0.50, 0.14);
             c.circle(painter, 0.50, 0.50, 0.38);
             c.line(painter, 0.50, 0.06, 0.50, 0.22);
@@ -177,7 +222,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             }
         }
         IconId::Focus => {
-            // Fullscreen / focus frame brackets with inner dot.
             c.poly(painter, &[(0.12, 0.34), (0.12, 0.12), (0.34, 0.12)], false);
             c.poly(painter, &[(0.66, 0.12), (0.88, 0.12), (0.88, 0.34)], false);
             c.poly(painter, &[(0.88, 0.66), (0.88, 0.88), (0.66, 0.88)], false);
@@ -185,7 +229,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.dot(painter, 0.50, 0.50, 0.10);
         }
         IconId::LineChart => {
-            // Multi-peak line chart over axes.
             c.poly(painter, &[(0.10, 0.14), (0.10, 0.86), (0.90, 0.86)], false);
             c.poly(
                 painter,
@@ -202,7 +245,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::Grid => {
-            // 3x3 heatmap grid with highlighted center cell.
             c.rect(painter, 0.10, 0.14, 0.90, 0.86, 0.06);
             c.line(painter, 0.10, 0.38, 0.90, 0.38);
             c.line(painter, 0.10, 0.62, 0.90, 0.62);
@@ -211,7 +253,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.fill_rect(painter, 0.40, 0.40, 0.62, 0.60, 0.02);
         }
         IconId::Map => {
-            // Folded 3-panel map.
             c.poly(
                 painter,
                 &[
@@ -230,7 +271,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.64, 0.24, 0.64, 0.86);
         }
         IconId::Measure => {
-            // Stopwatch / timer.
             c.circle(painter, 0.50, 0.56, 0.34);
             c.line(painter, 0.38, 0.12, 0.62, 0.12);
             c.line(painter, 0.50, 0.12, 0.50, 0.22);
@@ -238,14 +278,12 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.dot(painter, 0.50, 0.56, 0.05);
         }
         IconId::Atom => {
-            // Orbital ring with nucleus and satellites.
             c.dot(painter, 0.50, 0.50, 0.09);
             c.circle(painter, 0.50, 0.50, 0.36);
             c.dot(painter, 0.86, 0.50, 0.06);
             c.dot(painter, 0.26, 0.22, 0.06);
         }
         IconId::Waveform => {
-            // Bipolar waveform over center baseline.
             c.line(painter, 0.10, 0.50, 0.90, 0.50);
             c.poly(
                 painter,
@@ -262,7 +300,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::RangeBrackets => {
-            // Vertical range brackets around a curve.
             c.line(painter, 0.20, 0.14, 0.20, 0.86);
             c.line(painter, 0.80, 0.14, 0.80, 0.86);
             c.poly(
@@ -283,7 +320,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.50, 0.44, 0.50, 0.72);
         }
         IconId::Inspector => {
-            // Sliders / inspector controls.
             c.line(painter, 0.12, 0.26, 0.88, 0.26);
             c.line(painter, 0.12, 0.50, 0.88, 0.50);
             c.line(painter, 0.12, 0.74, 0.88, 0.74);
@@ -292,14 +328,12 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.dot(painter, 0.44, 0.74, 0.08);
         }
         IconId::Ruler => {
-            // Ruler with measurement ticks.
             c.rect(painter, 0.12, 0.32, 0.88, 0.68, 0.06);
             c.line(painter, 0.30, 0.32, 0.30, 0.50);
             c.line(painter, 0.50, 0.32, 0.50, 0.56);
             c.line(painter, 0.70, 0.32, 0.70, 0.50);
         }
         IconId::BellCurve => {
-            // Bell curve with horizontal width bar.
             c.poly(
                 painter,
                 &[
@@ -316,7 +350,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.30, 0.50, 0.70, 0.50);
         }
         IconId::Curve => {
-            // Smooth peaked curve over axes.
             c.poly(painter, &[(0.12, 0.14), (0.12, 0.86), (0.88, 0.86)], false);
             c.poly(
                 painter,
@@ -325,7 +358,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::Waves => {
-            // Dual overlapping curves with vertical divider.
             c.poly(
                 painter,
                 &[
@@ -340,7 +372,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.line(painter, 0.48, 0.20, 0.48, 0.84);
         }
         IconId::PeakMarker => {
-            // Peak curve with top marker dot.
             c.poly(
                 painter,
                 &[
@@ -355,7 +386,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.dot(painter, 0.50, 0.16, 0.07);
         }
         IconId::Pulse => {
-            // Activity / pulse trace.
             c.poly(
                 painter,
                 &[
@@ -371,13 +401,11 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::Console => {
-            // Terminal prompt `>_`.
             c.rect(painter, 0.10, 0.16, 0.90, 0.84, 0.08);
             c.poly(painter, &[(0.24, 0.36), (0.40, 0.50), (0.24, 0.64)], false);
             c.line(painter, 0.48, 0.64, 0.74, 0.64);
         }
         IconId::Log => {
-            // Structured log lines with bullet dots.
             for y in [0.24, 0.50, 0.76] {
                 c.dot(painter, 0.18, y, 0.055);
                 c.line(painter, 0.34, y, 0.86, y);
@@ -405,17 +433,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
         IconId::ChevronDown => {
             c.poly(painter, &[(0.20, 0.34), (0.50, 0.66), (0.80, 0.34)], false);
         }
-        IconId::ChevronRight => {
-            c.poly(painter, &[(0.34, 0.20), (0.66, 0.50), (0.34, 0.80)], false);
-        }
-        IconId::ChevronsLeft => {
-            c.poly(painter, &[(0.48, 0.22), (0.20, 0.50), (0.48, 0.78)], false);
-            c.poly(painter, &[(0.80, 0.22), (0.52, 0.50), (0.80, 0.78)], false);
-        }
-        IconId::ChevronsRight => {
-            c.poly(painter, &[(0.20, 0.22), (0.48, 0.50), (0.20, 0.78)], false);
-            c.poly(painter, &[(0.52, 0.22), (0.80, 0.50), (0.52, 0.78)], false);
-        }
         IconId::Usb => {
             c.line(painter, 0.50, 0.14, 0.50, 0.86);
             c.poly(painter, &[(0.38, 0.26), (0.50, 0.14), (0.62, 0.26)], false);
@@ -440,7 +457,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::Network => {
-            // Globe / network node.
             c.circle(painter, 0.50, 0.50, 0.38);
             c.line(painter, 0.12, 0.50, 0.88, 0.50);
             c.line(painter, 0.50, 0.12, 0.50, 0.88);
@@ -448,7 +464,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             c.poly(painter, &[(0.50, 0.12), (0.68, 0.50), (0.50, 0.88)], false);
         }
         IconId::Gps => {
-            // Location pin.
             c.circle(painter, 0.50, 0.38, 0.12);
             c.poly(
                 painter,
@@ -465,7 +480,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
         }
         IconId::Cpu => {
-            // IC chip with pins.
             c.rect(painter, 0.26, 0.26, 0.74, 0.74, 0.06);
             for t in [0.38, 0.62] {
                 c.line(painter, t, 0.10, t, 0.26);
@@ -475,7 +489,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             }
         }
         IconId::Reset => {
-            // Counter-clockwise reset arrow.
             c.poly(
                 painter,
                 &[
@@ -492,45 +505,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.poly(painter, &[(0.16, 0.18), (0.20, 0.40), (0.42, 0.36)], false);
         }
-        IconId::Float => {
-            // Overlapping detached window.
-            c.rect(painter, 0.14, 0.34, 0.66, 0.86, 0.06);
-            c.rect(painter, 0.34, 0.14, 0.86, 0.66, 0.06);
-        }
-        IconId::ExternalLink => {
-            // Open frame with arrow pointing out to top-right (pop out to native OS window).
-            c.poly(
-                painter,
-                &[
-                    (0.48, 0.22),
-                    (0.16, 0.22),
-                    (0.16, 0.84),
-                    (0.78, 0.84),
-                    (0.78, 0.52),
-                ],
-                false,
-            );
-            c.poly(painter, &[(0.58, 0.16), (0.84, 0.16), (0.84, 0.42)], false);
-            c.line(painter, 0.44, 0.56, 0.84, 0.16);
-        }
-        IconId::ArrowDownLeft => {
-            // Open frame with arrow pointing inward to bottom-left (return to in-app window).
-            c.poly(
-                painter,
-                &[
-                    (0.48, 0.22),
-                    (0.16, 0.22),
-                    (0.16, 0.84),
-                    (0.78, 0.84),
-                    (0.78, 0.52),
-                ],
-                false,
-            );
-            c.line(painter, 0.84, 0.16, 0.44, 0.56);
-            c.poly(painter, &[(0.44, 0.34), (0.44, 0.56), (0.66, 0.56)], false);
-        }
         IconId::Layers => {
-            // Stacked isometric layers.
             c.poly(
                 painter,
                 &[(0.50, 0.14), (0.88, 0.34), (0.50, 0.54), (0.12, 0.34)],
@@ -538,20 +513,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.poly(painter, &[(0.12, 0.54), (0.50, 0.74), (0.88, 0.54)], false);
             c.poly(painter, &[(0.12, 0.70), (0.50, 0.90), (0.88, 0.70)], false);
-        }
-        IconId::Check => {
-            c.circle(painter, 0.50, 0.50, 0.40);
-            c.poly(painter, &[(0.31, 0.52), (0.45, 0.66), (0.71, 0.36)], false);
-        }
-        IconId::AlertTriangle => {
-            c.poly(painter, &[(0.50, 0.14), (0.88, 0.84), (0.12, 0.84)], true);
-            c.line(painter, 0.50, 0.38, 0.50, 0.58);
-            c.dot(painter, 0.50, 0.72, 0.045);
-        }
-        IconId::XCircle => {
-            c.circle(painter, 0.50, 0.50, 0.40);
-            c.line(painter, 0.35, 0.35, 0.65, 0.65);
-            c.line(painter, 0.65, 0.35, 0.35, 0.65);
         }
     }
 }
@@ -575,8 +536,6 @@ impl Canvas {
     }
 
     fn new(rect: Rect, color: Color32) -> Self {
-        // INVARIANT: Map normalized `[0.0, 1.0]` glyph coordinates into a centered inset square
-        // with stroke width clamped to `[1.2, 2.0]` pt so strokes never clip `rect` at small sizes.
         let side = rect.width().min(rect.height()).max(1.0);
         let inset = (side * 0.12).min(2.0);
         let inner = 2.0f32.mul_add(-inset, side).max(1.0);
@@ -615,55 +574,4 @@ impl Canvas {
         let cr = CornerRadius::same((rounding * self.side).round().clamp(0.0, 255.0) as u8);
         painter.rect_stroke(self.r(x0, y0, x1, y1), cr, self.stroke, StrokeKind::Middle);
     }
-}
-
-impl IconId {
-    /// Complete ordered list of all icon variants (useful for exhaustiveness tests).
-    pub const ALL: [Self; 45] = [
-        Self::Menu,
-        Self::Library,
-        Self::Crosshair,
-        Self::Docs,
-        Self::Settings,
-        Self::Focus,
-        Self::LineChart,
-        Self::Grid,
-        Self::Map,
-        Self::Measure,
-        Self::Atom,
-        Self::Waveform,
-        Self::RangeBrackets,
-        Self::Info,
-        Self::Inspector,
-        Self::Ruler,
-        Self::BellCurve,
-        Self::Curve,
-        Self::Waves,
-        Self::PeakMarker,
-        Self::Pulse,
-        Self::Console,
-        Self::Log,
-        Self::Search,
-        Self::Play,
-        Self::Stop,
-        Self::Plus,
-        Self::Close,
-        Self::ChevronDown,
-        Self::ChevronRight,
-        Self::ChevronsLeft,
-        Self::ChevronsRight,
-        Self::Usb,
-        Self::Bluetooth,
-        Self::Network,
-        Self::Gps,
-        Self::Cpu,
-        Self::Reset,
-        Self::Float,
-        Self::ExternalLink,
-        Self::ArrowDownLeft,
-        Self::Layers,
-        Self::Check,
-        Self::AlertTriangle,
-        Self::XCircle,
-    ];
 }

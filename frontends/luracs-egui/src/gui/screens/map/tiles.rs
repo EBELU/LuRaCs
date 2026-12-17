@@ -160,7 +160,7 @@ impl LoadOnlineMapDialog {
             ui.end_row();
 
             ui.label("Tile Type:");
-            luracs_ui_kit::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::new(
                 "online_map_tile_type",
                 if self.is_vector {
                     "Vector Tiles"
@@ -169,13 +169,13 @@ impl LoadOnlineMapDialog {
                 },
             )
             .show(ui, |ui| {
-                luracs_ui_kit::CraftSelect::option_value(
+                crate::gui::widgets::CraftSelect::option_value(
                     ui,
                     &mut self.is_vector,
                     false,
                     "Raster Tiles",
                 );
-                luracs_ui_kit::CraftSelect::option_value(
+                crate::gui::widgets::CraftSelect::option_value(
                     ui,
                     &mut self.is_vector,
                     true,
@@ -198,7 +198,7 @@ impl LoadOnlineMapDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         ui.horizontal(|ui| {
             if ui

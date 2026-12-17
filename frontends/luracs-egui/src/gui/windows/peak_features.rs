@@ -141,10 +141,10 @@ impl PeakFeaturesWindow {
     }
 
     fn render_body(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal(|ui| {
             ui.label("Input Energy:");
-            if luracs_ui_kit::NumberField::new(&mut self.input_energy)
+            if crate::gui::widgets::NumberField::new(&mut self.input_energy)
                 .id_salt("peak_features_input_energy")
                 .range(0.0..=10_000.0)
                 .speed(1.0)
@@ -158,7 +158,7 @@ impl PeakFeaturesWindow {
             }
         });
 
-        luracs_ui_kit::Divider::horizontal().show(ui);
+        crate::gui::widgets::Divider::horizontal().show(ui);
 
         form_grid(ui, "peak_features_grid", 4, |ui| {
             for row in &mut self.rows {
@@ -294,7 +294,7 @@ mod tests {
             closed: bool,
         }
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {

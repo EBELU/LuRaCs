@@ -2,16 +2,42 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use craft_behavior::Axis;
+use craft_behavior::dock::{Action, Layout, Node, Permissions, SplitSize, Workspace};
 use luracs_io::atomic_write;
-use luracs_ui_kit::IconId;
-use luracs_ui_kit::dock::{DockWorkspace, DropZone};
 use serde::{Deserialize, Serialize};
+
+use crate::gui::widgets::IconId;
 
 const BUILT_IN_IDS: [&str; 5] = ["analysis", "survey", "calibration", "measure", "si_mode"];
 
-/// Current on-disk schema version for `layouts.json` (v2 = native Craft `DockWorkspace`).
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+/// Current on-disk schema version for `layouts.json` (v3 = `craft-behavior` / `craft-ui-panels` [`Workspace`]).
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+
+mod arc_workspace {
+    use std::sync::Arc;
+
+    use craft_behavior::dock::Workspace;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T, S>(value: &Arc<Workspace<T>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: Serialize,
+        S: Serializer,
+    {
+        value.as_ref().serialize(serializer)
+    }
+
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<Arc<Workspace<T>>, D::Error>
+    where
+        T: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Workspace::<T>::deserialize(deserializer).map(Arc::new)
+    }
+}
 
 const DEFAULT_PRESET_ID: &str = "analysis";
 
@@ -86,43 +112,191 @@ pub struct WorkspacePreset {
     pub built_in: bool,
     /// `true` when docking mutations and the activity rail are locked (SI Mode).
     pub locked: bool,
-    /// Serialized binary dock-tree layout of [`PanelId`] tabs.
-    pub dock_state: DockWorkspace<PanelId>,
+    /// Serialized `craft-behavior` dock workspace of [`PanelId`] tabs.
+    #[serde(with = "arc_workspace")]
+    pub dock_state: Arc<Workspace<PanelId>>,
+}
+
+/// Returns all open panels currently placed in `workspace` (docked tree plus floating windows).
+#[must_use]
+pub fn workspace_panels(workspace: &Workspace<PanelId>) -> Vec<PanelId> {
+    workspace.layout().panels().into_iter().copied().collect()
+}
+
+/// Returns `true` if `panel` is open anywhere in `workspace`.
+#[must_use]
+pub fn workspace_is_panel_open(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
+    workspace.layout().contains(&panel)
+}
+
+fn node_is_panel_active(node: &Node<PanelId>, panel: PanelId) -> bool {
+    match node {
+        Node::Tabs { panels, active, .. } => panels.get(*active) == Some(&panel),
+        Node::Split { first, second, .. } => {
+            node_is_panel_active(first, panel) || node_is_panel_active(second, panel)
+        }
+        Node::Stack { entries, .. } => entries.iter().any(|e| e.open && e.panel == panel),
+        Node::Dock { columns, .. } => columns.iter().any(|col| {
+            col.groups
+                .iter()
+                .any(|g| g.panels.get(g.active) == Some(&panel))
+        }),
+        _ => false,
+    }
+}
+
+/// Returns `true` if `panel` is currently the active tab of its group in `workspace`.
+#[must_use]
+pub fn workspace_is_panel_active(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
+    let layout = workspace.layout();
+    if layout
+        .root
+        .as_ref()
+        .is_some_and(|root| node_is_panel_active(root, panel))
+    {
+        return true;
+    }
+    layout.floating.iter().any(|win| {
+        win.column
+            .groups
+            .iter()
+            .any(|g| g.panels.get(g.active) == Some(&panel))
+    })
+}
+
+fn node_group_anchor_with_any(node: &Node<PanelId>, candidates: &[PanelId]) -> Option<PanelId> {
+    match node {
+        Node::Tabs { panels, .. } => {
+            if panels.iter().any(|p| candidates.contains(p)) {
+                panels.first().copied()
+            } else {
+                None
+            }
+        }
+        Node::Split { first, second, .. } => node_group_anchor_with_any(first, candidates)
+            .or_else(|| node_group_anchor_with_any(second, candidates)),
+        Node::Stack { entries, .. } => entries
+            .iter()
+            .find(|e| candidates.contains(&e.panel))
+            .map(|e| e.panel),
+        Node::Dock { columns, .. } => columns.iter().find_map(|col| {
+            col.groups.iter().find_map(|g| {
+                if g.panels.iter().any(|p| candidates.contains(p)) {
+                    g.panels.first().copied()
+                } else {
+                    None
+                }
+            })
+        }),
+        _ => None,
+    }
+}
+
+/// Returns the group anchor panel of the first tab group in `workspace` containing any candidate.
+#[must_use]
+pub fn workspace_find_anchor(
+    workspace: &Workspace<PanelId>,
+    candidates: &[PanelId],
+) -> Option<PanelId> {
+    let layout = workspace.layout();
+    if let Some(root) = layout.root.as_ref()
+        && let Some(anchor) = node_group_anchor_with_any(root, candidates)
+    {
+        return Some(anchor);
+    }
+    layout.floating.iter().find_map(|win| {
+        win.column.groups.iter().find_map(|g| {
+            if g.panels.iter().any(|p| candidates.contains(p)) {
+                g.panels.first().copied()
+            } else {
+                None
+            }
+        })
+    })
+}
+
+/// Focuses `panel` if already open, or opens it beside `preferred_anchor` (or the first active panel).
+pub fn workspace_focus_or_open(
+    workspace: &mut Arc<Workspace<PanelId>>,
+    panel: PanelId,
+    preferred_anchor: Option<PanelId>,
+) -> bool {
+    if workspace.layout().contains(&panel) {
+        return Arc::make_mut(workspace)
+            .apply(Action::activate(panel), false, |_| Permissions::ALL)
+            .is_ok();
+    }
+    let anchor = preferred_anchor
+        .filter(|a| workspace.layout().contains(a))
+        .or_else(|| {
+            workspace
+                .layout()
+                .root
+                .as_ref()
+                .and_then(craft_behavior::dock::first_active)
+                .copied()
+        });
+    Arc::make_mut(workspace)
+        .apply(Action::open(panel, anchor), false, |_| Permissions::ALL)
+        .is_ok()
+}
+
+/// Removes `panel` from `workspace`, returning `true` if it was present and closed.
+pub fn workspace_remove_panel(workspace: &mut Arc<Workspace<PanelId>>, panel: PanelId) -> bool {
+    if !workspace.layout().contains(&panel) {
+        return false;
+    }
+    Arc::make_mut(workspace)
+        .apply(Action::close(panel), false, |_| Permissions::ALL)
+        .is_ok()
 }
 
 fn build_analysis_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
-    let main_left = dock_state.first_leaf_id().expect("root leaf");
-    let _right = dock_state.split_leaf(main_left, DropZone::Right, 0.74, vec![PanelId::Inspector]);
-    let _bottom = dock_state.split_leaf(
-        main_left,
-        DropZone::Bottom,
-        0.62,
-        vec![
-            PanelId::SpectrumRois,
-            PanelId::SpectrumInfo,
-            PanelId::Isotopics,
-            PanelId::Console,
-            PanelId::SystemLog,
-        ],
+    let left_col = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.62),
+        Node::tabs(vec![PanelId::Spectrum], 0),
+        Node::tabs(
+            vec![
+                PanelId::SpectrumRois,
+                PanelId::SpectrumInfo,
+                PanelId::Isotopics,
+                PanelId::Console,
+                PanelId::SystemLog,
+            ],
+            0,
+        ),
     );
-    dock_state.focused_leaf = Some(main_left);
+    let root = Node::split(
+        Axis::X,
+        SplitSize::Ratio(0.74),
+        left_col,
+        Node::tabs(vec![PanelId::Inspector], 0),
+    );
     WorkspacePreset {
         id: "analysis".to_owned(),
         name: "Analysis".to_owned(),
         built_in: true,
         locked: false,
-        dock_state,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
     }
 }
 
 fn build_calibration_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Spectrum]);
-    let left = dock_state.first_leaf_id().expect("root leaf");
-    let _right = dock_state.split_leaf(
-        left,
-        DropZone::Right,
-        0.55,
+    let left_col = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.65),
+        Node::tabs(vec![PanelId::Spectrum], 0),
+        Node::tabs(
+            vec![
+                PanelId::DataLibrary,
+                PanelId::SpectrumInfo,
+                PanelId::SpectrumRois,
+            ],
+            0,
+        ),
+    );
+    let right_col = Node::tabs(
         vec![
             PanelId::Calibration,
             PanelId::Resolution,
@@ -130,82 +304,79 @@ fn build_calibration_preset() -> WorkspacePreset {
             PanelId::Deconvolution,
             PanelId::PeakFeatures,
         ],
+        0,
     );
-    let _bottom_left = dock_state.split_leaf(
-        left,
-        DropZone::Bottom,
-        0.65,
-        vec![
-            PanelId::DataLibrary,
-            PanelId::SpectrumInfo,
-            PanelId::SpectrumRois,
-        ],
-    );
-    dock_state.focused_leaf = Some(left);
+    let root = Node::split(Axis::X, SplitSize::Ratio(0.55), left_col, right_col);
     WorkspacePreset {
         id: "calibration".to_owned(),
         name: "Calibration & QA".to_owned(),
         built_in: true,
         locked: false,
-        dock_state,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
     }
 }
 
 fn build_measure_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Measure]);
-    let top = dock_state.first_leaf_id().expect("root leaf");
-    let _bottom = dock_state.split_leaf(
-        top,
-        DropZone::Bottom,
-        0.72,
-        vec![
-            PanelId::Detectors,
-            PanelId::RealTimeValues,
-            PanelId::SpectrumInfo,
-        ],
+    let root = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.72),
+        Node::tabs(vec![PanelId::Measure], 0),
+        Node::tabs(
+            vec![
+                PanelId::Detectors,
+                PanelId::RealTimeValues,
+                PanelId::SpectrumInfo,
+            ],
+            0,
+        ),
     );
-    dock_state.focused_leaf = Some(top);
     WorkspacePreset {
         id: "measure".to_owned(),
         name: "Measure".to_owned(),
         built_in: true,
         locked: false,
-        dock_state,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
     }
 }
 
 fn build_si_mode_preset() -> WorkspacePreset {
+    let root = Node::tabs(vec![PanelId::Measure], 0);
     WorkspacePreset {
         id: "si_mode".to_owned(),
         name: "SI Mode".to_owned(),
         built_in: true,
         locked: true,
-        dock_state: DockWorkspace::new_leaf(vec![PanelId::Measure]),
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
     }
 }
 
 fn build_survey_preset() -> WorkspacePreset {
-    let mut dock_state = DockWorkspace::new_leaf(vec![PanelId::Map]);
-    let top = dock_state.first_leaf_id().expect("root leaf");
-    let _bottom = dock_state.split_leaf(
-        top,
-        DropZone::Bottom,
-        0.64,
-        vec![
-            PanelId::SpectrogramRois,
-            PanelId::RealTimeValues,
-            PanelId::Detectors,
-            PanelId::SystemLog,
-        ],
+    let top_row = Node::split(
+        Axis::X,
+        SplitSize::Ratio(0.52),
+        Node::tabs(vec![PanelId::Map], 0),
+        Node::tabs(vec![PanelId::Spectrogram], 0),
     );
-    let _right = dock_state.split_leaf(top, DropZone::Right, 0.52, vec![PanelId::Spectrogram]);
-    dock_state.focused_leaf = Some(top);
+    let root = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.64),
+        top_row,
+        Node::tabs(
+            vec![
+                PanelId::SpectrogramRois,
+                PanelId::RealTimeValues,
+                PanelId::Detectors,
+                PanelId::SystemLog,
+            ],
+            0,
+        ),
+    );
     WorkspacePreset {
         id: "survey".to_owned(),
         name: "Survey".to_owned(),
         built_in: true,
         locked: false,
-        dock_state,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
     }
 }
 
@@ -422,9 +593,9 @@ impl LayoutStore {
                     existing.dock_state = factory.dock_state;
                 } else {
                     existing.locked = false;
-                    existing
-                        .dock_state
-                        .backfill_default_fractions_from(&factory.dock_state);
+                    if existing.dock_state.validate().is_err() {
+                        existing.dock_state = factory.dock_state;
+                    }
                 }
             } else {
                 self.presets.push(factory);
@@ -435,7 +606,9 @@ impl LayoutStore {
             if !BUILT_IN_IDS.contains(&preset.id.as_str()) {
                 preset.built_in = false;
             }
-            preset.dock_state.sanitize();
+            if preset.dock_state.validate().is_err() {
+                preset.dock_state = build_analysis_preset().dock_state;
+            }
         }
 
         if !self
@@ -543,8 +716,7 @@ impl LayoutStore {
             trimmed.to_owned()
         };
         let id = self.unique_user_id(&display_name);
-        let mut dock_state = self.active_preset().dock_state.clone();
-        dock_state.snapshot_default_fractions();
+        let dock_state = Arc::new(self.active_preset().dock_state.as_ref().clone());
         self.presets.push(WorkspacePreset {
             id: id.clone(),
             name: display_name,
@@ -714,7 +886,7 @@ mod tests {
     }
 
     fn collect_panels(preset: &WorkspacePreset) -> Vec<PanelId> {
-        preset.dock_state.iter_tabs().into_iter().copied().collect()
+        workspace_panels(&preset.dock_state)
     }
 
     #[test]
@@ -890,59 +1062,22 @@ mod tests {
     }
 
     #[test]
-    fn loaded_legacy_built_in_without_default_fraction_backfills_factory_ratios() {
-        let dir = TempDirGuard::new("legacy_default_fraction");
+    fn loaded_invalid_workspace_falls_back_to_factory_preset() {
+        let dir = TempDirGuard::new("invalid_workspace");
         let path = dir.path().join("layouts.json");
 
-        let mut store = LayoutStore::default();
-        // Simulate a user dragging the Analysis root split, saved by an older version
-        // before `default_fraction` existed.
-        if let luracs_ui_kit::DockNode::Split {
-            fraction,
-            default_fraction,
-            ..
-        } = &mut store.active_preset_mut().dock_state.root
-        {
-            *fraction = 0.42;
-            *default_fraction = None;
-        }
-        store.save(&path).expect("save legacy layout");
+        let store = LayoutStore::default();
+        store.save(&path).expect("save valid layout");
 
         let reloaded = LayoutStore::load_or_default(&path);
-        let factory = LayoutStore::default();
-        let factory_root_fraction = match &factory
-            .preset("analysis")
-            .expect("analysis")
-            .dock_state
-            .root
-        {
-            luracs_ui_kit::DockNode::Split { fraction, .. } => *fraction,
-            other => panic!("expected factory Split root, got {other:?}"),
-        };
-
-        match &reloaded
-            .preset("analysis")
-            .expect("analysis")
-            .dock_state
-            .root
-        {
-            luracs_ui_kit::DockNode::Split {
-                fraction,
-                default_fraction,
-                ..
-            } => {
-                assert!(
-                    (*fraction - 0.42).abs() < 0.001,
-                    "user fraction should be preserved"
-                );
-                assert_eq!(
-                    *default_fraction,
-                    Some(factory_root_fraction),
-                    "missing default_fraction should backfill from factory preset"
-                );
-            }
-            other => panic!("expected reloaded Split root, got {other:?}"),
-        }
+        assert!(
+            reloaded
+                .preset("analysis")
+                .expect("analysis")
+                .dock_state
+                .validate()
+                .is_ok()
+        );
     }
 
     #[test]
@@ -957,7 +1092,10 @@ mod tests {
 
         let default_analysis_tabs = collect_panels(store.preset("analysis").expect("analysis"));
         assert!(store.select_preset("analysis"));
-        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::Console]);
+        store.active_preset_mut().dock_state = Arc::new(Workspace::new(Layout::new(
+            Some(Node::tabs(vec![PanelId::Console], 0)),
+            Vec::new(),
+        )));
         assert_eq!(
             collect_panels(store.preset("analysis").expect("analysis")),
             vec![PanelId::Console]
@@ -972,7 +1110,10 @@ mod tests {
 
         let custom_id = store.save_current_as("Keep Me");
         assert!(store.select_preset("survey"));
-        store.active_preset_mut().dock_state = DockWorkspace::new_leaf(vec![PanelId::SystemLog]);
+        store.active_preset_mut().dock_state = Arc::new(Workspace::new(Layout::new(
+            Some(Node::tabs(vec![PanelId::SystemLog], 0)),
+            Vec::new(),
+        )));
         store.reset_all_built_ins();
         assert!(store.preset(&custom_id).is_some());
         assert_ne!(

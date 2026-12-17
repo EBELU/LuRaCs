@@ -33,7 +33,7 @@ use luracs_egui::gui::{
     ModalKind, PlotMode, ResolutionWindow, SettingsDialog,
 };
 use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
-use luracs_ui_kit::theme::{Brightness, Density, Scheme, tokens_from_ctx};
+use luracs_egui::theme_egui::{Brightness, Density, Scheme, tokens_from_ctx};
 use ndarray::Array1;
 
 const ALL_SCREEN_PANELS: [PanelId; 4] = [
@@ -63,8 +63,8 @@ const UNLOCKED_PRESETS: [&str; 4] = ["analysis", "survey", "calibration", "measu
 struct TempDirGuard(PathBuf);
 
 fn apply_font_size(ctx: &egui::Context, size: f32) {
-    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ctx);
-    luracs_ui_kit::theme::apply_tokens_to_ctx(ctx, &tokens, size);
+    let tokens = luracs_egui::theme_egui::tokens_from_ctx(ctx);
+    luracs_egui::theme_egui::apply_tokens_to_ctx(ctx, &tokens, size);
 }
 
 fn assert_all_visible_panels_positive_and_non_overlapping(
@@ -151,7 +151,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         let size = egui::vec2(scaled[0], scaled[1]);
         let app = make_headless_app(tmp.path(), Some(24));
         let win = DeconvolutionWindow::new();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -189,7 +189,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         let size = egui::vec2(1280.0, 800.0);
         let mut app = make_headless_app(tmp.path(), Some(24));
         app.gui.connections_hub.open_tab(ConnectionTab::Usb);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -219,7 +219,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         let app = make_headless_app(tmp.path(), Some(24));
         let mut dlg = SettingsDialog::new();
         dlg.open_with(&app.core.settings.read_settings());
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -253,7 +253,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         let size = egui::vec2(1024.0, 720.0);
         let app = make_headless_app(tmp.path(), Some(24));
         let win = ResolutionWindow::new(None);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -286,7 +286,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         let app = make_headless_app(tmp.path(), Some(24));
         let mut win = EfficiencyWindow::new(None);
         win.open();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -337,7 +337,7 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
         let size = egui::vec2(960.0, 680.0);
         let app = make_headless_app(tmp.path(), Some(24));
         let win = CalibrationWindow::new(None);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -376,7 +376,7 @@ fn large_font_24_main_app_and_split_never_panic_or_collapse() {
     let app = make_headless_app(tmp.path(), Some(24));
     let size = egui::vec2(1280.0, 800.0);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(size)
         .with_accessibility_check(false)
         .build_ui_state(
@@ -443,7 +443,7 @@ fn large_font_24_main_app_and_split_never_panic_or_collapse() {
         egui::Rect::NOTHING,
         egui::Rect::NOTHING,
     );
-    let mut split_harness = Harness::builder()
+    let mut split_harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(egui::vec2(800.0, 600.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -493,7 +493,7 @@ fn main_app_800x600_all_screens_and_tabs_positive_non_overlapping_panes() {
     let app = make_headless_app(tmp.path(), None);
     let size = egui::vec2(800.0, 600.0);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(size)
         .with_accessibility_check(false)
         .build_ui_state(
@@ -568,7 +568,7 @@ fn main_app_1280x800_and_1920x1080_clamping_and_primary_workspace_growth() {
         let tmp = TempDirGuard::new(name);
         let app = make_headless_app(tmp.path(), None);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -681,7 +681,7 @@ fn main_shell_dock_drag_resize_and_si_mode_lock() {
     let app = make_headless_app(tmp.path(), None);
     let size = egui::vec2(1280.0, 800.0);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(size)
         .with_accessibility_check(false)
         .build_ui_state(
@@ -860,7 +860,7 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
         let app = make_headless_app(tmp.path(), None);
         let win = ResolutionWindow::new(None);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -891,7 +891,7 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         let app = make_headless_app(tmp.path(), None);
         let mut win = EfficiencyWindow::new(None);
         win.open();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -937,7 +937,7 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
         let app = make_headless_app(tmp.path(), None);
         let win = CalibrationWindow::new(None);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -964,7 +964,7 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         let app = make_headless_app(tmp.path(), None);
         let mut dlg = SettingsDialog::new();
         dlg.open_with(&app.core.settings.read_settings());
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -992,7 +992,7 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         let size = egui::Vec2::from(DeconvolutionWindow::BASE_SIZE);
         let app = make_headless_app(tmp.path(), None);
         let win = DeconvolutionWindow::new();
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1020,7 +1020,7 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
         let size = egui::vec2(800.0, 600.0);
         let mut app = make_headless_app(tmp.path(), None);
         app.gui.connections_hub.open_tab(ConnectionTab::Usb);
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1050,7 +1050,7 @@ fn workbench_all_presets_and_si_mode_across_viewports() {
         let tmp = TempDirGuard::new(&format!("wb_presets_{vp_name}"));
         let app = make_headless_app(tmp.path(), None);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1122,7 +1122,7 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
     let app = make_headless_app(tmp.path(), None);
     let size = egui::vec2(1280.0, 800.0);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(size)
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1293,7 +1293,7 @@ fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
 
         // Note: intentionally NOT setting MissingGlyphPolicy::Tofu so any missing-glyph
         // tofu in Craft vector-icon chrome or preset panels would fail the test.
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1365,7 +1365,7 @@ fn workbench_edit_roi_in_si_mode_and_tabbed_mode_no_deadlock() {
         .cloned()
         .expect("ROI must exist after AddRoi");
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1478,7 +1478,7 @@ fn workbench_inactive_deconvolution_error_auto_focuses_or_promotes_in_si_mode() 
     let tmp = TempDirGuard::new("wb_deconv_error");
     let app = make_headless_app(tmp.path(), None);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1549,7 +1549,7 @@ fn workbench_isotopics_filter_overlay_escape_and_modal_isolation() {
     let tmp = TempDirGuard::new("wb_isotopics_overlay");
     let app = make_headless_app(tmp.path(), None);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1622,7 +1622,7 @@ fn workbench_large_font_24_presets_and_ribbon() {
         let tmp = TempDirGuard::new(&format!("wb_font24_presets_{vp_label}"));
         let app = make_headless_app(tmp.path(), Some(24));
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1729,7 +1729,7 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
     let app = make_headless_app(tmp.path(), None);
     let size = egui::vec2(1280.0, 800.0);
 
-    let mut harness = Harness::builder()
+    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(size)
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1897,8 +1897,8 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
             parsed_v2
                 .get("schema_version")
                 .and_then(serde_json::Value::as_u64),
-            Some(2),
-            "persisted layouts.json must use Craft schema_version 2"
+            Some(u64::from(luracs_egui::gui::workbench::CURRENT_SCHEMA_VERSION)),
+            "persisted layouts.json must use CURRENT_SCHEMA_VERSION"
         );
         app.gui.workbench.layouts_path.clone()
     };
@@ -1909,7 +1909,7 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
         assert_eq!(app.gui.workbench.store.active_preset_id(), "field-run");
         assert!(app.gui.workbench.is_panel_open(PanelId::PeakFeatures));
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1962,7 +1962,7 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
         assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
         assert_eq!(app.gui.workbench.store.presets().len(), 5);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -2021,7 +2021,7 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
         assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
         assert_eq!(app.gui.workbench.store.presets().len(), 5);
 
-        let mut harness = Harness::builder()
+        let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
