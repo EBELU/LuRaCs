@@ -3,6 +3,9 @@
 
 use std::collections::VecDeque;
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use luracs_core::AppCore;
 use luracs_headless::ScriptEngine;
@@ -179,11 +182,9 @@ impl ConsoleTab {
                             resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     })
                     .pane(SizeSpec::Fixed(button_w), ScrollMode::None, |ui| {
-                        if ui
-                            .add_sized(
-                                egui::vec2(ui.available_width(), metrics.row_h),
-                                egui::Button::new("Enter"),
-                            )
+                        if Button::new("Enter")
+                            .variant(Variant::PRIMARY)
+                            .show(ui)
                             .clicked()
                         {
                             enter_clicked = true;
@@ -326,24 +327,26 @@ mod tests {
         let mut core = make_test_core(&dir);
         drop(core.step_with_commands([AppCommand::AddRoi(Box::new(NewRoi::new(10.0, 20.0)))]));
 
-        let mut harness = Harness::new_ui_state(
-            |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
-                tab.render(ui, core);
-                let cmds: Vec<AppCommand> = tab
-                    .gui_actions
-                    .drain()
-                    .into_iter()
-                    .filter_map(|e| match e {
-                        GuiAction::Command(c) => Some(*c),
-                        _ => None,
-                    })
-                    .collect();
-                if !cmds.is_empty() {
-                    core.step_with_commands(cmds);
-                }
-            },
-            (ConsoleTab::default(), core),
-        );
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .build_ui_state(
+                |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
+                    tab.render(ui, core);
+                    let cmds: Vec<AppCommand> = tab
+                        .gui_actions
+                        .drain()
+                        .into_iter()
+                        .filter_map(|e| match e {
+                            GuiAction::Command(c) => Some(*c),
+                            _ => None,
+                        })
+                        .collect();
+                    if !cmds.is_empty() {
+                        core.step_with_commands(cmds);
+                    }
+                },
+                (ConsoleTab::default(), core),
+            );
         harness.run();
         assert!(
             harness

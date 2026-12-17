@@ -1,6 +1,12 @@
 //! Spectrum ROIs bottom tab displaying fitted ROI parameters and counts, a CPS
 //! display toggle, CSV export, and a detailed ROI Info viewer modal.
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
@@ -155,7 +161,14 @@ fn render_roi_row(
     is_selected: bool,
 ) -> bool {
     if !show_in_plot {
-        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
+        let clicked = Button::new(roi.alias.clone())
+            .variant(if is_selected {
+                Variant::look(Emphasis::Soft, Tone::Accent)
+            } else {
+                Variant::GHOST
+            })
+            .show(ui)
+            .clicked();
         ui.label(spec_name);
         ui.label(format!("{:.0} keV", roi.roi_bound.0));
         ui.label(format!("{:.0} keV", roi.roi_bound.1));
@@ -208,7 +221,14 @@ fn render_roi_row(
             },
         );
 
-        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
+        let clicked = Button::new(roi.alias.clone())
+            .variant(if is_selected {
+                Variant::look(Emphasis::Soft, Tone::Accent)
+            } else {
+                Variant::GHOST
+            })
+            .show(ui)
+            .clicked();
         ui.label(spec_name);
         ui.label(format!("{:.0} keV", fit.lower));
         ui.label(format!("{:.0} keV", fit.upper));
@@ -223,7 +243,14 @@ fn render_roi_row(
         ui.label(diff_str);
         clicked
     } else {
-        let clicked = ui.selectable_label(is_selected, &roi.alias).clicked();
+        let clicked = Button::new(roi.alias.clone())
+            .variant(if is_selected {
+                Variant::look(Emphasis::Soft, Tone::Accent)
+            } else {
+                Variant::GHOST
+            })
+            .show(ui)
+            .clicked();
         ui.label(spec_name);
         ui.label(format!("{:.0} keV", roi.roi_bound.0));
         ui.label(format!("{:.0} keV", roi.roi_bound.1));
@@ -460,7 +487,11 @@ impl SpectrumRoisTab {
                     .width(180.0)
                     .show(ui);
 
-                    if ui.button("Copy").clicked() {
+                    if Button::new("Copy")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         copy_clicked = true;
                     }
                 });
@@ -557,14 +588,22 @@ impl SpectrumRoisTab {
             ))
             .show(ui, |ui| {
                 toolbar(ui, |ui| {
-                    if ui.button("Clear ROIs").clicked() {
+                    if Button::new("Clear ROIs")
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
+                        .clicked()
+                    {
                         modal_stack.push(Modal::root(ModalKind::Confirm(ConfirmModal::new(
                             "Clear ROIs",
                             "Clear all ROIs?",
                             ConfirmAction::ClearAllRois,
                         ))));
                     }
-                    if ui.button("ROI Info").clicked() {
+                    if Button::new("ROI Info")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         self.info_open = true;
                         if self.info_selected_tag.is_empty()
                             && let Some(first) = roi_manager.registry().keys().min()
@@ -577,8 +616,10 @@ impl SpectrumRoisTab {
                             .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
                     }
                     let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
-                    if ui
-                        .add_enabled(has_rows, egui::Button::new("Export to CSV"))
+                    if Button::new("Export to CSV")
+                        .variant(Variant::SECONDARY)
+                        .enabled(has_rows)
+                        .show(ui)
                         .clicked()
                     {
                         let dlg = crate::gui::FileDialog::save()

@@ -11,6 +11,12 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::widgets::apply_histogram_y_margins;
@@ -648,17 +654,28 @@ impl SpectrogramScreen {
         ui: &mut egui::Ui,
     ) {
         ui.horizontal(|ui| {
-            if ui.button("Start New").clicked() {
+            if Button::new("Start New")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 self.start_dialog = Some(StartDialogState::new(devices.to_vec()));
             }
-            if ui.button("Unload").clicked()
+            if Button::new("Unload")
+                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .show(ui)
+                .clicked()
                 && let Some(name) = &self.selected_spectrogram
             {
                 commands.push(SpectrogramCommand::Close {
                     db_name: name.clone(),
                 });
             }
-            if ui.button("Load").clicked() {
+            if Button::new("Load")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 self.gui_actions.push(GuiAction::OpenDataLibrary(Some(
                     DataLibraryTab::Spectrogram,
                 )));
@@ -692,24 +709,28 @@ impl SpectrogramScreen {
                 .contains(&self.selected_spectrogram.clone().unwrap_or_default())
                 && self.is_paused(spectrogram_manager);
 
-            ui.add_enabled_ui(!is_paused, |ui| {
-                if ui.button("Stop").clicked()
-                    && let Some(name) = &self.selected_spectrogram
-                {
-                    commands.push(SpectrogramCommand::Pause {
-                        db_name: name.clone(),
-                    });
-                }
-            });
-            ui.add_enabled_ui(is_paused, |ui| {
-                if ui.button("Resume").clicked()
-                    && let Some(name) = &self.selected_spectrogram
-                {
-                    commands.push(SpectrogramCommand::Resume {
-                        db_name: name.clone(),
-                    });
-                }
-            });
+            if Button::new("Stop")
+                .variant(Variant::SECONDARY)
+                .enabled(!is_paused)
+                .show(ui)
+                .clicked()
+                && let Some(name) = &self.selected_spectrogram
+            {
+                commands.push(SpectrogramCommand::Pause {
+                    db_name: name.clone(),
+                });
+            }
+            if Button::new("Resume")
+                .variant(Variant::PRIMARY)
+                .enabled(is_paused)
+                .show(ui)
+                .clicked()
+                && let Some(name) = &self.selected_spectrogram
+            {
+                commands.push(SpectrogramCommand::Resume {
+                    db_name: name.clone(),
+                });
+            }
 
             ui.menu_button("…", |ui| {
                 ui.checkbox(&mut self.pause_visual, "Pause Visual Updates");
@@ -720,27 +741,51 @@ impl SpectrogramScreen {
                 {
                     // reset selector info text; derived on next frame
                 }
-                if ui.button("Selection to Spectrum").clicked() {
+                if Button::new("Selection to Spectrum")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     self.begin_export(true);
                 }
-                if ui.button("Accumulated to Spectrum").clicked() {
+                if Button::new("Accumulated to Spectrum")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     self.begin_export(false);
                 }
                 crate::gui::widgets::Divider::horizontal().show(ui);
                 ui.checkbox(&mut self.show_break_lines, "Show Break Lines");
                 ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
                 crate::gui::widgets::Divider::horizontal().show(ui);
-                if ui.button("Add ROI").clicked() {
+                if Button::new("Add ROI")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     self.add_roi_dialog = Some(AddRoiDialogState::default());
                 }
-                if ui.button("Load ROIs").clicked() {
+                if Button::new("Load ROIs")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     self.gui_actions
                         .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi)));
                 }
-                if ui.button("Import ROIs").clicked() {
+                if Button::new("Import ROIs")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     commands.push(SpectrogramCommand::ImportRois);
                 }
-                if ui.button("Clear ROIs").clicked() {
+                if Button::new("Clear ROIs")
+                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .show(ui)
+                    .clicked()
+                {
                     self.pending_clear_rois_confirm = true;
                 }
             });

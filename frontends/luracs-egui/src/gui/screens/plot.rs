@@ -7,6 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 
@@ -184,7 +190,15 @@ fn render_tab_strip(tab_order: &[String], current_tab: &mut Option<String>, ui: 
             ui.horizontal(|ui| {
                 for tab_name in tab_order {
                     let is_current = current_tab.as_deref() == Some(tab_name.as_str());
-                    if ui.selectable_label(is_current, tab_name).clicked() {
+                    if Button::new(tab_name.clone())
+                        .variant(if is_current {
+                            Variant::look(Emphasis::Soft, Tone::Accent)
+                        } else {
+                            Variant::GHOST
+                        })
+                        .show(ui)
+                        .clicked()
+                    {
                         clicked = Some(tab_name.clone());
                     }
                 }

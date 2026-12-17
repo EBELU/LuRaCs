@@ -3,6 +3,9 @@
 
 use std::path::Path;
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use walkers::sources::{Attribution, TileSource};
 use walkers::{Style, TileId};
@@ -130,11 +133,17 @@ impl LoadOnlineMapDialog {
             |_| {},
             |ui| {
                 let dlg = dialog_cell.borrow();
-                if ui.button("Cancel").clicked() {
+                if Button::new("Cancel")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     close_requested = true;
                 }
-                if ui
-                    .add_enabled(!dlg.url.trim().is_empty(), egui::Button::new("OK"))
+                if Button::new("OK")
+                    .variant(Variant::PRIMARY)
+                    .enabled(!dlg.url.trim().is_empty())
+                    .show(ui)
                     .clicked()
                 {
                     submitted = Some((dlg.url.trim().to_string(), dlg.is_vector, dlg.save_url));
@@ -186,14 +195,20 @@ impl LoadOnlineMapDialog {
         crate::gui::widgets::Divider::horizontal().show(ui);
 
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!self.url.trim().is_empty(), egui::Button::new("OK"))
+            if Button::new("OK")
+                .variant(Variant::PRIMARY)
+                .enabled(!self.url.trim().is_empty())
+                .show(ui)
                 .clicked()
             {
                 submitted = Some((self.url.trim().to_string(), self.is_vector, self.save_url));
                 close_requested = true;
             }
-            if ui.button("Cancel").clicked() {
+            if Button::new("Cancel")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 close_requested = true;
             }
         });

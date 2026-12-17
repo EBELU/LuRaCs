@@ -3,6 +3,12 @@
 
 use std::sync::Arc;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -49,7 +55,11 @@ impl SystemLogTab {
                         self.filter.clear();
                     }
                     ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
-                    if ui.button("Clear").clicked() {
+                    if Button::new("Clear")
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
+                        .clicked()
+                    {
                         log_buffer.clear();
                     }
                 });

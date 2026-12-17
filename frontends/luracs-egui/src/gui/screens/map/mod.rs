@@ -15,6 +15,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
 use serde_json::Value;
@@ -496,20 +499,36 @@ impl MapScreen {
         let metrics = UiMetrics::from_ui(ui);
         toolbar(ui, |ui| {
             ui.menu_button("Map Options", |ui| {
-                if ui.button("Load Offline Map (.pmtiles)").clicked() {
+                if Button::new("Load Offline Map (.pmtiles)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     action_load_offline = true;
                     ui.close();
                 }
-                if ui.button("Load Online Map").clicked() {
+                if Button::new("Load Online Map")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     action_load_online = true;
                     ui.close();
                 }
                 crate::gui::widgets::Divider::horizontal().show(ui);
-                if ui.button("Import Simple Track").clicked() {
+                if Button::new("Import Simple Track")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     action_import_track = true;
                     ui.close();
                 }
-                if ui.button("To .geojson").clicked() {
+                if Button::new("To .geojson")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     action_export_geojson = true;
                     ui.close();
                 }

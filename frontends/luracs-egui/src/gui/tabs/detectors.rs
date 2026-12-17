@@ -3,6 +3,12 @@
 
 use std::collections::HashMap;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
@@ -186,30 +192,50 @@ impl DetectorsTab {
                 let status = row.and_then(|r| r.status.as_ref());
 
                 ui.menu_button("...", |ui| {
-                    if ui.button("Settings…").clicked() {
+                    if Button::new("Settings…")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         open_settings_for = Some(name.clone());
                         ui.close();
                     }
-                    if ui.button("Disconnect").clicked() {
+                    if Button::new("Disconnect")
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
+                        .clicked()
+                    {
                         disconnect_target = Some(name.clone());
                         ui.close();
                     }
                     crate::gui::widgets::Divider::horizontal().show(ui);
-                    if ui.button("Reset Spectrum").clicked() {
+                    if Button::new("Reset Spectrum")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         pending_cmds.push(AppCommand::SendDeviceCommand {
                             name: name.clone(),
                             command: DeviceCommand::ResetSpectrum,
                         });
                         ui.close();
                     }
-                    if ui.button("Start Acquisition").clicked() {
+                    if Button::new("Start Acquisition")
+                        .variant(Variant::PRIMARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         pending_cmds.push(AppCommand::SendDeviceCommand {
                             name: name.clone(),
                             command: DeviceCommand::StartAcquisition,
                         });
                         ui.close();
                     }
-                    if ui.button("Stop Acquisition").clicked() {
+                    if Button::new("Stop Acquisition")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         pending_cmds.push(AppCommand::SendDeviceCommand {
                             name: name.clone(),
                             command: DeviceCommand::StopAcquisition,
@@ -219,7 +245,15 @@ impl DetectorsTab {
                 });
 
                 let is_selected = self.selected_device.as_deref() == Some(name.as_str());
-                if ui.selectable_label(is_selected, name).clicked() {
+                if Button::new(name.clone())
+                    .variant(if is_selected {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui)
+                    .clicked()
+                {
                     newly_selected = Some(name.clone());
                 }
 
@@ -364,12 +398,14 @@ mod tests {
         let tab = DetectorsTab::default();
 
         // 1. Empty state
-        let mut harness = Harness::new_ui_state(
-            |ui, (tab, rm): &mut (DetectorsTab, RunManager)| {
-                tab.render(ui, rm);
-            },
-            (tab, rm),
-        );
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .build_ui_state(
+                |ui, (tab, rm): &mut (DetectorsTab, RunManager)| {
+                    tab.render(ui, rm);
+                },
+                (tab, rm),
+            );
         harness.run();
         assert!(harness.query_by_label("No detectors connected.").is_some());
 

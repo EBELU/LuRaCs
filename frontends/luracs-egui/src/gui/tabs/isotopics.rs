@@ -4,6 +4,12 @@
 
 use std::collections::HashMap;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -1032,17 +1038,29 @@ impl IsotopicsTab {
 
                                     ui.add_space(8.0);
                                     ui.horizontal(|ui| {
-                                        if ui.button("Reset").clicked() {
+                                        if Button::new("Reset")
+                                            .variant(Variant::SECONDARY)
+                                            .show(ui)
+                                            .clicked()
+                                        {
                                             self.filter_options = NuclideFilterOptions::default();
                                             self.update_filter(nuclide_library);
                                         }
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                if ui.button("Apply").clicked() {
+                                                if Button::new("Apply")
+                                                    .variant(Variant::PRIMARY)
+                                                    .show(ui)
+                                                    .clicked()
+                                                {
                                                     force_apply = true;
                                                 }
-                                                if ui.button("Close").clicked() {
+                                                if Button::new("Close")
+                                                    .variant(Variant::SECONDARY)
+                                                    .show(ui)
+                                                    .clicked()
+                                                {
                                                     close_menu = true;
                                                 }
                                             },
@@ -1147,13 +1165,15 @@ impl IsotopicsTab {
                     })
                     .pane(SizeSpec::Fixed(filter_btn_w), ScrollMode::None, |ui| {
                         let btn_label = if filter_menu_open { "×" } else { "+" };
-                        let mut btn = egui::Button::new(btn_label);
-                        if filters_active && !filter_menu_open {
-                            btn = btn.fill(ui.visuals().selection.bg_fill);
-                        }
-                        if ui
-                            .add_sized([ui.available_width(), row_h], btn)
-                            .on_hover_text("Toggle nuclide filter menu")
+                        let variant = if filters_active && !filter_menu_open {
+                            Variant::look(Emphasis::Soft, Tone::Accent)
+                        } else {
+                            Variant::SECONDARY
+                        };
+                        if Button::new(btn_label)
+                            .variant(variant)
+                            .tooltip("Toggle nuclide filter menu")
+                            .show(ui)
                             .clicked()
                         {
                             toggle_filter_menu = true;
@@ -1163,12 +1183,10 @@ impl IsotopicsTab {
                 if has_selected {
                     bar_split =
                         bar_split.pane(SizeSpec::Fixed(clear_btn_w), ScrollMode::None, |ui| {
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), row_h],
-                                    egui::Button::new("Clear Selected"),
-                                )
-                                .on_hover_text("Clear selected nuclides")
+                            if Button::new("Clear Selected")
+                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                                .tooltip("Clear selected nuclides")
+                                .show(ui)
                                 .clicked()
                             {
                                 clear_selected = true;
@@ -1244,13 +1262,21 @@ impl IsotopicsTab {
         active_tab_spectrum: Option<&str>,
         ui: &mut egui::Ui,
     ) {
-        if ui.button("Auto Set Emissions").clicked() {
+        if Button::new("Auto Set Emissions")
+            .variant(Variant::PRIMARY)
+            .show(ui)
+            .clicked()
+        {
             self.gui_actions
                 .push(crate::gui::GuiAction::AutoSetIsotopicEmissions);
         }
 
         ui.add_space(4.0);
-        if ui.button("Search peaks").clicked() {
+        if Button::new("Search peaks")
+            .variant(Variant::PRIMARY)
+            .show(ui)
+            .clicked()
+        {
             self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
         }
 
@@ -1334,7 +1360,11 @@ impl IsotopicsTab {
             });
 
         ui.add_space(4.0);
-        if ui.button("View Derivatives").clicked() {
+        if Button::new("View Derivatives")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
             self.gui_actions
                 .push(crate::gui::GuiAction::FocusOrOpenPanel(
                     crate::gui::workbench::PanelId::SpectrumDerivatives,
@@ -1376,9 +1406,14 @@ impl IsotopicsTab {
                     let check_changed = ui.checkbox(&mut checked, display).changed();
 
                     // Info button (ⓘ) selects the nuclide for the info pane.
-                    if ui
-                        .selectable_label(self.selected_info == Some(id), "ⓘ")
-                        .on_hover_text("Show details")
+                    if Button::new("ⓘ")
+                        .variant(if self.selected_info == Some(id) {
+                            Variant::look(Emphasis::Soft, Tone::Accent)
+                        } else {
+                            Variant::GHOST
+                        })
+                        .tooltip("Show details")
+                        .show(ui)
                         .clicked()
                     {
                         if self.selected_info == Some(id) {

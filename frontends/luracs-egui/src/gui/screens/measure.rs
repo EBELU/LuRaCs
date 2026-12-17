@@ -3,6 +3,12 @@
 
 use std::collections::HashMap;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -814,25 +820,37 @@ impl MeasureScreen {
             } else {
                 "Start Measurement"
             };
-            if ui
-                .add_enabled(!self.measuring, egui::Button::new(start_label))
+            if Button::new(start_label)
+                .variant(Variant::PRIMARY)
+                .enabled(!self.measuring)
+                .show(ui)
                 .clicked()
             {
                 request_start = true;
             }
 
-            if ui
-                .add_enabled(self.measuring, egui::Button::new("Stop Measurement"))
+            if Button::new("Stop Measurement")
+                .variant(Variant::SECONDARY)
+                .enabled(self.measuring)
+                .show(ui)
                 .clicked()
             {
                 self.stop_measurement();
             }
 
-            if ui.button("Clear Measurement").clicked() {
+            if Button::new("Clear Measurement")
+                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .show(ui)
+                .clicked()
+            {
                 request_clear = true;
             }
 
-            if ui.button("Make Report").clicked() {
+            if Button::new("Make Report")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 request_report = true;
             }
         });
@@ -934,7 +952,11 @@ impl MeasureScreen {
                 .width(60.0 * em)
                 .show(ui);
 
-            if ui.button("Confirm Time").clicked() {
+            if Button::new("Confirm Time")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 self.confirm_time();
             }
 
@@ -1131,10 +1153,18 @@ impl ReportFormDialog {
             |ui| self.render_body(ui),
             |_| {},
             |ui| {
-                if ui.button("Cancel").clicked() {
+                if Button::new("Cancel")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     close_requested = true;
                 }
-                if ui.button("Next →").clicked() {
+                if Button::new("Next →")
+                    .variant(Variant::PRIMARY)
+                    .show(ui)
+                    .clicked()
+                {
                     submitted = true;
                     close_requested = true;
                 }
@@ -1237,10 +1267,18 @@ impl ReportFormDialog {
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
+            if Button::new("Cancel")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 close_requested = true;
             }
-            if ui.button("Next →").clicked() {
+            if Button::new("Next →")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 submitted = true;
                 close_requested = true;
             }

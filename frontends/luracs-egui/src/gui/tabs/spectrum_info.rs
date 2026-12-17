@@ -1,6 +1,12 @@
 //! Spectrum Info bottom tab listing loaded foreground and background spectra
 //! with color pickers, visibility toggles, and management actions.
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{FromEguiColor, ToEguiColor};
@@ -188,22 +194,37 @@ impl SpectrumInfoTab {
                         }
                         ui.menu_button("...", |ui| {
                             let vis_label = if show_in_plot { "Hide" } else { "Show" };
-                            if ui.button(vis_label).clicked() {
+                            if Button::new(vis_label)
+                                .variant(Variant::SECONDARY)
+                                .show(ui)
+                                .clicked()
+                            {
                                 toggle_vis = Some((name.clone(), !show_in_plot));
                                 ui.close();
                             }
-                            if ui.button("Save to Library").clicked() {
+                            if Button::new("Save to Library")
+                                .variant(Variant::PRIMARY)
+                                .show(ui)
+                                .clicked()
+                            {
                                 save_spec = Some(name.clone());
                                 ui.close();
                             }
                             crate::gui::widgets::Divider::horizontal().show(ui);
                             if let Some(conn) = &connection
-                                && ui.button("Disconnect & Remove").clicked()
+                                && Button::new("Disconnect & Remove")
+                                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                                    .show(ui)
+                                    .clicked()
                             {
                                 disconnect_dev = Some(conn.clone());
                                 ui.close();
                             }
-                            if ui.button("Remove Spectrum").clicked() {
+                            if Button::new("Remove Spectrum")
+                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                                .show(ui)
+                                .clicked()
+                            {
                                 remove_spec = Some(name.clone());
                                 ui.close();
                             }
@@ -236,7 +257,11 @@ impl SpectrumInfoTab {
                             new_color = Some((name.clone(), "background", bg_col));
                         }
                         ui.menu_button("...", |ui| {
-                            if ui.button("Remove Background").clicked() {
+                            if Button::new("Remove Background")
+                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                                .show(ui)
+                                .clicked()
+                            {
                                 clear_bkg = Some(name.clone());
                                 ui.close();
                             }
@@ -347,17 +372,19 @@ mod tests {
         )
         .unwrap();
 
-        let mut harness = Harness::new_ui_state(
-            |ui, (tab, sm, rm): &mut (SpectrumInfoTab, SpectrumManager, RunManager)| {
-                tab.render(ui, sm, rm);
-                for ev in tab.gui_actions.drain() {
-                    if let crate::gui::GuiAction::Command(cmd) = ev {
-                        sm.handle_command(&cmd, false);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .build_ui_state(
+                |ui, (tab, sm, rm): &mut (SpectrumInfoTab, SpectrumManager, RunManager)| {
+                    tab.render(ui, sm, rm);
+                    for ev in tab.gui_actions.drain() {
+                        if let crate::gui::GuiAction::Command(cmd) = ev {
+                            sm.handle_command(&cmd, false);
+                        }
                     }
-                }
-            },
-            (SpectrumInfoTab::new(), sm, rm),
-        );
+                },
+                (SpectrumInfoTab::new(), sm, rm),
+            );
         harness.run();
         assert!(harness.query_by_label("No spectra loaded.").is_some());
 

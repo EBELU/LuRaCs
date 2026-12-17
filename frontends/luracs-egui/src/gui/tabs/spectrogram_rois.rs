@@ -4,6 +4,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use crate::gui::widgets::apply_default_y_margins;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
@@ -336,7 +342,11 @@ impl SpectrogramRoisTab {
                             calc.sg2 = sg_names[0].clone();
                         }
                         toolbar(ui, |ui| {
-                            if ui.button("Remove").clicked() {
+                            if Button::new("Remove")
+                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                                .show(ui)
+                                .clicked()
+                            {
                                 remove_calc_idx = Some(idx);
                             }
                             ui.label(&calc.label);
