@@ -1,5 +1,5 @@
 //! Top-level desktop menu bar (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
-//! `Tools`, `Options`, `Help`), modelled with [`craft_menu::MenuBar`].
+//! `Tools`, `Options`, `Help`), modelled and rendered directly with [`craft_menu`].
 //!
 //! Static menu items emit canonical [`CommandRegistry`] IDs via
 //! [`MenuAction::Command`], gated by [`AvailabilityContext`] via
@@ -9,9 +9,12 @@
 
 use craft_keymap::CommandRef;
 use craft_menu::{
-    Item, ItemKind, ItemRole, ItemState, Menu, MenuBar, MenuRole, Node, apply_keymap, apply_state,
+    Item, ItemRole, ItemState, Menu, MenuBar, MenuBarUi, MenuRole, Node, apply_keymap, apply_state,
 };
-use craft_ui_contract::contract::Tracked;
+use craft_ui_contract::contract::{ShowContainer as _, Tracked};
+use craft_ui_contract::runtime::commands::FireSource;
+use craft_ui_contract::runtime::frame;
+use craft_ui_widgets::layout_components::Stack;
 use eframe::egui;
 use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
 
@@ -311,11 +314,7 @@ fn build_help_menu(state: &MenuBarViewState) -> Menu {
     .role(MenuRole::Help)
 }
 
-/// Builds the canonical [`craft_menu::MenuBar`] tree for `LuRaCs`, applying active
-/// keymap shortcuts via [`craft_menu::apply_keymap`] and live availability/checked
-/// state via [`craft_menu::apply_state`].
-#[must_use]
-pub fn build_craft_menu_bar(state: &MenuBarViewState) -> MenuBar {
+fn build_tracked_menu_bar(state: &MenuBarViewState) -> Tracked<MenuBar> {
     let mut bar = Tracked::new(MenuBar::new(vec![
         build_file_menu(state),
         build_view_menu(state),
@@ -348,13 +347,21 @@ pub fn build_craft_menu_bar(state: &MenuBarViewState) -> MenuBar {
         ItemState::default().enabled(enabled).checked(checked)
     });
 
-    bar.into_inner()
+    bar
 }
 
-fn action_for_item(item: &Item, state: &MenuBarViewState) -> Option<MenuAction> {
-    match item.command.id.as_str() {
+/// Builds the canonical [`craft_menu::MenuBar`] tree for `LuRaCs`, applying active
+/// keymap shortcuts via [`craft_menu::apply_keymap`] and live availability/checked
+/// state via [`craft_menu::apply_state`].
+#[must_use]
+pub fn build_craft_menu_bar(state: &MenuBarViewState) -> MenuBar {
+    build_tracked_menu_bar(state).into_inner()
+}
+
+fn action_for_command(command: &CommandRef, state: &MenuBarViewState) -> Option<MenuAction> {
+    match command.id.as_str() {
         RECENT_FILE_CMD => {
-            let idx = item.command.params.get("index")?.as_u64()? as usize;
+            let idx = command.params.get("index")?.as_u64()? as usize;
             state
                 .recent_files
                 .get(idx)
@@ -362,160 +369,44 @@ fn action_for_item(item: &Item, state: &MenuBarViewState) -> Option<MenuAction> 
                 .map(MenuAction::OpenRecentFile)
         }
         RETRY_BLE_CMD => {
-            let name = item.command.params.get("name")?.as_str()?.to_owned();
+            let name = command.params.get("name")?.as_str()?.to_owned();
             Some(MenuAction::RetryBluetooth(name))
         }
         id => CommandRegistry::find(id).map(|spec| MenuAction::Command(spec.id)),
     }
 }
 
-fn render_node(
-    ui: &mut egui::Ui,
-    node: &Node,
-    state: &MenuBarViewState,
-    platform: craft_keymap::Platform,
-    cmds: &mut Vec<MenuAction>,
-) {
-    match node {
-        Node::Separator => menu_divider(ui),
-        Node::Heading(text) => {
-            ui.label(text);
+fn cached_tracked_menu_bar(ui: &egui::Ui, state: &MenuBarViewState) -> Tracked<MenuBar> {
+    let next = build_craft_menu_bar(state);
+    let cache_id = ui.scope_id().with("luracs_craft_menu_bar_cache");
+    ui.data_mut(|d| {
+        let tracked = d.get_temp_mut_or_insert_with(cache_id, || Tracked::new(next.clone()));
+        if **tracked != next {
+            tracked.edit(|inner| *inner = next);
         }
-        Node::Submenu {
-            label, children, ..
-        } => {
-            ui.menu_button(label, |ui| {
-                for child in children {
-                    render_node(ui, child, state, platform, cmds);
-                }
-            });
-        }
-        Node::Item(item) => {
-            let shortcut = item.shortcut.map(|c| c.display(platform));
-            let activated = match item.kind {
-                ItemKind::Plain => {
-                    let mut button = egui::Button::new(&item.label);
-                    if let Some(sc) = shortcut {
-                        button = button.shortcut_text(sc);
-                    }
-                    let mut resp = ui.add_enabled(item.enabled, button);
-                    if let Some(tip) = &item.tooltip {
-                        resp = resp.on_hover_text(tip);
-                    }
-                    if let Some(reason) = &item.disabled_reason {
-                        resp = resp.on_disabled_hover_text(reason);
-                    }
-                    resp.clicked()
-                }
-                ItemKind::Check(_) | ItemKind::Mixed => {
-                    let mut value = matches!(item.kind, ItemKind::Check(true) | ItemKind::Mixed);
-                    let display_label = shortcut.map_or_else(
-                        || item.label.clone(),
-                        |sc| format!("{} ({sc})", item.label),
-                    );
-                    let mut resp = ui.add_enabled(
-                        item.enabled,
-                        egui::Checkbox::new(&mut value, display_label),
-                    );
-                    if let Some(reason) = &item.disabled_reason {
-                        resp = resp.on_disabled_hover_text(reason);
-                    }
-                    resp.changed()
-                }
-                ItemKind::Radio(selected) => {
-                    let display_label = shortcut.map_or_else(
-                        || item.label.clone(),
-                        |sc| format!("{} ({sc})", item.label),
-                    );
-                    let mut resp = ui.add_enabled(
-                        item.enabled,
-                        egui::RadioButton::new(selected, display_label),
-                    );
-                    if let Some(reason) = &item.disabled_reason {
-                        resp = resp.on_disabled_hover_text(reason);
-                    }
-                    resp.clicked() && !selected
-                }
-                _ => false,
-            };
-            if activated && let Some(action) = action_for_item(item, state) {
-                cmds.push(action);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn render_menu(
-    ui: &mut egui::Ui,
-    menu: &Menu,
-    state: &MenuBarViewState,
-    platform: craft_keymap::Platform,
-    cmds: &mut Vec<MenuAction>,
-) {
-    ui.menu_button(&menu.title, |ui| {
-        for node in &menu.children {
-            render_node(ui, node, state, platform, cmds);
-        }
-    });
+        tracked.clone()
+    })
 }
 
 /// Draws all 8 `LuRaCs` menu groups (`File`, `View`, `Detector`, `Devices`,
-/// `Gamma Tools`, `Tools`, `Options`, `Help`) directly into the current menu bar.
+/// `Gamma Tools`, `Tools`, `Options`, `Help`) directly through
+/// [`craft_menu::MenuBarUi`], folding overflowing titles into `…` automatically.
 pub fn draw_menu_items(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
-    let platform = craft_keymap::egui::platform(ui.ctx());
-    let bar = build_craft_menu_bar(state);
-    let mut cmds = Vec::new();
-    for menu in &bar.menus {
-        render_menu(ui, menu, state, platform, &mut cmds);
-    }
-    cmds
-}
-
-/// Draws a compact menu bar for very narrow large-font viewports: keeps `File`,
-/// `View`, `Options`, and `Help` directly visible while folding `Detector`,
-/// `Devices`, `Gamma Tools`, and `Tools` into an overflow `...` menu.
-pub fn draw_menu_items_compact(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
-    let platform = craft_keymap::egui::platform(ui.ctx());
-    let bar = build_craft_menu_bar(state);
-    let mut cmds = Vec::new();
-    let overflow_titles = ["Detector", "Devices", "Gamma Tools", "Tools"];
-    let mut overflow_rendered = false;
-
-    for menu in &bar.menus {
-        if overflow_titles.contains(&menu.title.as_str()) {
-            if !overflow_rendered {
-                overflow_rendered = true;
-                ui.menu_button("...", |ui| {
-                    for folded in bar
-                        .menus
-                        .iter()
-                        .filter(|m| overflow_titles.contains(&m.title.as_str()))
-                    {
-                        render_menu(ui, folded, state, platform, &mut cmds);
-                    }
-                });
-            }
-        } else {
-            render_menu(ui, menu, state, platform, &mut cmds);
-        }
-    }
-    cmds
-}
-
-/// Draws a standalone `egui::MenuBar` containing all 8 `LuRaCs` menu groups.
-pub fn draw_menus(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
-    let mut cmds = Vec::new();
-    egui::MenuBar::new().ui(ui, |ui| {
-        cmds.extend(draw_menu_items(ui, state));
+    let bar = cached_tracked_menu_bar(ui, state);
+    Stack::new().fill_width().show(ui, |ui, _| {
+        MenuBarUi::new(&bar).icons(false).compact(true).show(ui);
     });
-    cmds
+    frame::take_output(ui.ctx())
+        .fired
+        .into_iter()
+        .filter(|fired| fired.source == FireSource::Menu)
+        .filter_map(|fired| action_for_command(&fired.command, state))
+        .collect()
 }
 
-fn menu_divider(ui: &mut egui::Ui) {
-    ui.add_space(2.0);
-    crate::gui::widgets::Divider::horizontal().show(ui);
-    ui.add_space(2.0);
+/// Draws the standalone `craft-menu` bar containing all 8 `LuRaCs` menu groups.
+pub fn draw_menus(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
+    draw_menu_items(ui, state)
 }
 
 impl MenuFileDialog {
@@ -593,9 +484,9 @@ mod tests {
 
         // File -> Data Library & About in Help
         harness.get_by_label("File").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Data Library").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("file.data_library.open"))
@@ -603,9 +494,9 @@ mod tests {
 
         // Detector -> Start Acquisition
         harness.get_by_label("Detector").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Start Acquisition").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("detector.acquisition.start"))
@@ -613,9 +504,9 @@ mod tests {
 
         // Devices -> Connect USB
         harness.get_by_label("Devices").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Connect USB").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("devices.usb.open"))
@@ -623,9 +514,9 @@ mod tests {
 
         // Gamma Tools -> Calibration
         harness.get_by_label("Gamma Tools").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Calibration").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("gamma.calibration.open"))
@@ -633,9 +524,9 @@ mod tests {
 
         // Tools -> Add Calc ROI
         harness.get_by_label("Tools").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Add Calc ROI").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("tools.calc_roi.add"))
@@ -643,19 +534,19 @@ mod tests {
 
         // Options -> Toggle Si-Mode & Tabbed Spectrum View
         harness.get_by_label("Options").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("Toggle Si-Mode").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("options.si_mode.toggle"))
         );
         if harness.query_by_label("Tabbed Spectrum View").is_none() {
             harness.get_by_label("Options").click();
-            harness.run();
+            harness.run_steps(2);
         }
         harness.get_by_label("Tabbed Spectrum View").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("view.spectrum.tabbed"))
@@ -663,11 +554,11 @@ mod tests {
 
         // View -> Real Time Data -> Mark Average emits canonical CommandRegistry ID
         harness.get_by_label("View").click();
-        harness.run();
-        harness.get_by_label("Real Time Data").hover();
-        harness.run();
+        harness.run_steps(2);
+        harness.get_by_label("Real Time Data").click();
+        harness.run_steps(2);
         harness.get_by_label("Mark Average").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("view.real_time.mark_average"))
@@ -675,9 +566,9 @@ mod tests {
 
         // Help -> About
         harness.get_by_label("Help").click();
-        harness.run();
+        harness.run_steps(2);
         harness.get_by_label("About").click();
-        harness.run();
+        harness.run_steps(2);
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("help.about.show"))

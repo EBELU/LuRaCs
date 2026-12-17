@@ -6,8 +6,8 @@ use eframe::egui;
 use crate::gui::widgets::{Badge, BadgeTone, Divider, IconButton, IconId, paint_icon};
 use crate::gui::workbench::WorkspacePreset;
 use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
-use crate::gui::{MenuAction, MenuBarViewState, draw_menu_items, draw_menu_items_compact};
-use crate::theme_egui::{Tokens, tokens_from_ctx};
+use crate::gui::{MenuAction, MenuBarViewState, draw_menu_items};
+use crate::theme_egui::tokens_from_ctx;
 
 /// Actions emitted by [`render_menu_bar`] and [`render_options_bar`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,29 +81,6 @@ pub struct StatusStripInfo {
     pub active_layout_name: String,
     /// Whether the active workspace preset is locked (SI Mode).
     pub locked: bool,
-}
-
-fn apply_flat_menu_bar_style(ui: &mut egui::Ui, tokens: &Tokens, ultra_compact: bool) {
-    let style = ui.style_mut();
-    style.spacing.button_padding = if ultra_compact {
-        egui::vec2(5.0, 2.0)
-    } else {
-        egui::vec2(7.0, 2.0)
-    };
-    style.spacing.item_spacing.x = if ultra_compact { 2.0 } else { 4.0 };
-    let w = &mut style.visuals.widgets;
-    w.inactive.bg_fill = egui::Color32::TRANSPARENT;
-    w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-    w.inactive.bg_stroke = egui::Stroke::NONE;
-    w.hovered.bg_fill = tokens.colors.state.hover;
-    w.hovered.weak_bg_fill = tokens.colors.state.hover;
-    w.hovered.bg_stroke = egui::Stroke::NONE;
-    w.active.bg_fill = tokens.colors.state.pressed;
-    w.active.weak_bg_fill = tokens.colors.state.pressed;
-    w.active.bg_stroke = egui::Stroke::NONE;
-    w.open.bg_fill = tokens.colors.accent.selected;
-    w.open.weak_bg_fill = tokens.colors.accent.selected;
-    w.open.bg_stroke = egui::Stroke::NONE;
 }
 
 fn draw_workspace_menu_item(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Response {
@@ -486,38 +463,35 @@ fn render_status_readout(ui: &mut egui::Ui, label: &str, value: &str) -> egui::R
     )
 }
 
-/// Renders Row 1: the Craft desktop Menu Bar:
-/// - Left: all 8 top-level menus (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
-///   `Tools`, `Options`, `Help`) directly visible with flat Craft styling (folding middle
-///   menus into `...` only on narrow/large-font viewports so `File`, `View`, `Options`,
-///   and `Help` never clip).
+/// Renders Row 1: the Craft desktop Menu Bar (`File`, `View`, `Detector`,
+/// `Devices`, `Gamma Tools`, `Tools`, `Options`, `Help`) directly through
+/// [`craft_menu::MenuBarUi`], automatically folding overflowing titles into `…`.
 pub fn render_menu_bar(ui: &mut egui::Ui, menu_state: &MenuBarViewState) -> Vec<RibbonAction> {
     let mut actions = Vec::new();
     let tokens = tokens_from_ctx(ui.ctx());
-    let total_width = ui.available_width();
-    let em = ui.text_style_height(&egui::TextStyle::Body);
-    let ultra_compact = total_width < (em * 42.0).max(580.0);
     let bar_h = tokens.size.menu_bar_height.max(tokens.typography.body + 10.0);
 
-    render_bar_strip(ui, bar_h, false, true, |ui| {
-        egui::MenuBar::new().ui(ui, |ui| {
-            apply_flat_menu_bar_style(ui, &tokens, ultra_compact);
-
-            let cmds = if ultra_compact {
-                draw_menu_items_compact(ui, menu_state)
-            } else {
-                draw_menu_items(ui, menu_state)
+    let avail_w = ui.available_width();
+    let pad_x = tokens.size.pad_sm;
+    let frame = egui::Frame::NONE
+        .fill(tokens.colors.surface.chrome)
+        .inner_margin(egui::Margin::symmetric(pad_x as i8, 2));
+    let resp = frame.show(ui, |ui| {
+        ui.set_max_width(2.0f32.mul_add(-pad_x, avail_w).max(0.0));
+        ui.set_min_height((bar_h - 4.0).max(18.0));
+        for cmd in draw_menu_items(ui, menu_state) {
+            let action = match cmd {
+                MenuAction::Command(id) => RibbonAction::Command(id),
+                MenuAction::OpenRecentFile(path) => RibbonAction::OpenRecentFile(path),
+                MenuAction::RetryBluetooth(name) => RibbonAction::RetryBluetooth(name),
             };
-            for cmd in cmds {
-                let action = match cmd {
-                    MenuAction::Command(id) => RibbonAction::Command(id),
-                    MenuAction::OpenRecentFile(path) => RibbonAction::OpenRecentFile(path),
-                    MenuAction::RetryBluetooth(name) => RibbonAction::RetryBluetooth(name),
-                };
-                actions.push(action);
-            }
-        });
+            actions.push(action);
+        }
     });
+    let rect = resp.response.rect;
+    let stroke = egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider);
+    ui.painter()
+        .line_segment([rect.left_bottom(), rect.right_bottom()], stroke);
 
     actions
 }
@@ -978,7 +952,6 @@ mod tests {
         for label in [
             "File",
             "View",
-            "...",
             "Options",
             "Help",
             "0 dev",
@@ -1006,15 +979,37 @@ mod tests {
             "Search ({search_rect:?}) must not overlap Workspace Switcher ({ws_rect:?})"
         );
 
-        // Overflow '...' menu exposes all 4 folded instrument menus.
-        harness.get_by_label("...").click();
-        harness.run();
-        for menu_name in ["Detector", "Devices", "Gamma Tools", "Tools"] {
-            assert!(
-                harness.query_by_label(menu_name).is_some(),
-                "overflow '...' menu must expose {menu_name}"
+        // On a very narrow viewport (320px), craft_menu::MenuBarUi automatically folds
+        // overflowing trailing titles into the '…' overflow menu.
+        let mut narrow = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(320.0, 400.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Panel::top("menu_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_menu_bar(ui, &st.menu_state));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store: LayoutStore::default(),
+                    menu_state: MenuBarViewState::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry::default(),
+                    actions: Vec::new(),
+                },
             );
-        }
+        narrow.run();
+        narrow.get_by_label("…").click();
+        narrow.run_steps(2);
+        assert!(
+            narrow.query_by_label("Help").is_some(),
+            "narrow craft_menu overflow '…' menu must expose folded Help menu"
+        );
     }
 
     #[test]
@@ -1328,9 +1323,9 @@ mod tests {
                 );
             }
             harness.get_by_label("Help").click();
-            harness.run();
+            harness.run_steps(2);
             harness.get_by_label("About").click();
-            harness.run();
+            harness.run_steps(2);
             assert!(
                 harness
                     .state()

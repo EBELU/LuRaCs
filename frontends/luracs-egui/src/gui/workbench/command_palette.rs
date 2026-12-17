@@ -1,29 +1,29 @@
-//! Fuzzy-searchable Command Palette (`Ctrl+K` / `Cmd+K`).
+//! Fuzzy-searchable Command Palette (`Ctrl+K` / `Cmd+K`), powered directly by
+//! [`craft_ui_patterns::patterns::panels::CommandPalette`] and
+//! [`craft_ui_widgets::menu::SearchIndex`].
 
-use std::fmt;
 use std::path::PathBuf;
 
+use craft_keymap::CommandRef;
+use craft_ui_contract::contract::Bind;
+use craft_ui_contract::runtime::env::Env;
+use craft_ui_patterns::patterns::panels::{CommandPalette, PaletteState};
+use craft_ui_widgets::menu::{HelpEntry, SearchIndex, SearchWords, Synonyms};
 use eframe::egui;
 use luracs_core::command_registry::{AvailabilityContext, CommandCategory, CommandRegistry};
-use crate::gui::widgets::{Badge, BadgeTone, Divider, IconId, paint_icon};
-use crate::theme_egui::tokens_from_ctx;
-use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use super::WorkspacePreset;
 
-const BACKDROP_ALPHA: u8 = 120;
-const PALETTE_MAX_RESULTS_HEIGHT: f32 = 340.0;
-
-const PALETTE_MAX_WIDTH: f32 = 560.0;
+const USER_PRESET_CMD: &str = "workspace.preset.select_user";
+const RECENT_FILE_CMD: &str = "file.recent.open";
+const RETRY_BLE_CMD: &str = "devices.ble.retry";
 
 /// Runtime state for the centered `Ctrl+K` / `Cmd+K` Command Palette overlay.
+#[derive(Debug, Default)]
 pub struct CommandPaletteState {
     open: bool,
-    query: String,
-    selected_index: usize,
-    just_opened: bool,
-    matcher: Matcher,
+    state: PaletteState,
+    recents: Vec<CommandRef>,
 }
 
 /// Action emitted when the user selects an item in [`CommandPaletteState`].
@@ -61,16 +61,6 @@ pub struct PaletteContext<'a> {
     pub blocked_by_modal: bool,
 }
 
-#[derive(Debug, Clone)]
-struct PaletteEntry {
-    label: String,
-    badge_label: &'static str,
-    badge_tone: BadgeTone,
-    shortcut: Option<String>,
-    priority: u8,
-    command: PaletteCommand,
-}
-
 fn build_catalog(
     presets: &[WorkspacePreset],
     recent_files: &[PathBuf],
@@ -78,7 +68,8 @@ fn build_catalog(
     availability: AvailabilityContext,
     keymap: &luracs_core::Keymap,
     active_is_builtin: bool,
-) -> Vec<PaletteEntry> {
+    is_mac: bool,
+) -> Vec<HelpEntry> {
     let si_mode = availability.si_mode;
     let mut entries = Vec::with_capacity(
         CommandRegistry::all().len()
@@ -99,14 +90,9 @@ fn build_catalog(
         if !CommandRegistry::is_enabled(spec, &availability) {
             continue;
         }
-        let (label, badge_label, badge_tone, priority) = match spec.category {
-            CommandCategory::Panel => (
-                format!("Panel: {}", spec.label),
-                "Panel",
-                BadgeTone::Accent,
-                0,
-            ),
-            CommandCategory::Workspace => (spec.label.to_owned(), "Preset", BadgeTone::Success, 1),
+        let (label, badge, tie_order) = match spec.category {
+            CommandCategory::Panel => (format!("Panel: {}", spec.label), "Panel", 0),
+            CommandCategory::Workspace => (spec.label.to_owned(), "Preset", 1),
             _ => {
                 let text = if spec.id == "options.si_mode.toggle" {
                     if si_mode {
@@ -117,74 +103,117 @@ fn build_catalog(
                 } else {
                     format!("{}: {}", spec.category.label(), spec.label)
                 };
-                (text, "Menu", BadgeTone::Neutral, 2)
+                (text, "Menu", 2)
             }
         };
-        entries.push(PaletteEntry {
-            label,
-            badge_label,
-            badge_tone,
-            shortcut: keymap
-                .effective_label(spec.id, craft_keymap::Platform::current().is_mac()),
-            priority,
-            command: PaletteCommand::Command(spec.id),
-        });
+        let mut entry = HelpEntry::new(CommandRef::new(spec.id), label)
+            .with_path([badge])
+            .with_tie_order(tie_order);
+        if let Some(shortcut) = keymap.effective_label(spec.id, is_mac) {
+            entry = entry.with_home(format!("{badge} · {shortcut}"));
+        }
+        entries.push(entry);
     }
 
     // 2. Dynamic user-created workspace presets (omitted in locked SI Mode).
     if !si_mode {
         for preset in presets.iter().filter(|p| !p.locked && !p.built_in) {
-            entries.push(PaletteEntry {
-                label: format!("Preset: {}", preset.name),
-                badge_label: "Preset",
-                badge_tone: BadgeTone::Success,
-                shortcut: None,
-                priority: 1,
-                command: PaletteCommand::SelectUserPreset(preset.id.clone()),
-            });
+            let cmd =
+                CommandRef::with_params(USER_PRESET_CMD, serde_json::json!({ "id": preset.id }));
+            entries.push(
+                HelpEntry::new(cmd, format!("Preset: {}", preset.name))
+                    .with_path(["Preset"])
+                    .with_tie_order(1),
+            );
         }
     }
 
     // 3. Dynamic recent files & recent BLE connections.
-    for path in recent_files {
+    for (idx, path) in recent_files.iter().enumerate() {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .map_or_else(|| path.display().to_string(), str::to_owned);
-        entries.push(PaletteEntry {
-            label: format!("File: Open Recent - {name}"),
-            badge_label: "Menu",
-            badge_tone: BadgeTone::Neutral,
-            shortcut: None,
-            priority: 2,
-            command: PaletteCommand::OpenRecentFile(path.clone()),
-        });
+        let cmd = CommandRef::with_params(RECENT_FILE_CMD, serde_json::json!({ "index": idx }));
+        entries.push(
+            HelpEntry::new(cmd, format!("File: Open Recent - {name}"))
+                .with_path(["Menu"])
+                .with_tie_order(2),
+        );
     }
     for name in recent_connections {
-        entries.push(PaletteEntry {
-            label: format!("Devices: Retry Bluetooth - {name}"),
-            badge_label: "Menu",
-            badge_tone: BadgeTone::Neutral,
-            shortcut: None,
-            priority: 2,
-            command: PaletteCommand::RetryBluetooth(name.clone()),
-        });
+        let cmd = CommandRef::with_params(RETRY_BLE_CMD, serde_json::json!({ "name": name }));
+        entries.push(
+            HelpEntry::new(cmd, format!("Devices: Retry Bluetooth - {name}"))
+                .with_path(["Menu"])
+                .with_tie_order(2),
+        );
     }
 
     entries
 }
 
+fn palette_command_for_ref(
+    command: &CommandRef,
+    recent_files: &[PathBuf],
+) -> Option<PaletteCommand> {
+    match command.id.as_str() {
+        USER_PRESET_CMD => {
+            let id = command.params.get("id")?.as_str()?.to_owned();
+            Some(PaletteCommand::SelectUserPreset(id))
+        }
+        RECENT_FILE_CMD => {
+            let idx = command.params.get("index")?.as_u64()? as usize;
+            recent_files
+                .get(idx)
+                .cloned()
+                .map(PaletteCommand::OpenRecentFile)
+        }
+        RETRY_BLE_CMD => {
+            let name = command.params.get("name")?.as_str()?.to_owned();
+            Some(PaletteCommand::RetryBluetooth(name))
+        }
+        id => CommandRegistry::find(id).map(|spec| PaletteCommand::Command(spec.id)),
+    }
+}
+
 impl CommandPaletteState {
+    /// Creates a closed [`CommandPaletteState`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Closes the command palette overlay.
     pub const fn close(&mut self) {
         self.open = false;
-        self.just_opened = false;
     }
 
     /// Returns `true` while the command palette overlay is open.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Opens the palette, clearing the previous query and selection.
+    pub fn open(&mut self) {
+        self.open = true;
+        self.state = PaletteState::default();
+    }
+
+    /// Toggles the command palette between open and closed states.
+    pub fn toggle(&mut self) {
+        if self.open {
+            self.close();
+        } else {
+            self.open();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_query_for_test(&mut self, query: &str) {
+        self.state.query = query.to_owned();
+        self.state.selected = None;
     }
 
     #[cfg(test)]
@@ -204,80 +233,62 @@ impl CommandPaletteState {
             availability,
             &default_keymap,
             active_is_builtin,
+            craft_keymap::Platform::current().is_mac(),
         );
-        self.rank_entries(entries)
-            .into_iter()
-            .map(|e| e.label)
-            .collect()
-    }
-
-    /// Creates a closed [`CommandPaletteState`] with a default fuzzy matcher.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            open: false,
-            query: String::new(),
-            selected_index: 0,
-            just_opened: false,
-            matcher: Matcher::new(Config::DEFAULT),
+        let query = self.state.query.trim().to_owned();
+        if query.is_empty() {
+            return entries
+                .iter()
+                .map(|e| e.label().as_str().to_owned())
+                .collect();
         }
+        let mut labels = Vec::new();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                let env = Env::of(ui);
+                let view = env.view();
+                let synonyms = Synonyms::of(&view.words::<SearchWords>());
+                let index = SearchIndex::new(&view, &entries, &synonyms);
+                labels = craft_ui_widgets::menu::rank(&index, &query, &[], &|_| 0)
+                    .into_iter()
+                    .filter_map(|at| entries.get(at))
+                    .map(|e| e.label().as_str().to_owned())
+                    .collect();
+            });
+        harness.step();
+        drop(harness);
+        labels
     }
 
-    /// Opens the palette, clearing the previous query and requesting input focus on the next frame.
-    pub fn open(&mut self) {
-        self.open = true;
-        self.query.clear();
-        self.selected_index = 0;
-        self.just_opened = true;
-    }
-
-    fn rank_entries(&mut self, entries: Vec<PaletteEntry>) -> Vec<PaletteEntry> {
-        let trimmed = self.query.trim();
-        if trimmed.is_empty() {
-            return entries;
-        }
-        let pattern = Pattern::parse(trimmed, CaseMatching::Ignore, Normalization::Smart);
-        let mut buf = Vec::new();
-        let mut scored: Vec<(u32, u8, usize, PaletteEntry)> = entries
-            .into_iter()
-            .enumerate()
-            .filter_map(|(idx, entry)| {
-                let haystack = Utf32Str::new(&entry.label, &mut buf);
-                pattern
-                    .score(haystack, &mut self.matcher)
-                    .map(|score| (score, entry.priority, idx, entry))
-            })
-            .collect();
-
-        // INVARIANT: Rank by descending fuzzy score, breaking ties by category
-        // priority (Panel=0 < Preset=1 < Menu=2) and then original catalog index
-        // so navigation targets consistently beat generic menu items on equal scores.
-        scored.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| a.1.cmp(&b.1))
-                .then_with(|| a.2.cmp(&b.2))
-        });
-        scored.into_iter().map(|(_, _, _, e)| e).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_query_for_test(&mut self, query: &str) {
-        self.query = query.to_owned();
-        self.selected_index = 0;
-    }
-
-    /// Renders the command palette overlay when open and returns the selected
-    /// [`PaletteCommand`] if the user activated an entry this frame.
+    /// Renders the command palette overlay when open via
+    /// [`craft_ui_patterns::patterns::panels::CommandPalette`] and returns the
+    /// selected [`PaletteCommand`] if the user activated an entry this frame.
     pub fn show(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         input: PaletteContext<'_>,
     ) -> Option<PaletteCommand> {
         if !self.open {
             return None;
         }
 
-        let blocked_by_modal = input.blocked_by_modal;
+        // INVARIANT: While a foreground root `ModalShell` is open above the palette,
+        // the modal retains keyboard and Escape precedence; keep `self.open == true`
+        // so the palette reappears once the modal closes.
+        if input.blocked_by_modal {
+            return None;
+        }
+
+        // INVARIANT: A single Escape closes the palette immediately even when a
+        // search query is non-empty.
+        if crate::gui::chrome::consume_escape(ui.ctx()) {
+            self.close();
+            return None;
+        }
+
+        let is_mac = craft_keymap::egui::platform(ui.ctx()).is_mac();
         let entries = build_catalog(
             input.presets,
             input.recent_files,
@@ -285,292 +296,35 @@ impl CommandPaletteState {
             input.availability,
             input.keymap,
             input.active_is_builtin,
+            is_mac,
         );
-        let matched = self.rank_entries(entries);
-        if matched.is_empty() {
-            self.selected_index = 0;
-        } else {
-            self.selected_index = self.selected_index.min(matched.len() - 1);
-        }
 
-        // INVARIANT: Consume Escape/Arrow/Enter before `TextEdit` sees them,
-        // unless a foreground root `ModalShell` is open above the palette (which
-        // must retain keyboard and Escape precedence).
-        let mut selection_changed = false;
-        if !blocked_by_modal {
-            if crate::gui::chrome::consume_escape(ctx) {
-                self.close();
-                return None;
-            }
-            let prev_selected = self.selected_index;
-            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
-                && !matched.is_empty()
-            {
-                self.selected_index = (self.selected_index + 1) % matched.len();
-            }
-            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
-                && !matched.is_empty()
-            {
-                self.selected_index = if self.selected_index == 0 {
-                    matched.len() - 1
-                } else {
-                    self.selected_index - 1
-                };
-            }
-            selection_changed = self.selected_index != prev_selected;
-            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-                if let Some(entry) = matched.get(self.selected_index) {
-                    let cmd = entry.command.clone();
-                    self.close();
-                    return Some(cmd);
-                }
-                return None;
-            }
-        }
+        let env = Env::of(ui);
+        let view = env.view();
+        let synonyms = Synonyms::of(&view.words::<SearchWords>());
+        let index = SearchIndex::new(&view, &entries, &synonyms);
 
-        let viewport_rect = ctx.input(egui::InputState::viewport_rect);
-        let mut close_requested = false;
-        let mut activated: Option<PaletteCommand> = None;
+        let output = CommandPalette::new(
+            "Commands",
+            &entries,
+            &index,
+            Bind::bound(&mut self.open),
+        )
+        .state(Bind::bound(&mut self.state))
+        .recents(Bind::bound(&mut self.recents))
+        .placeholder("Type a panel, preset, or command...")
+        .show(ui);
 
-        // 1. Dimmed backdrop covering the full viewport (clicking outside closes).
-        let mut backdrop_interacted = false;
-        let backdrop_resp = egui::Area::new(egui::Id::unique("command_palette_backdrop"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(viewport_rect.min)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
-                backdrop_interacted =
-                    resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on();
-                ui.painter().rect_filled(
-                    rect,
-                    egui::CornerRadius::ZERO,
-                    egui::Color32::from_black_alpha(BACKDROP_ALPHA),
-                );
-                if !blocked_by_modal && resp.clicked() {
-                    close_requested = true;
-                }
-            });
-        backdrop_interacted |= backdrop_resp.response.clicked()
-            || backdrop_resp.response.drag_started()
-            || backdrop_resp.response.is_pointer_button_down_on();
-
-        // 2. Centered foreground palette card.
-        let card_width = (viewport_rect.width() - 48.0).clamp(260.0, PALETTE_MAX_WIDTH);
-        let top_y = viewport_rect.min.y + (viewport_rect.height() * 0.12).clamp(24.0, 96.0);
-        let card_pos = egui::pos2(card_width.mul_add(-0.5, viewport_rect.center().x), top_y);
-
-        let tokens = tokens_from_ctx(ctx);
-        let floating_cr =
-            egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
-        let control_cr =
-            egui::CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
-
-        let card_resp = egui::Area::new(egui::Id::unique("command_palette_card"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(card_pos)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let frame = egui::Frame::NONE
-                    .fill(tokens.colors.surface.panel)
-                    .stroke(egui::Stroke::new(
-                        tokens.shape.stroke_width,
-                        tokens.colors.line.border,
-                    ))
-                    .corner_radius(floating_cr)
-                    .inner_margin(egui::Margin::same(12));
-                frame.show(ui, |ui| {
-                    ui.set_width(card_width - 24.0);
-                    ui.add_enabled_ui(!blocked_by_modal, |ui| {
-                        ui.horizontal(|ui| {
-                            let (icon_rect, _) = ui
-                                .allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                            paint_icon(
-                                ui.painter(),
-                                icon_rect,
-                                IconId::Search,
-                                tokens.colors.text.muted,
-                            );
-                            let edit_id = egui::Id::unique("command_palette_search_input");
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut self.query)
-                                    .id(edit_id)
-                                    .desired_width(ui.available_width())
-                                    .hint_text("Type a panel, preset, or command..."),
-                            );
-                            if self.just_opened && !blocked_by_modal {
-                                resp.request_focus();
-                                self.just_opened = false;
-                            }
-                            if resp.changed() {
-                                self.selected_index = 0;
-                            }
-                        });
-
-                        ui.add_space(6.0);
-                        Divider::horizontal().show(ui);
-                        ui.add_space(4.0);
-
-                        if matched.is_empty() {
-                            ui.label(
-                                egui::RichText::new("No matching commands.")
-                                    .color(tokens.colors.text.muted)
-                                    .italics(),
-                            );
-                        } else {
-                            let pointer_moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
-                            egui::ScrollArea::vertical()
-                                .id_salt("command_palette_results_scroll")
-                                .max_height(PALETTE_MAX_RESULTS_HEIGHT)
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    let row_height = (ui
-                                        .text_style_height(&egui::TextStyle::Body)
-                                        .max(tokens.typography.body)
-                                        + 12.0)
-                                        .max(ui.spacing().interact_size.y)
-                                        .max(26.0);
-                                    let pad_x = tokens.size.pad_md;
-                                    for (idx, entry) in matched.iter().enumerate() {
-                                        let selected = idx == self.selected_index;
-                                        let (row_rect, row_resp) = ui.allocate_exact_size(
-                                            egui::vec2(ui.available_width(), row_height),
-                                            egui::Sense::click(),
-                                        );
-                                        row_resp.widget_info(|| {
-                                            egui::WidgetInfo::labeled(
-                                                egui::Role::Button,
-                                                ui.is_enabled(),
-                                                &entry.label,
-                                            )
-                                        });
-                                        if ui.is_rect_visible(row_rect) {
-                                            if selected {
-                                                ui.painter().rect_filled(
-                                                    row_rect,
-                                                    control_cr,
-                                                    tokens.colors.accent.selected,
-                                                );
-                                            } else if row_resp.hovered() {
-                                                ui.painter().rect_filled(
-                                                    row_rect,
-                                                    control_cr,
-                                                    tokens.colors.state.hover,
-                                                );
-                                            }
-                                            let text_color = tokens.colors.text.primary;
-                                            let content_rect =
-                                                row_rect.shrink2(egui::vec2(pad_x, 0.0));
-                                            let mut row_ui = ui.new_child(
-                                                egui::UiBuilder::new()
-                                                    .max_rect(content_rect)
-                                                    .layout(egui::Layout::right_to_left(
-                                                        egui::Align::Center,
-                                                    )),
-                                            );
-                                            row_ui.spacing_mut().item_spacing.x =
-                                                tokens.size.gap_sm;
-                                            Badge::new(entry.badge_label)
-                                                .tone(entry.badge_tone)
-                                                .show(&mut row_ui);
-                                            if let Some(shortcut) = entry.shortcut.as_deref() {
-                                                row_ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(shortcut)
-                                                            .small()
-                                                            .monospace()
-                                                            .color(tokens.colors.text.muted),
-                                                    )
-                                                    .selectable(false),
-                                                );
-                                            }
-                                            row_ui.with_layout(
-                                                egui::Layout::left_to_right(egui::Align::Center),
-                                                |ui| {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(&entry.label)
-                                                                .color(text_color),
-                                                        )
-                                                        .selectable(false)
-                                                        .truncate(),
-                                                    );
-                                                },
-                                            );
-                                        }
-                                        if selected && selection_changed {
-                                            row_resp.scroll_to_me(Some(egui::Align::Center));
-                                        }
-                                        if row_resp.hovered() && pointer_moved {
-                                            self.selected_index = idx;
-                                        }
-                                        if row_resp.clicked() {
-                                            activated = Some(entry.command.clone());
-                                        }
-                                    }
-                                });
-                        }
-
-                        ui.add_space(6.0);
-                        Divider::horizontal().show(ui);
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("Up/Down: select   Enter: run   Esc: close")
-                                    .small()
-                                    .color(tokens.colors.text.muted),
-                            );
-                        });
-                    });
-                });
-            });
-
-        // Keep the palette card above its backdrop in Order::Foreground even on drag/click.
-        if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
-            ctx.move_to_top(card_resp.response.layer_id);
-        }
-
-        if let Some(cmd) = activated {
-            self.close();
-            return Some(cmd);
-        }
-        if close_requested {
-            self.close();
-        }
-        None
-    }
-
-    /// Toggles the command palette between open and closed states.
-    pub fn toggle(&mut self) {
-        if self.open {
-            self.close();
-        } else {
-            self.open();
-        }
-    }
-}
-
-impl Default for CommandPaletteState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl fmt::Debug for CommandPaletteState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CommandPaletteState")
-            .field("open", &self.open)
-            .field("query", &self.query)
-            .field("selected_index", &self.selected_index)
-            .field("just_opened", &self.just_opened)
-            .finish_non_exhaustive()
+        output
+            .picked
+            .and_then(|cmd| palette_command_for_ref(&cmd, input.recent_files))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     use super::*;
     use crate::gui::workbench::LayoutStore;
@@ -594,7 +348,8 @@ mod tests {
         palette.open();
         assert!(palette.is_open());
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1000.0, 700.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -602,7 +357,7 @@ mod tests {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     if let Some(cmd) = st.palette.show(
-                        ui.ctx(),
+                        ui,
                         PaletteContext {
                             presets: &st.presets,
                             recent_files: &st.recent_files,
@@ -631,23 +386,16 @@ mod tests {
 
         harness.run();
 
-        // Craft semantic Badges render in visible palette rows ("Menu" at top of unfiltered list).
-        use egui_kittest::kittest::Queryable;
-        assert!(
-            harness.query_all_by_label("Menu").next().is_some(),
-            "CommandPalette must render Craft Badge labels for Menu entries"
-        );
-
         // Query "cal" and assert Panel: Calibration and Preset: Calibration & QA rank at top.
         harness.state_mut().palette.set_query_for_test("cal");
         harness.run();
         assert!(
-            harness.query_all_by_label("Panel").next().is_some(),
-            "CommandPalette must render Craft Badge labels for Panel entries"
+            harness.query_by_label("Panel: Calibration").is_some(),
+            "CommandPalette must render Panel: Calibration row"
         );
         assert!(
-            harness.query_all_by_label("Preset").next().is_some(),
-            "CommandPalette must render Craft Badge labels for Preset entries"
+            harness.query_by_label("Preset: Calibration & QA").is_some(),
+            "CommandPalette must render Preset: Calibration & QA row"
         );
         let presets_clone = harness.state().presets.clone();
         let files_clone = harness.state().recent_files.clone();
@@ -711,7 +459,15 @@ mod tests {
             has_detector: true,
             si_mode: false,
         };
-        let entries = build_catalog(&presets, &[], &[], full_avail, &default_keymap, true);
+        let entries = build_catalog(
+            &presets,
+            &[],
+            &[],
+            full_avail,
+            &default_keymap,
+            true,
+            false,
+        );
         for spec in CommandRegistry::all() {
             assert!(
                 crate::app::is_command_id_handled(spec.id),
@@ -720,7 +476,7 @@ mod tests {
             );
             let in_palette = entries
                 .iter()
-                .any(|e| e.command == PaletteCommand::Command(spec.id));
+                .any(|e| palette_command_for_ref(e.command(), &[]) == Some(PaletteCommand::Command(spec.id)));
             if spec.id == "options.command_palette.open" {
                 assert!(!in_palette);
             } else {

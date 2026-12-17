@@ -1200,7 +1200,7 @@ impl Gui {
 
         // --- Unified Connections Hub & Command Palette overlays ---
         self.render_connections_hub(ui, core);
-        self.render_command_palette(ui.ctx(), core);
+        self.render_command_palette(ui, core);
 
         // --- Background polling for promoted panels (even when inactive) ---
         self.deconvolution_window
@@ -1276,7 +1276,7 @@ impl Gui {
         }
     }
 
-    fn render_command_palette(&mut self, ctx: &egui::Context, core: &AppCore) {
+    fn render_command_palette(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         if !self.command_palette.is_open() {
             return;
         }
@@ -1297,7 +1297,7 @@ impl Gui {
         let presets = self.workbench.store.presets().to_vec();
         let active_is_builtin = self.workbench.store.active_preset().built_in;
         let cmd = self.command_palette.show(
-            ctx,
+            ui,
             crate::gui::workbench::command_palette::PaletteContext {
                 presets: &presets,
                 recent_files: &recent_files,
@@ -1309,7 +1309,7 @@ impl Gui {
             },
         );
         if let Some(cmd) = cmd {
-            self.execute_palette_command(ctx, core, cmd);
+            self.execute_palette_command(ui.ctx(), core, cmd);
         }
     }
 

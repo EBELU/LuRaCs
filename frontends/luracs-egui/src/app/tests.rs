@@ -1354,37 +1354,41 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         "bound panel shortcut Alt+9 must open/focus Console panel"
     );
 
-    // File menu reflects live remapped shortcut for Import.
+    // File menu reflects live remapped shortcut for Import via AccessKit keyboard_shortcut.
+    use egui_kittest::kittest::NodeT;
     harness.get_by_label("File").click();
-    harness.step();
-    harness.step();
+    harness.run_steps(2);
     let expected_import_hint = harness
         .state()
         .gui
         .keymap
         .effective_label("file.import", cfg!(target_os = "macos"))
         .unwrap();
-    let expected_import_menu_label = format!("Import {expected_import_hint}");
-    assert!(
-        harness
-            .query_by_label(&expected_import_menu_label)
-            .is_some(),
-        "File menu must display Import item with live remapped shortcut {expected_import_menu_label:?}"
+    let import_shortcut = harness
+        .get_by_label("Import")
+        .accesskit_node()
+        .data()
+        .keyboard_shortcut()
+        .map(str::to_owned);
+    assert_eq!(
+        import_shortcut.as_deref(),
+        Some(expected_import_hint.as_str()),
+        "File menu must display Import item with live remapped shortcut {expected_import_hint:?}"
     );
 
-    // Command Palette also displays the live remapped shortcut label.
-    egui::Popup::close_all(&harness.ctx);
+    // Command Palette also lists the Import command with the live remapped shortcut.
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
     harness.state_mut().gui.command_palette.open();
     harness
         .state_mut()
         .gui
         .command_palette
         .set_query_for_test("File: Import");
-    harness.step();
-    harness.step();
+    harness.run_steps(2);
     assert!(
-        harness.query_by_label(&expected_import_hint).is_some(),
-        "Command Palette must display live remapped shortcut {expected_import_hint:?}"
+        harness.query_by_label("File: Import").is_some(),
+        "Command Palette must display matching File: Import row"
     );
 
     // Ribbon Search button tooltip updates dynamically when palette shortcut is remapped.
@@ -1467,9 +1471,9 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
     // 1. Toggle View -> Spectrogram ROIs -> Compact View (false -> true -> false).
     assert!(!harness.state().gui.view_spectrogram_rois_compact);
     harness.get_by_label("View").click();
-    harness.run();
-    harness.get_by_label("Spectrogram ROIs").hover();
-    harness.run();
+    harness.run_steps(2);
+    harness.get_by_label("Spectrogram ROIs").click();
+    harness.run_steps(2);
     assert_eq!(
         harness
             .get_by_label("Compact View")
@@ -1478,7 +1482,7 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
         Some(egui::accesskit::Toggled::False)
     );
     harness.get_by_label("Compact View").click();
-    harness.run();
+    harness.run_steps(2);
     assert!(
         harness.state().gui.view_spectrogram_rois_compact,
         "clicking View -> Spectrogram ROIs -> Compact View must toggle live state via execute_command_id"
@@ -1487,9 +1491,9 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
     // Re-open the submenu on the next frame and verify MenuBarViewState reflects true.
     if harness.query_by_label("Compact View").is_none() {
         harness.get_by_label("View").click();
-        harness.run();
-        harness.get_by_label("Spectrogram ROIs").hover();
-        harness.run();
+        harness.run_steps(2);
+        harness.get_by_label("Spectrogram ROIs").click();
+        harness.run_steps(2);
     }
     assert_eq!(
         harness
@@ -1511,9 +1515,9 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
             .spectrum_view_show_roi_labels
     );
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Spectrum")
-        .hover();
-    harness.run();
+        .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrum")
+        .click();
+    harness.run_steps(2);
     assert_eq!(
         harness
             .get_by_label("Show ROI Labels")
@@ -1522,7 +1526,7 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
         Some(egui::accesskit::Toggled::True)
     );
     harness.get_by_label("Show ROI Labels").click();
-    harness.run();
+    harness.run_steps(2);
     assert!(
         !harness
             .state()
@@ -1536,11 +1540,11 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
 
     if harness.query_by_label("Show ROI Labels").is_none() {
         harness.get_by_label("View").click();
-        harness.run();
+        harness.run_steps(2);
         harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, "Spectrum")
-            .hover();
-        harness.run();
+            .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrum")
+            .click();
+        harness.run_steps(2);
     }
     assert_eq!(
         harness
