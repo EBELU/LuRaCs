@@ -2,93 +2,36 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Eliminate 100% of raw `egui` interactive controls and bespoke chrome across `frontends/luracs-egui` by migrating every button, toggle, checkbox, radio, single-line/multiline text field, progress bar, event log, document tab strip, empty state, and data table onto `craft-ui-widgets` using Craft's default pill button shape.
+**Goal:** Eliminate 100% of raw `egui` interactive controls and bespoke chrome across `frontends/luracs-egui` by migrating every button, toggle, checkbox, radio, single-line/multiline text field, progress bar, event log, document tab strip, empty state, and data table directly onto `craft-ui-widgets` using Craft's default pill button shape — with **zero new adapter/wrapper functions**.
 
-**Architecture:** Thin ergonomic helpers in `gui/widgets/craft.rs` bridge `&mut T` / `egui::Response` call sites onto `craft_ui_widgets::{buttons, choice, display, text}` without duplicating painting or hiding `craft-theme` semantics. High-level views (`SystemLogTab`, `SpectrumScreen` tabs, empty states, and 6 data tables) adopt `craft_ui_widgets::{list::EventLog, tabs::DocumentTabs, notices::Notice, table::Table}` directly. A workspace integration test guards against future raw `egui` control regressions.
+**Architecture:** Every call site invokes `craft_ui_widgets::{buttons::Button, choice::{Checkbox, Radio, RadioGroup}, display::Progress, text::TextField}` directly with `craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _}` and `craft_theme::{Variant, variant::{Emphasis, Tone}}`. High-level views (`SystemLogTab`, `SpectrumScreen` tabs, empty states, and 6 data tables) adopt `craft_ui_widgets::{list::EventLog, tabs::DocumentTabs, notices::Notice, table::Table}` directly. A workspace integration test guards against future raw `egui` control regressions.
 
 **Tech Stack:** Rust 2024, `eframe`/`egui 0.38.1`, `craft-ui-widgets`, `craft-ui-contract`, `craft-theme`, `craft-behavior`, `egui_kittest`.
 
 **Spec:** `docs/superpowers/specs/2026-12-17-egui-craft-ui-unification-design.md`
 
-> **Note on multiline text fields:** Inspection of `craft_ui_widgets::text::TextField` confirmed native multiline support via `.lines(n).wraps()` (and `.read_only(true)` via `Props`), eliminating the previously noted Craft gap. All 3 `egui::TextEdit::multiline` sites migrate directly onto `craft_ui_widgets::text::TextField`.
+> **Note on multiline text fields:** `craft_ui_widgets::text::TextField` natively supports multiline via `.lines(n).wraps()` (and `.read_only(true)` via `Props`), eliminating the previously noted Craft gap. All 3 `egui::TextEdit::multiline` sites migrate directly onto `craft_ui_widgets::text::TextField`.
 
 ## Global Constraints
 
+- **Direct Craft calls only:** Call `craft_ui_widgets::*` directly at every call site — do **not** add new wrapper/adapter functions in `gui/widgets/craft.rs`.
 - Zero raw `egui` interactive controls in non-test `frontends/luracs-egui/src/` (`ui.button`, `egui::Button::new`, `ui.small_button`, `ui.checkbox`, `egui::Checkbox::`, `ui.radio_value`, `ui.radio`, `ui.selectable_label`, `ui.toggle_value`, `TextEdit::singleline`, `TextEdit::multiline`, `egui::Slider::new`, `egui::ProgressBar::new`).
 - All buttons use Craft's default pill shape and follow the spec's semantic `Variant` table (`PRIMARY`, `SECONDARY`, `Soft`+`Bad`, `DANGER`, `Soft`+`Accent` / `GHOST`, `IconButton`).
 - `luracs-core` remains 100% `egui`-free; domain renderers (`rsplot`, `walkers`, `egui_commonmark`, `egui_histogram_lut`) stay untouched.
-- Every task passes `cargo clippy --workspace --lib --bins --no-deps -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, `cargo test -p luracs-egui --lib -- --test-threads=1`, and `RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1`.
+- Every task passes `cargo clippy --workspace --lib --bins --no-deps -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, `cargo test -p luracs-egui --lib`, and `RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression`.
 - Atomic Conventional Commits after each verified task; never push to a remote.
 
 ## Review Focus
 
-- **Disabled control interactivity:** Disabled `craft_ui_widgets::buttons::Button` / `Checkbox` / `TextField` must remain visibly muted and ignore clicks (`Props::disabled(true)`), rather than relying on `ui.add_enabled(...)` wrapping an enabled Craft widget (pinned in Task 1).
-- **Toolbar vertical height stability:** Replacing raw `egui` buttons/toggles inside `gui/layout.rs::toolbar` must not re-introduce the full-pane vertical expansion regression or clip pill borders at Compact (`24.0`) and Comfortable (`28.0`) densities (pinned in Task 2).
-- **Read-only multiline / remarks fields:** Read-only multiline fields (`isotopics.rs`, `spectrogram/mod.rs`) must preserve selectable/scrollable text without mutating backing state, while editable remarks (`measure.rs`) must commit edits on typing/blur (pinned in Task 5).
-- **Tri-state select-all checkbox:** `form_grid::select_all_checkbox` must distinguish `0/N` (unchecked), `1..N/N` (mixed/indeterminate), and `N/N` (checked) and emit `Some(true)` / `Some(false)` on click (pinned in Task 5).
-- **Empty & single-row table / log / tab-strip states:** `EventLog`, `DocumentTabs`, and `table::Table` must render cleanly with 0 rows/tabs, 1 row/tab, and sorted/filtered rows without panicking or losing row selection/close callbacks (pinned in Tasks 6 & 7).
+- **Disabled control interactivity:** Disabled `craft_ui_widgets::buttons::Button` / `Checkbox` / `TextField` must use `.disabled(true)` (via `Props`) so they remain visibly muted and ignore clicks, rather than relying on `ui.add_enabled(...)` wrapping an enabled Craft widget (pinned in Task 1).
+- **Toolbar vertical height stability:** Replacing raw `egui` buttons/toggles inside `gui/layout.rs::toolbar` must not re-introduce the full-pane vertical expansion regression or clip pill borders at Compact (`24.0`) and Comfortable (`28.0`) densities (pinned in Task 1).
+- **Read-only multiline / remarks fields:** Read-only multiline fields (`isotopics.rs`, `spectrogram/mod.rs`) must use `.read_only(true)` so text stays selectable/scrollable without mutating backing state, while editable remarks (`measure.rs`) commit edits on typing/blur (pinned in Task 4).
+- **Tri-state select-all checkbox:** `form_grid::select_all_checkbox` must distinguish `0/N` (unchecked), `1..N/N` (mixed/indeterminate), and `N/N` (checked) via `craft_ui_widgets::choice::Checkbox` + `craft_behavior::Mixed` and emit `Some(true)` / `Some(false)` on click (pinned in Task 4).
+- **Empty & single-row table / log / tab-strip states:** `EventLog`, `DocumentTabs`, and `table::Table` must render cleanly with 0 rows/tabs, 1 row/tab, and sorted/filtered rows without panicking or losing row selection/close callbacks (pinned in Tasks 5 & 6).
 
 ---
 
-### Task 1: Shared Craft Control Helpers in `gui/widgets/craft.rs`
-
-**Files:**
-- Modify: `frontends/luracs-egui/src/gui/widgets/craft.rs`
-- Modify: `frontends/luracs-egui/src/gui/widgets/mod.rs`
-
-**Interfaces:**
-- Consumes: `craft_ui_widgets::{buttons::Button, choice::{Checkbox, Radio, RadioGroup}, display::Progress, text::TextField}`, `craft_ui_contract::contract::{Bind, Props, Show, ShowContainer}`, `craft_theme::{Variant, variant::{Emphasis, Tone}}`.
-- Produces (re-exported from `crate::gui::widgets`):
-  - `pub fn craft_button(ui: &mut Ui, label: impl Into<String>, variant: Variant) -> Response`
-  - `pub fn craft_button_enabled(ui: &mut Ui, enabled: bool, label: impl Into<String>, variant: Variant) -> Response`
-  - `pub fn craft_toggle(ui: &mut Ui, label: impl Into<String>, active: bool) -> Response`
-  - `pub fn craft_checkbox(ui: &mut Ui, value: &mut bool, label: impl Into<String>) -> Response`
-  - `pub fn craft_radio_group<T: Value + 'static>(ui: &mut Ui, label: impl Into<String>, value: &mut T, body: impl FnOnce(&mut Ui)) -> bool`
-  - `pub fn craft_radio<T: Value + 'static>(ui: &mut Ui, value: T, label: impl Into<String>) -> Response`
-  - `pub fn craft_text_field(ui: &mut Ui, label: impl Into<String>, text: &mut String, placeholder: impl Into<String>) -> Response`
-  - `pub fn craft_search_field(ui: &mut Ui, label: impl Into<String>, query: &mut String, placeholder: impl Into<String>) -> Response`
-  - `pub fn craft_multiline_field(ui: &mut Ui, label: impl Into<String>, text: &mut String, lines: usize, read_only: bool) -> Response`
-  - `pub fn craft_progress(ui: &mut Ui, fraction: f32, label: impl Into<String>) -> Response`
-
-- [ ] **Step 1: Write failing unit tests in `gui/widgets/craft.rs`**
-
-Add `#[cfg(test)] mod tests` with `egui_kittest::Harness::builder().with_context_setup(crate::app::install_craft_runtime)` covering:
-- `craft_button_disabled_ignores_click`: renders `craft_button_enabled(ui, false, "Apply", Variant::PRIMARY)`, verifies button exists and click does not fire.
-- `craft_checkbox_toggles_bool`: renders `craft_checkbox(ui, &mut flag, "Enable")`, clicks it, asserts `flag == true`.
-- `craft_text_and_multiline_fields_render`: renders `craft_text_field`, `craft_search_field`, `craft_multiline_field(..., read_only: false)` and `read_only: true`, and `craft_progress(ui, 0.5, "50%")` without panic.
-
-- [ ] **Step 2: Run tests to verify they fail**
-
-Run: `cargo test -p luracs-egui --lib widgets::craft::tests -- --test-threads=1`
-Expected: FAIL with unresolved helper functions.
-
-- [ ] **Step 3: Implement the Craft helpers in `gui/widgets/craft.rs` and re-export in `gui/widgets/mod.rs`**
-
-Implement each function as a thin, documented (`///`) facade over the corresponding `craft_ui_widgets` component:
-- `craft_button` / `craft_button_enabled`: `CraftButton::new(label).variant(variant).disabled(!enabled).show(ui)`
-- `craft_toggle`: `CraftButton::new(label).variant(if active { Variant::look(Emphasis::Soft, Tone::Accent) } else { Variant::GHOST }).show(ui)`
-- `craft_checkbox`: `CraftCheckbox::new(Bind::bound(value)).label(label).show(ui).response`
-- `craft_radio_group` / `craft_radio`: `CraftRadioGroup::new(label, Bind::bound(value)).show(ui, body)` and `CraftRadio::new(value).label(label).show(ui)`
-- `craft_text_field`: `CraftTextField::new(label, Bind::bound(text)).placeholder(placeholder).show(ui).response`
-- `craft_search_field`: `CraftTextField::search(label, Bind::bound(query)).placeholder(placeholder).show(ui).response`
-- `craft_multiline_field`: `CraftTextField::new(label, Bind::bound(text)).lines(lines).wraps().read_only(read_only).show(ui).response`
-- `craft_progress`: `CraftProgress::new(fraction).label(label).show(ui)`
-
-- [ ] **Step 4: Run tests, clippy, and rustdoc**
-
-Run: `cargo test -p luracs-egui --lib widgets::craft::tests -- --test-threads=1 && cargo clippy -p luracs-egui --lib --no-deps -- -D warnings`
-Expected: PASS (0 warnings).
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add frontends/luracs-egui/src/gui/widgets/craft.rs frontends/luracs-egui/src/gui/widgets/mod.rs
-git commit -m "feat(egui): add shared Craft control helpers in widgets/craft.rs"
-```
-
----
-
-### Task 2: Phase A.1 — Migrate Buttons & Toggles in `chrome.rs`, `workbench/`, and `widgets/`
+### Task 1: Phase A.1 — Direct Craft Pill Buttons & Toggles in `chrome.rs`, `workbench/`, and `widgets/`
 
 **Files:**
 - Modify: `frontends/luracs-egui/src/gui/chrome.rs`
@@ -99,37 +42,41 @@ git commit -m "feat(egui): add shared Craft control helpers in widgets/craft.rs"
 - Modify: `frontends/luracs-egui/src/gui/widgets/roi_view.rs`
 
 **Interfaces:**
-- Consumes: `craft_button`, `craft_button_enabled`, `craft_toggle`, `IconButton` from Task 1; `craft_theme::{Variant, variant::{Emphasis, Tone}}`.
+- Consumes: `craft_ui_widgets::buttons::Button`, `craft_ui_contract::contract::{Props as _, Show as _}`, `craft_theme::{Variant, variant::{Emphasis, Tone}}`.
 - Produces: Zero raw button/toggle calls in `chrome.rs`, `workbench/*`, `widgets/{spectrum_plot,roi_view}.rs`.
 
-- [ ] **Step 1: Replace all `ui.button`, `egui::Button::new`, `ui.small_button`, `ui.selectable_label`, and `ui.toggle_value` in the 6 target files**
+- [ ] **Step 1: Replace all `ui.button`, `egui::Button::new`, `ui.small_button`, `ui.selectable_label`, and `ui.toggle_value` in the 6 target files with direct `craft_ui_widgets::buttons::Button` calls**
 
 Apply the spec's semantic mapping:
-- Primary CTAs (`Start`, `Connect`, `Apply`, `Add`) → `Variant::PRIMARY`
-- Standard actions (`Reset Zoom`, `Unlock y-axis`, `Add ROI`, `Open…`, `Calibration`, `Derivatives`) → `Variant::SECONDARY`
-- Destructive toolbar/panel actions (`Stop`, `Disconnect`, `Delete`, `Clear`) → `Variant::look(Emphasis::Soft, Tone::Bad)`
-- Stateful toggles (`Log`, `CPS`, `Cursor`, filter chips) → `craft_toggle(ui, label, active)`
+- Primary CTAs (`Start`, `Connect`, `Apply`, `Add`) → `Button::new(label).variant(Variant::PRIMARY).disabled(!enabled).show(ui)`
+- Standard actions (`Reset Zoom`, `Unlock y-axis`, `Add ROI`, `Open…`, `Calibration`, `Derivatives`) → `Button::new(label).variant(Variant::SECONDARY).disabled(!enabled).show(ui)`
+- Destructive toolbar/panel actions (`Stop`, `Disconnect`, `Delete`, `Clear`) → `Button::new(label).variant(Variant::look(Emphasis::Soft, Tone::Bad)).disabled(!enabled).show(ui)`
+- Stateful toggles (`Log`, `CPS`, `Cursor`, filter chips) → `Button::new(label).variant(if active { Variant::look(Emphasis::Soft, Tone::Accent) } else { Variant::GHOST }).show(ui)`
 
-- [ ] **Step 2: Verify toolbar height & zero regressions via `layout_regression` and unit tests**
+- [ ] **Step 2: Add/verify unit tests for disabled Craft button click-ignoring and toolbar height stability**
+
+Verify with `egui_kittest` (`with_context_setup(crate::app::install_craft_runtime)`) that disabled buttons do not fire clicks and `layout_regression` passes at both Compact and Comfortable densities.
+
+- [ ] **Step 3: Run tests and clippy**
 
 Run:
 ```bash
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo clippy -p luracs-egui --lib --no-deps -- -D warnings
 ```
 Expected: All unit tests and all 15 `layout_regression` tests PASS (0 warnings).
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add frontends/luracs-egui/src/gui/chrome.rs frontends/luracs-egui/src/gui/workbench/ frontends/luracs-egui/src/gui/widgets/spectrum_plot.rs frontends/luracs-egui/src/gui/widgets/roi_view.rs
-git commit -m "refactor(egui): migrate chrome, workbench, and plot widgets to Craft pill buttons"
+git commit -m "refactor(egui): migrate chrome, workbench, and plot widgets to direct Craft pill buttons"
 ```
 
 ---
 
-### Task 3: Phase A.2 — Migrate Buttons & Toggles in `screens/` and `tabs/`
+### Task 2: Phase A.2 — Direct Craft Pill Buttons & Toggles in `screens/` and `tabs/`
 
 **Files:**
 - Modify: `frontends/luracs-egui/src/gui/screens/plot.rs`
@@ -146,19 +93,19 @@ git commit -m "refactor(egui): migrate chrome, workbench, and plot widgets to Cr
 - Modify: `frontends/luracs-egui/src/gui/tabs/system_log.rs`
 
 **Interfaces:**
-- Consumes: `craft_button`, `craft_button_enabled`, `craft_toggle`, `IconButton` from Task 1.
+- Consumes: `craft_ui_widgets::buttons::Button`, `craft_ui_contract::contract::{Props as _, Show as _}`, `craft_theme::{Variant, variant::{Emphasis, Tone}}`.
 - Produces: Zero raw button/toggle calls across `gui/screens/` and `gui/tabs/`.
 
-- [ ] **Step 1: Replace all `ui.button`, `egui::Button::new`, `ui.small_button`, `ui.selectable_label`, and `ui.toggle_value` in the 12 files**
+- [ ] **Step 1: Replace all `ui.button`, `egui::Button::new`, `ui.small_button`, `ui.selectable_label`, and `ui.toggle_value` in the 12 files directly with `craft_ui_widgets::buttons::Button`**
 
-Ensure destructive toolbar actions (`Clear ROIs`, `Clear`, `Remove`, `Disconnect`) use `Variant::look(Emphasis::Soft, Tone::Bad)`, primary CTAs (`Start`, `Auto Set Emissions`, `Search peaks`, `Save`) use `Variant::PRIMARY`, standard actions (`ROI Info`, `Export to CSV`, `View Derivatives`) use `Variant::SECONDARY`, and stateful toggles (`CPS`, mode chips, row selection toggles) use `craft_toggle`.
+Ensure destructive toolbar actions (`Clear ROIs`, `Clear`, `Remove`, `Disconnect`) use `Variant::look(Emphasis::Soft, Tone::Bad)`, primary CTAs (`Start`, `Auto Set Emissions`, `Search peaks`, `Save`) use `Variant::PRIMARY`, standard actions (`ROI Info`, `Export to CSV`, `View Derivatives`) use `Variant::SECONDARY`, and stateful toggles (`CPS`, mode chips, row selection toggles) use `Emphasis::Soft` + `Tone::Accent` / `Variant::GHOST`. Use `.disabled(!enabled)` instead of `ui.add_enabled`.
 
 - [ ] **Step 2: Run tests and clippy**
 
 Run:
 ```bash
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo clippy -p luracs-egui --lib --no-deps -- -D warnings
 ```
 Expected: PASS (0 warnings).
@@ -167,12 +114,12 @@ Expected: PASS (0 warnings).
 
 ```bash
 git add frontends/luracs-egui/src/gui/screens/ frontends/luracs-egui/src/gui/tabs/
-git commit -m "refactor(egui): migrate screens and tabs to Craft pill buttons and toggles"
+git commit -m "refactor(egui): migrate screens and tabs to direct Craft pill buttons and toggles"
 ```
 
 ---
 
-### Task 4: Phase A.3 — Migrate Buttons & Toggles in `windows/`
+### Task 3: Phase A.3 — Direct Craft Pill Buttons & Toggles in `windows/`
 
 **Files:**
 - Modify: `frontends/luracs-egui/src/gui/windows/calibration.rs`
@@ -193,19 +140,19 @@ git commit -m "refactor(egui): migrate screens and tabs to Craft pill buttons an
 - Modify: `frontends/luracs-egui/src/gui/windows/settings/shortcuts.rs`
 
 **Interfaces:**
-- Consumes: `craft_button`, `craft_button_enabled`, `craft_toggle`, `IconButton` from Task 1.
+- Consumes: `craft_ui_widgets::buttons::Button`, `craft_ui_contract::contract::{Props as _, Show as _}`, `craft_theme::{Variant, variant::{Emphasis, Tone}}`.
 - Produces: Zero raw button/toggle calls across `gui/windows/`.
 
-- [ ] **Step 1: Replace all `ui.button`, `egui::Button::new`, `ui.small_button`, `ui.selectable_label`, and `ui.toggle_value` in all 16 files**
+- [ ] **Step 1: Replace all `ui.button`, `egui::Button::new`, `ui.small_button`, `ui.selectable_label`, and `ui.toggle_value` in all 16 files directly with `craft_ui_widgets::buttons::Button`**
 
-Apply the semantic `Variant` table (`PRIMARY` for `Fit`, `Apply`, `Save`, `Connect`, `Run`; `SECONDARY` for `Cancel`, `Close`, `Export`, `Import`, `Edit`, `Load`, `Scan`, `Reset`; `Soft`+`Bad` for `Delete`, `Clear`, `Disconnect`; `craft_toggle` for tab/section/row toggles).
+Apply the semantic `Variant` table (`PRIMARY` for `Fit`, `Apply`, `Save`, `Connect`, `Run`; `SECONDARY` for `Cancel`, `Close`, `Export`, `Import`, `Edit`, `Load`, `Scan`, `Reset`; `Soft`+`Bad` for `Delete`, `Clear`, `Disconnect`; `Soft`+`Accent` / `GHOST` for tab/section/row toggles).
 
 - [ ] **Step 2: Run tests and clippy**
 
 Run:
 ```bash
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo clippy -p luracs-egui --lib --no-deps -- -D warnings
 ```
 Expected: PASS (0 warnings).
@@ -214,12 +161,12 @@ Expected: PASS (0 warnings).
 
 ```bash
 git add frontends/luracs-egui/src/gui/windows/
-git commit -m "refactor(egui): migrate secondary windows to Craft pill buttons and toggles"
+git commit -m "refactor(egui): migrate secondary windows to direct Craft pill buttons and toggles"
 ```
 
 ---
 
-### Task 5: Phase B — Migrate All Checkboxes, Radios, TextFields (Single & Multiline), and Progress Bars
+### Task 4: Phase B — Direct Craft Checkboxes, Radios, TextFields (Single & Multiline), and Progress Bars
 
 **Files:**
 - Modify: `frontends/luracs-egui/src/gui/widgets/form_grid.rs` (`select_all_checkbox` → `craft_ui_widgets::choice::Checkbox` with `craft_behavior::Mixed`)
@@ -246,25 +193,27 @@ git commit -m "refactor(egui): migrate secondary windows to Craft pill buttons a
 - Modify: `frontends/luracs-egui/src/gui/windows/settings/{sections,shortcuts}.rs`
 
 **Interfaces:**
-- Consumes: `craft_checkbox`, `craft_radio_group`, `craft_radio`, `craft_text_field`, `craft_search_field`, `craft_multiline_field`, `craft_progress` from Task 1.
+- Consumes: `craft_ui_widgets::{choice::{Checkbox, Radio, RadioGroup}, text::TextField, display::Progress}`, `craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _}`, `craft_behavior::Mixed`.
 - Produces: Zero raw `ui.checkbox`, `egui::Checkbox::`, `ui.radio_value`, `ui.radio`, `TextEdit::singleline`, `TextEdit::multiline`, `egui::ProgressBar::new` across all non-test files in `frontends/luracs-egui/src/`.
 
-- [ ] **Step 1: Add failing unit test for tri-state `select_all_checkbox` in `gui/widgets/form_grid.rs`**
+- [ ] **Step 1: Update `form_grid::select_all_checkbox` to use `craft_ui_widgets::choice::Checkbox` with tri-state `Mixed` binding and add/verify unit tests**
 
-Test `select_all_checkbox(ui, 0, 5)` (unchecked), `select_all_checkbox(ui, 2, 5)` (mixed), and `select_all_checkbox(ui, 5, 5)` (checked) under `egui_kittest` with `install_craft_runtime`, verifying clicks return `Some(true)` from unchecked/mixed and `Some(false)` from checked.
+Test `0/5` (unchecked), `2/5` (mixed), and `5/5` (checked) under `egui_kittest` with `install_craft_runtime`.
 
-- [ ] **Step 2: Migrate `form_grid::select_all_checkbox` and all remaining checkboxes, radios, text fields (single-line & multiline), and progress bars**
+- [ ] **Step 2: Migrate all remaining checkboxes, radios, text fields (single-line & multiline), and progress bars directly onto `craft_ui_widgets`**
 
-- Use `craft_search_field` for filter/search boxes (`isotopics.rs`, `system_log.rs`, `shortcuts.rs`, `ribbon.rs`).
-- Use `craft_multiline_field(..., read_only: true)` for `isotopics.rs` and `spectrogram/mod.rs` detail views, and `read_only: false` for `measure.rs` (`self.remark`).
-- Use `craft_progress(ui, frac, label)` in `deconvolution.rs` and `measure.rs`.
+- Checkboxes: `Checkbox::new(Bind::bound(&mut flag)).label(text).show(ui)`
+- Radios: `RadioGroup::new(group_label, Bind::bound(&mut current)).show(ui, |ui| { Radio::new(val).label(text).show(ui); })`
+- Single-line text: `TextField::new(label, Bind::bound(&mut text)).placeholder(...).show(ui)` (and `TextField::search(...)` for filter/search boxes)
+- Multiline text: `TextField::new(label, Bind::bound(&mut text)).lines(n).wraps().read_only(true).show(ui)` for read-only detail views (`isotopics.rs`, `spectrogram/mod.rs`) and `.read_only(false)` for `measure.rs` (`self.remark`)
+- Progress bars: `Progress::new(fraction).label(text).show(ui)` in `deconvolution.rs` and `measure.rs`
 
 - [ ] **Step 3: Run full `luracs-egui` test suite and clippy**
 
 Run:
 ```bash
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo clippy -p luracs-egui --lib --no-deps -- -D warnings
 ```
 Expected: PASS (0 warnings).
@@ -273,12 +222,12 @@ Expected: PASS (0 warnings).
 
 ```bash
 git add frontends/luracs-egui/src/
-git commit -m "refactor(egui): migrate checkboxes, radios, text fields, and progress bars to craft-ui-widgets"
+git commit -m "refactor(egui): migrate checkboxes, radios, text fields, and progress bars directly to craft-ui-widgets"
 ```
 
 ---
 
-### Task 6: Phase C — Upgrade High-Level Craft Views (`EventLog`, `DocumentTabs`, `Notice` Empty States)
+### Task 5: Phase C — Upgrade High-Level Craft Views (`EventLog`, `DocumentTabs`, `Notice` Empty States)
 
 **Files:**
 - Modify: `frontends/luracs-egui/src/gui/tabs/system_log.rs`
@@ -295,11 +244,11 @@ git commit -m "refactor(egui): migrate checkboxes, radios, text fields, and prog
 
 - [ ] **Step 1: Upgrade `SystemLogTab` (`gui/tabs/system_log.rs`) onto `craft_ui_widgets::list::{EventLog, EventList}`**
 
-Map `LogBuffer` entries into `LogEvent` (`EventLevel::{Info, Warning, Error}`), keep search/clear actions using Craft controls, and add unit test verifying 0-entry and multi-level rendering.
+Map `LogBuffer` entries into `LogEvent` (`EventLevel::{Info, Warning, Error}`), keep search/clear actions using direct Craft controls, and verify 0-entry and multi-level rendering in unit tests.
 
 - [ ] **Step 2: Upgrade `SpectrumScreen` tabbed mode (`gui/screens/plot.rs`) onto `craft_ui_widgets::tabs::DocumentTabs`**
 
-Replace the manual `ScrollArea` tab button loop with `DocumentTab<String>` items (with `closable(true)`), wiring active-tab selection and close actions back to `SpectrumManager`. Add unit test verifying 1-tab and multi-tab selection/close.
+Replace the manual `ScrollArea` tab button loop with `DocumentTab<String>` items (`closable(true)`), wiring active-tab selection and close actions back to `SpectrumManager`. Verify 1-tab and multi-tab selection/close in unit tests.
 
 - [ ] **Step 3: Upgrade empty states onto `craft_ui_widgets::notices::Notice` (`NoticeLayout::Centred`)**
 
@@ -309,8 +258,8 @@ Replace manual centered empty-state frames in `plot.rs` (`No spectra loaded` wit
 
 Run:
 ```bash
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo clippy -p luracs-egui --lib --no-deps -- -D warnings
 ```
 Expected: PASS (0 warnings).
@@ -324,7 +273,7 @@ git commit -m "refactor(egui): adopt Craft EventLog, DocumentTabs, and Centred N
 
 ---
 
-### Task 7: Phase D — Migrate Data Tables onto `craft_ui_widgets::table::Table`
+### Task 6: Phase D — Migrate Data Tables onto `craft_ui_widgets::table::Table`
 
 **Files:**
 - Modify: `frontends/luracs-egui/src/gui/tabs/spectrum_rois.rs`
@@ -341,7 +290,7 @@ git commit -m "refactor(egui): adopt Craft EventLog, DocumentTabs, and Centred N
 
 - [ ] **Step 1: Migrate `spectrum_rois.rs`, `spectrogram_rois.rs`, `spectrum_info.rs`, and `detectors.rs` onto `craft_ui_widgets::table::Table`**
 
-Define `ColumnSpec` per table, bind sort state via `sort_rows`, and wire row click/selection and inline action buttons (Craft `Button`/`IconButton`).
+Define `ColumnSpec` per table, bind sort state via `sort_rows`, and wire row click/selection and inline action buttons (direct Craft `Button`/`IconButton`).
 
 - [ ] **Step 2: Migrate `data_library/tabs.rs` and `peak_features.rs` onto `craft_ui_widgets::table::Table` and prune superseded header button chrome in `table_sort.rs`**
 
@@ -351,8 +300,8 @@ Remove the raw `ui.button` header helper from `table_sort.rs` once all callers u
 
 Run:
 ```bash
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo clippy -p luracs-egui --lib --no-deps -- -D warnings
 ```
 Expected: PASS (0 warnings).
@@ -366,7 +315,7 @@ git commit -m "refactor(egui): migrate data tables to craft_ui_widgets::table::T
 
 ---
 
-### Task 8: Phase E — Regression Guard Test, Spec/Architecture Docs Sync, and Full Gate
+### Task 7: Phase E — Regression Guard Test, Spec/Architecture Docs Sync, and Full Gate
 
 **Files:**
 - Create: `frontends/luracs-egui/tests/no_raw_egui_controls.rs`
@@ -379,7 +328,7 @@ git commit -m "refactor(egui): migrate data tables to craft_ui_widgets::table::T
 
 - [ ] **Step 1: Write `frontends/luracs-egui/tests/no_raw_egui_controls.rs`**
 
-Scan every `.rs` file under `frontends/luracs-egui/src/` (excluding `tests.rs`, `tests/`, and `#[cfg(test)] mod tests { ... }` blocks using brace-depth tracking rather than naive substring truncation) and assert zero occurrences of:
+Scan every `.rs` file under `frontends/luracs-egui/src/` (excluding `tests.rs`, `tests/`, and `#[cfg(test)] mod tests { ... }` blocks using brace-depth tracking) and assert zero occurrences of:
 - `ui.button(`, `egui::Button::new(`, `ui.small_button(`
 - `ui.selectable_label(`, `ui.toggle_value(`
 - `ui.checkbox(`, `egui::Checkbox::`
@@ -403,8 +352,8 @@ Run:
 cargo clippy --workspace --lib --bins --no-deps -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo test --doc --workspace
-cargo test -p luracs-egui --lib -- --test-threads=1
-RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression -- --test-threads=1
+cargo test -p luracs-egui --lib
+RUST_MIN_STACK=8388608 cargo test -p luracs-egui --test layout_regression
 cargo test -p luracs-egui --test no_raw_egui_controls
 ```
 Expected: All commands PASS with 0 warnings and 0 failures.
