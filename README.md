@@ -75,12 +75,10 @@ The software authors and integration contributors accept no responsibility for e
 ## Workspace Layout
 - `crates/luracs-domain` — Domain types (spectra, ROIs, nuclides, instruments, settings)
 - `crates/luracs-numerics` — Peak search, Gaussian/polynomial fitting, calibration, and ML-EM deconvolution
-- `crates/luracs-io` — File parsers/writers (`.n42`, `.spe`, `.xml`, `.csv`, `.xlsx`, `.geojson`, SQLite spectrograms)
+- `crates/luracs-io` — File parsers/writers (`.n42`, `.spe`, `.tka`, `.xml`, `.csv`, `.xlsx`, SQLite spectrograms, ZIP libraries, powered by `craft-atomic`, `craft-naming`, `craft-zip`, `craft-csv`, `craft-xml`)
 - `crates/luracs-clients` — Detector drivers, BLE/USB/TCP links, GPS, and mock devices
-- `crates/luracs-core` — Shared `AppCore` runtime, event dispatcher, managers, command registry, keymap, and file indexer
-- `crates/luracs-ui-theme` — Semantic UI design tokens, palettes, and `egui` appearance bridge
-- `crates/luracs-ui-kit` — Reusable workbench UI kit (docking workspace, bars, controls, dialogs, icons, rail, tabs)
-- `frontends/luracs-egui` — Native desktop GUI (`egui` / `eframe` docking workbench)
+- `crates/luracs-core` — Shared `AppCore` runtime, event dispatcher, managers, command registry, keymap (`craft-keymap`), settings (`craft-settings`), theme (`craft-theme` / `craft-theme-store`), and file indexer
+- `frontends/luracs-egui` — Native desktop GUI (`egui` / `eframe` docking workbench built on `craft-ui-*`, `craft-behavior`, `craft-dialogs`, `craft-menu`, `craft-color-ui`, `craft-theme-editor`, `craft-window`, `craft-quit`)
 - `frontends/luracs-headless` — Headless CLI / REPL frontend
 - `frontends/luracs-mobile` — Android / mobile frontend (`Tauri v2` + `Svelte 5` + Kotlin plugin)
 

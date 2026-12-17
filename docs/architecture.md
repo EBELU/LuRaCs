@@ -8,12 +8,10 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 |---|---|
 | `crates/luracs-domain` | [luracs-domain.md](architecture/luracs-domain.md) — Spectrum, ROI, Instrument, Nuclide, Quantity, Reports |
 | `crates/luracs-numerics` | [luracs-numerics.md](architecture/luracs-numerics.md) — Peak Detection, Fitting (`rslmfit`), Calibration, Deconvolution, Filters |
-| `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence, `atomic_write` |
+| `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence (`craft-atomic`, `craft-naming`, `craft-zip`, `craft-csv`, `craft-xml`) |
 | `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
-| `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, Unified 64-Command `CommandRegistry`, `KeyChord`/`Keymap` Engine, `Settings` (`Category::Keybindings`), `Theme`, `Logging` |
-| `crates/luracs-ui-theme` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Semantic `Tokens`, 8 `Scheme × Brightness` Palettes, `Density` (`Compact` / `Comfortable`), `egui` Styling Bridge |
-| `crates/luracs-ui-kit` | [luracs-egui.md](architecture/luracs-egui.md) — Craft UI Kit (45 Vector Icons, `NumberField`/`CraftSlider`/`CraftSelect` Form Controls, `ToolRail`, `Bar`, `Section`, `Badge`, `CraftDialog`, Modular `dock/{area,floating,flyout,overlay,drop,workspace}.rs` Native `DockWorkspace` with `GripMarks` Whole-Group Drag, Icon-Collapsed Side Dock Columns & Resizable Craft Flyouts, Floating 8-Way Resize + Opt-In Native OS Viewports, `TabStrip` Overflow & Context Menus, Focused/Unfocused Active-Tab Accents) |
-| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (`app/{mod,commands,shortcuts,toasts}.rs` · `settings/{mod,draft,shortcuts,sections}.rs` · 20 Panels · `layouts.json` v2 · Persisted Craft `Scheme`/`Brightness`/`Density` · Unified 64-Command `CommandRegistry` & Dynamic `Keymap` Shortcut Dispatch · Uniform Craft Form Controls · `Badge`-Tagged Palette · `CraftDialog`-Backed `ModalShell` · Craft Toasts · `TabStrip` Connections Hub · Inspector) |
+| `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, Unified 64-Command `CommandRegistry`, `craft-keymap` Engine, `craft-settings` (`config.toml`), `craft-theme` / `craft-theme-store`, `craft-platform`, `Logging` |
+| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (`app/{mod,commands,shortcuts,toasts}.rs` · `settings/{mod,draft,shortcuts,sections}.rs` · 20 Panels · `layouts.json` v3 on `craft-behavior` + `craft-ui-*` · `craft-theme-editor` · `craft-dialogs` · `craft-menu` · `craft-color-ui` · `craft-window` · `craft-quit` · `craft-keymap` `egui` dispatch) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
 | `frontends/luracs-mobile/plugins/tauri-plugin-luracs-android` | [tauri-plugin-luracs-android.md](architecture/tauri-plugin-luracs-android.md) — Kotlin BLE GATT, USB Host FD, Foreground Service, GPS, SAF & Rust JNI Bridge |
 | `src/main.rs` & `frontends/luracs-headless` | [luracs-headless-and-cli.md](architecture/luracs-headless-and-cli.md) — CLI Bootstrap, REPL, `ScriptEngine` |
@@ -42,20 +40,17 @@ flowchart TD
         MOBILE["frontends/luracs-mobile (Svelte 5 + Tauri 2 + Android Kotlin Plugin)"]
     end
 
-    subgraph UI_CRATES["Craft Desktop UI Crates"]
-        UIKIT["crates/luracs-ui-kit (45 Vector Icons · NumberField/CraftSlider/CraftSelect · ToolRail · Bar · Section · Badge · CraftDialog · DockWorkspace + Icon-Collapsed Side Columns & Flyouts + Opt-In Native OS Floating Viewports)"]
-        UITHEME["crates/luracs-ui-theme (Semantic Tokens · 8 Scheme x Brightness Palettes · Density Compact/Comfortable · egui Bridge)"]
-    end
-
     subgraph CORE_CRATES["Core Workspace Crates"]
-        CORE["crates/luracs-core (AppCore · EventDispatcher · 7 Managers · CommandRegistry · KeyChord/Keymap · Settings · Theme)"]
+        CORE["crates/luracs-core (AppCore · EventDispatcher · 7 Managers · CommandRegistry · craft-keymap · craft-settings · craft-theme)"]
         CLIENTS["crates/luracs-clients (DeviceRunner · 6 Drivers · Links · GPS · usb_scan)"]
-        IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP · atomic_write)"]
+        IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP · craft-atomic/xml/zip/csv/naming)"]
         DOMAIN["crates/luracs-domain (Spectrum · ROI · Instrument · Nuclide · Quantity)"]
         NUM["crates/luracs-numerics (Peak Search · Fitting · Calibration · Deconv · Filters)"]
     end
 
-    subgraph EXT["Key External Engines"]
+    subgraph EXT["Key External Engines & craft-libs"]
+        CRAFT_CORE["craft-libs Core (craft-atomic · craft-naming · craft-zip · craft-csv · craft-xml · craft-settings · craft-keymap · craft-theme · craft-theme-store · craft-platform)"]
+        CRAFT_UI["craft-libs UI (craft-behavior · craft-ui-contract/widgets/panels/patterns/shell · craft-dialogs · craft-menu · craft-color-ui · craft-theme-editor · craft-window · craft-quit)"]
         IRIDIUM["iridium (Nuclide & Emission DB)"]
         RSLMFIT["rslmfit (Levenberg-Marquardt / ODR)"]
         RSPLOT["rsplot + walkers (GPU Plots & Offline PMTiles Maps)"]
@@ -65,8 +60,7 @@ flowchart TD
     BIN --> HEADLESS
     BIN --> CORE
 
-    EGUI --> UIKIT
-    EGUI --> UITHEME
+    EGUI --> CRAFT_UI
     EGUI --> CORE
     EGUI --> CLIENTS
     EGUI --> IO
@@ -74,7 +68,8 @@ flowchart TD
     EGUI --> NUM
     EGUI --> RSPLOT
 
-    UIKIT --> UITHEME
+    CORE --> CRAFT_CORE
+    IO --> CRAFT_CORE
 
     HEADLESS --> CORE
     HEADLESS --> CLIENTS
@@ -281,10 +276,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    subgraph EGUI["Desktop GUI (frontends/luracs-egui + luracs-ui-kit + luracs-ui-theme)"]
-        EAPP["EguiApp / Gui (app/{mod,commands,shortcuts,toasts}.rs · Flat Menu Bar with Dynamic Keymap Labels + Options/Telemetry Bar + ToolRail + DockArea + Status Bar · Unified 64-Command Dispatch · Craft Order::Tooltip Toasts)"]
-        EWB["Craft Workbench (DockWorkspace · layouts.json v2 5 presets + Workspace Switcher · Badge-Tagged CommandRegistry Palette · Craft TabStrip Connections Hub · Inspector)"]
-        EKIT["Craft UI Crates: luracs-ui-theme (Tokens · 8 Palettes · Density Compact/Comfortable) + luracs-ui-kit (45 Vector Icons · NumberField/CraftSlider/CraftSelect · dock/{area,floating,flyout,overlay,drop,workspace}.rs + Icon-Collapsed Side Columns & Resizable Flyouts + 8-Way Floating Resize + Opt-In Native OS Floating Viewports + TabStrip Overflow & Context Menus + Focus Accents · Section · Badge · Clickable StatusPill · CraftDialog)"]
+    subgraph EGUI["Desktop GUI (frontends/luracs-egui + craft-libs UI)"]
+        EAPP["EguiApp / Gui (app/{mod,commands,shortcuts,toasts}.rs · craft-menu MenuBar + Options/Telemetry Bar + ToolRail + craft-ui-patterns DockArea + Status Bar · Unified 64-Command Dispatch · craft-ui-widgets Notices · craft-quit CloseGuard)"]
+        EWB["Craft Workbench (craft-behavior Dock Workspace · layouts.json v3 5 presets + Workspace Switcher · CommandRegistry Palette · Connections Hub · Inspector)"]
+        EKIT["craft-libs UI Stack: craft-theme / craft-theme-store / craft-theme-editor · craft-ui-contract / craft-ui-widgets / craft-ui-panels / craft-ui-patterns / craft-ui-shell · craft-dialogs · craft-menu · craft-color-ui · craft-window · craft-quit"]
         ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · CraftDialog-Backed ModalShell · FooterBar)"]
         EPAN["20 Dockable Panels (Uniform Craft NumberField/CraftSlider/CraftSelect/Divider): 4 Screens · 8 Tabs · 6 Analytical/Library Panels · SpectrumDerivatives · Inspector"]
         EWIN["Secondary Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Scheme/Brightness/Density · Shortcuts Keymap Editor · Craft Form Controls · Craft Sidebar Nav · Layouts) · Documentation · Bibliography"]

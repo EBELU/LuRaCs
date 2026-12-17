@@ -13,9 +13,9 @@ flowchart TD
 
     subgraph PATHS["Unified Base Directory (luracs-core :: settings.rs)"]
         BASE["Base dir: ~/.config/luracs (Linux) / platform config dir"]
-        P_SET["settings.json (SharedSettings = Arc RwLock Settings)"]
+        P_SET["config.toml (craft-settings SettingsStore · SharedSettings)"]
         P_PERS["app.ron (eframe OS window geometry + egui::Memory)"]
-        P_LAY["layouts.json (LayoutStore v2 dock presets, atomic write)"]
+        P_LAY["layouts.json (LayoutStore v3 dock presets, atomic write)"]
         P_LIB["*_library/ (spectrum · spectrogram · roi · datalog · unique_instrument · generic_instrument · third_party_drivers)"]
     end
 
