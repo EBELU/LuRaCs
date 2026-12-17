@@ -74,6 +74,7 @@ impl SettingsDialog {
                         modifiers.shift,
                         key_name,
                     )
+                    && !keymap.is_reserved(&chord)
                 {
                     keymap.set_override(cmd_id, Some(chord));
                     self.draft.keybindings = keymap.overrides().clone();

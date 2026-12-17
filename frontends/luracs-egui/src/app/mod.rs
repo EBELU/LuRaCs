@@ -989,7 +989,7 @@ impl Gui {
                 .effective_chord("options.command_palette.open")
                 .is_some_and(|chord| {
                     let allowed = if self.command_palette.is_open() {
-                        chord.ctrl || chord.alt || is_chord_function_key(&chord)
+                        chord.ctrl() || chord.alt() || is_chord_function_key(&chord)
                     } else {
                         !wants_kb
                     };

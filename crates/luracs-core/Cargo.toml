@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+craft-keymap = { workspace = true }
 craft-platform = { workspace = true }
 craft-settings = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
