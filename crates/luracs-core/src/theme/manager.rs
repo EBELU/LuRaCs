@@ -154,7 +154,23 @@ struct PresetPalette {
     success: Rgba,
 }
 
+fn blend_rgba(base: Rgba, tint: Rgba, t: f32) -> Rgba {
+    let mix = |a: u8, b: u8| -> u8 {
+        f32::mul_add(f32::from(b), t, f32::from(a) * (1.0 - t))
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgba([
+        mix(base.0[0], tint.0[0]),
+        mix(base.0[1], tint.0[1]),
+        mix(base.0[2], tint.0[2]),
+        255,
+    ])
+}
+
 fn build_preset_theme(id: &str, name: &str, dark: bool, p: &PresetPalette) -> ThemeDef {
+    let status_bg = |c: Rgba| blend_rgba(p.surface, c, 0.16);
+    let status_border = |c: Rgba| blend_rgba(p.border, c, 0.45);
     let pins = Pins::from_iter([
         (ColorToken::SurfaceBackground, p.background),
         (ColorToken::SurfacePanel, p.background),
@@ -167,11 +183,21 @@ fn build_preset_theme(id: &str, name: &str, dark: bool, p: &PresetPalette) -> Th
         (ColorToken::AccentHover, p.accent_hover),
         (ColorToken::LineBorder, p.border),
         (ColorToken::StatusBadFg, p.error),
+        (ColorToken::StatusBadBg, status_bg(p.error)),
+        (ColorToken::StatusBadBorder, status_border(p.error)),
         (ColorToken::StatusBadSolid, p.error),
         (ColorToken::StatusWarnFg, p.warning),
+        (ColorToken::StatusWarnBg, status_bg(p.warning)),
+        (ColorToken::StatusWarnBorder, status_border(p.warning)),
         (ColorToken::StatusWarnSolid, p.warning),
         (ColorToken::StatusGoodFg, p.success),
+        (ColorToken::StatusGoodBg, status_bg(p.success)),
+        (ColorToken::StatusGoodBorder, status_border(p.success)),
         (ColorToken::StatusGoodSolid, p.success),
+        (ColorToken::StatusInfoFg, p.accent),
+        (ColorToken::StatusInfoBg, status_bg(p.accent)),
+        (ColorToken::StatusInfoBorder, status_border(p.accent)),
+        (ColorToken::StatusInfoSolid, p.accent),
         (ColorToken::StateHover, p.surface_raised),
     ]);
     let (variants, mode_pins) = if dark {

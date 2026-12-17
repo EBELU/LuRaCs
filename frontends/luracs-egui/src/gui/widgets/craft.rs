@@ -131,8 +131,12 @@ impl Divider {
     pub fn show(self, ui: &mut Ui) -> Response {
         if self.vertical {
             if let Some(len) = self.length {
-                let mut child_rect = ui.available_rect_before_wrap();
-                child_rect.max.y = child_rect.min.y + len.max(1.0);
+                let avail = ui.available_rect_before_wrap();
+                let clamped = len.max(1.0).min(avail.height().max(1.0));
+                let cy = avail.center().y;
+                let mut child_rect = avail;
+                child_rect.min.y = 0.5f32.mul_add(-clamped, cy);
+                child_rect.max.y = 0.5f32.mul_add(clamped, cy);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(child_rect), |ui| {
                     CraftDivider::vertical().show(ui)
                 })

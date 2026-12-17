@@ -497,9 +497,13 @@ pub fn solve_ratios(available: f32, gap: f32, specs: &[SizeSpec], ratios: &[f32]
     sizes
 }
 
-/// Renders a wrapping horizontal toolbar with standard item spacing.
+/// Renders a wrapping horizontal toolbar with vertically centered items.
 pub fn toolbar(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
-    ui.horizontal_wrapped(add_contents).response
+    ui.with_layout(
+        egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+        add_contents,
+    )
+    .response
 }
 
 fn valid_ratios(ratios: &[f32], expected_len: usize) -> Option<f32> {

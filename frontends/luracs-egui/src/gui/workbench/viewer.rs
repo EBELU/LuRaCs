@@ -147,6 +147,21 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
         self.panel_rects.insert(*tab, ui.max_rect());
 
         let enabled = !self.modals.is_panel_blocked(*tab);
+        // INVARIANT: `spec.host_body = true` gives raw `egui` bodies zero inner padding; apply a
+        // consistent inset for non-map panels so toolbars and headers never touch dock dividers.
+        let margin = if *tab == PanelId::Map {
+            egui::Margin::ZERO
+        } else {
+            egui::Margin::symmetric(6, 4)
+        };
+        egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+            self.render_panel_body(tab, ui, enabled);
+        });
+    }
+}
+
+impl WorkbenchTabViewer<'_> {
+    fn render_panel_body(&mut self, tab: &PanelId, ui: &mut egui::Ui, enabled: bool) {
         match *tab {
             PanelId::Spectrum => {
                 ui.add_enabled_ui(enabled, |ui| {
