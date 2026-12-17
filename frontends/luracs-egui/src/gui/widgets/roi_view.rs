@@ -2,6 +2,12 @@
 
 use std::collections::HashMap;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 use iridium::{EmissionKind, NuclideId};
 
@@ -820,8 +826,9 @@ fn render_roi_edit_modal(
                 ui.checkbox(&mut draft.movable, "Movable");
             },
             |ui| {
-                if ui
-                    .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
+                if Button::new("Delete")
+                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .show(ui)
                     .clicked()
                 {
                     delete = true;

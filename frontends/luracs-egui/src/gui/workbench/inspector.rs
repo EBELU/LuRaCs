@@ -6,6 +6,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::settings::SharedSettingsExt;
@@ -333,13 +336,25 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
                 "Track Current Location",
             );
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Move to Current").clicked() {
+                if Button::new("Move to Current")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     ctx.map_screen.move_to_current();
                 }
-                if ui.button("Track Start").clicked() {
+                if Button::new("Track Start")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     ctx.map_screen.move_to_start();
                 }
-                if ui.button("Track End").clicked() {
+                if Button::new("Track End")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     ctx.map_screen.move_to_end();
                 }
             });
@@ -479,10 +494,18 @@ fn render_roi_inspector(
 
         Section::new("inspector_roi_actions", "Actions").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Copy").clicked() {
+                if Button::new("Copy")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     ui.ctx().copy_text(format_roi_summary(spectrum_name, roi));
                 }
-                if ui.button("Edit").clicked() {
+                if Button::new("Edit")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     actions.push(GuiAction::EditRoi {
                         spectrum: spectrum_name.to_owned(),
                         roi_tag: roi_tag.to_owned(),

@@ -1,6 +1,12 @@
 //! Craft 2-row top chrome (Row 1: Menu Bar, Row 2: Options & Telemetry Bar) and bottom Craft
 //! status bar.
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::widgets::{Badge, BadgeTone, Divider, IconButton, IconId, paint_icon};
@@ -681,11 +687,11 @@ pub fn render_options_bar(
                                         }
                                         let enter_pressed = edit.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        let apply_resp = ui
-                                            .add_enabled(
-                                                can_apply,
-                                                egui::Button::new("Apply").small(),
-                                            )
+                                        let apply_resp = Button::new("Apply")
+                                            .variant(Variant::PRIMARY)
+                                            .enabled(can_apply)
+                                            .show(ui)
+                                            .response
                                             .on_disabled_hover_text(if is_dup {
                                                 "A workspace with this name already exists"
                                             } else {
@@ -702,7 +708,11 @@ pub fn render_options_bar(
                                             });
                                             ui.close();
                                         }
-                                        if ui.small_button("Cancel").clicked() {
+                                        if Button::new("Cancel")
+                                            .variant(Variant::SECONDARY)
+                                            .show(ui)
+                                            .clicked()
+                                        {
                                             ribbon_state.renaming_preset_id = None;
                                             ribbon_state.rename_buffer.clear();
                                         }
@@ -719,7 +729,14 @@ pub fn render_options_bar(
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                if ui.small_button("Delete").clicked() {
+                                                if Button::new("Delete")
+                                                    .variant(Variant::look(
+                                                        Emphasis::Soft,
+                                                        Tone::Bad,
+                                                    ))
+                                                    .show(ui)
+                                                    .clicked()
+                                                {
                                                     if ribbon_state.renaming_preset_id.as_deref()
                                                         == Some(preset.id.as_str())
                                                     {
@@ -731,7 +748,11 @@ pub fn render_options_bar(
                                                     ));
                                                     ui.close();
                                                 }
-                                                if ui.small_button("Rename").clicked() {
+                                                if Button::new("Rename")
+                                                    .variant(Variant::SECONDARY)
+                                                    .show(ui)
+                                                    .clicked()
+                                                {
                                                     ribbon_state.renaming_preset_id =
                                                         Some(preset.id.clone());
                                                     ribbon_state.rename_buffer =
@@ -770,11 +791,10 @@ pub fn render_options_bar(
 
                         // 3. Reset Active Preset
                         Divider::horizontal().show(ui);
-                        if ui
-                            .add_enabled(
-                                active_is_builtin,
-                                egui::Button::new("Reset Active Preset"),
-                            )
+                        if Button::new("Reset Active Preset")
+                            .variant(Variant::SECONDARY)
+                            .enabled(active_is_builtin)
+                            .show(ui)
                             .clicked()
                         {
                             actions.push(RibbonAction::Command("workspace.preset.reset"));
@@ -796,8 +816,11 @@ pub fn render_options_bar(
                             );
                             let enter_pressed =
                                 edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            let save_resp = ui
-                                .add_enabled(can_save, egui::Button::new("Save"))
+                            let save_resp = Button::new("Save")
+                                .variant(Variant::PRIMARY)
+                                .enabled(can_save)
+                                .show(ui)
+                                .response
                                 .on_disabled_hover_text(if save_is_dup {
                                     "A workspace with this name already exists"
                                 } else {

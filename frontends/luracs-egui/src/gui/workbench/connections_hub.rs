@@ -3,7 +3,12 @@
 use std::path::Path;
 use std::time::Duration;
 
-use craft_ui_contract::contract::{Bind, Entry, Show as _};
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Bind, Entry, Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Segmented as CraftSegmented, SegmentedLayout};
 use eframe::egui;
 use tokio::runtime::Handle;
@@ -321,7 +326,11 @@ impl ConnectionsHubState {
                                         );
                                         ui.horizontal_wrapped(|ui| {
                                             for name in ctx_data.recent_ble {
-                                                if ui.button(name).clicked() {
+                                                if Button::new(name.clone())
+                                                    .variant(Variant::SECONDARY)
+                                                    .show(ui)
+                                                    .clicked()
+                                                {
                                                     outcome.retry_bluetooth = Some(name.clone());
                                                     close_requested = true;
                                                 }
@@ -472,21 +481,28 @@ impl ConnectionsHubState {
                                 render_footer_bar(
                                     ui,
                                     |ui| {
-                                        if ui.button("Import Drivers").clicked() {
+                                        if Button::new("Import Drivers")
+                                            .variant(Variant::PRIMARY)
+                                            .show(ui)
+                                            .clicked()
+                                        {
                                             outcome.import_drivers = true;
                                         }
-                                        if ui
-                                            .add_enabled(
-                                                can_delete,
-                                                egui::Button::new("Delete Selected"),
-                                            )
+                                        if Button::new("Delete Selected")
+                                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                                            .enabled(can_delete)
+                                            .show(ui)
                                             .clicked()
                                         {
                                             driver_delete = true;
                                         }
                                     },
                                     |ui| {
-                                        if ui.button("Close").clicked() {
+                                        if Button::new("Close")
+                                            .variant(Variant::SECONDARY)
+                                            .show(ui)
+                                            .clicked()
+                                        {
                                             close_requested = true;
                                         }
                                     },

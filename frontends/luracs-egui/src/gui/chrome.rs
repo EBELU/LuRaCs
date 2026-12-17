@@ -659,8 +659,11 @@ impl WindowPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_theme::Variant;
+    use craft_ui_contract::contract::{Props as _, Show as _};
+    use craft_ui_widgets::buttons::Button;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     #[test]
     fn fixed_policy_scales_with_font_size() {
@@ -716,8 +719,16 @@ mod tests {
                             ui,
                             |_| {},
                             |ui| {
-                                state.cancel_btn = ui.button(cancel_lbl).rect;
-                                state.confirm_btn = ui.button(confirm_lbl).rect;
+                                state.cancel_btn = Button::new(cancel_lbl)
+                                    .variant(Variant::SECONDARY)
+                                    .show(ui)
+                                    .response
+                                    .rect;
+                                state.confirm_btn = Button::new(confirm_lbl)
+                                    .variant(Variant::PRIMARY)
+                                    .show(ui)
+                                    .response
+                                    .rect;
                             },
                         );
                     });
@@ -771,11 +782,23 @@ mod tests {
                         render_footer_bar(
                             ui,
                             |ui| {
-                                bounds.left_btn = ui.button("Reset Defaults").rect;
+                                bounds.left_btn = Button::new("Reset Defaults")
+                                    .variant(Variant::SECONDARY)
+                                    .show(ui)
+                                    .response
+                                    .rect;
                             },
                             |ui| {
-                                bounds.cancel_btn = ui.button("Cancel").rect;
-                                bounds.apply_btn = ui.button("Apply").rect;
+                                bounds.cancel_btn = Button::new("Cancel")
+                                    .variant(Variant::SECONDARY)
+                                    .show(ui)
+                                    .response
+                                    .rect;
+                                bounds.apply_btn = Button::new("Apply")
+                                    .variant(Variant::PRIMARY)
+                                    .show(ui)
+                                    .response
+                                    .rect;
                             },
                         );
                     });
@@ -973,7 +996,7 @@ mod tests {
                         },
                         |_| {},
                         |ui| {
-                            drop(ui.button("Close"));
+                            drop(Button::new("Close").variant(Variant::SECONDARY).show(ui));
                         },
                     );
                     if res.close_requested {
@@ -1043,7 +1066,7 @@ mod tests {
                         },
                         |_| {},
                         |ui| {
-                            drop(ui.button("Close"));
+                            drop(Button::new("Close").variant(Variant::SECONDARY).show(ui));
                         },
                     );
                     if res.close_requested {
@@ -1076,6 +1099,76 @@ mod tests {
         assert!(
             harness.state().close_requested,
             "viewport should close on Escape once inner body no longer consumes it"
+        );
+    }
+
+    #[test]
+    fn disabled_craft_button_ignores_clicks() {
+        struct State {
+            enabled: bool,
+            clicks: usize,
+        }
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        if Button::new("Apply")
+                            .variant(Variant::PRIMARY)
+                            .enabled(state.enabled)
+                            .show(ui)
+                            .clicked()
+                        {
+                            state.clicks += 1;
+                        }
+                    });
+                },
+                State {
+                    enabled: false,
+                    clicks: 0,
+                },
+            );
+
+        harness.run();
+        assert!(
+            harness
+                .get_by_label("Apply")
+                .accesskit_node()
+                .is_disabled(),
+            "disabled Craft button must report disabled in AccessKit"
+        );
+        let center = harness.get_by_label("Apply").rect().center();
+        harness.event(egui::Event::PointerMoved(center));
+        harness.event(egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.event(egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(
+            harness.state().clicks,
+            0,
+            "disabled Craft button must ignore pointer clicks"
+        );
+
+        harness.state_mut().enabled = true;
+        harness.run();
+        harness.get_by_label("Apply").click();
+        harness.run();
+        assert_eq!(
+            harness.state().clicks,
+            1,
+            "enabled Craft button must fire clicks"
         );
     }
 }

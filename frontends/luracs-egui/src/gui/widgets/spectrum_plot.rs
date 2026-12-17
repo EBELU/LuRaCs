@@ -6,6 +6,12 @@
 
 use std::collections::HashMap;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -962,7 +968,11 @@ fn render_toolbar(
     let combo_w = metrics.clamp_em(14.0, 150.0, 220.0);
     let cursor_w = metrics.clamp_em(20.0, 160.0, 320.0);
     toolbar(ui, |ui| {
-        if ui.button("Reset Zoom").clicked() {
+        if Button::new("Reset Zoom")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
             state.request_reset();
         }
 
@@ -971,36 +981,68 @@ fn render_toolbar(
         } else {
             "Lock y-axis"
         };
-        if ui.button(lock_label).clicked() {
+        if Button::new(lock_label)
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
             state.y_axis_locked = !state.y_axis_locked;
             if let Some(plot_widget) = &mut state.plot {
                 apply_y_axis_lock(plot_widget, state.y_axis_locked);
             }
         }
 
-        if ui.toggle_value(&mut state.log, "Log").changed() {
+        if Button::new("Log")
+            .variant(if state.log {
+                Variant::look(Emphasis::Soft, Tone::Accent)
+            } else {
+                Variant::GHOST
+            })
+            .show(ui)
+            .clicked()
+        {
+            state.log = !state.log;
             refit_y_preserving_x(state, spectrum_manager);
         }
 
         let cps_enabled = state.bkg_mode == BkgDisplayMode::None;
-        ui.add_enabled_ui(cps_enabled, |ui| {
-            if ui.toggle_value(&mut state.cps, "CPS").changed() {
-                state.user_cps_pref = state.cps;
-                refit_y_preserving_x(state, spectrum_manager);
-            }
-        });
-
-        if ui
-            .toggle_value(&mut state.cursor_enabled, "Cursor")
-            .changed()
-            && !state.cursor_enabled
+        if Button::new("CPS")
+            .variant(if state.cps {
+                Variant::look(Emphasis::Soft, Tone::Accent)
+            } else {
+                Variant::GHOST
+            })
+            .enabled(cps_enabled)
+            .show(ui)
+            .clicked()
         {
-            state.cursor_info.clear();
-            state.cursor_nuclide = None;
-            state.cursor_emission_lines.clear();
+            state.cps = !state.cps;
+            state.user_cps_pref = state.cps;
+            refit_y_preserving_x(state, spectrum_manager);
         }
 
-        if ui.button("Add ROI").clicked() {
+        if Button::new("Cursor")
+            .variant(if state.cursor_enabled {
+                Variant::look(Emphasis::Soft, Tone::Accent)
+            } else {
+                Variant::GHOST
+            })
+            .show(ui)
+            .clicked()
+        {
+            state.cursor_enabled = !state.cursor_enabled;
+            if !state.cursor_enabled {
+                state.cursor_info.clear();
+                state.cursor_nuclide = None;
+                state.cursor_emission_lines.clear();
+            }
+        }
+
+        if Button::new("Add ROI")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
             let (lo, hi) = roi_bounds_from_view(state);
             let mut nr = NewRoi::new(lo, hi);
             nr.owner_spectrum = state.owned_spectrum.clone();
@@ -1694,5 +1736,103 @@ mod tests {
             (hi - 115.0).abs() < 1e-12,
             "expected +15% headroom (115.0), got {hi}"
         );
+    }
+
+    #[test]
+    fn spectrum_plot_toolbar_disabled_cps_ignores_clicks_and_keeps_stable_height() {
+        use egui_kittest::kittest::NodeT;
+
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_spectrum_toolbar_stability_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = make_test_settings(&dir);
+        let sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+
+        struct State {
+            plot_state: SpectrumPlotState,
+            sm: SpectrumManager,
+            rm: luracs_core::RoiManager,
+            settings: Settings,
+            toolbar_height: f32,
+        }
+
+        let mut plot_state = SpectrumPlotState::new(None);
+        plot_state.bkg_mode = BkgDisplayMode::Overlay;
+        plot_state.cps = true;
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(1024.0, 240.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let start_y = ui.cursor().top();
+                        let mut cmds = Vec::new();
+                        render_toolbar(&mut st.plot_state, &st.sm, ui, &mut cmds);
+                        st.toolbar_height = ui.cursor().top() - start_y;
+                        let _ = (&st.rm, &st.settings);
+                    });
+                },
+                State {
+                    plot_state,
+                    sm,
+                    rm: luracs_core::RoiManager::new(),
+                    settings,
+                    toolbar_height: 0.0,
+                },
+            );
+
+        harness.run();
+        let h_before = harness.state().toolbar_height;
+        assert!(h_before > 0.0, "toolbar must have positive height");
+
+        // CPS toggle is disabled while Overlay background mode is active.
+        assert!(
+            harness.get_by_label("CPS").accesskit_node().is_disabled(),
+            "CPS toggle must be disabled when background overlay is active"
+        );
+        let cps_center = harness.get_by_label("CPS").rect().center();
+        harness.event(egui::Event::PointerMoved(cps_center));
+        harness.event(egui::Event::PointerButton {
+            pos: cps_center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.event(egui::Event::PointerButton {
+            pos: cps_center,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        assert!(
+            harness.state().plot_state.cps,
+            "disabled CPS button must ignore clicks"
+        );
+
+        // Toggling Log and Cursor between Ghost and Soft Accent must not shift toolbar height.
+        harness.get_by_label("Log").click();
+        harness.get_by_label("Cursor").click();
+        harness.run();
+        let h_after = harness.state().toolbar_height;
+        assert!(
+            (h_before - h_after).abs() < 1.0,
+            "toolbar height must stay stable across toggle states: before={h_before}, after={h_after}"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }
