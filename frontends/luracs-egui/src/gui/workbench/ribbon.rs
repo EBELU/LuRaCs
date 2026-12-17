@@ -6,7 +6,7 @@ use luracs_ui_kit::{
     Badge, BadgeTone, Bar, BarKind, Divider, IconButton, IconId, StatusPill, StatusReadout,
     paint_icon,
 };
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_kit::theme::tokens_from_ctx;
 
 use crate::gui::workbench::WorkspacePreset;
 use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
@@ -88,7 +88,7 @@ pub struct StatusStripInfo {
 
 fn apply_flat_menu_bar_style(
     ui: &mut egui::Ui,
-    tokens: &luracs_ui_theme::Tokens,
+    tokens: &luracs_ui_kit::theme::Tokens,
     ultra_compact: bool,
 ) {
     let style = ui.style_mut();
@@ -846,8 +846,8 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+                    luracs_ui_kit::theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                     egui::Panel::top("menu_bar")
                         .resizable(false)
                         .frame(egui::Frame::NONE)
@@ -945,8 +945,8 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+                    luracs_ui_kit::theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                     egui::Panel::top("menu_bar")
                         .resizable(false)
                         .frame(egui::Frame::NONE)

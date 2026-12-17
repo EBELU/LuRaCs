@@ -1,11 +1,14 @@
-//! `egui` / `rsplot` adapters for `luracs_domain::{Color, Stroke}` and `luracs_core::theme`.
+//! `egui` / `rsplot` adapters for `luracs_domain::{Color, Stroke}`, `luracs_core::theme`,
+//! and [`craft_theme::Resolved`].
 
+use craft_theme::{Appearance, Contrast, Mode, Resolved, Rgba, TextSize};
 use eframe::egui;
 use luracs_core::theme::{ResolvedPlotColors, ThemeDefinition, Variant};
 use luracs_domain::{Color, Stroke};
-use luracs_ui_theme::{
-    Brightness, CustomColors, Density, Scheme, Tokens, apply_tokens_to_ctx,
-    resolve_tokens_with_density, tokens_from_custom_colors,
+use luracs_ui_kit::theme::{
+    Brightness, CustomColors, Density, Scheme, Tokens, apply_resolved_to_ctx, apply_tokens_to_ctx,
+    build_visuals, resolve_craft_theme, resolve_tokens_with_density, rgba_to_color32,
+    tokens_from_custom_colors,
 };
 
 /// Canonical Craft appearance configuration derived from `luracs_core::settings::Theme`.
@@ -16,7 +19,7 @@ use luracs_ui_theme::{
 /// use eframe::egui;
 /// use luracs_core::theme::catppuccin_mocha;
 /// use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
-/// use luracs_ui_theme::{Density, Scheme, tokens_from_ctx};
+/// use luracs_ui_kit::theme::{Density, Scheme, tokens_from_ctx};
 ///
 /// let ctx = egui::Context::default();
 /// let appearance = CraftAppearance {
@@ -64,21 +67,87 @@ pub trait ToEguiStroke {
 /// Applies `appearance` and `font_size` (in logical points) to `ctx`.
 ///
 /// Uses `theme_def` when `appearance.brightness` is `None`, or the resolved
-/// Craft palette when a brightness override is set.
+/// Craft palette when a brightness override is set. When `theme_def` matches a
+/// built-in Craft theme (e.g. `"craft.graphite"`), resolves directly via
+/// [`craft_theme::resolve`] and caches [`craft_theme::Resolved`] on `ctx`.
 pub fn apply_appearance(
     ctx: &egui::Context,
     theme_def: &ThemeDefinition,
     appearance: CraftAppearance,
     font_size: f32,
 ) {
-    let tokens = appearance.brightness.map_or_else(
-        || {
-            tokens_from_theme_with_scheme(theme_def, appearance.scheme)
-                .with_density(appearance.density)
-        },
-        |tone| resolve_tokens_with_density(appearance.scheme, tone, appearance.density),
+    if let Some(tone) = appearance.brightness {
+        let resolved = resolve_craft_theme(appearance.scheme, tone, appearance.density);
+        let tokens = resolve_tokens_with_density(appearance.scheme, tone, appearance.density);
+        apply_resolved_to_ctx(
+            ctx,
+            &resolved,
+            appearance.scheme,
+            appearance.density,
+            font_size,
+        );
+        // Preserve the explicit `Brightness` tone tag on the cached `Tokens`.
+        apply_tokens_to_ctx(ctx, &tokens, font_size);
+        return;
+    }
+
+    let dark_mode = matches!(theme_def.meta.variant, Variant::Dark);
+    let craft_appearance = appearance.to_craft_appearance(dark_mode);
+    if let Some(craft_def) = craft_theme::builtins()
+        .iter()
+        .find(|t| t.id.as_str() == theme_def.meta.name)
+    {
+        let resolved = craft_theme::resolve(craft_def, craft_appearance, None);
+        apply_resolved_to_ctx(
+            ctx,
+            &resolved,
+            appearance.scheme,
+            appearance.density,
+            font_size,
+        );
+        return;
+    }
+
+    // Legacy / Catppuccin theme: cache a synthesized `craft_theme::Resolved` while preserving
+    // exact legacy `ThemeColors` mapping in `Tokens`.
+    let resolved = craft_theme::resolve(&theme_def.to_craft_theme(), craft_appearance, None);
+    apply_resolved_to_ctx(
+        ctx,
+        &resolved,
+        appearance.scheme,
+        appearance.density,
+        font_size,
     );
+    let tokens =
+        tokens_from_theme_with_scheme(theme_def, appearance.scheme).with_density(appearance.density);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
+}
+
+/// Applies a [`craft_theme::Resolved`] token set directly to `ctx` with the given
+/// [`CraftAppearance`] geometry/density and `font_size`.
+pub fn apply_resolved(
+    ctx: &egui::Context,
+    resolved: &Resolved,
+    appearance: CraftAppearance,
+    font_size: f32,
+) {
+    apply_resolved_to_ctx(
+        ctx,
+        resolved,
+        appearance.scheme,
+        appearance.density,
+        font_size,
+    );
+}
+
+/// Builds zero-shadow [`egui::Visuals`] directly from a [`craft_theme::Resolved`] token set.
+#[must_use]
+pub fn visuals_from_resolved(
+    resolved: &Resolved,
+    scheme: Scheme,
+    density: Density,
+) -> egui::Visuals {
+    build_visuals(&Tokens::from_resolved(resolved, scheme, density))
 }
 
 /// Applies a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
@@ -199,7 +268,30 @@ impl ToEguiColor for Color {
     }
 }
 
+impl ToEguiColor for Rgba {
+    fn to_egui(self) -> egui::Color32 {
+        rgba_to_color32(self)
+    }
+}
+
 impl CraftAppearance {
+    /// Converts this [`CraftAppearance`] into a [`craft_theme::Appearance`] using `dark_mode`
+    /// when no explicit [`Self::brightness`] override is set.
+    #[must_use]
+    pub const fn to_craft_appearance(self, dark_mode: bool) -> Appearance {
+        let mode = match self.brightness {
+            Some(tone) => tone.to_craft_mode(),
+            None if dark_mode => Mode::Dark,
+            None => Mode::Light,
+        };
+        Appearance {
+            mode,
+            contrast: Contrast::Standard,
+            size: self.density.to_craft_size(),
+            text_size: TextSize::Small,
+            reduced_motion: false,
+        }
+    }
     /// Parses a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
     #[must_use]
     pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
@@ -241,7 +333,7 @@ impl FromEguiColor for egui::Color32 {
 mod tests {
     use super::*;
     use luracs_core::theme::{catppuccin_latte, catppuccin_mocha};
-    use luracs_ui_theme::tokens_from_ctx;
+    use luracs_ui_kit::theme::tokens_from_ctx;
 
     #[test]
     fn apply_appearance_populates_craft_tokens_zero_shadow_and_thin_scrollbars() {
@@ -323,7 +415,7 @@ mod tests {
     fn build_visuals_reflects_dark_and_light_theme_variants() {
         let dark = catppuccin_mocha();
         let dark_v =
-            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&dark, Scheme::Flat));
+            luracs_ui_kit::theme::build_visuals(&tokens_from_theme_with_scheme(&dark, Scheme::Flat));
         assert!(dark_v.dark_mode);
         assert_eq!(dark_v.panel_fill, dark.colors.background.to_egui());
         assert_eq!(dark_v.override_text_color, Some(dark.colors.text.to_egui()));
@@ -331,7 +423,7 @@ mod tests {
 
         let light = catppuccin_latte();
         let light_v =
-            luracs_ui_theme::build_visuals(&tokens_from_theme_with_scheme(&light, Scheme::Flat));
+            luracs_ui_kit::theme::build_visuals(&tokens_from_theme_with_scheme(&light, Scheme::Flat));
         assert!(!light_v.dark_mode);
         assert_eq!(light_v.panel_fill, light.colors.background.to_egui());
     }
@@ -428,5 +520,31 @@ mod tests {
         assert_eq!(tokens_light.size.rail_width, 40.0);
         assert_eq!(tokens_light.typography.body, 14.0);
         assert!(!tokens_light.dark_mode);
+    }
+
+    #[test]
+    fn apply_resolved_and_visuals_from_resolved_use_craft_theme_directly() {
+        let graphite = craft_theme::builtins()
+            .iter()
+            .find(|t| t.id.as_str() == "craft.graphite")
+            .expect("craft.graphite builtin");
+        let appearance = CraftAppearance {
+            scheme: Scheme::Flat,
+            brightness: None,
+            density: Density::Compact,
+        };
+        let resolved = craft_theme::resolve(graphite, appearance.to_craft_appearance(true), None);
+        let visuals = visuals_from_resolved(&resolved, appearance.scheme, appearance.density);
+        assert!(visuals.dark_mode);
+        assert_eq!(visuals.panel_fill, resolved.tokens.color.surface.panel.to_egui());
+
+        let ctx = egui::Context::default();
+        apply_resolved(&ctx, &resolved, appearance, 15.0);
+        assert_eq!(luracs_ui_kit::theme::resolved_from_ctx(&ctx), Some(resolved));
+        assert_eq!(tokens_from_ctx(&ctx).typography.body, 15.0);
+
+        // Verify `craft-theme-store` in-memory client initializes cleanly.
+        let client = craft_theme_store::SuiteClient::memory();
+        assert!(client.shown().is_empty());
     }
 }

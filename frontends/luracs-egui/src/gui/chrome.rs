@@ -223,7 +223,7 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
     if status.text.is_empty() {
         return;
     }
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
     let color = match status.level {
         StatusLevel::Info => tokens.colors.status.info,
         StatusLevel::Warning => tokens.colors.status.warning,
@@ -302,7 +302,7 @@ impl<'a> ModalShell<'a> {
     ) -> ModalOutcome {
         let ctx = ui.ctx();
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
-        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ctx);
 
         let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
             .max(MIN_MODAL_WIDTH)

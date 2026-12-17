@@ -369,7 +369,7 @@ impl CalibrationWindow {
         });
     }
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Degree:");
             luracs_ui_kit::NumberField::new(&mut self.poly_degree)
@@ -487,7 +487,7 @@ impl CalibrationWindow {
             sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
             ui.strong("");
             ui.end_row();
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             for (idx, row) in self.rows.iter_mut().enumerate() {
                 ui.checkbox(&mut row.checked, "");
                 ui.label(&row.roi_name);

@@ -302,7 +302,7 @@ impl DataLibraryWindow {
                             .selected_generic_template
                             .clone()
                             .unwrap_or_else(|| "None".into());
-                        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body
+                        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body
                             / 13.5)
                             .max(1.0);
                         luracs_ui_kit::CraftSelect::new("inst_template_combo", &current_template)

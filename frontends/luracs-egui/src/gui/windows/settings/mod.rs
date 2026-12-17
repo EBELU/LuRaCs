@@ -77,6 +77,14 @@ pub(super) enum LayoutFileResult {
     Import(Option<PathBuf>),
 }
 
+/// Active sub-view inside the collapsible Craft Theme Inspector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ThemeInspectorTab {
+    #[default]
+    Tokens,
+    Problems,
+}
+
 /// Floating two-pane Settings window with staged draft state and live theme preview.
 pub struct SettingsDialog {
     /// Whether the window is currently open (`open_with` refreshes the draft and sets this to `true`).
@@ -86,6 +94,9 @@ pub struct SettingsDialog {
     committed_appearance: crate::theme_egui::CraftAppearance,
     committed_font_size: u32,
     live_preview_dirty: bool,
+    show_theme_inspector: bool,
+    theme_inspector_tab: ThemeInspectorTab,
+    theme_workspace: craft_theme_editor::ThemeWorkspace,
     shortcut_filter: String,
     capturing_command: Option<&'static str>,
     selected_nav: SettingsNavSelection,
@@ -112,7 +123,7 @@ pub enum SettingsNavSelection {
 /// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
 /// truncation with hover tooltip.
 fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
     let enabled = ui.is_enabled();
     let height = ui
         .spacing()
@@ -613,6 +624,9 @@ impl SettingsDialog {
             committed_appearance: crate::theme_egui::CraftAppearance::default(),
             committed_font_size: luracs_core::settings::Theme::default().font_size,
             live_preview_dirty: false,
+            show_theme_inspector: false,
+            theme_inspector_tab: ThemeInspectorTab::Tokens,
+            theme_workspace: craft_theme_editor::ThemeWorkspace::new(),
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
@@ -637,6 +651,9 @@ impl SettingsDialog {
             committed_font_size: draft.font_size,
             draft,
             live_preview_dirty: false,
+            show_theme_inspector: false,
+            theme_inspector_tab: ThemeInspectorTab::Tokens,
+            theme_workspace: craft_theme_editor::ThemeWorkspace::new(),
             shortcut_filter: String::new(),
             capturing_command: None,
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
@@ -869,7 +886,7 @@ impl SettingsDialog {
         }
 
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
         let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
         let active_nav = self.selected_nav.clone();
         let mut next_nav: Option<SettingsNavSelection> = None;

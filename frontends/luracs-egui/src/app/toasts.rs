@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use luracs_ui_kit::{IconButton, IconId, paint_icon};
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_kit::theme::tokens_from_ctx;
 
 use super::Gui;
 

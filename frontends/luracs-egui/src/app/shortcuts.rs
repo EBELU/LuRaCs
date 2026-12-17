@@ -2,7 +2,9 @@
 
 use eframe::egui;
 
-fn craft_key_to_egui_key(key: luracs_core::keymap::craft_keymap::Key) -> Option<egui::Key> {
+const fn craft_key_to_egui_key(
+    key: luracs_core::keymap::craft_keymap::Key,
+) -> Option<egui::Key> {
     use luracs_core::keymap::craft_keymap::Key;
 
     match key {

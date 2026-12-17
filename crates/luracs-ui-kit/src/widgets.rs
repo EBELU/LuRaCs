@@ -4,7 +4,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2,
 };
-use luracs_ui_theme::tokens_from_ctx;
+use crate::theme::tokens_from_ctx;
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 
@@ -115,7 +115,7 @@ impl Badge {
 impl BadgeTone {
     /// Resolves `(background, foreground)` colors from the active Craft tokens.
     #[must_use]
-    pub fn colors(self, tokens: &luracs_ui_theme::Tokens) -> (Color32, Color32) {
+    pub fn colors(self, tokens: &crate::theme::Tokens) -> (Color32, Color32) {
         match self {
             Self::Neutral => (tokens.colors.surface.button, tokens.colors.text.muted),
             Self::Accent => (

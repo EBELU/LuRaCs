@@ -141,7 +141,7 @@ impl PeakFeaturesWindow {
     }
 
     fn render_body(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal(|ui| {
             ui.label("Input Energy:");
             if luracs_ui_kit::NumberField::new(&mut self.input_energy)

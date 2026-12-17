@@ -718,7 +718,7 @@ impl MeasureScreen {
                     q0 = ui.max_rect();
                 }
                 let avail = ui.available_size();
-                let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
                 let control_cr = egui::CornerRadius::same(
                     tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
                 );
@@ -845,7 +845,7 @@ impl MeasureScreen {
             ui.label("Detector:");
             let current_det = self.selected_detector.clone();
             let mut chosen = current_det.clone();
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             luracs_ui_kit::CraftSelect::new(
                 "measure_detector_combo",
                 if current_det.is_empty() {
@@ -917,7 +917,7 @@ impl MeasureScreen {
         )
     }
     fn render_timer_row(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         toolbar(ui, |ui| {
             ui.strong("Timer");
             ui.label("Hours:");
@@ -1165,7 +1165,7 @@ impl ReportFormDialog {
             ui.text_edit_singleline(&mut self.location);
             ui.end_row();
 
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             ui.label("Longitude (°):");
             luracs_ui_kit::NumberField::new(&mut self.longitude)
                 .id_salt("report_longitude")

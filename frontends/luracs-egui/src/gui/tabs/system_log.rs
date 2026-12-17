@@ -26,7 +26,7 @@ impl SystemLogTab {
     /// Renders the filter toolbar and scrollable monospace log output.
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(
                 tokens.size.pad_sm as i8,

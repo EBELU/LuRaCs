@@ -486,7 +486,7 @@ fn render_one_plot(
     plot.set_graph_y_label("", YAxis::Left);
     plot.set_x_min_pos(Some(0.0));
 
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
     if let Some(y) = y_data {
         let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
         plot.add_curve(&x, y, tokens.colors.text.primary);
@@ -889,7 +889,7 @@ impl IsotopicsTab {
         let frame_inset = f32::from(frame_margin) * 2.0;
         let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
 
-        let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ctx);
         let floating_cr =
             egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
         let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
@@ -1121,7 +1121,7 @@ impl IsotopicsTab {
         let filter_btn_w = row_h + 4.0;
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
         let clear_btn_w = if has_selected {
-            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+            let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
             let font_id = egui::TextStyle::Button.resolve(ui.style());
             let text_w = ui
                 .painter()
@@ -1283,7 +1283,7 @@ impl IsotopicsTab {
             .as_ref()
             .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
             .unwrap_or_else(|| "(none)".into());
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let is_tabbed_synced = active_tab_spectrum.is_some();
         let combo_w = ui.available_width().max(80.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {

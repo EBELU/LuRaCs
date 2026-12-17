@@ -4,7 +4,7 @@
 //! Craft UI component kit, crisp vector icons, and native [`DockWorkspace`] for `LuRaCs`.
 //!
 //! This crate provides reusable, token-driven `egui` workbench primitives built on
-//! [`luracs_ui_theme`]:
+//! [`craft_theme`] via [`theme`]:
 //! - [`dock`]: binary split-tree docking engine ([`DockWorkspace`], [`DockNode`], [`DockArea`],
 //!   [`DockTabViewer`]) with 5-zone drop overlays ([`DropZone`], [`drop_zone_for_point`]),
 //!   tear-off floating panes ([`FloatingGroup`]), and collapsible side flyouts.
@@ -38,6 +38,7 @@ pub mod icons;
 pub mod rail;
 pub mod sections;
 pub mod tabs;
+pub mod theme;
 
 #[cfg(test)]
 mod tests;

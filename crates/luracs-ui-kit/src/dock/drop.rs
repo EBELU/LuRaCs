@@ -1,7 +1,7 @@
 //! Split axis, 5-zone drop targets, hit testing, and translucent drop preview painting.
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use luracs_ui_theme::Tokens;
+use crate::theme::Tokens;
 use serde::{Deserialize, Serialize};
 
 /// 5-zone drop target within a dock leaf.

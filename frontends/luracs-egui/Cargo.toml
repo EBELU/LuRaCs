@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+craft-theme = { workspace = true }
+craft-theme-editor = { workspace = true }
+craft-theme-store = { workspace = true, features = ["ui"] }
+craft-ui-contract = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
 eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
 egui_commonmark = { workspace = true }
@@ -15,7 +19,6 @@ luracs-headless = { workspace = true }
 luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }
 luracs-ui-kit = { workspace = true }
-luracs-ui-theme = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
 ndarray-npy = { workspace = true }
 nucleo-matcher = { workspace = true }

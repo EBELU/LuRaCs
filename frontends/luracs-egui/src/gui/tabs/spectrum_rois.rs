@@ -495,7 +495,7 @@ impl SpectrumRoisTab {
     ) {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
         if rows.is_empty() {
-            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+            let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No ROIs.").color(tokens.colors.text.muted));
             });
@@ -550,7 +550,7 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(
                 tokens.size.pad_sm as i8,

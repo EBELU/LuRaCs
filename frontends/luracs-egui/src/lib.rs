@@ -17,7 +17,7 @@
 //!   spectrum/spectrogram/map/measure views, inspector/status tabs, reusable
 //!   plot/table/modal widgets, and floating tool dialogs (including settings).
 //! - [`theme_egui`] — adapters between `luracs_domain` / `luracs_core::theme`
-//!   palettes and `luracs_ui_theme` Craft tokens.
+//!   palettes, [`craft_theme::Resolved`], and `luracs_ui_kit::theme` tokens.
 //!
 //! # Quickstart
 //!

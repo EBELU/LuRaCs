@@ -1,14 +1,25 @@
 #![allow(dead_code, reason = "theme API used by tests and staged UI")]
 
-//! Built-in palettes, disk-loaded user themes (JSON/TOML/XML), and [`ThemeManager`].
+//! Built-in palettes, Craft theme store integration, disk-loaded user themes (JSON/TOML/XML),
+//! and [`ThemeManager`].
 //!
-//! User themes loaded from `<config>/themes/*.{json,toml,xml}` shadow compiled-in
-//! built-ins by [`ThemeMeta::name`]. [`ThemeManager`] tracks a monotonic [`ThemeManager::version`]
-//! counter so retained plot widgets know when to rebuild cached styles.
+//! [`ThemeManager`] is backed by [`craft_theme`] and [`craft_theme_store::Store`] opened at
+//! `<config>/themes` (via [`craft_theme_store::SuiteDir::at`]) or in memory for tests
+//! ([`craft_theme_store::SuiteDir::memory`]). Compiled-in `LuRaCs` presets, all
+//! [`craft_theme::builtins`], Craft user library themes, and legacy `.{json,toml,xml}` themes
+//! resolve to [`craft_theme::Resolved`] and [`ResolvedPlotColors`]. [`ThemeManager`] tracks a
+//! monotonic [`ThemeManager::version`] counter so retained plot widgets know when to rebuild
+//! cached styles.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
+use craft_theme::{
+    Appearance, ColorToken, Contrast, ContrastIntent, Mode, ModePins, ModeSeeds, Pins, Resolved,
+    Rgba, Seeds, Size, Status, TextSize, ThemeDef, ThemeId, Variants,
+};
+use craft_theme_store::{SelectionChange, Store, StoreOptions, SuiteDir};
 use luracs_domain::Color;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -158,12 +169,31 @@ pub enum ThemeFormat {
 /// assert_eq!(mgr.drain_events().len(), 1);
 /// ```
 pub struct ThemeManager {
+    store: Store,
     registry: ThemeRegistry,
+    craft_themes: HashMap<String, ThemeDef>,
     current: ThemeDefinition,
+    active_craft: ThemeDef,
+    appearance: Appearance,
+    resolved: Resolved,
     version: u64,
     builtin_dir: PathBuf,
     user_dir: PathBuf,
     events: VecDeque<ThemeManagerEvent>,
+}
+
+impl fmt::Debug for ThemeManager {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThemeManager")
+            .field("current", &self.current.meta.name)
+            .field("appearance", &self.appearance)
+            .field("version", &self.version)
+            .field("builtin_dir", &self.builtin_dir)
+            .field("user_dir", &self.user_dir)
+            .field("store_dir", &self.store.dir())
+            .field("total_themes", &self.registry.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Events emitted by [`ThemeManager`] when the active theme changes.
@@ -190,7 +220,7 @@ pub struct ThemeMeta {
 }
 
 /// Ordered registry mapping theme names to [`ThemeDefinition`]s.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ThemeRegistry {
     themes: HashMap<String, ThemeDefinition>,
     order: Vec<String>,
@@ -396,7 +426,179 @@ fn parse_hex(s: &str) -> Option<Color> {
     }
 }
 
+/// Converts a [`Color`] into a [`craft_theme::Rgba`].
+#[must_use]
+pub const fn color_to_rgba(c: Color) -> Rgba {
+    Rgba([c.r, c.g, c.b, c.a])
+}
+
+/// Converts a [`craft_theme::Rgba`] into a [`Color`].
+#[must_use]
+pub const fn rgba_to_color(c: Rgba) -> Color {
+    Color::from_rgba_unmultiplied(c.0[0], c.0[1], c.0[2], c.0[3])
+}
+
+const fn default_appearance_for(variant: Variant) -> Appearance {
+    Appearance {
+        mode: match variant {
+            Variant::Light => Mode::Light,
+            Variant::Dark => Mode::Dark,
+        },
+        contrast: Contrast::Standard,
+        size: Size::Comfortable,
+        text_size: TextSize::Small,
+        reduced_motion: false,
+    }
+}
+
+fn sanitize_theme_id(name: &str) -> ThemeId {
+    if let Ok(id) = ThemeId::parse(name) {
+        return id;
+    }
+    let mut sanitized = String::with_capacity(name.len().min(64));
+    for ch in name.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || matches!(lower, '.' | '_' | '-')
+        {
+            sanitized.push(lower);
+        } else {
+            sanitized.push('-');
+        }
+        if sanitized.len() >= 64 {
+            break;
+        }
+    }
+    if sanitized.len() < 2
+        || !sanitized
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    {
+        sanitized = format!("luracs-{sanitized}");
+        sanitized.truncate(64);
+    }
+    ThemeId::parse(&sanitized)
+        .or_else(|_| ThemeId::parse("luracs-custom"))
+        .unwrap_or_else(|_| craft_theme::builtins()[0].id.clone())
+}
+
+impl ResolvedPlotColors {
+    /// Derives [`ResolvedPlotColors`] directly from a [`craft_theme::Resolved`] token set.
+    #[must_use]
+    pub fn from_resolved(resolved: &Resolved) -> Self {
+        let c = &resolved.tokens.color;
+        Self {
+            background: rgba_to_color(c.surface.canvas),
+            grid: rgba_to_color(c.overlay.grid),
+            axis: rgba_to_color(c.text.muted),
+            series: c.data.series.iter().copied().map(rgba_to_color).collect(),
+        }
+    }
+}
+
 impl ThemeDefinition {
+    /// Builds a [`ThemeDefinition`] from a [`craft_theme::ThemeDef`] resolved at `appearance`.
+    #[must_use]
+    pub fn from_craft_theme(def: &ThemeDef, appearance: Appearance) -> Self {
+        let resolved = craft_theme::resolve(def, appearance, None);
+        let c = &resolved.tokens.color;
+        let plot_resolved = ResolvedPlotColors::from_resolved(&resolved);
+        Self {
+            meta: ThemeMeta {
+                name: def.id.as_str().to_string(),
+                display_name: Some(def.name.clone()),
+                variant: match resolved.variant_used {
+                    Mode::Light => Variant::Light,
+                    Mode::Dark => Variant::Dark,
+                },
+            },
+            colors: ThemeColors {
+                background: rgba_to_color(c.surface.panel),
+                surface: rgba_to_color(c.surface.sunken),
+                surface_raised: rgba_to_color(c.surface.raised),
+                text: rgba_to_color(c.text.normal),
+                text_muted: rgba_to_color(c.text.muted),
+                accent: rgba_to_color(c.accent.solid),
+                accent_hover: rgba_to_color(c.accent.hover),
+                border: rgba_to_color(c.line.border),
+                error: rgba_to_color(c.status.bad.fg),
+                warning: rgba_to_color(c.status.warn.fg),
+                success: rgba_to_color(c.status.good.fg),
+            },
+            plot: PlotColors {
+                background: Some(plot_resolved.background),
+                grid: Some(plot_resolved.grid),
+                axis: Some(plot_resolved.axis),
+                series: plot_resolved.series,
+            },
+        }
+    }
+
+    /// Synthesizes a [`craft_theme::ThemeDef`] from this [`ThemeDefinition`] by mapping its
+    /// semantic palette onto Craft seeds and mode-specific color pins.
+    #[must_use]
+    pub fn to_craft_theme(&self) -> ThemeDef {
+        let c = &self.colors;
+        let pins = Pins::from_iter([
+            (ColorToken::SurfaceBackground, color_to_rgba(c.background)),
+            (ColorToken::SurfacePanel, color_to_rgba(c.background)),
+            (ColorToken::SurfaceSunken, color_to_rgba(c.surface)),
+            (ColorToken::SurfaceRaised, color_to_rgba(c.surface_raised)),
+            (ColorToken::SurfaceControl, color_to_rgba(c.surface)),
+            (ColorToken::TextNormal, color_to_rgba(c.text)),
+            (ColorToken::TextMuted, color_to_rgba(c.text_muted)),
+            (ColorToken::AccentSolid, color_to_rgba(c.accent)),
+            (ColorToken::AccentHover, color_to_rgba(c.accent_hover)),
+            (ColorToken::LineBorder, color_to_rgba(c.border)),
+            (ColorToken::StatusBadFg, color_to_rgba(c.error)),
+            (ColorToken::StatusBadSolid, color_to_rgba(c.error)),
+            (ColorToken::StatusWarnFg, color_to_rgba(c.warning)),
+            (ColorToken::StatusWarnSolid, color_to_rgba(c.warning)),
+            (ColorToken::StatusGoodFg, color_to_rgba(c.success)),
+            (ColorToken::StatusGoodSolid, color_to_rgba(c.success)),
+            (ColorToken::StateHover, color_to_rgba(c.surface_raised)),
+        ]);
+        let (variants, mode_pins) = match self.meta.variant {
+            Variant::Light => (
+                Variants::LightOnly,
+                ModePins {
+                    light: pins,
+                    dark: Pins::default(),
+                },
+            ),
+            Variant::Dark => (
+                Variants::DarkOnly,
+                ModePins {
+                    light: Pins::default(),
+                    dark: pins,
+                },
+            ),
+        };
+        ThemeDef {
+            id: sanitize_theme_id(&self.meta.name),
+            name: self.meta.label().to_string(),
+            version: 1,
+            seeds: Seeds {
+                neutral: color_to_rgba(c.background),
+                accent: color_to_rgba(c.accent),
+                status: Status {
+                    good: color_to_rgba(c.success),
+                    warn: color_to_rgba(c.warning),
+                    bad: color_to_rgba(c.error),
+                    info: color_to_rgba(c.accent),
+                },
+            },
+            mode_seeds: ModeSeeds::default(),
+            shape: None,
+            variants,
+            pins: mode_pins,
+            high_contrast: ModePins::default(),
+            contrast_intent: ContrastIntent::Standard,
+            icon_pack: None,
+            apps: BTreeMap::new(),
+        }
+    }
+
     /// Resolves the effective plot palette, filling omitted [`PlotColors`] fields from [`ThemeColors`].
     pub fn resolved_plot(&self) -> ResolvedPlotColors {
         let c = &self.colors;
@@ -432,33 +634,106 @@ impl ThemeFormat {
     }
 }
 
+fn craft_theme_map_from_builtins_and_store(
+    registry: &mut ThemeRegistry,
+    store: &mut Store,
+) -> HashMap<String, ThemeDef> {
+    let mut craft_themes = HashMap::new();
+    for def in craft_theme::builtins() {
+        craft_themes.insert(def.id.as_str().to_string(), def.clone());
+    }
+    let library = store.library();
+    for problem in &library.problems {
+        tracing::warn!("craft theme library: {problem}");
+    }
+    for entry in library.entries {
+        let appearance = default_appearance_for(match entry.theme.variants {
+            Variants::LightOnly => Variant::Light,
+            Variants::Both | Variants::DarkOnly => Variant::Dark,
+        });
+        registry.register(ThemeDefinition::from_craft_theme(&entry.theme, appearance));
+        craft_themes.insert(entry.id.as_str().to_string(), entry.theme);
+    }
+    for def in registry.iter() {
+        craft_themes
+            .entry(def.meta.name.clone())
+            .or_insert_with(|| def.to_craft_theme());
+    }
+    craft_themes
+}
+
+fn is_craft_store_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    name == "selection.json"
+        || name == "selection.lock"
+        || (name.starts_with("selection.broken-") && name.ends_with(".json"))
+}
+
 impl ThemeManager {
+    /// Returns the currently active [`craft_theme::ThemeDef`].
+    #[must_use]
+    pub const fn active_craft_theme(&self) -> &ThemeDef {
+        &self.active_craft
+    }
+
+    /// Returns the currently active [`craft_theme::Appearance`].
+    #[must_use]
+    pub const fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
     /// Returns the directory scanned for shipped theme overrides.
     pub fn builtin_dir(&self) -> &Path {
         &self.builtin_dir
     }
+
+    /// Returns the compiled-in Craft themes from [`craft_theme::builtins`].
+    #[must_use]
+    pub fn craft_builtins() -> &'static [ThemeDef] {
+        craft_theme::builtins()
+    }
+
+    /// Looks up a registered theme's [`craft_theme::ThemeDef`] by canonical name.
+    #[must_use]
+    pub fn craft_theme(&self, name: &str) -> Option<&ThemeDef> {
+        self.craft_themes.get(name)
+    }
+
     /// Returns the currently active [`ThemeDefinition`].
     pub const fn current(&self) -> &ThemeDefinition {
         &self.current
     }
+
     /// Returns the canonical machine name of the currently active theme.
     pub fn current_name(&self) -> &str {
         &self.current.meta.name
     }
+
     /// Drains and returns all pending [`ThemeManagerEvent`]s in FIFO order.
     pub fn drain_events(&mut self) -> Vec<ThemeManagerEvent> {
         self.events.drain(..).collect()
     }
+
     fn emit(&mut self, ev: ThemeManagerEvent) {
         self.events.push_back(ev);
     }
 
-    /// Constructs a [`ThemeManager`], registering built-ins and scanning `builtin_dir`
-    /// followed by `user_dir`.
+    /// Constructs an in-memory [`ThemeManager`] backed by [`SuiteDir::memory`],
+    /// suitable for unit tests and isolated runs without touching the filesystem.
+    #[must_use]
+    pub fn in_memory(preferred: Option<&str>) -> Self {
+        Self::new(PathBuf::new(), PathBuf::new(), preferred)
+    }
+
+    /// Constructs a [`ThemeManager`], opening a [`craft_theme_store::Store`] at
+    /// [`SuiteDir::at`] for `user_dir` (or [`SuiteDir::memory`] when `user_dir` is empty),
+    /// registering `LuRaCs` and Craft built-ins, and scanning `builtin_dir` and `user_dir`.
     ///
     /// Resolves `preferred` to a registered theme, falling back to [`names::DEFAULT`]
     /// and then to the first available theme. The caller is responsible for applying
-    /// [`Self::current`] to the UI renderer after construction.
+    /// [`Self::resolved`] or [`Self::current`] to the UI renderer after construction.
     pub fn new(
         builtin_dir: impl Into<PathBuf>,
         user_dir: impl Into<PathBuf>,
@@ -466,6 +741,19 @@ impl ThemeManager {
     ) -> Self {
         let builtin_dir = builtin_dir.into();
         let user_dir = user_dir.into();
+
+        let suite_dir = if user_dir.as_os_str().is_empty() {
+            SuiteDir::memory()
+        } else {
+            SuiteDir::at(&user_dir)
+        };
+        let mut store = Store::open(
+            &suite_dir,
+            StoreOptions::new(concat!("luracs ", env!("CARGO_PKG_VERSION"))),
+        );
+        if let Err(problem) = store.load_selection() {
+            tracing::warn!("craft theme store selection: {problem}");
+        }
 
         let mut registry = ThemeRegistry::with_builtins();
         for err in registry.load_dir(&builtin_dir) {
@@ -475,29 +763,46 @@ impl ThemeManager {
             tracing::warn!("user theme: {err}");
         }
 
+        let craft_themes = craft_theme_map_from_builtins_and_store(&mut registry, &mut store);
+
         let current = preferred
             .and_then(|n| registry.get(n).cloned())
             .or_else(|| registry.get(names::DEFAULT).cloned())
             .or_else(|| registry.iter().next().cloned())
             .unwrap_or_else(catppuccin_mocha);
 
+        let active_craft = craft_themes
+            .get(&current.meta.name)
+            .cloned()
+            .unwrap_or_else(|| current.to_craft_theme());
+        let appearance = default_appearance_for(current.meta.variant);
+        let resolved = craft_theme::resolve(&active_craft, appearance, None);
+
         tracing::debug!(
             active = %current.meta.name,
             total_themes = registry.len(),
+            store_dir = ?store.dir(),
             "Initialized theme manager"
         );
 
         Self {
+            store,
             registry,
+            craft_themes,
             current,
+            active_craft,
+            appearance,
+            resolved,
             version: 0,
             builtin_dir,
             user_dir,
             events: VecDeque::new(),
         }
     }
+
     /// Refreshes the active theme from the registry (typically after [`Self::reload`]),
-    /// bumps [`Self::version`], and emits [`ThemeManagerEvent::ThemeChanged`].
+    /// re-resolves [`Self::resolved`], bumps [`Self::version`], and emits
+    /// [`ThemeManagerEvent::ThemeChanged`].
     ///
     /// # Errors
     ///
@@ -510,6 +815,13 @@ impl ThemeManager {
             .get(&name)
             .cloned()
             .unwrap_or_else(|| self.current.clone());
+        let active_craft = self
+            .craft_themes
+            .get(&current.meta.name)
+            .cloned()
+            .unwrap_or_else(|| current.to_craft_theme());
+        self.resolved = craft_theme::resolve(&active_craft, self.appearance, None);
+        self.active_craft = active_craft;
         self.current = current;
         self.version = self.version.wrapping_add(1);
         self.emit(ThemeManagerEvent::ThemeChanged {
@@ -517,20 +829,74 @@ impl ThemeManager {
         });
         Ok(())
     }
+
     /// Returns a reference to the underlying [`ThemeRegistry`].
     pub const fn registry(&self) -> &ThemeRegistry {
         &self.registry
     }
-    /// Rescans both theme directories while keeping built-ins registered, returning
-    /// any per-file load errors without aborting.
+
+    /// Rescans the Craft theme store library and both legacy theme directories while
+    /// keeping built-ins registered, returning any per-file load errors without aborting.
     pub fn reload(&mut self) -> Vec<ThemeError> {
+        if let Err(problem) = self.store.load_selection() {
+            tracing::warn!("craft theme store selection: {problem}");
+        }
         let mut registry = ThemeRegistry::with_builtins();
         let mut errors = registry.load_dir(&self.builtin_dir);
         errors.extend(registry.load_dir(&self.user_dir));
+        let craft_themes = craft_theme_map_from_builtins_and_store(&mut registry, &mut self.store);
         self.registry = registry;
+        self.craft_themes = craft_themes;
         errors
     }
-    /// Switches the active theme to `name`, bumps [`Self::version`], and emits
+
+    /// Returns the cached [`craft_theme::Resolved`] tokens for the active theme and appearance.
+    #[must_use]
+    pub const fn resolved(&self) -> &Resolved {
+        &self.resolved
+    }
+
+    /// Resolves the active theme for an explicit [`craft_theme::Appearance`] without
+    /// mutating manager state.
+    #[must_use]
+    pub fn resolve_with(&self, appearance: Appearance) -> Resolved {
+        craft_theme::resolve(&self.active_craft, appearance, None)
+    }
+
+    /// Resolves plot colors for the active theme from [`Self::resolved`], honoring any
+    /// explicit [`PlotColors`] overrides declared on legacy [`ThemeDefinition`]s.
+    #[must_use]
+    pub fn resolved_plot_colors(&self) -> ResolvedPlotColors {
+        let base = ResolvedPlotColors::from_resolved(&self.resolved);
+        let p = &self.current.plot;
+        ResolvedPlotColors {
+            background: p.background.unwrap_or(base.background),
+            grid: p.grid.unwrap_or(base.grid),
+            axis: p.axis.unwrap_or(base.axis),
+            series: if p.series.is_empty() {
+                base.series
+            } else {
+                p.series.clone()
+            },
+        }
+    }
+
+    /// Updates the active [`craft_theme::Appearance`], re-resolves [`Self::resolved`],
+    /// bumps [`Self::version`], and emits [`ThemeManagerEvent::ThemeChanged`].
+    pub fn set_appearance(&mut self, appearance: Appearance) {
+        self.appearance = appearance;
+        self.resolved = craft_theme::resolve(&self.active_craft, appearance, None);
+        if self.active_craft.id.is_builtin() || self.store.theme(&self.active_craft.id).is_some() {
+            self.current = ThemeDefinition::from_craft_theme(&self.active_craft, appearance);
+        }
+        self.version = self.version.wrapping_add(1);
+        self.emit(ThemeManagerEvent::ThemeChanged {
+            name: self.current.meta.name.clone(),
+        });
+    }
+
+    /// Switches the active theme to `name`, persists Craft selection changes to the
+    /// backing [`Store`] when applicable, bumps [`Self::version`], and emits
     /// [`ThemeManagerEvent::ThemeChanged`].
     ///
     /// # Errors
@@ -542,6 +908,29 @@ impl ThemeManager {
             .get(name)
             .cloned()
             .ok_or_else(|| ThemeError::UnknownTheme(name.to_string()))?;
+        let active_craft = self
+            .craft_themes
+            .get(&theme.meta.name)
+            .cloned()
+            .unwrap_or_else(|| theme.to_craft_theme());
+        self.appearance.mode = match theme.meta.variant {
+            Variant::Light => Mode::Light,
+            Variant::Dark => Mode::Dark,
+        };
+        self.resolved = craft_theme::resolve(&active_craft, self.appearance, None);
+
+        // Persist selection into `craft-theme-store` when picking a Craft built-in or library theme.
+        if active_craft.id.is_builtin() || self.store.theme(&active_craft.id).is_some() {
+            let base = self.store.accepted().clone();
+            if let Err(err) = self
+                .store
+                .update(&base, SelectionChange::pick_theme(&active_craft))
+            {
+                tracing::debug!(theme = %active_craft.id, "craft theme store update skipped: {err}");
+            }
+        }
+
+        self.active_craft = active_craft;
         self.current = theme;
         self.version = self.version.wrapping_add(1);
         self.emit(ThemeManagerEvent::ThemeChanged {
@@ -549,12 +938,26 @@ impl ThemeManager {
         });
         Ok(())
     }
+
+    /// Returns a reference to the backing [`craft_theme_store::Store`].
+    #[must_use]
+    pub const fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Returns a mutable reference to the backing [`craft_theme_store::Store`].
+    pub const fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+
     /// Returns the user theme directory scanned for custom theme files.
     pub fn user_dir(&self) -> &Path {
         &self.user_dir
     }
-    /// Returns the monotonic counter bumped on every [`Self::set_theme_by_name`] or
-    /// [`Self::refresh_current`], used by retained widgets to detect style invalidation.
+
+    /// Returns the monotonic counter bumped on every [`Self::set_theme_by_name`],
+    /// [`Self::refresh_current`], or [`Self::set_appearance`], used by retained widgets
+    /// to detect style invalidation.
     pub const fn version(&self) -> u64 {
         self.version
     }
@@ -595,6 +998,7 @@ impl ThemeRegistry {
 
     /// Scans `dir` for `.json`, `.toml`, and `.xml` files and registers all valid themes.
     ///
+    /// Files managed by [`craft_theme_store`] (`selection.json`, `selection.lock`) are skipped.
     /// Per-file parse and I/O errors are collected and returned without aborting the scan.
     pub fn load_dir(&mut self, dir: &Path) -> Vec<ThemeError> {
         let mut errors = Vec::new();
@@ -608,7 +1012,7 @@ impl ThemeRegistry {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() {
+            if !path.is_file() || is_craft_store_file(&path) {
                 continue;
             }
             if ThemeFormat::from_path(&path).is_none() {
@@ -636,7 +1040,8 @@ impl ThemeRegistry {
         self.themes.insert(name, theme);
     }
 
-    /// Constructs a [`ThemeRegistry`] pre-populated with all compiled-in themes.
+    /// Constructs a [`ThemeRegistry`] pre-populated with all compiled-in `LuRaCs` and
+    /// [`craft_theme::builtins`] themes.
     pub fn with_builtins() -> Self {
         let mut r = Self::default();
         for t in [
@@ -648,6 +1053,16 @@ impl ThemeRegistry {
             catppuccin_mocha(),
         ] {
             r.register(t);
+        }
+        for def in craft_theme::builtins() {
+            let variant = match def.variants {
+                Variants::LightOnly => Variant::Light,
+                Variants::Both | Variants::DarkOnly => Variant::Dark,
+            };
+            r.register(ThemeDefinition::from_craft_theme(
+                def,
+                default_appearance_for(variant),
+            ));
         }
         r
     }
@@ -663,6 +1078,8 @@ pub mod names {
     pub const CATPPUCCIN_MACCHIATO: &str = "catppuccin-macchiato";
     /// Catppuccin Mocha dark theme identifier.
     pub const CATPPUCCIN_MOCHA: &str = "catppuccin-mocha";
+    /// Craft default suite theme identifier (`"craft.artcraft"`).
+    pub const CRAFT_ARTCRAFT: &str = craft_theme::SUITE_DEFAULT;
     /// Neutral dark theme identifier.
     pub const DARK: &str = "dark";
     /// Default theme identifier used when no user preference is configured.
@@ -693,12 +1110,15 @@ mod tests {
 
         let default_name = catppuccin_mocha().meta.name;
         let light_name = catppuccin_latte().meta.name;
+        let expected_builtin_count = 6 + craft_theme::builtins().len();
         let reg = ThemeRegistry::with_builtins();
         assert!(!reg.is_empty());
-        assert_eq!(reg.len(), 6);
+        assert_eq!(reg.len(), expected_builtin_count);
         assert!(reg.contains(&default_name));
-        assert_eq!(reg.iter().count(), 6);
-        assert_eq!(reg.names().count(), 6);
+        assert!(reg.contains(names::CRAFT_ARTCRAFT));
+        assert!(reg.contains("craft.graphite"));
+        assert_eq!(reg.iter().count(), expected_builtin_count);
+        assert_eq!(reg.names().count(), expected_builtin_count);
 
         let dir = std::env::temp_dir().join("luracs_test_themes");
         drop(std::fs::remove_dir_all(&dir));
@@ -755,13 +1175,15 @@ mod tests {
         assert!(parse_hex("#11223344").is_some());
         assert!(parse_hex("zzzz").is_none());
 
-        // ThemeManager lifecycle
+        // ThemeManager lifecycle (backed by Craft Store at `dir`)
         let mut mgr = ThemeManager::new(&dir, &dir, Some("custom-json"));
         assert_eq!(mgr.current_name(), "custom-json");
         assert_eq!(mgr.version(), 0);
         assert_eq!(mgr.builtin_dir(), dir.as_path());
         assert_eq!(mgr.user_dir(), dir.as_path());
+        assert_eq!(mgr.store().dir(), Some(dir.clone()));
         assert!(mgr.registry().contains("custom-json"));
+        assert!(!mgr.resolved_plot_colors().series.is_empty());
 
         mgr.refresh_current().unwrap();
         assert_eq!(mgr.version(), 1);
@@ -774,11 +1196,48 @@ mod tests {
 
         assert_eq!(mgr.current().meta.name, light_name);
         assert_eq!(mgr.version(), 2);
-        assert_eq!(mgr.drain_events().len(), 2);
+
+        // Switching to a Craft built-in persists into `store` and resolves cleanly
+        mgr.set_theme_by_name("craft.graphite").unwrap();
+        assert_eq!(mgr.current_name(), "craft.graphite");
+        assert_eq!(mgr.version(), 3);
+        assert_eq!(
+            mgr.store()
+                .accepted()
+                .suite
+                .theme_dark
+                .as_ref()
+                .map(ThemeId::as_str),
+            Some("craft.graphite")
+        );
+        assert_eq!(mgr.drain_events().len(), 3);
 
         let reload_errs = mgr.reload();
         assert!(!reload_errs.is_empty()); // broken.{json,toml,xml} reported without aborting
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn in_memory_theme_manager_uses_memory_store_and_resolves_craft_themes() {
+        let mut mgr = ThemeManager::in_memory(Some("craft.graphite"));
+        assert!(mgr.store().dir().is_none());
+        assert_eq!(mgr.current_name(), "craft.graphite");
+        assert_eq!(mgr.resolved().variant_used, Mode::Dark);
+
+        let plot = mgr.resolved_plot_colors();
+        assert_eq!(plot.series.len(), 8);
+
+        let light_appearance = Appearance {
+            mode: Mode::Light,
+            contrast: Contrast::Standard,
+            size: Size::Compact,
+            text_size: TextSize::Small,
+            reduced_motion: false,
+        };
+        mgr.set_appearance(light_appearance);
+        assert_eq!(mgr.resolved().variant_used, Mode::Light);
+        assert_eq!(mgr.current().meta.variant, Variant::Light);
+        assert_eq!(mgr.version(), 1);
     }
 }

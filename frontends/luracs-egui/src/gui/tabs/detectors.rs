@@ -96,7 +96,7 @@ impl DetectorsTab {
         let mut names = run_manager.list_devices();
 
         if names.is_empty() {
-            let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+            let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
                 ui.label(
                     egui::RichText::new("No detectors connected.").color(tokens.colors.text.muted),

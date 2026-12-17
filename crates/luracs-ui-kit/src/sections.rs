@@ -4,7 +4,7 @@
 //! instead of default `egui::CollapsingHeader` triangles.
 
 use egui::{Align2, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
-use luracs_ui_theme::tokens_from_ctx;
+use crate::theme::tokens_from_ctx;
 
 use crate::icons::{IconId, paint_icon};
 

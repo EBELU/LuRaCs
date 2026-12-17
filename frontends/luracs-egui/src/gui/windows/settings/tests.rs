@@ -8,7 +8,7 @@ use luracs_core::theme::ThemeRegistry;
 #[test]
 fn os_close_reverts_active_live_preview_after_discard_confirmation() {
     use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_theme::{Scheme, tokens_from_ctx};
+    use luracs_ui_kit::theme::{Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_os_close_revert_{}",
@@ -264,7 +264,7 @@ fn settings_apply_gated_on_dirty_and_sidebar_non_movable() {
 #[test]
 fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
     use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_theme::{Brightness, Density, Scheme, tokens_from_ctx};
+    use luracs_ui_kit::theme::{Brightness, Density, Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_craft_stage_{}",
@@ -580,7 +580,7 @@ fn settings_layouts_section_displays_path_and_emits_actions() {
 
 #[test]
 fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
-    use luracs_ui_theme::{Density, tokens_from_ctx};
+    use luracs_ui_kit::theme::{Density, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_density_{}",
@@ -728,9 +728,9 @@ fn test_settings_dialog_kittest_sections_and_helpers() {
     harness.run();
     assert_eq!(harness.state().0.draft.draw_mode, DrawMode::Brush);
 
-    luracs_ui_theme::apply_tokens_to_ctx(
+    luracs_ui_kit::theme::apply_tokens_to_ctx(
         &harness.ctx,
-        &luracs_ui_theme::tokens_from_ctx(&harness.ctx),
+        &luracs_ui_kit::theme::tokens_from_ctx(&harness.ctx),
         16.0,
     );
     drop(std::fs::remove_dir_all(&dir));
@@ -1092,9 +1092,9 @@ fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut State| {
-                luracs_ui_theme::apply_tokens_to_ctx(
+                luracs_ui_kit::theme::apply_tokens_to_ctx(
                     ui.ctx(),
-                    &luracs_ui_theme::tokens_from_ctx(ui.ctx()),
+                    &luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()),
                     24.0,
                 );
                 let tm = st.app.core.theme_manager().unwrap();
@@ -1158,7 +1158,7 @@ fn test_settings_shortcuts_tab_800x600_font_24_no_right_edge_clipping() {
 #[test]
 fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply() {
     use crate::theme_egui::apply_startup_theme;
-    use luracs_ui_theme::{Brightness, tokens_from_ctx};
+    use luracs_ui_kit::theme::{Brightness, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_reselect_tone_{}",

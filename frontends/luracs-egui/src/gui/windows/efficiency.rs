@@ -1054,7 +1054,7 @@ impl EfficiencyWindow {
         peaks: &[PeakRow],
     ) {
         let mut area_changed = false;
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
             luracs_ui_kit::CraftSelect::new("eff_instr_combo", &self.selected_instrument).show(
@@ -1254,7 +1254,7 @@ impl EfficiencyWindow {
         let (act_start_txt, act_end_txt) = d.live_activity_texts();
         let meas_dur_txt = d.measurement_duration_text();
 
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "eff_source_form", 4, |ui| {
             // Row 1: Nuclide + Half Life
             ui.label("Nuclide:");

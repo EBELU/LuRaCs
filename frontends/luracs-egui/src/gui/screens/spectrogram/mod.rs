@@ -506,7 +506,7 @@ impl SpectrogramScreen {
             Split::horizontal("spectrogram_main_split")
                 .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+                    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
                     egui::Frame::NONE
                         .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                         .show(ui, |ui| {

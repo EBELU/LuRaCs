@@ -335,7 +335,7 @@ fn render_roi_bands(
         RoiInteraction::DraggingEdge { tag, edge } => Some((tag.as_str(), *edge)),
         _ => None,
     };
-    let tokens = luracs_ui_theme::tokens_from_ctx(painter.ctx());
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(painter.ctx());
 
     // Sort visible ROIs deterministically left-to-right so overlapping labels stagger
     // consistently without frame-to-frame flicker.
@@ -630,7 +630,7 @@ fn render_roi_edit_modal(
                     ui.text_edit_singleline(&mut draft.alias);
                     ui.end_row();
 
-                    let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
+                    let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
                         .max(1.0);
                     ui.label("Lower bound:");
                     luracs_ui_kit::NumberField::new(&mut draft.roi_bound.0)

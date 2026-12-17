@@ -5,7 +5,7 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Id, InnerResponse, Layout, Pos2, Rect, Response,
     Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
-use luracs_ui_theme::tokens_from_ctx;
+use crate::theme::tokens_from_ctx;
 
 use crate::widgets::BadgeTone;
 
@@ -46,12 +46,12 @@ pub struct StatusReadout {
 impl Bar {
     /// Resolves the nominal height in logical points for this bar kind from `tokens`.
     #[must_use]
-    pub const fn height(self, tokens: &luracs_ui_theme::Tokens) -> f32 {
+    pub const fn height(self, tokens: &crate::theme::Tokens) -> f32 {
         match self.kind {
             BarKind::Menu => {
                 let pad = match tokens.density {
-                    luracs_ui_theme::Density::Compact => 8.0,
-                    luracs_ui_theme::Density::Comfortable => 12.0,
+                    crate::theme::Density::Compact => 8.0,
+                    crate::theme::Density::Comfortable => 12.0,
                 };
                 let scaled = tokens.typography.body + pad;
                 if tokens.size.menu_bar_height > scaled {
@@ -334,7 +334,7 @@ impl StatusReadout {
 mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
-    use luracs_ui_theme::{Brightness, Scheme, TypeTokens, apply_tokens_to_ctx, resolve_tokens};
+    use crate::theme::{Brightness, Scheme, TypeTokens, apply_tokens_to_ctx, resolve_tokens};
 
     use super::*;
 

@@ -4,7 +4,7 @@
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2,
 };
-use luracs_ui_theme::{Tokens, tokens_from_ctx};
+use crate::theme::{Tokens, tokens_from_ctx};
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 
@@ -442,7 +442,7 @@ impl<'a> TabStrip<'a> {
 
     /// Resolves the effective strip height in logical points for the active typography scale.
     #[must_use]
-    pub const fn height_for_tokens(tokens: &luracs_ui_theme::Tokens) -> f32 {
+    pub const fn height_for_tokens(tokens: &crate::theme::Tokens) -> f32 {
         let scaled = tokens.typography.body + 12.0;
         if tokens.size.tab_height > scaled {
             tokens.size.tab_height

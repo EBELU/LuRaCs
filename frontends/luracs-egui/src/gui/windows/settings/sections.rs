@@ -18,7 +18,7 @@ pub(super) fn color_scheme_label(scheme: ColorScheme) -> &'static str {
 }
 
 pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
     ui.label(
         egui::RichText::new(title)
             .size(tokens.typography.heading)
@@ -34,7 +34,7 @@ pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egu
 
 impl SettingsDialog {
     pub(super) fn render_gps(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_gps_grid", 2, |ui| {
             ui.label("Sample frequency");
             luracs_ui_kit::NumberField::new(&mut self.draft.gps_sample_frequency)
@@ -138,7 +138,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_logging(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_logging_grid", 2, |ui| {
             ui.label("Calculations");
             ui.checkbox(
@@ -177,7 +177,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_optimizer(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_optimizer_grid", 2, |ui| {
             ui.label("Max iterations");
             luracs_ui_kit::NumberField::new(&mut self.draft.optimizer_max_iter)
@@ -211,7 +211,7 @@ impl SettingsDialog {
             });
             ui.end_row();
 
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             ui.label("Energy x max");
             luracs_ui_kit::NumberField::new(&mut self.draft.energy_max)
                 .range(100.0..=10_000.0)
@@ -228,7 +228,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_real_time(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_real_time_grid", 2, |ui| {
             ui.label("Values buffer length");
             luracs_ui_kit::NumberField::new(&mut self.draft.real_time_values_buffer_length)
@@ -240,7 +240,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_scanning(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_scanning_grid", 2, |ui| {
             ui.label("Update loop delay");
             luracs_ui_kit::NumberField::new(&mut self.draft.update_loop_delay_s)
@@ -279,7 +279,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn render_spectrogram(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_spectrogram_grid", 2, |ui| {
             ui.label("History length");
             luracs_ui_kit::NumberField::new(&mut self.draft.spectrogram_history_length)
@@ -337,8 +337,8 @@ impl SettingsDialog {
                 ui,
                 &mut self.draft.appearance.scheme,
                 &[
-                    (luracs_ui_theme::Scheme::Flat, "Flat"),
-                    (luracs_ui_theme::Scheme::Quiet, "Quiet"),
+                    (luracs_ui_kit::theme::Scheme::Flat, "Flat"),
+                    (luracs_ui_kit::theme::Scheme::Quiet, "Quiet"),
                 ],
             );
             ui.end_row();
@@ -348,7 +348,7 @@ impl SettingsDialog {
                 .draft
                 .appearance
                 .brightness
-                .map_or("Theme Default", luracs_ui_theme::Brightness::label);
+                .map_or("Theme Default", luracs_ui_kit::theme::Brightness::label);
             luracs_ui_kit::CraftSelect::new("settings_craft_brightness", tone_label)
                 .width(180.0)
                 .a11y_label("Craft Tone")
@@ -359,7 +359,7 @@ impl SettingsDialog {
                         None,
                         "Theme Default",
                     );
-                    for tone in luracs_ui_theme::Brightness::ALL {
+                    for tone in luracs_ui_kit::theme::Brightness::ALL {
                         luracs_ui_kit::CraftSelect::option_value(
                             ui,
                             &mut self.draft.appearance.brightness,
@@ -375,8 +375,8 @@ impl SettingsDialog {
                 ui,
                 &mut self.draft.appearance.density,
                 &[
-                    (luracs_ui_theme::Density::Compact, "Compact"),
-                    (luracs_ui_theme::Density::Comfortable, "Comfortable"),
+                    (luracs_ui_kit::theme::Density::Compact, "Compact"),
+                    (luracs_ui_kit::theme::Density::Comfortable, "Comfortable"),
                 ],
             );
             ui.end_row();
@@ -429,6 +429,89 @@ impl SettingsDialog {
                 self.draft.font_size as f32,
             );
             self.live_preview_dirty = true;
+        }
+
+        // Collapsible live Craft Theme Inspector powered by `craft-theme-editor`.
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
+        ui.add_space(tokens.size.gap_md);
+        ui.horizontal(|ui| {
+            let toggle_label = if self.show_theme_inspector {
+                "Hide Craft Theme Inspector"
+            } else {
+                "Inspect Craft Theme Tokens…"
+            };
+            if ui.button(toggle_label).clicked() {
+                self.show_theme_inspector = !self.show_theme_inspector;
+            }
+            if self.show_theme_inspector {
+                luracs_ui_kit::Segmented::new("settings_theme_inspector_tab").show(
+                    ui,
+                    &mut self.theme_inspector_tab,
+                    &[
+                        (super::ThemeInspectorTab::Tokens, "Tokens"),
+                        (super::ThemeInspectorTab::Problems, "Contrast"),
+                    ],
+                );
+            }
+        });
+
+        if self.show_theme_inspector
+            && let Some(theme_def) = registry
+                .get(&self.draft.theme_name)
+                .or_else(|| registry.iter().next())
+        {
+            let craft_def = craft_theme::builtins()
+                .iter()
+                .find(|t| t.id.as_str() == theme_def.meta.name)
+                .cloned()
+                .unwrap_or_else(|| theme_def.to_craft_theme());
+            let dark_mode = matches!(theme_def.meta.variant, luracs_core::theme::Variant::Dark);
+            let appearance = self.draft.appearance.to_craft_appearance(dark_mode);
+            let subject = craft_theme_editor::ThemeSubject::new(&craft_def, appearance);
+            self.theme_workspace.refresh(&subject);
+
+            ui.add_space(tokens.size.gap_sm);
+            egui::Frame::group(ui.style())
+                .fill(tokens.colors.surface.darker)
+                .show(ui, |ui| {
+                    ui.set_min_height(260.0);
+                    ui.set_max_height(320.0);
+                    match self.theme_inspector_tab {
+                        super::ThemeInspectorTab::Tokens => {
+                            if let Some(explained) = self.theme_workspace.explained().cloned() {
+                                ui.columns(2, |cols| {
+                                    craft_theme_editor::TokenBrowser::new(
+                                        &explained,
+                                        craft_ui_contract::contract::Bind::bound(
+                                            &mut self.theme_workspace.pick,
+                                        ),
+                                    )
+                                    .show(&mut cols[0]);
+                                    let mut detail = craft_theme_editor::TokenDetail::new(&explained);
+                                    if let Some(pick) = self.theme_workspace.pick.as_ref() {
+                                        detail = detail.pick(pick);
+                                    }
+                                    detail.show(&mut cols[1]);
+                                });
+                            }
+                        }
+                        super::ThemeInspectorTab::Problems => {
+                            if let (Some(report), Some(explained)) = (
+                                self.theme_workspace.report().cloned(),
+                                self.theme_workspace.explained().cloned(),
+                            ) {
+                                let out = craft_theme_editor::Problems::new(
+                                    &report, &explained, &subject,
+                                )
+                                .show(ui);
+                                if let Some(pick) = out.picked {
+                                    self.theme_workspace.pick = Some(pick);
+                                    self.theme_inspector_tab = super::ThemeInspectorTab::Tokens;
+                                }
+                            }
+                        }
+                    }
+                });
         }
     }
 }

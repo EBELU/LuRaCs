@@ -49,7 +49,7 @@ use luracs_core::{
     SpectrumManager, SpectrumManagerEvent, resolve_connection_command,
 };
 use luracs_ui_kit::dock::DockArea;
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_kit::theme::tokens_from_ctx;
 
 use crate::gui::workbench::{
     CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalState,

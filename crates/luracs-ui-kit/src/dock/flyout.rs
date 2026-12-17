@@ -6,7 +6,7 @@ use egui::{
     Align, Area, CornerRadius, CursorIcon, FontId, Id, Layout, Order, Pos2, Rect, ScrollArea,
     Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
-use luracs_ui_theme::Tokens;
+use crate::theme::Tokens;
 
 use super::area::{DockAction, DockTabViewer, hash_tab};
 use crate::dock::workspace::{

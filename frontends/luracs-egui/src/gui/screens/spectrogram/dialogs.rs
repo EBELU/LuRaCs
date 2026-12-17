@@ -291,7 +291,7 @@ impl SpectrogramScreen {
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
                 let em =
-                    (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+                    (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 form_grid(ui, "sg_start_grid", 2, |ui| {
                     ui.label("Instrument:");
                     luracs_ui_kit::CraftSelect::new("sg_start_device", &dialog.device).show(

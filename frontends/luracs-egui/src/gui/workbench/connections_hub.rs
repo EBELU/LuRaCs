@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use luracs_ui_kit::{Divider, IconButton, IconId, TabItem, TabStrip};
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_kit::theme::tokens_from_ctx;
 use tokio::runtime::Handle;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
@@ -607,11 +607,11 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
-                    let tokens = luracs_ui_theme::resolve_tokens(
-                        luracs_ui_theme::Scheme::Flat,
-                        luracs_ui_theme::Brightness::MediumDark,
+                    let tokens = luracs_ui_kit::theme::resolve_tokens(
+                        luracs_ui_kit::theme::Scheme::Flat,
+                        luracs_ui_kit::theme::Brightness::MediumDark,
                     );
-                    luracs_ui_theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    luracs_ui_kit::theme::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                     st.hub.show(
                         ui,
                         ConnectionsHubContext {

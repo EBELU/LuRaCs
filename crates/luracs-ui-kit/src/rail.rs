@@ -1,7 +1,7 @@
 //! Craft vertical `ToolRail` (`40 px` wide chrome rail with 18 px vector icons and 2 px left accent bar).
 
 use egui::{CornerRadius, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
-use luracs_ui_theme::tokens_from_ctx;
+use crate::theme::tokens_from_ctx;
 
 use crate::icons::{IconId, paint_icon};
 
@@ -41,7 +41,7 @@ fn paint_rail_item(
     id: Id,
     slot: Rect,
     item: &RailItem,
-    tokens: &luracs_ui_theme::Tokens,
+    tokens: &crate::theme::Tokens,
     overall: &mut Response,
 ) -> Option<String> {
     let resp = ui

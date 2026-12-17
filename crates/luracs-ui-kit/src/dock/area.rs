@@ -6,7 +6,7 @@ use egui::{
     Align, CornerRadius, CursorIcon, Id, Key, Layout, Modifiers, Order, Pos2, Rect, Sense, Ui,
     UiBuilder, Vec2,
 };
-use luracs_ui_theme::{Tokens, tokens_from_ctx};
+use crate::theme::{Tokens, tokens_from_ctx};
 
 use super::floating::{
     ActiveResize, NativeInitGeom, clamp_floating_into_viewport, render_floating,

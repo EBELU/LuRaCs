@@ -325,7 +325,7 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
     use crate::theme_egui::apply_startup_theme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use luracs_ui_theme::{Scheme, tokens_from_ctx};
+    use luracs_ui_kit::theme::{Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_external_theme_live_preview_{}",
@@ -560,7 +560,7 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     use crate::theme_egui::apply_startup_theme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use luracs_ui_theme::{Scheme, tokens_from_ctx};
+    use luracs_ui_kit::theme::{Scheme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_rail_toggle_settings_revert_{}",

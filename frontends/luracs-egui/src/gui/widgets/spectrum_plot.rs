@@ -299,7 +299,7 @@ fn collect_background_curves(
 fn collect_markers(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
-    tokens: &luracs_ui_theme::Tokens,
+    tokens: &luracs_ui_kit::theme::Tokens,
 ) -> Vec<MarkerData> {
     let emission_color = if tokens.dark_mode {
         Color32::LIGHT_BLUE
@@ -841,7 +841,7 @@ pub fn render(
         Vec::new()
     };
     let roi_curves = collect_roi_curves(state, spectrum_manager, roi_manager, theme_def);
-    let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
     let markers = collect_markers(state, spectrum_manager, &tokens);
 
     let y_bottom = if state.log {

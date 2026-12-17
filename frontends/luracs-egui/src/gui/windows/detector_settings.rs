@@ -242,7 +242,7 @@ fn render_setting_row(
             SettingValue::Float(num),
         ) => {
             ui.label(format!("{}:", desc.label));
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             let mut nf = luracs_ui_kit::NumberField::new(num)
                 .id_salt(("det_setting_float", device_name, desc.id))
                 .speed(*step)
@@ -271,7 +271,7 @@ fn render_setting_row(
         }
         (SettingKind::Int { min, max, unit }, SettingValue::Int(num)) => {
             ui.label(format!("{}:", desc.label));
-            let em = (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             let mut nf = luracs_ui_kit::NumberField::new(num)
                 .id_salt(("det_setting_int", device_name, desc.id))
                 .speed(1.0)
@@ -330,7 +330,7 @@ fn render_setting_row(
             ui.label(format!("{}:", desc.label));
             ui.vertical(|ui| {
                 let em =
-                    (luracs_ui_theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+                    (luracs_ui_kit::theme::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 for (i, c) in coeffs.iter_mut().take(needed).enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(format!("a{i}:"));

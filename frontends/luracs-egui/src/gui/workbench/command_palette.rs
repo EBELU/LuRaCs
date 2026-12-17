@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use luracs_core::command_registry::{AvailabilityContext, CommandCategory, CommandRegistry};
 use luracs_ui_kit::{Badge, BadgeTone, Divider, IconId, paint_icon};
-use luracs_ui_theme::tokens_from_ctx;
+use luracs_ui_kit::theme::tokens_from_ctx;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 

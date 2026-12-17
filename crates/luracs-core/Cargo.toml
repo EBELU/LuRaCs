@@ -7,6 +7,8 @@ edition = "2024"
 craft-keymap = { workspace = true }
 craft-platform = { workspace = true }
 craft-settings = { workspace = true }
+craft-theme = { workspace = true }
+craft-theme-store = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
 directories = { workspace = true }
 flate2 = { workspace = true }

@@ -20,10 +20,10 @@ fn craft_form_controls_scale_height_with_large_typography() {
             |ui, st: &mut State| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                let tokens = luracs_ui_theme::resolve_tokens_with_density(
+                let tokens = crate::theme::resolve_tokens_with_density(
                     Scheme::Flat,
                     Brightness::MediumDark,
-                    luracs_ui_theme::Density::Compact,
+                    crate::theme::Density::Compact,
                 );
                 apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
                 st.num_h = NumberField::new(&mut st.num)

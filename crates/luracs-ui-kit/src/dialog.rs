@@ -5,7 +5,7 @@ use egui::{
     Align, Align2, Area, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Layout, Margin,
     Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
-use luracs_ui_theme::tokens_from_ctx;
+use crate::theme::tokens_from_ctx;
 
 use crate::icons::IconId;
 use crate::widgets::{Divider, IconButton};

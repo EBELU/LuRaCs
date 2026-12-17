@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+craft-theme = { workspace = true }
 egui = { workspace = true }
-luracs-ui-theme = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]

@@ -33,7 +33,7 @@ use luracs_egui::gui::{
     ModalKind, PlotMode, ResolutionWindow, SettingsDialog,
 };
 use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
-use luracs_ui_theme::{Brightness, Density, Scheme, tokens_from_ctx};
+use luracs_ui_kit::theme::{Brightness, Density, Scheme, tokens_from_ctx};
 use ndarray::Array1;
 
 const ALL_SCREEN_PANELS: [PanelId; 4] = [
@@ -63,8 +63,8 @@ const UNLOCKED_PRESETS: [&str; 4] = ["analysis", "survey", "calibration", "measu
 struct TempDirGuard(PathBuf);
 
 fn apply_font_size(ctx: &egui::Context, size: f32) {
-    let tokens = luracs_ui_theme::tokens_from_ctx(ctx);
-    luracs_ui_theme::apply_tokens_to_ctx(ctx, &tokens, size);
+    let tokens = luracs_ui_kit::theme::tokens_from_ctx(ctx);
+    luracs_ui_kit::theme::apply_tokens_to_ctx(ctx, &tokens, size);
 }
 
 fn assert_all_visible_panels_positive_and_non_overlapping(

@@ -84,7 +84,7 @@ impl ConsoleTab {
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let mut submitted: Option<String> = None;
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
         let input_h = metrics.row_h + metrics.gap.y;
         let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
         let state_cell = std::cell::RefCell::new((&mut *self, &mut submitted));

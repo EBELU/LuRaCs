@@ -1,6 +1,6 @@
 //! Craft form controls: [`NumberField`], [`CraftSlider`], and [`CraftSelect`].
 //!
-//! All three controls are styled exclusively from the active [`luracs_ui_theme::Tokens`],
+//! All three controls are styled exclusively from the active [`crate::theme::Tokens`],
 //! respect `ui.is_enabled()`, scale heights with typography, render crisp focus rings,
 //! and emit AccessKit `WidgetInfo`.
 
@@ -13,7 +13,7 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Key, Margin, PopupCloseBehavior,
     Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
-use luracs_ui_theme::{Tokens, tokens_from_ctx};
+use crate::theme::{Tokens, tokens_from_ctx};
 
 use crate::icons::{IconId, icon_rect_in, paint_icon};
 

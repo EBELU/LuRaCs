@@ -5,7 +5,7 @@ mod widgets;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::Harness;
-use luracs_ui_theme::{Brightness, Scheme, apply_tokens_to_ctx, resolve_tokens};
+use crate::theme::{Brightness, Scheme, apply_tokens_to_ctx, resolve_tokens};
 use serde::{Deserialize, Serialize};
 
 use crate::*;

@@ -1,7 +1,7 @@
 //! Drag state, strip hit-testing, group drag ghost pills, and drop overlays.
 
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use luracs_ui_theme::Tokens;
+use crate::theme::Tokens;
 
 use crate::dock::workspace::LeafId;
 

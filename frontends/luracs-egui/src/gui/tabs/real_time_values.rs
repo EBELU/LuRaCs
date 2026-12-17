@@ -49,7 +49,7 @@ fn draw_strip_plot(
     let mut names: Vec<&String> = buffers.keys().collect();
     names.sort();
 
-    let fallback_color = luracs_ui_theme::tokens_from_ctx(ui.ctx())
+    let fallback_color = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx())
         .colors
         .accent
         .accent;

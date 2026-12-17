@@ -27,7 +27,7 @@ impl SettingsDialog {
         use luracs_core::command_registry::{CommandCategory, CommandRegistry};
         use luracs_ui_kit::{Badge, BadgeTone};
 
-        let tokens = luracs_ui_theme::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
         let macos = cfg!(target_os = "macos");
         let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);
 

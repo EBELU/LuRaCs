@@ -279,7 +279,7 @@ impl SpectrogramRoisTab {
                                 specs
                                     .into_iter()
                                     .map(|spec| {
-                                        let fallback = luracs_ui_theme::tokens_from_ctx(ui.ctx())
+                                        let fallback = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx())
                                             .colors
                                             .accent
                                             .accent;
@@ -464,7 +464,7 @@ impl SpectrogramRoisTab {
                                         .collect();
                                     let x: Vec<f64> =
                                         (0..len).map(|i| ((len - 1 - i) as f64) * dt).collect();
-                                    let calc_color = luracs_ui_theme::tokens_from_ctx(ui.ctx())
+                                    let calc_color = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx())
                                         .colors
                                         .accent
                                         .accent;
