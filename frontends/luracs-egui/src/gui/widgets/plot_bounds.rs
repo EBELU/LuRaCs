@@ -11,7 +11,7 @@ use rsplot::{DataMargins, Plot1D};
 /// Fractional Y-axis margin applied (`15%`).
 pub const Y_LIMIT_PADDING_FRACTION: f64 = 0.15;
 
-/// Configure `rsplot::DataMargins` on a 1D line graph so automatic refits and Reset Zoom
+/// Configures `rsplot::DataMargins` on a 1D line graph so automatic refits and Reset Zoom
 /// apply ±15% Y-axis padding (linear and log10) while leaving X-axis margins at `0.0`.
 pub fn apply_default_y_margins(plot: &mut Plot1D) {
     plot.plot_mut().set_data_margins(DataMargins {
@@ -22,7 +22,7 @@ pub fn apply_default_y_margins(plot: &mut Plot1D) {
     });
 }
 
-/// Configure `rsplot::DataMargins` on a 1D bar chart / histogram so automatic refits and
+/// Configures `rsplot::DataMargins` on a 1D bar chart / histogram so automatic refits and
 /// Reset Zoom apply +15% Y-axis padding on top only (`y_min = 0.0`, `y_max = 0.15`).
 pub fn apply_histogram_y_margins(plot: &mut Plot1D) {
     plot.plot_mut().set_data_margins(DataMargins {
@@ -33,12 +33,23 @@ pub fn apply_histogram_y_margins(plot: &mut Plot1D) {
     });
 }
 
-/// Compute padded `(y_lo, y_hi)` bounds for a bar chart / histogram with +15% headroom
+/// Computes padded `(y_lo, y_hi)` bounds for a bar chart / histogram with +15% headroom
 /// in the positive direction only (no bottom padding).
+///
 /// - Linear mode: anchors `y_lo` at `0.0` (or `y_min` if negative) and expands `y_hi` by
 ///   `+15%` of the span (falling back to `1.0` when `y_max <= 0.0`).
 /// - Log10 mode: anchors `y_lo` at `y_min.max(1e-6)` and expands `y_hi` by `+15%` of
 ///   the log10 span in the positive direction only.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_egui::gui::padded_histogram_y_bounds;
+///
+/// let (lo, hi) = padded_histogram_y_bounds(0.0, 100.0, false).unwrap();
+/// assert_eq!(lo, 0.0);
+/// assert!((hi - 115.0).abs() < 1e-12);
+/// ```
 #[must_use]
 pub fn padded_histogram_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Option<(f64, f64)> {
     if !y_min.is_finite() || !y_max.is_finite() {
@@ -50,6 +61,8 @@ pub fn padded_histogram_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Opt
         (y_max, y_min)
     };
 
+    // INVARIANT: Histograms never pad below the baseline (0 in linear mode,
+    // `y_min.max(1e-6)` in log10 mode) so bars remain grounded at the bottom axis.
     if log_scale {
         let lo_pos = y_min.max(1e-6);
         let hi_pos = y_max.max(lo_pos);
@@ -71,7 +84,7 @@ pub fn padded_histogram_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Opt
     }
 }
 
-/// Compute histogram `(y_lo, y_hi)` bounds (+15% top only) from an iterator of Y values.
+/// Computes histogram `(y_lo, y_hi)` bounds (+15% top only) from an iterator of Y values.
 ///
 /// Filters to finite values (and strictly positive values when `log_scale == true`),
 /// returning `None` if no valid samples remain.
@@ -84,9 +97,20 @@ pub fn padded_histogram_y_bounds_from_iter(
     padded_histogram_y_bounds(y_min, y_max, log_scale)
 }
 
-/// Compute padded `(y_lo, y_hi)` bounds with ±15% margin around `[y_min, y_max]`.
+/// Computes padded `(y_lo, y_hi)` bounds with ±15% margin around `[y_min, y_max]`.
+///
 /// - Linear mode: expands both ends by `0.15 * span` (or `0.15 * y_max.abs().max(1.0)` if flat).
 /// - Log10 mode: expands both ends by `0.15 * log_span` in log10 space (guaranteed strictly positive `> 0.0`).
+///
+/// # Examples
+///
+/// ```
+/// use luracs_egui::gui::padded_y_bounds;
+///
+/// let (lo, hi) = padded_y_bounds(0.0, 100.0, false).unwrap();
+/// assert!((lo - (-15.0)).abs() < 1e-12);
+/// assert!((hi - 115.0).abs() < 1e-12);
+/// ```
 #[must_use]
 pub fn padded_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Option<(f64, f64)> {
     if !y_min.is_finite() || !y_max.is_finite() {
@@ -98,6 +122,8 @@ pub fn padded_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Option<(f64, 
         (y_max, y_min)
     };
 
+    // INVARIANT: In log10 mode, clamp the lower bound to >= 1e-12 so `rsplot`
+    // never evaluates `log10(<= 0.0)`.
     if log_scale {
         let lo_pos = y_min.max(1e-6);
         let hi_pos = y_max.max(lo_pos);
@@ -119,7 +145,7 @@ pub fn padded_y_bounds(y_min: f64, y_max: f64, log_scale: bool) -> Option<(f64, 
     }
 }
 
-/// Compute padded `(y_lo, y_hi)` bounds from an iterator of Y values.
+/// Computes padded `(y_lo, y_hi)` bounds from an iterator of Y values.
 ///
 /// Filters to finite values (and strictly positive values when `log_scale == true`),
 /// returning `None` if no valid samples remain.

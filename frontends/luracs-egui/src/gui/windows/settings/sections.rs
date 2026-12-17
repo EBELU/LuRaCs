@@ -411,8 +411,8 @@ impl SettingsDialog {
 
         let theme_name_changed = self.draft.theme_name != prev_theme_name;
         if theme_name_changed && self.draft.appearance.brightness == prev_appearance.brightness {
-            // Switching to a named theme clears any active Craft Tone override so the
-            // newly picked theme's own palette is immediately visible.
+            // INVARIANT: Switching to a named theme clears any active Craft Tone
+            // override so the newly picked theme's own palette is immediately visible.
             self.draft.appearance.brightness = None;
         }
         if (theme_name_changed

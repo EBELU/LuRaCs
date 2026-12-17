@@ -20,6 +20,8 @@ use crate::gui::{
 ///
 /// When `target` is `Some((gui, ctx, core))`, executes the command and returns `true`.
 /// When `target` is `None` (tests), checks whether `command_id` is handled without side effects.
+// INVARIANT: Every ID registered in `CommandRegistry::all()` must have a match
+// arm here; unit tests verify exhaustiveness via `is_command_id_handled`.
 fn dispatch_command_id(
     target: Option<(&mut Gui, &egui::Context, &AppCore)>,
     command_id: &str,

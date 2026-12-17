@@ -1,3 +1,6 @@
+//! Online `{z}/{x}/{y}` tile source adapter, offline `.pmtiles` header
+//! inspection, and the online map configuration dialog.
+
 use std::path::Path;
 
 use eframe::egui;
@@ -7,32 +10,29 @@ use walkers::{Style, TileId};
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::widgets::form_grid::form_grid;
 
-// ---------------------------------------------------------------------------
-// Walkers Custom TileSource (supports any online raster or vector {z}/{x}/{y} URL)
-// ---------------------------------------------------------------------------
-
 pub(super) struct CustomUrlSource {
     pub(super) template: String,
     pub(super) is_vector: bool,
 }
 
+/// Modal dialog for entering an online `{z}/{x}/{y}` map tile URL and tile type.
 #[derive(Debug, Clone)]
 pub struct LoadOnlineMapDialog {
+    /// Whether the dialog is currently open.
     pub open: bool,
+    /// Tile URL template (e.g., `https://tile.openstreetmap.org/{z}/{x}/{y}.png`).
     pub url: String,
+    /// `true` for vector tiles (`.pbf`/MVT), `false` for raster tiles.
     pub is_vector: bool,
+    /// Whether to persist the submitted URL in application settings.
     pub save_url: bool,
 }
-
-// ---------------------------------------------------------------------------
-// Load Online Map Dialog
-// ---------------------------------------------------------------------------
 
 pub(super) fn offline_vector_style() -> Style {
     Style::openfreemap_bright()
 }
 
-/// Returns `true` if `path` has a PMTiles v3 header with a vector tile type (MVT/MLT).
+/// Returns `true` if `path` has a `PMTiles` v3 header with a vector tile type (MVT/MLT).
 pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
     use std::io::Read;
     let Ok(mut file) = std::fs::File::open(path) else {
@@ -42,7 +42,8 @@ pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
     if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
         return false;
     }
-    // PMTiles v3 header byte 99: 1 = MVT, 6 = MLT; 2..=5 = PNG/JPEG/WebP/AVIF.
+    // NOTE: PMTiles v3 spec stores `tile_type` at byte offset 99:
+    // 1 = MVT, 6 = MLT (vector); 2..=5 = PNG/JPEG/WebP/AVIF (raster).
     matches!(header[99], 1 | 6)
 }
 
@@ -81,6 +82,8 @@ impl TileSource for CustomUrlSource {
     }
 
     fn tile_size(&self) -> u32 {
+        // NOTE: Mapbox/OpenFreeMap vector tiles use 512 px logical tiles,
+        // whereas standard slippy raster tiles (OSM, Esri, etc.) are 256 px.
         if self.is_vector { 512 } else { 256 }
     }
 
@@ -93,6 +96,8 @@ impl TileSource for CustomUrlSource {
 }
 
 impl LoadOnlineMapDialog {
+    /// Opens the dialog, pre-populating `url` from `last_url` (or OpenStreetMap
+    /// by default) when the field is currently empty.
     pub fn open_with_url(&mut self, last_url: &str) {
         if self.url.is_empty() {
             if last_url.is_empty() {
@@ -184,6 +189,8 @@ impl LoadOnlineMapDialog {
             ui.end_row();
         });
     }
+    /// Renders the dialog form and buttons inline, returning
+    /// `(submitted_payload, close_requested)`.
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
         let mut submitted = None;
         let mut close_requested = false;

@@ -1,3 +1,6 @@
+//! Georeferenced survey track storage and import/export for `GeoJSON` and
+//! `RadiaCode` `.rctrk` / CSV / TSV formats.
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -5,21 +8,26 @@ use serde_json::{Value, json};
 
 use luracs_core::MappingBuffer;
 
-// ---------------------------------------------------------------------------
-// Track Data & GeoJSON / RCTRK Import/Export
-// ---------------------------------------------------------------------------
-
+/// Georeferenced time-series of radiation rates and optional spectrogram ROI counts.
 #[derive(Debug, Clone, Default)]
 pub struct MapTrack {
+    /// Sample timestamps in Unix epoch seconds.
     pub timestamps: Vec<f64>,
+    /// Sample longitudes in decimal degrees (`None` when GPS fix was invalid).
     pub longitudes: Vec<Option<f64>>,
+    /// Sample latitudes in decimal degrees (`None` when GPS fix was invalid).
     pub latitudes: Vec<Option<f64>>,
+    /// Total count rate in counts/s (`NaN` when unavailable).
     pub count_rate: Vec<f64>,
+    /// Ambient dose rate in µSv/h (`NaN` when unavailable).
     pub dose_rate: Vec<f64>,
+    /// Per-ROI count series keyed by spectrogram ROI tag.
     pub roi_counts: HashMap<String, Vec<f64>>,
 }
 
 impl MapTrack {
+    /// Converts a live [`MappingBuffer`] snapshot into a [`MapTrack`], dropping
+    /// coordinates for samples without a valid GPS fix.
     #[must_use]
     pub fn from_mapping_buffer(buf: &MappingBuffer) -> Self {
         let longitudes = buf
@@ -42,6 +50,12 @@ impl MapTrack {
         }
     }
 
+    /// Loads a [`MapTrack`] from a `.geojson`, `.rctrk`, `.csv`, or `.tsv` file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `path` cannot be read, its extension is unsupported,
+    /// or the file fails to parse or contains no valid track points.
     pub fn import_from_file(path: &Path) -> Result<Self, String> {
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
@@ -161,13 +175,16 @@ impl MapTrack {
                 .and_then(|s| s.parse::<f64>().ok())
                 .filter(|v| v.is_finite())
             {
+                // NOTE: RadiaCode `.rctrk` files encode timestamps as Windows
+                // FILETIME (100 ns ticks since 1601-01-01, always > 1e16);
+                // convert to Unix seconds when above that threshold.
                 return if ts > 1e16 {
                     (ts / 10_000_000.0) - FILETIME_UNIX_DIFF_SECS
                 } else {
                     ts
                 };
             }
-            // The zone-less `Time` column is interpreted as UTC (matches earlier behaviour).
+            // NOTE: zone-less `Time` columns are interpreted as UTC.
             if let Some(dt) = time_col.and_then(luracs_domain::datetime::parse_lenient) {
                 return dt.timestamp().as_second() as f64;
             }
@@ -316,6 +333,8 @@ impl MapTrack {
         Ok(track)
     }
 
+    /// Serializes all georeferenced points in this track as a `GeoJSON`
+    /// `FeatureCollection` of `Point` features.
     #[must_use]
     pub fn to_geojson(&self) -> Value {
         let mut features = Vec::new();
@@ -357,6 +376,8 @@ impl MapTrack {
         })
     }
 
+    /// Returns the value slice for `"count_rate"`, `"dose_rate"`, or a
+    /// spectrogram ROI tag.
     #[must_use]
     pub fn values_for(&self, data_key: &str) -> Option<&[f64]> {
         match data_key {

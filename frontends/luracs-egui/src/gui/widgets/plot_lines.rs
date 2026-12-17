@@ -6,15 +6,19 @@ use rsplot::{CurveSpec, LineStyle, Marker, Plot1D};
 /// Vertical line specification for `rsplot::Plot1D`.
 #[derive(Debug, Clone)]
 pub struct VLine {
+    /// X-axis coordinate in data units (typically energy in `keV`).
     pub x: f64,
+    /// Line stroke color.
     pub color: Color32,
+    /// Stroke dash pattern (`Solid`, `Dashed`, etc.).
     pub style: LineStyle,
+    /// Line thickness in logical pixels.
     pub width: f32,
     /// `None` draws a full-height `Marker::vline`; `Some((y_lo, y_hi))` draws a bounded 2-point curve.
     pub y_span: Option<(f64, f64)>,
 }
 
-/// Draw a vertical line on `plot` as either a full-height `Marker::vline` or a bounded curve.
+/// Draws a vertical line on `plot` as either a full-height `Marker::vline` or a bounded curve.
 pub fn add_vline(plot: &mut Plot1D, line: VLine) {
     if let Some(y_span) = line.y_span {
         let xs = [line.x, line.x];
@@ -35,11 +39,13 @@ pub fn add_vline(plot: &mut Plot1D, line: VLine) {
 }
 
 impl VLine {
+    /// Creates a full-height dashed vertical line at `x`.
     #[must_use]
     pub const fn dashed(x: f64, color: Color32, width: f32) -> Self {
         Self::new(x, color, LineStyle::Dashed, width)
     }
 
+    /// Creates a full-height vertical line at `x` with an explicit [`LineStyle`].
     #[must_use]
     pub const fn new(x: f64, color: Color32, style: LineStyle, width: f32) -> Self {
         Self {
@@ -51,11 +57,13 @@ impl VLine {
         }
     }
 
+    /// Creates a full-height solid vertical line at `x`.
     #[must_use]
     pub const fn solid(x: f64, color: Color32, width: f32) -> Self {
         Self::new(x, color, LineStyle::Solid, width)
     }
 
+    /// Restricts the vertical line to the finite Y-axis span `[y_lo, y_hi]`.
     #[must_use]
     pub const fn with_y_span(mut self, y_lo: f64, y_hi: f64) -> Self {
         self.y_span = Some((y_lo, y_hi));

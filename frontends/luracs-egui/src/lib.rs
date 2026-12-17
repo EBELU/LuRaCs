@@ -1,3 +1,35 @@
+//! Native desktop GUI frontend for `LuRaCs`, built on `eframe`/`egui` and `wgpu`.
+//!
+//! This crate owns the interactive gamma-spectroscopy workbench, connecting
+//! `luracs_core` managers and domain types to retained `rsplot` plots, a
+//! dockable panel layout, keyboard shortcuts, and native OS dialogs.
+//!
+//! # Architecture
+//!
+//! - [`run_gui`] — top-level entry point that opens the `eframe`/wgpu window and
+//!   constructs [`EguiApp`].
+//! - [`app`] — [`EguiApp`] (`eframe::App` implementation), [`Gui`] state
+//!   container, command dispatch, global shortcut routing, and toast queue.
+//! - [`gui::workbench`] — dockable workbench state, layout presets, command
+//!   palette, inspector, ribbon, navigation rail, connections hub, and tab
+//!   viewer.
+//! - [`gui::screens`], [`gui::tabs`], [`gui::widgets`], [`gui::windows`] —
+//!   spectrum/spectrogram/map/measure views, inspector/status tabs, reusable
+//!   plot/table/modal widgets, and floating tool dialogs (including settings).
+//! - [`theme_egui`] — adapters between `luracs_domain` / `luracs_core::theme`
+//!   palettes and `luracs_ui_theme` Craft tokens.
+//!
+//! # Quickstart
+//!
+//! ```
+//! use eframe::egui;
+//! use luracs_core::theme::catppuccin_mocha;
+//! use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
+//!
+//! let ctx = egui::Context::default();
+//! apply_appearance(&ctx, &catppuccin_mocha(), CraftAppearance::default(), 14.0);
+//! ```
+
 #![allow(ambiguous_glob_reexports)]
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::len_without_is_empty)]
@@ -23,7 +55,12 @@ use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
-/// Opens a native eframe/wgpu window and runs the desktop GUI until closed.
+/// Opens a native `eframe`/wgpu window and runs the desktop GUI until closed.
+///
+/// # Errors
+///
+/// Returns an error if `eframe::run_native` fails to create the native window
+/// or initialize the `wgpu` rendering backend.
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[expect(
     clippy::too_many_arguments,

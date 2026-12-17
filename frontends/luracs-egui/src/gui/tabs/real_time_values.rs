@@ -1,12 +1,5 @@
-//! Real-time values tab: side-by-side CPS and dose-rate strip charts
-//! (X inverted so newest is on the right), plus a per-device table.
-//!
-//! Port of `luracs/gui/tabs/real_time_values.py`. Qt's per-device `PlotDataItem`
-//! and `InfiniteLine` are gone — rsplot is immediate-mode, so the plots are
-//! rebuilt each frame from `cps_buffers` / `dr_buffers`. Per-device color and
-//! buffer state live on the tab and are updated by `App::handle_run_manager_event`
-//! when `RealTimeBuffersUpdated` / `DeviceConnected` / `DeviceRemoved` events
-//! arrive.
+//! Real-time values tab displaying side-by-side CPS and dose-rate strip charts
+//! (with inverted X so the newest sample is on the right) and a per-device table.
 
 use std::collections::HashMap;
 
@@ -26,22 +19,21 @@ use luracs_core::settings::Settings;
 use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_numerics::nanmean;
 
+/// Dockable tab showing live count-rate and dose-rate strip charts and a
+/// latest-values table per connected detector.
 pub struct RealTimeValuesTab {
     cps_plot: Option<Plot1D>,
     dr_plot: Option<Plot1D>,
 
-    /// Per-device line color, assigned on first appearance.
+    /// Per-device line color assigned on first appearance.
     colors: HashMap<String, Color32>,
     color_rotator: ColorRotator,
 
-    /// Current buffer per device. Populated by `update_buffers`.
+    /// Rolling count-rate history per device in counts/s, populated by [`Self::update_buffers`].
     pub cps_buffers: HashMap<String, Vec<f64>>,
+    /// Rolling dose-rate history per device in µSv/h, populated by [`Self::update_buffers`].
     pub dr_buffers: HashMap<String, Vec<f64>>,
 }
-
-// ---------------------------------------------------------------------------
-// Drawing helpers
-// ---------------------------------------------------------------------------
 
 fn draw_strip_plot(
     plot: &mut Plot1D,
@@ -71,9 +63,8 @@ fn draw_strip_plot(
             continue;
         }
 
-        // Python: np.clip(cps_buffer, -1, None) — floor at -1 so small
-        // negative spikes from uncertainty are visible but deep negatives
-        // aren't.
+        // NOTE: floor at -1.0 so small negative uncertainty spikes remain visible
+        // while deep invalid/sentinel negatives do not distort the Y axis.
         let clipped: Vec<f64> = buf.iter().map(|&v| v.max(-1.0)).collect();
 
         // Buffer is [oldest, ..., newest]. Our x_axis is likewise
@@ -131,8 +122,6 @@ fn draw_table(
         let mut names: Vec<&String> = cps_buffers.keys().collect();
         names.sort();
         for name in names {
-            // Python: cps_array[-1] / dr_array[-1] — the most
-            // recent sample.
             let cps = cps_buffers
                 .get(name)
                 .and_then(|v| v.last())
@@ -161,16 +150,21 @@ fn format_cell(v: f64, decimals: usize) -> String {
 }
 
 impl RealTimeValuesTab {
+    /// Registers a newly connected device, assigning it a persistent plot color
+    /// and empty rate buffers.
     pub fn device_connected(&mut self, name: &str) {
         self.ensure_color(name);
         self.cps_buffers.entry(name.to_string()).or_default();
         self.dr_buffers.entry(name.to_string()).or_default();
     }
+
+    /// Removes a disconnected device's color assignment and rolling buffers.
     pub fn device_removed(&mut self, name: &str) {
         self.colors.remove(name);
         self.cps_buffers.remove(name);
         self.dr_buffers.remove(name);
     }
+
     fn ensure_color(&mut self, name: &str) -> Color32 {
         if let Some(&c) = self.colors.get(name) {
             return c;
@@ -180,6 +174,8 @@ impl RealTimeValuesTab {
         c
     }
 
+    /// Creates a new real-time values tab with optional GPU-backed CPS and
+    /// dose-rate strip charts.
     pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
         let (cps_plot, dr_plot) = render_state.map_or((None, None), |rs| {
             // IDs 0x3001 / 0x3002 — distinct from the spectrum (0x0000+h)
@@ -221,6 +217,12 @@ impl RealTimeValuesTab {
 
         Self::with_plots(cps_plot, dr_plot, scheme)
     }
+    /// Renders the CPS and dose-rate strip charts alongside the latest-values table.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if `padded_y_bounds` fails on the constant finite fallback
+    /// ranges `(0.0, 1.0)` or `(0.0, 0.01)`, which cannot occur.
     pub fn render(&mut self, ui: &mut egui::Ui, show_mean_lines: bool, settings: &Settings) {
         let queue_len = settings.real_time.values_buffer_length;
         let dt = settings.scanning.update_loop_delay_s;
@@ -326,6 +328,7 @@ impl RealTimeValuesTab {
             })
             .show(ui);
     }
+    /// Applies updated plot theme colors to the CPS and dose-rate plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.cps_plot {
             colors.apply_to(plot);
@@ -334,10 +337,14 @@ impl RealTimeValuesTab {
             colors.apply_to(plot);
         }
     }
+
+    /// Replaces the device color palette and clears cached color assignments.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();
     }
+
+    /// Replaces the rolling CPS and dose-rate history buffers for `name`.
     pub fn update_buffers(&mut self, name: &str, cps: Vec<f64>, dr: Vec<f64>) {
         self.ensure_color(name);
         self.cps_buffers.insert(name.to_string(), cps);

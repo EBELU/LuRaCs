@@ -3,7 +3,7 @@
 //! Optimizer, Real-time values, Spectrogram, Logging, Layouts — plus connected
 //! Detectors).
 //!
-//! Changes are staged in a [`SettingsDraft`] and committed on Apply via
+//! Changes are staged in a `SettingsDraft` and committed on Apply via
 //! [`Settings::update`](luracs_core::settings::Settings::update), which emits
 //! `SettingChanged` events, and [`AppCommand::SetTheme`](luracs_core::AppCommand::SetTheme)
 //! when the active theme name changes. All 5 appearance controls (Theme,
@@ -42,21 +42,33 @@ use draft::SettingsDraft;
 use sections::color_scheme_label;
 use sections::section;
 
+/// Persistent viewport identifier for the floating Settings window.
 pub const VIEWPORT_ID: &str = "settings_window";
 
 /// Application-level settings categories in the left navigation sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSettingsSection {
+    /// Theme palette, Craft surface style/tone/density, plot colors, and font size.
     Theme,
+    /// Global keyboard shortcut overrides and conflict inspection.
     Shortcuts,
+    /// Spectrum draw mode, maximum energy axis (`keV`), and tabbed/combined layout.
     Plotting,
+    /// Default import behavior for ROIs, instruments, and calibrations.
     Importing,
+    /// Acquisition polling intervals and USB/BLE scan durations (`s`).
     Scanning,
+    /// GPS sampling frequency (`Hz`), track marker alpha, and extra metadata flags.
     Gps,
+    /// Peak-fitting optimizer iteration limit, tolerance, and chi-squared weighting.
     Optimizer,
+    /// Real-time count-rate and dose-rate ring-buffer length.
     RealTime,
+    /// Spectrogram history length and ROI display window (`s`).
     Spectrogram,
+    /// Log verbosity, ring-buffer size (restart required), and file/console sinks.
     Logging,
+    /// Workbench layout preset reset and JSON import/export controls.
     Layouts,
 }
 
@@ -65,10 +77,9 @@ pub(super) enum LayoutFileResult {
     Import(Option<PathBuf>),
 }
 
+/// Floating two-pane Settings window with staged draft state and live theme preview.
 pub struct SettingsDialog {
-    /// Whether the window should be shown. The window's X button and the
-    /// Cancel button both flip this to `false`; the `open_with` constructor
-    /// flips it back to `true` after refreshing the draft.
+    /// Whether the window is currently open (`open_with` refreshes the draft and sets this to `true`).
     pub open: bool,
     draft: SettingsDraft,
     committed_theme_name: String,
@@ -80,6 +91,7 @@ pub struct SettingsDialog {
     selected_nav: SettingsNavSelection,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     layout_file_slot: PendingFileSlot<LayoutFileResult>,
+    /// Outbox for `GuiAction`s (theme commands, layout import/export/reset, settings side effects).
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_sidebar_rect: egui::Rect,
@@ -90,15 +102,13 @@ pub struct SettingsDialog {
 /// Active item in the two-pane Settings window sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsNavSelection {
+    /// An application-level settings category.
     App(AppSettingsSection),
+    /// A connected detector's live hardware settings pane, identified by device name.
     Detector(String),
 }
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
-/// Render a full-width Craft sidebar navigation row with rounded hover/selection highlight,
+/// Renders a full-width Craft sidebar navigation row with rounded hover/selection highlight,
 /// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
 /// truncation with hover tooltip.
 fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
@@ -210,15 +220,11 @@ impl AppSettingsSection {
 }
 
 impl SettingsDialog {
+    /// Persistent viewport identifier matching [`VIEWPORT_ID`].
     pub const VIEWPORT_ID: &'static str = VIEWPORT_ID;
 
-    // -----------------------------------------------------------------------
-    // Apply
-    // -----------------------------------------------------------------------
-
-    /// Commit every changed draft field through `Settings::update` and
-    /// trigger the side-effects the old Python `edit_settings` /
-    /// `edit_advanced_settings` performed on each change.
+    /// Commits every changed draft field through `Settings::update` and emits
+    /// the corresponding live UI side effects and restart warnings.
     fn apply(
         &mut self,
         ui: &egui::Ui,
@@ -231,7 +237,6 @@ impl SettingsDialog {
         let current_theme_name = settings.read_settings().theme.name.clone();
         let theme_name_changed = current_theme_name != self.draft.theme_name;
 
-        // ---- 1. Apply appearance & commit theme/appearance/font state ----
         let appearance_changed = self.draft.appearance != self.committed_appearance;
         let font_size_changed = self.draft.font_size != self.committed_font_size;
         if theme_name_changed || appearance_changed || font_size_changed || self.live_preview_dirty
@@ -259,7 +264,9 @@ impl SettingsDialog {
                 });
         }
 
-        // ---- 2. Persist all settings under a single write lock ----
+        // INVARIANT: Persist all changed fields under a single `SharedSettings`
+        // write lock and explicitly drop the guard before running logging or
+        // modal side effects so nothing can deadlock on re-entrant reads.
         let mut color_scheme_changed = false;
         let mut spectrogram_history_changed: Option<usize> = None;
         let mut logging_catch_changed: Option<bool> = None;
@@ -528,7 +535,6 @@ impl SettingsDialog {
             drop(s);
         } // write lock released
 
-        // ---- 3. Side effects ----
         if color_scheme_changed {
             effects.color_scheme = Some(self.draft.color_rotator_scheme);
             tracing::info!(
@@ -553,7 +559,6 @@ impl SettingsDialog {
             tracing::info!(enabled = on, "write_to_console changed");
         }
 
-        // ---- 4. Restart warning ----
         if !restart_fields.is_empty() {
             let message = format!(
                 "The following settings require a restart of the program to \
@@ -597,6 +602,7 @@ impl SettingsDialog {
         self.draft != SettingsDraft::from_settings(s)
     }
 
+    /// Creates a closed [`SettingsDialog`] initialized with default draft values.
     pub fn new() -> Self {
         // Populate with defaults so `render` is well-defined before the
         // first `open_with` call. The draft is re-synced on every open.
@@ -644,7 +650,7 @@ impl SettingsDialog {
         }
     }
 
-    /// Open the dialog directly to a connected detector's subcategory.
+    /// Opens the dialog directly on a connected detector's live settings pane.
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
@@ -658,8 +664,7 @@ impl SettingsDialog {
         self.open = true;
     }
 
-    /// Open the dialog, refreshing the draft from the current settings.
-    /// Call this from a menu-item handler.
+    /// Opens the dialog after refreshing the staged draft from `settings`.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
         self.committed_theme_name = self.draft.theme_name.clone();
@@ -670,6 +675,7 @@ impl SettingsDialog {
         self.open = true;
     }
 
+    /// Polls any pending asynchronous layout export/import file dialog and enqueues resulting actions.
     pub fn poll_layout_file_dialog(&mut self) {
         let Some(result) = self.layout_file_slot.take_ready() else {
             return;
@@ -687,11 +693,7 @@ impl SettingsDialog {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Render
-    // -----------------------------------------------------------------------
-
-    /// Render the window. No-ops when `open` is `false`.
+    /// Renders the floating Settings viewport; no-ops when `open` is `false`.
     pub fn render(
         &mut self,
         ui: &egui::Ui,
@@ -794,47 +796,30 @@ impl SettingsDialog {
         registry: &luracs_core::theme::ThemeRegistry,
         ui: &mut egui::Ui,
     ) {
-        // ---- Theme ----
         section(ui, "Theme", |ui| {
             self.render_theme_with_registry(registry, ui);
         });
-
-        // ---- Plotting ----
         section(ui, "Plotting", |ui| {
             self.render_plotting(ui);
         });
-
-        // ---- Importing ----
         section(ui, "Importing", |ui| {
             self.render_importing(ui);
         });
-
-        // ---- Scanning ----
         section(ui, "Scanning", |ui| {
             self.render_scanning(ui);
         });
-
-        // ---- GPS ----
         section(ui, "GPS & map", |ui| {
             self.render_gps(ui);
         });
-
-        // ---- Optimizer ----
         section(ui, "Optimizer", |ui| {
             self.render_optimizer(ui);
         });
-
-        // ---- Real-time ----
         section(ui, "Real-time values", |ui| {
             self.render_real_time(ui);
         });
-
-        // ---- Spectrogram ----
         section(ui, "Spectrogram", |ui| {
             self.render_spectrogram(ui);
         });
-
-        // ---- Logging ----
         section(ui, "Logging", |ui| {
             self.render_logging(ui);
         });
@@ -1017,6 +1002,9 @@ impl SettingsDialog {
         }
     }
 
+    /// Requests closing the Settings dialog, pushing a discard confirmation modal if the draft is dirty.
+    ///
+    /// Returns `true` when clean and safe to close immediately, or `false` when awaiting modal confirmation.
     pub fn request_cancel(
         &mut self,
         settings: &SharedSettings,
@@ -1066,7 +1054,7 @@ impl SettingsDialog {
         }
     }
 
-    /// Keep `committed_theme_name` in sync when an external theme change occurs
+    /// Keeps `committed_theme_name` in sync when an external theme change occurs
     /// so canceling an active live preview reverts to the latest active theme.
     pub fn sync_external_theme_change(&mut self, theme_name: &str) {
         self.committed_theme_name = theme_name.to_owned();

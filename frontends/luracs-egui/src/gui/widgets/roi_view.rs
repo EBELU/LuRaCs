@@ -1,4 +1,4 @@
-// src/roi_view.rs
+//! Interactive ROI band overlay, drag/resize hit-testing, label staggering, and edit modal.
 
 use std::collections::HashMap;
 
@@ -78,7 +78,7 @@ fn best_emission_for_roi(nuclide: NuclideView<'_>, target_energy: f64) -> Option
         .or_else(|| emissions.first().map(|e| e.to_emission(id)))
 }
 
-/// Draw and handle interaction for all ROIs visible in `plot_area`.
+/// Draws and handles pointer interaction for all ROIs visible in `plot_area`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_rois(
     ui: &Ui,
@@ -218,9 +218,9 @@ fn handle_roi_pointer(
 
     update_cursor_icon(ui, &view.interaction, &hit);
 
-    // Use `press_origin` rather than `interact_pointer_pos`: by the time egui
-    // crosses its ~6px drag threshold, the current pointer has often already
-    // moved beyond `GRAB_PX` (6px) from the edge.
+    // INVARIANT: Hit-test against `press_origin` rather than `interact_pointer_pos`:
+    // by the time `egui` crosses its ~6 px drag-hysteresis threshold, the current
+    // pointer has often moved beyond `GRAB_PX` (6 px) from the ROI edge.
     if plot_response.drag_started_by(egui::PointerButton::Primary)
         && !view.interaction.is_active()
         && let Some(press_pos) = ui

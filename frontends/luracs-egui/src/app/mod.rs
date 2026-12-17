@@ -85,10 +85,6 @@ pub(super) const DOCK_PANELS: [PanelId; 8] = [
     PanelId::SystemLog,
 ];
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
 pub(super) const SCREEN_PANELS: [PanelId; 4] = [
     PanelId::Spectrum,
     PanelId::Spectrogram,
@@ -96,39 +92,43 @@ pub(super) const SCREEN_PANELS: [PanelId; 4] = [
     PanelId::Measure,
 ];
 
-// ===========================================================================
-// UI Types
-// ===========================================================================
-
 pub(super) const WORKBENCH_DOCK_ID: &str = "luracs_workbench_dock";
 
+/// Top-level `eframe::App` pairing headless [`AppCore`] managers with [`Gui`] state.
 pub struct EguiApp {
+    /// Backend application managers, settings, theme registry, and command/event queues.
     pub core: AppCore,
+    /// Frontend UI state for the Craft workbench, panels, dialogs, and overlays.
     pub gui: Gui,
 }
 
-// ===========================================================================
-// Gui State & Frontend Implementation
-// ===========================================================================
-
+/// Complete UI state for the `LuRaCs` Craft desktop workbench.
 pub struct Gui {
+    /// Shared `wgpu` render state used by retained `rsplot` plot widgets (`None` in headless tests).
     pub render_state: Option<RenderState>,
 
-    // --- Modal stack (scoped per viewport; ROOT is the main window) ---
+    /// Per-viewport LIFO modal dialog stack (`ViewportId::ROOT` targets the main window).
     pub modal_stack: Vec<Modal>,
+    /// Asynchronous file-picker slot for top-level menu bar import/export actions.
     pub menu_file_dialog: MenuFileDialog,
 
-    // --- Layout & Workbench state ---
+    /// Dockable workbench layout store, active preset, and Inspector selection context.
     pub workbench: WorkbenchState,
+    /// Transient UI state for the top Craft options/telemetry ribbon (preset rename/save popups).
     pub ribbon_state: RibbonState,
+    /// State for the `Ctrl+K` fuzzy-search command palette overlay.
     pub command_palette: CommandPaletteState,
+    /// Active keyboard shortcut bindings resolved from defaults plus user overrides.
     pub keymap: luracs_core::Keymap,
+    /// State for the unified 5-tab Connections Hub overlay (USB, BLE, Network, Serial GPS, Drivers).
     pub connections_hub: ConnectionsHubState,
+    /// Names of connected detectors currently believed to be actively acquiring data.
     pub acquiring_devices: HashSet<String>,
     last_selected_roi: Option<String>,
     last_focused_panel: Option<PanelId>,
     last_spectrum_tab: Option<String>,
     last_selected_spectrogram: Option<String>,
+    /// Whether locked SI Mode (simplified `Measure`-only field interface) is active.
     pub si_mode: bool,
     pending_clear_dock_transient: bool,
     #[doc(hidden)]
@@ -136,50 +136,76 @@ pub struct Gui {
     #[doc(hidden)]
     pub last_panel_rects: HashMap<PanelId, egui::Rect>,
 
-    /// Last theme version applied. Retained widgets (rsplot `Plot1D`) are
-    /// re-themed whenever `theme_manager.version()` changes.
+    /// Last theme version applied; retained `rsplot` widgets re-theme whenever `ThemeManager::version()` bumps.
     pub last_theme_version: u64,
 
-    // --- Top-area screens ---
+    /// Primary 1D gamma-spectrum visualization and ROI interaction screen.
     pub spectrum_screen: SpectrumScreen,
+    /// Time-series 2D spectrogram waterfall screen.
     pub spectrogram_screen: SpectrogramScreen,
+    /// Geospatial track and dose-rate/count-rate map screen.
     pub map_screen: MapScreen,
+    /// Guided timed-measurement screen (also the sole panel in SI Mode).
     pub measure_screen: MeasureScreen,
 
-    // --- Bottom tabs ---
+    /// Metadata and live/real-time summary tab for the active spectrum.
     pub spectrum_info_tab: SpectrumInfoTab,
+    /// Tabular manager for spectrum regions of interest (ROIs).
     pub spectrum_roi_tab: SpectrumRoisTab,
+    /// Tabular manager for spectrogram ROIs and calculated ROI ratios.
     pub spectrogram_roi_tab: SpectrogramRoisTab,
+    /// Real-time count-rate (CPS) and dose-rate (`uSv/h`) strip-chart tab.
     pub real_time_values_tab: RealTimeValuesTab,
+    /// Connected detectors status and control tab.
     pub devices_tab: DetectorsTab,
+    /// Nuclide emission-line matching and isotope identification tab.
     pub isotopics_tab: IsotopicsTab,
+    /// Interactive command console tab.
     pub console_tab: ConsoleTab,
+    /// Filterable application log viewer tab.
     pub log_tab: SystemLogTab,
 
-    // --- Windows ---
+    /// Dockable Data Library panel for spectra, spectrograms, ROIs, and instrument profiles.
     pub data_library: DataLibraryWindow,
+    /// Third-party hardware driver library manager (hosted in the Connections Hub `Drivers` tab).
     pub driver_dialog: DriverLibraryDialog,
     pending_driver_refresh: bool,
+    /// Floating Settings window with staged draft state and live theme preview.
     pub settings_dialog: SettingsDialog,
+    /// Bluetooth Low Energy device scanner and connector (hosted in the Connections Hub).
     pub bluetooth_window: BluetoothWindow,
+    /// USB detector scanner and connector (hosted in the Connections Hub).
     pub usb_window: UsbWindow,
+    /// Network/TCP detector connector (hosted in the Connections Hub).
     pub network_window: NetworkWindow,
+    /// Serial GPS port scanner and connector (hosted in the Connections Hub).
     pub serial_gps_window: SerialGpsWindow,
+    /// Floating documentation viewer dialog.
     pub documentation_dialog: DocumentationWindow,
+    /// Floating bibliography and citation viewer dialog.
     pub bibliography_dialog: BibliographyWindow,
+    /// Dockable detector efficiency calibration tool panel.
     pub efficiency_window: EfficiencyWindow,
+    /// Dockable energy calibration tool panel.
     pub calibration_window: CalibrationWindow,
+    /// Dockable energy resolution (FWHM) calibration tool panel.
     pub resolution_window: ResolutionWindow,
+    /// Dockable spectrum deconvolution tool panel.
     pub deconvolution_window: DeconvolutionWindow,
+    /// Dockable peak-feature analysis tool panel.
     pub peak_features_window: PeakFeaturesWindow,
 
+    /// Whether the Real-Time Values chart overlays running mean lines.
     pub view_realtime_avg_line: bool,
+    /// Whether the Spectrogram ROIs table uses compact row layout.
     pub view_spectrogram_rois_compact: bool,
+    /// Latest immutable spectrogram payloads keyed by logger name.
     pub spectrogram_data: HashMap<String, Arc<WrappedSpectrogramData>>,
+    /// Active transient status toast notifications (FIFO-capped at 3 entries).
     pub toasts: Vec<ToastMessage>,
     next_toast_id: u64,
 
-    /// Commands queued during UI rendering/interaction for `AppCore`.
+    /// Commands queued during UI rendering/interaction for `AppCore` to execute.
     pub pending_commands: Vec<AppCommand>,
 }
 
@@ -268,6 +294,12 @@ impl EguiApp {
         Self { core, gui }
     }
 
+    /// Creates a live [`EguiApp`] bound to an `eframe` `wgpu` rendering context.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `cc.wgpu_render_state` is `None` (the native runner must select
+    /// `eframe::Renderer::Wgpu`).
     #[expect(
         clippy::too_many_arguments,
         reason = "top-level application constructor receives all managers"
@@ -322,7 +354,11 @@ impl EguiApp {
         )
     }
 
+    /// Advances backend managers, renders one UI frame, and flushes queued commands.
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
+        // INVARIANT: Two-pass `core.tick` ensures background events are applied
+        // before layout/rendering, and any `AppCommand`s queued by user clicks
+        // execute in the same frame instead of waiting for the next repaint.
         self.core.tick(&mut self.gui);
         self.gui.render(ui, &self.core);
         if !self.gui.pending_commands.is_empty() {
@@ -330,6 +366,7 @@ impl EguiApp {
         }
     }
 
+    /// Persists dirty workbench layout state and shuts down backend managers.
     pub fn shutdown(&mut self) {
         self.gui.on_shutdown();
         self.core.shutdown();
@@ -527,10 +564,6 @@ impl Gui {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Construction & Mode
-    // -----------------------------------------------------------------------
-
     fn build(
         render_state: Option<RenderState>,
         theme_manager: &ThemeManager,
@@ -634,10 +667,6 @@ impl Gui {
         self.connections_hub.close();
     }
 
-    // -----------------------------------------------------------------------
-    // GUI Action & Command Dispatch
-    // -----------------------------------------------------------------------
-
     fn collect_gui_actions(&mut self) -> Vec<GuiAction> {
         let mut out = self.spectrum_screen.gui_actions.drain();
         out.extend(self.spectrogram_screen.gui_actions.drain());
@@ -655,11 +684,7 @@ impl Gui {
         out
     }
 
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
-
-    /// Initializes any promoted panel's `.open()` state (preserving `Efficiency`
+    /// Initializes any promoted panel's open state (preserving `Efficiency`
     /// state when already open), focuses or opens it in the workbench dock, and
     /// persists layout changes.
     pub fn focus_or_open_panel(&mut self, panel: PanelId) {
@@ -861,16 +886,18 @@ impl Gui {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Frame Rendering
-    // -----------------------------------------------------------------------
-
+    /// Renders the complete Craft workbench frame, floating dialogs, overlays, modals, and toasts.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`SettingsDialog`] is open and `core.theme_manager()` is `None`.
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         if std::mem::take(&mut self.pending_driver_refresh) {
             self.driver_dialog.invalidate_cache();
         }
 
-        // --- Theme version bump → retained widgets need re-theming ---
+        // INVARIANT: Retained `rsplot` widgets cache their palette internally and
+        // must be explicitly re-themed whenever `ThemeManager::version()` advances.
         if let Some(tm) = core.theme_manager()
             && self.last_theme_version != tm.version()
         {
@@ -948,6 +975,10 @@ impl Gui {
             si_mode: self.si_mode,
         };
 
+        // INVARIANT: Global shortcuts are suppressed whenever any modal shell or
+        // settings shortcut-capture mode is active; while the Command Palette is
+        // open, only its own toggle chord (if modified or a function key) is
+        // allowed to close it so plain text typing reaches the search input.
         if !any_modal_shell_open && !self.settings_dialog.is_capturing_shortcut() {
             let wants_kb = ui.ctx().egui_wants_keyboard_input();
             let palette_triggered = luracs_core::command_registry::CommandRegistry::is_available(
@@ -1459,8 +1490,7 @@ impl Gui {
         }
     }
 
-    /// Port of `MainWindow.set_Si_interface`. Switches to the locked `si_mode`
-    /// preset (`Measure`) when enabled, and restores the previous preset when disabled.
+    /// Toggles locked SI Mode (`si_mode` preset with `Measure` only) and restores the previous preset when disabled.
     pub fn set_si_mode(&mut self, enabled: bool) {
         self.si_mode = enabled;
         self.pending_clear_dock_transient = true;

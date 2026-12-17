@@ -5,12 +5,16 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 /// A single series entry rendered in a plot legend overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendEntry {
+    /// Series display name shown beside the line swatch.
     pub label: String,
+    /// Swatch stroke color matching the plotted trace.
     pub color: Color32,
+    /// Draws a dashed swatch when `true`, or a solid swatch when `false`.
     pub dashed: bool,
 }
 
 impl LegendEntry {
+    /// Creates a solid-line legend entry.
     pub fn solid(label: impl Into<String>, color: Color32) -> Self {
         Self {
             label: label.into(),
@@ -19,6 +23,7 @@ impl LegendEntry {
         }
     }
 
+    /// Creates a dashed-line legend entry.
     pub fn dashed(label: impl Into<String>, color: Color32) -> Self {
         Self {
             label: label.into(),
@@ -28,7 +33,7 @@ impl LegendEntry {
     }
 }
 
-/// Paint a compact, semi-transparent legend box in the top-right corner of `plot_area`.
+/// Paints a compact, semi-transparent legend box in the top-right corner of `plot_area`.
 ///
 /// No-ops when `entries` is empty or `plot_area` is too small to hold a readable badge.
 pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry]) {
@@ -140,8 +145,10 @@ pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry])
     }
 }
 
-/// Place a legend box of `size` inside the top-right corner of `plot_area` with `margin`.
+/// Places a legend box of `size` inside the top-right corner of `plot_area` with `margin`.
 fn compute_legend_rect(plot_area: Rect, size: Vec2, margin: f32) -> Rect {
+    // INVARIANT: Clamp effective margin to half the shortest plot dimension and
+    // intersect with `plot_area` so the legend never overflows narrow plots.
     let eff_margin = margin
         .max(0.0)
         .min(0.5 * plot_area.width().min(plot_area.height()).max(0.0));

@@ -18,9 +18,13 @@ use luracs_core::{AppCommand, RunManager};
 /// Per-connected-device draft state for hardware settings.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceSettingsDraft {
+    /// Draft setting values keyed by [`SettingDescriptor::id`].
     pub values: HashMap<String, SettingValue>,
+    /// Monotonically increasing hardware snapshot version last merged into `values`.
     pub last_synced_version: u64,
+    /// Whether an initial `RefreshSettings` command has already been dispatched.
     pub requested_initial_refresh: bool,
+    /// Local status note displayed until superseded by hardware command feedback.
     pub local_note: Option<String>,
 }
 
@@ -37,7 +41,7 @@ fn device_kind_label(kind: &DeviceKind) -> String {
     }
 }
 
-/// Render the settings pane for one connected detector instance.
+/// Renders the hardware settings pane for one connected detector instance.
 pub fn render_detector_settings_pane(
     ui: &mut egui::Ui,
     dev: &DeviceInfo,
@@ -67,7 +71,6 @@ pub fn render_detector_settings_pane(
         live_voltage,
     );
 
-    // ---- Header & Identity ----
     ui.horizontal(|ui| {
         ui.heading(&dev.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -91,7 +94,6 @@ pub fn render_detector_settings_pane(
         ));
     });
 
-    // ---- Live Telemetry Strip ----
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let sep_h = ui.text_style_height(&egui::TextStyle::Body).max(12.0);
@@ -112,7 +114,6 @@ pub fn render_detector_settings_pane(
         }
     });
 
-    // ---- Acquisition Controls ----
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui.button("Start Acquisition").clicked() {
@@ -142,7 +143,6 @@ pub fn render_detector_settings_pane(
     luracs_ui_kit::Divider::horizontal().show(ui);
     ui.add_space(4.0);
 
-    // ---- Hardware Settings Grouped by Descriptor Group ----
     if dev.settings_schema.is_empty() {
         ui.weak(
             "This detector type exposes no writable hardware settings. \
@@ -176,7 +176,6 @@ pub fn render_detector_settings_pane(
         }
     }
 
-    // ---- Status / Hardware Feedback Banner ----
     let hw_feedback = run_manager.device_setting_feedback(&dev.name);
     if let Some((id, res)) = hw_feedback {
         ui.add_space(6.0);
@@ -362,8 +361,8 @@ fn render_setting_row(
 }
 
 impl DeviceSettingsDraft {
-    /// Ensure every descriptor in `schema` has an entry in `self.values`,
-    /// updating from hardware readback whenever a newer snapshot version arrives.
+    /// Ensures every descriptor in `dev.settings_schema` has an entry in
+    /// `self.values`, merging hardware readback only when a newer snapshot arrives.
     pub fn sync_with(
         &mut self,
         dev: &DeviceInfo,
@@ -375,6 +374,9 @@ impl DeviceSettingsDraft {
                 .entry(desc.id.to_string())
                 .or_insert_with(|| desc.default_value.clone());
         }
+        // INVARIANT: `last_synced_version` increases monotonically so only fresh
+        // hardware readback snapshots overwrite `values`, preserving in-progress
+        // user edits across frames between refreshes.
         if let Some((version, hw)) = hw_snapshot
             && version > self.last_synced_version
             && !hw.is_empty()

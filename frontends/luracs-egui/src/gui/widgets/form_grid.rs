@@ -10,7 +10,7 @@ use crate::gui::layout::UiMetrics;
 /// Standard placeholder for missing/empty table and detail values.
 pub const MISSING_VALUE: &str = "—";
 
-/// Standardized scrollable, striped data table built on `ScrollArea::both` and `egui::Grid`.
+/// Renders a scrollable, striped data table built on `ScrollArea::both` and `egui::Grid`.
 pub fn data_table(
     ui: &mut egui::Ui,
     id: impl Hash,
@@ -33,7 +33,7 @@ pub fn data_table(
     });
 }
 
-/// Standardized multi-column form grid with font-relative spacing.
+/// Renders a multi-column form grid with font-relative spacing.
 pub fn form_grid(
     ui: &mut egui::Ui,
     id: impl Hash,
@@ -54,9 +54,8 @@ fn hash_id(id: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// Tri-state select-all header checkbox.
+/// Renders a tri-state select-all header checkbox (`0/N`, `1..N/N`, or `N/N`).
 ///
-/// Renders unchecked (`0/N`), indeterminate (`1..N/N`), or checked (`N/N`).
 /// Returns `Some(true)` to select all, `Some(false)` to deselect all, or `None` if unchanged.
 #[must_use]
 pub fn select_all_checkbox(

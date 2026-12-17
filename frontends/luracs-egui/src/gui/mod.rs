@@ -1,3 +1,5 @@
+//! UI modules for the `LuRaCs` Craft workbench, screens, tabs, widgets, and dialogs.
+
 pub mod chrome;
 mod events;
 pub mod layout;

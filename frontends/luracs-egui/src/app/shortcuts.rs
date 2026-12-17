@@ -94,6 +94,8 @@ pub(super) fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyC
 }
 
 fn consume_exact_key(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> bool {
+    // INVARIANT: Require exact modifier equality (not egui's subset match) so
+    // e.g. `Ctrl+Shift+K` never triggers a `Ctrl+K` binding.
     ctx.input_mut(|i| {
         let has_exact = i.events.iter().any(|ev| {
             matches!(
@@ -113,6 +115,7 @@ fn consume_exact_key(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui:
     })
 }
 
+/// Maps an `egui::Key` to its canonical `luracs_core::KeyChord` key name, if supported.
 pub const fn egui_key_to_chord_name(key: egui::Key) -> Option<&'static str> {
     match key {
         egui::Key::A => Some("A"),
@@ -207,7 +210,9 @@ pub(super) fn poll_global_shortcut_command_id(
 ) -> Option<&'static str> {
     use luracs_core::command_registry::CommandRegistry;
 
-    // Prefer explicit user overrides over unedited defaults on conflict.
+    // INVARIANT: Check user-overridden bindings before unedited defaults so an
+    // explicit override wins on chord collision; `options.command_palette.open`
+    // is handled earlier because it may toggle even while the palette is open.
     for overridden_pass in [true, false] {
         for spec in CommandRegistry::all() {
             if spec.id == "options.command_palette.open" {

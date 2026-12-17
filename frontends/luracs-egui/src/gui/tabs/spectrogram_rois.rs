@@ -1,7 +1,5 @@
-//! Spectrogram ROIs bottom tab: per-ROI strip charts (newest on the right)
-//! plus a live statistics panel (last value, mean ± std).
-//!
-//! Ported from `luracs/gui/tabs/spectrogram_roi_tab.py`.
+//! Spectrogram ROIs bottom tab displaying per-ROI count-rate strip charts
+//! (newest on the right), arithmetic calculated ROIs, and a live statistics panel.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,23 +17,36 @@ use luracs_core::settings::Settings;
 use luracs_core::theme::ResolvedPlotColors;
 use luracs_core::theme::{ColorRotator, ColorScheme};
 
+/// Binary arithmetic operator for combining two spectrogram ROI series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalcOp {
+    /// Element-wise sum (`a + b`).
     Add,
+    /// Element-wise difference (`a - b`).
     Sub,
+    /// Element-wise ratio (`a / b`, yielding `0.0` when `b == 0.0`).
     Div,
 }
 
+/// User-defined calculated ROI combining two spectrogram ROI count series.
 #[derive(Debug, Clone)]
 pub struct CalcRoi {
+    /// Auto-generated display label (e.g., `"CAL_0"`).
     pub label: String,
+    /// Source spectrogram name for the left operand.
     pub sg1: String,
+    /// ROI tag for the left operand.
     pub roi1: String,
+    /// Arithmetic operator applied between the two series.
     pub op: CalcOp,
+    /// Source spectrogram name for the right operand.
     pub sg2: String,
+    /// ROI tag for the right operand.
     pub roi2: String,
 }
 
+/// Bottom tab rendering per-ROI strip charts, calculated ROI plots, and summary
+/// statistics (`last`, `mean ± std`) over the configured display window.
 pub struct SpectrogramRoisTab {
     plots: HashMap<String, Plot1D>,
     next_plot_id: u64,
@@ -81,6 +92,7 @@ impl CalcOp {
 }
 
 impl SpectrogramRoisTab {
+    /// Appends a new calculated ROI slot (`CAL_N`) with default addition operator.
     pub fn add_calc_roi(&mut self) {
         let label = format!("CAL_{}", self.calc_roi_counter);
         self.calc_roi_counter += 1;
@@ -124,6 +136,7 @@ impl SpectrogramRoisTab {
         self.plots.get_mut(roi_tag).unwrap()
     }
 
+    /// Creates a new spectrogram ROIs tab with the given palette scheme.
     pub fn new(scheme: ColorScheme) -> Self {
         Self {
             plots: HashMap::new(),
@@ -136,6 +149,8 @@ impl SpectrogramRoisTab {
             calc_roi_counter: 0,
         }
     }
+
+    /// Updates the cached per-ROI count series for spectrogram `spec_name`.
     pub fn on_counts_updated(&mut self, spec_name: &str, counts: &Arc<HashMap<String, Vec<f64>>>) {
         self.ensure_color(spec_name);
         for (roi_tag, series) in counts.iter() {
@@ -145,16 +160,23 @@ impl SpectrogramRoisTab {
                 .insert(spec_name.to_string(), series.clone());
         }
     }
+
+    /// Removes cached data and the strip-chart plot for a deleted ROI.
     pub fn on_roi_removed(&mut self, roi_tag: &str) {
         self.roi_data.remove(roi_tag);
         self.plots.remove(roi_tag);
     }
+
+    /// Removes color assignment and ROI count series for a closed spectrogram.
     pub fn on_spectrogram_closed(&mut self, spec_name: &str) {
         self.colors.remove(spec_name);
         for map in self.roi_data.values_mut() {
             map.remove(spec_name);
         }
     }
+
+    /// Renders the spectrogram ROI strip charts, calculated ROI controls, and
+    /// live statistics panel.
     #[allow(dead_code)]
     pub fn render(
         &mut self,
@@ -472,12 +494,15 @@ impl SpectrogramRoisTab {
             })
             .show(ui);
     }
+    /// Applies updated plot theme colors to all active ROI strip charts.
     pub fn retheme(&mut self, colors: &ResolvedPlotColors) {
         for plot in self.plots.values_mut() {
             colors.apply_to(plot);
         }
         self.plot_colors = Some(colors.clone());
     }
+
+    /// Replaces the spectrogram color palette and clears cached color assignments.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();

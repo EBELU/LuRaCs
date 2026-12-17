@@ -58,12 +58,18 @@ pub enum SizeSpec {
     Fixed(f32),
     /// Proportional share of usable axis space, clamped between `min` and optional `max`.
     Fraction {
+        /// Desired share of usable axis space in `[0.0, 1.0]`.
         ratio: f32,
+        /// Minimum pane size in logical points.
         min: f32,
+        /// Optional maximum pane size in logical points.
         max: Option<f32>,
     },
     /// Distributes remaining usable space evenly across `Fill` panes, floored at `min`.
-    Fill { min: f32 },
+    Fill {
+        /// Minimum pane size in logical points.
+        min: f32,
+    },
 }
 
 /// Proportional split container along a horizontal or vertical axis.
@@ -143,6 +149,8 @@ pub fn apply_drag_delta(
     }
 
     let new_b_px = (pair_px - new_a_px).max(0.0);
+    // INVARIANT: Renormalize both before and after updating the dragged pair so
+    // floating-point drift never causes stored ratios to diverge from sum == 1.0.
     for ratio in ratios.iter_mut() {
         *ratio /= ratio_sum;
     }
@@ -370,6 +378,19 @@ fn shrink_above_floor(
 /// across `Fill` panes floored at `min`, and when total exceeds usable space shrinks
 /// flexible panes (`Fill`, then `Fraction` above `min`) before proportionally scaling
 /// all panes to fit.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_egui::gui::layout::{SizeSpec, solve_axis};
+///
+/// let sizes = solve_axis(
+///     1006.0,
+///     6.0,
+///     &[SizeSpec::Fixed(200.0), SizeSpec::Fill { min: 100.0 }],
+/// );
+/// assert_eq!(sizes, vec![200.0, 800.0]);
+/// ```
 #[must_use]
 pub fn solve_axis(available: f32, gap: f32, specs: &[SizeSpec]) -> Vec<f32> {
     if specs.is_empty() {
@@ -488,6 +509,8 @@ fn valid_ratios(ratios: &[f32], expected_len: usize) -> Option<f32> {
     if !ratios.iter().all(|r| r.is_finite() && *r >= 0.0) {
         return None;
     }
+    // INVARIANT: Also check `(1.0 / sum).is_finite()` to reject subnormal sums
+    // whose reciprocal would overflow to `inf` and produce `NaN` during normalization.
     let sum: f32 = ratios.iter().sum();
     (sum.is_finite() && sum > 0.0 && (1.0 / sum).is_finite()).then_some(sum)
 }

@@ -1,24 +1,13 @@
-//! Main menu bar.
+//! Top-level desktop menu bar (`File`, `View`, `Detector`, `Devices`, `Gamma Tools`,
+//! `Tools`, `Options`, `Help`).
 //!
-//! Port of `luracs.gui.main_menu_bar.MainMenuBar`. Every Qt signal becomes a
-//! direct call into `Gui` or a modal push, and every `QAction` becomes
-//! a `ui.button` / `ui.checkbox` / `ui.menu_button`.
-//!
-//! ## Patterns
-//!
-//! - **Static menu entries** emit canonical [`CommandRegistry`] IDs via
-//!   [`MenuAction::Command`], which `Gui::execute_command_id` dispatches directly
-//!   (handling confirmations, info modals, view toggles, panel focus, and
-//!   spectrum plot mode switches in one place).
-//! - **Dynamic history entries** (`Recent Files`, `Retry Last Connection`) emit
-//!   [`MenuAction::OpenRecentFile`] and [`MenuAction::RetryBluetooth`].
+//! Static menu items emit canonical [`CommandRegistry`] IDs via
+//! [`MenuAction::Command`], gated by [`AvailabilityContext`] and annotated with
+//! active keymap shortcuts; dynamic history entries emit
+//! [`MenuAction::OpenRecentFile`] and [`MenuAction::RetryBluetooth`].
 
 use eframe::egui;
 use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
-
-// ===========================================================================
-// Entry
-// ===========================================================================
 
 /// Action emitted by the top menu bar.
 ///
@@ -27,35 +16,57 @@ use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
 /// runtime payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
+    /// Static command ID from [`CommandRegistry`].
     Command(&'static str),
+    /// Imports a recently opened file path.
     OpenRecentFile(std::path::PathBuf),
+    /// Retries connecting to a recently paired Bluetooth detector by name.
     RetryBluetooth(String),
 }
 
+/// Read-only UI snapshot consumed when rendering the top menu bar.
 #[derive(Debug, Clone, Default)]
 pub struct MenuBarViewState {
+    /// Whether map view currently tracks live GPS coordinates.
     pub track_current_location: bool,
+    /// Whether the Real-Time Values plot overlays running average lines.
     pub view_realtime_avg_line: bool,
+    /// Whether the Spectrogram ROIs table uses compact row layout.
     pub view_spectrogram_rois_compact: bool,
+    /// Whether spectrum cursor mode shows matched nuclide emission lines.
     pub show_cursor_emissions: bool,
+    /// Whether spectrum plots draw ROI text labels.
     pub show_roi_labels: bool,
+    /// Recently connected Bluetooth detector names for `Retry Last Connection`.
     pub recent_connections: Vec<String>,
+    /// Whether locked SI Mode is active.
     pub si_mode: bool,
+    /// Whether spectra are displayed in tabbed mode (`true`) or combined mode (`false`).
     pub tabbed_spectrum_view: bool,
+    /// Recently opened file paths for `File -> Recent Files`.
     pub recent_files: Vec<std::path::PathBuf>,
+    /// Live availability flags enabling or disabling commands with hover reasons.
     pub availability: AvailabilityContext,
+    /// Active keymap used to display shortcut hints beside menu items.
     pub keymap: luracs_core::Keymap,
 }
 
+/// Async file-dialog slot owned by `Gui` for menu bar import/export operations.
 #[derive(Default)]
 pub struct MenuFileDialog {
+    /// Pending background OS file dialog receiver.
     pub slot: crate::gui::PendingFileSlot<MenuFileResult>,
 }
 
+/// Completed result from an asynchronous menu bar OS file dialog.
 pub enum MenuFileResult {
+    /// Destination `.zip` path for exporting the data library (`None` if cancelled).
     ExportLibrary(Option<std::path::PathBuf>),
+    /// Source `.zip` path for importing a data library (`None` if cancelled).
     ImportLibrary(Option<std::path::PathBuf>),
+    /// Selected third-party driver files to install (`None` if cancelled).
     ImportDrivers(Option<Vec<std::path::PathBuf>>),
+    /// Selected spectrum, spectrogram, ROI, or instrument files to import (`None` if cancelled).
     ImportFiles(Option<Vec<std::path::PathBuf>>),
 }
 
@@ -185,7 +196,7 @@ fn draw_help_menu(ui: &mut egui::Ui, state: &MenuBarViewState, cmds: &mut Vec<Me
     });
 }
 
-/// Draws all 8 LuRaCs menu groups (`File`, `View`, `Detector`, `Devices`,
+/// Draws all 8 `LuRaCs` menu groups (`File`, `View`, `Detector`, `Devices`,
 /// `Gamma Tools`, `Tools`, `Options`, `Help`) directly into the current menu bar.
 pub fn draw_menu_items(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
     let mut cmds = Vec::new();
@@ -218,6 +229,7 @@ pub fn draw_menu_items_compact(ui: &mut egui::Ui, state: &MenuBarViewState) -> V
     cmds
 }
 
+/// Draws a standalone `egui::MenuBar` containing all 8 `LuRaCs` menu groups.
 pub fn draw_menus(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
     let mut cmds = Vec::new();
     egui::MenuBar::new().ui(ui, |ui| {
@@ -411,6 +423,7 @@ fn menu_divider(ui: &mut egui::Ui) {
 }
 
 impl MenuFileDialog {
+    /// Creates an idle [`MenuFileDialog`] with no active file picker.
     pub const fn new() -> Self {
         Self {
             slot: crate::gui::PendingFileSlot::new(),

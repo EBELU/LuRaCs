@@ -1,3 +1,5 @@
+//! Auxiliary tool windows, connection dialogs, data library, and settings dialogs.
+
 mod calibration;
 pub mod connections;
 mod data_library;

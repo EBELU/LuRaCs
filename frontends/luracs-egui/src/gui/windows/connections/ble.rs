@@ -1,3 +1,5 @@
+//! Bluetooth Low Energy (BLE) device discovery and connection dialog.
+
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -11,18 +13,20 @@ pub(super) enum BleScanMessage {
     Finished(Result<Vec<BleScannedDevice>, String>),
 }
 
-// ---------------------------------------------------------------------------
-// Bluetooth (BLE) Connection Window
-// ---------------------------------------------------------------------------
-
+/// BLE peripheral discovered during an asynchronous adapter scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BleScannedDevice {
+    /// Advertised device name (falls back to `address` when unnamed).
     pub name: String,
+    /// Platform-specific BLE peripheral address or identifier.
     pub address: String,
+    /// Received signal strength indicator in dBm, if reported by the adapter.
     pub rssi: Option<i16>,
+    /// `true` for recognized radiation detectors (e.g., `RadiaCode`, `RaySID`) sorted to the top.
     pub is_priority: bool,
 }
 
+/// Dialog state for scanning and connecting to BLE radiation detectors.
 pub struct BluetoothWindow {
     scan_duration: Duration,
     pub(super) scanning: bool,
@@ -56,6 +60,8 @@ async fn scan_ble_devices(
         .collect())
 }
 
+/// Sorts scanned BLE devices with priority detectors first, then by name
+/// case-insensitively.
 pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
     devices.sort_by(|a, b| {
         b.is_priority.cmp(&a.is_priority).then_with(|| {
@@ -73,7 +79,11 @@ impl BluetoothWindow {
             .and_then(|i| self.devices.get(i))
             .is_some()
     }
+    /// Cancels any active BLE scan and discards its result channel.
     pub fn cancel_scan(&mut self) {
+        // INVARIANT: signaling `cancel_tx` and dropping `self.rx` prevents a
+        // late result from an earlier scan from racing with and overwriting a
+        // newly started scan's device list.
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(true);
         }
@@ -94,6 +104,7 @@ impl BluetoothWindow {
         self.scanning
     }
 
+    /// Creates an idle BLE connection dialog with a 5-second default scan window.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -213,6 +224,7 @@ impl BluetoothWindow {
                 kind: self.selected_kind,
             })
     }
+    /// Cancels any in-flight scan and spawns a new asynchronous BLE discovery task.
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.cancel_scan();
         self.devices.clear();

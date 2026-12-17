@@ -23,28 +23,48 @@ pub struct LayoutStore {
     presets: Vec<WorkspacePreset>,
 }
 
-/// All 20 dockable panels in the LuRaCs workbench.
+/// All 20 dockable panels in the `LuRaCs` workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PanelId {
+    /// Primary 1D gamma-spectrum plot and ROI editor.
     Spectrum,
+    /// Time-series 2D spectrogram waterfall screen.
     Spectrogram,
+    /// Geospatial GPS track and dose-rate map screen.
     Map,
+    /// Guided timed-measurement screen (sole panel in SI Mode).
     Measure,
+    /// Nuclide emission-line matching and isotope identification tab.
     Isotopics,
+    /// First/second derivative spectrum plot tab.
     SpectrumDerivatives,
+    /// Spectrum regions-of-interest table and fitting controls.
     SpectrumRois,
+    /// Spectrogram regions-of-interest and calculated ratio table.
     SpectrogramRois,
+    /// Active spectrum metadata and acquisition summary.
     SpectrumInfo,
+    /// Saved spectra, spectrograms, ROIs, and instrument library browser.
     DataLibrary,
+    /// Energy calibration fitting tool panel.
     Calibration,
+    /// Energy resolution (FWHM) calibration tool panel.
     Resolution,
+    /// Detector efficiency curve calibration tool panel.
     Efficiency,
+    /// Spectrum deconvolution solver panel.
     Deconvolution,
+    /// Peak-feature (backscatter, escape, sum-peak) analysis panel.
     PeakFeatures,
+    /// Real-time CPS and dose-rate strip-chart panel.
     RealTimeValues,
+    /// Connected detectors telemetry and control panel.
     Detectors,
+    /// Interactive command console panel.
     Console,
+    /// Filterable application log viewer panel.
     SystemLog,
+    /// Contextual properties and quick-actions inspector panel.
     Inspector,
 }
 
@@ -58,10 +78,15 @@ struct PersistedLayouts {
 /// A named dock layout preset persisted in `layouts.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspacePreset {
+    /// Stable slug identifier (`"analysis"`, `"si_mode"`, or generated user slug).
     pub id: String,
+    /// Human-readable preset name shown in the workspace switcher and status strip.
     pub name: String,
+    /// `true` for the 5 factory presets (cannot be deleted or renamed, only reset).
     pub built_in: bool,
+    /// `true` when docking mutations and the activity rail are locked (SI Mode).
     pub locked: bool,
+    /// Serialized binary dock-tree layout of [`PanelId`] tabs.
     pub dock_state: DockWorkspace<PanelId>,
 }
 
@@ -344,8 +369,12 @@ impl LayoutStore {
         store
     }
 
-    /// Strictly loads presets from `path`, returning an error message on I/O,
-    /// JSON parse, or unsupported schema version failures.
+    /// Strictly loads presets from `path`, failing on I/O, parse, or schema errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns a human-readable error message if `path` cannot be read, contains
+    /// invalid JSON, or specifies a `schema_version` other than [`CURRENT_SCHEMA_VERSION`].
     pub fn load_strict(path: &Path) -> Result<Self, String> {
         let contents = std::fs::read_to_string(path)
             .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
@@ -374,6 +403,9 @@ impl LayoutStore {
     }
 
     fn normalize_loaded(&mut self, path: &Path) {
+        // INVARIANT: Deduplicate preset IDs, enforce that `si_mode` is always
+        // locked with its factory `Measure`-only tree, ensure all 5 built-ins
+        // exist, and fall back to `"analysis"` if `active_preset_id` is missing.
         let mut seen = HashSet::new();
         self.presets.retain(|preset| seen.insert(preset.id.clone()));
 
@@ -486,6 +518,11 @@ impl LayoutStore {
     }
 
     /// Persists the store atomically via [`luracs_io::atomic_write`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] if JSON serialization fails or the atomic
+    /// file write to `path` fails.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let payload = PersistedLayouts {
             schema_version: self.schema_version,

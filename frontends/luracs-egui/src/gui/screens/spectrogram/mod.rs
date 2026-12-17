@@ -33,28 +33,42 @@ pub(super) const MIN_SG_ROI_WIDTH: f64 = 1e-3;
 pub(super) const ROI_GRAB_PX: f32 = 6.0;
 pub(super) const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
 
+/// Modal form state for creating a new spectrogram energy ROI.
 #[derive(Debug, Clone)]
 pub struct AddRoiDialogState {
+    /// Lower energy bound text input in keV.
     pub low: String,
+    /// Upper energy bound text input in keV.
     pub high: String,
+    /// Optional human-readable alias for the ROI.
     pub alias: String,
 }
 
+/// Modal form state for editing an existing spectrogram ROI's alias and bounds.
 #[derive(Debug, Clone)]
 pub struct EditRoiDialogState {
+    /// Unique identifier tag of the ROI being edited.
     pub tag: String,
+    /// Editable display alias.
     pub alias: String,
+    /// Lower energy bound text input in keV.
     pub low: String,
+    /// Upper energy bound text input in keV.
     pub high: String,
+    /// Validation error shown inline when bounds fail parsing.
     pub error: Option<String>,
 }
 
+/// Modal form state for exporting a spectrogram slice or accumulated spectrum.
 pub struct ExportDialogState {
+    /// Source spectrogram database name.
     pub db_name: String,
+    /// Target spectrum name in the workspace.
     pub spectrum_name: String,
+    /// Optional operator remark stored on the exported spectrum.
     pub remark: String,
-    /// `None` → export the accumulated spectrum; `Some((lo, hi))` → export
-    /// rows `lo..hi` (reversed-row space, `0` = newest).
+    /// `None` exports the accumulated spectrum; `Some((lo, hi))` exports
+    /// rows `lo..hi` in reversed-row space (`0` = newest).
     pub row_range: Option<(usize, usize)>,
 }
 
@@ -94,33 +108,39 @@ enum SgRoiPlot {
     Waterfall,
 }
 
-// ===========================================================================
-// Screen state
-// ===========================================================================
-
+/// Main spectrogram workspace screen owning the bar plot, waterfall plot,
+/// horizontal LUT, time selector, and spectrogram ROI interactions.
 pub struct SpectrogramScreen {
-    // Selection / display
+    /// Currently selected spectrogram database name.
     pub selected_spectrogram: Option<String>,
+    /// When `true`, freezes bar and waterfall visuals while acquisition continues.
     pub pause_visual: bool,
+    /// Whether the horizontal time-slice selector band is enabled.
     pub time_selector_enabled: bool,
+    /// Whether dashed red break lines are drawn across time gaps.
     pub show_break_lines: bool,
+    /// Whether Y-axis timestamp labels include the calendar date (`%m-%d`).
     pub show_date_on_y: bool,
-    /// Reversed-row index range selected by the time selector.
+    /// Reversed-row index range (`0` = newest) selected by the time selector.
     pub selector_range: (f64, f64),
 
-    // Dialogs & ROI interaction
+    /// Active "Start New Spectrogram" modal state, if open.
     pub start_dialog: Option<StartDialogState>,
+    /// Active "Export to Spectrum" modal state, if open.
     pub export_dialog: Option<ExportDialogState>,
+    /// Active "Add ROI" modal state, if open.
     pub add_roi_dialog: Option<AddRoiDialogState>,
+    /// Active "Edit ROI" modal state, if open.
     pub edit_roi_dialog: Option<EditRoiDialogState>,
+    /// Tag of the currently selected spectrogram ROI, if any.
     pub selected_roi: Option<String>,
     roi_interaction: SgRoiInteraction,
 
-    // Modals
+    /// Whether the "Clear all ROIs" confirmation modal is currently open.
     pub pending_clear_rois_confirm: bool,
+    /// Pending one-shot informational message modal text.
     pub pending_message: Option<String>,
 
-    // Retained plots
     bar_plot: Option<Plot1D>,
     waterfall_plot: Option<Plot1D>,
     x_sync: SyncAxes,
@@ -129,8 +149,7 @@ pub struct SpectrogramScreen {
     last_bar_x: Vec<f64>,
     last_bar_heights: Vec<f64>,
 
-    // Waterfall image & marker cache (kept so texture/marker rebuilds only fire
-    // when data, LUT, or marker toggles change).
+    // Waterfall image & marker cache (rebuilt only when data, padding, LUT, or toggles change).
     last_image_key: Option<usize>,
     last_padded_rows: Option<usize>,
     last_waterfall_area: Option<egui::Vec2>,
@@ -144,6 +163,7 @@ pub struct SpectrogramScreen {
     lut_dirty: bool,
     active_lut_spectrogram: Option<String>,
     lut_states: HashMap<String, SavedLutState>,
+    /// Outbound UI actions and core commands queued during rendering.
     pub gui_actions: GuiActionQueue,
     #[doc(hidden)]
     pub last_bar_rect: egui::Rect,
@@ -153,15 +173,17 @@ pub struct SpectrogramScreen {
     pub last_lut_rect: egui::Rect,
 }
 
-// ===========================================================================
-// Dialog state
-// ===========================================================================
-
+/// Modal form state for starting a new live spectrogram recording.
 pub struct StartDialogState {
+    /// Connected detector names available to record from.
     pub devices: Vec<String>,
+    /// Selected detector name.
     pub device: String,
+    /// Database file name for the new spectrogram.
     pub db_name: String,
+    /// Integration interval per waterfall row in seconds.
     pub interval: f64,
+    /// Channel rebinning/truncation factor (`1`, `2`, `4`, or `8`).
     pub channel_truncation: usize,
 }
 
@@ -295,6 +317,7 @@ impl SpectrogramScreen {
         }
     }
 
+    /// Returns `true` if any spectrogram dialog or confirmation modal is open.
     #[must_use]
     pub const fn has_open_modal(&self) -> bool {
         self.start_dialog.is_some()
@@ -311,11 +334,13 @@ impl SpectrogramScreen {
             .is_some_and(|sp| sp.paused)
     }
 
+    /// Returns `true` if automatic LUT level scaling is enabled.
     #[must_use]
     pub const fn lut_auto(&self) -> bool {
         self.lut_auto
     }
 
+    /// Creates a new spectrogram screen with optional GPU-backed bar and waterfall plots.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let (bar_plot, waterfall_plot) = render_state.map_or((None, None), |rs| {
             // Bar plot id 0x2001; waterfall 0x2002. Distinct from the
@@ -399,6 +424,8 @@ impl SpectrogramScreen {
         }
         (lo, hi)
     }
+    /// Renders the spectrogram sidebar, linked bar and waterfall plots, LUT
+    /// strip, and any active modal dialogs.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -468,7 +495,6 @@ impl SpectrogramScreen {
             }
         }
 
-        // ---- Proportional split: scrollable left controls/info + right bar/waterfall/LUT ----
         let metrics = UiMetrics::from_ui(ui);
         let sidebar_w = metrics.clamp_em(16.5, 200.0, 280.0);
         let lut_h = metrics.clamp_em(7.0, 96.0, 130.0);
@@ -497,7 +523,8 @@ impl SpectrogramScreen {
                 .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
                     let time_selector_enabled = {
                         let (screen, _) = &mut *state_cell.borrow_mut();
-                        // Link X axes between waterfall and bar plot (Python: top_spectrum_plot.setXLink(plot)).
+                        // NOTE: linked X-axis keeps energy pan/zoom locked between
+                        // the top bar spectrum and the waterfall image below.
                         if let (Some(wf), Some(bar)) =
                             (&mut screen.waterfall_plot, &mut screen.bar_plot)
                         {
@@ -605,7 +632,6 @@ impl SpectrogramScreen {
                 .show(ui);
         });
 
-        // ---- Modals ----
         self.render_start_dialog(&mut commands, ui);
         self.render_export_dialog(&mut commands, ui);
         self.render_add_roi_dialog(&mut commands, ui);
@@ -750,6 +776,7 @@ impl SpectrogramScreen {
                 .interactive(false),
         );
     }
+    /// Applies updated plot theme colors to the bar and waterfall plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.bar_plot {
             colors.apply_to(plot);
@@ -759,6 +786,8 @@ impl SpectrogramScreen {
         }
     }
 
+    /// Enables or disables automatic LUT level scaling and triggers a texture
+    /// refresh when enabled.
     pub fn set_lut_auto(&mut self, auto: bool) {
         self.lut_auto = auto;
         if auto {

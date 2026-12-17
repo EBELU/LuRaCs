@@ -6,24 +6,34 @@ use luracs_ui_theme::tokens_from_ctx;
 
 use super::Gui;
 
+/// Transient status notification displayed in the bottom-right toast stack.
 #[derive(Debug, Clone)]
 pub struct ToastMessage {
+    /// Monotonically increasing identifier used as the per-toast `egui` widget ID.
     pub id: u64,
+    /// Human-readable notification message.
     pub text: String,
+    /// Semantic severity determining the accent stripe color and leading icon.
     pub tone: ToastTone,
+    /// Wall-clock deadline after which the toast is automatically pruned.
     pub expires_at: std::time::Instant,
 }
 
+/// Semantic severity level for a [`ToastMessage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastTone {
+    /// Neutral informational status (accent color).
     #[default]
     Info,
+    /// Successful completion of an action (green).
     Success,
+    /// Non-fatal caution or skipped operation (amber).
     Warning,
+    /// Operation failure or invalid state (red).
     Error,
 }
 
-/// Infer a semantic [`ToastTone`] from a status message string.
+/// Infers a semantic [`ToastTone`] from keywords in a status message string.
 #[must_use]
 pub fn infer_status_toast_tone(msg: &str) -> ToastTone {
     let lower = msg.to_ascii_lowercase();
@@ -181,12 +191,12 @@ impl Gui {
         }
     }
 
-    /// Push a transient status toast (auto-expires after 3.5 seconds).
+    /// Pushes a transient informational status toast (auto-expires after 3.5 s).
     pub fn toast(&mut self, msg: impl Into<String>) {
         self.toast_with_tone(ToastTone::Info, msg);
     }
 
-    /// Push a transient status toast with an explicit semantic [`ToastTone`].
+    /// Pushes a transient status toast with an explicit semantic [`ToastTone`] (auto-expires after 3.5 s).
     pub fn toast_with_tone(&mut self, tone: ToastTone, msg: impl Into<String>) {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
@@ -196,6 +206,8 @@ impl Gui {
             tone,
             expires_at: std::time::Instant::now() + std::time::Duration::from_millis(3500),
         });
+        // INVARIANT: Cap the visible toast queue to 3 entries (FIFO eviction) so
+        // bursts of status events never obscure the lower-right workbench area.
         if self.toasts.len() > 3 {
             let excess = self.toasts.len() - 3;
             self.toasts.drain(..excess);

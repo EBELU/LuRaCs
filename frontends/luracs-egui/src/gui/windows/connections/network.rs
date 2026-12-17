@@ -1,15 +1,18 @@
+//! Network detector connection dialog for specifying host/IP, protocol kind,
+//! and optional embedded GPS forwarding.
+
 use eframe::egui;
 
 use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
 use crate::gui::widgets::form_grid::form_grid;
 
-// ---------------------------------------------------------------------------
-// Network Connection Window
-// ---------------------------------------------------------------------------
-
+/// Dialog state for connecting to a network-attached radiation detector.
 pub struct NetworkWindow {
+    /// Target host name or IP address (e.g., `"192.168.1.100"`).
     pub address: String,
+    /// Network detector protocol/model variant.
     pub kind: NetworkDeviceKind,
+    /// Whether to use the detector's embedded GPS stream as the application GPS source.
     pub use_gps: bool,
 }
 
@@ -37,6 +40,7 @@ impl NetworkWindow {
         !self.address.trim().is_empty()
     }
 
+    /// Creates a new network connection dialog defaulting to `DetectiveX`.
     #[must_use]
     pub const fn new() -> Self {
         Self {

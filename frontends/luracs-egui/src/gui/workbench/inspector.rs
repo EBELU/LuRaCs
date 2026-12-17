@@ -22,26 +22,40 @@ use super::PanelId;
 
 /// Borrowed application state required by [`render_inspector`].
 pub struct InspectorContext<'a> {
+    /// Core managers and shared settings.
     pub core: &'a AppCore,
+    /// Spectrum screen state for display mode toggles.
     pub spectrum_screen: &'a mut SpectrumScreen,
+    /// Spectrogram screen state for LUT and overlay toggles.
     pub spectrogram_screen: &'a mut SpectrogramScreen,
+    /// Map screen state for GPS tracking and navigation controls.
     pub map_screen: &'a mut MapScreen,
+    /// Detectors tab providing latest per-device telemetry snapshots.
     pub devices_tab: &'a DetectorsTab,
+    /// Latest immutable spectrogram payloads keyed by logger name.
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
 }
 
 /// Currently inspected entity driving the contextual Inspector panel.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum SelectionContext {
+    /// No workbench entity is currently selected.
     #[default]
     None,
+    /// Active 1D spectrum identified by its name in `SpectrumManager`.
     Spectrum(String),
+    /// Specific ROI belonging to a spectrum.
     Roi {
+        /// Owning spectrum name in `SpectrumManager`.
         spectrum: String,
+        /// Unique ROI tag in `RoiManager`.
         roi_tag: String,
     },
+    /// Active 2D spectrogram logger identified by name.
     Spectrogram(String),
+    /// Geospatial map panel is active.
     Map,
+    /// Connected detector identified by its device name.
     Detector(String),
 }
 
@@ -388,6 +402,8 @@ fn render_roi_inspector(
         .spectrum_registry
         .get(spectrum_name);
 
+    // INVARIANT: Prefer the spectrum's per-spectrum ROI copy (which carries
+    // spectrum-specific fit and net-count results) over the global `RoiManager` template.
     let Some(roi) = spec
         .zip(base_roi)
         .map(|(s, base)| s.rois.get(roi_tag).unwrap_or(base))

@@ -31,7 +31,9 @@ impl SettingsDialog {
         let macos = cfg!(target_os = "macos");
         let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);
 
-        // Capture a pressed key chord when in "Press keys…" mode (gated on `!modal_open`).
+        // INVARIANT: Capture mode accepts only `Ctrl`/`Alt` chords or `F1`–`F12`
+        // (with bare `Escape` canceling and `Backspace`/`Delete` unbinding) so
+        // plain alphanumeric keys can never hijack text editing globally.
         if ui.is_enabled()
             && let Some(cmd_id) = self.capturing_command
         {

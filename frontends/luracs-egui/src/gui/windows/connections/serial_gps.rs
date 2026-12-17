@@ -1,25 +1,30 @@
+//! Serial NMEA GPS connection dialog with OS port enumeration and baud-rate
+//! selection.
+
 use eframe::egui;
 
 use crate::gui::events::ConnectionCommand;
 use crate::gui::layout::UiMetrics;
 use crate::gui::widgets::form_grid::form_grid;
 
-// ---------------------------------------------------------------------------
-// Serial GPS Connection Window
-// ---------------------------------------------------------------------------
-
 const BAUD_RATES: [u32; 8] = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
+/// Dialog state for connecting to a serial NMEA GPS receiver.
 pub struct SerialGpsWindow {
+    /// Selected or manually entered serial device path (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
     pub port: String,
+    /// Serial baud rate in bits/s (defaults to `4800`, standard NMEA 0183).
     pub baud_rate: u32,
     pub(super) ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
 }
 
+/// Enumerated operating-system serial port entry.
 #[derive(Debug, Clone)]
 pub struct SerialPortEntry {
+    /// OS device path or port identifier (e.g., `"/dev/ttyUSB0"`).
     pub port_name: String,
+    /// Human-readable transport or USB product description.
     pub description: String,
 }
 
@@ -48,6 +53,7 @@ impl SerialGpsWindow {
         !self.port.trim().is_empty()
     }
 
+    /// Creates a new serial GPS dialog defaulting to 4800 baud.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -58,6 +64,7 @@ impl SerialGpsWindow {
         }
     }
 
+    /// Queries the OS for currently attached serial ports and updates the port list.
     pub fn refresh_ports(&mut self) {
         self.error_message = None;
         match serialport::available_ports() {

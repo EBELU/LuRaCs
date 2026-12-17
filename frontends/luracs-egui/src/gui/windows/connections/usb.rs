@@ -1,3 +1,5 @@
+//! USB device discovery and connection dialog.
+
 use std::sync::mpsc;
 
 use eframe::egui;
@@ -5,21 +7,26 @@ use tokio::runtime::Handle;
 
 use crate::gui::events::{ConnectionCommand, UsbDeviceKind};
 
-// ---------------------------------------------------------------------------
-// USB Connection Window
-// ---------------------------------------------------------------------------
-
+/// USB device discovered during a bus enumeration scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbScannedDevice {
+    /// USB Vendor ID (VID).
     pub vendor_id: u16,
+    /// USB Product ID (PID).
     pub product_id: u16,
+    /// USB serial string, if readable by the OS.
     pub serial: Option<String>,
+    /// Human-readable product name.
     pub product: String,
+    /// Platform USB bus identifier.
     pub bus_id: String,
+    /// Device address on the USB bus.
     pub device_address: u8,
+    /// `true` for recognized radiation detectors sorted to the top of the list.
     pub is_priority: bool,
 }
 
+/// Dialog state for scanning and connecting to USB radiation detectors.
 pub struct UsbWindow {
     pub(super) scanning: bool,
     pub(super) rx: Option<mpsc::Receiver<Result<Vec<UsbScannedDevice>, String>>>,
@@ -48,6 +55,8 @@ async fn scan_usb_devices() -> Result<Vec<UsbScannedDevice>, String> {
         .collect())
 }
 
+/// Sorts scanned USB devices with priority detectors first, then by product
+/// name case-insensitively.
 pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDevice> {
     devices.sort_by(|a, b| {
         b.is_priority.cmp(&a.is_priority).then_with(|| {
@@ -81,6 +90,7 @@ impl UsbWindow {
         self.scanning
     }
 
+    /// Creates an idle USB connection dialog.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -190,6 +200,7 @@ impl UsbWindow {
                 kind: self.selected_kind,
             })
     }
+    /// Spawns a background USB bus scan and requests repaint upon completion.
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.devices.clear();
         self.selected_idx = None;

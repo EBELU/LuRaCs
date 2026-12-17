@@ -1,3 +1,6 @@
+//! Modal dialogs for the spectrogram screen (start recording, export spectrum,
+//! add/edit/clear ROIs, and status notices).
+
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};

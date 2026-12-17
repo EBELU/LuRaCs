@@ -9,32 +9,62 @@ use luracs_ui_theme::{
 };
 
 /// Canonical Craft appearance configuration derived from `luracs_core::settings::Theme`.
+///
+/// # Examples
+///
+/// ```
+/// use eframe::egui;
+/// use luracs_core::theme::catppuccin_mocha;
+/// use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
+/// use luracs_ui_theme::{Density, Scheme, tokens_from_ctx};
+///
+/// let ctx = egui::Context::default();
+/// let appearance = CraftAppearance {
+///     scheme: Scheme::Quiet,
+///     brightness: None,
+///     density: Density::Compact,
+/// };
+/// apply_appearance(&ctx, &catppuccin_mocha(), appearance, 14.0);
+/// assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CraftAppearance {
+    /// Surface geometry and elevation scheme (`Flat` or `Quiet`).
     pub scheme: Scheme,
+    /// Optional explicit Craft brightness tone overriding the active theme's palette.
     pub brightness: Option<Brightness>,
+    /// Spacing and chrome density preset (`Compact` or `Comfortable`).
     pub density: Density,
 }
 
+/// Converts an `egui::Color32` back into a `luracs_domain::Color`.
 pub trait FromEguiColor {
+    /// Converts this `egui` color into an unmultiplied sRGBA domain [`Color`].
     fn to_domain(self) -> Color;
 }
 
+/// Extension trait for applying a [`ResolvedPlotColors`] palette to a 1D plot.
 pub trait ResolvedPlotColorsExt {
+    /// Applies foreground, grid, and background colors to `plot`.
     fn apply_to(&self, plot: &mut rsplot::Plot1D);
 }
 
+/// Converts a `luracs_domain::Color` into an `egui::Color32`.
 pub trait ToEguiColor {
+    /// Converts this domain color into an `egui::Color32`.
     fn to_egui(self) -> egui::Color32;
 }
 
+/// Converts a `luracs_domain::Stroke` into an `egui::Stroke`.
 pub trait ToEguiStroke {
+    /// Converts this domain stroke (width in logical px and color) into an `egui::Stroke`.
     fn to_egui(self) -> egui::Stroke;
 }
 
-/// Apply `appearance` and `font_size` to `ctx`, using `theme_def` when
-/// `appearance.brightness` is `None` or the resolved Craft palette when a
-/// brightness override is set.
+/// Applies `appearance` and `font_size` (in logical points) to `ctx`.
+///
+/// Uses `theme_def` when `appearance.brightness` is `None`, or the resolved
+/// Craft palette when a brightness override is set.
 pub fn apply_appearance(
     ctx: &egui::Context,
     theme_def: &ThemeDefinition,
@@ -51,8 +81,10 @@ pub fn apply_appearance(
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 
-/// Apply a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
+/// Applies a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
 pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D) {
+    // NOTE: Opaque theme grid colors are softened to ~11% alpha of the axis color
+    // so grid lines remain visually subordinate to spectrum traces.
     let grid = if colors.grid.a == 255 {
         egui::Color32::from_rgba_unmultiplied(colors.axis.r, colors.axis.g, colors.axis.b, 28)
     } else {
@@ -62,8 +94,7 @@ pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D)
     plot.set_background_colors(colors.background.to_egui(), colors.background.to_egui());
 }
 
-/// Apply persisted Craft appearance and font size from `theme_settings`
-/// together with `theme_def` to `ctx` on application startup.
+/// Applies persisted Craft appearance and font size from `theme_settings` to `ctx` on startup.
 pub fn apply_startup_theme(
     ctx: &egui::Context,
     theme_def: &ThemeDefinition,
@@ -77,7 +108,7 @@ pub fn apply_startup_theme(
     );
 }
 
-/// Format an optional Craft [`Brightness`] override for persistence in `settings.json`.
+/// Formats an optional Craft [`Brightness`] override for persistence in `settings.json`.
 #[must_use]
 pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&'static str> {
     match brightness {
@@ -89,13 +120,13 @@ pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&
     }
 }
 
-/// Format a Craft UI [`Density`] for persistence in `settings.json`.
+/// Formats a Craft UI [`Density`] for persistence in `settings.json`.
 #[must_use]
 pub const fn format_craft_density(density: Density) -> &'static str {
     density.slug()
 }
 
-/// Format a Craft surface [`Scheme`] for persistence in `settings.json`.
+/// Formats a Craft surface [`Scheme`] for persistence in `settings.json`.
 #[must_use]
 pub const fn format_craft_scheme(scheme: Scheme) -> &'static str {
     match scheme {
@@ -104,8 +135,7 @@ pub const fn format_craft_scheme(scheme: Scheme) -> &'static str {
     }
 }
 
-/// Parse a persisted Craft brightness tone string
-/// (`"dark"` | `"medium_dark"` | `"medium_light"` | `"light"`).
+/// Parses a persisted Craft brightness tone string (`"dark"`, `"medium_dark"`, `"medium_light"`, or `"light"`).
 #[must_use]
 pub fn parse_craft_brightness(raw: Option<&str>) -> Option<Brightness> {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
@@ -117,8 +147,9 @@ pub fn parse_craft_brightness(raw: Option<&str>) -> Option<Brightness> {
     }
 }
 
-/// Parse a persisted Craft UI density string (`"compact"` | `"comfortable"`), defaulting to
-/// [`Density::Comfortable`] when absent or unrecognised.
+/// Parses a persisted Craft UI density string (`"compact"` or `"comfortable"`).
+///
+/// Defaults to [`Density::Comfortable`] when absent or unrecognised.
 #[must_use]
 pub fn parse_craft_density(raw: Option<&str>) -> Density {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
@@ -127,8 +158,9 @@ pub fn parse_craft_density(raw: Option<&str>) -> Density {
     }
 }
 
-/// Parse a persisted Craft surface scheme string (`"flat"` | `"quiet"`), defaulting to
-/// [`Scheme::Flat`] when absent or unrecognised.
+/// Parses a persisted Craft surface scheme string (`"flat"` or `"quiet"`).
+///
+/// Defaults to [`Scheme::Flat`] when absent or unrecognised.
 #[must_use]
 pub fn parse_craft_scheme(raw: Option<&str>) -> Scheme {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
@@ -137,7 +169,7 @@ pub fn parse_craft_scheme(raw: Option<&str>) -> Scheme {
     }
 }
 
-/// Synthesize Craft [`Tokens`] from a LuRaCs [`ThemeDefinition`] using an explicit [`Scheme`].
+/// Synthesizes Craft [`Tokens`] from a `LuRaCs` [`ThemeDefinition`] using an explicit [`Scheme`].
 #[must_use]
 pub fn tokens_from_theme_with_scheme(theme: &ThemeDefinition, scheme: Scheme) -> Tokens {
     let c = &theme.colors;
@@ -168,7 +200,7 @@ impl ToEguiColor for Color {
 }
 
 impl CraftAppearance {
-    /// Parse a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
+    /// Parses a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
     #[must_use]
     pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
         Self {
@@ -178,7 +210,7 @@ impl CraftAppearance {
         }
     }
 
-    /// Persist this [`CraftAppearance`] back into [`luracs_core::settings::Theme`].
+    /// Persists this [`CraftAppearance`] back into [`luracs_core::settings::Theme`].
     pub fn write_to_theme_settings(&self, theme: &mut luracs_core::settings::Theme) {
         theme.craft_scheme = Some(format_craft_scheme(self.scheme).to_owned());
         theme.craft_brightness = format_craft_brightness(self.brightness).map(str::to_owned);

@@ -18,7 +18,7 @@ pub struct PendingFileSlot<T> {
     rx: Option<mpsc::Receiver<T>>,
 }
 
-/// Build an `rfd::FileDialog` for exporting a zipped data library.
+/// Builds an `rfd::FileDialog` for exporting a zipped data library.
 pub fn build_export_library_dialog(last_opened_dir: &Path) -> FileDialog {
     FileDialog::new()
         .set_directory(initial_dialog_dir(last_opened_dir))
@@ -26,7 +26,7 @@ pub fn build_export_library_dialog(last_opened_dir: &Path) -> FileDialog {
         .add_filter("Zip file", &["zip"])
 }
 
-/// Build an `rfd::FileDialog` for importing a zipped data library.
+/// Builds an `rfd::FileDialog` for importing a zipped data library.
 pub fn build_import_library_dialog(last_opened_dir: &Path) -> FileDialog {
     FileDialog::new()
         .set_directory(initial_dialog_dir(last_opened_dir))
@@ -34,7 +34,7 @@ pub fn build_import_library_dialog(last_opened_dir: &Path) -> FileDialog {
         .add_filter("Zip file", &["zip"])
 }
 
-/// Build an `rfd::FileDialog` pre-configured for `filter` and `importer.last_opened_dir`.
+/// Builds an `rfd::FileDialog` pre-configured for `filter` and `importer.last_opened_dir`.
 pub fn build_pick_files_dialog(importer: &Importer, filter: ImportFilter) -> FileDialog {
     let mut dlg = FileDialog::new()
         .set_directory(initial_dialog_dir(&importer.last_opened_dir))
@@ -52,7 +52,7 @@ pub fn build_pick_files_dialog(importer: &Importer, filter: ImportFilter) -> Fil
     dlg
 }
 
-/// Open a single-file picker for `filter` and update `importer.last_opened_dir` on pick.
+/// Opens a synchronous single-file picker for `filter` starting in `importer.last_opened_dir`.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn pick_file(importer: &Importer, filter: ImportFilter) -> Option<(PathBuf, ImportFilter)> {
     let dlg = FileDialog::new()
@@ -63,10 +63,12 @@ pub fn pick_file(importer: &Importer, filter: ImportFilter) -> Option<(PathBuf, 
 }
 
 impl<T> PendingFileSlot<T> {
+    /// Returns `true` if a background file dialog is currently running.
     pub const fn is_pending(&self) -> bool {
         self.rx.is_some()
     }
 
+    /// Creates an idle [`PendingFileSlot`] with no active dialog.
     pub const fn new() -> Self {
         Self { rx: None }
     }
@@ -80,6 +82,7 @@ impl<T: Send + 'static> PendingFileSlot<T> {
         self.rx = Some(rx);
     }
 
+    /// Spawns `run` on a background thread and wakes `ctx` with a repaint when the result arrives.
     pub fn spawn(&mut self, ctx: &egui::Context, run: impl FnOnce() -> T + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
@@ -91,6 +94,7 @@ impl<T: Send + 'static> PendingFileSlot<T> {
         self.rx = Some(rx);
     }
 
+    /// Polls without blocking and returns the completed dialog result, clearing the slot.
     pub fn take_ready(&mut self) -> Option<T> {
         let rx = self.rx.as_ref()?;
         match rx.try_recv() {

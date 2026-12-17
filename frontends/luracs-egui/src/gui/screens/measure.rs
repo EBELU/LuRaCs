@@ -1,7 +1,5 @@
-//! Measure screen: timed foreground/background acquisition, live rate & spectrum
-//! plots, and N42 measurement report export.
-//!
-//! Ported from `luracs/gui/measure_plot.py`.
+//! Timed foreground/background measurement screen with live rate and spectrum
+//! plots and N42 measurement report export.
 
 use std::collections::HashMap;
 
@@ -26,15 +24,7 @@ use luracs_core::theme::{ColorRotator, ColorScheme};
 use luracs_domain::{GroundMeasurement, MeasurementReport, Spectrum, SpectrumData};
 use luracs_io::N42ReportWriter;
 
-// ---------------------------------------------------------------------------
-// Report Form Dialog
-// ---------------------------------------------------------------------------
-
 const WIND_DIRECTIONS: [&str; 9] = ["-", "N", "NW", "W", "SW", "S", "SE", "E", "NE"];
-
-// ---------------------------------------------------------------------------
-// MeasureScreen
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
 struct DetectorStatusSnapshot {
@@ -43,17 +33,18 @@ struct DetectorStatusSnapshot {
     connection: String,
 }
 
-// ---------------------------------------------------------------------------
-// Measurement state (Foreground / Background)
-// ---------------------------------------------------------------------------
-
+/// Measurement slot targeted by acquisition controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MeasureKind {
+    /// Foreground sample acquisition.
     #[default]
     Foreground,
+    /// Background reference acquisition.
     Background,
 }
 
+/// Screen managing timed foreground/background acquisition, live plots, and
+/// N42 measurement report generation.
 pub struct MeasureScreen {
     detectors: Vec<String>,
     selected_detector: String,
@@ -85,41 +76,70 @@ pub struct MeasureScreen {
     last_quadrant_rects: [egui::Rect; 4],
 }
 
+/// Accumulated state for a single foreground or background measurement.
 #[derive(Debug, Clone, Default)]
 pub struct Measurement {
+    /// Name of the detector that recorded this measurement.
     pub detector_name: String,
+    /// Wall-clock timestamp when acquisition first began.
     pub start_time: Option<ZonedDateTime>,
+    /// Configured duration limit in seconds.
     #[allow(dead_code)]
     pub duration_limit: u64,
+    /// Accumulated live time in seconds.
     pub measurement_time: f64,
+    /// Total integrated counts across all channels.
     pub accumulated_counts: f64,
+    /// Integrated ambient dose in µSv.
     pub accumulated_dose: f64,
+    /// Running mean count rate in counts/s.
     pub mean_count_rate: f64,
+    /// Running mean dose rate in µSv/h.
     pub mean_dose_rate: f64,
 
+    /// Differential baseline spectrum from the previous detector packet.
     pub previous_spectrum: Option<Vec<f64>>,
+    /// Differential baseline live time (in seconds) from the previous packet.
     pub previous_live_time: Option<f64>,
+    /// Accumulated differential channel counts.
     pub spectrum: Option<Vec<f64>>,
 
+    /// Time-series of count-rate samples in counts/s.
     pub count_rate_data: Vec<f64>,
+    /// Time-series of dose-rate samples in µSv/h.
     pub dose_rate_data: Vec<f64>,
+    /// Elapsed live-time axis (in seconds) aligned with rate series.
     pub rate_axis: Vec<f64>,
+    /// Calibrated energy axis in keV (or raw channel indices when uncalibrated).
     pub x_axis: Option<Vec<f64>>,
+    /// Polynomial energy calibration coefficients, highest degree first.
     pub calibration_coefficients: Option<Vec<f64>>,
+    /// Wall-clock timestamps recorded each time acquisition was paused/stopped.
     pub stop_timestamps: Vec<ZonedDateTime>,
 }
 
+/// Modal form collecting environmental and operator metadata for an N42 report.
 #[derive(Debug, Clone, Default)]
 pub struct ReportFormDialog {
+    /// Whether the report metadata dialog is currently visible.
     pub open: bool,
+    /// Operator or report author name.
     pub author_name: String,
+    /// Measurement site description.
     pub location: String,
+    /// Site longitude in decimal degrees (`-180..=180`).
     pub longitude: f64,
+    /// Site latitude in decimal degrees (`-90..=90`).
     pub latitude: f64,
+    /// Free-text weather summary.
     pub weather: String,
+    /// Index into the compass wind-direction table (`0..=8`).
     pub wind_direction_idx: usize,
+    /// Wind speed in m/s.
     pub wind_speed: f64,
+    /// Ambient air temperature in °C.
     pub air_temperature: f64,
+    /// Free-text operator remarks.
     pub remark: String,
 }
 
@@ -166,10 +186,6 @@ fn draw_rate_plot(
     plot.show(ui);
 }
 
-// ---------------------------------------------------------------------------
-// Plotting & Formatting Helpers
-// ---------------------------------------------------------------------------
-
 fn draw_spectrum_plot(
     plot_opt: &mut Option<Plot1D>,
     fg: &Measurement,
@@ -212,6 +228,7 @@ fn draw_spectrum_plot(
     plot.show(ui);
 }
 
+/// Formats a duration in seconds as `HH:MM:SS`.
 #[must_use]
 pub fn format_hms(total_secs: u64) -> String {
     let h = total_secs / 3600;
@@ -220,6 +237,7 @@ pub fn format_hms(total_secs: u64) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
+/// Formats the plain-text foreground and background measurement summary panel.
 #[must_use]
 pub fn format_summary(fg: &Measurement, bg: &Measurement, spectrum_update_delay: f64) -> String {
     let rate = 1.0 / spectrum_update_delay.max(1e-4);
@@ -268,6 +286,7 @@ impl MeasureScreen {
             MeasureKind::Background => &mut self.bg,
         }
     }
+    /// Stops acquisition and clears the currently active measurement slot.
     pub fn clear_active_measurement(&mut self) {
         self.measuring = false;
         self.completed_notified = false;
@@ -282,6 +301,13 @@ impl MeasureScreen {
         self.time_limit_seconds = total as f64;
         self.completed_notified = false;
     }
+    /// Exports the recorded foreground/background spectra and form metadata as
+    /// an N42 XML report at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no spectrum channels have been recorded yet, or if
+    /// [`N42ReportWriter`] fails to serialize or write the XML file.
     pub fn export_report_to_path(&self, path: &std::path::Path) -> Result<(), String> {
         let stem = path
             .file_stem()
@@ -369,19 +395,24 @@ impl MeasureScreen {
             .and_then(|w| w.write_out())
             .map_err(|e| format!("Failed to write report: {e}"))
     }
+    /// Returns `true` if the active measurement slot has accumulated live time.
     pub const fn has_active_measurement(&self) -> bool {
         self.active_measurement().measurement_time > 0.0
     }
+    /// Returns `true` if either foreground or background has recorded data.
     pub const fn has_recorded_data(&self) -> bool {
         self.fg.measurement_time > 0.0 || self.bg.measurement_time > 0.0
     }
+    /// Returns `true` if a non-zero acquisition time limit is configured.
     pub const fn has_time_limit(&self) -> bool {
         self.time_limit_seconds > 0.0
     }
+    /// Returns `true` when no detector is currently selected.
     pub const fn is_detector_empty(&self) -> bool {
         self.selected_detector.is_empty()
     }
 
+    /// Creates a new measurement screen with optional GPU-backed plots.
     pub fn new(render_state: Option<&RenderState>, scheme: ColorScheme) -> Self {
         let (spectrum_plot, count_rate_plot, dose_rate_plot) =
             render_state.map_or((None, None, None), |rs| {
@@ -410,7 +441,7 @@ impl MeasureScreen {
 
         let mut rotator = ColorRotator::new(scheme);
         let fg_color = rotator.next_color().to_egui();
-        let _ = rotator.next_color(); // skip orange, matching Python
+        let _ = rotator.next_color(); // Skip the second palette slot for stronger fg/bg contrast.
         let bg_color = rotator.next_color().to_egui();
 
         Self {
@@ -440,6 +471,7 @@ impl MeasureScreen {
             last_quadrant_rects: [egui::Rect::NOTHING; 4],
         }
     }
+    /// Registers a connected detector and selects it if none is active.
     pub fn on_device_connected(&mut self, name: &str) {
         if !self.detectors.iter().any(|d| d == name) {
             self.detectors.push(name.to_string());
@@ -449,6 +481,7 @@ impl MeasureScreen {
         }
         self.statuses.entry(name.to_string()).or_default();
     }
+    /// Removes a disconnected detector and falls back to the first remaining one.
     pub fn on_device_removed(&mut self, name: &str) {
         self.detectors.retain(|d| d != name);
         self.statuses.remove(name);
@@ -456,13 +489,17 @@ impl MeasureScreen {
             self.selected_detector = self.detectors.first().cloned().unwrap_or_default();
         }
     }
+    /// Buffers the latest real-time rate sample for the selected detector while measuring.
     pub fn on_realtime_updated(&mut self, name: &str, rt: &WrappedRealTimePackage) {
         if !self.measuring || name != self.selected_detector {
             return;
         }
         self.buffer_real_time = Some(rt.clone());
     }
-    /// Returns `Some((title, message))` if a timed measurement just completed.
+    /// Integrates an incoming detector spectrum packet into the active measurement.
+    ///
+    /// Returns `Some((title, message))` when a timed measurement reaches its
+    /// configured duration limit.
     pub fn on_spectrum_updated(
         &mut self,
         name: &str,
@@ -474,6 +511,8 @@ impl MeasureScreen {
             return None;
         }
 
+        // NOTE: 50 ms live-time tolerance avoids waiting an extra polling
+        // interval when floating-point accumulation stops just shy of the limit.
         if self.time_limit_seconds > 0.0
             && (self.time_limit_seconds - self.active_measurement().measurement_time) < 0.05
         {
@@ -535,6 +574,7 @@ impl MeasureScreen {
 
         None
     }
+    /// Updates the cached battery, state, and connection labels for `name`.
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
         let entry = self.statuses.entry(name.to_string()).or_default();
         entry.battery = status
@@ -547,9 +587,11 @@ impl MeasureScreen {
             .connection_type
             .map_or_else(|| "Unknown".into(), |c| format!("{c:?}"));
     }
+    /// Opens the N42 measurement report metadata dialog.
     pub const fn open_report_dialog(&mut self) {
         self.report_dialog.open();
     }
+    /// Renders the measurement screen, modal prompts, and report export dialog.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -849,9 +891,13 @@ impl MeasureScreen {
         });
         pending_detector_change
     }
+    /// Renders the report metadata dialog and returns `true` when submitted.
     pub fn render_report_dialog(&mut self, ui: &egui::Ui) -> bool {
         self.report_dialog.render(ui)
     }
+    /// Renders the status bar, timer controls, action bar, and 2x2 plot grid.
+    ///
+    /// Returns `(pending_detector_change, request_start, request_clear, request_report)`.
     pub fn render_screen(
         &mut self,
         ui: &mut egui::Ui,
@@ -911,12 +957,14 @@ impl MeasureScreen {
             ui.add(egui::ProgressBar::new(fraction).text(text));
         });
     }
+    /// Stops acquisition and resets both foreground and background measurements.
     pub fn reset_all_measurements(&mut self) {
         self.measuring = false;
         self.completed_notified = false;
         self.fg = Measurement::default();
         self.bg = Measurement::default();
     }
+    /// Applies updated plot theme colors to the spectrum and rate plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.spectrum_plot {
             colors.apply_to(plot);
@@ -928,13 +976,17 @@ impl MeasureScreen {
             colors.apply_to(plot);
         }
     }
+    /// Sets the active detector name for subsequent measurements.
     pub fn set_detector(&mut self, det: String) {
         self.selected_detector = det;
     }
+    /// Begins or resumes acquisition into the active measurement slot.
     pub const fn start_measuring(&mut self) {
         self.completed_notified = false;
         self.measuring = true;
     }
+    /// Pauses acquisition and clears the differential baseline so resuming does
+    /// not attribute idle detector counts to this measurement.
     pub fn stop_measurement(&mut self) {
         self.measuring = false;
         let det = self.selected_detector.clone();
@@ -943,13 +995,20 @@ impl MeasureScreen {
             m.stop_timestamps.push(datetime::now());
         }
         m.detector_name = det;
+        // INVARIANT: clearing the differential baseline on stop ensures the
+        // first packet after resume re-seeds `previous_spectrum`/`previous_live_time`
+        // rather than adding counts accumulated while paused.
         m.previous_spectrum = None;
         m.previous_live_time = None;
     }
 }
 
 impl Measurement {
+    /// Accumulates differential counts and live time from a cumulative detector
+    /// spectrum packet.
     pub fn push_spectrum(&mut self, y_axis: &[f64], live_time: f64) {
+        // INVARIANT: the first packet of a run (or after a pause/resume) seeds
+        // the differential baseline without adding counts or live time.
         let Some(prev_spec) = &self.previous_spectrum else {
             self.previous_spectrum = Some(y_axis.to_vec());
             self.previous_live_time = Some(live_time);
@@ -977,6 +1036,8 @@ impl Measurement {
         self.previous_live_time = Some(live_time);
     }
 
+    /// Computes `x_axis` from polynomial calibration coefficients (highest
+    /// degree first), or falls back to raw channel indices when `coeffs` is `None`.
     pub fn set_calibration(&mut self, coeffs: Option<&[f64]>, channels: usize) {
         if let Some(c) = coeffs {
             let x: Vec<f64> = (0..channels)
@@ -993,6 +1054,7 @@ impl Measurement {
         }
     }
 
+    /// Converts this live measurement state into a serializable [`GroundMeasurement`].
     #[must_use]
     pub fn to_ground_measurement(&self) -> GroundMeasurement {
         GroundMeasurement {
@@ -1010,6 +1072,7 @@ impl Measurement {
         }
     }
 
+    /// Appends a real-time count-rate and dose-rate sample and integrates dose.
     pub fn update_real_time(&mut self, rt: &WrappedRealTimePackage, spectrum_update_delay: f64) {
         if self.previous_spectrum.is_none() {
             return;
@@ -1041,12 +1104,15 @@ impl Measurement {
         }
 
         if rt.dr.is_finite() {
+            // NOTE: `rt.dr` is in µSv/h and `spectrum_update_delay` is in seconds,
+            // so dividing by 3600 integrates dose in µSv.
             self.accumulated_dose += rt.dr * spectrum_update_delay / 3600.0;
         }
     }
 }
 
 impl ReportFormDialog {
+    /// Marks the report form dialog as open.
     pub const fn open(&mut self) {
         self.open = true;
     }
@@ -1170,6 +1236,8 @@ impl ReportFormDialog {
             ui.end_row();
         });
     }
+    /// Renders the form fields and action buttons inline, returning
+    /// `(submitted, close_requested)`.
     pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
         let mut submitted = false;
         let mut close_requested = false;
@@ -1193,10 +1261,6 @@ impl ReportFormDialog {
         (submitted, close_requested)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Unit tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

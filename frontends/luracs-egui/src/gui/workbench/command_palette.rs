@@ -32,21 +32,32 @@ pub struct CommandPaletteState {
 /// only dynamic user-created presets and history entries carry runtime payloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
+    /// Static command ID from [`CommandRegistry`].
     Command(&'static str),
+    /// Activates a user-created workspace preset by its ID.
     SelectUserPreset(String),
+    /// Imports a previously opened file path from recent history.
     OpenRecentFile(PathBuf),
+    /// Retries connecting to a recently paired Bluetooth detector by name.
     RetryBluetooth(String),
 }
 
 /// Contextual inputs required to render [`CommandPaletteState`].
 #[derive(Debug, Clone, Copy)]
 pub struct PaletteContext<'a> {
+    /// All built-in and user-saved workspace presets.
     pub presets: &'a [WorkspacePreset],
+    /// Recently opened file paths shown as quick-open entries.
     pub recent_files: &'a [PathBuf],
+    /// Recently connected Bluetooth detector names shown as retry entries.
     pub recent_connections: &'a [String],
+    /// Live availability flags gating static [`CommandRegistry`] entries.
     pub availability: AvailabilityContext,
+    /// Active keymap used to format shortcut hints alongside each entry.
     pub keymap: &'a luracs_core::Keymap,
+    /// `true` when the active preset is built-in (enables `workspace.preset.reset`).
     pub active_is_builtin: bool,
+    /// `true` when a foreground root modal is open above the palette and owns keyboard input.
     pub blocked_by_modal: bool,
 }
 
@@ -163,11 +174,13 @@ fn build_catalog(
 }
 
 impl CommandPaletteState {
+    /// Closes the command palette overlay.
     pub const fn close(&mut self) {
         self.open = false;
         self.just_opened = false;
     }
 
+    /// Returns `true` while the command palette overlay is open.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
@@ -197,6 +210,7 @@ impl CommandPaletteState {
             .collect()
     }
 
+    /// Creates a closed [`CommandPaletteState`] with a default fuzzy matcher.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -208,6 +222,7 @@ impl CommandPaletteState {
         }
     }
 
+    /// Opens the palette, clearing the previous query and requesting input focus on the next frame.
     pub fn open(&mut self) {
         self.open = true;
         self.query.clear();
@@ -233,8 +248,9 @@ impl CommandPaletteState {
             })
             .collect();
 
-        // Higher score first; tie-break by category priority (Panel < Preset < Menu)
-        // then original catalog order.
+        // INVARIANT: Rank by descending fuzzy score, breaking ties by category
+        // priority (Panel=0 < Preset=1 < Menu=2) and then original catalog index
+        // so navigation targets consistently beat generic menu items on equal scores.
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| a.1.cmp(&b.1))
@@ -276,8 +292,9 @@ impl CommandPaletteState {
             self.selected_index = self.selected_index.min(matched.len() - 1);
         }
 
-        // Keyboard navigation & dismissal before TextEdit consumes keys
-        // (skipped while a foreground root ModalShell is open above the palette).
+        // INVARIANT: Consume Escape/Arrow/Enter before `TextEdit` sees them,
+        // unless a foreground root `ModalShell` is open above the palette (which
+        // must retain keyboard and Escape precedence).
         let mut selection_changed = false;
         if !blocked_by_modal {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -523,6 +540,7 @@ impl CommandPaletteState {
         None
     }
 
+    /// Toggles the command palette between open and closed states.
     pub fn toggle(&mut self) {
         if self.open {
             self.close();

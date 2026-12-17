@@ -23,9 +23,12 @@ const MODAL_VIEWPORT_MARGIN: f32 = 48.0;
 /// Result returned by [`ModalShell::show`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModalOutcome {
+    /// Modal remains open with no user decision this frame.
     #[default]
     None,
+    /// User clicked the primary button or pressed `Enter` (non-destructive modals).
     Confirmed,
+    /// User clicked Cancel, closed the dialog, or pressed `Escape`.
     Cancelled,
 }
 
@@ -42,21 +45,27 @@ pub struct ModalShell<'a> {
 /// Severity level for a viewport [`StatusMessage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusLevel {
+    /// Informational status text.
     Info,
+    /// Non-fatal caution or validation notice.
     Warning,
+    /// Error or failure message.
     Error,
 }
 
 /// Optional status message rendered in a viewport's bottom status strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusMessage<'a> {
+    /// Semantic severity determining text color.
     pub level: StatusLevel,
+    /// Message text rendered with truncation and full-text hover tooltip.
     pub text: &'a str,
 }
 
 /// Result returned by [`ViewportShell::show`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ViewportOutcome {
+    /// `true` when the OS close button was clicked or `Escape` dismissed a clean, modal-free viewport.
     pub close_requested: bool,
 }
 
@@ -74,9 +83,17 @@ pub struct ViewportShell<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPolicy {
     /// Analytical and library viewports that can be resized by the user.
-    Resizable { default: [f32; 2], min: [f32; 2] },
+    Resizable {
+        /// Initial inner `[width, height]` in logical points.
+        default: [f32; 2],
+        /// Minimum allowed inner `[width, height]` in logical points.
+        min: [f32; 2],
+    },
     /// Compact utility dialogs with font-scaled fixed inner size.
-    Fixed { base_size: [f32; 2] },
+    Fixed {
+        /// Base inner `[width, height]` in logical points authored at [`BASE_FONT_SIZE`].
+        base_size: [f32; 2],
+    },
 }
 
 fn body_font_size(ui: &egui::Ui) -> f32 {
@@ -490,6 +507,8 @@ impl<'a> ViewportShell<'a> {
                     }
                 });
 
+                // INVARIANT: Only dismiss on `Escape` when no child modal is open
+                // and no unsaved changes exist; otherwise the modal or dirty-guard owns Escape.
                 if !self.modal_open
                     && !self.dirty
                     && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))

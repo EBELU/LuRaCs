@@ -1,11 +1,10 @@
+//! Dialog for listing and deleting installed third-party detector drivers.
+
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
 
-// ---------------------------------------------------------------------------
-// DriverLibraryDialog (port of luracs/gui/dialogs/driver_library_dialog.py)
-// ---------------------------------------------------------------------------
-
+/// Dialog state for inspecting and removing installed third-party driver files.
 #[derive(Debug, Default)]
 pub struct DriverLibraryDialog {
     pub(super) drivers: Vec<std::path::PathBuf>,
@@ -34,6 +33,7 @@ impl DriverLibraryDialog {
         self.error_message.as_deref()
     }
 
+    /// Returns `true` while the driver deletion confirmation modal is open.
     #[must_use]
     pub const fn has_open_modal(&self) -> bool {
         self.pending_delete.is_some()
@@ -43,6 +43,7 @@ impl DriverLibraryDialog {
         self.last_dir = None;
     }
 
+    /// Creates a new empty driver library dialog.
     #[must_use]
     pub const fn new() -> Self {
         Self {

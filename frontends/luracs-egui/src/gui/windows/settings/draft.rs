@@ -5,13 +5,7 @@ use std::collections::BTreeMap;
 use luracs_core::settings::Settings;
 use luracs_core::theme::ColorScheme;
 
-// ===========================================================================
-// Draw-mode helper
-// ===========================================================================
-//
-// The Python dialog used three radio buttons that map to two bools. Keep
-// the three-button UX, represent it as a discrete enum in the draft.
-
+/// Discrete 3-way radio representation of the `(pen, brush)` plotting flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum DrawMode {
     Pen,
@@ -20,11 +14,7 @@ pub(super) enum DrawMode {
     Both,
 }
 
-// ===========================================================================
-// Draft
-// ===========================================================================
-
-/// Staged copy of every editable setting. Kept in lockstep with
+/// Staged copy of every editable setting, kept in lockstep with
 /// [`luracs_core::settings::Settings`] by [`SettingsDraft::from_settings`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct SettingsDraft {
@@ -80,13 +70,6 @@ pub(super) struct SettingsDraft {
     pub(super) logging_write_to_console: bool,
 }
 
-// ===========================================================================
-// ColourScheme presentation
-// ===========================================================================
-//
-// The exact variant names come from `luracs_core::theme::ColorScheme`. Assumed here
-// to match the Python `ColorSchemes` values: LibreOffice / Matplotlib /
-// Catppuccin. Adjust if your enum differs.
 pub(super) const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
     [
         (ColorScheme::LibreOffice, "LibreOffice"),
@@ -97,10 +80,12 @@ pub(super) const fn color_scheme_choices() -> [(ColorScheme, &'static str); 3] {
 
 impl DrawMode {
     pub(super) const fn from_flags(pen: bool, brush: bool) -> Self {
+        // INVARIANT: `(false, false)` defensively maps to `Both` so spectrum
+        // traces can never become completely invisible.
         match (pen, brush) {
             (true, false) => Self::Pen,
             (false, true) => Self::Brush,
-            _ => Self::Both, // covers (true, true) and the defensive (false, false)
+            _ => Self::Both,
         }
     }
 

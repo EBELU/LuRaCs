@@ -1,6 +1,5 @@
-//! Energy Resolution Calibration Window.
-//!
-//! Ported from `luracs/gui/windows/calc_resolution_window.py`.
+//! Energy resolution calibration panel fitting `R(E) = k / sqrt(E)` to fitted
+//! ROI peaks and assigning resolution curves to instruments.
 
 use std::collections::HashSet;
 
@@ -41,14 +40,19 @@ struct ResolutionPeakRow {
     resolution: f64,
 }
 
+/// Y/X axis representation for the resolution calibration plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResolutionPlotMode {
+    /// FWHM (keV) versus energy (keV).
     #[default]
     FwhmVsE,
+    /// Relative resolution (%) versus energy (keV).
     ResVsE,
+    /// Relative resolution (%) versus `1 / sqrt(E)` (`1 / sqrt(keV)`).
     ResVsInvSqrtE,
 }
 
+/// Dockable panel for fitting detector energy resolution curves from fitted ROIs.
 pub struct ResolutionWindow {
     sort: SortState<ResPeakCol>,
     selected_peaks: HashSet<String>,
@@ -63,6 +67,7 @@ pub struct ResolutionWindow {
     status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
+    /// Outbound UI actions and core commands queued when assigning resolution curves.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -181,6 +186,8 @@ impl ResolutionWindow {
         let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
         let n_curve = 250usize;
         let e_hi = max_e + 500.0;
+        // NOTE: clamp curve evaluation at 25 keV because `R(E) = k / sqrt(E)`
+        // diverges as `E -> 0`.
         let x_curve: Vec<f64> = (0..n_curve)
             .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
             .collect();
@@ -271,6 +278,7 @@ impl ResolutionWindow {
         out
     }
 
+    /// Creates a new energy resolution calibration panel with an optional GPU-backed plot.
     #[must_use]
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
@@ -324,6 +332,7 @@ impl ResolutionWindow {
         let max_e = self.energy_points.iter().copied().fold(100.0_f64, f64::max);
         let n_curve = 250usize;
         let e_hi = max_e + 500.0;
+        // NOTE: matches the 25 keV lower bound used during confidence-band evaluation.
         let x_curve: Vec<f64> = (0..n_curve)
             .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
             .collect();
@@ -595,6 +604,7 @@ impl ResolutionWindow {
             }
         });
     }
+    /// Applies updated plot theme colors to the resolution curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);

@@ -1,3 +1,6 @@
+//! Sortable table renderers for the five [`DataLibraryWindow`] tabs (spectra,
+//! spectrograms, ROIs, unique instruments, and generic instruments).
+
 use std::path::PathBuf;
 
 use eframe::egui;

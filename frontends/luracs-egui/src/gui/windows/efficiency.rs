@@ -1,6 +1,5 @@
-//! Intrinsic Efficiency Calibration Window.
-//!
-//! Ported from `luracs/gui/windows/calc_efficiency_window/`.
+//! Intrinsic efficiency calibration panel computing per-peak efficiencies from
+//! reference calibration sources and fitting a 4-parameter efficiency curve.
 
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
@@ -36,34 +35,48 @@ enum EffPeakCol {
     Nuclide,
 }
 
-// ---------------------------------------------------------------------------
-// Source & Physics
-// ---------------------------------------------------------------------------
-
+/// Reference calibration source parameters used to compute intrinsic peak efficiency.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EfficiencySource {
+    /// Display name of this source entry (e.g., `"Source 0"`).
     pub name: String,
+    /// Parent nuclide name (e.g., `"Cs-137"`, or `"Other"` for manual half-life).
     pub nuclide: String,
+    /// Associated spectrum name, or `"None"` to match any spectrum.
     pub spectrum: String,
+    /// Nuclide half-life in seconds.
     pub half_life_s: f64,
+    /// Reference activity in Becquerels (Bq) at [`Self::calibration_time`].
     #[serde(rename = "ref_activity_Bq")]
     pub ref_activity_bq: f64,
+    /// 1-sigma uncertainty of [`Self::ref_activity_bq`] in Bq.
     #[serde(rename = "ref_activity_uncert_Bq")]
     pub ref_activity_uncert_bq: f64,
+    /// Reference timestamp for [`Self::ref_activity_bq`].
     #[serde(with = "python_iso_datetime")]
     pub calibration_time: ZonedDateTime,
+    /// Acquisition start timestamp.
     #[serde(with = "python_iso_datetime")]
     pub measurement_start: ZonedDateTime,
+    /// Acquisition end timestamp.
     #[serde(with = "python_iso_datetime")]
     pub measurement_end: ZonedDateTime,
+    /// Source-to-detector distance in cm.
     pub distance_cm: f64,
+    /// 1-sigma uncertainty of [`Self::distance_cm`] in cm.
     pub distance_uncert_cm: f64,
+    /// Fractional solid angle `Ω / (4π)` (dimensionless).
     pub solid_angle: f64,
+    /// 1-sigma uncertainty of [`Self::solid_angle`].
     pub solid_angle_uncert: f64,
+    /// Whether to integrate exponential decay during the measurement window.
     pub measurement_decay_compensate: bool,
+    /// Whether to use the manually entered solid angle instead of computing it from distance and area.
     pub manual_solid_angle: bool,
 }
 
+/// Dockable panel for managing calibration sources, computing per-peak
+/// intrinsic efficiencies, and fitting an instrument efficiency curve.
 pub struct EfficiencyWindow {
     sort: SortState<EffPeakCol>,
     needs_init: bool,
@@ -72,8 +85,7 @@ pub struct EfficiencyWindow {
     selected_source: Option<usize>,
     draft: Option<SourceUiDraft>,
     selected_peaks: HashSet<String>,
-    /// Per-row source assignment (`peak.tag -> index into self.sources`), matching
-    /// Python's per-row `QComboBox` in column 1 of `data_table`.
+    /// Per-row source assignment (`peak.tag -> index into self.sources`).
     peak_sources: HashMap<String, usize>,
     selected_instrument: String,
     detector_area_cm2: f64,
@@ -89,6 +101,7 @@ pub struct EfficiencyWindow {
     plot: Option<Plot1D>,
     import_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
     export_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
+    /// Outbound UI actions and core commands queued when assigning efficiency curves.
     pub gui_actions: crate::gui::GuiActionQueue,
     #[doc(hidden)]
     pub last_controls_rect: egui::Rect,
@@ -133,13 +146,17 @@ struct SourceUiDraft {
     manual_solid_angle: bool,
 }
 
-/// Calculate intrinsic peak efficiency and its 1-sigma uncertainty, matching
-/// Python's `luracs.gui.windows.calc_efficiency_window.helpers.calculate_efficiency`:
+/// Computes intrinsic peak efficiency and its 1-sigma uncertainty.
 ///
-/// `int_eff = (cps * measurement_duration_s) / (solid_angle * yield_frac * decays_during_measurement)`
-///
+/// Uses `int_eff = (cps * measurement_duration_s) / (solid_angle * yield_frac * decays_during_measurement)`,
 /// where `cps` is net peak counts per live second (`CountField::N` with `cps = true`),
 /// so `cps * measurement_duration_s` accounts for dead time when `real_time != live_time`.
+///
+/// # Errors
+///
+/// Returns an error if activity, half-life, emission yield, net CPS,
+/// measurement duration, expected decays, or solid angle is non-positive or
+/// non-finite.
 pub fn compute_point_efficiency(
     source: &EfficiencySource,
     detector_area_cm2: f64,
@@ -228,6 +245,8 @@ pub fn compute_point_efficiency(
     }
 
     let eff = (cps * duration_s) / (geom.0 * yield_frac * decays);
+    // NOTE: independent relative uncertainties combine in quadrature:
+    // σ_eff / eff = sqrt((σ_cps/cps)^2 + (σ_N/N)^2 + (σ_y/y)^2 + (σ_Ω/Ω)^2).
     let rel = (cps_uncert / cps)
         .hypot(decays_unc / decays)
         .hypot(yield_uncert / yield_frac)
@@ -235,6 +254,8 @@ pub fn compute_point_efficiency(
     Ok((eff, eff * rel))
 }
 
+/// Computes fractional solid angle `Ω / (4π) = A / (4π d²)` and its 1-sigma
+/// propagated uncertainty from detector area (cm²) and distance (cm).
 #[must_use]
 pub fn compute_solid_angle(
     area_cm2: f64,
@@ -246,17 +267,15 @@ pub fn compute_solid_angle(
         return (0.0, 0.0);
     }
     let omega = area_cm2 / (4.0 * PI * distance_cm * distance_cm);
+    // NOTE: quadrature propagation for Ω ∝ A · d⁻² gives
+    // σ_Ω / Ω = sqrt((σ_A / A)^2 + (2 · σ_d / d)^2).
     let rel_area = area_unc_cm2 / area_cm2;
     let rel_dist = 2.0 * distance_unc_cm / distance_cm;
     let rel_unc = rel_area.hypot(rel_dist);
     (omega, omega * rel_unc)
 }
 
-// ---------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------
-
-/// Format a duration in seconds like Python's `str(timedelta(seconds=...))`.
+/// Formats a signed duration in seconds as `[N day(s), ]H:MM:SS`.
 #[must_use]
 pub fn format_timedelta_hms(total_seconds: i64) -> String {
     let neg = total_seconds < 0;
@@ -276,10 +295,6 @@ pub fn format_timedelta_hms(total_seconds: i64) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Efficiency Window
-// ---------------------------------------------------------------------------
-
 fn nuclides_match(a: &str, b: &str) -> bool {
     if a == b {
         return true;
@@ -290,19 +305,15 @@ fn nuclides_match(a: &str, b: &str) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Python-compatible ISO-8601 DateTime Serde
-// ---------------------------------------------------------------------------
-
-/// Parse a user-typed or serialized date-time. Explicit offsets/zones are preserved;
-/// zone-less text (`2026-01-02 03:04:05`) is interpreted in the system time zone.
+/// Parses a user-typed or serialized date-time, preserving explicit offsets and
+/// interpreting zone-less strings in the system time zone.
 fn parse_datetime_local(s: &str) -> Option<ZonedDateTime> {
     datetime::parse_local(s)
 }
 
 impl EfficiencySource {
-    /// Display label matching Python's `QListWidget` and per-row `QComboBox`:
-    /// `"Source 0"` when nuclide is `"Other"`, otherwise `"Source 0 - [Cs-137]"`.
+    /// Returns the display label (`"Source 0"` when nuclide is `"Other"`,
+    /// otherwise `"Source 0 - [Cs-137]"`).
     #[must_use]
     pub fn display_label(&self) -> String {
         if self.nuclide == "Other" || self.nuclide.is_empty() {
@@ -427,9 +438,9 @@ impl EfficiencyWindow {
         );
     }
 
-    /// Port of Python's `auto_assign_sources()`: creates one `EfficiencySource` per
-    /// `(spectrum, parent_nuclide)` found across loaded ROIs (when present in
-    /// `NuclideLibrary`) and assigns matching peak rows' source selectors.
+    /// Creates one `EfficiencySource` per `(spectrum, parent_nuclide)` found
+    /// across loaded ROIs (when present in `NuclideLibrary`) and assigns
+    /// matching peak rows' source selectors.
     fn auto_assign_sources(&mut self, spectrum_manager: &SpectrumManager, peaks: &[PeakRow]) {
         if spectrum_manager.spectrum_registry.len() == self.sources.len()
             && !self.sources.is_empty()
@@ -698,7 +709,7 @@ impl EfficiencyWindow {
         generic_instruments: &[String],
         unique_instruments: &[String],
     ) {
-        // Default-check all peaks with both a fit and an emission (matching Python's set_data_table).
+        // Default-check all peaks with both a fit and an emission.
         self.selected_peaks.clear();
         for row in peaks {
             if row.is_selectable() {
@@ -706,7 +717,7 @@ impl EfficiencyWindow {
             }
         }
 
-        // Auto-select instrument from loaded spectra (matching Python's set_instrument_combo).
+        // Auto-select instrument from loaded spectra.
         for spec in spectrum_manager.spectrum_registry.values() {
             if let Some(instr) = &spec.instrument
                 && (unique_instruments.contains(&instr.name)
@@ -732,6 +743,7 @@ impl EfficiencyWindow {
         self.needs_init
     }
 
+    /// Creates a new efficiency calibration panel with an optional GPU-backed plot.
     #[must_use]
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
@@ -744,10 +756,12 @@ impl EfficiencyWindow {
         Self::with_plot(plot)
     }
 
+    /// Marks the panel to re-initialize default peak selections and sources on next render.
     pub const fn open(&mut self) {
         self.needs_init = true;
     }
 
+    /// Polls asynchronous JSON import/export file dialogs and updates sources or status.
     pub fn poll_json_dialogs(&mut self, spectrum_manager: &SpectrumManager) {
         if let Some(Some(path)) = self.import_slot.take_ready() {
             match std::fs::read_to_string(&path)
@@ -1552,6 +1566,7 @@ impl EfficiencyWindow {
         })
     }
 
+    /// Applies updated plot theme colors to the efficiency curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);

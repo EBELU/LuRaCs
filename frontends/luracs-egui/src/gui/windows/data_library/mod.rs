@@ -1,18 +1,7 @@
-//! Data Library window.
+//! Dockable Data Library panel browsing saved spectra, spectrograms, ROIs, and
+//! unique/generic instruments with multi-selection, export, and CRUD modals.
 //!
-//! Port of `luracs.gui.windows.data_library.DataLibrary`.
-//! Renders as a multi-viewport native OS window with 5 library tabs:
-//! - Spectrum Library
-//! - Spectrogram Library
-//! - ROI Library
-//! - Instruments (Unique)
-//! - Generic Instruments
-//!
-//! Features:
-//! - Pinned bottom button bar with action handlers (Load, Export, Delete, Close).
-//! - Docked workbench panel rendered via [`DataLibraryWindow::render_contents`].
-//! - Support for single and multi-selection, file export (XML, CSV, XLSX, SQLite DB),
-//!   and deletion with confirmation.
+//! Rendered inside the workbench via [`DataLibraryWindow::render_contents`].
 
 mod export;
 mod modals;
@@ -39,35 +28,42 @@ use luracs_core::{
 };
 use luracs_io::XmlParser;
 
+/// Persistent viewport identifier for the Data Library panel.
 pub const VIEWPORT_ID: &str = "data_library_window";
 
+/// Dockable browser for the local spectrum, spectrogram, ROI, and instrument libraries.
 pub struct DataLibraryWindow {
+    /// Currently selected library tab.
     pub active_tab: DataLibraryTab,
+    /// When `true`, triggers a file-index refresh on the next rendered frame.
     pub needs_refresh: bool,
 
-    // Sort state per tab
     pub(super) spectrum_sort: SortState<SpectrumLibCol>,
     pub(super) spectrogram_sort: SortState<SpectrogramLibCol>,
     pub(super) roi_sort: SortState<RoiLibCol>,
     pub(super) unique_instr_sort: SortState<UniqueInstrCol>,
     pub(super) generic_instr_sort: SortState<GenericInstrCol>,
 
-    // Selections per tab
+    /// Selected spectrum XML file paths in the Spectrum Library tab.
     pub selected_spectrums: BTreeSet<PathBuf>,
+    /// Selected spectrogram SQLite database paths in the Spectrogram Library tab.
     pub selected_spectrograms: BTreeSet<PathBuf>,
+    /// Selected ROI XML file paths in the ROI Library tab.
     pub selected_rois: BTreeSet<PathBuf>,
+    /// Selected unique instrument keys in the Instruments tab.
     pub selected_unique_instruments: BTreeSet<String>,
+    /// Selected generic instrument keys in the Generic Instruments tab.
     pub selected_generic_instruments: BTreeSet<String>,
 
-    // Tab options
+    /// Whether loading a library spectrum also attaches its saved instrument.
     pub load_instrument: bool,
+    /// Whether loading a library spectrum also imports its saved ROIs.
     pub load_rois: bool,
+    /// Whether spectrogram XLSX export includes full per-row spectrum channel data.
     pub export_spectrum_data: bool,
 
-    // User feedback
     status_message: Option<(String, bool)>,
 
-    // Modals
     pending_delete: Option<PendingDelete>,
     edit_spectrum: Option<EditSpectrumState>,
     edit_spectrogram: Option<EditSpectrogramState>,
@@ -75,6 +71,7 @@ pub struct DataLibraryWindow {
     edit_instrument: Option<EditInstrumentState>,
     export_slot: PendingFileSlot<Option<PathBuf>>,
     pending_export: Option<PendingExport>,
+    /// Outbound UI actions and core commands queued by load/delete/edit actions.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -109,10 +106,6 @@ struct EditSpectrumState {
     remark: String,
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy)]
 enum FooterEvent {
     Delete,
@@ -138,10 +131,6 @@ pub(super) enum GenericInstrCol {
     Resolution,
     Efficiency,
 }
-
-// ---------------------------------------------------------------------------
-// Modals State
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 enum PendingDelete {
@@ -172,10 +161,14 @@ enum PendingExport {
     },
 }
 
+/// Library entry triggered for immediate loading via double-click.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickLoad {
+    /// Load a spectrum XML file into the spectrum workspace.
     Spectrum(PathBuf),
+    /// Open a spectrogram SQLite database in the spectrogram screen.
     Spectrogram(PathBuf),
+    /// Load an ROI XML file into the active spectrum view.
     Roi(PathBuf),
 }
 
@@ -194,10 +187,6 @@ pub(super) enum SpectrogramLibCol {
     Duration,
     Instrument,
 }
-
-// ---------------------------------------------------------------------------
-// DataLibraryWindow
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SpectrumLibCol {
@@ -494,6 +483,7 @@ impl DataLibraryWindow {
             }
         }
     }
+    /// Returns `true` if any deletion confirmation or metadata edit modal is open.
     #[must_use]
     pub const fn has_open_modal(&self) -> bool {
         self.pending_delete.is_some()
@@ -621,6 +611,7 @@ impl DataLibraryWindow {
         }
     }
 
+    /// Creates a new Data Library panel positioned on the Spectrum Library tab.
     pub fn new() -> Self {
         Self {
             active_tab: DataLibraryTab::Spectrum,
@@ -649,9 +640,13 @@ impl DataLibraryWindow {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
+
+    /// Marks the library file index for refresh on the next frame.
     pub const fn open(&mut self) {
         self.needs_refresh = true;
     }
+
+    /// Switches to the library tab at index `tab` (`0..=4`) and flags a refresh.
     pub const fn open_tab(&mut self, tab: usize) {
         self.needs_refresh = true;
         self.active_tab = match tab {
@@ -903,6 +898,8 @@ impl DataLibraryWindow {
         )
     }
 
+    /// Renders the library tab strip and active table, returning a [`QuickLoad`]
+    /// target if the user double-clicks a row.
     pub fn render_tabs_table(
         &mut self,
         ui: &mut egui::Ui,

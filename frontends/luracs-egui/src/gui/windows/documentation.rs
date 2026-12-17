@@ -1,6 +1,5 @@
-//! Documentation and Bibliography windows.
-//!
-//! Ported from `luracs/gui/windows/documentation_windows.py`.
+//! Resizable Markdown viewer windows for user documentation and the nuclear
+//! data bibliography.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +10,9 @@ use walkdir::WalkDir;
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 
+/// Resizable Markdown viewer window displaying the nuclear data bibliography.
 pub struct BibliographyWindow {
+    /// Whether the bibliography window is currently open.
     pub open: bool,
     cached_content: String,
     loaded_path: Option<PathBuf>,
@@ -24,7 +25,9 @@ struct DocEntry {
     path: PathBuf,
 }
 
+/// Resizable Markdown browser window listing documentation pages in a sidebar.
 pub struct DocumentationWindow {
+    /// Whether the documentation window is currently open.
     pub open: bool,
     entries: Vec<DocEntry>,
     selected_idx: usize,
@@ -67,6 +70,7 @@ impl BibliographyWindow {
             .unwrap_or_else(|e| format!("Could not load {}: {e}", md_path.display()));
     }
 
+    /// Creates a closed bibliography viewer window.
     pub fn new() -> Self {
         Self {
             open: false,
@@ -75,9 +79,13 @@ impl BibliographyWindow {
             md_cache: CommonMarkCache::default(),
         }
     }
+
+    /// Opens the bibliography viewer window.
     pub const fn open(&mut self) {
         self.open = true;
     }
+
+    /// Renders the bibliography window when open, lazily loading `md_path`.
     pub fn render(&mut self, ui: &egui::Ui, md_path: &Path) {
         if !self.open {
             return;
@@ -145,6 +153,7 @@ impl DocumentationWindow {
             .unwrap_or_else(|| "Documentation file not found.".to_string());
     }
 
+    /// Creates a closed documentation browser window.
     pub fn new() -> Self {
         Self {
             open: false,
@@ -155,9 +164,13 @@ impl DocumentationWindow {
             md_cache: CommonMarkCache::default(),
         }
     }
+
+    /// Opens the documentation browser window.
     pub const fn open(&mut self) {
         self.open = true;
     }
+
+    /// Renders the documentation browser when open, indexing `.md` files under `doc_dir`.
     pub fn render(&mut self, ui: &egui::Ui, doc_dir: &Path) {
         if !self.open {
             return;

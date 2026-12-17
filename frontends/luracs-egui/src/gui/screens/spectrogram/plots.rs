@@ -1,3 +1,5 @@
+//! Bar-spectrum and waterfall-image plot rendering for [`SpectrogramScreen`].
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -202,17 +204,17 @@ impl SpectrogramScreen {
         let padded_rows = padded_waterfall_rows(n_rows, channels, plot_size_f64);
         let pad_rows = padded_rows - n_rows;
         let y_len = padded_rows as f64;
-        // Non-inverted Y (`y = y_len` at top, `y = 0` at bottom) so rsplot's pan
-        // direction matches the cursor. Reversed-row index `rev` (0 = newest) maps
-        // to plot Y via `y_plot = y_len - rev`.
+        // INVARIANT: non-inverted Y (`y = y_len` at top, `y = 0` at bottom) keeps
+        // rsplot's pan direction matching the cursor. Reversed-row index `rev`
+        // (`0` = newest) maps to plot Y via `y_plot = y_len - rev`.
         let rev_to_y = |rev: f64| y_len - rev;
         let y_to_rev = |y: f64| y_len - y;
 
-        // Upload the spectrogram 2D colormapped image when the data, padding, or LUT changes.
-        // `image.wgsl` places texture row 0 at `origin.1` (bottom) and row `padded_rows - 1`
-        // at `origin.1 + padded_rows` (top), so zero-padding rows `0..pad_rows` and storing
-        // oldest-first real spectra in `pad_rows..padded_rows` at `origin.1 = 0.0` pins the
-        // newest spectrum at the top (`y = y_len`) and pads the bottom seamlessly.
+        // INVARIANT: `image.wgsl` places texture row 0 at `origin.1` (bottom)
+        // and row `padded_rows - 1` at `origin.1 + padded_rows` (top). Zero-padding
+        // rows `0..pad_rows` and writing oldest-first real spectra into
+        // `pad_rows..padded_rows` at `origin.1 = 0.0` pins the newest spectrum at
+        // the top (`y = y_len`) and pads the bottom seamlessly.
         let current_key = Arc::as_ptr(p) as usize;
         let data_changed = self.last_image_key != Some(current_key);
         let pad_changed = self.last_padded_rows != Some(padded_rows);
@@ -460,7 +462,8 @@ impl SpectrogramScreen {
             }
         }
 
-        // Translucent shaded band between the two time-selector lines (Python: LinearRegionItem).
+        // NOTE: `blocked_y_pixels` records the screen-Y positions of the two
+        // draggable time-selector handles so ROI hit-testing yields to them.
         let mut blocked_y_pixels = Vec::new();
         if self.time_selector_enabled {
             let y0 = rev_to_y(

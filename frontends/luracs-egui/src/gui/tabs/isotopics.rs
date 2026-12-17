@@ -1,23 +1,6 @@
-//! Isotopics tab: nuclide browser, emission viewer, peak search.
-//!
-//! Port of `luracs/gui/tabs/isotopics.py`. The Qt `NuclideListItem` /
-//! `ColorCellWidget` pair collapses into a per-frame `render_row`; the
-//! `sigViewCheckChanged` signal becomes a direct
-//! `NuclideLibrary::track_selected_nuclide` call. The `SpectrumDebugViewWidget`
-//! (three plots with peak markers) becomes a `ViewportShell::Resizable`
-//! rendered from the tab's own `DebugViewState`.
-//!
-//! ## Deviations
-//!
-//! - No `Calculator.run` — `find_peaks_with_config` is called inline. Add a
-//!   `thread` + `channel` around it if you ever hit a spectra large enough to
-//!   stall the frame.
-//! - No per-nuclide color dialog ("Auto Set Emissions" now finds a nuclide's
-//!   emissions directly from the spectrum rather than via the info pane).
-//! - Debug view draws peak left/center/right as three differently-coloured
-//!   vertical markers instead of `symbol="o"` scatter dots. Same information.
-//! - `decay_mode` is displayed as its raw string (e.g. `"(B-)"`) rather than
-//!   Unicode-folded to `"β-"`. One `replace` if you want the folding back.
+//! Isotopics tab providing a fuzzy-searchable nuclide and decay-chain browser,
+//! nuclear data info viewer, automated peak search, and a 3-pane derivative
+//! diagnostic view.
 
 use std::collections::HashMap;
 
@@ -44,17 +27,10 @@ const MAX_MANUAL_WINDOW: usize = 1001;
 const MIN_MANUAL_WINDOW: usize = 5;
 const ROW_HEIGHT: f32 = 22.0;
 
-// ===========================================================================
-// Peak-search input helpers
-// ===========================================================================
-
 /// Allowed range of the sensitivity (σ) control.
 const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
 
-// ===========================================================================
-// Debug view
-// ===========================================================================
-
+/// State for the 3-pane peak-search derivative/SNR diagnostic panel.
 pub struct DebugViewState {
     spectrum_plot: Option<Plot1D>,
     d1_plot: Option<Plot1D>,
@@ -67,8 +43,9 @@ pub struct DebugViewState {
     last_plot_rects: [egui::Rect; 3],
 }
 
+/// Nuclide browser, emission details viewer, and peak-search tab.
 pub struct IsotopicsTab {
-    /// Search filter (fuzzy finder + element + keV energy search).
+    /// Search query supporting fuzzy nuclide/element names and keV energy search.
     pub filter: String,
     last_filter: String,
     /// Active structured filter options applied live to the nuclide list.
@@ -83,24 +60,25 @@ pub struct IsotopicsTab {
     cached_info_id: Option<NuclideId>,
     cached_info_text: String,
 
-    /// Per-nuclide line color, persists across frames and survives
-    /// deselect/reselect.
+    /// Per-nuclide line color, persisted across frames and deselect/reselect cycles.
     pub nuclide_colors: HashMap<NuclideId, Color32>,
-    /// Per-decay-chain "all members selected" state.
+    /// Per-decay-chain "all members selected" checkbox state.
     pub chain_checked: HashMap<String, bool>,
 
-    /// Spectrum the peak finder operates on. `None` means "first available".
+    /// Target spectrum name for peak search (`None` selects the first available).
     pub search_spectrum: Option<String>,
     /// Detection threshold in σ (`PeakFinderConfig::sensitivity_sigma`).
     pub sensitivity_sigma: f64,
-    /// Attempt to split broadened two-peak blends.
+    /// Whether to attempt splitting broadened two-peak blends.
     pub split_blends: bool,
-    /// Use a fixed Savitzky-Golay window instead of automatic multi-scale.
+    /// Whether to use a fixed Savitzky-Golay window instead of multi-scale search.
     pub manual_window_enabled: bool,
-    /// Channels in the manual Savitzky-Golay window (odd, ≥ 5).
+    /// Channel count for the manual Savitzky-Golay window (odd, ≥ 5).
     pub search_window_length: usize,
 
+    /// State for the dockable 3-pane peak-search derivatives diagnostic view.
     pub debug: DebugViewState,
+    /// Outbound UI actions and core commands queued during tab interaction.
     pub gui_actions: crate::gui::GuiActionQueue,
     #[cfg(test)]
     last_left_pane_rect: egui::Rect,
@@ -108,41 +86,58 @@ pub struct IsotopicsTab {
     last_filter_popover_rect: egui::Rect,
 }
 
+/// Minimum half-life threshold for filtering the nuclide browser list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum MinHalfLifeFilter {
+    /// Do not filter by half-life.
     #[default]
     Any,
+    /// Half-life ≥ 1 second.
     OneSecond,
+    /// Half-life ≥ 1 minute.
     OneMinute,
+    /// Half-life ≥ 1 hour.
     OneHour,
+    /// Half-life ≥ 1 day.
     OneDay,
+    /// Half-life ≥ 1 year.
     OneYear,
 }
 
+/// Structured filter criteria applied to the nuclide and decay-chain browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NuclideFilterOptions {
+    /// Nuclear data evaluation source filter.
     pub source: SourceFilter,
+    /// Required emitted radiation kind filter.
     pub radiation: RadiationFilter,
+    /// Minimum half-life threshold.
     pub min_half_life: MinHalfLifeFilter,
+    /// Whether metastable nuclear isomers are included.
     pub include_isomers: bool,
+    /// Whether decay-chain group rows are included.
     pub include_chains: bool,
+    /// Whether nuclides with zero tabulated emissions are hidden.
     pub hide_no_emissions: bool,
 }
 
+/// Radiation-type filter for the nuclide browser list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RadiationFilter {
+    /// Include all nuclides regardless of emission type.
     #[default]
     All,
+    /// Include nuclides with gamma or X-ray photon emissions.
     Photons,
+    /// Include nuclides with gamma emissions.
     Gamma,
+    /// Include nuclides with X-ray emissions.
     XRay,
+    /// Include nuclides with alpha emissions.
     Alpha,
+    /// Include nuclides with beta-minus or beta-plus emissions.
     Beta,
 }
-
-// ===========================================================================
-// Tab state
-// ===========================================================================
 
 #[derive(Clone, Debug)]
 enum RowItem {
@@ -167,15 +162,15 @@ enum RowItem {
     },
 }
 
-// ===========================================================================
-// Filter menu options
-// ===========================================================================
-
+/// Nuclear data source filter for the nuclide browser list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SourceFilter {
+    /// Include all loaded nuclides across all datasets.
     #[default]
     All,
+    /// Include only LNHB/DDEP evaluated nuclides.
     DdepOnly,
+    /// Include DDEP and ENSDF evaluated nuclides with emissions.
     EnsdfWithEmissions,
 }
 
@@ -440,23 +435,11 @@ fn format_nuclide_info(n: NuclideView<'_>) -> String {
     out
 }
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
 fn nuclide_display_name(nuclide: NuclideView<'_>) -> String {
     nuclide.id().to_name()
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
-
-// ===========================================================================
-// Fuzzy finder & energy search
-// ===========================================================================
-
-/// Parse an energy query into `(energy_kev, half_width_kev)`.
+/// Parses an energy query into `(energy_kev, half_width_kev)`.
 ///
 /// Matches:
 /// - Explicit prefix: `@661.7`, `~662`, `@59.5`
@@ -783,6 +766,8 @@ impl IsotopicsTab {
         self.filter_menu_open
     }
 
+    /// Creates a new isotopics tab with default peak-search parameters and
+    /// optional GPU-backed derivative diagnostic plots.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self {
             filter: String::new(),
@@ -810,6 +795,7 @@ impl IsotopicsTab {
         }
     }
 
+    /// Renders the 3-pane isotopics tab (nuclide list, details, and peak search).
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -1491,6 +1477,7 @@ impl IsotopicsTab {
         }
     }
 
+    /// Applies updated plot theme colors to the 3-pane derivative diagnostic plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(p) = &mut self.debug.spectrum_plot {
             colors.apply_to(p);
@@ -1600,6 +1587,7 @@ impl MinHalfLifeFilter {
 }
 
 impl NuclideFilterOptions {
+    /// Returns `true` if any filter option differs from [`Self::default`].
     pub fn is_active(&self) -> bool {
         *self != Self::default()
     }

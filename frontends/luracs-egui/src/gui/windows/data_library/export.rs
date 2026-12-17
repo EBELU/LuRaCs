@@ -1,3 +1,6 @@
+//! Asynchronous file-dialog export helpers (XML, CSV, XLSX, and SQLite DB)
+//! for [`DataLibraryWindow`].
+
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -122,6 +125,8 @@ fn run_spectrum_export<E: std::fmt::Display>(
 }
 
 impl DataLibraryWindow {
+    /// Polls the background export file-dialog slot and runs the pending export
+    /// once a destination path or directory has been chosen.
     pub fn poll_export(&mut self) {
         let Some(Some(dest)) = self.export_slot.take_ready() else {
             return;

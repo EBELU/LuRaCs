@@ -1,4 +1,4 @@
-//! [`luracs_ui_kit::dock::DockTabViewer`] bridging [`PanelId`] tabs to LuRaCs screens and dock panels.
+//! [`luracs_ui_kit::dock::DockTabViewer`] bridging [`PanelId`] tabs to `LuRaCs` screens and dock panels.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,57 +23,93 @@ use super::{InspectorContext, PanelId, SelectionContext, render_inspector};
 /// Per-frame modal interaction state forwarded into [`WorkbenchTabViewer`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DockModalState {
+    /// `true` when a root-viewport modal or foreground overlay (Command Palette / Connections Hub) is open.
     pub root_modal_open: bool,
+    /// Panel that currently owns an active in-panel `ModalShell`, if any.
     pub active_modal_panel: Option<PanelId>,
 }
 
-/// [`DockTabViewer`] rendering all LuRaCs workbench panels.
+/// [`DockTabViewer`] rendering all `LuRaCs` workbench panels.
 pub struct WorkbenchTabViewer<'a> {
+    /// Core managers, settings, theme registry, and log buffer.
     pub core: &'a AppCore,
+    /// Shared `wgpu` render state for retained `rsplot` plot widgets.
     pub render_state: Option<&'a RenderState>,
+    /// Root-viewport modal stack shared with screens and tabs.
     pub modal_stack: &'a mut Vec<Modal>,
 
+    /// Primary 1D spectrum screen state.
     pub spectrum_screen: &'a mut SpectrumScreen,
+    /// 2D spectrogram waterfall screen state.
     pub spectrogram_screen: &'a mut SpectrogramScreen,
+    /// Geospatial map screen state.
     pub map_screen: &'a mut MapScreen,
+    /// Guided timed-measurement screen state.
     pub measure_screen: &'a mut MeasureScreen,
 
+    /// Spectrum metadata summary tab state.
     pub spectrum_info_tab: &'a mut SpectrumInfoTab,
+    /// Spectrum ROIs table tab state.
     pub spectrum_roi_tab: &'a mut SpectrumRoisTab,
+    /// Spectrogram ROIs table tab state.
     pub spectrogram_roi_tab: &'a mut SpectrogramRoisTab,
+    /// Real-time CPS and dose-rate strip-chart tab state.
     pub real_time_values_tab: &'a mut RealTimeValuesTab,
+    /// Connected detectors telemetry tab state.
     pub devices_tab: &'a mut DetectorsTab,
+    /// Nuclide identification and derivatives tab state.
     pub isotopics_tab: &'a mut IsotopicsTab,
+    /// Interactive command console tab state.
     pub console_tab: &'a mut ConsoleTab,
+    /// Application log viewer tab state.
     pub log_tab: &'a mut SystemLogTab,
 
+    /// Dockable Data Library panel state.
     pub data_library: &'a mut DataLibraryWindow,
+    /// Dockable Energy Calibration panel state.
     pub calibration_window: &'a mut CalibrationWindow,
+    /// Dockable Energy Resolution panel state.
     pub resolution_window: &'a mut ResolutionWindow,
+    /// Dockable Efficiency Calibration panel state.
     pub efficiency_window: &'a mut EfficiencyWindow,
+    /// Dockable Spectrum Deconvolution panel state.
     pub deconvolution_window: &'a mut DeconvolutionWindow,
+    /// Dockable Peak Features panel state.
     pub peak_features_window: &'a mut PeakFeaturesWindow,
 
+    /// Latest immutable spectrogram payloads keyed by logger name.
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
+    /// Whether the Real-Time Values chart displays running mean lines.
     pub view_realtime_avg_line: bool,
+    /// Whether the Spectrogram ROIs table uses compact row layout.
     pub view_spectrogram_rois_compact: bool,
 
+    /// `true` when the active workspace preset is locked (disables tab closing).
     pub locked: bool,
+    /// Per-frame modal blocking state gating sibling panels.
     pub modals: DockModalState,
+    /// Current selection context rendered by [`PanelId::Inspector`].
     pub selection: &'a SelectionContext,
+    /// Actions emitted by [`PanelId::Inspector`] during this frame.
     pub inspector_actions: Vec<GuiAction>,
+    /// Panels whose in-body footer `Close` button was clicked this frame.
     pub close_requested_panels: Vec<PanelId>,
+    /// Recorded rendered screen rects per [`PanelId`] for layout diagnostics and tests.
     pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
 }
 
 impl DockModalState {
+    /// Returns `true` if either a root modal/overlay or an in-panel modal is open.
     #[must_use]
     pub const fn any_open(self) -> bool {
         self.root_modal_open || self.active_modal_panel.is_some()
     }
 
+    /// Returns `true` if `panel` must be disabled because a root modal or another panel's modal is open.
     #[must_use]
     pub fn is_panel_blocked(self, panel: PanelId) -> bool {
+        // INVARIANT: The panel that owns `active_modal_panel` stays enabled so
+        // its own `ModalShell` remains interactive, while all sibling panels are disabled.
         self.root_modal_open
             || self
                 .active_modal_panel

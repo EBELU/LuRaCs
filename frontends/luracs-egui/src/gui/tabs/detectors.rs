@@ -1,7 +1,5 @@
-//! Detectors bottom tab: connected detectors table with live status and
-//! per-device acquisition / disconnect actions.
-//!
-//! Ported from `luracs/gui/tabs/devices_tab.py`.
+//! Detectors bottom tab displaying connected detectors, live telemetry, and
+//! per-device acquisition and disconnect actions.
 
 use std::collections::HashMap;
 
@@ -30,14 +28,17 @@ struct DetectorRowState {
     status: Option<WrappedStatusPackage>,
 }
 
+/// Sortable table of connected detectors with live status badges and device actions.
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
     sort: SortState<DetectorCol>,
     selected_device: Option<String>,
+    /// Outbound UI actions and device commands queued from row interactions.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
 impl DetectorsTab {
+    /// Returns the cached connection state and latest status packet for `name`.
     #[must_use]
     pub fn device_telemetry(
         &self,
@@ -48,6 +49,7 @@ impl DetectorsTab {
             .map_or((None, None), |r| (r.state, r.status.as_ref()))
     }
 
+    /// Creates an empty detectors tab sorted by detector name ascending.
     pub fn new() -> Self {
         Self {
             rows: HashMap::new(),
@@ -57,10 +59,12 @@ impl DetectorsTab {
         }
     }
 
+    /// Marks `name` as [`DeviceState::Connected`] in the telemetry table.
     pub fn on_device_connected(&mut self, name: &str) {
         self.rows.entry(name.to_string()).or_default().state = Some(DeviceState::Connected);
     }
 
+    /// Removes `name` from the telemetry table and clears selection if it was selected.
     pub fn on_device_removed(&mut self, name: &str) {
         self.rows.remove(name);
         if self.selected_device.as_deref() == Some(name) {
@@ -68,14 +72,17 @@ impl DetectorsTab {
         }
     }
 
+    /// Ensures a telemetry row exists for a newly wrapped detector `name`.
     pub fn on_device_wrapped(&mut self, name: &str) {
         self.rows.entry(name.to_string()).or_default();
     }
 
+    /// Updates the cached [`DeviceState`] for detector `name`.
     pub fn on_state_updated(&mut self, name: &str, state: DeviceState) {
         self.rows.entry(name.to_string()).or_default().state = Some(state);
     }
 
+    /// Updates the cached status packet (and state, if present) for detector `name`.
     pub fn on_status_updated(&mut self, name: &str, status: &WrappedStatusPackage) {
         let entry = self.rows.entry(name.to_string()).or_default();
         if let Some(st) = status.device_state {
@@ -84,6 +91,7 @@ impl DetectorsTab {
         entry.status = Some(status.clone());
     }
 
+    /// Renders the sortable connected-detectors table and per-device action menus.
     pub fn render(&mut self, ui: &mut egui::Ui, run_manager: &RunManager) {
         let mut names = run_manager.list_devices();
 
@@ -279,12 +287,14 @@ impl DetectorsTab {
         }
     }
 
+    /// Returns the currently selected detector name, if any.
     #[cfg(test)]
     #[must_use]
     pub fn selected_device(&self) -> Option<&str> {
         self.selected_device.as_deref()
     }
 
+    /// Synchronizes the highlighted detector row with the workbench selection.
     pub fn set_selected_device(&mut self, name: Option<&str>) {
         if self.selected_device.as_deref() != name {
             self.selected_device = name.map(str::to_owned);

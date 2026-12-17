@@ -1,3 +1,5 @@
+//! Reusable `egui` and `rsplot` widgets: plots, legends, ROI overlays, menus, tables, modals, and async file pickers.
+
 mod file_dialog;
 pub mod form_grid;
 pub mod menu_bar;

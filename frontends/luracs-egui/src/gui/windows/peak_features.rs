@@ -1,10 +1,6 @@
-//! Peak Features calculator dialog.
-//!
-//! Computes Backscatter, Compton Edge, Photopeak, 1st Escape Peak, and
-//! 2nd Escape Peak energies for a given photopeak energy in keV, and draws
-//! or removes the corresponding vertical feature lines on `SpectrumScreen`.
-//!
-//! Ported from `luracs/gui/dialogs/calc_peak_features.py`.
+//! Peak Features calculator panel computing Backscatter, Compton Edge,
+//! Photopeak, and 1st/2nd Escape Peak energies and broadcasting vertical
+//! reference lines to [`SpectrumScreen`].
 
 use eframe::egui::{self, Color32};
 
@@ -16,21 +12,30 @@ const ELECTRON_REST_MASS_KEV: f64 = 511.0;
 
 const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
 
+/// Single calculated gamma-ray interaction feature row.
 #[derive(Debug, Clone)]
 pub struct PeakFeatureRow {
+    /// Feature display name (e.g., `"Compton Edge"`).
     pub label: &'static str,
+    /// Whether this feature's vertical reference line should be shown on plots.
     pub enabled: bool,
+    /// Computed feature energy in keV (`None` when below physical threshold, e.g., escape peaks < 1022 keV).
     pub energy_kev: Option<f64>,
+    /// Line color used when displaying this feature on spectrum plots.
     pub color: Color32,
 }
 
+/// Dockable panel computing gamma-ray peak features from an input photopeak energy.
 #[derive(Debug, Clone)]
 pub struct PeakFeaturesWindow {
+    /// Input photopeak energy in keV (`0..=10_000`).
     pub input_energy: f64,
+    /// Calculated feature rows: Backscatter, Compton Edge, Photopeak, 1st Escape, 2nd Escape.
     pub rows: [PeakFeatureRow; 5],
 }
 
 impl PeakFeaturesWindow {
+    /// Broadcasts all enabled feature lines to `spectrum_screen`.
     #[allow(dead_code)]
     pub fn apply(&self, spectrum_screen: &mut SpectrumScreen) {
         self.apply_with(&mut |label, enabled, val, color| {
@@ -38,6 +43,7 @@ impl PeakFeaturesWindow {
         });
     }
 
+    /// Invokes `set_line` for each feature row, disabling rows with no valid energy.
     pub fn apply_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
         for row in &self.rows {
             if let Some(val) = row.energy_kev
@@ -50,6 +56,8 @@ impl PeakFeaturesWindow {
         }
     }
 
+    /// Recomputes Backscatter, Compton Edge, Photopeak, and Escape Peak energies
+    /// from [`Self::input_energy`].
     pub fn calculate(&mut self) {
         let photopeak = self.input_energy.clamp(0.0, 10_000.0);
         let backscatter = photopeak / (1.0 + 2.0 * photopeak / ELECTRON_REST_MASS_KEV);
@@ -70,6 +78,7 @@ impl PeakFeaturesWindow {
         self.rows[4].energy_kev = second_escape;
     }
 
+    /// Removes all peak-feature reference lines from `spectrum_screen`.
     #[allow(dead_code)]
     pub fn clear_lines(&self, spectrum_screen: &mut SpectrumScreen) {
         self.clear_lines_with(&mut |label, enabled, val, color| {
@@ -77,12 +86,14 @@ impl PeakFeaturesWindow {
         });
     }
 
+    /// Invokes `set_line` with `enabled = false` for every feature row.
     pub fn clear_lines_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
         for row in &self.rows {
             set_line(row.label, false, 0.0, row.color);
         }
     }
 
+    /// Creates a new peak-features calculator initialized to Cs-137 (661.66 keV).
     #[must_use]
     pub fn new() -> Self {
         let mut win = Self {
@@ -124,6 +135,7 @@ impl PeakFeaturesWindow {
         win
     }
 
+    /// Recalculates feature energies when opening the panel.
     pub fn open(&mut self) {
         self.calculate();
     }
@@ -175,6 +187,8 @@ impl PeakFeaturesWindow {
         })
     }
 
+    /// Renders the peak-features form and footer, forwarding line updates to
+    /// `set_line` and returning `true` when Cancel or OK is clicked.
     pub fn render_contents_with(
         &mut self,
         ui: &mut egui::Ui,

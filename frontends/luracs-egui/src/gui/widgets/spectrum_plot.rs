@@ -1,39 +1,8 @@
-//! Spectrum plot: primary / background / ROI curves, nuclide reference
-//! lines, cursor, feature lines.
+//! Interactive 1D gamma-spectrum plot built on retained `rsplot::Plot1D`.
 //!
-//! Port of `luracs.gui.spectrum_plot.SpectrumPlot` targeting **rsplot 0.6.1**.
-//!
-//! ## rsplot integration (verified against docs.rs 0.6.1)
-//!
-//! * `Plot1D::new(&RenderState, u64)` — one per plot; the second arg is a
-//!   unique widget id. In tabbed mode each tab uses `plot_id_from(name)`.
-//! * `plot.clear()` every frame, then re-add curves / markers. This mirrors
-//!   Python's `plot_widget.clear()` on every `_redraw()`. With
-//!   `set_auto_reset_zoom(false)` the axis limits survive across frames, so
-//!   user pan/zoom is preserved.
-//! * Log axis: `plot.set_y_log(true/false)`. The x/y data stays linear;
-//!   rsplot labels and scales the axis.
-//! * Solid curves: `plot.add_curve_with_legend(&x, &y, color, "legend")`.
-//! * Dashed curves (ROI linear background): `add_curve` then
-//!   `update_curve_spec(handle, CurveSpec::new(...).with line_style =
-//!   LineStyle::Dashed)`.
-//! * Markers: `plot.add_marker_data(&Marker::vline(x).with_line_style(...))`
-//!   for nuclide / feature / cursor vertical lines.
-//! * Pointer position: `response.transform.pixel_to_data(pos)` after
-//!   `plot.show(ui)`.
-//!
-//! * **Fill-under-line**: works in both linear and log mode. In log mode,
-//!   `spec.baseline` is set to the positive log floor (`y_bottom > 0.0`) and
-//!   non-positive fill vertices are clamped to `y_bottom` so `fill.wgsl` never
-//!   evaluates `log(0.0)`.
-//! ## Bugs fixed vs Python
-//!
-//! * **CPS desync**: returning from Overlay/Subtract to None used to leave
-//!   `cps = true` forever. We remember `user_cps_pref` and restore it.
-//! * **Cursor crash**: `parent_nuclide + "..."` raised on `None`. We branch
-//!   on `Option`.
-//! * **Dead guard** removed: `live_time is not None`.
-//!
+//! Renders foreground/background histograms, fitted ROI Gaussian + continuum
+//! curves, selected-nuclide and cursor emission reference lines, feature lines,
+//! interactive ROI bands, and an in-plot legend in combined mode.
 
 use std::collections::HashMap;
 
@@ -62,21 +31,17 @@ use luracs_domain::RoiViewState;
 /// Filters out sub-pixel (`< 0.5%` height) weak lines on heavy decay chains.
 const MIN_MARKER_INTENSITY_PERCENT: f64 = 0.5;
 
-// ===========================================================================
-// Mode
-// ===========================================================================
-
+/// Background spectrum rendering mode for [`SpectrumPlotState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BkgDisplayMode {
+    /// Displays foreground spectra only.
     #[default]
     None,
+    /// Overlays each spectrum's background trace alongside the foreground (forces CPS mode).
     Overlay,
+    /// Displays background-subtracted spectra and fits ROIs against subtracted counts (forces CPS mode).
     Subtract,
 }
-
-// ===========================================================================
-// Curve data (library-agnostic)
-// ===========================================================================
 
 #[derive(Clone)]
 struct CurveData {
@@ -90,19 +55,14 @@ struct CurveData {
     legend: Option<String>,
 }
 
-// ===========================================================================
-// Feature lines
-// ===========================================================================
-
+/// Vertical reference line marking a computed spectral feature (e.g. Compton edge, escape peak).
 #[derive(Debug, Clone)]
 pub struct FeatureLine {
+    /// Energy coordinate in `keV`.
     pub value: f64,
+    /// Line stroke color.
     pub color: Color32,
 }
-
-// ---------------------------------------------------------------------------
-// Markers
-// ---------------------------------------------------------------------------
 
 struct MarkerData {
     x: f64,
@@ -112,56 +72,54 @@ struct MarkerData {
     line_height: Option<f32>, // None = full height; Some(h) = fraction of plot height
 }
 
-// ---------------------------------------------------------------------------
-// ROI curves
-// ---------------------------------------------------------------------------
-
 struct RoiCurveGroup {
     gaussian: CurveData,
     linear: Option<CurveData>,
 }
 
-// ===========================================================================
-// State
-// ===========================================================================
-
+/// Retained UI and viewport state for a single 1D gamma-spectrum plot instance.
 pub struct SpectrumPlotState {
-    /// Retained rsplot widget (owns wgpu resources for this plot).
+    /// Retained `rsplot` widget owning `wgpu` resources for this plot.
     plot: Option<Plot1D>,
 
-    // View toggles
+    /// Whether the Y-axis uses a base-10 logarithmic scale.
     pub log: bool,
+    /// Whether Y values are normalized to counts per second (`counts/s`).
     pub cps: bool,
-    /// Remembered cps preference while Overlay/Subtract force cps = true.
+    /// Remembered user CPS preference restored when leaving `Overlay`/`Subtract` mode.
     pub user_cps_pref: bool,
+    /// Active background rendering mode (`None`, `Overlay`, or `Subtract`).
     pub bkg_mode: BkgDisplayMode,
+    /// Whether the interactive nuclide-matching cursor line is active.
     pub cursor_enabled: bool,
+    /// When `true`, X-axis pan/zoom automatically refits Y to the visible data window.
     pub y_axis_locked: bool,
 
-    /// `Some(name)` in tabbed mode; `None` in combined mode.
+    /// `Some(name)` in tabbed mode (single spectrum); `None` in combined mode.
     pub owned_spectrum: Option<String>,
 
-    // View bounds (read back from the plot each frame)
+    /// Current visible X-axis range `(min_kev, max_kev)` read back from `rsplot`.
     pub x_range: (f64, f64),
+    /// Current visible Y-axis range `(min_y, max_y)` read back from `rsplot`.
     pub y_range: (f64, f64),
+    /// Upper X-axis bound (`keV`) synchronized from `Settings::plotting.energy_max`.
     pub x_max: f64,
 
-    // Cursor
+    /// Current cursor X coordinate in `keV`.
     pub cursor_x: f64,
+    /// Nuclide matched nearest to `cursor_x`, if any.
     pub cursor_nuclide: Option<NuclideId>,
+    /// Formatted energy, channel, count, and nuclide readout shown in the toolbar.
     pub cursor_info: String,
-    /// Matched nuclide's significant emissions, refreshed each frame while
-    /// the cursor is enabled and the setting is on. `(energy_keV, is_xray, height_fraction)`.
-    /// Drawn as amber vlines so the cursor shows *all* of the matched
-    /// nuclide's peaks, not just the one under the pointer.
+    /// Matched nuclide's significant photon emissions `(energy_kev, is_xray, height_fraction)`.
     pub cursor_emission_lines: Vec<(f64, bool, Option<f32>)>,
 
-    // Feature lines
+    /// Named vertical spectral feature markers drawn on the plot.
     pub feature_lines: HashMap<String, FeatureLine>,
 
-    // When true, the next frame is allowed to auto-fit after rebuilding.
     reset_pending: bool,
 
+    /// Interactive ROI overlay selection, drag, and edit-modal state.
     pub roi_view: RoiViewState,
     last_live_drag_eval: Option<(String, (f64, f64))>,
 }
@@ -192,6 +150,8 @@ fn add_solid_curve(
         return;
     }
 
+    // INVARIANT: In log10 mode, clamp both `baseline` and fill vertices to a
+    // strictly positive floor (`>= 1e-6`) so `rsplot`'s fill shader never evaluates `log10(<= 0.0)`.
     let baseline = rsplot::Baseline::Scalar(if log { y_bottom.max(1e-6) } else { 0.0 });
     let clamped_fill_y = |y: &[f64]| -> Vec<f64> {
         let floor = y_bottom.max(1e-6);
@@ -392,8 +352,7 @@ fn collect_markers(
         }
     }
 
-    // Cursor emission lines — the matched nuclide's emissions, amber.
-    // X-rays dashed; everything else solid (mirrors Python's `update_cursor_lines`).
+    // Cursor emission lines: X-rays dashed, gamma lines solid.
     for &(energy, is_xray, line_height) in &state.cursor_emission_lines {
         markers.push(MarkerData {
             x: energy,
@@ -430,10 +389,6 @@ fn collect_markers(
 
     markers
 }
-
-// ---------------------------------------------------------------------------
-// Primary / background
-// ---------------------------------------------------------------------------
 
 fn collect_primary_curves(
     state: &SpectrumPlotState,
@@ -862,10 +817,7 @@ fn refresh_cursor_state(
     }
 }
 
-// ===========================================================================
-// Render
-// ===========================================================================
-
+/// Renders the spectrum plot toolbar, `rsplot::Plot1D` canvas, ROI overlay, and legend.
 pub fn render(
     ui: &mut egui::Ui,
     state: &mut SpectrumPlotState,
@@ -997,10 +949,6 @@ fn collect_combined_legend_entries(
     entries
 }
 
-// ===========================================================================
-// Toolbar
-// ===========================================================================
-
 fn render_toolbar(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -1099,16 +1047,15 @@ fn roi_bounds_from_view(state: &SpectrumPlotState) -> (f64, f64) {
     )
 }
 
-// ===========================================================================
-// Mode transitions
-// ===========================================================================
-
 fn set_bkg_mode(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
     mode: BkgDisplayMode,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
+    // INVARIANT: Background overlay and subtraction require rate-normalized
+    // `CPS` traces; preserve `user_cps_pref` when entering either mode and
+    // restore it when returning to `BkgDisplayMode::None`.
     match mode {
         BkgDisplayMode::None => {
             state.cps = state.user_cps_pref;
@@ -1219,10 +1166,6 @@ fn sync_bounds_and_cursor(
     refresh_cursor_state(state, spectrum_manager, settings);
 }
 
-// ===========================================================================
-// Cursor text
-// ===========================================================================
-
 fn update_cursor(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -1300,7 +1243,6 @@ fn update_cursor(
         state.cursor_nuclide = None;
     }
 
-    // --- Rebuild the amber emission-lines list (Python: update_cursor_lines) ---
     state.cursor_emission_lines.clear();
     if !settings.temp.spectrum_view_emission_lines_to_cursor {
         return;
@@ -1309,8 +1251,7 @@ fn update_cursor(
         return;
     };
 
-    // Python: annihilation → just the 511 keV line; otherwise every emission
-    // of the matched nuclide.
+    // Annihilation renders only the 511 keV line; nuclide matches render all significant emissions.
     let emissions: Vec<EmissionSummary> = if m.is_annihilation() {
         m.energy_kev
             .as_ref()
@@ -1407,10 +1348,6 @@ fn visible_y_range(
     padded_histogram_y_bounds(y_min, y_max, state.log)
 }
 
-// ===========================================================================
-// Small helpers
-// ===========================================================================
-
 fn with_alpha(c: Color32, a: u8) -> Color32 {
     let [r, g, b, _] = c.to_srgba_unmultiplied();
     Color32::from_rgba_unmultiplied(r, g, b, a)
@@ -1427,6 +1364,7 @@ impl BkgDisplayMode {
 }
 
 impl SpectrumPlotState {
+    /// Creates a tabbed-mode plot bound to a single spectrum `name` with a stable FNV-1a widget ID.
     pub fn for_spectrum(render_state: Option<&RenderState>, name: impl Into<String>) -> Self {
         let name = name.into();
         let id = plot_id_from(&name);
@@ -1435,12 +1373,17 @@ impl SpectrumPlotState {
         s
     }
 
+    /// Creates a combined-mode plot showing all visible spectra.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self::with_id(render_state, 0)
     }
+
+    /// Schedules an axis auto-fit on the next rendered frame.
     pub const fn request_reset(&mut self) {
         self.reset_pending = true;
     }
+
+    /// Re-applies `colors` to the retained `rsplot::Plot1D` widget.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);

@@ -20,34 +20,53 @@ const HUB_MAX_WIDTH: f32 = 620.0;
 /// Active tab inside [`ConnectionsHubState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConnectionTab {
+    /// USB detector discovery and connection tab.
     #[default]
     Usb,
+    /// Bluetooth Low Energy detector scan and connection tab.
     Ble,
+    /// TCP/network detector connection tab.
     Network,
+    /// Serial port GPS discovery and connection tab.
     SerialGps,
+    /// Third-party hardware driver library management tab.
     Drivers,
 }
 
 /// Borrowed state required to render [`ConnectionsHubState::show`].
 pub struct ConnectionsHubContext<'a> {
+    /// USB scanner and selection state.
     pub usb: &'a mut UsbWindow,
+    /// BLE scanner and selection state.
     pub ble: &'a mut BluetoothWindow,
+    /// Network IP/port connection form state.
     pub network: &'a mut NetworkWindow,
+    /// Serial GPS port list and connection form state.
     pub serial_gps: &'a mut SerialGpsWindow,
+    /// Third-party driver library list and delete confirmation state.
     pub drivers: &'a mut DriverLibraryDialog,
+    /// Tokio runtime handle used to spawn asynchronous USB/BLE scans.
     pub runtime_handle: &'a Handle,
+    /// Directory containing installed third-party driver libraries.
     pub drivers_dir: &'a Path,
+    /// Whether a GPS source is currently connected.
     pub gps_connected: bool,
+    /// Recently connected BLE detector names offered as one-click retry buttons.
     pub recent_ble: &'a [String],
+    /// Last-used network detector IP address for pre-filling the Network tab.
     pub last_network_ip: &'a str,
+    /// `true` when a foreground root modal is open above the hub and owns input.
     pub blocked_by_modal: bool,
 }
 
 /// Actions emitted by [`ConnectionsHubState::show`] during a frame.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConnectionsHubOutcome {
+    /// Connection or disconnection command to execute, if any.
     pub connection: Option<ConnectionCommand>,
+    /// Recent Bluetooth device name to retry connecting to, if clicked.
     pub retry_bluetooth: Option<String>,
+    /// `true` when the user clicked `Import Drivers`.
     pub import_drivers: bool,
 }
 
@@ -59,6 +78,7 @@ pub struct ConnectionsHubState {
 }
 
 impl ConnectionTab {
+    /// Ordered list of all 5 Connections Hub tabs.
     pub const ALL: [Self; 5] = [
         Self::Usb,
         Self::Ble,
@@ -67,6 +87,7 @@ impl ConnectionTab {
         Self::Drivers,
     ];
 
+    /// Returns the vector icon representing this tab.
     #[must_use]
     pub const fn icon(self) -> IconId {
         match self {
@@ -78,6 +99,7 @@ impl ConnectionTab {
         }
     }
 
+    /// Returns the human-readable tab label.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -101,20 +123,24 @@ impl std::fmt::Debug for ConnectionsHubContext<'_> {
 }
 
 impl ConnectionsHubState {
+    /// Returns the currently selected [`ConnectionTab`].
     #[must_use]
     pub const fn active_tab(&self) -> ConnectionTab {
         self.active_tab
     }
 
+    /// Closes the Connections Hub overlay.
     pub const fn close(&mut self) {
         self.open = false;
     }
 
+    /// Returns `true` while the Connections Hub overlay is open.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
     }
 
+    /// Creates a closed [`ConnectionsHubState`] defaulting to [`ConnectionTab::Usb`].
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -123,6 +149,7 @@ impl ConnectionsHubState {
         }
     }
 
+    /// Opens the Connections Hub overlay directly on `tab`.
     pub const fn open_tab(&mut self, tab: ConnectionTab) {
         self.active_tab = tab;
         self.open = true;
@@ -153,8 +180,9 @@ impl ConnectionsHubState {
             self.active_tab == ConnectionTab::Drivers && ctx_data.drivers.has_open_modal();
         let interaction_blocked = driver_modal_open || ctx_data.blocked_by_modal;
 
-        // Escape closes the hub UNLESS DriverLibraryDialog's delete confirm modal
-        // or a foreground root ModalShell is open above the hub.
+        // INVARIANT: Escape closes the hub only when neither the Drivers
+        // delete-confirmation modal nor a foreground ROOT `ModalShell` is open
+        // above it, so nested modals always dismiss one layer at a time.
         if !interaction_blocked
             && ui
                 .ctx()
@@ -535,6 +563,7 @@ impl ConnectionsHubState {
         outcome
     }
 
+    /// Toggles the Connections Hub overlay between open and closed states.
     pub const fn toggle(&mut self) {
         self.open = !self.open;
     }

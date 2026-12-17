@@ -9,11 +9,17 @@ pub const ACTIVITY_RAIL_WIDTH: f32 = ToolRail::DEFAULT_WIDTH;
 /// Active/open indicators consumed by [`render_activity_rail`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RailViewState {
+    /// Whether the Data Library dock panel is currently open.
     pub data_library_open: bool,
+    /// Whether the Detectors dock panel is currently open.
     pub detectors_open: bool,
+    /// Whether the floating Documentation window is open.
     pub documentation_open: bool,
+    /// Whether SI Mode is active.
     pub si_mode: bool,
+    /// Whether the floating Settings window is open.
     pub settings_open: bool,
+    /// Whether the active preset is locked (hides the rail completely).
     pub locked: bool,
 }
 

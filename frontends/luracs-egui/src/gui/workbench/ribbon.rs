@@ -15,14 +15,28 @@ use crate::gui::{MenuAction, MenuBarViewState, draw_menu_items, draw_menu_items_
 /// Actions emitted by [`render_menu_bar`] and [`render_options_bar`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RibbonAction {
+    /// Static command ID from `CommandRegistry`.
     Command(&'static str),
+    /// Imports a recently opened file path.
     OpenRecentFile(std::path::PathBuf),
+    /// Retries connecting to a recently paired Bluetooth detector by name.
     RetryBluetooth(String),
+    /// Switches the workbench to the preset with the given ID.
     SelectPreset(String),
+    /// Saves the current dock layout as a new user preset with the given display name.
     SavePresetAs(String),
-    RenameUserPreset { id: String, new_name: String },
+    /// Renames an existing user preset.
+    RenameUserPreset {
+        /// Identifier of the user preset to rename.
+        id: String,
+        /// Trimmed replacement display name.
+        new_name: String,
+    },
+    /// Deletes a user-created preset by ID.
     DeleteUserPreset(String),
+    /// Opens or closes the Connections Hub overlay.
     ToggleConnectionsHub,
+    /// Starts or stops acquisition across all connected detectors.
     ToggleAcquisition,
 }
 
@@ -30,10 +44,15 @@ pub enum RibbonAction {
 /// and command palette highlight).
 #[derive(Debug, Clone)]
 pub struct RibbonState {
+    /// Draft name buffer for the `"New Workspace…"` input inside the workspace switcher menu.
     pub save_as_name: String,
+    /// ID of the user preset currently being renamed inline, if any.
     pub renaming_preset_id: Option<String>,
+    /// Draft name buffer for inline user-preset renaming.
     pub rename_buffer: String,
+    /// Requests keyboard focus on the inline rename `TextEdit` on the next frame.
     pub rename_focus_requested: bool,
+    /// Mirrors whether the Command Palette overlay is open to highlight the search button.
     pub command_palette_open: bool,
     /// Live shortcut hint for `options.command_palette.open` (or `None` when unbound).
     pub palette_shortcut_label: Option<String>,
@@ -42,19 +61,28 @@ pub struct RibbonState {
 /// Live instrument telemetry displayed on the left side of the options bar.
 #[derive(Debug, Clone, Default)]
 pub struct RibbonTelemetry {
+    /// Sorted names of currently connected detectors.
     pub connected_devices: Vec<String>,
+    /// Latest finite count rate (`counts/s`) from the primary connected detector.
     pub cps: Option<f64>,
+    /// Latest finite ambient dose equivalent rate (`uSv/h`) from the primary connected detector.
     pub dose_rate_usv_h: Option<f64>,
+    /// Whether a GPS receiver is currently connected.
     pub gps_connected: bool,
+    /// Whether at least one connected detector is actively acquiring data.
     pub acquiring: bool,
 }
 
 /// Summary fields rendered in the slim bottom status strip.
 #[derive(Debug, Clone, Default)]
 pub struct StatusStripInfo {
+    /// Primary spectrum name and total counts summary.
     pub spectrum_summary: String,
+    /// Calibration status label (`"Calibrated"` or `"Uncalibrated"`).
     pub calibration_status: String,
+    /// Display name of the active workspace preset.
     pub active_layout_name: String,
+    /// Whether the active workspace preset is locked (SI Mode).
     pub locked: bool,
 }
 

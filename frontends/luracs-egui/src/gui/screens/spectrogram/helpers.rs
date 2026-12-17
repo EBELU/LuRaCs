@@ -1,3 +1,6 @@
+//! Pure computation helpers for the spectrogram screen: energy-axis calibration,
+//! square-pixel waterfall geometry, ROI hit-testing, and formatting.
+
 use std::collections::HashMap;
 
 use egui_histogram_lut::HistogramLutState;
@@ -11,11 +14,8 @@ use luracs_numerics::polyval;
 
 use super::{MIN_SG_ROI_WIDTH, ROI_GRAB_PX, SgRoiInteraction};
 
-// ===========================================================================
-// Helpers
-// ===========================================================================
-
-/// Refresh histogram samples and level bounds for the active spectrogram.
+/// Refreshes histogram samples and level bounds for the active spectrogram.
+///
 /// On first load of a spectrogram, starts at zoom-fit + Auto; afterwards
 /// preserves manual zoom/levels and only updates levels while `lut_auto` is on.
 /// Returns `true` when transitioning from uninitialized to initialized.
@@ -97,6 +97,8 @@ pub(super) fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
         let e_last = x_axis[x_axis.len() - 1];
         let step = (e_last - e0) / (x_axis.len() - 1) as f64;
         if step.is_finite() && step > 0.0 {
+            // NOTE: half-bin energy padding (`±0.5 * step`) aligns centered
+            // histogram bars with waterfall image column edges.
             return (
                 0.5f64.mul_add(-step, e0),
                 step,

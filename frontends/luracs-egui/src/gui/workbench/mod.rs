@@ -1,3 +1,5 @@
+//! Craft dockable workbench shell, layout presets, command palette, inspector, and chrome.
+
 pub mod command_palette;
 pub mod connections_hub;
 pub mod inspector;
@@ -26,10 +28,15 @@ pub use viewer::{DockModalState, WorkbenchTabViewer};
 /// Runtime workbench state owning the active [`LayoutStore`] and persistence lifecycle.
 #[derive(Debug, Clone)]
 pub struct WorkbenchState {
+    /// Active and user-saved workspace presets persisted in `layouts.json`.
     pub store: LayoutStore,
+    /// On-disk path to `layouts.json` derived from `persistence_file`.
     pub layouts_path: PathBuf,
+    /// Preset ID remembered before entering locked SI Mode so exiting restores it.
     pub pre_si_preset_id: Option<String>,
+    /// Currently inspected entity driving [`PanelId::Inspector`].
     pub selection: SelectionContext,
+    /// `true` when the dock tree or preset list has unsaved changes.
     pub dirty: bool,
 }
 
@@ -41,17 +48,21 @@ pub fn is_panel_active_in_dock(dock_state: &DockWorkspace<PanelId>, panel: Panel
 }
 
 impl WorkbenchState {
+    /// Returns a reference to the currently active [`WorkspacePreset`].
     #[must_use]
     pub fn active_preset(&self) -> &WorkspacePreset {
         self.store.active_preset()
     }
 
+    /// Returns a mutable reference to the currently active [`WorkspacePreset`].
     pub fn active_preset_mut(&mut self) -> &mut WorkspacePreset {
         self.store.active_preset_mut()
     }
 
     /// Switches to the locked `si_mode` preset, remembering the previous preset ID.
     pub fn enter_si_mode(&mut self) {
+        // INVARIANT: Guard against re-entry so repeated calls never overwrite
+        // `pre_si_preset_id` with `"si_mode"`.
         if self.store.active_preset_id() != "si_mode" {
             self.pre_si_preset_id = Some(self.store.active_preset_id().to_owned());
         }
@@ -75,6 +86,7 @@ impl WorkbenchState {
         self.save_if_dirty();
     }
 
+    /// Returns the first leaf ID in the active dock tree containing any panel in `candidates`.
     #[must_use]
     pub fn find_first_leaf_with_any(&self, candidates: &[PanelId]) -> Option<LeafId> {
         self.store
@@ -110,6 +122,7 @@ impl WorkbenchState {
         }
     }
 
+    /// Returns the currently focused tab's [`PanelId`], if any.
     #[must_use]
     pub fn focused_tab(&self) -> Option<PanelId> {
         self.store.active_preset().dock_state.focused_tab().copied()
@@ -122,11 +135,13 @@ impl WorkbenchState {
         Self::load(layouts_path)
     }
 
+    /// Returns `true` when the active preset is locked (e.g. `si_mode`).
     #[must_use]
     pub fn is_locked(&self) -> bool {
         self.store.active_preset().locked
     }
 
+    /// Returns `true` if `panel` is currently the active tab of its leaf or floating group.
     #[must_use]
     pub fn is_panel_active(&self, panel: PanelId) -> bool {
         self.store
@@ -135,6 +150,7 @@ impl WorkbenchState {
             .is_panel_active(&panel)
     }
 
+    /// Returns `true` if `panel` exists anywhere in the active preset's dock tree.
     #[must_use]
     pub fn is_panel_open(&self, panel: PanelId) -> bool {
         self.store.active_preset().dock_state.is_panel_open(&panel)
@@ -153,6 +169,7 @@ impl WorkbenchState {
         }
     }
 
+    /// Marks the layout store as having unsaved changes.
     pub const fn mark_dirty(&mut self) {
         self.dirty = true;
     }

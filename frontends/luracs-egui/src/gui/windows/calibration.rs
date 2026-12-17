@@ -1,6 +1,5 @@
-//! Polynomial Energy Calibration Window.
-//!
-//! Ported from `luracs/gui/windows/calc_calibration_window.py`.
+//! Polynomial energy calibration panel fitting channel centroids to reference
+//! gamma-ray energies with optional ODR uncertainty weighting.
 
 use crate::gui::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -25,30 +24,40 @@ enum CalRowCol {
     Difference,
 }
 
+/// Single measured-to-reference peak pair in the calibration table.
 #[derive(Debug, Clone)]
 pub struct CalibrationRow {
+    /// Backing ROI tag, or `None` for a manually added calibration point.
     pub tag: Option<String>,
+    /// Whether this point is included in the polynomial fit.
     pub checked: bool,
+    /// Display name of the ROI (or `"—"` for manual points).
     pub roi_name: String,
+    /// Assigned nuclide name, if known.
     pub nuclide: String,
+    /// Measured peak centroid in current X-axis units (channels or keV).
     pub measured: f64,
+    /// 1-sigma uncertainty of `measured`, used for ODR weighting when available.
     pub measured_err: Option<f64>,
+    /// Reference emission energy in keV.
     pub reference: f64,
     last_emission_ref: Option<f64>,
 }
 
+/// Dockable panel for polynomial energy calibration of spectra and instruments.
 pub struct CalibrationWindow {
     sort: SortState<CalRowCol>,
     selected_spectrum: String,
     rows: Vec<CalibrationRow>,
     poly_degree: usize,
-    /// Ascending order `[a0, a1, a2, a3]`, matching Python's `poly_spin_list`.
+    /// Coefficients in ascending degree order (`[a0, a1, a2, a3]`).
     poly_coeffs_asc: [f64; 4],
     ref_channels: Vec<f64>,
     ref_energies: Vec<f64>,
     status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
+    /// Outbound UI actions and core commands queued when assigning calibration.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -185,6 +194,9 @@ impl CalibrationWindow {
         } else {
             None
         };
+        // NOTE: ODR requires finite positive centroid uncertainties for every
+        // selected peak; if any point lacks an error estimate (e.g., manual
+        // points), fall back to unweighted polynomial least squares.
         let use_odr = centroid_sigmas.iter().all(|&s| s.is_finite() && s > 0.0);
 
         match calibrate_x_axis_with_uncertainties(
@@ -241,7 +253,7 @@ impl CalibrationWindow {
             }
         }
     }
-    /// Return coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
+    /// Returns polynomial coefficients in highest-degree-first order (`[a_n, ..., a_0]`).
     #[must_use]
     pub fn coeffs_high_first(&self) -> Vec<f64> {
         self.poly_coeffs_asc[..=self.poly_degree]
@@ -269,6 +281,7 @@ impl CalibrationWindow {
         }
     }
 
+    /// Creates a new calibration panel with an optional GPU-backed preview plot.
     #[must_use]
     pub fn new(render_state: Option<&RenderState>) -> Self {
         let plot = render_state.map(|rs| {
@@ -569,6 +582,7 @@ impl CalibrationWindow {
             }
         });
     }
+    /// Applies updated plot theme colors to the calibration curve preview plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);

@@ -1,7 +1,5 @@
-//! Spectrum Info bottom tab: table of loaded foreground and background spectra
-//! with visibility toggles, colour pickers, and spectrum/background management.
-//!
-//! Ported from `luracs/gui/tabs/spectrum_info_tab.py`.
+//! Spectrum Info bottom tab listing loaded foreground and background spectra
+//! with color pickers, visibility toggles, and management actions.
 
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
@@ -21,8 +19,10 @@ enum SpectrumInfoCol {
     Instrument,
 }
 
+/// Sortable table of loaded foreground and background spectra with per-row actions.
 pub struct SpectrumInfoTab {
     sort: SortState<SpectrumInfoCol>,
+    /// Outbound UI actions and core commands queued from row controls.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -50,6 +50,7 @@ fn format_large_u64(val: u64) -> String {
 }
 
 impl SpectrumInfoTab {
+    /// Creates a new spectrum info tab sorted by spectrum name ascending.
     pub const fn new() -> Self {
         Self {
             sort: SortState::new(SpectrumInfoCol::Spectrum, SortDir::Asc),
@@ -57,6 +58,7 @@ impl SpectrumInfoTab {
         }
     }
 
+    /// Renders the sortable foreground/background spectrum metadata table.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

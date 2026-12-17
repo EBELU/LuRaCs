@@ -1,7 +1,5 @@
-//! Spectrum ROIs bottom tab: table of fitted ROI parameters and counts,
-//! CPS toggle, Clear ROIs, and ROI Info viewer.
-//!
-//! Ported from `luracs/gui/tabs/roi_info_tab.py`.
+//! Spectrum ROIs bottom tab displaying fitted ROI parameters and counts, a CPS
+//! display toggle, CSV export, and a detailed ROI Info viewer modal.
 
 use eframe::egui;
 
@@ -30,12 +28,14 @@ enum RoiTableCol {
     PeakDiff,
 }
 
+/// Sortable table of spectrum ROIs with CPS scaling, CSV export, and an info modal.
 pub struct SpectrumRoisTab {
     cps: bool,
     sort: SortState<RoiTableCol>,
     info_open: bool,
     info_selected_tag: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
+    /// Outbound UI actions and core commands queued from toolbar and row interactions.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
@@ -382,11 +382,13 @@ impl SpectrumRoisTab {
         }
     }
 
+    /// Returns `true` while the ROI Info viewer modal is open.
     #[must_use]
     pub const fn is_modal_open(&self) -> bool {
         self.info_open
     }
 
+    /// Creates a new spectrum ROIs tab sorted by lower energy bound ascending.
     pub const fn new() -> Self {
         Self {
             cps: false,
@@ -398,6 +400,7 @@ impl SpectrumRoisTab {
         }
     }
 
+    /// Renders the ROI toolbar, sortable table, and optional ROI Info modal.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,

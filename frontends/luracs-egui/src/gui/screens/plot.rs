@@ -1,41 +1,9 @@
-//! Container that switches between the single combined plot and a tabbed
-//! view with one plot per spectrum. Port of
-//! `luracs.gui.spectrum_plot_container.SpectrumPlotContainer`.
+//! Spectrum screen switching between a single combined plot and a tabbed
+//! per-spectrum view.
 //!
-//! All actual rendering is in `crate::gui::spectrum_plot::render`, which
-//! uses **rsplot 0.6.1** via `rsplot::Plot1D`. This file only manages:
-//!
-//! - which mode is active (Combined vs Tabbed)
-//! - the collection of `SpectrumPlotState`s (one per spectrum in tabbed mode)
-//! - reconciliation against the current `SpectrumManager::spectrum_registry`
-//! - nuclide → ROI matching
-//! - feature-line broadcast
-//!
-//! ## Structural notes
-//!
-//! - **`render` calls `sync_spectra` internally.** It needs the wgpu
-//!   `RenderState` to construct fresh tab plots anyway, so threading it
-//!   through the render signature is more compact than exposing `sync_spectra`
-//!   as a separate step the caller has to remember.
-//! - **Feature lines are persistent.** The peak-features tool can fire
-//!   `set_feature_line` at any time; we store them on the container so tabs
-//!   created *after* the emission still see the line.
-//! - **Per-frame ROI cleanup.** `sync_spectra` removes ROIs whose
-//!   `owner_spectrum` points at a spectrum that was just dropped. Python did
-//!   this in `remove_tab`, but only on the `spectrumRemoved` signal — which
-//!   silently left orphans on rename. This version handles both paths
-//!   uniformly.
-//!
-//! ## Deliberate deviations
-//!
-//! - **`match_nuclide_to_rois` in combined mode** filters to *all* ROIs
-//!   (Python's version dereferenced `tabs.currentWidget()` unconditionally,
-//!   which would `AttributeError` if no tab was visible — the modal was only
-//!   safely callable from tabbed mode). Matching all ROIs is the intuitive
-//!   behaviour for the combined view.
-//! - **Tab order is alphabetical.** Python used insertion order, which
-//!   depended on the order of `spectrumCreated` signals. We sort names to
-//!   keep the tab strip deterministic across sessions.
+//! All plot rendering is delegated to `crate::gui::spectrum_plot::render`; this
+//! module owns the active [`PlotMode`], per-spectrum [`SpectrumPlotState`]
+//! lifecycle, persistent peak-feature lines, and nuclide-to-ROI matching.
 
 use std::collections::{HashMap, HashSet};
 
@@ -49,54 +17,52 @@ use luracs_core::settings::Settings;
 use luracs_core::theme;
 use luracs_domain::{Emission, Roi, RoiEditDraft};
 
-// ===========================================================================
-// Nuclide match (returned to the caller for the InfoModal)
-// ===========================================================================
-
+/// Single nuclide emission matched to an ROI centroid.
 #[derive(Debug, Clone)]
 pub struct NuclideMatch {
+    /// Display alias of the matched ROI.
     pub alias: String,
+    /// Parent nuclide name (e.g., `"Cs-137"`).
     pub nuclide: String,
+    /// Emission energy in keV.
     pub energy_kev: f64,
+    /// Emission branching intensity in percent (`0..=100`).
     pub intensity_percent: f64,
 }
 
-// ===========================================================================
-// Mode
-// ===========================================================================
-
+/// Display mode for [`SpectrumScreen`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlotMode {
+    /// Overlays all loaded spectra on a single plot.
     #[default]
     Combined,
+    /// Displays one plot per spectrum in a horizontal tab strip.
     Tabbed,
 }
 
-// ===========================================================================
-// SpectrumScreen
-// ===========================================================================
-
+/// Main spectrum plotting screen managing combined and tabbed plot views.
 pub struct SpectrumScreen {
+    /// Currently active display mode.
     pub mode: PlotMode,
 
-    /// Combined-mode plot (all spectra overlaid).
+    /// Combined-mode plot overlaying all spectra.
     pub combined: SpectrumPlotState,
-    /// Tabbed-mode plots, one per spectrum.
+    /// Tabbed-mode plots keyed by spectrum name.
     pub tabs: HashMap<String, SpectrumPlotState>,
-    /// Stable tab order (sorted alphabetically for determinism).
+    /// Stable tab order sorted alphabetically for determinism.
     pub tab_order: Vec<String>,
-    /// Which tab is currently visible in tabbed mode.
+    /// Spectrum name of the currently selected tab in [`PlotMode::Tabbed`].
     pub current_tab: Option<String>,
 
-    /// Persistent feature lines (peak-features gamma tool). Survives tab
-    /// creation: any new `SpectrumPlotState` inherits these.
+    /// Persistent feature lines from the peak-features tool inherited by newly created tabs.
     feature_lines: HashMap<String, FeatureLine>,
     plot_colors: Option<theme::ResolvedPlotColors>,
+    /// Outbound UI actions and core commands queued during rendering and interaction.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
 
-/// Format the "Nuclides matched to ROIs" modal message body, sorted by
-/// emission intensity (`%`) descending.
+/// Formats the "Nuclides matched to ROIs" modal body, sorted by emission
+/// intensity (`%`) descending.
 pub fn format_match_result(matches: &[NuclideMatch]) -> String {
     if matches.is_empty() {
         return "No matching nuclides were found".to_string();
@@ -239,6 +205,7 @@ fn roi_already_fitted(spectrum_manager: &SpectrumManager, tag: &str) -> bool {
 }
 
 impl NuclideMatch {
+    /// Formats this match as a single human-readable summary line.
     pub fn display_line(&self) -> String {
         format!(
             "{} --> {} | [{:.1} keV - {:.2} %]",
@@ -248,7 +215,7 @@ impl NuclideMatch {
 }
 
 impl SpectrumScreen {
-    /// Current owner spectrum in tabbed mode; `None` in combined mode.
+    /// Returns the active spectrum owner in tabbed mode, or `None` in combined mode.
     pub fn current_owner(&self) -> Option<&str> {
         match self.mode {
             PlotMode::Combined => None,
@@ -256,6 +223,7 @@ impl SpectrumScreen {
         }
     }
 
+    /// Returns `true` if the active plot currently has an open ROI edit modal.
     #[must_use]
     pub fn has_open_modal(&self) -> bool {
         match self.mode {
@@ -267,15 +235,12 @@ impl SpectrumScreen {
                 .is_some_and(|tab| tab.roi_view.edit_draft.is_some()),
         }
     }
-    /// Match ROIs against `nuclide_library`, updating each ROI's `emission`
-    /// in place. Returns one `NuclideMatch` per successful match.
+
+    /// Matches ROIs against the nuclide library and queues emission updates.
     ///
-    /// Scope:
-    /// - **Tabbed mode**: only ROIs owned by `current_tab`, plus unowned ROIs.
-    /// - **Combined mode**: all ROIs (they're all visible).
-    ///
-    /// The caller formats via `format_match_result` and pushes a
-    /// `Modal::root(ModalKind::Info(...))`.
+    /// In [`PlotMode::Tabbed`], only ROIs owned by [`Self::current_tab`] and
+    /// unowned ROIs are matched; in [`PlotMode::Combined`], all ROIs are
+    /// matched. Returns matches sorted by intensity descending.
     pub fn match_nuclide_to_rois(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -358,6 +323,7 @@ impl SpectrumScreen {
         results
     }
 
+    /// Creates a new spectrum screen initialized in [`PlotMode::Combined`].
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self {
             mode: PlotMode::Combined,
@@ -370,14 +336,12 @@ impl SpectrumScreen {
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
-    /// Called from `App::dispatch_all_events` on
-    /// `RoiManagerEvent::Created`. In tabbed mode, an imported ROI without
-    /// an owner adopts the current tab; then the fit is evaluated unless the
-    /// creating command already fitted it (`AddAndFitRoi` / `AddAndFitRois`).
+    /// Handles ROI creation events by adopting the active tab as owner and
+    /// triggering an initial fit when not already fitted.
     ///
-    /// (Button-created ROIs already carry `owner_spectrum = current tab`,
-    /// so the adoption step is a no-op for them — harmless. `SetRoiOwner`
-    /// refits on its own.)
+    /// In tabbed mode, an unowned ROI (such as an imported ROI) adopts
+    /// [`Self::current_tab`]. A `FitRoi` command is queued unless the creating
+    /// command already fitted the ROI.
     pub fn on_roi_created(
         &mut self,
         tag: &str,
@@ -430,8 +394,8 @@ impl SpectrumScreen {
             }
         }
     }
-    /// Render the whole screen. Internally calls `sync_spectra` so callers
-    /// only need to invoke this once per frame.
+    /// Renders the spectrum screen, synchronizing tabs against `spectrum_manager`
+    /// before drawing.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -494,6 +458,7 @@ impl SpectrumScreen {
             self.gui_actions.push_cmd(cmd);
         }
     }
+    /// Applies updated plot theme colors to the combined plot and all tab plots.
     pub fn retheme(&mut self, colors: &theme::ResolvedPlotColors) {
         self.combined.retheme(colors);
         for state in self.tabs.values_mut() {
@@ -501,8 +466,9 @@ impl SpectrumScreen {
         }
         self.plot_colors = Some(colors.clone());
     }
-    /// Broadcast a feature line to every existing plot, and remember it so
-    /// future tabs inherit it. Called from the peak-features dialog.
+
+    /// Broadcasts a peak-feature reference line to all plots and stores it so
+    /// tabs created later inherit it.
     pub fn set_feature_line(&mut self, name: &str, enabled: bool, value: f64, color: Color32) {
         if enabled {
             let line = FeatureLine { value, color };
@@ -523,16 +489,17 @@ impl SpectrumScreen {
             }
         }
     }
-    /// Switch modes. Clears all ROIs (Python's `sigModeChanged → clear_all`)
-    /// because ROI ownership is mode-specific: combined uses `None`, tabbed
-    /// uses `Some(name)`.
+    /// Switches between [`PlotMode::Combined`] and [`PlotMode::Tabbed`],
+    /// clearing all ROIs and active edit drafts.
     pub fn set_mode(&mut self, mode: PlotMode) {
         if self.mode == mode {
             return;
         }
         self.mode = mode;
 
-        // Clear any open Edit ROI modal so mode transitions cannot strand a hidden draft.
+        // INVARIANT: ROI ownership is mode-specific (`None` in Combined,
+        // `Some(name)` in Tabbed), so switching modes clears all ROIs and any
+        // open edit draft to prevent orphaned ownership or stranded modals.
         self.combined.roi_view.edit_draft = None;
         for state in self.tabs.values_mut() {
             state.roi_view.edit_draft = None;
@@ -549,8 +516,9 @@ impl SpectrumScreen {
             state.request_reset();
         }
     }
-    /// Sync `tabs` / `tab_order` / `current_tab` against the current
-    /// spectrum registry. Safe to call every frame.
+
+    /// Reconciles `tabs`, `tab_order`, and `current_tab` with the current
+    /// spectrum registry; safe to call every frame.
     pub fn sync_spectra(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -563,7 +531,7 @@ impl SpectrumScreen {
             .cloned()
             .collect();
 
-        // --- Remove dead tabs (and their owned ROIs) ---
+        // Remove dead tabs and queue cleanup of any ROIs they owned.
         let dead: Vec<String> = self
             .tab_order
             .iter()
@@ -589,7 +557,7 @@ impl SpectrumScreen {
 
         self.tab_order.retain(|n| alive.contains(n));
 
-        // --- Add new tabs, inheriting feature lines ---
+        // Add new tabs in alphabetical order, inheriting persistent feature lines.
         let mut new_names: Vec<String> = alive
             .iter()
             .filter(|n| !self.tabs.contains_key(*n))
@@ -615,7 +583,6 @@ impl SpectrumScreen {
             self.combined.request_reset();
         }
 
-        // --- Fix current_tab if it points at a removed spectrum ---
         if self.current_tab.as_ref().is_none_or(|n| !alive.contains(n)) {
             self.current_tab = self.tab_order.first().cloned();
         }

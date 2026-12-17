@@ -1,10 +1,5 @@
-//! Connection dialogs for Bluetooth (BLE), USB, Network, and Serial GPS devices.
-//!
-//! Ported from:
-//! - `luracs/gui/windows/connection_window_bluetooth.py`
-//! - `luracs/gui/windows/connection_window_usb.py`
-//! - `luracs/gui/dialogs/connect_network_device.py`
-//! - `luracs/gui/dialogs/connect_serial_gps.py`
+//! Connection dialogs for Bluetooth (BLE), USB, Network, Serial GPS, and
+//! third-party driver management.
 
 mod ble;
 mod driver_library;

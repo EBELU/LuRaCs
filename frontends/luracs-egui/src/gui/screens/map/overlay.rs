@@ -1,12 +1,11 @@
+//! `walkers` plugin rendering LUT-colored survey track points, hover tooltips,
+//! cursor geographic coordinates, and the live GPS marker.
+
 use eframe::egui::{self, Color32};
 use egui_histogram_lut::HistogramLutState;
 use walkers::{MapMemory, Plugin, Position, Projector, lat_lon};
 
 use super::tracks::MapTrack;
-
-// ---------------------------------------------------------------------------
-// Walkers Plugin for Track Points, Hover Coordinates & GPS Marker
-// ---------------------------------------------------------------------------
 
 pub(super) struct TrackOverlayPlugin<'a> {
     pub(super) track: Option<&'a MapTrack>,
@@ -30,10 +29,12 @@ impl Plugin for TrackOverlayPlugin<'_> {
 
         if let Some(hp) = response.hover_pos() {
             let pos = projector.unproject(hp.to_vec2());
+            // NOTE: `walkers::Position` stores `(x = lon, y = lat)`, so swap to `(lat, lon)`.
             *self.hover_out = Some((pos.y(), pos.x()));
         }
 
         let mut hovered_info: Option<(f64, f64)> = None;
+        // NOTE: 10 px squared hit radius for hovering over 5 px track markers.
         let mut best_dist_sq = 100.0_f32;
 
         if let Some(track) = self.track

@@ -1,23 +1,10 @@
-//! Deconvolution panel.
+//! Spectral deconvolution panel supporting Generalized Richardson-Lucy (RL)
+//! and Maximum-Likelihood Expectation-Maximization (ML-EM) on background worker
+//! threads.
 //!
-//! Port of `luracs.gui.deconvolution_window.DeconvolutionWindow`. Renders as a
-//! docked workbench panel via [`DeconvolutionWindow::render_contents`].
-//!
-//! ## Algorithm backends
-//!
-//! Both algorithms run on a background thread and report progress via an
-//! `mpsc` channel of [`Event`]s drained each frame.
-//!
-//! - **Richardson-Lucy (RL)**: builds a Gaussian PSF from the instrument's
-//!   `resolution_params[0]` (the *k* constant), then runs `richardson_lucy`.
-//! - **ML-EM**: loads a `.npz` response matrix on the UI thread (matching the
-//!   Python flow), then runs `ml_em` on a worker thread.
-//!
-//! ## Integration
-//!
-//! Rendered inside the Craft workbench dock via
-//! `render_contents(&mut self, ui, spectrum_manager, io_manager, settings, allow_close)`,
-//! returning `true` when the user clicks Close.
+//! Both algorithms report progress and results over an `mpsc` channel of
+//! `WorkerEvent` messages drained each frame via
+//! [`DeconvolutionWindow::poll_worker`].
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
@@ -33,15 +20,8 @@ use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 use crate::gui::chrome::{ModalOutcome, ModalShell, render_footer_bar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
-// ===========================================================================
-// DeconvolutionWindow
-// ===========================================================================
-
+/// Persistent viewport identifier for the deconvolution panel.
 pub const VIEWPORT_ID: &str = "deconvolution_window";
-
-// ===========================================================================
-// Algorithm selector
-// ===========================================================================
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Algorithm {
@@ -49,68 +29,48 @@ enum Algorithm {
     Mlem,
 }
 
+/// Dockable panel configuring and running Richardson-Lucy or ML-EM spectrum
+/// deconvolution on background threads.
 pub struct DeconvolutionWindow {
-    // Algorithm selection
     algorithm: Algorithm,
 
-    // RL params
     rl_iterations: i32,
     rl_use_resolution: bool,
     rl_use_efficiency: bool,
 
-    // MLEM params
     mlem_iterations: i32,
     mlem_response_path: String,
     response_file_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
 
-    // Cached combo lists (synced from managers each rendered frame)
     instruments: Vec<(String, String)>,
     spectra: Vec<(String, String)>,
     selected_instrument: Option<String>,
     selected_spectrum: Option<String>,
 
-    // Common
     subtract_background: bool,
 
-    // Progress
     progress_percent: u8,
     progress_message: String,
 
-    // Async plumbing
     rx: Option<Receiver<WorkerEvent>>,
     pending_source_key: Option<String>,
     is_calculating: bool,
+    /// Outbound UI actions and core commands queued when deconvolution completes.
     pub gui_actions: crate::gui::GuiActionQueue,
 
-    // Deferred calculate request (set in draw, acted on in render)
     calculate_requested: bool,
-    // Set by the confirmation modal to carry the confirmed algorithm forward
     confirmed_algorithm: Option<Algorithm>,
 
-    // Local modals (not routed through the app modal stack because they are
-    // tightly coupled to the in-progress calculation state)
     pending_confirmation: Option<PendingConfirmation>,
     error_message: Option<String>,
 }
-
-// ===========================================================================
-// Pending confirmation (large spectrum warning)
-// ===========================================================================
 
 struct PendingConfirmation {
     algorithm: Algorithm,
     channels: usize,
 }
 
-// ===========================================================================
-// Worker functions (run on background threads)
-// ===========================================================================
-
 type ResponseData = (Array2<f64>, Array1<f64>, Array1<f64>);
-
-// ===========================================================================
-// Worker events
-// ===========================================================================
 
 #[derive(Debug)]
 enum WorkerEvent {
@@ -118,10 +78,6 @@ enum WorkerEvent {
     Done(Array1<f64>),
     Error(String),
 }
-
-// ===========================================================================
-// y-axis helper (free function so the worker thread can use it too)
-// ===========================================================================
 
 fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -> Array1<f64> {
     let arr = if subtract_background {
@@ -285,8 +241,7 @@ impl DeconvolutionWindow {
     /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [620.0, 340.0];
 
-    /// Pre-fill the last-used response-matrix path from persisted settings.
-    /// Call once after `Settings::load`.
+    /// Pre-fills the last-used response-matrix path from persisted settings.
     #[allow(dead_code)]
     pub fn apply_settings(&mut self, settings: &SharedSettings) {
         let settings = settings.read_settings();
@@ -424,10 +379,6 @@ impl DeconvolutionWindow {
         ctx.request_repaint();
     }
 
-    // -----------------------------------------------------------------------
-    // Result handling
-    // -----------------------------------------------------------------------
-
     fn catch_result(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -511,10 +462,6 @@ impl DeconvolutionWindow {
                 }
             });
     }
-
-    // -----------------------------------------------------------------------
-    // UI drawing
-    // -----------------------------------------------------------------------
 
     fn draw_main_ui(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "deconv_form", 2, |ui| {
@@ -667,8 +614,8 @@ impl DeconvolutionWindow {
 
         ui.label("Priors");
         ui.horizontal(|ui| {
-            // Resolution prior is always applied; the checkbox is shown but
-            // disabled to communicate that (matches the Python original).
+            // NOTE: resolution prior is always active in RL; kept as a disabled
+            // checked box to communicate that it cannot be turned off.
             ui.add_enabled(
                 false,
                 egui::Checkbox::new(&mut self.rl_use_resolution, "Use Resolution"),
@@ -706,6 +653,7 @@ impl DeconvolutionWindow {
         self.pending_confirmation.is_some() || self.error_message.is_some()
     }
 
+    /// Creates a new deconvolution panel with default RL/ML-EM iteration counts.
     pub const fn new() -> Self {
         Self {
             algorithm: Algorithm::Mlem,
@@ -733,10 +681,6 @@ impl DeconvolutionWindow {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Calculate dispatch
-    // -----------------------------------------------------------------------
-
     fn on_calculate(
         &mut self,
         spectrum_manager: &SpectrumManager,
@@ -748,6 +692,8 @@ impl DeconvolutionWindow {
             Some(v) => v,
             None => return,
         };
+        // NOTE: response/PSF matrices scale quadratically with channel count,
+        // so spectra with >5000 channels require confirmation before allocating.
         if channels > 5000 {
             self.pending_confirmation = Some(PendingConfirmation {
                 algorithm: self.algorithm,
@@ -758,11 +704,10 @@ impl DeconvolutionWindow {
         self.dispatch_calculation(spectrum_manager, io_manager, settings, ctx, self.algorithm);
     }
 
-    // -----------------------------------------------------------------------
-    // Event polling
-    // -----------------------------------------------------------------------
-
     fn poll_events(&mut self, spectrum_manager: &SpectrumManager) {
+        // NOTE: take `rx` out of `self` before draining so `catch_result` and
+        // `set_error` can borrow `&mut self` without aliasing the receiver,
+        // then restore `rx` if the worker is still running.
         let Some(rx) = self.rx.take() else { return };
         let mut keep = true;
         while let Ok(ev) = rx.try_recv() {
@@ -798,10 +743,6 @@ impl DeconvolutionWindow {
             ctx.request_repaint();
         }
     }
-
-    // -----------------------------------------------------------------------
-    // List refresh
-    // -----------------------------------------------------------------------
 
     fn refresh_lists(&mut self, io_manager: &IoManager, spectrum_manager: &SpectrumManager) {
         let mut instruments: Vec<(String, String)> = io_manager
@@ -904,10 +845,6 @@ impl DeconvolutionWindow {
         close_requested
     }
 
-    // -----------------------------------------------------------------------
-    // Error helper
-    // -----------------------------------------------------------------------
-
     fn set_error(&mut self, msg: impl Into<String>) {
         self.error_message = Some(msg.into());
     }
@@ -945,10 +882,6 @@ impl DeconvolutionWindow {
     pub const fn take_error_message(&mut self) -> Option<String> {
         self.error_message.take()
     }
-
-    // -----------------------------------------------------------------------
-    // Validation
-    // -----------------------------------------------------------------------
 
     fn validate_spectrum(&mut self, spectrum_manager: &SpectrumManager) -> Option<(String, usize)> {
         let key = self.selected_spectrum.clone().or_else(|| {

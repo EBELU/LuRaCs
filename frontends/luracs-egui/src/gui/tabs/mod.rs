@@ -1,3 +1,6 @@
+//! Dockable bottom-panel tabs (console, detectors, isotopics, real-time values,
+//! ROIs, spectrum metadata, and system log).
+
 mod console;
 mod detectors;
 mod isotopics;

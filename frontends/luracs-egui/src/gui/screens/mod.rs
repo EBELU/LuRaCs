@@ -1,3 +1,5 @@
+//! Top-level main workspace screens (spectrum plot, timed measurement, map, and spectrogram).
+
 mod map;
 mod measure;
 pub mod plot;
