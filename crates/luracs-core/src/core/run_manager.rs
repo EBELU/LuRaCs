@@ -1,27 +1,8 @@
-//! Orchestrates devices, spectrograms, GPS, and Bluetooth scanning.
+//! Async device, GPS, and Bluetooth/USB discovery orchestration on a dedicated Tokio runtime.
 //!
-//! ## Threading model
-//!
-//! A single `tokio::runtime::Runtime` drives all async work (device poll
-//! loops, BLE scans). The `App` owns `RunManager` and calls `poll()` once
-//! per frame; `poll()` drains events from the async side, forwards them to
-//! spectrograms, and returns the accumulated UI events.
-//!
-//! ```text
-//! tokio::Runtime                        App::update (sync, per frame)
-//! ───────────────                       ─────────────────────────────
-//! Device poll loop ─┐
-//!                   ├─► device_event_tx ──► RunManager::poll()
-//! GPS polling ──────┘                              │
-//!                                                  ├─► spectrograms
-//!                                                  ├─► cps/dr buffers
-//!                                                  └─► event_tx ──► App
-//! ```
-//!
-//! ## Not ported
-//!
-//! - `device.use_gps` toggle when connecting a serial GPS: skipped since
-//!   the `DeviceDriver` trait doesn't yet have a per-device flag.
+//! [`RunManager`] owns a multi-threaded `tokio::runtime::Runtime` driving device
+//! polling loops and scans; the frontend calls [`RunManager::poll`] once per frame
+//! to drain coalesced [`RunManagerEvent`]s and update rolling rate buffers.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,10 +33,6 @@ struct BleScanGuard {
     id: u64,
 }
 
-// ---------------------------------------------------------------------------
-// Shared state (async + sync)
-// ---------------------------------------------------------------------------
-
 struct DeviceEntry {
     info: DeviceInfo,
     addr_key: String,
@@ -75,17 +52,14 @@ struct PendingAddGuard {
     addr_key: Option<String>,
 }
 
+/// Convenience result alias for [`RunManager`] operations.
 pub type Result<T> = std::result::Result<T, RunManagerError>;
 
-// ---------------------------------------------------------------------------
-// RunManager
-// ---------------------------------------------------------------------------
-
+/// Orchestrates connected detector runners, GPS polling, and BLE/USB discovery scans.
 pub struct RunManager {
     _runtime: tokio::runtime::Runtime,
     shared: Arc<RunManagerShared>,
 
-    // ---- Sync-only state ------------------------------------------------
     device_event_rx: mpsc::UnboundedReceiver<DeviceEvent>,
     event_rx: mpsc::UnboundedReceiver<RunManagerEvent>,
     poll_start_time: Instant,
@@ -95,29 +69,28 @@ pub struct RunManager {
     gps_port: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when initializing [`RunManager`] or opening a GPS transport.
 #[derive(Debug, Error)]
 pub enum RunManagerError {
+    /// Failed to construct the internal multi-threaded Tokio runtime.
     #[error("runtime initialization failed: {0}")]
     Runtime(String),
+    /// Serial or mock GPS transport error.
     #[error("GPS error: {0}")]
     Gps(#[from] GpsError),
 }
 
+/// Thread-safe state shared between [`RunManager`] and its spawned async tasks.
 pub struct RunManagerShared {
     handle: tokio::runtime::Handle,
     device_event_tx: mpsc::UnboundedSender<DeviceEvent>,
     event_tx: mpsc::UnboundedSender<RunManagerEvent>,
     cancel: CancelToken,
 
-    /// Connected detectors (metadata, runner handle, and rolling CPS/DR buffers).
+    // INVARIANT: Lock ordering is strictly `devices` -> `pending_adds`. Never acquire
+    // `devices` while holding `pending_adds`.
     devices: Mutex<HashMap<String, DeviceEntry>>,
-    /// Address keys currently in the middle of `connect_device` to prevent duplicate opens.
     pending_adds: Mutex<HashSet<String>>,
-    /// Active BLE scan cancel channels so `shutdown()` can cancel them immediately.
     ble_scan_cancels: Mutex<HashMap<u64, watch::Sender<bool>>>,
     next_scan_id: AtomicU64,
 
@@ -291,12 +264,8 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
     }
 }
 
-// ---------------------------------------------------------------------------
-// Async device helpers
-// ---------------------------------------------------------------------------
-// Async device connection & polling
-// ---------------------------------------------------------------------------
-
+// INVARIANT: Bounded shutdown — waits at most `DEVICE_SHUTDOWN_TIMEOUT` for graceful
+// runner exit before aborting the task so shutdown never hangs on wedged hardware I/O.
 async fn shutdown_device_entry(entry: DeviceEntry) -> bool {
     entry.cancel.cancel();
     drop(entry.handle.try_send_command(DeviceCommand::Shutdown));
@@ -346,8 +315,7 @@ impl Drop for PendingAddGuard {
 }
 
 impl RunManager {
-    /// Fire-and-forget device addition with default [`ConnectOptions`].
-    /// Returns the JoinHandle the caller may ignore.
+    /// Spawns an asynchronous device connection using default [`ConnectOptions`].
     pub fn add_device(
         &mut self,
         address: DeviceAddress,
@@ -356,7 +324,7 @@ impl RunManager {
     ) -> tokio::task::JoinHandle<()> {
         self.add_device_with_options(address, kind, conn_type, ConnectOptions::default())
     }
-    /// Fire-and-forget device addition with explicit [`ConnectOptions`].
+    /// Spawns an asynchronous device connection with explicit [`ConnectOptions`].
     pub fn add_device_with_options(
         &mut self,
         address: DeviceAddress,
@@ -369,7 +337,7 @@ impl RunManager {
             add_device_async(shared, address, kind, conn_type, options).await;
         })
     }
-    /// Add the built-in mock BLE device (used by `--debug`).
+    /// Spawns the built-in simulated mock BLE detector.
     pub fn add_mock_device(&mut self) {
         self.add_device(
             DeviceAddress::Other("None".into()),
@@ -377,11 +345,17 @@ impl RunManager {
             ConnectionType::Ble,
         );
     }
-    /// Add a networked Detective-X device by IP/URL (used by `--network`).
+    /// Spawns a networked Detective-X detector connection for `ip`.
     pub fn add_network_detective_x(&mut self, ip: &str) {
         let addr = DeviceAddress::from_network_str(ip);
         drop(self.add_device(addr, DeviceKind::DetectiveX, ConnectionType::Network));
     }
+    /// Scans for BLE peripherals up to `timeout` and connects any devices matching `targets`.
+    ///
+    /// # Errors
+    ///
+    /// Currently infallible (`Ok(())` is returned immediately after spawning the async scan);
+    /// scan or connection failures are emitted via [`RunManagerEvent::BluetoothError`].
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn connect_bluetooth_list(&mut self, targets: &[String], timeout: Duration) -> Result<()> {
         let shared = Arc::clone(&self.shared);
@@ -430,9 +404,19 @@ impl RunManager {
         });
         Ok(())
     }
+    /// Connects the built-in simulated mock GPS source.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunManagerError::Gps`] if initializing the mock GPS transport fails.
     pub fn connect_mock_gps(&mut self) -> Result<()> {
         self.connect_serial_gps("Mock", 9600)
     }
+    /// Opens a serial NMEA GPS connection on `port` at `baud_rate` and emits [`RunManagerEvent::GpsConnection`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunManagerError::Gps`] if opening `port` fails.
     pub fn connect_serial_gps(&mut self, port: &str, baud_rate: u32) -> Result<()> {
         let is_same_port = self.gps.is_some() && self.gps_port.as_deref() == Some(port);
         if is_same_port {
@@ -464,6 +448,7 @@ impl RunManager {
         );
         Ok(())
     }
+    /// Returns the most recent `(setting_id, result)` feedback for device `name`, if any.
     pub fn device_setting_feedback(
         &self,
         name: &str,
@@ -473,6 +458,7 @@ impl RunManager {
             .get(name)
             .and_then(|e| e.last_setting_feedback.clone())
     }
+    /// Returns the cached `(settings_version, values)` snapshot for device `name`, if connected.
     pub fn device_settings(
         &self,
         name: &str,
@@ -482,18 +468,21 @@ impl RunManager {
             .get(name)
             .map(|e| (e.settings_version, e.settings_values.clone()))
     }
+    /// Returns the most recently observed [`DeviceState`] for device `name`, if connected.
     pub fn device_state(&self, name: &str) -> Option<DeviceState> {
         self.shared
             .lock_devices()
             .get(name)
             .and_then(|e| e.latest_state)
     }
+    /// Returns the most recently observed status telemetry packet for device `name`, if connected.
     pub fn device_status(&self, name: &str) -> Option<luracs_clients::WrappedStatusPackage> {
         self.shared
             .lock_devices()
             .get(name)
             .and_then(|e| e.latest_status.clone())
     }
+    /// Closes any active standalone GPS transport and emits `GpsConnection(false)`.
     pub fn disconnect_gps(&mut self) {
         if let Some(mut gps) = self.gps.take() {
             gps.close();
@@ -506,6 +495,12 @@ impl RunManager {
                 .send(RunManagerEvent::GpsConnection(false)),
         );
     }
+    /// Starts an asynchronous BLE discovery scan for `timeout`, emitting [`RunManagerEvent::BluetoothFound`]
+    /// or [`RunManagerEvent::BluetoothError`] on completion.
+    ///
+    /// # Errors
+    ///
+    /// Currently infallible (`Ok(())` is returned after spawning the scan task).
     #[cfg_attr(coverage_nightly, coverage(off))]
     pub fn find_bluetooth(&mut self, timeout: Duration) -> Result<()> {
         let shared = Arc::clone(&self.shared);
@@ -521,8 +516,7 @@ impl RunManager {
         });
         Ok(())
     }
-    /// Scan connected USB devices on a blocking worker thread and emit
-    /// [`RunManagerEvent::UsbFound`].
+    /// Scans connected USB devices on a blocking worker thread and emits [`RunManagerEvent::UsbFound`].
     pub fn find_usb(&mut self) {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
@@ -536,7 +530,11 @@ impl RunManager {
         });
     }
 
-    /// Construct a [`RunManager`] from application [`Settings`].
+    /// Constructs a [`RunManager`] using polling and buffer settings from `settings`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunManagerError::Runtime`] if building the Tokio runtime fails.
     pub fn from_settings(settings: &Settings) -> Result<Self> {
         let poll_config = PollConfig {
             update_loop_delay: settings.scanning.update_loop_delay_s,
@@ -544,10 +542,11 @@ impl RunManager {
         };
         Self::new(settings.real_time.values_buffer_length, poll_config)
     }
+    /// Returns a cloned [`DeviceInfo`] for the connected device `name`, if present.
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
         self.shared.lock_devices().get(name).map(|e| e.info.clone())
     }
-    /// Execute an [`AppCommand`](crate::core::AppCommand) targeting device orchestration.
+    /// Executes an [`AppCommand`](crate::core::AppCommand) targeting device or GPS orchestration.
     pub fn handle_command(&mut self, cmd: &crate::core::AppCommand) {
         use crate::core::AppCommand;
         match cmd {
@@ -799,13 +798,21 @@ impl RunManager {
             }
         }
     }
+    /// Returns `true` if a standalone or external GPS source is currently active.
     pub const fn has_gps(&self) -> bool {
         self.has_gps
     }
+    /// Returns the keys of all currently connected devices.
     pub fn list_devices(&self) -> Vec<String> {
         self.shared.lock_devices().keys().cloned().collect()
     }
 
+    /// Creates a [`RunManager`] with a 2-thread Tokio runtime, rolling rate buffer depth `queue_len`,
+    /// and initial `poll_config`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunManagerError::Runtime`] if building the Tokio runtime fails.
     pub fn new(queue_len: usize, poll_config: PollConfig) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -840,8 +847,8 @@ impl RunManager {
             gps_port: None,
         })
     }
-    /// Drain device and GPS events, update buffers, and return
-    /// accumulated UI events. Call once per frame.
+    /// Drains GPS and device events, updates rolling rate buffers, and returns
+    /// accumulated [`RunManagerEvent`]s for the current frame.
     pub fn poll(&mut self) -> Vec<RunManagerEvent> {
         // 1. GPS
         let mut gps_fatal_err: Option<String> = None;
@@ -870,7 +877,8 @@ impl RunManager {
             });
         }
 
-        // 2. Device events: coalesce backlog SpectrumUpdated / StatusUpdated per device
+        // NOTE: Coalesce queued `SpectrumUpdated` and `StatusUpdated` packets per device so
+        // UI/ROI work processes only the newest snapshot after a frame stall.
         let mut raw_events = Vec::new();
         while let Ok(ev) = self.device_event_rx.try_recv() {
             raw_events.push(ev);
@@ -912,15 +920,16 @@ impl RunManager {
         }
         out
     }
+    /// Returns a copy of the current [`PollConfig`] shared with active device runners.
     pub fn poll_config_get(&self) -> PollConfig {
         *self.shared.read_poll_config()
     }
+    /// Returns the monotonic [`Instant`] when this [`RunManager`] was constructed.
     pub const fn poll_start_time(&self) -> Instant {
         self.poll_start_time
     }
-    /// Inject a GPS fix obtained from an external platform source (e.g. Android
-    /// `LocationManager`), emitting `GpsConnection(true)` on first fix and
-    /// `GpsUpdated(data)` into the standard `RunManager` event stream.
+    /// Injects a GPS fix from an external platform source (e.g. Android `LocationManager`),
+    /// emitting `GpsConnection(true)` on the first fix followed by `GpsUpdated(data)`.
     pub fn push_external_gps_data(&mut self, data: luracs_clients::GpsData) {
         if !self.has_gps {
             self.has_gps = true;
@@ -932,21 +941,24 @@ impl RunManager {
         }
         drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
     }
+    /// Spawns asynchronous removal for every currently connected device without removing spectra.
     pub fn remove_all_devices(&mut self) {
         for name in self.list_devices() {
             self.remove_device(name, false);
         }
     }
-    /// Fire-and-forget device removal.
+    /// Spawns asynchronous removal for device `name`, optionally requesting spectrum removal.
     pub fn remove_device(&mut self, name: String, remove_spectrum: bool) {
         let shared = Arc::clone(&self.shared);
         self.shared.handle.spawn(async move {
             remove_device_async(shared, name, remove_spectrum).await;
         });
     }
+    /// Sends [`DeviceCommand::ResetSpectrum`] to all currently connected devices.
     pub fn reset_all_spectra(&mut self) {
         self.send_command_to_all(|| DeviceCommand::ResetSpectrum, "ResetSpectrum");
     }
+    /// Returns a handle to the internal Tokio runtime.
     pub fn runtime_handle(&self) -> &tokio::runtime::Handle {
         &self.shared.handle
     }
@@ -974,6 +986,7 @@ impl RunManager {
                 .emit(RunManagerEvent::DeviceError { name, error });
         }
     }
+    /// Delivers `cmd` to the connected device `name`, emitting [`RunManagerEvent::DeviceError`] on failure.
     pub fn send_device_command(&mut self, name: &str, cmd: DeviceCommand) {
         let send_err = {
             let devices = self.shared.lock_devices();
@@ -1001,12 +1014,15 @@ impl RunManager {
             });
         }
     }
+    /// Updates the shared [`PollConfig`] observed by all active device polling loops.
     pub fn set_poll_config(&mut self, cfg: PollConfig) {
         *self.shared.write_poll_config() = cfg;
     }
+    /// Returns a reference to the shared [`RunManagerShared`] handle.
     pub const fn shared(&self) -> &Arc<RunManagerShared> {
         &self.shared
     }
+    /// Cancels all scans and device tasks, awaits bounded device shutdown, and closes GPS.
     pub fn shutdown(&mut self) {
         drop(self.shared.event_tx.send(RunManagerEvent::ShutdownStarted));
 
@@ -1042,9 +1058,11 @@ impl RunManager {
 
         drop(self.shared.event_tx.send(RunManagerEvent::ShutdownFinished));
     }
+    /// Sends [`DeviceCommand::StartAcquisition`] to all currently connected devices.
     pub fn start_acquisition_all(&mut self) {
         self.send_command_to_all(|| DeviceCommand::StartAcquisition, "StartAcquisition");
     }
+    /// Sends [`DeviceCommand::StopAcquisition`] to all currently connected devices.
     pub fn stop_acquisition_all(&mut self) {
         self.send_command_to_all(|| DeviceCommand::StopAcquisition, "StopAcquisition");
     }

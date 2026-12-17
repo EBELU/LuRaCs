@@ -1,4 +1,8 @@
-//! Connection command types and pure resolution into [`AppCommand`]s.
+//! Frontend connection request types and resolution into [`AppCommand`]s.
+//!
+//! Resolves auto-detected BLE/USB drivers, maps network and GPS requests to
+//! [`AppCommand`] variants, and records recent connection preferences in
+//! [`crate::Settings`].
 
 use luracs_clients::usb_scan::{identify_ble_device, identify_usb_device};
 use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
@@ -6,58 +10,95 @@ use luracs_clients::{ConnectionType, DeviceAddress, DeviceKind};
 use super::{AppCommand, AppCore};
 use crate::settings::SharedSettingsExt;
 
+/// Bluetooth Low Energy detector family selector for connection dialogs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BleDeviceKind {
+    /// Infer the detector driver from the advertised BLE device name.
     Auto,
+    /// `RadiaCode` BLE gamma spectrometer.
     Radiacode,
+    /// `RaySID` BLE gamma spectrometer.
     Raysid,
 }
 
+/// High-level device or GPS connection request issued by a frontend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionCommand {
+    /// Connects a Bluetooth Low Energy detector.
     Ble {
+        /// Advertised BLE device name.
         name: String,
+        /// Optional MAC address or platform peripheral identifier (empty if unknown).
         address: String,
+        /// Explicit driver selection or [`BleDeviceKind::Auto`].
         kind: BleDeviceKind,
     },
+    /// Connects a USB detector.
     Usb {
+        /// USB Vendor ID (VID).
         vendor_id: u16,
+        /// USB Product ID (PID).
         product_id: u16,
+        /// Optional USB serial string.
         serial: Option<String>,
+        /// USB product descriptor string used for fallback driver matching.
         product: String,
+        /// Explicit driver selection or [`UsbDeviceKind::Auto`].
         kind: UsbDeviceKind,
     },
+    /// Connects a network-attached detector.
     Network {
+        /// Hostname or `ip[:port]` address string.
         address: String,
+        /// Network detector model family.
         kind: NetworkDeviceKind,
+        /// Whether to also consume GPS telemetry from the network detector.
         use_gps: bool,
     },
+    /// Connects a serial NMEA GPS receiver.
     SerialGps {
+        /// Serial port path (e.g. `/dev/ttyUSB0` or `COM3`).
         port: String,
+        /// Serial baud rate (e.g. `9600`).
         baud_rate: u32,
     },
+    /// Connects the built-in simulated GPS source.
     MockGps,
+    /// Disconnects any active GPS source.
     DisconnectGps,
 }
 
+/// Network-attached detector family selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkDeviceKind {
+    /// ORTEC Detective X `HPGe` identifier.
     DetectiveX,
+    /// FLIR identiFINDER R400 handheld RIID.
     Identifinder400,
 }
 
+/// USB detector family selector for connection dialogs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsbDeviceKind {
+    /// Infer the detector driver from USB VID/PID and product string.
     Auto,
+    /// `RadiaCode` USB spectrometer.
     Radiacode,
+    /// ORTEC `digiBase` MCA.
     DigiBase,
+    /// ORTEC `digiBase-RH` MCA.
     DigiBaseRh,
+    /// ORTEC `digiDART` portable MCA.
     DigiDart,
 }
 
-/// Resolve a frontend [`ConnectionCommand`] into an [`AppCommand`], persisting
-/// connection preferences in `core.settings` and returning `(title, message)`
-/// if auto-detection failed.
+/// Resolves a frontend [`ConnectionCommand`] into an [`AppCommand`], persisting
+/// recent BLE names and network IPs in `core.settings`.
+///
+/// # Errors
+///
+/// Returns `Err((title, message))` if [`BleDeviceKind::Auto`] or [`UsbDeviceKind::Auto`]
+/// cannot identify a supported detector driver from the advertised metadata.
 pub fn resolve_connection_command(
     core: &AppCore,
     req: ConnectionCommand,
@@ -171,8 +212,10 @@ pub fn resolve_connection_command(
 }
 
 impl BleDeviceKind {
+    /// All BLE device kind options in UI display order.
     pub const ALL: [Self; 3] = [Self::Auto, Self::Radiacode, Self::Raysid];
 
+    /// Returns the human-readable UI label for this BLE device kind.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -182,7 +225,7 @@ impl BleDeviceKind {
         }
     }
 
-    /// Resolve `Auto` using the advertised BLE device name.
+    /// Resolves [`Self::Auto`] using the advertised BLE device name.
     #[must_use]
     pub fn resolve(self, device_name: &str) -> Option<Self> {
         match self {
@@ -197,8 +240,10 @@ impl BleDeviceKind {
 }
 
 impl NetworkDeviceKind {
+    /// All supported network detector kinds in UI display order.
     pub const ALL: [Self; 2] = [Self::DetectiveX, Self::Identifinder400];
 
+    /// Returns the human-readable UI label for this network detector kind.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -209,6 +254,7 @@ impl NetworkDeviceKind {
 }
 
 impl UsbDeviceKind {
+    /// All USB device kind options in UI display order.
     pub const ALL: [Self; 5] = [
         Self::Auto,
         Self::Radiacode,
@@ -217,6 +263,7 @@ impl UsbDeviceKind {
         Self::DigiDart,
     ];
 
+    /// Returns the human-readable UI label for this USB device kind.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -228,7 +275,7 @@ impl UsbDeviceKind {
         }
     }
 
-    /// Resolve `Auto` using USB VID/PID first, then product name fallback.
+    /// Resolves [`Self::Auto`] using USB VID/PID first, then product name fallback.
     #[must_use]
     pub fn resolve(self, vendor_id: u16, product_id: u16, product_name: &str) -> Option<Self> {
         match self {

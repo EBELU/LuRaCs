@@ -1,4 +1,8 @@
-//! Central event and command dispatcher.
+//! Central single-pass command and event dispatcher across domain managers.
+//!
+//! Each frame drains queued [`AppCommand`]s onto target managers, collects
+//! pending [`AppEvent`]s, fans them out once in deterministic manager order,
+//! and defers any follow-up events to the next cycle to prevent in-frame cascades.
 
 use std::collections::VecDeque;
 
@@ -503,7 +507,7 @@ impl EventDispatcher {
         }
         collected
     }
-    /// Run a single-frame dispatch cycle without extra commands (used by headless mode).
+    /// Runs a single-frame dispatch cycle without extra commands.
     #[expect(
         clippy::too_many_arguments,
         reason = "coordinator dispatches across all top-level managers"
@@ -529,11 +533,11 @@ impl EventDispatcher {
             std::iter::empty(),
         )
     }
-    /// Run a single-frame dispatch cycle:
-    /// 1. Execute queued and incoming [`AppCommand`]s on their target managers.
-    /// 2. Collect pending [`AppEvent`]s from background services and manager outboxes.
-    /// 3. Dispatch this frame's event batch once across cross-manager listeners.
-    /// 4. Queue any follow-up events emitted during step 3 for the next frame.
+    /// Runs a single-frame dispatch cycle with incoming [`AppCommand`]s.
+    ///
+    /// Executes queued and incoming commands, collects pending events from background
+    /// services and manager outboxes, fans out this frame's batch once across listeners,
+    /// and queues any follow-up events for the next frame.
     #[expect(
         clippy::too_many_arguments,
         reason = "coordinator dispatches across all top-level managers"
@@ -549,6 +553,9 @@ impl EventDispatcher {
         settings: &SharedSettings,
         commands: impl IntoIterator<Item = AppCommand>,
     ) -> Vec<AppEvent> {
+        // INVARIANT: Drop the `settings` read guard before command/event dispatch because
+        // downstream handlers (`collect_manager_events`, `ThemeChanged`, `ImportPaths`) acquire
+        // `settings.write_settings()`.
         let (use_chi2, max_iter, tolerance, load_calibration) = {
             let s = settings.read_settings();
             (
@@ -618,7 +625,10 @@ impl EventDispatcher {
             return Vec::new();
         }
 
-        // 3. Dispatch this frame's event batch once (no in-frame cascade).
+        // INVARIANT: Single-pass fan-out order (`io_mgr` -> `spectrum_mgr` -> instrument attach
+        // -> `roi_mgr` -> `spectrogram_mgr` -> `run_mgr` poll config -> theme persistence).
+        // Any follow-up events emitted during this pass are buffered for the next frame so
+        // dispatch terminates in O(batch) without recursive cascades.
         let current_batch: Vec<AppEvent> = self.event_inbox.drain(..).collect();
 
         for ev in &current_batch {
@@ -985,25 +995,26 @@ impl EventDispatcher {
         }
     }
 
+    /// Constructs an empty [`EventDispatcher`] with no queued commands or events.
     pub const fn new() -> Self {
         Self {
             command_inbox: VecDeque::new(),
             event_inbox: VecDeque::new(),
         }
     }
-    /// Enqueue a single imperative command.
+    /// Enqueues a single imperative [`AppCommand`] for the next dispatch cycle.
     pub fn send_command(&mut self, cmd: AppCommand) {
         self.command_inbox.push_back(cmd);
     }
-    /// Enqueue a batch of imperative commands.
+    /// Enqueues a batch of imperative [`AppCommand`]s for the next dispatch cycle.
     pub fn send_commands<I: IntoIterator<Item = AppCommand>>(&mut self, cmds: I) {
         self.command_inbox.extend(cmds);
     }
-    /// Enqueue a single event.
+    /// Enqueues a single [`AppEvent`] for the next dispatch cycle.
     pub fn send_event(&mut self, event: impl Into<AppEvent>) {
         self.event_inbox.push_back(event.into());
     }
-    /// Enqueue a batch of events.
+    /// Enqueues a batch of [`AppEvent`]s for the next dispatch cycle.
     pub fn send_events<I: IntoIterator<Item = AppEvent>>(&mut self, events: I) {
         self.event_inbox.extend(events);
     }

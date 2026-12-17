@@ -1,21 +1,9 @@
 #![allow(dead_code, reason = "logging API used by tests")]
 
-//! Tracing setup with an in-memory ring buffer that the Log tab reads.
+//! Process-wide `tracing` subscriber setup and bounded in-memory [`LogBuffer`].
 //!
-//! Two layers:
-//!
-//! - `tracing_subscriber::fmt` → console output (colour, targets)
-//! - `BufferLayer` → pushes each event's formatted line into an `Arc<LogBuffer>`
-//!
-//! The GUI's `log_tab` reads `LogBuffer::snapshot()` every frame and
-//! `LogBuffer::clear()` on a "Clear" button. There is nothing else in this
-//! module; logging is otherwise standard `tracing` (`info!`, `warn!`, …).
-//!
-//! ## Level control
-//!
-//! `init_logging(debug)` sets the default filter to `INFO` or `DEBUG`.
-//! `RUST_LOG=…` overrides both if set, so `RUST_LOG=luracs=debug cargo run`
-//! works without changing code.
+//! Installs console, optional temp-file, and ring-buffer layers; `RUST_LOG`
+//! overrides the default `INFO`/`DEBUG` level configured by [`init_logging`].
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -33,20 +21,26 @@ static CATCH_EXCEPTIONS: AtomicBool = AtomicBool::new(false);
 static LOG_TO_CONSOLE: AtomicBool = AtomicBool::new(true);
 static LOG_TO_FILE: AtomicBool = AtomicBool::new(false);
 
-// ---------------------------------------------------------------------------
-// BufferLayer
-// ---------------------------------------------------------------------------
-
 struct BufferLayer(Arc<LogBuffer>);
 
 struct FileLayer(Mutex<Option<std::fs::File>>);
 
-// ---------------------------------------------------------------------------
-// LogBuffer
-// ---------------------------------------------------------------------------
-
-/// Bounded ring buffer of formatted log lines. Cheap to share across the
-/// async runtime and the GUI thread.
+/// Bounded ring buffer of formatted log lines shared between `tracing` and the UI.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::LogBuffer;
+///
+/// let buf = LogBuffer::new(2);
+/// buf.push("first".to_owned());
+/// buf.push("second".to_owned());
+/// buf.push("third".to_owned());
+/// assert_eq!(buf.len(), 2);
+/// assert_eq!(buf.snapshot(), vec!["second", "third"]);
+/// buf.clear();
+/// assert_eq!(buf.len(), 0);
+/// ```
 pub struct LogBuffer {
     capacity: usize,
     messages: Mutex<VecDeque<String>>,
@@ -57,15 +51,18 @@ struct MsgVisitor {
     fields: Vec<(String, String)>,
 }
 
-// ---------------------------------------------------------------------------
-// Init
-// ---------------------------------------------------------------------------
-
-/// Install the subscriber. Returns the shared buffer for the GUI's Log tab.
+/// Installs the global `tracing` subscriber and panic hook, returning the shared [`LogBuffer`].
 ///
-/// `RUST_LOG` overrides `debug` if set, so either works:
-///     RUST_LOG=luracs=debug cargo run
-///     cargo run -- --debug
+/// `RUST_LOG` overrides the `debug` flag when set.
+///
+/// # Errors
+///
+/// Currently infallible (`Ok` is always returned); the `Result` signature is retained for
+/// caller compatibility.
+///
+/// # Panics
+///
+/// Panics if a global `tracing` subscriber has already been installed in this process.
 // Process-global tracing subscriber + panic hook; one-shot initialization.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub fn init_logging(debug: bool) -> Result<Arc<LogBuffer>, Box<dyn std::error::Error>> {
@@ -102,14 +99,17 @@ pub fn init_logging(debug: bool) -> Result<Arc<LogBuffer>, Box<dyn std::error::E
     Ok(buffer)
 }
 
+/// Toggles whether the installed panic hook emits a `tracing::error!` line on panic.
 pub fn set_catch_exceptions(enabled: bool) {
     CATCH_EXCEPTIONS.store(enabled, Ordering::Relaxed);
 }
 
+/// Toggles console output on the global `tracing` subscriber.
 pub fn set_write_to_console(enabled: bool) {
     LOG_TO_CONSOLE.store(enabled, Ordering::Relaxed);
 }
 
+/// Toggles appending log lines to `luracs.log` in the system temporary directory.
 pub fn set_write_to_file(enabled: bool) {
     LOG_TO_FILE.store(enabled, Ordering::Relaxed);
 }
@@ -182,18 +182,21 @@ impl<S: Subscriber> Layer<S> for FileLayer {
 }
 
 impl LogBuffer {
+    /// Returns the maximum number of log lines retained in the ring buffer.
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
-    /// Clear the buffer (called from the Log tab's "Clear" button).
+    /// Removes all buffered log lines.
     pub fn clear(&self) {
+        // NOTE: Recover from mutex poison so a panicking thread never silences subsequent logs.
         self.messages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
 
+    /// Returns the number of log lines currently stored in the buffer.
     pub fn len(&self) -> usize {
         self.messages
             .lock()
@@ -201,6 +204,7 @@ impl LogBuffer {
             .len()
     }
 
+    /// Creates an empty [`LogBuffer`] retaining at most `capacity` lines.
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
@@ -208,7 +212,7 @@ impl LogBuffer {
         }
     }
 
-    /// Append a line, dropping the oldest if the buffer is full.
+    /// Appends a formatted log line, evicting the oldest entry when at capacity.
     pub fn push(&self, line: String) {
         let mut buf = self
             .messages
@@ -220,7 +224,7 @@ impl LogBuffer {
         buf.push_back(line);
     }
 
-    /// Snapshot every line currently buffered (oldest first).
+    /// Returns a cloned snapshot of all buffered lines ordered oldest to newest.
     pub fn snapshot(&self) -> Vec<String> {
         self.messages
             .lock()

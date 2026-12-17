@@ -1,5 +1,11 @@
 #![allow(dead_code, reason = "core manager API used by tests and staged UI")]
 
+//! Headless application core, event/command dispatcher, and domain managers.
+//!
+//! Coordinates [`AppCore`], [`EventDispatcher`], [`RunManager`], [`SpectrumManager`],
+//! [`RoiManager`], [`SpectrogramManager`], [`IoManager`], [`InstrumentLibrary`], and
+//! [`NuclideLibrary`].
+
 mod app_core;
 mod connections;
 mod dispatcher;
@@ -27,7 +33,7 @@ pub use spectrum_manager::*;
 
 use crate::settings::{SharedSettings, SharedSettingsExt};
 
-/// Persist settings, close every loaded spectrogram, and stop the run manager.
+/// Persists settings, closes every loaded spectrogram, and stops the run manager.
 pub fn shutdown_all(
     run_manager: &mut RunManager,
     spectrogram_manager: &mut SpectrogramManager,
@@ -38,8 +44,8 @@ pub fn shutdown_all(
         tracing::error!("Save settings failed: {e}");
     }
 
-    // Close spectrograms first — they hold SQLite handles that must be
-    // released before the runtime stops.
+    // INVARIANT: Close all spectrograms before `run_manager.shutdown()` so SQLite handles
+    // are flushed and dropped before device polling tasks terminate.
     let names: Vec<String> = spectrogram_manager
         .spectrogram_registry
         .iter()

@@ -1,3 +1,33 @@
+//! Application core, event orchestration, settings, themes, and command/keymap catalogs for `LuRaCs`.
+//!
+//! `luracs-core` owns the headless application state shared by the desktop GUI and CLI:
+//!
+//! - [`AppCore`] & [`EventDispatcher`]: central application facade and single-pass event fan-out.
+//! - Domain managers: [`RunManager`], [`SpectrumManager`], [`RoiManager`], [`SpectrogramManager`],
+//!   [`IoManager`], [`InstrumentLibrary`], and [`NuclideLibrary`].
+//! - Configuration & presentation: [`SharedSettings`] / [`Settings`], [`theme::ThemeManager`], and
+//!   [`LogBuffer`].
+//! - Command & shortcut catalogs: [`command_registry::CommandRegistry`] and [`Keymap`] / [`KeyChord`].
+//!
+//! # Examples
+//!
+//! ```
+//! use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
+//! use luracs_core::{KeyChord, Keymap, LogBuffer};
+//!
+//! let mut keymap = Keymap::new();
+//! let chord = KeyChord::parse("Ctrl+Shift+I").unwrap();
+//! keymap.set_override("file.import", Some(chord.clone()));
+//! assert_eq!(keymap.effective_chord("file.import"), Some(chord));
+//!
+//! let ctx = AvailabilityContext::default();
+//! assert!(CommandRegistry::is_available("file.import", &ctx));
+//!
+//! let log = LogBuffer::new(16);
+//! log.push("ready".to_owned());
+//! assert_eq!(log.snapshot(), vec!["ready"]);
+//! ```
+
 #![allow(ambiguous_glob_reexports)]
 #![allow(clippy::cargo_common_metadata)]
 #![allow(clippy::len_without_is_empty)]

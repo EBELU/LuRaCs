@@ -1,14 +1,15 @@
-//! Unified Craft-style command registry shared by desktop GUI and headless CLI.
+//! Unified static command catalog shared by the desktop GUI and headless CLI.
 //!
-//! Mirrors `storytold/photocraft`'s canonical command catalog pattern: every
-//! menu action, shortcut, Command Palette entry, dock panel focus action, and
-//! workspace preset is declared once with a stable dot-separated identifier,
-//! human-readable label, category, optional shortcut, and availability metadata.
+//! Every menu action, shortcut, command palette entry, dock panel focus action,
+//! and workspace preset is declared once in [`CommandRegistry`] with a stable
+//! dot-separated ASCII `snake_case` identifier, label, category, optional
+//! default shortcut, and availability metadata evaluated against
+//! [`AvailabilityContext`].
 
+// INVARIANT: Every `CommandSpec::id` is unique, non-empty, dot-separated lowercase ASCII
+// `snake_case`, and every `Some(shortcut)` parses cleanly via `KeyChord::parse`.
 const COMMANDS: &[CommandSpec] = &[
-    // -------------------------------------------------------------------------
     // File
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "file.import",
         label: "Import",
@@ -99,9 +100,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: true,
     },
-    // -------------------------------------------------------------------------
     // View
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "view.map.track_location",
         label: "Map: Track Current Location",
@@ -202,9 +201,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: false,
     },
-    // -------------------------------------------------------------------------
     // Detector
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "detector.acquisition.start",
         label: "Start Acquisition",
@@ -245,9 +242,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: true,
         available_in_si_mode: true,
     },
-    // -------------------------------------------------------------------------
     // Devices
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "devices.usb.open",
         label: "Connect USB",
@@ -288,9 +283,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: true,
     },
-    // -------------------------------------------------------------------------
     // Gamma Tools
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "gamma.calibration.open",
         label: "Calibration",
@@ -341,9 +334,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: false,
     },
-    // -------------------------------------------------------------------------
     // Tools
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "tools.calc_roi.add",
         label: "Add Calc ROI",
@@ -354,9 +345,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: false,
     },
-    // -------------------------------------------------------------------------
     // Panels (20 dockable panels; only Measure is available in locked SI Mode)
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "panel.spectrum.focus",
         label: "Spectrum",
@@ -557,9 +546,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: false,
     },
-    // -------------------------------------------------------------------------
     // Workspace presets
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "workspace.preset.analysis",
         label: "Preset: Analysis",
@@ -610,9 +597,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: false,
     },
-    // -------------------------------------------------------------------------
     // Options
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "options.settings.open",
         label: "Settings",
@@ -643,9 +628,7 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: true,
     },
-    // -------------------------------------------------------------------------
     // Help
-    // -------------------------------------------------------------------------
     CommandSpec {
         id: "help.documentation.open",
         label: "Documentation",
@@ -681,40 +664,77 @@ const COMMANDS: &[CommandSpec] = &[
 /// Runtime application state used to evaluate whether a command is enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AvailabilityContext {
+    /// Whether at least one spectrum is currently loaded.
     pub has_spectrum: bool,
+    /// Whether at least one live detector is currently connected.
     pub has_detector: bool,
+    /// Whether locked SI Mode is active, restricting the UI to the Measure workflow.
     pub si_mode: bool,
 }
 
 /// Top-level functional grouping for a [`CommandSpec`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandCategory {
+    /// File import, data library, driver, and application exit actions.
     File,
+    /// Plot, map, and spectrum display toggles.
     View,
+    /// Live detector acquisition, reset, and disconnect actions.
     Detector,
+    /// Hardware connection dialogs (USB, Bluetooth, network, serial GPS).
     Devices,
+    /// Gamma spectroscopy calibration, resolution, efficiency, and peak tools.
     GammaTools,
+    /// Auxiliary analysis tools such as calculated ROIs.
     Tools,
+    /// Focus commands for dockable workspace panels.
     Panel,
+    /// Named workspace layout presets and layout reset.
     Workspace,
+    /// Application settings, SI Mode toggle, and command palette.
     Options,
+    /// Documentation, bibliography, and about dialogs.
     Help,
 }
 
-/// Canonical static catalog of all LuRaCs commands.
+/// Canonical static catalog of all `LuRaCs` commands.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::command_registry::{AvailabilityContext, CommandCategory, CommandRegistry};
+///
+/// let spec = CommandRegistry::find("detector.acquisition.start").unwrap();
+/// assert_eq!(spec.category, CommandCategory::Detector);
+///
+/// let no_detector = AvailabilityContext::default();
+/// assert!(!CommandRegistry::is_enabled(spec, &no_detector));
+/// assert_eq!(
+///     CommandRegistry::disabled_reason(spec, &no_detector),
+///     Some("Requires a connected detector")
+/// );
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct CommandRegistry;
 
-/// Static specification of a single LuRaCs command.
+/// Static specification of a single `LuRaCs` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
+    /// Unique dot-separated lowercase ASCII `snake_case` identifier (e.g. `"file.import"`).
     pub id: &'static str,
+    /// Human-readable display label for menus and the command palette.
     pub label: &'static str,
+    /// Top-level functional category.
     pub category: CommandCategory,
+    /// Optional default keyboard shortcut string parseable by [`crate::KeyChord::parse`].
     pub shortcut: Option<&'static str>,
+    /// Whether executing the command discards state or disconnects hardware.
     pub destructive: bool,
+    /// Whether the command requires at least one loaded spectrum.
     pub needs_spectrum: bool,
+    /// Whether the command requires at least one connected detector.
     pub needs_detector: bool,
+    /// Whether the command remains accessible while locked SI Mode is active.
     pub available_in_si_mode: bool,
 }
 
@@ -733,7 +753,7 @@ impl CommandCategory {
         Self::Help,
     ];
 
-    /// Human-readable category label for menus, badges, and CLI output.
+    /// Returns the human-readable category label for menus, badges, and CLI output.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -750,7 +770,7 @@ impl CommandCategory {
         }
     }
 
-    /// Parse a category name or slug case-insensitively.
+    /// Parses a category name or slug case-insensitively.
     #[must_use]
     pub fn parse(input: &str) -> Option<Self> {
         let normalized = input.trim().to_ascii_lowercase().replace(['-', ' '], "_");
@@ -769,7 +789,7 @@ impl CommandCategory {
         }
     }
 
-    /// Lowercase ASCII identifier for CLI filtering and autocomplete.
+    /// Returns the lowercase ASCII slug for CLI filtering and autocomplete.
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {
@@ -788,13 +808,13 @@ impl CommandCategory {
 }
 
 impl CommandRegistry {
-    /// Returns the complete canonical slice of LuRaCs command specifications.
+    /// Returns the complete canonical slice of `LuRaCs` command specifications.
     #[must_use]
     pub const fn all() -> &'static [CommandSpec] {
         COMMANDS
     }
 
-    /// Iterate over all command specifications belonging to `cat`.
+    /// Iterates over all command specifications belonging to `cat`.
     pub fn by_category(cat: CommandCategory) -> impl Iterator<Item = &'static CommandSpec> {
         COMMANDS.iter().filter(move |spec| spec.category == cat)
     }
@@ -806,6 +826,8 @@ impl CommandRegistry {
         spec: &CommandSpec,
         ctx: &AvailabilityContext,
     ) -> Option<&'static str> {
+        // INVARIANT: SI Mode lockout takes precedence over detector/spectrum requirements so
+        // operators always see the mode restriction first.
         if ctx.si_mode && !spec.available_in_si_mode {
             return Some("Not available in SI Mode");
         }
@@ -818,7 +840,7 @@ impl CommandRegistry {
         None
     }
 
-    /// Look up a command specification by its exact dot-separated identifier.
+    /// Looks up a command specification by its exact dot-separated identifier.
     #[must_use]
     pub fn find(id: &str) -> Option<&'static CommandSpec> {
         COMMANDS.iter().find(|spec| spec.id == id)

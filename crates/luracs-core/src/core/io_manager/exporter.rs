@@ -1,3 +1,5 @@
+//! Export filter descriptors, output formats, and library archive exporter.
+
 use std::path::{Path, PathBuf};
 
 use luracs_domain::Roi;
@@ -5,52 +7,73 @@ use luracs_io::zip_library;
 
 use super::Result;
 
-// ---------------------------------------------------------------------------
-// Exporter
-// ---------------------------------------------------------------------------
-
+/// File-dialog filter category for export operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFilter {
+    /// Spectrum exports (`.xml`, `.csv`, `.xlsx`).
     Spectrum,
+    /// Spectrogram exports (`.db`, `.xlsx`).
     Spectrogram,
+    /// ROI set exports (`.xml`, `.xlsx`).
     Rois,
+    /// Instrument definition exports (`.xml`).
     Instrument,
 }
 
+/// Target serialization format for a spectrum export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
+    /// ANSI N42 XML format.
     Xml,
+    /// Comma-separated values format.
     Csv,
+    /// Microsoft Excel `.xlsx` workbook format.
     Xlsx,
 }
 
-/// What the app should do with the export target the user picked.
+/// Resolved export action chosen by a frontend file dialog.
 pub enum ExportOutcome {
-    /// Write the named spectrum to `path` using the selected format.
+    /// Writes the named spectrum to `path` using the selected `format`.
     Spectrum {
+        /// Loaded spectrum name to export.
         spectrum_name: String,
+        /// Destination file path.
         path: PathBuf,
+        /// Output serialization format.
         format: ExportFormat,
     },
-    /// Create a spectrum from a spectrogram DB and store it in the library.
+    /// Sums a time window from a spectrogram database into a library spectrum.
     SpectrogramToSpectrum {
+        /// Path to the source SQLite spectrogram database.
         db_path: PathBuf,
+        /// Name of the resulting spectrum.
         spectrum_name: String,
+        /// Remark text attached to the exported spectrum.
         remark: String,
+        /// Optional inclusive lower time bound.
         start_time: Option<jiff::ZonedDateTime>,
+        /// Optional inclusive upper time bound.
         stop_time: Option<jiff::ZonedDateTime>,
     },
-    /// Export ROIs (already gathered by the caller) to `path`.
-    Rois { rois: Vec<Roi>, path: PathBuf },
-    /// Zip the entire appdata library to `path`.
+    /// Exports a list of ROIs to `path`.
+    Rois {
+        /// ROI definitions to write.
+        rois: Vec<Roi>,
+        /// Destination file path.
+        path: PathBuf,
+    },
+    /// Archives the entire `appdata` library directory to a zip file.
     Library(PathBuf),
 }
 
+/// Manages library zip exports and tracks the most recently used export directory.
 pub struct Exporter {
+    /// Most recently used export directory for seeding file dialogs.
     pub last_opened_dir: PathBuf,
 }
 
 impl ExportFilter {
+    /// Returns the allowed file extensions (without leading dots) for this export filter.
     pub const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Spectrum => &["xml", "csv", "xlsx"],
@@ -60,6 +83,7 @@ impl ExportFilter {
         }
     }
 
+    /// Returns the human-readable file-dialog filter label.
     pub const fn label(self) -> &'static str {
         match self {
             Self::Spectrum => "XML / CSV / Excel",
@@ -71,16 +95,22 @@ impl ExportFilter {
 }
 
 impl Exporter {
-    /// Fulfil an `ExportOutcome::Library` by zipping the appdata directory.
+    /// Zips the `appdata` library tree into `zip_path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::IoManagerError::Zip`] if reading `appdata` or writing `zip_path` fails.
     pub fn do_export_library(&self, appdata: &Path, zip_path: &Path) -> Result<()> {
         zip_library(appdata, zip_path)?;
         Ok(())
     }
 
+    /// Creates an [`Exporter`] seeded with `last_opened_dir`.
     pub const fn new(last_opened_dir: PathBuf) -> Self {
         Self { last_opened_dir }
     }
 
+    /// Updates the cached `last_opened_dir` for subsequent export dialogs.
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
     }

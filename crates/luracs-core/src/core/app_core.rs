@@ -17,8 +17,10 @@ use crate::theme::ThemeManager;
 /// Headless-capable application core owning all managers and the dispatcher.
 ///
 /// Manager fields are private with read-only getters so frontends can only
-/// mutate domain state through [`AppCommand`] (`send_command` / `step_with_commands` / `tick`).
+/// mutate domain state through [`AppCommand`] ([`Self::send_command`],
+/// [`Self::step_with_commands`], or [`Self::tick`]).
 pub struct AppCore {
+    /// Shared thread-safe handle to application settings.
     pub settings: SharedSettings,
     run_manager: RunManager,
     spectrum_manager: SpectrumManager,
@@ -27,31 +29,33 @@ pub struct AppCore {
     io_manager: IoManager,
     theme_manager: Option<ThemeManager>,
     dispatcher: EventDispatcher,
+    /// Shared in-memory ring buffer capturing formatted `tracing` log lines.
     pub log_buffer: Arc<LogBuffer>,
+    /// Whether [`Self::shutdown`] has already been initiated.
     pub closing: bool,
 }
 
-/// Trait implemented by UI frontends (egui, headless, TUI, etc.) driven by [`AppCore`].
+/// Trait implemented by UI frontends (GUI, headless CLI, TUI) driven by [`AppCore`].
 ///
 /// Frontends only ever receive `&AppCore` (read-only) and communicate state
 /// changes back via [`AppCommand`].
 pub trait Frontend {
-    /// Drain any [`AppCommand`]s queued by the frontend since the last tick.
+    /// Drains any [`AppCommand`]s queued by the frontend since the last tick.
     fn drain_commands(&mut self) -> Vec<AppCommand>;
 
-    /// React to backend [`AppEvent`]s emitted during [`AppCore::step_with_commands`].
+    /// Reacts to backend [`AppEvent`]s emitted during [`AppCore::step_with_commands`].
     fn handle_events(&mut self, core: &AppCore, events: &[AppEvent]);
 
-    /// Optional cleanup hook invoked before [`AppCore::shutdown`].
+    /// Performs optional frontend cleanup immediately before [`AppCore::shutdown`].
     fn on_shutdown(&mut self) {}
 }
 
 impl AppCore {
-    /// Read-only access to the file I/O and library manager.
+    /// Returns a read-only reference to the file I/O and library manager.
     pub const fn io_manager(&self) -> &IoManager {
         &self.io_manager
     }
-    /// Construct an [`AppCore`] from already-initialized managers.
+    /// Constructs an [`AppCore`] from already-initialized managers.
     #[expect(
         clippy::too_many_arguments,
         reason = "top-level core container receives all initialized managers"
@@ -80,27 +84,27 @@ impl AppCore {
         }
     }
 
-    /// Read-only access to the ROI manager.
+    /// Returns a read-only reference to the ROI manager.
     pub const fn roi_manager(&self) -> &RoiManager {
         &self.roi_manager
     }
 
-    /// Read-only access to the device/GPS orchestration manager.
+    /// Returns a read-only reference to the device and GPS orchestration manager.
     pub const fn run_manager(&self) -> &RunManager {
         &self.run_manager
     }
 
-    /// Queue a single imperative [`AppCommand`] for the next dispatch cycle.
+    /// Enqueues a single imperative [`AppCommand`] for the next dispatch cycle.
     pub fn send_command(&mut self, cmd: AppCommand) {
         self.dispatcher.send_command(cmd);
     }
 
-    /// Queue a batch of imperative [`AppCommand`]s for the next dispatch cycle.
+    /// Enqueues a batch of imperative [`AppCommand`]s for the next dispatch cycle.
     pub fn send_commands<I: IntoIterator<Item = AppCommand>>(&mut self, cmds: I) {
         self.dispatcher.send_commands(cmds);
     }
 
-    /// Idempotently persist settings, close spectrograms, and stop the runtime.
+    /// Idempotently persists settings, closes spectrograms, and stops the async runtime.
     pub fn shutdown(&mut self) {
         if self.closing {
             return;
@@ -113,24 +117,24 @@ impl AppCore {
         );
     }
 
-    /// Read-only access to the spectrogram manager.
+    /// Returns a read-only reference to the spectrogram manager.
     pub const fn spectrogram_manager(&self) -> &SpectrogramManager {
         &self.spectrogram_manager
     }
 
-    /// Read-only access to the spectrum manager.
+    /// Returns a read-only reference to the spectrum manager.
     pub const fn spectrum_manager(&self) -> &SpectrumManager {
         &self.spectrum_manager
     }
 
-    /// Run one dispatch cycle (queued commands + manager/device events) and
-    /// return the [`AppEvent`]s emitted during this cycle.
+    /// Runs one dispatch cycle over queued commands and pending manager/device events,
+    /// returning the [`AppEvent`]s emitted during this cycle.
     pub fn step(&mut self) -> Vec<AppEvent> {
         self.step_with_commands(std::iter::empty())
     }
 
-    /// Run one dispatch cycle with additional incoming [`AppCommand`]s and
-    /// return the [`AppEvent`]s emitted during this cycle.
+    /// Runs one dispatch cycle with additional incoming [`AppCommand`]s and
+    /// returns the [`AppEvent`]s emitted during this cycle.
     pub fn step_with_commands<I: IntoIterator<Item = AppCommand>>(
         &mut self,
         commands: I,
@@ -147,13 +151,13 @@ impl AppCore {
         )
     }
 
-    /// Read-only access to the optional theme manager.
+    /// Returns a read-only reference to the optional theme manager.
     pub const fn theme_manager(&self) -> Option<&ThemeManager> {
         self.theme_manager.as_ref()
     }
 
-    /// Run one frontend-synchronized tick: drain frontend commands, step all
-    /// managers, and deliver emitted events back to the frontend.
+    /// Runs one frontend-synchronized tick: drains frontend commands, steps all
+    /// managers, and delivers emitted events back to the frontend.
     pub fn tick<F: Frontend>(&mut self, frontend: &mut F) {
         let cmds = frontend.drain_commands();
         let events = self.step_with_commands(cmds);

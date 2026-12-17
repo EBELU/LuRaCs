@@ -1,31 +1,11 @@
 #![allow(dead_code, reason = "spectrogram API used by tests and staged UI")]
 
-//! Spectrogram: rolling on-disk log of spectra, spectrogram rows, and
-//! device metadata in a per-database SQLite file.
+//! Rolling on-disk spectrogram logger backed by per-session SQLite databases.
 //!
-//! Port of `luracs.clients.spectrogram.Spectrogram`.
-//!
-//! ## Structural changes from Python
-//!
-//! - **`WrappedSpectrogramData` is a snapshot.** Python's wrapper stored
-//!   live *references* to the buffer deques, so a UI reader could observe
-//!   a partially-updated buffer. It also mixed live references with
-//!   `np.asarray(...)` snapshots (the arrays). We emit fully materialised
-//!   snapshots, wrapped in `Arc` so cloning is cheap for the UI.
-//! - **`BoundedDeque`** replaces `collections.deque(maxlen=N)` (no std
-//!   equivalent; trims on push, supports resize).
-//! - **`SpectrogramConfig`** replaces direct reads of `Settings.Advanced`.
-//! - **Signals → `VecDeque<SpectrogramEvent>`**, drained per frame by the
-//!   GUI (same pattern as Settings / ROI / InstrumentLibrary).
-//!
-//! ## Bugs fixed vs Python (see inline comments)
-//!
-//! - `resize_deque` sourced `timedelta_queue` from `timestamp_queue` (copy
-//!   paste). Fixed.
-//! - `receive_gps` checked `longitude` twice, `latitude` never. Fixed.
-//! - `assert not np.any(spectrum_diff < 0)` crashed on counter resets.
-//!   Converted to `Err(NegativeDiff)`.
-//! - `sigStarted` was declared but never emitted. Now emitted from `open`.
+//! Persists compressed differential spectra, summary statistics, and optional
+//! GPS/timing metadata while emitting immutable [`WrappedSpectrogramData`]
+//! snapshots via [`SpectrogramEvent`]. Rate and temperature columns are stored
+//! as signed milli-units (`value * 1000`) in SQLite.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -45,62 +25,74 @@ use luracs_clients::{
 };
 use luracs_numerics::{CompressionError, compress_spectrum_f64, decompress_spectrum};
 
-// ---------------------------------------------------------------------------
-// BoundedDeque
-// ---------------------------------------------------------------------------
-
-/// `VecDeque` with a hard capacity. Pushes trim the oldest element when the
-/// deque is full; `resize` shrinks from the front.
+/// Fixed-capacity ring buffer backed by [`VecDeque`].
+///
+/// Pushing when full evicts the oldest element from the front; [`Self::resize`]
+/// trims excess oldest elements from the front.
 #[derive(Debug, Clone)]
 pub struct BoundedDeque<T> {
     inner: VecDeque<T>,
     capacity: usize,
 }
 
-// ---------------------------------------------------------------------------
-// Buffers
-// ---------------------------------------------------------------------------
-
+/// Rolling in-memory sample buffers and per-interval accumulators for a [`Spectrogram`].
 #[derive(Debug, Clone)]
 pub struct Buffers {
+    /// Unix timestamp in seconds of the most recently persisted or baseline spectrum.
     pub latest_timestamp: f64,
+    /// Last raw cumulative spectrum used as the baseline for differential binning.
     pub latest_spectrum: Option<Array1<f64>>,
+    /// Most recent valid GPS fix received from the GPS stream.
     pub latest_gps: Option<GpsData>,
+    /// Running sum of all differential spectra persisted in this session.
     pub accumulated_spectrum: Option<Array1<f64>>,
+    /// Integrated dose estimate in `uSv` across all persisted intervals.
     pub accumulated_dose_estimate: f64,
+    /// Rolling window of rebinned differential spectra displayed in the waterfall view.
     pub spectrum_view_queue: BoundedDeque<Array1<f64>>,
+    /// Rolling window of Unix timestamps in seconds aligned with `spectrum_view_queue`.
     pub timestamp_queue: BoundedDeque<f64>,
+    /// Rolling window of interval durations in seconds aligned with `spectrum_view_queue`.
     pub timedelta_queue: BoundedDeque<f64>,
+    /// Most recent detector temperature in degrees Celsius (`-274.0` before first status).
     pub temperature: f64,
+    /// Sum of real-time count-rate samples (`counts/s`) within the current save interval.
     pub cps: f64,
+    /// Sum of real-time dose-rate samples (`uSv/h`) within the current save interval.
     pub dose_rate: f64,
+    /// Number of real-time packages accumulated in `cps` and `dose_rate` for the current interval.
     pub received_values: u32,
+    /// Total elapsed measurement duration in seconds across all persisted intervals.
     pub duration: f64,
+    /// Rolling window of optional GPS fixes aligned with `spectrum_view_queue`.
     pub gps_queue: BoundedDeque<Option<GpsData>>,
+    /// Rolling window of interval-averaged count rates (`counts/s`).
     pub count_rate_queue: BoundedDeque<f64>,
+    /// Rolling window of interval-averaged dose rates (`uSv/h`).
     pub dose_rate_queue: BoundedDeque<f64>,
 }
 
+/// Convenience result alias for [`Spectrogram`] operations.
 pub type Result<T> = std::result::Result<T, SpectrogramError>;
 
-// ---------------------------------------------------------------------------
-// Spectrogram
-// ---------------------------------------------------------------------------
-
+/// Active or resumed SQLite-backed spectrogram session.
 #[derive(Debug)]
 pub struct Spectrogram {
+    /// Logical database stem name (without `.db` extension).
     pub db_name: String,
+    /// Full filesystem path to the underlying SQLite `.db` file.
     pub db_path: PathBuf,
     connection: Connection,
+    /// In-memory rolling buffers and per-interval accumulators.
     pub buffers: Buffers,
+    /// Whether incoming live detector packets are currently ignored.
     pub paused: bool,
+    /// Current lifecycle state of this spectrogram session.
     pub state: SpectrogramState,
 
-    // Fixed metadata (set at construction or load)
     device_id: String,
-    /// `RunManager` device key used to route live events to this spectrogram.
-    /// Defaults to `device_id`, and can be overridden when the display/instrument
-    /// name differs from the live `RunManager` connection key.
+    // NOTE: Defaults to `device_id`, and may be overridden when the display/instrument
+    // name differs from the live `RunManager` connection key.
     connection_key: String,
     spect_channels: usize,
     concat_factor: usize,
@@ -113,72 +105,91 @@ pub struct Spectrogram {
     events: VecDeque<SpectrogramEvent>,
 }
 
-// ---------------------------------------------------------------------------
-// Config
-// ---------------------------------------------------------------------------
-
+/// Configuration controlling rolling buffer depth and optional per-row SQLite metadata.
 #[derive(Debug, Clone, Copy)]
 pub struct SpectrogramConfig {
+    /// Maximum number of recent rows kept in the rolling view buffers.
     pub deque_length: usize,
+    /// Whether to persist extra GPS fields (`alt`, `course`, `speed`, `hdop`, `vdop`, `ts`) in row metadata.
     pub map_save_extra_gps_data: bool,
+    /// Whether to persist `live_time` and `real_time` in row metadata.
     pub map_save_extra_measurement_time_data: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned by [`Spectrogram`] database, compression, or spectrum validation operations.
 #[derive(Debug, Error)]
 pub enum SpectrogramError {
+    /// Underlying SQLite query or schema error.
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// Filesystem or zlib I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// JSON serialization or deserialization error for header/row metadata.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    /// Spectrum blob compression or decompression failure.
     #[error("compression error: {0}")]
     Compression(#[from] CompressionError),
+    /// Incoming or persisted spectrum channel count does not match the session channel count.
     #[error("channel count mismatch: expected {expected}, got {got}")]
-    ChannelMismatch { expected: usize, got: usize },
+    ChannelMismatch {
+        /// Expected number of spectrum channels.
+        expected: usize,
+        /// Observed number of spectrum channels.
+        got: usize,
+    },
+    /// Differential spectrum contained a negative channel count (e.g. after a detector reset).
     #[error("negative spectrum difference at channel {channel}: {value}")]
-    NegativeDiff { channel: usize, value: f64 },
+    NegativeDiff {
+        /// Zero-based channel index where the negative difference occurred.
+        channel: usize,
+        /// Computed negative count difference.
+        value: f64,
+    },
+    /// Channel rebinning factor was not one of `1`, `2`, `4`, or `8`.
     #[error("concat factor must be one of 1, 2, 4, 8 (got {0})")]
     InvalidConcatFactor(usize),
+    /// Resumed database is missing its required singleton `header` row (`id = 1`).
     #[error("database has no header row")]
     MissingHeader,
 }
 
-// ---------------------------------------------------------------------------
-// Events (replace Qt signals)
-// ---------------------------------------------------------------------------
-
+/// Events emitted by a [`Spectrogram`] and drained by [`crate::SpectrogramManager`].
 #[derive(Debug, Clone)]
 pub enum SpectrogramEvent {
-    /// Emitted once after `open()`. Equivalent to `sigStarted` (which the
-    /// Python declared but never emitted).
-    Started { db_name: String },
-    /// Emitted by `request_data()` or after each persisted sample.
-    DataUpdated {
+    /// Emitted once after [`Spectrogram::open`] succeeds.
+    Started {
+        /// Logical name of the opened spectrogram database.
         db_name: String,
+    },
+    /// Emitted by [`Spectrogram::request_data`] or after each persisted sample.
+    DataUpdated {
+        /// Logical name of the updated spectrogram database.
+        db_name: String,
+        /// Materialized snapshot of the spectrogram buffers and metadata.
         data: Arc<WrappedSpectrogramData>,
     },
 }
 
-// ---------------------------------------------------------------------------
-// Open mode
-// ---------------------------------------------------------------------------
-
+/// Opening mode passed to [`Spectrogram::open`].
 pub enum SpectrogramMode {
-    /// Start a fresh database. If the file already exists, drop and re-init.
+    /// Creates a fresh database, dropping existing tables if the file already exists.
     New {
+        /// Minimum interval in seconds between persisted spectrogram rows.
         save_interval: f64,
+        /// Raw input detector channel count before `concat_factor` rebinning.
         spect_channels: usize,
+        /// Logical instrument or device identifier recorded in the header.
         device_id: String,
+        /// Energy calibration polynomial coefficients stored in the header.
         calibration_coeff: Vec<f64>,
+        /// Channel rebinning factor; must be `1`, `2`, `4`, or `8`.
         concat_factor: usize,
+        /// Arbitrary JSON metadata stored in the `header.meta` column.
         header_meta: Value,
     },
-    /// Reopen an existing database; populate buffers from its recent rows.
+    /// Reopens an existing database and populates rolling buffers from its recent rows.
     Resume,
 }
 type SpectrogramRow = (
@@ -191,47 +202,57 @@ type SpectrogramRow = (
     Option<Vec<u8>>,
 );
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
-
+/// Lifecycle state of a [`Spectrogram`] session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpectrogramState {
+    /// Actively recording incoming live detector samples.
     Active,
+    /// Temporarily ignoring incoming live detector samples.
     Paused,
+    /// Opened in [`SpectrogramMode::Resume`] for read/review until resumed live.
     Loaded,
 }
 
 type SummaryRow = (Option<Vec<u8>>, f64, Option<f64>, Option<f64>);
 
-// ---------------------------------------------------------------------------
-// WrappedSpectrogramData (snapshot)
-// ---------------------------------------------------------------------------
-
+/// Immutable snapshot of a [`Spectrogram`]'s buffers and metadata for UI rendering.
 #[derive(Debug, Clone)]
 pub struct WrappedSpectrogramData {
+    /// Logical database stem name.
     pub db_name: String,
+    /// Instrument or device identifier from the database header.
     pub instrument: String,
+    /// Energy calibration polynomial coefficients.
     pub calibration_coefficients: Vec<f64>,
+    /// Session start Unix timestamp in seconds.
     pub start_date: f64,
+    /// Total accumulated measurement duration in seconds.
     pub duration: f64,
+    /// Channel rebinning factor (`1`, `2`, `4`, or `8`).
     pub concat: usize,
+    /// Rebinned channel count stored per spectrogram row.
     pub spect_channels: usize,
+    /// Configured save interval in seconds.
     pub save_interval: f64,
+    /// Most recent differential spectrum, or accumulated spectrum on resume/request.
     pub latest_spectrum: Option<Array1<f64>>,
+    /// Rolling window of rebinned differential spectra (oldest to newest).
     pub spectrogram: Vec<Array1<f64>>,
+    /// Unix timestamps in seconds aligned with `spectrogram`.
     pub timestamp_deque: Vec<f64>,
+    /// Duration in seconds of the most recent interval (`0.0` when not triggered by a new sample).
     pub time_delta: f64,
+    /// Integrated dose estimate in `uSv`.
     pub estimated_dose: f64,
+    /// Current session lifecycle state.
     pub status: SpectrogramState,
+    /// Rolling window of optional GPS fixes aligned with `spectrogram`.
     pub gps_queue: Vec<Option<GpsData>>,
+    /// Rolling window of interval-averaged count rates (`counts/s`).
     pub count_rate_queue: Vec<f64>,
+    /// Rolling window of interval-averaged dose rates (`uSv/h`).
     pub dose_rate_queue: Vec<f64>,
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -251,26 +272,32 @@ fn zlib_decompress(data: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 impl<T> BoundedDeque<T> {
+    /// Returns the maximum number of elements retained before eviction.
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
+    /// Returns `true` if the deque contains no elements.
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
 
+    /// Returns an iterator over elements from oldest to newest.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.inner.iter()
     }
 
+    /// Returns a reference to the most recently pushed element, if any.
     pub fn last(&self) -> Option<&T> {
         self.inner.back()
     }
 
+    /// Returns the number of elements currently stored.
     pub fn len(&self) -> usize {
         self.inner.len()
     }
 
+    /// Creates an empty [`BoundedDeque`] with the given maximum `capacity`.
     pub fn new(capacity: usize) -> Self {
         Self {
             inner: VecDeque::with_capacity(capacity),
@@ -278,6 +305,7 @@ impl<T> BoundedDeque<T> {
         }
     }
 
+    /// Appends `value` to the back, evicting the oldest element when at capacity.
     pub fn push(&mut self, value: T) {
         while self.inner.len() >= self.capacity {
             self.inner.pop_front();
@@ -285,6 +313,7 @@ impl<T> BoundedDeque<T> {
         self.inner.push_back(value);
     }
 
+    /// Updates the capacity and drops oldest elements from the front if needed.
     pub fn resize(&mut self, new_capacity: usize) {
         self.capacity = new_capacity;
         while self.inner.len() > new_capacity {
@@ -294,12 +323,14 @@ impl<T> BoundedDeque<T> {
 }
 
 impl<T: Clone> BoundedDeque<T> {
+    /// Clones all elements into a [`Vec`] ordered oldest to newest.
     pub fn to_vec(&self) -> Vec<T> {
         self.inner.iter().cloned().collect()
     }
 }
 
 impl BoundedDeque<f64> {
+    /// Creates a [`BoundedDeque`] pre-filled with `capacity` copies of [`f64::NAN`].
     pub fn filled_nan(capacity: usize) -> Self {
         let mut d = Self::new(capacity);
         for _ in 0..capacity {
@@ -310,6 +341,7 @@ impl BoundedDeque<f64> {
 }
 
 impl Buffers {
+    /// Creates empty spectrogram buffers with rolling queues of length `deque_len`.
     pub fn new(deque_len: usize) -> Self {
         Self {
             latest_timestamp: 0.0,
@@ -378,9 +410,7 @@ impl Spectrogram {
             latest_spectrum: latest_spectrum.or_else(|| self.buffers.accumulated_spectrum.clone()),
             spectrogram: self.buffers.spectrum_view_queue.to_vec(),
             timestamp_deque: self.buffers.timestamp_queue.to_vec(),
-            // Python's fallback is 0 (new mode) or 1 (resume). Both are
-            // sentinels meaning "no recent delta"; we use 0 for both and
-            // document the deviation.
+            // NOTE: `0.0` is the sentinel for "no recent interval delta" (e.g. on resume/request).
             time_delta: time_delta.unwrap_or(0.0),
             estimated_dose: self.buffers.accumulated_dose_estimate,
             status: self.state,
@@ -389,6 +419,7 @@ impl Spectrogram {
             dose_rate_queue: self.buffers.dose_rate_queue.to_vec(),
         })
     }
+    /// Returns the energy calibration polynomial coefficients stored in this session.
     pub fn calibration_coeff(&self) -> &[f64] {
         &self.calibration_coeff
     }
@@ -402,26 +433,28 @@ impl Spectrogram {
         drop(stmt);
 
         for table in tables {
-            // Table names come from sqlite_master; safe to interpolate after
-            // quoting — but table names are schema-controlled, so simple
-            // identifier quoting is enough.
             self.connection
                 .execute(&format!("DROP TABLE IF EXISTS \"{table}\""), [])?;
         }
         self.init_database()
     }
+    /// Consumes the session and closes the underlying SQLite connection.
     pub fn close(self) {
         // Drop closes the SQLite handle.
     }
+    /// Returns the channel rebinning factor (`1`, `2`, `4`, or `8`).
     pub const fn concat_factor(&self) -> usize {
         self.concat_factor
     }
+    /// Returns the live `RunManager` connection key used to filter incoming packets.
     pub fn connection_key(&self) -> &str {
         &self.connection_key
     }
+    /// Returns the logical instrument or device identifier recorded in the header.
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
+    /// Drains and returns all pending [`SpectrogramEvent`]s in FIFO order.
     pub fn drain_events(&mut self) -> Vec<SpectrogramEvent> {
         self.events.drain(..).collect()
     }
@@ -493,6 +526,9 @@ impl Spectrogram {
         processed: &Array1<f64>,
         meta: Value,
     ) -> Result<()> {
+        // INVARIANT: SQLite schema stores `avg_cps` (counts/s), `avg_dr` (uSv/h), and
+        // `temperature` (deg C) as rounded milli-units (`value * 1000` as `i64`); `NaN`
+        // maps to `NULL` and is restored as `f64::NAN` on load.
         let avg_cps_int: i64 = (avg_cps * 1000.0).round() as i64;
         let avg_dr_int: Option<i64> = if avg_dr.is_nan() {
             None
@@ -629,8 +665,7 @@ impl Spectrogram {
             })?
             .collect::<std::result::Result<_, _>>()?;
 
-        // Python iterates `reversed(rows)` — restore oldest-to-newest so
-        // pushes preserve chronological order.
+        // NOTE: Query fetched `DESC LIMIT ?1`; reverse to push oldest-to-newest.
         for (ts, avg_cps, avg_dr, lat, lon, spec_blob, _meta) in rows.into_iter().rev() {
             let counts = decompress_spectrum(&spec_blob, self.spect_channels)?;
             let spectrum: Array1<f64> = Array1::from_iter(counts.into_iter().map(|v| v as f64));
@@ -654,11 +689,16 @@ impl Spectrogram {
         Ok(())
     }
 
-    /// Open (or create) a spectrogram database.
+    /// Opens or creates a spectrogram SQLite database at `db_dir/<db_name>.db`.
     ///
-    /// `db_dir` is typically `Settings.Paths.spectrogram_library`;
-    /// `db_name` is the file stem (caller strips colons for Windows
-    /// portability, matching `start_spectrogram`).
+    /// Emits [`SpectrogramEvent::Started`] on success (plus an initial
+    /// [`SpectrogramEvent::DataUpdated`] when opening in [`SpectrogramMode::Resume`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrogramError`] if directory creation or SQLite open/schema queries fail,
+    /// `concat_factor` is not in `{1, 2, 4, 8}`, JSON metadata serialization fails, or a
+    /// resumed database is missing its `header` row or contains corrupt compressed spectra.
     pub fn open(
         db_name: impl Into<String>,
         db_dir: &Path,
@@ -797,6 +837,8 @@ impl Spectrogram {
         }
         Ok(result)
     }
+    /// Accumulates a real-time count-rate (`counts/s`) and dose-rate (`uSv/h`) packet
+    /// when `name` matches [`Self::connection_key`] and the session is not paused.
     pub fn receive_current(&mut self, name: &str, current: &WrappedRealTimePackage) {
         if name != self.connection_key || self.paused {
             return;
@@ -805,13 +847,20 @@ impl Spectrogram {
         self.buffers.dose_rate += current.dr;
         self.buffers.received_values += 1;
     }
+    /// Stores the latest valid GPS fix when both latitude and longitude are present.
     pub fn receive_gps(&mut self, data: &GpsData) {
-        // BUG FIX vs Python: the original checked `longitude is not None`
-        // twice and never checked `latitude`.
         if data.valid && data.latitude.is_some() && data.longitude.is_some() {
             self.buffers.latest_gps = Some(data.clone());
         }
     }
+    /// Processes an incoming cumulative spectrum packet, persisting a differential row
+    /// whenever the configured `save_interval` elapses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrogramError::ChannelMismatch`] if the spectrum length changes,
+    /// [`SpectrogramError::NegativeDiff`] if any channel count decreased since the previous
+    /// sample, or a compression/SQLite/JSON error if persisting the row or summary fails.
     pub fn receive_spectrum(&mut self, name: &str, package: &WrappedSpectrumPackage) -> Result<()> {
         if name != self.connection_key || self.paused {
             return Ok(());
@@ -819,7 +868,6 @@ impl Spectrogram {
 
         let spectrum = package.y_axis.clone();
 
-        // First sample establishes the diff baseline.
         if self.buffers.latest_spectrum.is_none() {
             self.buffers.latest_spectrum = Some(spectrum);
             self.buffers.latest_timestamp = package.timestamp;
@@ -828,7 +876,8 @@ impl Spectrogram {
 
         let new_ts = package.timestamp;
 
-        // Gate on rounded timestamp difference (Python's banker's rounding).
+        // INVARIANT: Gate persistence using banker's rounding (`round_ties_even`) so 1 Hz
+        // packet jitter around integer second boundaries does not skip intervals.
         let gate = (self.buffers.latest_timestamp + self.save_interval).round_ties_even();
         if new_ts.round_ties_even() < gate {
             return Ok(());
@@ -840,7 +889,6 @@ impl Spectrogram {
 
         let processed = self.process_spectrum(&spectrum)?;
 
-        // Accumulate.
         match &mut self.buffers.accumulated_spectrum {
             Some(acc) => {
                 if acc.len() != processed.len() {
@@ -871,32 +919,31 @@ impl Spectrogram {
                 (avg_dr / 3600.0).mul_add(dt, self.buffers.accumulated_dose_estimate);
         }
 
-        // Emit snapshot BEFORE persistence so the UI updates promptly.
+        // NOTE: Enqueue UI snapshot before SQLite writes so observers see the update promptly.
         let snapshot = self.build_snapshot(Some(processed.clone()), Some(dt));
         self.events.push_back(SpectrogramEvent::DataUpdated {
             db_name: self.db_name.clone(),
             data: snapshot,
         });
 
-        // Persist row + refresh summary.
         let meta = self.build_meta(package);
         self.insert_spectrogram(new_ts, avg_cps, avg_dr, &processed, meta)?;
         self.update_summary(new_ts)?;
 
-        // Reset per-interval accumulators.
         self.buffers.received_values = 0;
         self.buffers.cps = 0.0;
         self.buffers.dose_rate = 0.0;
 
         Ok(())
     }
+    /// Updates the cached detector temperature (`deg C`) from a status packet.
     pub fn receive_status(&mut self, name: &str, status: &WrappedStatusPackage) {
         if name != self.connection_key || self.paused {
             return;
         }
         self.buffers.temperature = status.temperature;
     }
-    /// Emit a snapshot for the UI. Mirrors `request_data()`.
+    /// Enqueues a [`SpectrogramEvent::DataUpdated`] snapshot of the current buffers.
     pub fn request_data(&mut self) {
         let snapshot = self.build_snapshot(None, None);
         self.events.push_back(SpectrogramEvent::DataUpdated {
@@ -904,8 +951,7 @@ impl Spectrogram {
             data: snapshot,
         });
     }
-    /// Resize the rolling buffers. Python's `resize_deque` also had a bug
-    /// (used `timestamp_queue` for the `timedelta_queue` source) — fixed.
+    /// Resizes all rolling view buffers to retain at most `new_len` recent rows.
     pub fn resize_deque(&mut self, new_len: usize) {
         self.buffers.spectrum_view_queue.resize(new_len);
         self.buffers.timestamp_queue.resize(new_len);
@@ -914,26 +960,31 @@ impl Spectrogram {
         self.buffers.count_rate_queue.resize(new_len);
         self.buffers.dose_rate_queue.resize(new_len);
     }
+    /// Returns the configured persistence interval in seconds.
     pub const fn save_interval(&self) -> f64 {
         self.save_interval
     }
+    /// Sets the `RunManager` connection key used to match incoming live detector packets.
     pub fn set_connection_key(&mut self, key: impl Into<String>) {
         self.connection_key = key.into();
     }
+    /// Pauses or resumes live packet ingestion, resetting the diff baseline on resume.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if paused {
             self.state = SpectrogramState::Paused;
         } else {
             self.state = SpectrogramState::Active;
-            // Force the next received spectrum to be treated as the first
-            // diff baseline (avoids a huge bogus diff after a pause).
+            // INVARIANT: Clear the diff baseline on resume so counts accumulated while paused
+            // are not attributed to a single post-resume interval.
             self.buffers.latest_spectrum = None;
         }
     }
+    /// Returns the rebinned channel count stored per spectrogram row.
     pub const fn spect_channels(&self) -> usize {
         self.spect_channels
     }
+    /// Returns the session creation Unix timestamp in seconds.
     pub const fn start_date(&self) -> f64 {
         self.start_date
     }

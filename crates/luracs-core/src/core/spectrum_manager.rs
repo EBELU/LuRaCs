@@ -1,23 +1,7 @@
-//! Top-level spectrum manager.
+//! Registry of loaded spectra, color assignment, calibration, and [`NuclideLibrary`] ownership.
 //!
-//! Owns the spectrum registry and the nuclide library. GUI elements call into
-//! this to mutate state, and the manager emits `SpectrumManagerEvent`s the GUI
-//! drains each frame.
-//!
-//! Replaces `_SpectrumManager` + `EmittedSignals` from the Python.
-//! The Python's Qt signals `roiCreated` / `roiUpdated` / `roiRemoved` and
-//! `spectrumNameChanged` were declared but never emitted; they are dropped
-//! here. The remaining signals map 1:1 to `SpectrumManagerEvent` variants.
-//!
-//! ## Identity caveat
-//!
-//! Python's `remove_instrument_from_spectra` uses `is` (object identity).
-//! Our `Spectrum.instrument` is `Option<Arc<UniqueInstrument>>` and the
-//! `InstrumentLibrary` stores `Instrument::Unique(UniqueInstrument)` by
-//! value, so any attach path wraps a fresh `Arc`. We compare instruments by
-//! `name` instead — equivalent for a well-behaved library. To restore true
-//! identity, change `Spectrum.instrument` to `Option<Arc<Instrument>>` (the
-//! enum) and have `InstrumentLibrary` store `Arc<Instrument>`.
+//! [`SpectrumManager`] handles live detector updates, imported [`SpectrumImportBundle`]s,
+//! background attachment, and emits [`SpectrumManagerEvent`]s for ROI and UI synchronization.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -39,63 +23,85 @@ use luracs_domain::UniqueInstrument;
 use luracs_domain::{Spectrum, SpectrumData};
 use luracs_io::N42Error;
 
-/// What `set_foreground_spectrum` accepts.
+/// Foreground spectrum payload accepted by [`SpectrumManager::set_foreground_spectrum`].
 pub enum ForegroundInput {
+    /// Live packet emitted by a connected detector driver.
     Wrapped(WrappedSpectrumPackage),
+    /// Pre-constructed [`SpectrumData`] (e.g. from file import or spectrogram export).
     Raw(SpectrumData),
 }
 
+/// Convenience result alias for [`SpectrumManager`] operations.
 pub type Result<T> = std::result::Result<T, SpectrumManagerError>;
 
-// ---------------------------------------------------------------------------
-// SpectrumManager
-// ---------------------------------------------------------------------------
-
+/// Manages loaded [`Spectrum`] instances, plot color rotation, and the [`NuclideLibrary`].
+///
+/// # Examples
+///
+/// ```
+/// use std::path::{Path, PathBuf};
+/// use luracs_core::SpectrumManager;
+/// use luracs_core::theme::ColorScheme;
+///
+/// let mut mgr = SpectrumManager::new(ColorScheme::Mpl, PathBuf::new(), Path::new(""))?;
+/// assert!(mgr.create_spectrum("Cs137", 1024, None, false)?);
+/// assert!(!mgr.create_spectrum("Cs137", 1024, None, false)?);
+/// mgr.calibrate_spectrum("Cs137", vec![3.0, 0.0])?;
+/// assert!(mgr.get_spectrum("Cs137").unwrap().calibrated);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct SpectrumManager {
+    /// Round-robin color generator assigning foreground/background color pairs to new spectra.
     pub color_rotation: ColorRotator,
+    /// Map from spectrum display name to [`Spectrum`].
     pub spectrum_registry: HashMap<String, Spectrum>,
+    /// Embedded + custom nuclide library used for peak identification and emission overlays.
     pub nuclide_library: NuclideLibrary,
+    /// Directory where newly discovered unique instruments are stored.
     pub unique_instrument_library_dir: PathBuf,
     events: VecDeque<SpectrumManagerEvent>,
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned by [`SpectrumManager`] spectrum, calibration, or library operations.
 #[derive(Debug, Error)]
 pub enum SpectrumManagerError {
+    /// Requested spectrum name is not present in `spectrum_registry`.
     #[error("spectrum not found: {0:?}")]
     NotFound(String),
 
+    /// Background or replacement spectrum channel count does not match the target spectrum.
     #[error("channel count mismatch for {spectrum:?}: expected {expected}, got {got}")]
     ChannelMismatch {
+        /// Target spectrum name.
         spectrum: String,
+        /// Expected channel count.
         expected: usize,
+        /// Observed channel count.
         got: usize,
     },
 
+    /// Supplied foreground payload was malformed or empty.
     #[error("invalid foreground data")]
     InvalidForegroundData,
 
+    /// Underlying [`NuclideLibraryError`].
     #[error("nuclide library error: {0}")]
     Nuclide(#[from] NuclideLibraryError),
 
+    /// Underlying [`InstrumentLibraryError`].
     #[error("instrument library error: {0}")]
     Instrument(#[from] InstrumentLibraryError),
 
+    /// N42 XML serialization error.
     #[error("XML write error: {0}")]
     Xml(#[from] N42Error),
 
+    /// Filesystem I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
 
-// ---------------------------------------------------------------------------
-// Wrapped spectrum (device output)
-// ---------------------------------------------------------------------------
-
-/// Convert a device-level `WrappedSpectrumPackage` into a `SpectrumData` record.
+/// Converts a live [`WrappedSpectrumPackage`] into a domain [`SpectrumData`] record.
 pub fn spectrum_data_from_wrapped(
     spectrum: &WrappedSpectrumPackage,
     spectrum_name: Option<String>,
@@ -121,6 +127,12 @@ pub fn spectrum_data_from_wrapped(
 }
 
 impl SpectrumManager {
+    /// Applies polynomial energy calibration `coeffs` to spectrum `name` and emits
+    /// [`SpectrumManagerEvent::SpectrumUpdated`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `name` is not registered.
     pub fn calibrate_spectrum(&mut self, name: &str, coeffs: Vec<f64>) -> Result<()> {
         let Some(spec) = self.spectrum_registry.get_mut(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
@@ -129,6 +141,12 @@ impl SpectrumManager {
         self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
         Ok(())
     }
+    /// Removes the attached background spectrum from `name` and emits
+    /// [`SpectrumManagerEvent::BackgroundRemoved`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `name` is not registered.
     pub fn clear_background(&mut self, name: &str) -> Result<()> {
         let Some(spec) = self.spectrum_registry.get_mut(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
@@ -140,6 +158,11 @@ impl SpectrumManager {
         ));
         Ok(())
     }
+    /// Detaches the associated [`UniqueInstrument`] from `spectrum_name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `spectrum_name` is not registered.
     pub fn clear_spectrum_instrument(&mut self, spectrum_name: &str) -> Result<()> {
         let Some(spec) = self.spectrum_registry.get_mut(spectrum_name) else {
             return Err(SpectrumManagerError::NotFound(spectrum_name.to_string()));
@@ -150,8 +173,11 @@ impl SpectrumManager {
         ));
         Ok(())
     }
-    /// Create a new spectrum under `name`. Returns `true` on success,
-    /// `false` if the name already exists (matching Python's return value).
+    /// Creates a new spectrum under `name`, returning `Ok(false)` if `name` already exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError`] if applying instrument calibration fails.
     pub fn create_spectrum(
         &mut self,
         name: &str,
@@ -166,7 +192,6 @@ impl SpectrumManager {
         let mut new_spect = Spectrum::new(channels, name.to_string());
         new_spect.connection = device.map(str::to_string);
 
-        // Assign foreground and background colors.
         let (fg_clr, bkg_clr) = self.color_rotation.get_color_pair();
         new_spect.color_foreground = fg_clr;
         new_spect.color_background = bkg_clr;
@@ -174,7 +199,6 @@ impl SpectrumManager {
         self.spectrum_registry.insert(name.to_string(), new_spect);
         self.emit(SpectrumManagerEvent::SpectrumCreated(name.to_string()));
 
-        // Attach instrument-provided calibration if desired.
         if load_calibration_from_instrument {
             let coeffs_opt = self
                 .spectrum_registry
@@ -187,6 +211,7 @@ impl SpectrumManager {
         }
         Ok(true)
     }
+    /// Drains and returns all pending [`SpectrumManagerEvent`]s in FIFO order.
     pub fn drain_events(&mut self) -> Vec<SpectrumManagerEvent> {
         self.events.drain(..).collect()
     }
@@ -194,7 +219,11 @@ impl SpectrumManager {
         self.events.push_back(ev);
     }
 
-    /// Construct a [`SpectrumManager`] from application [`Settings`].
+    /// Constructs a [`SpectrumManager`] from application [`Settings`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::Nuclide`] if loading custom nuclide overrides fails.
     pub fn from_settings(settings: &Settings) -> Result<Self> {
         Self::new(
             settings.theme.color_rotator_scheme,
@@ -202,16 +231,19 @@ impl SpectrumManager {
             &settings.paths.nuclide_data,
         )
     }
+    /// Returns a read-only reference to the full spectrum registry map.
     pub const fn get_spectra_dict(&self) -> &HashMap<String, Spectrum> {
         &self.spectrum_registry
     }
     pub(crate) const fn get_spectra_dict_mut(&mut self) -> &mut HashMap<String, Spectrum> {
         &mut self.spectrum_registry
     }
+    /// Returns a read-only reference to the spectrum named `name`, if present.
     pub fn get_spectrum(&self, name: &str) -> Option<&Spectrum> {
         self.spectrum_registry.get(name)
     }
 
+    /// Executes an [`AppCommand`] targeting spectra or the [`NuclideLibrary`].
     pub fn handle_command(&mut self, cmd: &AppCommand, load_calibration: bool) {
         match cmd {
             AppCommand::CreateSpectrum {
@@ -322,7 +354,7 @@ impl SpectrumManager {
             _ => {}
         }
     }
-    /// Ingest an incoming application event or command.
+    /// Ingests an incoming [`AppEvent`] from [`crate::RunManager`].
     pub fn handle_event(&mut self, event: &AppEvent, load_calibration: bool) {
         match event {
             AppEvent::Run(RunManagerEvent::DeviceSpectrumRequested {
@@ -349,6 +381,13 @@ impl SpectrumManager {
             _ => {}
         }
     }
+    /// Imports a [`SpectrumImportBundle`], attaching foreground, optional background,
+    /// calibration, peaks, and instrument metadata according to `opts`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError`] if setting foreground/background data, calibration,
+    /// or instrument metadata fails (e.g. [`SpectrumManagerError::ChannelMismatch`]).
     pub fn import_spectrum(
         &mut self,
         bundle: SpectrumImportBundle,
@@ -424,6 +463,12 @@ impl SpectrumManager {
         self.emit(SpectrumManagerEvent::SpectrumUpdated(bundle.name));
         Ok(())
     }
+    /// Attaches the foreground data from `bundle` as the background of `spectrum_name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] or [`SpectrumManagerError::ChannelMismatch`]
+    /// if `spectrum_name` does not exist or has a different channel count.
     pub fn import_spectrum_as_background(
         &mut self,
         spectrum_name: &str,
@@ -435,6 +480,12 @@ impl SpectrumManager {
         self.set_background_spectrum(spectrum_name, fg)
     }
 
+    /// Creates a new [`SpectrumManager`] with the given plot `color_scheme`, instrument
+    /// directory, and optional custom `nuclide_data_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::Nuclide`] if loading custom `*.json` nuclide overrides fails.
     pub fn new(
         color_scheme: ColorScheme,
         unique_instrument_library_dir: PathBuf,
@@ -448,9 +499,10 @@ impl SpectrumManager {
             events: VecDeque::new(),
         })
     }
-    /// Clear `instrument` from every spectrum that currently references the
-    /// removed instrument. Compares by `name` (see module-level caveat).
+    /// Clears `instrument` from every loaded spectrum whose attached instrument matches `removed_name`.
     pub fn remove_instrument_from_spectra(&mut self, removed_name: &str) {
+        // NOTE: Instruments are compared by `UniqueInstrument::name` because `Spectrum`
+        // wraps each attached instrument in its own `Arc`.
         let to_update: Vec<String> = self
             .spectrum_registry
             .iter()
@@ -470,11 +522,17 @@ impl SpectrumManager {
             self.emit(SpectrumManagerEvent::SpectrumUpdated(name));
         }
     }
+    /// Removes the spectrum named `name` and emits [`SpectrumManagerEvent::SpectrumRemoved`].
     pub fn remove_spectrum(&mut self, name: &str) {
         if self.spectrum_registry.remove(name).is_some() {
             self.emit(SpectrumManagerEvent::SpectrumRemoved(name.to_string()));
         }
     }
+    /// Renames `current_name` to `new_name` and emits removal, creation, update, and rename events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `current_name` is not registered.
     pub fn rename_spectrum(&mut self, current_name: &str, new_name: &str) -> Result<()> {
         let Some(mut spectrum) = self.spectrum_registry.remove(current_name) else {
             return Err(SpectrumManagerError::NotFound(current_name.to_string()));
@@ -483,8 +541,8 @@ impl SpectrumManager {
         self.spectrum_registry
             .insert(new_name.to_string(), spectrum);
 
-        // Match Python's post-rename signal sequence:
-        //   removed(current) → created(new) → updated(new) → renamed(old -> new)
+        // NOTE: Emit removed -> created -> updated -> renamed so downstream listeners that
+        // track spectra by name refresh both plot tabs and ROI ownership.
         self.emit(SpectrumManagerEvent::SpectrumRemoved(
             current_name.to_string(),
         ));
@@ -496,6 +554,12 @@ impl SpectrumManager {
         });
         Ok(())
     }
+    /// Attaches `spectrum_data` as the background of `foreground_name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `foreground_name` is not registered, or
+    /// [`SpectrumManagerError::ChannelMismatch`] if channel counts differ.
     pub fn set_background_spectrum(
         &mut self,
         foreground_name: &str,
@@ -522,6 +586,11 @@ impl SpectrumManager {
         ));
         Ok(())
     }
+    /// Updates the foreground (`"foreground"`) or background plot color of `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `name` is not registered.
     pub fn set_color(&mut self, name: &str, fg_bkg: &str, color: Color) -> Result<()> {
         let Some(spec) = self.spectrum_registry.get_mut(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
@@ -534,6 +603,15 @@ impl SpectrumManager {
         self.emit(SpectrumManagerEvent::ColorUpdated(name.to_string()));
         Ok(())
     }
+    /// Replaces the foreground data of `name`, applying package calibration if uncalibrated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `name` is not registered.
+    ///
+    /// # Panics
+    ///
+    /// Does not panic in practice; the internal lookup after the `contains_key` guard is infallible.
     pub fn set_foreground_spectrum(&mut self, name: &str, data: ForegroundInput) -> Result<()> {
         if !self.spectrum_registry.contains_key(name) {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
@@ -589,8 +667,11 @@ impl SpectrumManager {
         self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
         Ok(())
     }
-    /// Replace the spectrum under `name`, preserving its connection,
-    /// instrument, and colors from the existing entry.
+    /// Replaces the [`Spectrum`] under `name`, preserving its connection, instrument, and colors.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `name` is not registered.
     pub fn set_spectrum(&mut self, name: &str, mut spectrum: Spectrum) -> Result<()> {
         let Some(old) = self.spectrum_registry.get(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
@@ -603,6 +684,11 @@ impl SpectrumManager {
         self.emit(SpectrumManagerEvent::SpectrumUpdated(name.to_string()));
         Ok(())
     }
+    /// Attaches `instrument` to `spectrum_name` and emits [`SpectrumManagerEvent::SpectrumUpdated`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `spectrum_name` is not registered.
     pub fn set_spectrum_instrument(
         &mut self,
         spectrum_name: &str,
@@ -617,6 +703,11 @@ impl SpectrumManager {
         ));
         Ok(())
     }
+    /// Updates plot visibility for `name` and emits [`SpectrumManagerEvent::VisibilityChanged`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpectrumManagerError::NotFound`] if `name` is not registered.
     pub fn update_visibility(&mut self, name: &str, state: bool) -> Result<()> {
         let Some(spec) = self.spectrum_registry.get_mut(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));

@@ -1,10 +1,7 @@
-//! Library of nuclide records backed lazily by `iridium::DecayDb::all()` with
-//! an optional runtime JSON override layer, energy-to-nuclide matching, and
-//! multi-nuclide emission lookup.
+//! Nuclide decay library backed lazily by `iridium::DecayDb::all()` with runtime JSON overrides.
 //!
-//! Direct port of `luracs.clients.nuclide_library.NuclideLibrary`.
-//! Qt signals → `VecDeque<NuclideLibraryEvent>` (same pattern as
-//! `Settings` / `InstrumentLibrary`).
+//! Supports energy-to-nuclide matching, decay-chain traversal, emission-window
+//! queries, and tracked nuclide overlay events via [`NuclideLibraryEvent`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -13,10 +10,6 @@ use iridium::{DataSource, DecayDb, EmissionFilter, EmissionKind, NuclideId, Unce
 use luracs_domain::{Color, CustomNuclide, Emission, EmissionSummary, NuclideView, Roi};
 use luracs_io::{NuclideLoadError, load_nuclide_data};
 use thiserror::Error;
-
-// ---------------------------------------------------------------------------
-// Decay chains
-// ---------------------------------------------------------------------------
 
 /// Named decay series `(display_label, root_nuclide_name)`.
 ///
@@ -29,10 +22,6 @@ const DECAY_CHAINS: &[(&str, &str)] = &[
     ("U-238 -- Chain", "U-238"),
 ];
 
-// ---------------------------------------------------------------------------
-// Emission hash key
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 struct EmissionKey {
     parent: Option<NuclideId>,
@@ -40,76 +29,62 @@ struct EmissionKey {
     intensity_micro: i64,
 }
 
-// ---------------------------------------------------------------------------
-// Match options
-// ---------------------------------------------------------------------------
-
+/// Configuration for energy-to-nuclide matching in [`NuclideLibrary::match_energy_with`].
 #[derive(Debug, Clone, Copy)]
 pub struct MatchOptions {
-    /// If true and the selection is non-empty, only match against selected
-    /// nuclides. Falls through to "all nuclides" when nothing is selected.
+    /// When `true` and the selected set is non-empty, restricts matching to selected nuclides.
     pub match_only_shown: bool,
-    /// Energy search window in keV (must be > 0).
+    /// Half-width energy search window in `keV` (must be positive).
     pub window: f64,
-    /// Weight each emission's effective energy by intensity before comparing.
+    /// When `true`, weights candidate scores by branching intensity in addition to energy distance.
     pub weight_by_intensity: bool,
-    /// Reject emissions with intensity at or below this value. Default
-    /// `-inf` keeps everything.
+    /// Minimum branching intensity percentage (`> filter_by_intensity_percent`); defaults to `-inf`.
     pub filter_by_intensity_percent: f64,
-    /// When true (default), restrict energy matching to photon emissions
-    /// (`Gamma`, `XRay`, `Annihilation`) and untyped test emissions (`None`).
+    /// When `true` (default), restricts matching to photon emissions (`Gamma`, `XRay`, `Annihilation`).
     pub photons_only: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Library
-// ---------------------------------------------------------------------------
-
+/// Lazy nuclide library combining the embedded `iridium::DecayDb` with runtime custom overrides.
 pub struct NuclideLibrary {
-    /// Optional embedded `iridium::DecayDb` queried lazily (zero-copy).
     db: Option<&'static DecayDb>,
-    /// Optional runtime JSON overrides / custom nuclides taking precedence over `db`.
+    // INVARIANT: Runtime `overrides` always shadow embedded `DecayDb` records for the same `NuclideId`.
     overrides: HashMap<NuclideId, CustomNuclide>,
     selected: HashSet<NuclideId>,
     events: VecDeque<NuclideLibraryEvent>,
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
+/// Error returned when loading or inserting custom nuclide records into [`NuclideLibrary`].
 #[derive(Debug, Error)]
 pub enum NuclideLibraryError {
+    /// Underlying JSON nuclide file load or parse failure.
     #[error("failed to load nuclide data: {0}")]
     Load(#[from] NuclideLoadError),
 
+    /// Custom nuclide with the same [`NuclideId`] is already present in the override table.
     #[error("nuclide {0:?} is already present in the library")]
     DuplicateNuclide(String),
 
+    /// Supplied string could not be parsed into a valid [`NuclideId`].
     #[error("invalid nuclide name {0:?}")]
     InvalidNuclideName(String),
 }
 
-// ---------------------------------------------------------------------------
-// Events (replace Qt signals)
-// ---------------------------------------------------------------------------
-
+/// Events emitted by [`NuclideLibrary`] when the visible nuclide overlay selection changes.
 #[derive(Debug, Clone)]
 pub enum NuclideLibraryEvent {
-    /// Emitted from `track_selected_nuclide`. `color` is passed through
-    /// unchanged so the plot can draw emission lines in the requested hue.
+    /// Emitted by [`NuclideLibrary::track_selected_nuclide`] when a nuclide overlay is toggled.
     ViewCheckChanged {
+        /// Toggled nuclide identifier.
         nuclide: NuclideId,
+        /// `true` if the nuclide's emission lines should be shown, `false` to hide.
         show: bool,
+        /// Requested display color for the emission markers.
         color: Color,
     },
 }
 
+/// Convenience result alias for [`NuclideLibrary`] operations.
 pub type Result<T> = std::result::Result<T, NuclideLibraryError>;
-
-// ---------------------------------------------------------------------------
-// Matching helpers
-// ---------------------------------------------------------------------------
 
 fn custom_emission_summaries(custom: &CustomNuclide) -> impl Iterator<Item = EmissionSummary> + '_ {
     custom.emissions.iter().filter_map(|em| {
@@ -183,36 +158,41 @@ impl Default for MatchOptions {
 }
 
 impl NuclideLibrary {
-    /// Insert a custom nuclide override. Errors if `nuclide.nuclide` is already
-    /// present in the custom override table.
+    /// Inserts a custom nuclide override into the runtime override table.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NuclideLibraryError::DuplicateNuclide`] if `nuclide.nuclide` is already
+    /// present in the override table.
     pub fn add_nuclide(&mut self, nuclide: CustomNuclide) -> Result<()> {
         self.insert_internal(nuclide)
     }
 
-    /// Resolve a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
+    /// Resolves a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
     pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
         let (_, root_name) = DECAY_CHAINS.iter().find(|(n, _)| *n == chain_name)?;
         let root = NuclideId::from_name(root_name).ok()?;
         Some(self.decay_chain_ids_for(root))
     }
 
-    /// Dynamically walk the full decay chain (including metastable isomers such as
-    /// `Pa-234m`, `Ba-137m`, `Tc-99m`) starting from `parent` via `iridium::DecayDb::all()`.
+    /// Walks the decay chain (including metastable isomers such as `Pa-234m`, `Ba-137m`, and `Tc-99m`)
+    /// starting from `parent`.
     pub fn decay_chain_ids_for(&self, parent: NuclideId) -> Vec<NuclideId> {
         DecayDb::all().decay_chain_with_isomers(parent, 0.01)
     }
 
+    /// Returns the static catalog of named decay series `(display_label, root_nuclide_name)`.
     pub const fn decay_chains(&self) -> &'static [(&'static str, &'static str)] {
         DECAY_CHAINS
     }
 
+    /// Drains and returns all pending [`NuclideLibraryEvent`]s in FIFO order.
     pub fn drain_events(&mut self) -> Vec<NuclideLibraryEvent> {
         self.events.drain(..).collect()
     }
 
-    /// Query all discrete emissions within `center_kev ± half_width_kev`, merging the
-    /// indexed embedded `DecayDb` with any runtime `overrides` (overrides shadow embedded
-    /// records for the same `NuclideId`).
+    /// Queries all discrete emissions within `center_kev ± half_width_kev`, merging the
+    /// embedded `DecayDb` with runtime overrides (which shadow embedded records).
     pub fn emissions_in_window(
         &self,
         center_kev: f64,
@@ -262,7 +242,7 @@ impl NuclideLibrary {
         out
     }
 
-    /// Create an empty library (no embedded DB, no overrides). Useful for tests.
+    /// Creates an empty [`NuclideLibrary`] with no embedded database and no overrides.
     pub fn empty() -> Self {
         Self {
             db: None,
@@ -272,9 +252,7 @@ impl NuclideLibrary {
         }
     }
 
-    /// Back the library lazily with the embedded `iridium::DecayDb::all()` dataset
-    /// (4,170 nuclides including 787 isomers from LNHB/DDEP + IAEA ENSDF/NUBASE2020)
-    /// without eagerly copying records into a `HashMap`.
+    /// Creates a [`NuclideLibrary`] lazily backed by the embedded `iridium::DecayDb::all()` dataset.
     pub fn from_embedded_all() -> Self {
         Self {
             db: Some(DecayDb::all()),
@@ -284,8 +262,13 @@ impl NuclideLibrary {
         }
     }
 
-    /// Back the library with `iridium::DecayDb::all()` and optionally overlay any
-    /// custom `*.json` nuclide definitions found in `nuclide_data_dir`.
+    /// Creates a [`NuclideLibrary`] backed by `iridium::DecayDb::all()` overlaid with any
+    /// `*.json` custom nuclide files found in `nuclide_data_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NuclideLibraryError::Load`] if reading or parsing a `*.json` file in
+    /// `nuclide_data_dir` fails.
     pub fn from_embedded_with_dir(nuclide_data_dir: &Path) -> Result<Self> {
         let mut lib = Self::from_embedded_all();
         if nuclide_data_dir.is_dir() {
@@ -298,7 +281,7 @@ impl NuclideLibrary {
         Ok(lib)
     }
 
-    /// Look up a nuclide by canonical [`NuclideId`], preferring any runtime override.
+    /// Looks up a nuclide by canonical [`NuclideId`], preferring any runtime override.
     pub fn get_nuclide(&self, id: NuclideId) -> Option<NuclideView<'_>> {
         if let Some(custom) = self.overrides.get(&id) {
             return Some(NuclideView::Custom(custom));
@@ -306,7 +289,7 @@ impl NuclideLibrary {
         self.db.and_then(|db| db.get(id)).map(NuclideView::Embedded)
     }
 
-    /// Look up by any accepted spelling (`"U-238"`, `"U238"`, `"Am242m"`, …).
+    /// Looks up a nuclide by any accepted spelling (`"U-238"`, `"U238"`, `"Am242m"`, etc.).
     pub fn get_nuclide_by_name(&self, name: &str) -> Option<NuclideView<'_>> {
         let id = NuclideId::from_name(name).ok()?;
         self.get_nuclide(id)
@@ -321,7 +304,12 @@ impl NuclideLibrary {
         Ok(())
     }
 
-    /// Load only `*.json` overrides under `nuclide_data_dir` (without embedded DB).
+    /// Loads only `*.json` custom nuclide files under `nuclide_data_dir` without the embedded DB.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NuclideLibraryError::Load`] if loading files fails, or
+    /// [`NuclideLibraryError::DuplicateNuclide`] if two files define the same [`NuclideId`].
     pub fn load_from_dir(nuclide_data_dir: &Path) -> Result<Self> {
         let pattern = nuclide_data_dir.join("*.json");
         let pattern = pattern.to_string_lossy().to_string();
@@ -339,15 +327,15 @@ impl NuclideLibrary {
         Ok(lib)
     }
 
-    /// Return the single best matching emission within `opts.window` keV of
-    /// `energy`, or `None` if there are no eligible candidates.
+    /// Returns the best matching emission within the default search window of `energy` (`keV`).
     ///
-    /// A match within `isclose` tolerance of 511 keV is replaced by the
-    /// canonical `Emission::annihilation()` value.
+    /// A match within `isclose` tolerance of `511.0 keV` is normalized to
+    /// [`Emission::annihilation`].
     pub fn match_energy_to_nuclide(&self, energy: f64) -> Option<Emission> {
         self.match_energy_with(energy, MatchOptions::default())
     }
 
+    /// Returns the best matching emission for `energy` (`keV`) under custom [`MatchOptions`].
     pub fn match_energy_with(&self, energy: f64, opts: MatchOptions) -> Option<Emission> {
         let mut best: Option<(f64, NuclideId, EmissionSummary)> = None;
 
@@ -409,9 +397,8 @@ impl NuclideLibrary {
         Some(closest.to_emission(parent))
     }
 
-    /// Match a group of ROIs to the most common emission across their fit
-    /// centroids. Callers supply the ROIs (rather than the library reaching
-    /// into a `ROIManager`), which decouples this from the UI layer.
+    /// Matches a group of fitted ROIs to the most common emission across their peak centroids
+    /// within `energy_search_window` (`keV`).
     pub fn match_roi_to_nuclide<'a, I>(
         &self,
         rois: I,
@@ -446,13 +433,13 @@ impl NuclideLibrary {
             .map(|(e, _, _)| e)
     }
 
+    /// Returns the set of nuclides currently toggled visible for plot overlays.
     pub const fn selected(&self) -> &HashSet<NuclideId> {
         &self.selected
     }
 
-    /// Sort nuclide IDs by mass number. If `require_photon_emissions` is
-    /// true, only nuclides with at least one photon emission (`Gamma`, `XRay`,
-    /// `Annihilation`) are returned.
+    /// Returns all available [`NuclideId`]s sorted by mass number `A`, optionally filtered
+    /// to nuclides with at least one photon emission.
     pub fn sorted_nuclide_ids(&self, require_photon_emissions: bool) -> Vec<NuclideId> {
         let capacity = self.db.map_or(0, DecayDb::len) + self.overrides.len();
         let mut ids = Vec::with_capacity(capacity);
@@ -478,8 +465,7 @@ impl NuclideLibrary {
         ids
     }
 
-    /// Convenience wrapper that returns the display names (canonical form,
-    /// e.g. `"U-238"`, `"Tc-99m"`).
+    /// Returns canonical display names (e.g. `"U-238"`, `"Tc-99m"`) sorted by mass number `A`.
     pub fn sorted_nuclide_names(&self, require_photon_emissions: bool) -> Vec<String> {
         self.sorted_nuclide_ids(require_photon_emissions)
             .into_iter()
@@ -487,9 +473,8 @@ impl NuclideLibrary {
             .collect()
     }
 
-    /// Add or remove a nuclide from the visible set and emit
-    /// `ViewCheckChanged`. `color` is forwarded to the event without being
-    /// stored — the receiver decides how to use it.
+    /// Adds or removes `nuclide` from the visible overlay set and emits
+    /// [`NuclideLibraryEvent::ViewCheckChanged`].
     pub fn track_selected_nuclide(&mut self, nuclide: NuclideId, show: bool, color: Color) {
         if show {
             self.selected.insert(nuclide);

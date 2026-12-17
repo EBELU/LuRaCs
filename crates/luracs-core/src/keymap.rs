@@ -1,11 +1,9 @@
 //! Persisted, remappable keyboard shortcut engine backed by [`CommandRegistry`].
 //!
-//! Each command in [`CommandRegistry`] may declare a static default shortcut
-//! (e.g. `"Ctrl+O"`, `"F1"`). User overrides are stored as a sparse
-//! `BTreeMap<String, String>` in `settings.json` where:
-//! - absent key => use the command's default shortcut
-//! - `""` => explicitly unbound
-//! - canonical chord string (e.g. `"Ctrl+Shift+I"`) => override shortcut
+//! User overrides are stored as a sparse `BTreeMap<String, String>` in `settings.json`:
+//! an absent key inherits the [`CommandRegistry`] default, `""` explicitly unbinds a
+//! command, and any non-empty canonical chord string overrides it. Redundant overrides
+//! matching the default are pruned on write.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,24 +11,50 @@ use std::fmt;
 use crate::command_registry::CommandRegistry;
 
 /// Canonical keyboard shortcut chord (`Ctrl`/`Cmd`, `Alt`, `Shift` + key).
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::KeyChord;
+///
+/// let chord = KeyChord::parse("shift+ctrl+o").unwrap();
+/// assert_eq!(chord.format_canonical(), "Ctrl+Shift+O");
+/// assert_eq!(chord.format_display(true), "⌘⇧O");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KeyChord {
     /// `Ctrl` on Linux/Windows, `Cmd` (`⌘`) on macOS.
     pub ctrl: bool,
+    /// `Alt` on Linux/Windows, `Option` (`⌥`) on macOS.
     pub alt: bool,
+    /// `Shift` (`⇧`) modifier.
     pub shift: bool,
     /// Canonical key name (e.g. `"O"`, `"F1"`, `","`, `"Tab"`, `"Plus"`).
     pub key: String,
 }
 
-/// Active keymap combining [`CommandRegistry`] defaults with user overrides.
+/// Active keymap combining [`CommandRegistry`] defaults with sparse user overrides.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::{KeyChord, Keymap};
+///
+/// let mut km = Keymap::new();
+/// let custom = KeyChord::parse("Ctrl+Shift+O").unwrap();
+/// km.set_override("file.import", Some(custom.clone()));
+/// assert_eq!(km.effective_chord("file.import"), Some(custom.clone()));
+/// assert_eq!(km.conflicts_for("file.exit", &custom), vec!["file.import"]);
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
     defaults: BTreeMap<&'static str, KeyChord>,
     overrides: BTreeMap<String, String>,
 }
 
-/// Canonicalize a single key token into a stable key name.
+/// Canonicalizes a single key token into a stable key name.
+///
+/// Returns `None` for empty, unrecognized, or reserved keys (such as `Escape`).
 #[must_use]
 pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
     let trimmed = raw.trim();
@@ -38,6 +62,8 @@ pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
         return None;
     }
 
+    // INVARIANT: `Escape` is intentionally omitted so modals and the command palette
+    // can always rely on it as an unbindable cancel key.
     match trimmed.to_ascii_lowercase().as_str() {
         // Letters
         "a" => Some("A"),
@@ -123,7 +149,7 @@ pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
 }
 
 impl KeyChord {
-    /// Format in canonical persistence form (`Ctrl+Alt+Shift+<Key>`).
+    /// Formats the chord in canonical persistence form (`Ctrl+Alt+Shift+<Key>`).
     #[must_use]
     pub fn format_canonical(&self) -> String {
         let mut parts: Vec<&str> = Vec::with_capacity(4);
@@ -140,7 +166,7 @@ impl KeyChord {
         parts.join("+")
     }
 
-    /// Format for UI display (`⌘`/`⌥`/`⇧` on macOS, `Ctrl+`/`Alt+`/`Shift+` elsewhere).
+    /// Formats the chord for UI display (`⌘`/`⌥`/`⇧` on macOS, `Ctrl+`/`Alt+`/`Shift+` elsewhere).
     #[must_use]
     pub fn format_display(&self, macos: bool) -> String {
         if !macos {
@@ -160,7 +186,7 @@ impl KeyChord {
         out
     }
 
-    /// Construct a canonical [`KeyChord`] from modifiers and a key name.
+    /// Constructs a canonical [`KeyChord`] from modifiers and a key name.
     ///
     /// Returns `None` if `key` is not a supported key name.
     #[must_use]
@@ -174,7 +200,7 @@ impl KeyChord {
         })
     }
 
-    /// Parse a chord string such as `"Ctrl+O"`, `"Ctrl+Shift+P"`, `"F1"`,
+    /// Parses a chord string such as `"Ctrl+O"`, `"Ctrl+Shift+P"`, `"F1"`,
     /// `"Ctrl+,"`, `"Alt+1"`, or `"Cmd+K"` case-insensitively.
     #[must_use]
     pub fn parse(input: &str) -> Option<Self> {
@@ -183,9 +209,8 @@ impl KeyChord {
             return None;
         }
 
-        // Special-case `"+"` or `"<mods>++"` where the final key token is a literal `'+'`.
-        // Note: `"++"` (empty modifier before `++`), `"Ctrl+"` (single trailing `+`),
-        // `"+A"` (leading `+`), and `"Ctrl++A"` (empty middle segment) are all rejected.
+        // INVARIANT: Accept `"+"` and `"<mods>++"` for the literal `'+'` key while rejecting
+        // empty/dangling segments (`"++"`, `"Ctrl+"`, `"+A"`, `"Ctrl++A"`) and duplicate modifiers.
         let (mod_part, key_token) = if trimmed == "+" {
             (None, "+")
         } else if let Some(prefix) = trimmed.strip_suffix("++") {
@@ -297,12 +322,15 @@ impl Keymap {
             .map(|c| c.format_display(macos))
     }
 
-    /// Build a keymap from [`CommandRegistry`] defaults plus persisted `overrides`.
+    /// Builds a keymap from [`CommandRegistry`] defaults plus persisted `overrides`.
     ///
-    /// Invalid chords and redundant overrides (matching the default) are normalized away.
+    /// Unknown command IDs, invalid chords, and redundant overrides matching the default
+    /// are normalized away.
     #[must_use]
     pub fn from_overrides(overrides: &BTreeMap<String, String>) -> Self {
         let mut map = Self::new();
+        // NOTE: Silently drop unknown IDs and unparseable chords so stale `settings.json`
+        // entries from older versions never break startup.
         for (cmd_id, raw) in overrides {
             if CommandRegistry::find(cmd_id).is_none() {
                 continue;
@@ -323,7 +351,7 @@ impl Keymap {
         self.overrides.contains_key(command_id)
     }
 
-    /// Build a keymap with [`CommandRegistry`] defaults and no user overrides.
+    /// Builds a keymap with [`CommandRegistry`] defaults and no user overrides.
     #[must_use]
     pub fn new() -> Self {
         let mut defaults = BTreeMap::new();
@@ -340,26 +368,28 @@ impl Keymap {
         }
     }
 
-    /// Access the sparse persisted overrides map.
+    /// Returns the sparse persisted overrides map.
     #[must_use]
     pub const fn overrides(&self) -> &BTreeMap<String, String> {
         &self.overrides
     }
 
-    /// Reset all commands back to their built-in defaults.
+    /// Resets all commands back to their built-in defaults.
     pub fn reset_all(&mut self) {
         self.overrides.clear();
     }
 
-    /// Reset `command_id` back to its built-in default shortcut.
+    /// Resets `command_id` back to its built-in default shortcut.
     pub fn reset_command(&mut self, command_id: &str) {
         self.overrides.remove(command_id);
     }
 
-    /// Override `command_id` to `chord` (`None` unbinds).
+    /// Overrides `command_id` to `chord` (`None` explicitly unbinds).
     ///
     /// If `chord` matches the command's built-in default, any override entry is removed.
     pub fn set_override(&mut self, command_id: &str, chord: Option<KeyChord>) {
+        // INVARIANT: `overrides` stays sparse — entries equal to the built-in default are
+        // removed, and `""` encodes an explicit unbind of a command that has a default.
         if self.default_chord(command_id) == chord {
             self.overrides.remove(command_id);
             return;

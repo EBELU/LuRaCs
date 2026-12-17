@@ -1,3 +1,5 @@
+//! Multi-format spectrum, spectrogram, ROI, and instrument file importer.
+
 use std::path::{Path, PathBuf};
 
 use luracs_domain::Roi;
@@ -5,44 +7,45 @@ use luracs_io::{InstrumentData, ParsedData, SpeParser, TkaParser, XmlParser, unz
 
 use super::Result;
 
-// ---------------------------------------------------------------------------
-// Importer
-// ---------------------------------------------------------------------------
-
+/// File-dialog filter category for import operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportFilter {
+    /// Accepts all supported spectrum and spectrogram formats.
     All,
+    /// Spectrum files (`.xml`, `.n42`, `.TKA`, `.Spe`, `.spe`).
     Spectrum,
+    /// SQLite spectrogram databases (`.db`).
     Spectrogram,
+    /// ROI XML files (`.xml`).
     Rois,
+    /// Instrument XML files (`.xml`).
     Instrument,
 }
 
-/// What the app should do with the picked file(s).
+/// Parsed import artifact returned by [`Importer::import_paths`].
 #[derive(Debug)]
 pub enum ImportOutcome {
-    /// A parsed spectrum bundle, ready for `SpectrumManager::import_spectrum`.
+    /// Parsed spectrum bundle ready for [`crate::SpectrumManager::import_spectrum`].
     Spectrum(ParsedData),
-    /// A parsed spectrum bundle to attach as background to an existing
-    /// spectrum (paired with that spectrum's name by the caller).
+    /// Parsed spectrum bundle to attach as background to an existing spectrum.
     SpectrumAsBackground(ParsedData),
-    /// A spectrogram DB has been copied into the library directory.
+    /// Logical stem name of a spectrogram `.db` copied into the library directory.
     Spectrogram(String),
-    /// ROIs from a parsed XML file.
+    /// ROI definitions parsed from an XML file.
     Rois(Vec<Roi>),
-    /// An instrument to be stored in its library.
+    /// Unique or generic instrument parsed from an XML file.
     Instrument(InstrumentData),
 }
 
+/// Dispatches user-selected file paths to format-specific parsers and library zip extraction.
 pub struct Importer {
-    /// Last directory the user opened. Persist this back into `Settings`.
+    /// Most recently opened directory for seeding file dialogs.
     pub last_opened_dir: PathBuf,
-    /// When true, imported ROIs get `owner_spectrum` set to the source
-    /// file's stem (matches Python's `tabbed_spectrum_view` behaviour).
+    /// When `true`, imported ROIs have `owner_spectrum` set to the source file stem.
     pub tabbed_spectrum_view: bool,
 }
 
-/// Return `last_opened_dir` when it points to an existing directory, otherwise
+/// Returns `last_opened_dir` when it points to an existing directory, otherwise
 /// `tests/data` (if present) and finally `/`.
 pub fn initial_dialog_dir(last_opened_dir: &Path) -> &Path {
     if !last_opened_dir.as_os_str().is_empty() && last_opened_dir.is_dir() {
@@ -55,6 +58,7 @@ pub fn initial_dialog_dir(last_opened_dir: &Path) -> &Path {
 }
 
 impl ImportFilter {
+    /// Returns the allowed file extensions (without leading dots) for this import filter.
     pub const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::All => &["xml", "n42", "TKA", "Spe", "spe", "db"],
@@ -65,6 +69,7 @@ impl ImportFilter {
         }
     }
 
+    /// Returns the human-readable file-dialog filter label.
     pub const fn label(self) -> &'static str {
         match self {
             Self::All => "All supported files",
@@ -77,6 +82,11 @@ impl ImportFilter {
 }
 
 impl Importer {
+    /// Extracts a library zip archive from `zip_path` into `appdata`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::IoManagerError::Zip`] if reading or extracting `zip_path` fails.
     pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
         unzip_library(zip_path, appdata)?;
         Ok(())
@@ -90,8 +100,8 @@ impl Importer {
             }
         }
     }
-    /// Dispatch a set of already-picked paths into `ImportOutcome`s.
-    /// The app drains the returned list and calls `SpectrumManager` etc.
+    /// Parses `paths` according to `filter` (routing `.db` files unconditionally to spectrogram
+    /// import) and returns the resulting [`ImportOutcome`]s.
     pub fn import_paths(
         &self,
         paths: &[PathBuf],
@@ -175,12 +185,14 @@ impl Importer {
         Some(dest.file_stem()?.to_string_lossy().into_owned())
     }
 
+    /// Creates an [`Importer`] seeded with `last_opened_dir` and `tabbed_spectrum_view`.
     pub const fn new(last_opened_dir: PathBuf, tabbed_spectrum_view: bool) -> Self {
         Self {
             last_opened_dir,
             tabbed_spectrum_view,
         }
     }
+    /// Parses a single `.xml`, `.n42`, `.spe`, or `.tka` spectrum file, returning `None` on error.
     pub fn parse_spectrum(&self, path: &Path) -> Option<ParsedData> {
         let ext = path
             .extension()
@@ -214,6 +226,7 @@ impl Importer {
             }
         }
     }
+    /// Updates the cached `last_opened_dir` for subsequent import dialogs.
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
     }

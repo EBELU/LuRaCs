@@ -1,29 +1,9 @@
 #![allow(dead_code, reason = "palette API used by tests and staged widgets")]
 
-//! Rotating colour palette for spectra, plots, and any repeated series.
+//! Rotating color palettes and HSV hue shifting for spectrum and plot series.
 //!
-//! Port of `luracs.utils.color_rotator.ColorRotator`. Uses egui's `Color`
-//! and `Stroke` rather than `QColor` / `QPen` — `Stroke` is the closest egui
-//! concept to a "pen" (colour + width), and every drawing API in egui/rsplot
-//! takes one.
-//!
-//! ## Behaviour preserved from Python
-//!
-//! - Three built-in palettes: Matplotlib (`mpl`), LibreOffice (`lo`), and
-//!   Catppuccin Latte (`catppuccin`). Same hex values, same order.
-//! - `next_color` advances through the palette round-robin.
-//! - `get_color_pair(shift)` returns the next colour plus a hue-shifted
-//!   companion, used for foreground/background colouring.
-//! - `reset()` returns to the start of the palette.
-//!
-//! ## Deviations from Python
-//!
-//! - `QColor.getHsv` returns hue `-1` for achromatic colours and Python has
-//!   an explicit early return for that. `Hsva::from(Color)` returns `h = 0`
-//!   with `s = 0` for achromatic colours, so the shift is already a no-op
-//!   without the special case. No branch needed.
-//! - `next_pen` returns `Stroke` instead of `QPen`. Same callers, same
-//!   semantics.
+//! Provides built-in [`ColorScheme`] palettes (`Matplotlib`, `LibreOffice`, and
+//! Catppuccin Latte) alongside [`ColorRotator`] and [`shift_hue`].
 
 use luracs_domain::{Color, Stroke};
 use serde::{Deserialize, Serialize};
@@ -39,7 +19,7 @@ const CATPPUCCIN: [Color; 7] = [
     Color::from_rgb(0xea, 0x76, 0xcb), // #ea76cb pink
 ];
 
-/// LibreOffice chart preset.
+/// `LibreOffice` chart preset.
 const LIBREOFFICE: [Color; 6] = [
     Color::from_rgb(0x00, 0x45, 0x86), // #004586
     Color::from_rgb(0xff, 0x42, 0x0e), // #ff420e
@@ -48,10 +28,6 @@ const LIBREOFFICE: [Color; 6] = [
     Color::from_rgb(0x7e, 0x00, 0x21), // #7e0021
     Color::from_rgb(0x83, 0xca, 0xff), // #83caff
 ];
-
-// ---------------------------------------------------------------------------
-// Palettes (identical hex values to the Python)
-// ---------------------------------------------------------------------------
 
 /// Matplotlib tab10-style — first six.
 const MPL: [Color; 6] = [
@@ -63,35 +39,41 @@ const MPL: [Color; 6] = [
     Color::from_rgb(0x8c, 0x56, 0x4b), // #8c564b
 ];
 
-// ===========================================================================
-// ColorRotator
-// ===========================================================================
-
+/// Round-robin palette iterator producing [`Color`]s and [`Stroke`]s for plot series.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::theme::{ColorRotator, ColorScheme};
+///
+/// let mut rot = ColorRotator::new(ColorScheme::Mpl).with_width(2.5);
+/// let first = rot.next_color();
+/// let stroke = rot.next_stroke(None);
+/// assert_ne!(first, stroke.color);
+/// assert!((stroke.width - 2.5).abs() < f32::EPSILON);
+/// rot.reset();
+/// assert_eq!(rot.next_color(), first);
+/// ```
 pub struct ColorRotator {
     palette: &'static [Color],
     width: f32,
     index: usize,
 }
 
-// ===========================================================================
-// ColorScheme
-// ===========================================================================
-
+/// Built-in categorical color palettes for [`ColorRotator`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorScheme {
+    /// First six accents from Matplotlib's `tab10` palette (`"mpl"`).
     Mpl,
+    /// Six-color `LibreOffice` chart palette (`"lo"`).
     LibreOffice,
+    /// Seven-color Catppuccin Latte accent palette (`"catppuccin"`).
     Catppuccin,
 }
 
-// ===========================================================================
-// Hue shift
-// ===========================================================================
-
-/// Shift the hue of `color` by `degrees`, keeping saturation / value / alpha.
+/// Shifts the HSV hue of `color` by `degrees`, preserving saturation, value, and alpha.
 ///
-/// Achromatic colours (saturation 0) are returned unchanged — the shift
-/// affects hue only, and hue is irrelevant when saturation is zero.
+/// Achromatic colors (zero saturation) are returned unchanged.
 pub fn shift_hue(color: Color, degrees: f32) -> Color {
     let r = f32::from(color.r) / 255.0;
     let g = f32::from(color.g) / 255.0;
@@ -133,8 +115,7 @@ pub fn shift_hue(color: Color, degrees: f32) -> Color {
 }
 
 impl ColorRotator {
-    /// Construct from a custom palette. Useful for tests or user-supplied
-    /// colour lists; the built-in schemes go through `new`.
+    /// Constructs a rotator from a custom static `palette` and default stroke `width`.
     pub const fn from_palette(palette: &'static [Color], width: f32) -> Self {
         Self {
             palette,
@@ -143,27 +124,24 @@ impl ColorRotator {
         }
     }
 
-    /// Next colour plus a hue-shifted companion (default shift is 15°,
-    /// matching Python).
+    /// Advances and returns the next color paired with a `+15°` hue-shifted companion.
     pub fn get_color_pair(&mut self) -> (Color, Color) {
         self.get_color_pair_with(15.0)
     }
 
-    /// Next colour plus a hue-shifted companion with an explicit shift.
+    /// Advances and returns the next color paired with a companion shifted by `hue_shift_degrees`.
     pub fn get_color_pair_with(&mut self, hue_shift_degrees: f32) -> (Color, Color) {
         let first = self.next_color();
         let second = shift_hue(first, hue_shift_degrees);
         (first, second)
     }
 
-    // ---- Diagnostics ---------------------------------------------------
-
+    /// Returns the number of colors dispensed since construction or the last [`Self::reset`].
     pub const fn index(&self) -> usize {
         self.index
     }
 
-    /// Construct a rotator from a named scheme. `width` is the default
-    /// stroke width used by `next_stroke(None)`.
+    /// Constructs a rotator from a built-in [`ColorScheme`] with a default stroke width of `2.0`.
     pub const fn new(scheme: ColorScheme) -> Self {
         Self {
             palette: scheme.palette(),
@@ -172,29 +150,37 @@ impl ColorRotator {
         }
     }
 
-    /// Advance and return the next colour.
+    /// Advances the rotator and returns the next [`Color`] in round-robin order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the rotator was constructed via [`Self::from_palette`] with an empty slice.
     pub const fn next_color(&mut self) -> Color {
         let c = self.palette[self.index % self.palette.len()];
         self.index += 1;
         c
     }
 
-    /// Advance and return a `Stroke` (colour + width) for direct use in
-    /// drawing calls. `width` overrides the rotator's configured width for
-    /// this call only.
+    /// Advances the rotator and returns a [`Stroke`] using `width` or the configured default width.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the rotator was constructed via [`Self::from_palette`] with an empty slice.
     pub fn next_stroke(&mut self, width: Option<f32>) -> Stroke {
         Stroke::new(width.unwrap_or(self.width), self.next_color())
     }
 
+    /// Returns the number of distinct colors in the underlying palette.
     pub const fn palette_len(&self) -> usize {
         self.palette.len()
     }
 
-    /// Return to the start of the palette.
+    /// Resets the rotation cursor back to the first color in the palette.
     pub const fn reset(&mut self) {
         self.index = 0;
     }
 
+    /// Returns a copy of this rotator configured with a new default stroke `width`.
     pub const fn with_width(mut self, width: f32) -> Self {
         self.width = width;
         self
@@ -202,8 +188,10 @@ impl ColorRotator {
 }
 
 impl ColorScheme {
+    /// All built-in color schemes in canonical order.
     pub const ALL: &'static [Self] = &[Self::Mpl, Self::LibreOffice, Self::Catppuccin];
 
+    /// Returns the short canonical identifier (`"mpl"`, `"lo"`, or `"catppuccin"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Mpl => "mpl",
@@ -212,6 +200,7 @@ impl ColorScheme {
         }
     }
 
+    /// Returns the static color slice for this scheme.
     pub const fn palette(self) -> &'static [Color] {
         match self {
             Self::Mpl => &MPL,
@@ -221,7 +210,7 @@ impl ColorScheme {
     }
 }
 
-/// Python's default when `colors is None` is `MPL`.
+/// Defaults to [`Self::Mpl`].
 impl Default for ColorScheme {
     fn default() -> Self {
         Self::Mpl
