@@ -4,10 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+craft-color-ui = { workspace = true, features = ["ui"] }
+craft-dialogs = { workspace = true }
+craft-keymap = { workspace = true, features = ["egui"] }
+craft-menu = { workspace = true }
+craft-quit = { workspace = true, features = ["ui"] }
 craft-theme = { workspace = true }
 craft-theme-editor = { workspace = true }
 craft-theme-store = { workspace = true, features = ["ui"] }
 craft-ui-contract = { workspace = true }
+craft-ui-widgets = { workspace = true }
+craft-window = { workspace = true, features = ["ui"] }
 jiff = { workspace = true, features = ["serde"] }
 eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
 egui_commonmark = { workspace = true }
@@ -23,7 +30,6 @@ ndarray = { workspace = true, features = ["serde", "rayon"] }
 ndarray-npy = { workspace = true }
 nucleo-matcher = { workspace = true }
 iridium = { workspace = true }
-rfd = { workspace = true }
 rsplot = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

@@ -168,7 +168,13 @@ impl PeakFeaturesWindow {
                     .energy_kev
                     .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));
                 ui.add_sized([95.0, 20.0], egui::Label::new(text));
-                ui.color_edit_button_srgba(&mut row.color);
+                crate::gui::color_edit_popover(
+                    ui,
+                    ("peak_feature_color", row.label),
+                    format!("{} color", row.label),
+                    &mut row.color,
+                    true,
+                );
                 ui.end_row();
             }
         });

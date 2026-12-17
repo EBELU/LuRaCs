@@ -217,9 +217,7 @@ fn command_palette_shortcut_and_connections_hub_routing() {
         .gui
         .menu_file_dialog
         .slot
-        .spawn(&ctx, move || {
-            MenuFileResult::ImportDrivers(Some(vec![src_driver]))
-        });
+        .set_ready_for_test(MenuFileResult::ImportDrivers(Some(vec![src_driver])));
     // Wait briefly for the spawned thread to populate the slot, then run two frames.
     for _ in 0..20 {
         harness.step();
@@ -1064,6 +1062,7 @@ fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
             },
             app,
         );
+    super::install_craft_runtime(&harness.ctx);
     harness.step();
     assert_eq!(harness.state().gui.toasts.len(), 1);
     assert!(harness.query_by_label("Saved layout cleanly").is_some());

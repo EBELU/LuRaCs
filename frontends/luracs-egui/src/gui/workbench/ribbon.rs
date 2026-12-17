@@ -816,8 +816,10 @@ impl Default for RibbonState {
             rename_buffer: String::new(),
             rename_focus_requested: false,
             command_palette_open: false,
-            palette_shortcut_label: luracs_core::Keymap::new()
-                .effective_label("options.command_palette.open", cfg!(target_os = "macos")),
+            palette_shortcut_label: luracs_core::Keymap::new().effective_label(
+                "options.command_palette.open",
+                craft_keymap::Platform::current().is_mac(),
+            ),
         }
     }
 }

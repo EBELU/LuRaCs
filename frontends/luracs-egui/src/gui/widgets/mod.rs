@@ -1,5 +1,6 @@
 //! Reusable `egui` and `rsplot` widgets: plots, legends, ROI overlays, menus, tables, modals, and async file pickers.
 
+mod color_picker;
 mod file_dialog;
 pub mod form_grid;
 pub mod menu_bar;
@@ -11,14 +12,15 @@ pub mod roi_view;
 pub mod spectrum_plot;
 pub mod table_sort;
 
+pub use color_picker::color_edit_popover;
 pub use file_dialog::{
-    PendingFileSlot, build_export_library_dialog, build_import_library_dialog,
-    build_pick_files_dialog, pick_file,
+    FileDialog, PendingFileSlot, build_export_library_dialog, build_import_library_dialog,
+    build_pick_file_dialog, build_pick_files_dialog,
 };
 pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 pub use menu_bar::{
-    MenuAction, MenuBarViewState, MenuFileDialog, MenuFileResult, draw_menu_items,
-    draw_menu_items_compact, draw_menus,
+    MenuAction, MenuBarViewState, MenuFileDialog, MenuFileResult, build_craft_menu_bar,
+    draw_menu_items, draw_menu_items_compact, draw_menus,
 };
 pub use modals::*;
 pub use plot_bounds::{

@@ -43,7 +43,7 @@ fn dispatch_command_id(
                 let dlg = build_export_library_dialog(&core.io_manager().exporter.last_opened_dir);
                 gui.menu_file_dialog
                     .slot
-                    .spawn(ctx, move || MenuFileResult::ExportLibrary(dlg.save_file()));
+                    .ask_save(ctx, dlg, MenuFileResult::ExportLibrary);
             }
         }
         "file.data_library.import" => {
@@ -51,7 +51,7 @@ fn dispatch_command_id(
                 let dlg = build_import_library_dialog(&core.io_manager().importer.last_opened_dir);
                 gui.menu_file_dialog
                     .slot
-                    .spawn(ctx, move || MenuFileResult::ImportLibrary(dlg.pick_file()));
+                    .ask_file(ctx, dlg, MenuFileResult::ImportLibrary);
             }
         }
         "file.location.show" => {
@@ -66,10 +66,10 @@ fn dispatch_command_id(
         }
         "file.drivers.import" => {
             if let Some((gui, ctx, _)) = target {
-                let dlg = rfd::FileDialog::new().set_title("Import driver files");
+                let dlg = crate::gui::FileDialog::open_many().title("Import driver files");
                 gui.menu_file_dialog
                     .slot
-                    .spawn(ctx, move || MenuFileResult::ImportDrivers(dlg.pick_files()));
+                    .ask_files(ctx, dlg, MenuFileResult::ImportDrivers);
             }
         }
         "file.drivers.open" => {
@@ -84,7 +84,7 @@ fn dispatch_command_id(
         }
         "file.exit" => {
             if let Some((_, ctx, _)) = target {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                craft_quit::on_menu_event(ctx, craft_quit::QUIT_MENU_ID);
             }
         }
         // View
@@ -516,6 +516,26 @@ impl Gui {
             ConfirmAction::MeasureClear => {
                 self.measure_screen.clear_active_measurement();
             }
+            ConfirmAction::ConfirmQuit => {
+                if let Some(guard) = &mut self.close_guard {
+                    let mut step = guard.answer_all(craft_quit::CloseAnswer::DontSave);
+                    while let craft_quit::GuardStep::Discard(_) = step {
+                        step = guard.discarded();
+                    }
+                }
+                self.close_guard = None;
+                self.close_confirmed = true;
+                let devices: Vec<String> = self.acquiring_devices.drain().collect();
+                for name in devices {
+                    self.pending_commands.push(AppCommand::SendDeviceCommand {
+                        name,
+                        command: DeviceCommand::StopAcquisition,
+                    });
+                }
+                if !craft_quit::quit() {
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                }
+            }
         }
     }
 
@@ -605,7 +625,7 @@ impl Gui {
                     }
                 }
                 GuiAction::Spectrogram(s_cmd) => {
-                    self.handle_spectrogram_commands(core, vec![s_cmd])
+                    self.handle_spectrogram_commands(ctx, core, vec![s_cmd])
                 }
                 GuiAction::Connection(req) => self.handle_connection_command(core, req),
                 GuiAction::SettingsApplied(effects) => {

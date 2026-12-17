@@ -112,25 +112,25 @@ impl SettingsDialog {
             ui.label("Backup / transfer");
             ui.horizontal(|ui| {
                 if ui.button("Export Layouts…").clicked() {
-                    let mut dlg = rfd::FileDialog::new()
-                        .set_title("Export Layouts")
-                        .add_filter("JSON", &["json"])
-                        .set_file_name("layouts.json");
+                    let mut dlg = crate::gui::FileDialog::save()
+                        .title("Export Layouts")
+                        .filter("JSON", &["json"])
+                        .file_name("layouts.json");
                     if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
-                        dlg = dlg.set_directory(parent);
+                        dlg = dlg.directory(parent);
                     }
                     self.layout_file_slot
-                        .spawn(ui.ctx(), move || LayoutFileResult::Export(dlg.save_file()));
+                        .ask_save(ui.ctx(), dlg, LayoutFileResult::Export);
                 }
                 if ui.button("Import Layouts…").clicked() {
-                    let mut dlg = rfd::FileDialog::new()
-                        .set_title("Import Layouts")
-                        .add_filter("JSON", &["json"]);
+                    let mut dlg = crate::gui::FileDialog::open()
+                        .title("Import Layouts")
+                        .filter("JSON", &["json"]);
                     if let Some(parent) = layouts_path.parent().filter(|p| p.exists()) {
-                        dlg = dlg.set_directory(parent);
+                        dlg = dlg.directory(parent);
                     }
                     self.layout_file_slot
-                        .spawn(ui.ctx(), move || LayoutFileResult::Import(dlg.pick_file()));
+                        .ask_file(ui.ctx(), dlg, LayoutFileResult::Import);
                 }
             });
             ui.end_row();

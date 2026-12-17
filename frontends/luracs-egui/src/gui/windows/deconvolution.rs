@@ -548,9 +548,8 @@ impl DeconvolutionWindow {
                     .hint_text("Path to .npz response matrix"),
             );
             if ui.button("Browse…").clicked() {
-                let dlg = rfd::FileDialog::new().add_filter("NPZ Files", &["npz"]);
-                self.response_file_slot
-                    .spawn(ui.ctx(), move || dlg.pick_file());
+                let dlg = crate::gui::FileDialog::open().filter("NPZ Files", &["npz"]);
+                self.response_file_slot.open_file(ui.ctx(), dlg);
             }
         });
         ui.end_row();

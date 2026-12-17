@@ -681,11 +681,11 @@ impl MeasureScreen {
             let timestamp = datetime::now().strftime("%Y-%m-%d_%H-%M-%S");
             let default_name = format!("MeasurementReport_{timestamp}.xml");
             let last_dir = settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("XML Report", &["xml"])
-                .set_file_name(&default_name)
-                .set_directory(luracs_core::initial_dialog_dir(&last_dir));
-            self.report_slot.spawn(ui.ctx(), move || dialog.save_file());
+            let dialog = crate::gui::FileDialog::save()
+                .filter("XML Report", &["xml"])
+                .file_name(default_name)
+                .directory(luracs_core::initial_dialog_dir(&last_dir));
+            self.report_slot.save_file(ui.ctx(), dialog);
         }
     }
     fn render_central_grid(&mut self, ui: &mut egui::Ui, spectrum_update_delay: f64) {

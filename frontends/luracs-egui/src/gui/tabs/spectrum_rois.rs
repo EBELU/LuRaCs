@@ -582,10 +582,10 @@ impl SpectrumRoisTab {
                         .add_enabled(has_rows, egui::Button::new("Export to CSV"))
                         .clicked()
                     {
-                        let dlg = rfd::FileDialog::new()
-                            .add_filter("CSV", &["csv"])
-                            .set_file_name("spectrum_rois.csv");
-                        self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
+                        let dlg = crate::gui::FileDialog::save()
+                            .filter("CSV", &["csv"])
+                            .file_name("spectrum_rois.csv");
+                        self.export_slot.save_file(ui.ctx(), dlg);
                     }
                 });
             });

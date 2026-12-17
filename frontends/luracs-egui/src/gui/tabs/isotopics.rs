@@ -1382,8 +1382,14 @@ impl IsotopicsTab {
                     let mut checked = is_selected;
                     let mut color = stored_color;
 
-                    // Color swatch (click opens picker).
-                    let color_changed = ui.color_edit_button_srgba(&mut color).changed();
+                    // Color swatch (click opens Craft color picker popover).
+                    let color_changed = crate::gui::color_edit_popover(
+                        ui,
+                        ("nuclide_color", id),
+                        format!("{display} color"),
+                        &mut color,
+                        true,
+                    );
 
                     // Checkbox toggles line visibility.
                     let check_changed = ui.checkbox(&mut checked, display).changed();

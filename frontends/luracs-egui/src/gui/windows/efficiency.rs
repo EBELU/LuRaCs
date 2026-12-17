@@ -1518,17 +1518,17 @@ impl EfficiencyWindow {
             },
             |ui| {
                 if ui.button("From JSON").clicked() {
-                    let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
-                    self.import_slot.spawn(ui.ctx(), move || dlg.pick_file());
+                    let dlg = crate::gui::FileDialog::open().filter("JSON", &["json"]);
+                    self.import_slot.open_file(ui.ctx(), dlg);
                 }
                 if ui.button("To JSON").clicked() {
                     if self.sources.is_empty() {
                         self.set_status(StatusLevel::Warning, "No sources to export.");
                     } else {
-                        let dlg = rfd::FileDialog::new()
-                            .add_filter("JSON", &["json"])
-                            .set_file_name("sources.json");
-                        self.export_slot.spawn(ui.ctx(), move || dlg.save_file());
+                        let dlg = crate::gui::FileDialog::save()
+                            .filter("JSON", &["json"])
+                            .file_name("sources.json");
+                        self.export_slot.save_file(ui.ctx(), dlg);
                     }
                 }
             },

@@ -64,12 +64,14 @@ use crate::gui::{
     MenuBarViewState, MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkWindow,
     PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
     SettingsDialog, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
-    SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_files_dialog, pick_file,
-    render_modals_in_stack,
+    SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_file_dialog,
+    build_pick_files_dialog, render_modals_in_stack,
 };
 
 #[cfg(test)]
 pub(crate) use commands::is_command_id_handled;
+pub(crate) use shortcuts::egui_event_to_key_chord;
+#[allow(unused_imports)]
 pub(crate) use shortcuts::egui_key_to_chord_name;
 use shortcuts::{consume_exact_chord, is_chord_function_key, poll_global_shortcut_command_id};
 pub use toasts::{ToastMessage, ToastTone, infer_status_toast_tone};
@@ -93,6 +95,18 @@ pub(super) const SCREEN_PANELS: [PanelId; 4] = [
 ];
 
 pub(super) const WORKBENCH_DOCK_ID: &str = "luracs_workbench_dock";
+
+/// Installs the `craft-ui-contract` runtime plugin on `ctx` (no-op if already installed).
+///
+/// Must be called before the first UI pass so `craft-ui-widgets`, `craft-color-ui`,
+/// and `craft-theme-editor` components receive pointer, keyboard, and overlay events.
+pub fn install_craft_runtime(ctx: &egui::Context) {
+    let spec = craft_ui_contract::InstallSpec::new(
+        Default::default(),
+        Arc::new(craft_window::system::NoWindows),
+    );
+    drop(craft_ui_contract::install(ctx, spec));
+}
 
 /// Top-level `eframe::App` pairing headless [`AppCore`] managers with [`Gui`] state.
 pub struct EguiApp {
@@ -205,6 +219,11 @@ pub struct Gui {
     pub toasts: Vec<ToastMessage>,
     next_toast_id: u64,
 
+    /// Unsaved/active-acquisition window-close guard backed by [`craft_quit::CloseGuard`].
+    pub(crate) close_guard: Option<craft_quit::CloseGuard<String>>,
+    /// Set once the user explicitly confirms quitting while detectors are acquiring.
+    pub(crate) close_confirmed: bool,
+
     /// Commands queued during UI rendering/interaction for `AppCore` to execute.
     pub pending_commands: Vec<AppCommand>,
 }
@@ -258,6 +277,7 @@ impl EguiApp {
         }
 
         if let Some(ctx) = egui_ctx {
+            install_craft_runtime(ctx);
             let theme_settings = settings.read_settings().theme.clone();
             if let Err(e) = theme_manager.refresh_current() {
                 tracing::warn!(
@@ -657,6 +677,8 @@ impl Gui {
             spectrogram_data: HashMap::new(),
             toasts: Vec::new(),
             next_toast_id: 1,
+            close_guard: None,
+            close_confirmed: false,
             pending_commands: Vec::new(),
         }
     }
@@ -713,7 +735,12 @@ impl Gui {
         }
     }
 
-    fn handle_spectrogram_commands(&mut self, core: &AppCore, commands: Vec<SpectrogramCommand>) {
+    fn handle_spectrogram_commands(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        commands: Vec<SpectrogramCommand>,
+    ) {
         for cmd in commands {
             match cmd {
                 SpectrogramCommand::Start {
@@ -786,13 +813,14 @@ impl Gui {
                     self.pending_commands.push(AppCommand::ClearSpectrogramRois);
                 }
                 SpectrogramCommand::ImportRois => {
-                    if let Some((path, _)) =
-                        pick_file(&core.io_manager().importer, ImportFilter::Rois)
-                        && let Ok(parser) = luracs_io::XmlParser::open(&path, false)
-                    {
-                        let rois: Vec<_> = parser.get_rois().to_vec();
-                        self.pending_commands
-                            .push(AppCommand::LoadRoisToSpectrogram(rois));
+                    if !self.menu_file_dialog.slot.is_pending() {
+                        let dlg =
+                            build_pick_file_dialog(&core.io_manager().importer, ImportFilter::Rois);
+                        self.menu_file_dialog.slot.ask_file(
+                            ctx,
+                            dlg,
+                            MenuFileResult::ImportSpectrogramRois,
+                        );
                     }
                 }
             }
@@ -836,7 +864,7 @@ impl Gui {
         let dlg = build_pick_files_dialog(&core.io_manager().importer, ImportFilter::All);
         self.menu_file_dialog
             .slot
-            .spawn(ctx, move || MenuFileResult::ImportFiles(dlg.pick_files()));
+            .ask_files(ctx, dlg, MenuFileResult::ImportFiles);
     }
 
     fn poll_menu_file_dialog(&mut self) {
@@ -860,6 +888,13 @@ impl Gui {
             MenuFileResult::ImportFiles(Some(paths)) => {
                 self.pending_commands
                     .push(AppCommand::ImportPaths { paths });
+            }
+            MenuFileResult::ImportSpectrogramRois(Some(path)) => {
+                if let Ok(parser) = luracs_io::XmlParser::open(&path, false) {
+                    let rois: Vec<_> = parser.get_rois().to_vec();
+                    self.pending_commands
+                        .push(AppCommand::LoadRoisToSpectrogram(rois));
+                }
             }
             _ => {}
         }
@@ -1161,6 +1196,37 @@ impl Gui {
         {
             self.handle_confirm_action(ui.ctx(), core, action);
         }
+        if self.close_guard.is_some()
+            && !crate::gui::modals::has_modal_in_stack(&self.modal_stack, egui::ViewportId::ROOT)
+        {
+            if let Some(guard) = &mut self.close_guard {
+                drop(guard.answer(craft_quit::CloseAnswer::Cancel));
+            }
+            self.close_guard = None;
+        }
+
+        // --- Window-close guard while detectors are actively acquiring ---
+        if craft_quit::intercept_close(
+            ui.ctx(),
+            !self.acquiring_devices.is_empty() && !self.close_confirmed,
+        ) && self.close_guard.is_none()
+        {
+            let mut active: Vec<String> = self.acquiring_devices.iter().cloned().collect();
+            active.sort();
+            let list = active.join(", ");
+            self.close_guard = Some(craft_quit::CloseGuard::new(
+                craft_quit::CloseScope::Quit,
+                active,
+            ));
+            self.modal_stack
+                .push(Modal::root(ModalKind::Confirm(crate::gui::ConfirmModal::new(
+                    "Active Acquisition",
+                    format!(
+                        "Detectors are currently acquiring ({list}). Stop acquisition and quit?"
+                    ),
+                    crate::gui::ConfirmAction::ConfirmQuit,
+                ))));
+        }
 
         // --- Transient status toasts ---
         self.render_toasts(ui);
@@ -1370,9 +1436,10 @@ impl Gui {
         let active_id = self.workbench.store.active_preset_id().to_owned();
         let active_locked = self.workbench.is_locked();
         self.ribbon_state.command_palette_open = self.command_palette.is_open();
+        let platform = craft_keymap::egui::platform(ui.ctx());
         self.ribbon_state.palette_shortcut_label = self
             .keymap
-            .effective_label("options.command_palette.open", cfg!(target_os = "macos"));
+            .effective_label("options.command_palette.open", platform.is_mac());
         let mut actions = Vec::new();
 
         egui::Panel::top("menu_bar")

@@ -172,13 +172,13 @@ impl DataLibraryWindow {
             }
             .to_string_lossy()
             .to_string();
-            let dlg = rfd::FileDialog::new()
-                .set_file_name(&default_name)
-                .add_filter(filter_label, &[ext]);
-            self.export_slot.spawn(ctx, move || dlg.save_file());
+            let dlg = crate::gui::FileDialog::save()
+                .file_name(default_name)
+                .filter(filter_label, &[ext]);
+            self.export_slot.save_file(ctx, dlg);
         } else {
-            let dlg = rfd::FileDialog::new().set_title("Select Destination Folder");
-            self.export_slot.spawn(ctx, move || dlg.pick_folder());
+            let dlg = crate::gui::FileDialog::folder().title("Select Destination Folder");
+            self.export_slot.pick_folder(ctx, dlg);
         }
     }
 

@@ -457,27 +457,27 @@ impl MapScreen {
         }
 
         if action_load_offline {
-            let dlg = rfd::FileDialog::new().add_filter("PMTiles", &["pmtiles"]);
+            let dlg = crate::gui::FileDialog::open().filter("PMTiles", &["pmtiles"]);
             self.pending_file_op = Some(PendingMapFileOp::OfflineMap);
-            self.file_slot.spawn(ui.ctx(), move || dlg.pick_file());
+            self.file_slot.open_file(ui.ctx(), dlg);
         }
 
         if action_import_track {
             let last_dir = settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = rfd::FileDialog::new()
-                .add_filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
-                .set_directory(luracs_core::initial_dialog_dir(&last_dir));
+            let dialog = crate::gui::FileDialog::open()
+                .filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
+                .directory(luracs_core::initial_dialog_dir(&last_dir));
             self.pending_file_op = Some(PendingMapFileOp::ImportTrack);
-            self.file_slot.spawn(ui.ctx(), move || dialog.pick_file());
+            self.file_slot.open_file(ui.ctx(), dialog);
         }
 
         if action_export_geojson {
             if let Some((track_name, geojson)) = self.selected_track_geojson() {
-                let dlg = rfd::FileDialog::new()
-                    .add_filter("GeoJSON", &["geojson"])
-                    .set_file_name(format!("{track_name}.geojson"));
+                let dlg = crate::gui::FileDialog::save()
+                    .filter("GeoJSON", &["geojson"])
+                    .file_name(format!("{track_name}.geojson"));
                 self.pending_file_op = Some(PendingMapFileOp::ExportGeoJson(geojson));
-                self.file_slot.spawn(ui.ctx(), move || dlg.save_file());
+                self.file_slot.save_file(ui.ctx(), dlg);
             } else {
                 modal_stack.push(Modal::root(ModalKind::Info(InfoModal::new(
                     "No Track",

@@ -1,8 +1,10 @@
-//! Semantic status toast notifications and tone inference.
+//! Semantic status toast notifications and tone inference, rendered via
+//! [`craft_ui_widgets::notices::Notice`].
 
+use craft_theme::variant::Tone;
+use craft_ui_widgets::contract::{Props as _, Show as _};
+use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use eframe::egui;
-use luracs_ui_kit::{IconButton, IconId, paint_icon};
-use luracs_ui_kit::theme::tokens_from_ctx;
 
 use super::Gui;
 
@@ -31,6 +33,19 @@ pub enum ToastTone {
     Warning,
     /// Operation failure or invalid state (red).
     Error,
+}
+
+impl ToastTone {
+    /// Converts this semantic severity level into a [`craft_theme::variant::Tone`].
+    #[must_use]
+    pub const fn to_craft_tone(self) -> Tone {
+        match self {
+            Self::Info => Tone::Info,
+            Self::Success => Tone::Good,
+            Self::Warning => Tone::Warn,
+            Self::Error => Tone::Bad,
+        }
+    }
 }
 
 /// Infers a semantic [`ToastTone`] from keywords in a status message string.
@@ -81,17 +96,6 @@ pub fn infer_status_toast_tone(msg: &str) -> ToastTone {
 impl Gui {
     pub(super) fn render_toasts(&mut self, ui: &egui::Ui) {
         const MAX_CARD_WIDTH: f32 = 360.0;
-        const ICON_SIZE: f32 = 14.0;
-        const CLOSE_SIZE: f32 = 20.0;
-        const GAP: f32 = 8.0;
-        const MARGIN_LEFT: i8 = 11;
-        const MARGIN_RIGHT: i8 = 8;
-        const MAX_TEXT_WIDTH: f32 = MAX_CARD_WIDTH
-            - (MARGIN_LEFT as f32 + MARGIN_RIGHT as f32)
-            - ICON_SIZE
-            - CLOSE_SIZE
-            - GAP
-            - GAP;
 
         let now = std::time::Instant::now();
         self.toasts.retain(|t| t.expires_at > now);
@@ -101,9 +105,6 @@ impl Gui {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
 
-        let tokens = tokens_from_ctx(ui.ctx());
-        let cr =
-            egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
         let mut dismissed_ids: Vec<u64> = Vec::new();
 
         egui::Area::new(ui.make_persistent_id("status_toasts"))
@@ -111,77 +112,18 @@ impl Gui {
             .interactable(true)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -34.0))
             .show(ui.ctx(), |ui| {
+                ui.set_max_width(MAX_CARD_WIDTH);
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                     for toast in &self.toasts {
-                        let (stripe_color, icon) = match toast.tone {
-                            ToastTone::Info => (tokens.colors.accent.accent, IconId::Info),
-                            ToastTone::Success => (tokens.colors.status.success, IconId::Check),
-                            ToastTone::Warning => {
-                                (tokens.colors.status.warning, IconId::AlertTriangle)
-                            }
-                            ToastTone::Error => (tokens.colors.status.error, IconId::XCircle),
-                        };
-
-                        let card = egui::Frame::NONE
-                            .fill(tokens.colors.surface.panel)
-                            .stroke(egui::Stroke::new(
-                                tokens.shape.stroke_width,
-                                tokens.colors.line.border,
-                            ))
-                            .corner_radius(cr)
-                            .shadow(egui::epaint::Shadow::NONE)
-                            .inner_margin(egui::Margin {
-                                left: MARGIN_LEFT,
-                                right: MARGIN_RIGHT,
-                                top: 8,
-                                bottom: 8,
-                            })
-                            .show(ui, |ui| {
-                                ui.set_max_width(
-                                    MAX_CARD_WIDTH - (MARGIN_LEFT + MARGIN_RIGHT) as f32,
-                                );
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = GAP;
-
-                                    ui.push_id(toast.id, |ui| {
-                                        if IconButton::new(IconId::Close)
-                                            .size(CLOSE_SIZE)
-                                            .tooltip("Dismiss")
-                                            .show(ui)
-                                            .clicked()
-                                        {
-                                            dismissed_ids.push(toast.id);
-                                        }
-                                    });
-
-                                    ui.scope(|ui| {
-                                        ui.set_max_width(MAX_TEXT_WIDTH);
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&toast.text)
-                                                    .size(tokens.typography.body)
-                                                    .color(tokens.colors.text.primary),
-                                            )
-                                            .wrap(),
-                                        );
-                                    });
-
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(ICON_SIZE, ICON_SIZE),
-                                        egui::Sense::hover(),
-                                    );
-                                    paint_icon(ui.painter(), icon_rect, icon, stripe_color);
-                                });
-                            });
-
-                        // Paint left 3 px semantic accent stripe inset inside the card border.
-                        let rect = card.response.rect;
-                        let stripe_rect = egui::Rect::from_min_max(
-                            egui::pos2(rect.left() + 1.0, rect.top() + 3.0),
-                            egui::pos2(rect.left() + 4.0, rect.bottom() - 3.0),
-                        );
-                        ui.painter().rect_filled(stripe_rect, 1.5, stripe_color);
+                        let out = Notice::new(toast.tone.to_craft_tone(), toast.text.clone())
+                            .layout(NoticeLayout::Toast)
+                            .dismiss()
+                            .id_salt(toast.id)
+                            .show(ui);
+                        if out.dismissed {
+                            dismissed_ids.push(toast.id);
+                        }
                     }
                 });
             });

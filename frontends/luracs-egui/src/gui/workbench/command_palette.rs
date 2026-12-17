@@ -124,7 +124,8 @@ fn build_catalog(
             label,
             badge_label,
             badge_tone,
-            shortcut: keymap.effective_label(spec.id, cfg!(target_os = "macos")),
+            shortcut: keymap
+                .effective_label(spec.id, craft_keymap::Platform::current().is_mac()),
             priority,
             command: PaletteCommand::Command(spec.id),
         });

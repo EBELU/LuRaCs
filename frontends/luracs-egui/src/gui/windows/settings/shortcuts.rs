@@ -4,31 +4,14 @@ use eframe::egui;
 
 use super::SettingsDialog;
 
-const fn is_function_key(key: egui::Key) -> bool {
-    matches!(
-        key,
-        egui::Key::F1
-            | egui::Key::F2
-            | egui::Key::F3
-            | egui::Key::F4
-            | egui::Key::F5
-            | egui::Key::F6
-            | egui::Key::F7
-            | egui::Key::F8
-            | egui::Key::F9
-            | egui::Key::F10
-            | egui::Key::F11
-            | egui::Key::F12
-    )
-}
-
 impl SettingsDialog {
     pub(super) fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
         use luracs_core::command_registry::{CommandCategory, CommandRegistry};
         use luracs_ui_kit::{Badge, BadgeTone};
 
         let tokens = luracs_ui_kit::theme::tokens_from_ctx(ui.ctx());
-        let macos = cfg!(target_os = "macos");
+        let platform = craft_keymap::egui::platform(ui.ctx());
+        let macos = platform.is_mac();
         let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);
 
         // INVARIANT: Capture mode accepts only `Ctrl`/`Alt` chords or `F1`–`F12`
@@ -66,14 +49,9 @@ impl SettingsDialog {
                     keymap.set_override(cmd_id, None);
                     self.draft.keybindings = keymap.overrides().clone();
                     self.capturing_command = None;
-                } else if (modifiers.command || modifiers.alt || is_function_key(key))
-                    && let Some(key_name) = crate::app::egui_key_to_chord_name(key)
-                    && let Some(chord) = luracs_core::KeyChord::new(
-                        modifiers.command,
-                        modifiers.alt,
-                        modifiers.shift,
-                        key_name,
-                    )
+                } else if let Some(chord) =
+                    crate::app::egui_event_to_key_chord(ui.ctx(), key, &modifiers)
+                    && (chord.ctrl() || chord.alt() || chord.is_function_key())
                     && !keymap.is_reserved(&chord)
                 {
                     keymap.set_override(cmd_id, Some(chord));

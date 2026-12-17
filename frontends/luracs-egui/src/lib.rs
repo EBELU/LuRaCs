@@ -84,16 +84,26 @@ pub fn run_gui(
         .persistence_file
         .clone();
 
+    let window_decision = craft_window::policy::decide_for(
+        craft_window::Prefix::new("LURACS"),
+        craft_window::desktop::Backend::from_env(),
+        craft_window::policy::TitleBarPref::System,
+    );
+    let viewport = craft_window::policy::apply(
+        egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([800.0, 600.0])
+            .with_app_id("luracs"),
+        &window_decision.frame,
+    );
+
     let options = eframe::NativeOptions {
         // rsplot needs wgpu for its paint callback. Set explicitly so that
         // `CreationContext::wgpu_render_state` is populated in `App::new`.
         renderer: eframe::Renderer::Wgpu,
         persistence_path: Some(persistence_path),
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 600.0])
-            .with_app_id("luracs"),
+        viewport,
         ..Default::default()
     };
 

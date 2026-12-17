@@ -61,6 +61,8 @@ pub enum ConfirmAction {
     MeasureStartWithoutTimeLimit,
     /// Confirms clearing the active measurement.
     MeasureClear,
+    /// Confirms stopping active detector acquisitions and closing the application.
+    ConfirmQuit,
 }
 
 /// Two-button (`OK` / `Cancel`) confirmation modal carrying a one-shot [`ConfirmAction`].
@@ -169,7 +171,8 @@ impl ConfirmAction {
             | Self::ClearAllRois
             | Self::DiscardSettingsChanges
             | Self::MeasureChangeDetector(_)
-            | Self::MeasureClear => true,
+            | Self::MeasureClear
+            | Self::ConfirmQuit => true,
             Self::EnterSiMode
             | Self::ExitSiMode
             | Self::MapOnlineSource { .. }
