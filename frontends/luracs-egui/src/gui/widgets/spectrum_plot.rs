@@ -23,7 +23,6 @@ use crate::gui::layout::{UiMetrics, toolbar};
 use luracs_core::NewRoi;
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
-use luracs_core::theme::ThemeDefinition;
 use luracs_domain::RoiEvent;
 use luracs_domain::RoiViewState;
 
@@ -441,7 +440,7 @@ fn collect_roi_curves(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
     roi_manager: &luracs_core::RoiManager,
-    theme_def: &ThemeDefinition,
+    text_color: egui::Color32,
 ) -> Vec<RoiCurveGroup> {
     let mut out = Vec::new();
 
@@ -467,7 +466,7 @@ fn collect_roi_curves(
                 gaussian: CurveData {
                     x: group.x.clone(),
                     y: group.total_y,
-                    stroke: Some(theme_def.colors.text.to_egui()),
+                    stroke: Some(text_color),
                     fill: None,
                     width: 2.0,
                     legend: None,
@@ -475,7 +474,7 @@ fn collect_roi_curves(
                 linear: group.continuum_y.map(|lin_y| CurveData {
                     x: group.x,
                     y: lin_y,
-                    stroke: Some(theme_def.colors.text.to_egui()),
+                    stroke: Some(text_color),
                     fill: None,
                     width: 1.0,
                     legend: None,
@@ -824,7 +823,6 @@ pub fn render(
     spectrum_manager: &SpectrumManager,
     roi_manager: &luracs_core::RoiManager,
     settings: &Settings,
-    theme_def: &ThemeDefinition,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     state.sync_settings(settings);
@@ -840,8 +838,13 @@ pub fn render(
     } else {
         Vec::new()
     };
-    let roi_curves = collect_roi_curves(state, spectrum_manager, roi_manager, theme_def);
     let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+    let roi_curves = collect_roi_curves(
+        state,
+        spectrum_manager,
+        roi_manager,
+        tokens.colors.text.primary,
+    );
     let markers = collect_markers(state, spectrum_manager, &tokens);
 
     let y_bottom = if state.log {
@@ -1436,7 +1439,6 @@ mod tests {
     use super::*;
     use luracs_core::ForegroundInput;
     use luracs_core::settings::{PathOverrides, Paths};
-    use luracs_core::theme;
     use luracs_core::theme::ColorScheme;
     use luracs_domain::SpectrumData;
 
@@ -1459,7 +1461,6 @@ mod tests {
         let mut settings = make_test_settings(&dir);
         settings.plotting.brush = true;
         settings.temp.spectrum_view_emission_lines_to_cursor = true;
-        let theme = theme::dark();
 
         let mut sm = SpectrumManager::new(
             ColorScheme::default(),
@@ -1504,7 +1505,6 @@ mod tests {
             sm: SpectrumManager,
             rm: luracs_core::RoiManager,
             settings: Settings,
-            theme: ThemeDefinition,
         }
 
         let mut plot_state = SpectrumPlotState::new(None);
@@ -1525,7 +1525,6 @@ mod tests {
                         &st.sm,
                         &st.rm,
                         &st.settings,
-                        &st.theme,
                         &mut cmds,
                     );
                     for cmd in cmds {
@@ -1541,7 +1540,6 @@ mod tests {
                     sm,
                     rm: luracs_core::RoiManager::new(),
                     settings,
-                    theme,
                 },
             );
         harness.run();

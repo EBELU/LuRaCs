@@ -5,7 +5,8 @@ use std::str::FromStr;
 
 use luracs_core::AppCommand;
 use luracs_core::settings::{Category, SharedSettingsExt};
-use luracs_core::theme::Variant;
+use luracs_core::theme::craft_theme::Mode;
+use luracs_core::theme::default_mode_for;
 use luracs_numerics::calibration::calibrate_x_axis_with_uncertainties;
 use luracs_numerics::polyval;
 use serde::Serialize;
@@ -379,13 +380,13 @@ pub fn list_themes(state: State<'_, MobileState>) -> Result<Vec<ThemeSummaryDto>
             .registry()
             .iter()
             .map(|def| ThemeSummaryDto {
-                name: def.meta.name.clone(),
-                display_name: def.meta.label().to_string(),
-                variant: match def.meta.variant {
-                    Variant::Light => "light".to_string(),
-                    Variant::Dark => "dark".to_string(),
+                name: def.id.as_str().to_string(),
+                display_name: def.name.clone(),
+                variant: match default_mode_for(def) {
+                    Mode::Light => "light".to_string(),
+                    Mode::Dark => "dark".to_string(),
                 },
-                active: def.meta.name == active,
+                active: def.id.as_str() == active,
             })
             .collect();
         out.sort_by(|a, b| a.display_name.cmp(&b.display_name));

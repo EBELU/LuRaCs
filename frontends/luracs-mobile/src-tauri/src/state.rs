@@ -17,7 +17,8 @@ use luracs_clients::{
 use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::spectrogram::{SpectrogramState, WrappedSpectrogramData};
-use luracs_core::theme::{ThemeDefinition, Variant};
+use luracs_core::theme::craft_theme::{self, Mode, Resolved, ThemeDef};
+use luracs_core::theme::{ResolvedPlotColors, default_appearance_for, rgba_to_color};
 use luracs_core::{
     AppCommand, AppCore, AppEvent, FileIndexEvent, IndexKind, IoManager, IoManagerEvent,
     MappingBuffer, NuclideLibraryEvent, RoiManager, RoiManagerEvent, RunManager, RunManagerEvent,
@@ -1880,36 +1881,40 @@ pub fn build_theme_tokens_dto(
     theme_mgr: Option<&luracs_core::theme::ThemeManager>,
     settings: &Settings,
 ) -> ThemeTokensDto {
-    let fallback: ThemeDefinition;
-    let (def, version) = match theme_mgr {
-        Some(tm) => (tm.current(), tm.version()),
+    let fallback_def: ThemeDef;
+    let fallback_resolved: Resolved;
+    let (def, resolved, version) = match theme_mgr {
+        Some(tm) => (tm.current(), tm.resolved(), tm.version()),
         None => {
-            fallback = luracs_core::theme::catppuccin_mocha();
-            (&fallback, 0)
+            fallback_def = luracs_core::theme::catppuccin_mocha();
+            fallback_resolved =
+                craft_theme::resolve(&fallback_def, default_appearance_for(&fallback_def), None);
+            (&fallback_def, &fallback_resolved, 0)
         }
     };
-    let c = &def.colors;
-    let plot = def.resolved_plot();
+    let c = &resolved.tokens.color;
+    let plot = ResolvedPlotColors::from_resolved(resolved);
+    let hex = |rgba| color_to_hex(rgba_to_color(rgba));
     ThemeTokensDto {
-        name: def.meta.name.clone(),
-        display_name: def.meta.label().to_string(),
-        variant: match def.meta.variant {
-            Variant::Light => "light".to_string(),
-            Variant::Dark => "dark".to_string(),
+        name: def.id.as_str().to_string(),
+        display_name: def.name.clone(),
+        variant: match resolved.variant_used {
+            Mode::Light => "light".to_string(),
+            Mode::Dark => "dark".to_string(),
         },
         version,
         color_scheme: format!("{:?}", settings.theme.color_rotator_scheme),
-        background: color_to_hex(c.background),
-        surface: color_to_hex(c.surface),
-        surface_raised: color_to_hex(c.surface_raised),
-        text: color_to_hex(c.text),
-        text_muted: color_to_hex(c.text_muted),
-        accent: color_to_hex(c.accent),
-        accent_hover: color_to_hex(c.accent_hover),
-        border: color_to_hex(c.border),
-        error: color_to_hex(c.error),
-        warning: color_to_hex(c.warning),
-        success: color_to_hex(c.success),
+        background: hex(c.surface.panel),
+        surface: hex(c.surface.sunken),
+        surface_raised: hex(c.surface.raised),
+        text: hex(c.text.normal),
+        text_muted: hex(c.text.muted),
+        accent: hex(c.accent.solid),
+        accent_hover: hex(c.accent.hover),
+        border: hex(c.line.border),
+        error: hex(c.status.bad.fg),
+        warning: hex(c.status.warn.fg),
+        success: hex(c.status.good.fg),
         plot_background: color_to_hex(plot.background),
         plot_grid: color_to_hex(plot.grid),
         plot_axis: color_to_hex(plot.axis),

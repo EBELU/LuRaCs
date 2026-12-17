@@ -402,7 +402,6 @@ impl SpectrumScreen {
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
         settings: &Settings,
-        theme_def: &theme::ThemeDefinition,
         render_state: Option<&RenderState>,
     ) {
         self.sync_spectra(spectrum_manager, roi_manager, render_state);
@@ -421,7 +420,6 @@ impl SpectrumScreen {
                     spectrum_manager,
                     roi_manager,
                     settings,
-                    theme_def,
                     &mut commands,
                 );
             }
@@ -441,7 +439,6 @@ impl SpectrumScreen {
                                 spectrum_manager,
                                 roi_manager,
                                 settings,
-                                theme_def,
                                 &mut commands,
                             );
                         } else {

@@ -312,7 +312,7 @@ impl SettingsDialog {
         // themes appear here automatically.
         let label = registry
             .get(&self.draft.theme_name)
-            .map(|t| t.meta.label().to_string())
+            .map(|t| t.name.clone())
             .unwrap_or_else(|| self.draft.theme_name.clone());
 
         form_grid(ui, "settings_theme_grid", 2, |ui| {
@@ -325,8 +325,8 @@ impl SettingsDialog {
                         crate::gui::widgets::CraftSelect::option_value(
                             ui,
                             &mut self.draft.theme_name,
-                            theme.meta.name.clone(),
-                            theme.meta.label(),
+                            theme.id.as_str().to_owned(),
+                            &theme.name,
                         );
                     }
                 });
@@ -460,14 +460,10 @@ impl SettingsDialog {
                 .get(&self.draft.theme_name)
                 .or_else(|| registry.iter().next())
         {
-            let craft_def = craft_theme::builtins()
-                .iter()
-                .find(|t| t.id.as_str() == theme_def.meta.name)
-                .cloned()
-                .unwrap_or_else(|| theme_def.to_craft_theme());
-            let dark_mode = matches!(theme_def.meta.variant, luracs_core::theme::Variant::Dark);
+            let dark_mode =
+                luracs_core::theme::default_mode_for(theme_def) == craft_theme::Mode::Dark;
             let appearance = self.draft.appearance.to_craft_appearance(dark_mode);
-            let subject = craft_theme_editor::ThemeSubject::new(&craft_def, appearance);
+            let subject = craft_theme_editor::ThemeSubject::new(theme_def, appearance);
             self.theme_workspace.refresh(&subject);
 
             ui.add_space(tokens.size.gap_sm);

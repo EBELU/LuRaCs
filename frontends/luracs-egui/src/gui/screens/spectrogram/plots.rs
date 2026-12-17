@@ -12,7 +12,6 @@ use rsplot::{Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, YAxis};
 use luracs_core::SpectrogramManager;
 use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
-use luracs_core::theme::ThemeDefinition;
 
 use super::helpers::{
     apply_lut_data, energy_axis, energy_x_extent, format_y_timestamp, padded_waterfall_rows,
@@ -149,7 +148,6 @@ impl SpectrogramScreen {
         &mut self,
         spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
-        _theme_def: &ThemeDefinition,
         _settings: &Settings,
         commands: &mut Vec<SpectrogramCommand>,
         ui: &mut egui::Ui,

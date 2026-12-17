@@ -123,7 +123,6 @@ pub fn build_mobile_settings(app_data_dir: &Path) -> Result<Settings, String> {
 /// Initializes a [`ThemeManager`] from `settings` and syncs `settings.theme.name` on fallback.
 pub fn theme_manager_from_settings(settings: &mut Settings) -> ThemeManager {
     let mut tm = ThemeManager::new(
-        settings.paths.themes.clone(),
         settings.paths.config.join("themes"),
         Some(&settings.theme.name),
     );

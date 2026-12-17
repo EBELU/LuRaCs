@@ -6,7 +6,6 @@ use ndarray::Array1;
 use super::*;
 use luracs_core::settings::{PathOverrides, Paths};
 use luracs_core::spectrogram::SpectrogramState;
-use luracs_core::theme;
 
 fn make_sample_data(name: &str) -> Arc<WrappedSpectrogramData> {
     let row0 = Array1::from_vec(vec![1.0, 4.0, 2.0, 0.5]);
@@ -51,14 +50,12 @@ fn pending_message_renders_modal_and_clears_on_ok() {
     ));
     drop(std::fs::create_dir_all(&dir));
     let settings = make_test_settings(&dir);
-    let theme = theme::dark();
 
     struct State {
         screen: SpectrogramScreen,
         mgr: SpectrogramManager,
         data: HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: Settings,
-        theme: ThemeDefinition,
         devices: Vec<String>,
     }
 
@@ -76,14 +73,13 @@ fn pending_message_renders_modal_and_clears_on_ok() {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.devices);
             },
             State {
                 screen,
                 mgr: SpectrogramManager::new(),
                 data: HashMap::new(),
                 settings,
-                theme,
                 devices: Vec::new(),
             },
         );
@@ -114,7 +110,6 @@ fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
     let dir = std::env::temp_dir().join("luracs_sg_proportional_test");
     drop(std::fs::create_dir_all(&dir));
     let settings = make_test_settings(&dir);
-    let theme = theme::dark();
 
     let mut mgr = SpectrogramManager::new();
     mgr.spectrogram_registry.insert("sg_tall".to_string());
@@ -126,7 +121,6 @@ fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
         mgr: SpectrogramManager,
         data: HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: Settings,
-        theme: ThemeDefinition,
         devices: Vec<String>,
     }
 
@@ -138,14 +132,13 @@ fn spectrogram_bar_plot_scales_proportionally_and_auto_checkbox_fits() {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.devices);
             },
             State {
                 screen: SpectrogramScreen::new(None),
                 mgr,
                 data: data_map,
                 settings,
-                theme,
                 devices: vec!["Det1".into()],
             },
         );
@@ -286,7 +279,6 @@ fn test_kittest_edit_roi_dialog_apply_and_delete() {
     let dir = std::env::temp_dir().join("luracs_sg_edit_roi_test");
     drop(std::fs::create_dir_all(&dir));
     let settings = make_test_settings(&dir);
-    let theme = theme::dark();
 
     let mut mgr = SpectrogramManager::new();
     mgr.spectrogram_registry.insert("sg_alpha".to_string());
@@ -305,7 +297,6 @@ fn test_kittest_edit_roi_dialog_apply_and_delete() {
         mgr: SpectrogramManager,
         data: HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: Settings,
-        theme: ThemeDefinition,
         devices: Vec<String>,
         actions: Vec<GuiAction>,
     }
@@ -321,7 +312,7 @@ fn test_kittest_edit_roi_dialog_apply_and_delete() {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.devices);
                 st.actions.extend(st.screen.gui_actions.drain());
             },
             State {
@@ -329,7 +320,6 @@ fn test_kittest_edit_roi_dialog_apply_and_delete() {
                 mgr,
                 data: data_map,
                 settings,
-                theme,
                 devices: vec!["Det1".into()],
                 actions: Vec::new(),
             },
@@ -379,7 +369,6 @@ fn test_kittest_spectrogram_screen_controls_and_dialogs() {
     let dir = std::env::temp_dir().join("luracs_sg_screen_test");
     drop(std::fs::create_dir_all(&dir));
     let settings = make_test_settings(&dir);
-    let theme = theme::dark();
 
     let mut mgr = SpectrogramManager::new();
     mgr.spectrogram_registry.insert("sg_alpha".to_string());
@@ -391,7 +380,6 @@ fn test_kittest_spectrogram_screen_controls_and_dialogs() {
         mgr: SpectrogramManager,
         data: HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: Settings,
-        theme: ThemeDefinition,
         devices: Vec<String>,
         actions: Vec<GuiAction>,
     }
@@ -404,7 +392,7 @@ fn test_kittest_spectrogram_screen_controls_and_dialogs() {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 st.screen
-                    .render(ui, &st.mgr, &st.data, &st.settings, &st.theme, &st.devices);
+                    .render(ui, &st.mgr, &st.data, &st.settings, &st.devices);
                 st.actions.extend(st.screen.gui_actions.drain());
             },
             State {
@@ -412,7 +400,6 @@ fn test_kittest_spectrogram_screen_controls_and_dialogs() {
                 mgr,
                 data: data_map,
                 settings,
-                theme,
                 devices: vec!["Det1".into()],
                 actions: Vec::new(),
             },

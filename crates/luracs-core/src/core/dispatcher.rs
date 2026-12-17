@@ -1231,7 +1231,7 @@ mod tests {
 
         // Queue a SpectrogramManagerEvent and a ThemeManagerEvent
         sg_mgr.resize_spectrogram_deque(8);
-        let mut theme_mgr = ThemeManager::new(&dir, &dir, Some("dark-catppuccin"));
+        let mut theme_mgr = ThemeManager::new(&dir, Some("dark-catppuccin"));
         drop(theme_mgr.set_theme_by_name("light-catppuccin"));
 
         let paths = crate::settings::Paths::with_overrides(

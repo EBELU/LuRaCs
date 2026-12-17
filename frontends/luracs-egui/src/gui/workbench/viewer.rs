@@ -150,19 +150,12 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
         match *tab {
             PanelId::Spectrum => {
                 ui.add_enabled_ui(enabled, |ui| {
-                    let theme_def = self
-                        .core
-                        .theme_manager()
-                        .as_ref()
-                        .expect("GUI AppCore has theme_manager")
-                        .current();
                     let settings_guard = self.core.settings.read_settings();
                     self.spectrum_screen.render(
                         ui,
                         self.core.spectrum_manager(),
                         self.core.roi_manager(),
                         &settings_guard,
-                        theme_def,
                         self.render_state,
                     );
                 });
@@ -170,19 +163,12 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
             PanelId::Spectrogram => {
                 ui.add_enabled_ui(enabled, |ui| {
                     let devices = self.core.run_manager().list_devices();
-                    let theme = self
-                        .core
-                        .theme_manager()
-                        .as_ref()
-                        .expect("GUI AppCore has theme_manager")
-                        .current();
                     let settings_guard = self.core.settings.read_settings();
                     self.spectrogram_screen.render(
                         ui,
                         self.core.spectrogram_manager(),
                         self.spectrogram_data,
                         &settings_guard,
-                        theme,
                         &devices,
                     );
                 });

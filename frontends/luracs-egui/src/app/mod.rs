@@ -246,7 +246,6 @@ impl EguiApp {
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
         let (
-            builtin_theme_dir,
             user_theme_dir,
             preferred_theme,
             real_time_scheme,
@@ -256,7 +255,6 @@ impl EguiApp {
         ) = {
             let s = settings.read_settings();
             (
-                s.paths.themes.clone(),
                 s.paths.config.join("themes"),
                 s.theme.name.clone(),
                 s.theme.color_rotator_scheme,
@@ -266,13 +264,12 @@ impl EguiApp {
             )
         };
 
-        let mut theme_manager =
-            ThemeManager::new(builtin_theme_dir, user_theme_dir, Some(&preferred_theme));
+        let mut theme_manager = ThemeManager::new(user_theme_dir, Some(&preferred_theme));
 
         // If `preferred_theme` wasn't found (e.g. stale or legacy name),
         // sync `settings.theme.name` to the resolved fallback theme so the
         // Settings window reflects what is actually active.
-        let resolved_theme = theme_manager.current().meta.name.clone();
+        let resolved_theme = theme_manager.current_name().to_owned();
         if resolved_theme != preferred_theme {
             settings.write_settings().theme.name = resolved_theme;
         }
@@ -623,7 +620,7 @@ impl Gui {
         let mut resolution_window = ResolutionWindow::new(rs);
         let mut spectrogram_roi_tab = SpectrogramRoisTab::new(real_time_scheme);
 
-        let initial_plot_colors = theme_manager.current().resolved_plot();
+        let initial_plot_colors = theme_manager.resolved_plot_colors();
         spectrum_screen.retheme(&initial_plot_colors);
         spectrogram_screen.retheme(&initial_plot_colors);
         real_time_values_tab.retheme(&initial_plot_colors);
@@ -950,7 +947,7 @@ impl Gui {
             && self.last_theme_version != tm.version()
         {
             self.settings_dialog
-                .sync_external_theme_change(&tm.current().meta.name);
+                .sync_external_theme_change(tm.current_name());
             if !self.settings_dialog.has_live_preview() {
                 let theme_settings = core.settings.read_settings().theme.clone();
                 crate::theme_egui::apply_appearance(
@@ -961,7 +958,7 @@ impl Gui {
                 );
             }
             self.last_theme_version = tm.version();
-            let colors = tm.current().resolved_plot();
+            let colors = tm.resolved_plot_colors();
             self.spectrum_screen.retheme(&colors);
             self.spectrogram_screen.retheme(&colors);
             self.real_time_values_tab.retheme(&colors);

@@ -1,7 +1,7 @@
 //! Application theming, color palettes, and color serialization helpers.
 //!
 //! Backed by [`craft_theme`] and [`craft_theme_store`]. Exposes [`ThemeManager`],
-//! [`ThemeRegistry`], built-in [`ThemeDefinition`] presets, [`ColorRotator`],
+//! [`ThemeRegistry`], built-in [`craft_theme::ThemeDef`] presets, [`ColorRotator`],
 //! [`ResolvedPlotColors`], and `serde` color adapters in [`serde_color`].
 
 pub mod color_rotator;

@@ -22,7 +22,6 @@ use rsplot::{ItemHandle, Plot1D, PlotInteractionMode, SyncAxes, YAxis};
 
 use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
-use luracs_core::theme::ThemeDefinition;
 use luracs_core::{AppCommand, SpectrogramManager, SpectrogramRoi};
 use luracs_domain::Edge;
 
@@ -432,7 +431,6 @@ impl SpectrogramScreen {
         spectrogram_manager: &SpectrogramManager,
         spectrogram_data: &HashMap<String, Arc<WrappedSpectrogramData>>,
         settings: &Settings,
-        theme_def: &ThemeDefinition,
         devices: &[String],
     ) {
         let mut commands = Vec::new();
@@ -563,7 +561,6 @@ impl SpectrogramScreen {
                                     screen.draw_waterfall_plot(
                                         spectrogram_manager,
                                         spectrogram_data,
-                                        theme_def,
                                         settings,
                                         cmds,
                                         ui,
