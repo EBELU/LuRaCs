@@ -497,12 +497,17 @@ pub fn solve_ratios(available: f32, gap: f32, specs: &[SizeSpec], ratios: &[f32]
     sizes
 }
 
-/// Renders a wrapping horizontal toolbar with vertically centered items.
+/// Renders a wrapping horizontal toolbar whose controls share the Craft control height.
 pub fn toolbar(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
-    ui.with_layout(
-        egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
-        add_contents,
-    )
+    // INVARIANT: Use `horizontal_wrapped` (never unbounded `left_to_right(Align::Center)`,
+    // which expands to `ui.available_height()` and pushes the row to the vertical middle of
+    // the pane), and match `interact_size.y` to Craft's control height so `egui::Button`s
+    // align evenly with `CraftSelect` and `IconButton` controls.
+    let ctrl_h = crate::theme_egui::tokens_from_ctx(ui.ctx()).size.control_height;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(ctrl_h);
+        add_contents(ui);
+    })
     .response
 }
 
