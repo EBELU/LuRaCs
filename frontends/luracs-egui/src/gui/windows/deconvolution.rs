@@ -542,7 +542,7 @@ impl DeconvolutionWindow {
         ui.end_row();
     }
 
-    fn draw_modal(&mut self, ui: &egui::Ui) {
+    fn draw_modal(&mut self, ui: &mut egui::Ui) {
         if !ui.is_enabled() {
             return;
         }

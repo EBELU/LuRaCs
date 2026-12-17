@@ -1313,7 +1313,7 @@ impl Gui {
         }
     }
 
-    fn render_connections_hub(&mut self, ui: &egui::Ui, core: &AppCore) {
+    fn render_connections_hub(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         if !self.connections_hub.is_open() {
             return;
         }

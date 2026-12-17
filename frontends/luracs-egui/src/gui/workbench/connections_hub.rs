@@ -160,7 +160,7 @@ impl ConnectionsHubState {
     /// Renders the unified Connections Hub overlay when open.
     pub fn show(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         ctx_data: ConnectionsHubContext<'_>,
     ) -> ConnectionsHubOutcome {
         let mut outcome = ConnectionsHubOutcome::default();
@@ -192,7 +192,8 @@ impl ConnectionsHubState {
             return outcome;
         }
 
-        let ctx = ui.ctx();
+        let ctx_owned = ui.ctx().clone();
+        let ctx = &ctx_owned;
         let viewport_rect = ctx.input(egui::InputState::viewport_rect);
         let mut close_requested = false;
         let mut switched_tab: Option<ConnectionTab> = None;

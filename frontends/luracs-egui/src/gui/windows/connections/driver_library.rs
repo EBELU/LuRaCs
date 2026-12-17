@@ -98,7 +98,7 @@ impl DriverLibraryDialog {
         });
     }
 
-    pub(crate) fn render_confirm_modal(&mut self, ui: &egui::Ui, drivers_dir: &std::path::Path) {
+    pub(crate) fn render_confirm_modal(&mut self, ui: &mut egui::Ui, drivers_dir: &std::path::Path) {
         let Some(path) = self.pending_delete.clone() else {
             return;
         };

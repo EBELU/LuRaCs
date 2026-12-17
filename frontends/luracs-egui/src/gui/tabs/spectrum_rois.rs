@@ -424,7 +424,7 @@ impl SpectrumRoisTab {
 
     fn render_info_dialog(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         spectrum_manager: &SpectrumManager,
         roi_manager: &luracs_core::RoiManager,
     ) {
@@ -676,7 +676,11 @@ mod tests {
         harness.run();
 
         assert!(harness.state().0.info_open);
-        assert!(harness.query_by_label("ROI Info Viewer").is_some());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::Dialog, "ROI Info Viewer")
+                .is_some()
+        );
         assert!(
             harness.query_by_label("Copy").is_some(),
             "ROI Info Viewer must have a Copy button"
@@ -827,7 +831,11 @@ mod tests {
         harness.get_by_label("ROI Info").click();
         harness.run();
         assert!(harness.state().0.info_open);
-        assert!(harness.query_by_label("ROI Info Viewer").is_some());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::Dialog, "ROI Info Viewer")
+                .is_some()
+        );
 
         // 6. CSV export: the "Export to CSV" button is enabled and a chosen path is written.
         assert!(harness.query_by_label("Export to CSV").is_some());

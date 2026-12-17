@@ -110,7 +110,7 @@ pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
     stack.iter().any(|m| m.target == viewport)
 }
 
-fn render_confirm(c: &mut ConfirmModal, ui: &egui::Ui) -> ModalOutcome {
+fn render_confirm(c: &mut ConfirmModal, ui: &mut egui::Ui) -> ModalOutcome {
     let destructive = c.action.as_ref().is_some_and(ConfirmAction::is_destructive);
     match ModalShell::new("root_confirm_modal", &c.title)
         .destructive(destructive)
@@ -125,7 +125,7 @@ fn render_confirm(c: &mut ConfirmModal, ui: &egui::Ui) -> ModalOutcome {
     }
 }
 
-fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
+fn render_info(i: &InfoModal, ui: &mut egui::Ui) -> ModalOutcome {
     match ModalShell::new("root_info_modal", &i.title)
         .primary_label("OK")
         .cancel_label(None)
@@ -142,7 +142,7 @@ fn render_info(i: &InfoModal, ui: &egui::Ui) -> ModalOutcome {
 ///
 /// Returns `Some(action)` if a [`ConfirmModal`] was accepted on this frame.
 pub fn render_modals_in_stack(
-    ui: &egui::Ui,
+    ui: &mut egui::Ui,
     stack: &mut Vec<Modal>,
     viewport: ViewportId,
 ) -> Option<ConfirmAction> {
@@ -222,7 +222,7 @@ impl Modal {
 }
 
 impl ModalKind {
-    fn render(&mut self, ui: &egui::Ui) -> ModalOutcome {
+    fn render(&mut self, ui: &mut egui::Ui) -> ModalOutcome {
         match self {
             Self::Confirm(c) => render_confirm(c, ui),
             Self::Info(i) => render_info(i, ui),
@@ -278,7 +278,9 @@ mod tests {
         assert!(harness.state().actions.is_empty());
 
         // Modal must be non-movable: dragging its title bar does not change its position.
-        let before_rect = harness.get_by_label("Confirm Reset").rect();
+        let before_rect = harness
+            .get_by_role_and_label(egui::accesskit::Role::Heading, "Confirm Reset")
+            .rect();
         let drag_start = before_rect.center();
         harness
             .input_mut()
@@ -304,7 +306,9 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         });
         harness.step();
-        let after_rect = harness.get_by_label("Confirm Reset").rect();
+        let after_rect = harness
+            .get_by_role_and_label(egui::accesskit::Role::Heading, "Confirm Reset")
+            .rect();
         assert!(
             (after_rect.min - before_rect.min).length() <= 1.0,
             "ConfirmModal must be non-movable: moved from {before_rect:?} to {after_rect:?}"
@@ -350,7 +354,10 @@ mod tests {
             actions: Vec<ConfirmAction>,
         }
 
-        let mut harness = Harness::new_ui_state(
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_accessibility_check(false)
+            .build_ui_state(
             |ui, st: &mut State| {
                 if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
                     st.actions.push(act);

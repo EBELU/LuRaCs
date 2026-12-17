@@ -249,7 +249,7 @@ fn render_instrument_calibration_plots(ui: &mut egui::Ui, generic: &GenericInstr
 impl DataLibraryWindow {
     pub(super) fn render_confirm_delete_modal(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         spectrogram_manager: &SpectrogramManager,
     ) {
         let Some(pending) = self.pending_delete.clone() else {
@@ -279,7 +279,7 @@ impl DataLibraryWindow {
             ModalOutcome::None => {}
         }
     }
-    pub(super) fn render_edit_instrument_modal(&mut self, ui: &egui::Ui, io_manager: &IoManager) {
+    pub(super) fn render_edit_instrument_modal(&mut self, ui: &mut egui::Ui, io_manager: &IoManager) {
         let Some(mut state) = self.edit_instrument.clone() else {
             return;
         };
@@ -383,7 +383,7 @@ impl DataLibraryWindow {
             }
         }
     }
-    pub(super) fn render_edit_roi_modal(&mut self, ui: &egui::Ui) {
+    pub(super) fn render_edit_roi_modal(&mut self, ui: &mut egui::Ui) {
         let Some(mut state) = self.edit_roi.clone() else {
             return;
         };
@@ -423,7 +423,7 @@ impl DataLibraryWindow {
             }
         }
     }
-    pub(super) fn render_edit_spectrogram_modal(&mut self, ui: &egui::Ui) {
+    pub(super) fn render_edit_spectrogram_modal(&mut self, ui: &mut egui::Ui) {
         let Some(mut state) = self.edit_spectrogram.clone() else {
             return;
         };
@@ -461,7 +461,7 @@ impl DataLibraryWindow {
             }
         }
     }
-    pub(super) fn render_edit_spectrum_modal(&mut self, ui: &egui::Ui) {
+    pub(super) fn render_edit_spectrum_modal(&mut self, ui: &mut egui::Ui) {
         let Some(mut state) = self.edit_spectrum.clone() else {
             return;
         };
@@ -508,7 +508,7 @@ impl DataLibraryWindow {
     }
     pub(super) fn render_modals(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         io_manager: &IoManager,
         spectrogram_manager: &SpectrogramManager,
     ) {

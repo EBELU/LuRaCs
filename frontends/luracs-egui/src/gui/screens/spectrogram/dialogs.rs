@@ -33,7 +33,7 @@ impl SpectrogramScreen {
     pub(super) fn render_add_roi_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
     ) {
         let Some(mut dialog) = self.add_roi_dialog.take() else {
             return;
@@ -97,7 +97,7 @@ impl SpectrogramScreen {
         &mut self,
         _spectrogram_manager: &SpectrogramManager,
         commands: &mut Vec<SpectrogramCommand>,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
     ) {
         if !self.pending_clear_rois_confirm {
             return;
@@ -120,7 +120,7 @@ impl SpectrogramScreen {
             ModalOutcome::None => {}
         }
     }
-    pub(super) fn render_edit_roi_dialog(&mut self, ui: &egui::Ui) {
+    pub(super) fn render_edit_roi_dialog(&mut self, ui: &mut egui::Ui) {
         let Some(mut dialog) = self.edit_roi_dialog.take() else {
             return;
         };
@@ -212,7 +212,7 @@ impl SpectrogramScreen {
     pub(super) fn render_export_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
     ) {
         let Some(mut dialog) = self.export_dialog.take() else {
             return;
@@ -261,7 +261,7 @@ impl SpectrogramScreen {
         }
     }
 
-    pub(super) fn render_pending_message(&mut self, ui: &egui::Ui) {
+    pub(super) fn render_pending_message(&mut self, ui: &mut egui::Ui) {
         let Some(message) = self.pending_message.clone() else {
             return;
         };
@@ -278,7 +278,7 @@ impl SpectrogramScreen {
     pub(super) fn render_start_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
     ) {
         let Some(mut dialog) = self.start_dialog.take() else {
             return;

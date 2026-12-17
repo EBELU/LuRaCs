@@ -16,7 +16,6 @@ const DEFAULT_MODAL_MAX_WIDTH: f32 = 460.0;
 const MAX_FIXED_HEIGHT: f32 = 1000.0;
 
 const MAX_FIXED_WIDTH: f32 = 1600.0;
-const MIN_MODAL_HEIGHT: f32 = 120.0;
 const MIN_MODAL_WIDTH: f32 = 160.0;
 const MODAL_VIEWPORT_MARGIN: f32 = 48.0;
 
@@ -306,143 +305,146 @@ impl<'a> ModalShell<'a> {
         self
     }
 
-    /// Renders the modal over a dimmed click-blocking backdrop.
-    pub fn show(self, ui: &egui::Ui, body: impl FnOnce(&mut egui::Ui)) -> ModalOutcome {
-        self.show_with_footer_left(ui, body, |_| {})
+    /// Renders the modal over a dimmed click-blocking backdrop via `craft-ui-panels::dialog::Dialog`.
+    pub fn show(self, ui: &mut egui::Ui, body: impl FnMut(&mut egui::Ui)) -> ModalOutcome {
+        self.show_inner::<fn(&mut egui::Ui)>(ui, body, None)
     }
 
     /// Renders the modal over a dimmed click-blocking backdrop with additional
     /// left-aligned controls in the standardized footer bar.
     pub fn show_with_footer_left(
         self,
-        ui: &egui::Ui,
-        body: impl FnOnce(&mut egui::Ui),
-        footer_left: impl FnOnce(&mut egui::Ui),
+        ui: &mut egui::Ui,
+        body: impl FnMut(&mut egui::Ui),
+        footer_left: impl FnMut(&mut egui::Ui),
     ) -> ModalOutcome {
-        let ctx = ui.ctx();
-        let viewport_rect = ctx.input(egui::InputState::viewport_rect);
-        let tokens = crate::theme_egui::tokens_from_ctx(ctx);
+        self.show_inner(ui, body, Some(footer_left))
+    }
 
+    fn show_inner<F>(
+        self,
+        ui: &mut egui::Ui,
+        mut body: impl FnMut(&mut egui::Ui),
+        footer_left: Option<F>,
+    ) -> ModalOutcome
+    where
+        F: FnMut(&mut egui::Ui),
+    {
+        use craft_ui_contract::contract::{Bind, Props as _, ShowContainer as _};
+        use craft_ui_contract::runtime::focus::Initial;
+        use craft_ui_contract::runtime::overlay::CloseReason;
+        use craft_ui_panels::dialog::Dialog;
+        use craft_ui_panels::sections::{DialogRole, FooterButton};
+
+        let viewport_rect = ui.ctx().input(egui::InputState::viewport_rect);
         let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
             .max(MIN_MODAL_WIDTH)
             .min(sanitize_dim(self.max_width).max(MIN_MODAL_WIDTH));
-        let max_h = (viewport_rect.height() - MODAL_VIEWPORT_MARGIN).max(MIN_MODAL_HEIGHT);
 
-        let mut outcome = ModalOutcome::None;
+        let mut buttons = Vec::with_capacity(2);
+        let cancel_idx = self.cancel_label.map(|cancel| {
+            let idx = buttons.len();
+            buttons.push(FooterButton::new(cancel.to_owned(), DialogRole::Cancel));
+            idx
+        });
+        let primary_idx = buttons.len();
+        let primary_role = if self.destructive {
+            DialogRole::Destructive
+        } else {
+            DialogRole::Accept
+        };
+        buttons.push(FooterButton::new(
+            self.primary_label.to_owned(),
+            primary_role,
+        ));
 
-        // Keyboard shortcuts: Escape cancels; Enter confirms non-destructive modals.
-        let escape_pressed = consume_escape(ctx);
-        let enter_pressed = !self.destructive
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-
-        // Click-blocking dimmed backdrop.
-        egui::Area::new(egui::Id::unique((self.id, "modal_backdrop")))
-            .order(egui::Order::Foreground)
-            .fixed_pos(viewport_rect.min)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click());
-                ui.painter().rect_filled(
-                    rect,
-                    egui::CornerRadius::ZERO,
-                    egui::Color32::from_black_alpha(120),
-                );
+        let mut open = true;
+        let mut dialog = Dialog::new(self.title.to_owned())
+            .id_salt(self.id)
+            .opened(Bind::bound(&mut open))
+            .overlay(|overlay| overlay.movable(false))
+            .buttons(buttons)
+            .close_on_enter(!self.destructive)
+            .initial_focus(if self.destructive {
+                Initial::Keep
+            } else {
+                Initial::Default
             });
 
-        let cr = egui::CornerRadius::same(
-            tokens
-                .shape
-                .floating_radius
-                .round()
-                .clamp(0.0, 255.0) as u8,
-        );
-        let frame = egui::Frame::NONE
-            .fill(tokens.colors.surface.panel)
-            .stroke(egui::Stroke::new(
-                tokens.shape.stroke_width,
-                tokens.colors.line.border,
-            ))
-            .corner_radius(cr)
-            .inner_margin(egui::Margin::same(tokens.size.pad_md as i8));
+        let body_size_id = egui::Id::unique((self.id, "modal_body_measured_size"));
+        let footer_size_id = egui::Id::unique((self.id, "modal_footer_measured_size"));
 
-        let dialog_area = egui::Area::new(egui::Id::unique((self.id, "modal_dialog")))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .interactable(true)
-            .show(ctx, |ui| {
-                ui.set_min_width(MIN_MODAL_WIDTH);
-                ui.set_max_width(max_w);
-                ui.set_max_height(max_h);
-                frame.show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.heading(self.title);
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if crate::gui::widgets::IconButton::new(
-                                    crate::gui::widgets::IconId::Close,
-                                )
-                                .size(24.0)
-                                .tooltip("Close")
-                                .show(ui)
-                                .clicked()
-                                {
-                                    outcome = ModalOutcome::Cancelled;
-                                }
-                            },
-                        );
+        if let Some(mut footer_left) = footer_left {
+            let mut footer_measure_pass: u8 = 0;
+            dialog = dialog.footer(move |ui, _cx| {
+                if craft_ui_contract::runtime::measure::active(ui.ctx()) {
+                    if let Some(cached) = ui.ctx().data(|d| d.get_temp::<egui::Vec2>(footer_size_id)) {
+                        ui.allocate_exact_size(cached, egui::Sense::hover());
+                    } else {
+                        let pass = footer_measure_pass;
+                        footer_measure_pass = footer_measure_pass.wrapping_add(1);
+                        ui.push_id(("modal_footer_measure", pass), |ui| {
+                            footer_left(ui);
+                        });
+                    }
+                } else {
+                    let resp = ui.push_id("modal_footer_paint", |ui| {
+                        footer_left(ui);
                     });
-                    crate::gui::widgets::Divider::horizontal().show(ui);
-                    ui.add_space(4.0);
+                    let measured = resp.response.rect.size();
+                    let prev: Option<egui::Vec2> = ui.ctx().data(|d| d.get_temp(footer_size_id));
+                    if prev.is_none_or(|p| (p - measured).length() > 0.5) {
+                        ui.ctx().data_mut(|d| d.insert_temp(footer_size_id, measured));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        }
 
-                    let body_max_h = (max_h - 110.0).max(60.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt((self.id, "modal_body_scroll"))
-                        .max_height(body_max_h)
-                        .show(ui, body);
-
-                    ui.add_space(6.0);
-                    crate::gui::widgets::Divider::horizontal().show(ui);
-                    ui.add_space(4.0);
-
-                    render_footer_bar(ui, footer_left, |ui| {
-                        if let Some(cancel) = self.cancel_label {
-                            let cancel_button = egui::Button::new(
-                                egui::RichText::new(cancel).color(tokens.colors.text.primary),
-                            )
-                            .fill(tokens.colors.surface.button);
-                            if ui.add(cancel_button).clicked() {
-                                outcome = ModalOutcome::Cancelled;
-                            }
-                        }
-
-                        let primary_button = if self.destructive {
-                            egui::Button::new(
-                                egui::RichText::new(self.primary_label)
-                                    .color(tokens.colors.text.on_accent),
-                            )
-                            .fill(tokens.colors.status.error)
-                        } else {
-                            egui::Button::new(
-                                egui::RichText::new(self.primary_label)
-                                    .color(tokens.colors.text.on_accent),
-                            )
-                            .fill(tokens.colors.accent.accent)
-                        };
-                        if ui.add(primary_button).clicked() {
-                            outcome = ModalOutcome::Confirmed;
-                        }
+        let mut body_measure_pass: u8 = 0;
+        let shown = dialog.show(ui, |ui, _cx| {
+            ui.set_max_width(max_w);
+            if craft_ui_contract::runtime::measure::active(ui.ctx()) {
+                if let Some(cached) = ui.ctx().data(|d| d.get_temp::<egui::Vec2>(body_size_id)) {
+                    ui.allocate_exact_size(cached, egui::Sense::hover());
+                } else {
+                    let pass = body_measure_pass;
+                    body_measure_pass = body_measure_pass.wrapping_add(1);
+                    ui.push_id(("modal_body_measure", pass), |ui| {
+                        body(ui);
                     });
+                }
+            } else {
+                let resp = ui.push_id("modal_body_paint", |ui| {
+                    body(ui);
                 });
-            });
-        ctx.move_to_top(dialog_area.response.layer_id);
-
-        if outcome == ModalOutcome::None {
-            if escape_pressed {
-                outcome = ModalOutcome::Cancelled;
-            } else if enter_pressed {
-                outcome = ModalOutcome::Confirmed;
+                let measured = resp.response.rect.size();
+                let prev: Option<egui::Vec2> = ui.ctx().data(|d| d.get_temp(body_size_id));
+                if prev.is_none_or(|p| (p - measured).length() > 0.5) {
+                    ui.ctx().data_mut(|d| d.insert_temp(body_size_id, measured));
+                    ui.ctx().request_repaint();
+                }
             }
+        });
+
+        let output = shown.output;
+        let outcome = if output.picked == Some(primary_idx) {
+            ModalOutcome::Confirmed
+        } else if cancel_idx.is_some() && output.picked == cancel_idx {
+            ModalOutcome::Cancelled
+        } else {
+            match output.closed {
+                Some(CloseReason::Enter) if !self.destructive => ModalOutcome::Confirmed,
+                Some(_) => ModalOutcome::Cancelled,
+                None => ModalOutcome::None,
+            }
+        };
+
+        if outcome != ModalOutcome::None {
+            ui.ctx().data_mut(|d| {
+                d.remove_temp::<egui::Vec2>(body_size_id);
+                d.remove_temp::<egui::Vec2>(footer_size_id);
+            });
         }
 
         outcome

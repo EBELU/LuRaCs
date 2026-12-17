@@ -79,7 +79,7 @@ fn best_emission_for_roi(nuclide: NuclideView<'_>, target_energy: f64) -> Option
 /// Draws and handles pointer interaction for all ROIs visible in `plot_area`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_rois(
-    ui: &Ui,
+    ui: &mut Ui,
     plot_response: &egui::Response,
     plot_area: Rect,
     roi_manager: &RoiManager,
@@ -596,7 +596,7 @@ fn place_roi_label_rect(
 }
 
 fn render_roi_edit_modal(
-    ui: &Ui,
+    ui: &mut Ui,
     roi_manager: &RoiManager,
     nuclide_library: &NuclideLibrary,
     view: &mut RoiViewState,
@@ -1156,10 +1156,16 @@ mod tests {
             );
 
         harness.run();
-        assert!(harness.query_by_label("Edit ROI").is_some());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::Dialog, "Edit ROI")
+                .is_some()
+        );
 
         // Attempt to drag the modal title bar; modal must remain non-movable.
-        let before_rect = harness.get_by_label("Edit ROI").rect();
+        let before_rect = harness
+            .get_by_role_and_label(egui::accesskit::Role::Heading, "Edit ROI")
+            .rect();
         let start = before_rect.center();
         harness
             .input_mut()
@@ -1185,7 +1191,9 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         });
         harness.step();
-        let after_rect = harness.get_by_label("Edit ROI").rect();
+        let after_rect = harness
+            .get_by_role_and_label(egui::accesskit::Role::Heading, "Edit ROI")
+            .rect();
         assert!(
             (after_rect.min - before_rect.min).length() < 1.0,
             "Edit ROI modal must be non-movable: before={before_rect:?}, after={after_rect:?}"
