@@ -65,6 +65,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -436,6 +451,27 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "brotli"
+version = "9.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -1085,8 +1121,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 [[package]]
 name = "ecolor"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad0cd7b06ea90f9f9dc0170e86e3965fbef8361954f934dd1eefb0d966e75da5"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "bytemuck",
  "emath",
@@ -1096,8 +1131,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a824764eaf4d7d9752c4642a54c105f0cbe35068823520b0120604b1b15f03fe"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1135,8 +1169,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45edb9465240e7d8b3837bacfeb690bce8bf9d8a63a02de7e6c1f8ae7285db26"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "accesskit",
  "ahash",
@@ -1157,8 +1190,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e82e660b4546ed85f3130a3aed566861d59fa3b01ed2dc61c42b63224c64088e"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1177,18 +1209,19 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9521a24eb1fa605e4243e1275f9eaeb82759bef4b6ce9da0eecd371e5bd9390"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "arboard",
  "block2 0.6.2",
  "bytemuck",
  "egui",
+ "image",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit 0.3.2",
+ "parking_lot",
  "profiling",
  "raw-window-handle",
  "serde",
@@ -1227,8 +1260,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dada321f2007e3eeb6a258cbf8f424f805f62c852471ef00d39a721d3609780b"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "ahash",
  "egui",
@@ -1244,8 +1276,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a0b25f3049f3c6a8dd5b5ed60276e3e8d2f0b36835bdecd5d68c1ed0fa245e7"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1267,8 +1298,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be56f03a22813b10801b61e4f4e7e1ee26fae0f461c617920387bde44749f101"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "egui",
  "kittest",
@@ -1280,8 +1310,7 @@ dependencies = [
 [[package]]
 name = "egui_system_font_provider"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cb53107ac8e2f3346da118987030c544e3af17b63d4b7811251b3bfb7d1b2ef"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "epaint",
  "fontique",
@@ -1301,8 +1330,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "emath"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81529a8267210f2d5956e1b248113915992b98046a2815a1e3e9989bf30e2c75"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "bytemuck",
  "serde",
@@ -1360,8 +1388,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e3c896059bf64a121101c8f6c2f45d067f95a8856e197f31a1b362c3e7380ba"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1378,6 +1405,7 @@ dependencies = [
  "serde",
  "skrifa",
  "smallvec",
+ "unicode-bidi",
  "unicode-general-category",
  "unicode-properties",
  "unicode-segmentation",
@@ -1387,8 +1415,11 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce0a6abdf4287d0cf22a9f1e0e7397e1a8cf7ac7210c5161e82db904e7fdafe4"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+dependencies = [
+ "brotli",
+ "brotli-decompressor",
+]
 
 [[package]]
 name = "equivalent"
@@ -6034,6 +6065,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
 name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6424,19 +6461,6 @@ name = "wayland-protocols-misc"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
-dependencies = [
- "bitflags 2.13.2",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "wayland-scanner",
-]
-
-[[package]]
-name = "wayland-protocols-plasma"
-version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
 dependencies = [
  "bitflags 2.13.2",
  "wayland-backend",
@@ -6987,8 +7011,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
+source = "git+https://github.com/storytold/winit.git?rev=60d49bec0ab21a0f085dd0f89587771d42fdeda4#60d49bec0ab21a0f085dd0f89587771d42fdeda4"
 dependencies = [
  "ahash",
  "android-activity",
@@ -7026,7 +7049,6 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "wayland-protocols-plasma",
  "web-sys",
  "web-time",
  "windows-sys 0.52.0",

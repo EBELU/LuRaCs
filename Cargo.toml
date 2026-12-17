@@ -89,6 +89,27 @@ iridium = { package = "nuclide", git = "https://github.com/elongatedsquid/Iridiu
 async-trait = "0.1.92"
 base64 = "0.23.1"
 clap = "4.6.10"
+craft-atomic = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-color-ui = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-csv = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-dialogs = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-keymap = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-menu = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-naming = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-platform = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-quit = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-settings = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-theme = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-theme-editor = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-theme-store = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-ui-contract = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-ui-panels = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-ui-patterns = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-ui-shell = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-ui-widgets = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-window = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-xml = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-zip = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 csv = "1.4.0"
 directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false }
@@ -141,3 +162,17 @@ uuid = "1.29.3"
 walkdir = "3.1.0"
 walkers = { version = "0.68.0", default-features = false }
 zip = { version = "9.9.0", default-features = false }
+
+[patch.crates-io]
+ecolor = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+emath = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+epaint = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+epaint_default_fonts = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+egui = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+egui-winit = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+egui-wgpu = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+egui_glow = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+egui_extras = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+egui_kittest = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+eframe = { git = "https://github.com/elongatedsquid/egui.git", rev = "e055e5f89aea925b310fca34fc123fab41cd43c8" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }
