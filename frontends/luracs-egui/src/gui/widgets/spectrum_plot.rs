@@ -1008,17 +1008,20 @@ fn render_toolbar(
         }
 
         let mut new_mode = state.bkg_mode;
-        crate::gui::widgets::CraftSelect::new("spectrum_bkg_mode", state.bkg_mode.label())
-            .width(combo_w)
-            .show(ui, |ui| {
-                for m in [
-                    BkgDisplayMode::None,
-                    BkgDisplayMode::Overlay,
-                    BkgDisplayMode::Subtract,
-                ] {
-                    crate::gui::widgets::CraftSelect::option_value(ui, &mut new_mode, m, m.label());
-                }
-            });
+        crate::gui::widgets::CraftSelect::pairs(
+            "spectrum_bkg_mode",
+            &mut new_mode,
+            [
+                BkgDisplayMode::None,
+                BkgDisplayMode::Overlay,
+                BkgDisplayMode::Subtract,
+            ]
+            .into_iter()
+            .map(|m| (m, m.label())),
+        )
+        .a11y_label("Background mode")
+        .width(combo_w)
+        .show(ui);
         if new_mode != state.bkg_mode {
             set_bkg_mode(state, spectrum_manager, new_mode, commands);
         }

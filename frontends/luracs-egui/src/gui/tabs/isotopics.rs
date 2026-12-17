@@ -927,25 +927,20 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    crate::gui::widgets::CraftSelect::new(
+                                    crate::gui::widgets::CraftSelect::pairs(
                                         "isotopics_filter_source",
-                                        self.filter_options.source.label(),
-                                    )
-                                    .width(ui.available_width())
-                                    .show(ui, |ui| {
-                                        for opt in [
+                                        &mut self.filter_options.source,
+                                        [
                                             SourceFilter::All,
                                             SourceFilter::DdepOnly,
                                             SourceFilter::EnsdfWithEmissions,
-                                        ] {
-                                            crate::gui::widgets::CraftSelect::option_value(
-                                                ui,
-                                                &mut self.filter_options.source,
-                                                opt,
-                                                opt.label(),
-                                            );
-                                        }
-                                    });
+                                        ]
+                                        .into_iter()
+                                        .map(|opt| (opt, opt.label())),
+                                    )
+                                    .a11y_label("Dataset")
+                                    .width(ui.available_width())
+                                    .show(ui);
 
                                     ui.add_space(6.0);
 
@@ -955,28 +950,23 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    crate::gui::widgets::CraftSelect::new(
+                                    crate::gui::widgets::CraftSelect::pairs(
                                         "isotopics_filter_radiation",
-                                        self.filter_options.radiation.label(),
-                                    )
-                                    .width(ui.available_width())
-                                    .show(ui, |ui| {
-                                        for opt in [
+                                        &mut self.filter_options.radiation,
+                                        [
                                             RadiationFilter::All,
                                             RadiationFilter::Photons,
                                             RadiationFilter::Gamma,
                                             RadiationFilter::XRay,
                                             RadiationFilter::Alpha,
                                             RadiationFilter::Beta,
-                                        ] {
-                                            crate::gui::widgets::CraftSelect::option_value(
-                                                ui,
-                                                &mut self.filter_options.radiation,
-                                                opt,
-                                                opt.label(),
-                                            );
-                                        }
-                                    });
+                                        ]
+                                        .into_iter()
+                                        .map(|opt| (opt, opt.label())),
+                                    )
+                                    .a11y_label("Radiation")
+                                    .width(ui.available_width())
+                                    .show(ui);
 
                                     ui.add_space(6.0);
 
@@ -986,28 +976,23 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    crate::gui::widgets::CraftSelect::new(
+                                    crate::gui::widgets::CraftSelect::pairs(
                                         "isotopics_filter_halflife",
-                                        self.filter_options.min_half_life.label(),
-                                    )
-                                    .width(ui.available_width())
-                                    .show(ui, |ui| {
-                                        for opt in [
+                                        &mut self.filter_options.min_half_life,
+                                        [
                                             MinHalfLifeFilter::Any,
                                             MinHalfLifeFilter::OneSecond,
                                             MinHalfLifeFilter::OneMinute,
                                             MinHalfLifeFilter::OneHour,
                                             MinHalfLifeFilter::OneDay,
                                             MinHalfLifeFilter::OneYear,
-                                        ] {
-                                            crate::gui::widgets::CraftSelect::option_value(
-                                                ui,
-                                                &mut self.filter_options.min_half_life,
-                                                opt,
-                                                opt.label(),
-                                            );
-                                        }
-                                    });
+                                        ]
+                                        .into_iter()
+                                        .map(|opt| (opt, opt.label())),
+                                    )
+                                    .a11y_label("Min Half-Life")
+                                    .width(ui.available_width())
+                                    .show(ui);
 
                                     ui.add_space(6.0);
 
@@ -1285,18 +1270,17 @@ impl IsotopicsTab {
         let is_tabbed_synced = active_tab_spectrum.is_some();
         let combo_w = ui.available_width().max(80.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {
-            crate::gui::widgets::CraftSelect::new("isotopics_search_spectrum", selected_name)
-                .width(combo_w)
-                .show(ui, |ui| {
-                    for (name, key) in &names {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.search_spectrum,
-                            Some(key.clone()),
-                            name,
-                        );
-                    }
-                });
+            crate::gui::widgets::CraftSelect::pairs(
+                "isotopics_search_spectrum",
+                &mut self.search_spectrum,
+                names
+                    .iter()
+                    .map(|(name, key)| (Some(key.clone()), name.as_str())),
+            )
+            .a11y_label("Spectrum")
+            .unlisted_label(&selected_name)
+            .width(combo_w)
+            .show(ui);
         })
         .response
         .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
@@ -1337,7 +1321,6 @@ impl IsotopicsTab {
                             .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
                             .speed(1.0)
                             .fixed_decimals(0)
-                            .live_commit(false)
                             .width(84.0 * em)
                             .show(ui)
                             .on_hover_text("Odd channel count, at least 5")

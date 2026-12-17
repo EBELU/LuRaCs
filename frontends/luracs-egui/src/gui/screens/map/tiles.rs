@@ -160,28 +160,13 @@ impl LoadOnlineMapDialog {
             ui.end_row();
 
             ui.label("Tile Type:");
-            crate::gui::widgets::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::pairs(
                 "online_map_tile_type",
-                if self.is_vector {
-                    "Vector Tiles"
-                } else {
-                    "Raster Tiles"
-                },
+                &mut self.is_vector,
+                [(false, "Raster Tiles"), (true, "Vector Tiles")],
             )
-            .show(ui, |ui| {
-                crate::gui::widgets::CraftSelect::option_value(
-                    ui,
-                    &mut self.is_vector,
-                    false,
-                    "Raster Tiles",
-                );
-                crate::gui::widgets::CraftSelect::option_value(
-                    ui,
-                    &mut self.is_vector,
-                    true,
-                    "Vector Tiles",
-                );
-            });
+            .a11y_label("Tile Type")
+            .show(ui);
             ui.end_row();
 
             ui.label("");

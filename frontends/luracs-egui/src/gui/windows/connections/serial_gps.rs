@@ -110,20 +110,13 @@ impl SerialGpsWindow {
             ui.end_row();
 
             ui.label("Baud Rate:");
-            crate::gui::widgets::CraftSelect::new("serial_gps_baud", self.baud_rate.to_string()).show(
-                ui,
-                |ui| {
-                    for baud in BAUD_RATES {
-                        let label = baud.to_string();
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.baud_rate,
-                            baud,
-                            &label,
-                        );
-                    }
-                },
-            );
+            crate::gui::widgets::CraftSelect::pairs(
+                "serial_gps_baud",
+                &mut self.baud_rate,
+                BAUD_RATES.iter().map(|&b| (b, b.to_string())),
+            )
+            .a11y_label("Baud Rate")
+            .show(ui);
             ui.end_row();
         });
 

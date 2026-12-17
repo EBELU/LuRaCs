@@ -294,19 +294,13 @@ impl SpectrogramScreen {
                     (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 form_grid(ui, "sg_start_grid", 2, |ui| {
                     ui.label("Instrument:");
-                    crate::gui::widgets::CraftSelect::new("sg_start_device", &dialog.device).show(
-                        ui,
-                        |ui| {
-                            for d in &dialog.devices {
-                                crate::gui::widgets::CraftSelect::option_value(
-                                    ui,
-                                    &mut dialog.device,
-                                    d.clone(),
-                                    d,
-                                );
-                            }
-                        },
-                    );
+                    crate::gui::widgets::CraftSelect::pairs(
+                        "sg_start_device",
+                        &mut dialog.device,
+                        dialog.devices.iter().map(|d| (d.clone(), d.as_str())),
+                    )
+                    .a11y_label("Instrument")
+                    .show(ui);
                     ui.end_row();
 
                     ui.label("File name:");

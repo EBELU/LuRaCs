@@ -846,20 +846,15 @@ impl MeasureScreen {
             let current_det = self.selected_detector.clone();
             let mut chosen = current_det.clone();
             let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            crate::gui::widgets::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::pairs(
                 "measure_detector_combo",
-                if current_det.is_empty() {
-                    "(none)"
-                } else {
-                    &current_det
-                },
+                &mut chosen,
+                self.detectors.iter().map(|det| (det.clone(), det.as_str())),
             )
+            .a11y_label("Detector")
+            .unlisted_label("(none)")
             .width(180.0 * em)
-            .show(ui, |ui| {
-                for det in &self.detectors {
-                    crate::gui::widgets::CraftSelect::option_value(ui, &mut chosen, det.clone(), det);
-                }
-            });
+            .show(ui);
             if chosen != current_det {
                 pending_detector_change = Some(chosen);
             }
@@ -1191,20 +1186,13 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Wind Direction:");
-            crate::gui::widgets::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::pairs(
                 "report_wind_dir",
-                WIND_DIRECTIONS[self.wind_direction_idx],
+                &mut self.wind_direction_idx,
+                WIND_DIRECTIONS.iter().enumerate().map(|(i, &dir)| (i, dir)),
             )
-            .show(ui, |ui| {
-                for (i, dir) in WIND_DIRECTIONS.iter().enumerate() {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.wind_direction_idx,
-                        i,
-                        dir,
-                    );
-                }
-            });
+            .a11y_label("Wind Direction")
+            .show(ui);
             ui.end_row();
 
             ui.label("Wind Speed (m/s):");

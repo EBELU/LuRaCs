@@ -16,8 +16,7 @@ pub mod table_sort;
 
 pub use color_picker::color_edit_popover;
 pub use craft::{
-    Badge, BadgeTone, CraftSelect, CraftSlider, Divider, IconButton, NumberField, Section,
-    SectionStack, Segmented,
+    Badge, BadgeTone, CraftSelect, Divider, IconButton, NumberField, Section, Segmented,
 };
 pub use file_dialog::{
     FileDialog, PendingFileSlot, build_export_library_dialog, build_import_library_dialog,

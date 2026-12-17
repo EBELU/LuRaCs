@@ -340,87 +340,58 @@ impl SpectrogramRoisTab {
                                 remove_calc_idx = Some(idx);
                             }
                             ui.label(&calc.label);
-                            crate::gui::widgets::CraftSelect::new(("calc_sg1", &calc.label), &calc.sg1)
-                                .show(ui, |ui| {
-                                    for s in &sg_names {
-                                        crate::gui::widgets::CraftSelect::option_value(
-                                            ui,
-                                            &mut calc.sg1,
-                                            s.clone(),
-                                            s,
-                                        );
-                                    }
-                                });
-                            crate::gui::widgets::CraftSelect::new(
+                            crate::gui::widgets::CraftSelect::pairs(
+                                ("calc_sg1", &calc.label),
+                                &mut calc.sg1,
+                                sg_names.iter().map(|s| (s.clone(), s.as_str())),
+                            )
+                            .a11y_label("Spectrogram 1")
+                            .show(ui);
+                            crate::gui::widgets::CraftSelect::pairs(
                                 ("calc_r1", &calc.label),
-                                if calc.roi1.is_empty() {
-                                    "Select ROI"
-                                } else {
-                                    &calc.roi1
-                                },
-                            )
-                            .show(ui, |ui| {
-                                for tag in &roi_tags {
+                                &mut calc.roi1,
+                                roi_tags.iter().map(|tag| {
                                     let alias = spectrogram_manager
                                         .roi_registry
                                         .get(tag)
                                         .map_or(tag.as_str(), |r| r.alias.as_str());
-                                    crate::gui::widgets::CraftSelect::option_value(
-                                        ui,
-                                        &mut calc.roi1,
-                                        tag.clone(),
-                                        alias,
-                                    );
-                                }
-                            });
-                            crate::gui::widgets::CraftSelect::new(
+                                    (tag.clone(), alias)
+                                }),
+                            )
+                            .a11y_label("ROI 1")
+                            .unlisted_label("Select ROI")
+                            .show(ui);
+                            crate::gui::widgets::CraftSelect::pairs(
                                 ("calc_op", &calc.label),
-                                calc.op.label(),
+                                &mut calc.op,
+                                [CalcOp::Add, CalcOp::Sub, CalcOp::Div]
+                                    .into_iter()
+                                    .map(|op| (op, op.label())),
                             )
+                            .a11y_label("Operator")
                             .width(metrics.clamp_em(3.5, 48.0, 72.0))
-                            .show(ui, |ui| {
-                                for op in [CalcOp::Add, CalcOp::Sub, CalcOp::Div] {
-                                    crate::gui::widgets::CraftSelect::option_value(
-                                        ui,
-                                        &mut calc.op,
-                                        op,
-                                        op.label(),
-                                    );
-                                }
-                            });
-                            crate::gui::widgets::CraftSelect::new(("calc_sg2", &calc.label), &calc.sg2)
-                                .show(ui, |ui| {
-                                    for s in &sg_names {
-                                        crate::gui::widgets::CraftSelect::option_value(
-                                            ui,
-                                            &mut calc.sg2,
-                                            s.clone(),
-                                            s,
-                                        );
-                                    }
-                                });
-                            crate::gui::widgets::CraftSelect::new(
-                                ("calc_r2", &calc.label),
-                                if calc.roi2.is_empty() {
-                                    "Select ROI"
-                                } else {
-                                    &calc.roi2
-                                },
+                            .show(ui);
+                            crate::gui::widgets::CraftSelect::pairs(
+                                ("calc_sg2", &calc.label),
+                                &mut calc.sg2,
+                                sg_names.iter().map(|s| (s.clone(), s.as_str())),
                             )
-                            .show(ui, |ui| {
-                                for tag in &roi_tags {
+                            .a11y_label("Spectrogram 2")
+                            .show(ui);
+                            crate::gui::widgets::CraftSelect::pairs(
+                                ("calc_r2", &calc.label),
+                                &mut calc.roi2,
+                                roi_tags.iter().map(|tag| {
                                     let alias = spectrogram_manager
                                         .roi_registry
                                         .get(tag)
                                         .map_or(tag.as_str(), |r| r.alias.as_str());
-                                    crate::gui::widgets::CraftSelect::option_value(
-                                        ui,
-                                        &mut calc.roi2,
-                                        tag.clone(),
-                                        alias,
-                                    );
-                                }
-                            });
+                                    (tag.clone(), alias)
+                                }),
+                            )
+                            .a11y_label("ROI 2")
+                            .unlisted_label("Select ROI")
+                            .show(ui);
                         });
 
                         let d1 = self

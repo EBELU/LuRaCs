@@ -443,24 +443,20 @@ impl DeconvolutionWindow {
 
     fn draw_instrument_combo(&mut self, ui: &mut egui::Ui) {
         let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        let current = self
-            .selected_instrument
-            .as_ref()
-            .and_then(|k| self.instruments.iter().find(|(kk, _)| kk == k))
-            .map(|(_, d)| d.clone())
-            .unwrap_or_else(|| MISSING_VALUE.into());
-        crate::gui::widgets::CraftSelect::new("deconv_instrument_combo", current)
-            .width(280.0 * em)
-            .show(ui, |ui| {
-                for (key, display) in self.instruments.clone() {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.selected_instrument,
-                        Some(key),
-                        &display,
-                    );
-                }
-            });
+        let instr_entries: Vec<_> = self
+            .instruments
+            .iter()
+            .map(|(key, display)| (Some(key.clone()), display.clone()))
+            .collect();
+        crate::gui::widgets::CraftSelect::pairs(
+            "deconv_instrument_combo",
+            &mut self.selected_instrument,
+            instr_entries,
+        )
+        .a11y_label("Instrument")
+        .unlisted_label(MISSING_VALUE)
+        .width(280.0 * em)
+        .show(ui);
     }
 
     fn draw_main_ui(&mut self, ui: &mut egui::Ui) {
@@ -468,26 +464,17 @@ impl DeconvolutionWindow {
             // Algorithm selector
             ui.label("Algorithm");
             let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            let current = match self.algorithm {
-                Algorithm::Rl => "Generalized Richardson-Lucy",
-                Algorithm::Mlem => "ML-EM",
-            };
-            crate::gui::widgets::CraftSelect::new("deconv_algorithm_combo", current)
-                .width(280.0 * em)
-                .show(ui, |ui| {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.algorithm,
-                        Algorithm::Rl,
-                        "Generalized Richardson-Lucy",
-                    );
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.algorithm,
-                        Algorithm::Mlem,
-                        "ML-EM",
-                    );
-                });
+            crate::gui::widgets::CraftSelect::pairs(
+                "deconv_algorithm_combo",
+                &mut self.algorithm,
+                [
+                    (Algorithm::Rl, "Generalized Richardson-Lucy"),
+                    (Algorithm::Mlem, "ML-EM"),
+                ],
+            )
+            .a11y_label("Algorithm")
+            .width(280.0 * em)
+            .show(ui);
             ui.end_row();
 
             // Algorithm-specific parameters flattened into the outer 2-col form grid
@@ -626,24 +613,20 @@ impl DeconvolutionWindow {
 
     fn draw_spectrum_combo(&mut self, ui: &mut egui::Ui) {
         let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-        let current = self
-            .selected_spectrum
-            .as_ref()
-            .and_then(|k| self.spectra.iter().find(|(kk, _)| kk == k))
-            .map(|(_, d)| d.clone())
-            .unwrap_or_else(|| MISSING_VALUE.into());
-        crate::gui::widgets::CraftSelect::new("deconv_spectrum_combo", current)
-            .width(280.0 * em)
-            .show(ui, |ui| {
-                for (key, display) in self.spectra.clone() {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.selected_spectrum,
-                        Some(key),
-                        &display,
-                    );
-                }
-            });
+        let spec_entries: Vec<_> = self
+            .spectra
+            .iter()
+            .map(|(key, display)| (Some(key.clone()), display.clone()))
+            .collect();
+        crate::gui::widgets::CraftSelect::pairs(
+            "deconv_spectrum_combo",
+            &mut self.selected_spectrum,
+            spec_entries,
+        )
+        .a11y_label("Spectrum")
+        .unlisted_label(MISSING_VALUE)
+        .width(280.0 * em)
+        .show(ui);
     }
 
     /// Returns whether one of this panel's local `ModalShell` sub-dialogs is open.

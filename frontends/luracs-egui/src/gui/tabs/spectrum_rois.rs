@@ -445,21 +445,20 @@ impl SpectrumRoisTab {
 
                 let mut copy_clicked = false;
                 toolbar(ui, |ui| {
-                    crate::gui::widgets::CraftSelect::new("roi_info_combo", selected_label)
-                        .width(180.0)
-                        .show(ui, |ui| {
-                            for tag in &tags {
-                                let label = roi_manager
-                                    .get_roi(tag)
-                                    .map_or_else(|| tag.clone(), |r| r.alias.clone());
-                                crate::gui::widgets::CraftSelect::option_value(
-                                    ui,
-                                    &mut self.info_selected_tag,
-                                    tag.clone(),
-                                    &label,
-                                );
-                            }
-                        });
+                    crate::gui::widgets::CraftSelect::pairs(
+                        "roi_info_combo",
+                        &mut self.info_selected_tag,
+                        tags.iter().map(|tag| {
+                            let label = roi_manager
+                                .get_roi(tag)
+                                .map_or_else(|| tag.clone(), |r| r.alias.clone());
+                            (tag.clone(), label)
+                        }),
+                    )
+                    .a11y_label("ROI")
+                    .unlisted_label(&selected_label)
+                    .width(180.0)
+                    .show(ui);
 
                     if ui.button("Copy").clicked() {
                         copy_clicked = true;

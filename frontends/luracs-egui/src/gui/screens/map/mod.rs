@@ -71,27 +71,21 @@ enum PendingMapFileOp {
 fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     let metrics = UiMetrics::from_ui(ui);
     let avail_w = ui.available_width().max(100.0);
-    let selected_label = screen
-        .lut_state
-        .gradient
-        .preset
-        .map_or("custom", GradientPreset::label);
-    crate::gui::widgets::CraftSelect::new("map_colormap_preset", selected_label)
-        .width(avail_w)
-        .show(ui, |ui| {
-            for preset in GradientPreset::ALL {
-                if crate::gui::widgets::CraftSelect::option(
-                    ui,
-                    screen.lut_state.gradient.preset == Some(preset),
-                    preset.label(),
-                )
-                .clicked()
-                {
-                    screen.lut_state.gradient.load_preset_with_stops(preset, 4);
-                    ui.close();
-                }
-            }
-        });
+    let mut preset_sel = screen.lut_state.gradient.preset;
+    let resp = crate::gui::widgets::CraftSelect::pairs(
+        "map_colormap_preset",
+        &mut preset_sel,
+        GradientPreset::ALL.iter().map(|&p| (Some(p), p.label())),
+    )
+    .a11y_label("Colormap")
+    .unlisted_label("custom")
+    .width(avail_w)
+    .show(ui);
+    if resp.changed()
+        && let Some(preset) = preset_sel
+    {
+        screen.lut_state.gradient.load_preset_with_stops(preset, 4);
+    }
 
     let footer_reserve = metrics.row_h.mul_add(3.5, metrics.gap.y * 4.0);
     let lut_h = (ui.available_height() - footer_reserve).max(80.0);
@@ -531,46 +525,30 @@ impl MapScreen {
             ));
 
             let prev_track = self.selected_track.clone();
-            crate::gui::widgets::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::pairs(
                 "map_track_combo",
-                if prev_track.is_empty() {
-                    "(no track)"
-                } else {
-                    &prev_track
-                },
+                &mut self.selected_track,
+                self.track_names.iter().map(|name| (name.clone(), name.as_str())),
             )
+            .a11y_label("Track")
+            .unlisted_label("(no track)")
             .width(metrics.clamp_em(11.0, 130.0, 180.0))
-            .show(ui, |ui| {
-                for name in &self.track_names {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.selected_track,
-                        name.clone(),
-                        name,
-                    );
-                }
-            });
+            .show(ui);
             if self.selected_track != prev_track {
                 self.recompute_auto_levels();
             }
 
-            let curr_label = self
-                .data_kinds
-                .iter()
-                .find(|(_, k)| k == &self.selected_data_key)
-                .map_or("Count Rate [/s]", |(l, _)| l.as_str())
-                .to_string();
             let prev_key = self.selected_data_key.clone();
-            crate::gui::widgets::CraftSelect::new("map_data_kind_combo", curr_label).show(ui, |ui| {
-                for (label, key) in &self.data_kinds {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.selected_data_key,
-                        key.clone(),
-                        label,
-                    );
-                }
-            });
+            crate::gui::widgets::CraftSelect::pairs(
+                "map_data_kind_combo",
+                &mut self.selected_data_key,
+                self.data_kinds
+                    .iter()
+                    .map(|(label, key)| (key.clone(), label.as_str())),
+            )
+            .a11y_label("Data Kind")
+            .unlisted_label("Count Rate [/s]")
+            .show(ui);
             if self.selected_data_key != prev_key {
                 self.recompute_auto_levels();
             }

@@ -298,45 +298,32 @@ impl DataLibraryWindow {
                 form_grid(ui, "edit_instrument_grid", 2, |ui| {
                     if state.is_unique {
                         ui.label("Generic Template:");
-                        let current_template = state
-                            .selected_generic_template
-                            .clone()
-                            .unwrap_or_else(|| "None".into());
                         let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body
                             / 13.5)
                             .max(1.0);
-                        crate::gui::widgets::CraftSelect::new("inst_template_combo", &current_template)
-                            .width(200.0 * em)
-                            .show(ui, |ui| {
-                                if crate::gui::widgets::CraftSelect::option(
-                                    ui,
-                                    state.selected_generic_template.is_none(),
-                                    "None",
-                                )
-                                .clicked()
-                                {
-                                    state.selected_generic_template = None;
-                                    ui.close();
-                                }
-                                for (key, inst) in io_manager.generic_instrument_library.iter() {
-                                    let selected =
-                                        state.selected_generic_template.as_deref() == Some(key);
-                                    if crate::gui::widgets::CraftSelect::option(
-                                        ui,
-                                        selected,
-                                        inst.name_or_model(),
-                                    )
-                                    .clicked()
-                                    {
-                                        state.selected_generic_template = Some(key.clone());
-                                        if let Some(g) = inst.as_generic() {
-                                            state.model.clone_from(&g.model);
-                                            state.manufacturer.clone_from(&g.manufacturer);
-                                        }
-                                        ui.close();
-                                    }
-                                }
-                            });
+                        let mut template_entries = vec![(None, "None".to_owned())];
+                        for (key, inst) in io_manager.generic_instrument_library.iter() {
+                            template_entries
+                                .push((Some(key.clone()), inst.name_or_model().to_owned()));
+                        }
+                        let resp = crate::gui::widgets::CraftSelect::pairs(
+                            "inst_template_combo",
+                            &mut state.selected_generic_template,
+                            template_entries,
+                        )
+                        .a11y_label("Generic Template")
+                        .width(200.0 * em)
+                        .show(ui);
+                        if resp.changed()
+                            && let Some(key) = &state.selected_generic_template
+                            && let Some(g) = io_manager
+                                .generic_instrument_library
+                                .get(key)
+                                .and_then(|inst| inst.as_generic())
+                        {
+                            state.model.clone_from(&g.model);
+                            state.manufacturer.clone_from(&g.manufacturer);
+                        }
                         ui.end_row();
 
                         ui.label("Name:");

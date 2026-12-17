@@ -673,22 +673,15 @@ impl SpectrogramScreen {
             .iter()
             .cloned()
             .collect();
-        let current_label = self
-            .selected_spectrogram
-            .clone()
-            .unwrap_or_else(|| "(none)".into());
-        crate::gui::widgets::CraftSelect::new("spectrogram_selection", current_label)
-            .width(ui.available_width().max(120.0))
-            .show(ui, |ui| {
-                for name in &available {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.selected_spectrogram,
-                        Some(name.clone()),
-                        name,
-                    );
-                }
-            });
+        crate::gui::widgets::CraftSelect::pairs(
+            "spectrogram_selection",
+            &mut self.selected_spectrogram,
+            available.iter().map(|name| (Some(name.clone()), name.as_str())),
+        )
+        .a11y_label("Spectrogram")
+        .unlisted_label("(none)")
+        .width(ui.available_width().max(120.0))
+        .show(ui);
 
         crate::gui::widgets::Divider::horizontal().show(ui);
 

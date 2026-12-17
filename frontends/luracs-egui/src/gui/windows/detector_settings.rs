@@ -300,15 +300,13 @@ fn render_setting_row(
         }
         (SettingKind::Choice { options }, SettingValue::Choice(selected)) => {
             ui.label(format!("{}:", desc.label));
-            crate::gui::widgets::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::pairs(
                 ("det_setting_choice", device_name, desc.id),
-                selected.as_str(),
+                selected,
+                options.iter().map(|opt| (opt.clone(), opt.as_str())),
             )
-            .show(ui, |ui| {
-                for opt in options {
-                    crate::gui::widgets::CraftSelect::option_value(ui, selected, opt.clone(), opt);
-                }
-            });
+            .a11y_label(desc.label)
+            .show(ui);
             if ui.button("Set").clicked() {
                 let chosen = selected.clone();
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {

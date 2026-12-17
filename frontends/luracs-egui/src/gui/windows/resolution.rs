@@ -428,19 +428,13 @@ impl ResolutionWindow {
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            crate::gui::widgets::CraftSelect::new("res_instr_combo", &self.selected_instrument).show(
-                ui,
-                |ui| {
-                    for k in instruments {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_instrument,
-                            k.clone(),
-                            k,
-                        );
-                    }
-                },
-            );
+            crate::gui::widgets::CraftSelect::pairs(
+                "res_instr_combo",
+                &mut self.selected_instrument,
+                instruments.iter().map(|k| (k.clone(), k.as_str())),
+            )
+            .a11y_label("Instrument")
+            .show(ui);
             if ui.button("Calculate").clicked() {
                 *do_calc = true;
             }

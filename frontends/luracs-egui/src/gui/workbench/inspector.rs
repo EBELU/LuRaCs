@@ -13,7 +13,7 @@ use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::{AppCommand, AppCore};
 use luracs_domain::{CountField, Roi};
 use crate::gui::widgets::{
-    Badge, BadgeTone, Divider, IconButton, IconId, Section, SectionStack, Segmented,
+    Badge, BadgeTone, Divider, IconButton, IconId, Section, Segmented,
 };
 
 use crate::gui::{DetectorsTab, GuiAction, MapScreen, PlotMode, SpectrogramScreen, SpectrumScreen};
@@ -178,7 +178,7 @@ fn render_detector_inspector(
     });
     ui.add_space(4.0);
 
-    SectionStack::new("inspector_detector_stack").show(ui, |ui| {
+    ui.push_id("inspector_detector_stack", |ui| {
         Section::new("inspector_detector_telemetry_sec", "Telemetry").show(ui, |ui| {
             egui::Grid::new("inspector_detector_telemetry")
                 .num_columns(2)
@@ -326,7 +326,7 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
     });
     ui.add_space(4.0);
 
-    SectionStack::new("inspector_map_stack").show(ui, |ui| {
+    ui.push_id("inspector_map_stack", |ui| {
         Section::new("inspector_map_nav", "Navigation").show(ui, |ui| {
             ui.checkbox(
                 &mut ctx.map_screen.track_current_location,
@@ -427,7 +427,7 @@ fn render_roi_inspector(
     ui.label(egui::RichText::new(format!("Spectrum: {spectrum_name}")).weak());
     ui.add_space(4.0);
 
-    SectionStack::new("inspector_roi_stack").show(ui, |ui| {
+    ui.push_id("inspector_roi_stack", |ui| {
         Section::new("inspector_roi_fit_metrics", "Fit Metrics").show(ui, |ui| {
             egui::Grid::new("inspector_roi_metrics")
                 .num_columns(2)
@@ -534,7 +534,7 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
     ui.heading(format!("Spectrogram: {name}"));
     ui.add_space(4.0);
 
-    SectionStack::new("inspector_spectrogram_stack").show(ui, |ui| {
+    ui.push_id("inspector_spectrogram_stack", |ui| {
         Section::new("inspector_spectrogram_display", "Display & LUT").show(ui, |ui| {
             let mut lut_auto = ctx.spectrogram_screen.lut_auto();
             if ui.checkbox(&mut lut_auto, "Auto").changed() {
@@ -619,7 +619,7 @@ fn render_spectrum_inspector(
         "Uncalibrated".to_owned()
     };
 
-    SectionStack::new("inspector_spectrum_stack").show(ui, |ui| {
+    ui.push_id("inspector_spectrum_stack", |ui| {
         Section::new("inspector_spectrum_display", "Display").show(ui, |ui| {
             let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
                 let s = ctx.core.settings.read_settings();
@@ -644,7 +644,7 @@ fn render_spectrum_inspector(
             let prev_tabbed = tabbed;
             ui.horizontal(|ui| {
                 ui.label("View Mode:");
-                Segmented::new("inspector_spectrum_mode").height(24.0).show(
+                Segmented::new("inspector_spectrum_mode").show(
                     ui,
                     &mut tabbed,
                     &[(false, "Combined"), (true, "Tabbed")],

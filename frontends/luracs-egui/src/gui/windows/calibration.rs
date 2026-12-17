@@ -553,18 +553,14 @@ impl CalibrationWindow {
         toolbar(ui, |ui| {
             ui.label("Spectrum:");
             let prev = self.selected_spectrum.clone();
-            crate::gui::widgets::CraftSelect::new("cal_spec_combo", &self.selected_spectrum)
-                .width(180.0)
-                .show(ui, |ui| {
-                    for s in spectra {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_spectrum,
-                            s.clone(),
-                            s,
-                        );
-                    }
-                });
+            crate::gui::widgets::CraftSelect::pairs(
+                "cal_spec_combo",
+                &mut self.selected_spectrum,
+                spectra.iter().map(|s| (s.clone(), s.as_str())),
+            )
+            .a11y_label("Spectrum")
+            .width(180.0)
+            .show(ui);
             if self.selected_spectrum != prev {
                 self.populate_table(spectrum_manager);
             }

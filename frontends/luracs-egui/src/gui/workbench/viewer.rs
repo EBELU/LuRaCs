@@ -676,7 +676,7 @@ mod tests {
                     "{panel:?} at {size_label} must have positive rect, got {rect:?}"
                 );
                 assert!(
-                    harness.query_by_label(expected_label).is_some(),
+                    harness.query_all_by_label(expected_label).next().is_some(),
                     "{panel:?} at {size_label} must render real panel UI containing {expected_label:?}"
                 );
             }

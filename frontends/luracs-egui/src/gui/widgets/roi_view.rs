@@ -14,8 +14,6 @@ use luracs_domain::{
 use luracs_numerics::{BkgType, FitType};
 
 const GRAB_PX: f32 = 6.0;
-
-const MAX_NUCLIDE_COMBO_ITEMS: usize = 200;
 const MIN_ROI_WIDTH: f64 = 1e-3;
 
 fn apply_drag(
@@ -300,6 +298,7 @@ fn hit_test_rois(
     interior_hit.map(|(tag, movable)| (tag, None, movable))
 }
 
+#[cfg(test)]
 fn nuclide_matches_filter(id: NuclideId, query_lower: &str) -> bool {
     if query_lower.is_empty() {
         return true;
@@ -651,67 +650,34 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Fit model:");
-                    let fit_type_label = match draft.fit_type {
-                        FitType::Gaussian => "Gaussian",
-                        FitType::SkewedGaussian => "Skewed Gaussian",
-                        FitType::None => "None",
-                    };
-                    crate::gui::widgets::CraftSelect::new("roi_edit_fit_type", fit_type_label)
-                        .width(160.0)
-                        .show(ui, |ui| {
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut draft.fit_type,
-                                FitType::Gaussian,
-                                "Gaussian",
-                            );
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut draft.fit_type,
-                                FitType::SkewedGaussian,
-                                "Skewed Gaussian",
-                            );
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut draft.fit_type,
-                                FitType::None,
-                                "None",
-                            );
-                        });
+                    crate::gui::widgets::CraftSelect::pairs(
+                        "roi_edit_fit_type",
+                        &mut draft.fit_type,
+                        [
+                            (FitType::Gaussian, "Gaussian"),
+                            (FitType::SkewedGaussian, "Skewed Gaussian"),
+                            (FitType::None, "None"),
+                        ],
+                    )
+                    .a11y_label("Fit model")
+                    .width(160.0)
+                    .show(ui);
                     ui.end_row();
 
                     ui.label("Background:");
-                    crate::gui::widgets::CraftSelect::new(
+                    crate::gui::widgets::CraftSelect::pairs(
                         "roi_edit_bkg_type",
-                        format!("{:?}", draft.bkg_type),
+                        &mut draft.bkg_type,
+                        [
+                            (BkgType::Linear, "Linear"),
+                            (BkgType::Quadratic, "Quadratic"),
+                            (BkgType::Stepped, "Stepped"),
+                            (BkgType::None, "None"),
+                        ],
                     )
+                    .a11y_label("Background")
                     .width(160.0)
-                    .show(ui, |ui| {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut draft.bkg_type,
-                            BkgType::Linear,
-                            "Linear",
-                        );
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut draft.bkg_type,
-                            BkgType::Quadratic,
-                            "Quadratic",
-                        );
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut draft.bkg_type,
-                            BkgType::Stepped,
-                            "Stepped",
-                        );
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut draft.bkg_type,
-                            BkgType::None,
-                            "None",
-                        );
-                    });
+                    .show(ui);
                     ui.end_row();
 
                     ui.label("Bkg channels:");
@@ -723,194 +689,129 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Nuclide:");
+                    #[derive(Clone, Copy, PartialEq, Eq)]
+                    enum NuclideChoice {
+                        None,
+                        Annihilation,
+                        Nuclide(NuclideId),
+                    }
                     let is_annihilation = draft
                         .emission
                         .as_ref()
                         .is_some_and(Emission::is_annihilation);
-                    let nuclide_label = draft.selected_nuclide.map_or_else(
-                        || {
-                            if is_annihilation {
-                                "Annihilation (511 keV)".to_string()
-                            } else {
-                                "None".to_string()
-                            }
-                        },
-                        NuclideId::to_name,
-                    );
-                    crate::gui::widgets::CraftSelect::new("roi_edit_nuclide", nuclide_label)
-                        .width(180.0)
-                        .popup_width(200.0)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut draft.nuclide_filter)
-                                    .hint_text("Filter nuclides...")
-                                    .desired_width(180.0),
-                            );
-                            crate::gui::widgets::Divider::horizontal().show(ui);
-
-                            let none_selected =
-                                draft.selected_nuclide.is_none() && !is_annihilation;
-                            if crate::gui::widgets::CraftSelect::option(ui, none_selected, "None")
-                                .clicked()
-                            {
+                    let mut nuclide_choice = match draft.selected_nuclide {
+                        Some(id) => NuclideChoice::Nuclide(id),
+                        None if is_annihilation => NuclideChoice::Annihilation,
+                        None => NuclideChoice::None,
+                    };
+                    let mut nuclide_entries = vec![
+                        craft_ui_contract::contract::Entry::new(NuclideChoice::None, "None"),
+                        craft_ui_contract::contract::Entry::new(
+                            NuclideChoice::Annihilation,
+                            "Annihilation (511 keV)",
+                        ),
+                    ];
+                    let mut prioritized: Vec<NuclideId> =
+                        nuclide_library.selected().iter().copied().collect();
+                    prioritized.sort_by_key(|id| (id.a(), id.z()));
+                    if !prioritized.is_empty() {
+                        nuclide_entries.push(craft_ui_contract::contract::Entry::separator());
+                        for &id in &prioritized {
+                            nuclide_entries.push(craft_ui_contract::contract::Entry::new(
+                                NuclideChoice::Nuclide(id),
+                                id.to_name(),
+                            ));
+                        }
+                    }
+                    let mut added_sep = false;
+                    for id in nuclide_library.sorted_nuclide_ids(true) {
+                        if prioritized.contains(&id) {
+                            continue;
+                        }
+                        if !added_sep {
+                            nuclide_entries.push(craft_ui_contract::contract::Entry::separator());
+                            added_sep = true;
+                        }
+                        nuclide_entries.push(craft_ui_contract::contract::Entry::new(
+                            NuclideChoice::Nuclide(id),
+                            id.to_name(),
+                        ));
+                    }
+                    let resp = crate::gui::widgets::CraftSelect::new(
+                        "roi_edit_nuclide",
+                        &mut nuclide_choice,
+                        nuclide_entries,
+                    )
+                    .a11y_label("Nuclide")
+                    .searchable()
+                    .width(180.0)
+                    .popup_width(220.0)
+                    .show(ui);
+                    if resp.changed() {
+                        match nuclide_choice {
+                            NuclideChoice::None => {
                                 draft.selected_nuclide = None;
                                 draft.emission = None;
-                                ui.close();
                             }
-                            if crate::gui::widgets::CraftSelect::option(
-                                ui,
-                                is_annihilation,
-                                "Annihilation (511 keV)",
-                            )
-                            .clicked()
-                            {
+                            NuclideChoice::Annihilation => {
                                 draft.selected_nuclide = None;
                                 draft.emission = Some(Emission::annihilation());
-                                ui.close();
                             }
-
-                            let query_lower = draft.nuclide_filter.trim().to_lowercase();
-
-                            // Show Isotopics-selected nuclides first when present.
-                            let mut prioritized: Vec<NuclideId> = nuclide_library
-                                .selected()
-                                .iter()
-                                .copied()
-                                .filter(|&id| nuclide_matches_filter(id, &query_lower))
-                                .collect();
-                            prioritized.sort_by_key(|id| (id.a(), id.z()));
-                            if !prioritized.is_empty() {
-                                crate::gui::widgets::Divider::horizontal().show(ui);
-                                for id in &prioritized {
-                                    let selected = draft.selected_nuclide == Some(*id);
-                                    if crate::gui::widgets::CraftSelect::option(
-                                        ui,
-                                        selected,
-                                        &id.to_name(),
-                                    )
-                                    .clicked()
-                                    {
-                                        draft.selected_nuclide = Some(*id);
-                                        draft.emission = nuclide_library
-                                            .get_nuclide(*id)
-                                            .and_then(|n| best_emission_for_roi(n, target_energy));
-                                        ui.close();
-                                    }
-                                }
+                            NuclideChoice::Nuclide(id) => {
+                                draft.selected_nuclide = Some(id);
+                                draft.emission = nuclide_library
+                                    .get_nuclide(id)
+                                    .and_then(|n| best_emission_for_roi(n, target_energy));
                             }
-
-                            let all_ids = nuclide_library.sorted_nuclide_ids(true);
-                            let mut shown = 0usize;
-                            let mut truncated = false;
-                            let mut added_sep = false;
-                            for id in all_ids {
-                                if prioritized.contains(&id)
-                                    || !nuclide_matches_filter(id, &query_lower)
-                                {
-                                    continue;
-                                }
-                                if shown >= MAX_NUCLIDE_COMBO_ITEMS {
-                                    truncated = true;
-                                    break;
-                                }
-                                if !added_sep {
-                                    crate::gui::widgets::Divider::horizontal().show(ui);
-                                    added_sep = true;
-                                }
-                                let selected = draft.selected_nuclide == Some(id);
-                                if crate::gui::widgets::CraftSelect::option(ui, selected, &id.to_name())
-                                    .clicked()
-                                {
-                                    draft.selected_nuclide = Some(id);
-                                    draft.emission = nuclide_library
-                                        .get_nuclide(id)
-                                        .and_then(|n| best_emission_for_roi(n, target_energy));
-                                    ui.close();
-                                }
-                                shown += 1;
-                            }
-                            if truncated {
-                                crate::gui::widgets::Divider::horizontal().show(ui);
-                                ui.weak("Type above to narrow results...");
-                            }
-                        });
+                        }
+                    }
                     ui.end_row();
 
                     ui.label("Emission:");
                     let selected_nuclide_rec = draft
                         .selected_nuclide
                         .and_then(|id| nuclide_library.get_nuclide(id));
-                    let emission_label = draft.emission.as_ref().map_or_else(
-                        || {
-                            if selected_nuclide_rec.is_some() {
-                                "None".to_string()
-                            } else {
-                                MISSING_VALUE.to_string()
-                            }
-                        },
-                        format_emission_label,
-                    );
+                    let sorted_emissions = selected_nuclide_rec
+                        .map(sorted_emissions_for_nuclide)
+                        .unwrap_or_default();
+                    let mut emission_idx = draft
+                        .emission
+                        .as_ref()
+                        .and_then(|em| sorted_emissions.iter().position(|e| e == em));
+                    let mut emission_entries = vec![(None, "None".to_owned())];
+                    for (i, em) in sorted_emissions.iter().enumerate() {
+                        emission_entries.push((Some(i), format_emission_label(em)));
+                    }
                     ui.add_enabled_ui(selected_nuclide_rec.is_some(), |ui| {
-                        crate::gui::widgets::CraftSelect::new("roi_edit_emission", emission_label)
-                            .width(180.0)
-                            .show(ui, |ui| {
-                                if crate::gui::widgets::CraftSelect::option(
-                                    ui,
-                                    draft.emission.is_none(),
-                                    "None",
-                                )
-                                .clicked()
-                                {
-                                    draft.emission = None;
-                                    ui.close();
-                                }
-                                if let Some(nuc) = selected_nuclide_rec {
-                                    for em in sorted_emissions_for_nuclide(nuc) {
-                                        let is_sel = draft.emission.as_ref() == Some(&em);
-                                        if crate::gui::widgets::CraftSelect::option(
-                                            ui,
-                                            is_sel,
-                                            &format_emission_label(&em),
-                                        )
-                                        .clicked()
-                                        {
-                                            draft.emission = Some(em);
-                                            ui.close();
-                                        }
-                                    }
-                                }
-                            });
+                        let resp = crate::gui::widgets::CraftSelect::pairs(
+                            "roi_edit_emission",
+                            &mut emission_idx,
+                            emission_entries,
+                        )
+                        .a11y_label("Emission")
+                        .unlisted_label(MISSING_VALUE)
+                        .width(180.0)
+                        .show(ui);
+                        if resp.changed() {
+                            draft.emission =
+                                emission_idx.and_then(|i| sorted_emissions.get(i).cloned());
+                        }
                     });
                     ui.end_row();
 
                     ui.label("Weighting:");
-                    let weight_label = match draft.weighting {
-                        luracs_core::RoiWeighting::Unweighted => "Unweighted",
-                        luracs_core::RoiWeighting::PoissonSigma => "Poisson (σ)",
-                        luracs_core::RoiWeighting::PoissonCash => "Poisson (Cash)",
-                    };
-                    crate::gui::widgets::CraftSelect::new("roi_edit_weighting", weight_label)
-                        .width(160.0)
-                        .show(ui, |ui| {
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut draft.weighting,
-                                luracs_core::RoiWeighting::Unweighted,
-                                "Unweighted",
-                            );
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut draft.weighting,
-                                luracs_core::RoiWeighting::PoissonSigma,
-                                "Poisson (σ)",
-                            );
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut draft.weighting,
-                                luracs_core::RoiWeighting::PoissonCash,
-                                "Poisson (Cash)",
-                            );
-                        });
+                    crate::gui::widgets::CraftSelect::pairs(
+                        "roi_edit_weighting",
+                        &mut draft.weighting,
+                        [
+                            (luracs_core::RoiWeighting::Unweighted, "Unweighted"),
+                            (luracs_core::RoiWeighting::PoissonSigma, "Poisson (σ)"),
+                            (luracs_core::RoiWeighting::PoissonCash, "Poisson (Cash)"),
+                        ],
+                    )
+                    .a11y_label("Weighting")
+                    .width(160.0)
+                    .show(ui);
                     ui.end_row();
                 });
 

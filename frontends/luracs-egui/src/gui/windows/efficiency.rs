@@ -1058,30 +1058,27 @@ impl EfficiencyWindow {
         let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            crate::gui::widgets::CraftSelect::new("eff_instr_combo", &self.selected_instrument).show(
-                ui,
-                |ui| {
-                    for k in generic_instruments {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_instrument,
-                            k.clone(),
-                            k,
-                        );
-                    }
-                    if !generic_instruments.is_empty() && !unique_instruments.is_empty() {
-                        crate::gui::widgets::Divider::horizontal().show(ui);
-                    }
-                    for k in unique_instruments {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_instrument,
-                            k.clone(),
-                            k,
-                        );
-                    }
-                },
-            );
+            let mut instr_entries: Vec<craft_ui_contract::contract::Entry<String>> =
+                generic_instruments
+                    .iter()
+                    .map(|k| craft_ui_contract::contract::Entry::new(k.clone(), k.clone()))
+                    .collect();
+            if !generic_instruments.is_empty() && !unique_instruments.is_empty() {
+                instr_entries.push(craft_ui_contract::contract::Entry::separator());
+            }
+            for k in unique_instruments {
+                instr_entries.push(craft_ui_contract::contract::Entry::new(
+                    k.clone(),
+                    k.clone(),
+                ));
+            }
+            crate::gui::widgets::CraftSelect::new(
+                "eff_instr_combo",
+                &mut self.selected_instrument,
+                instr_entries,
+            )
+            .a11y_label("Instrument")
+            .show(ui);
             ui.label("Detector area:");
             if crate::gui::widgets::NumberField::new(&mut self.detector_area_cm2)
                 .id_salt("eff_detector_area")
@@ -1206,21 +1203,23 @@ impl EfficiencyWindow {
                         Some(0)
                     }
                 });
-                let selected_text = current_src_idx
-                    .and_then(|i| source_labels.get(i))
-                    .map_or(MISSING_VALUE, String::as_str);
-                crate::gui::widgets::CraftSelect::new(("eff_peak_src", &row.tag), selected_text).show(
-                    ui,
-                    |ui| {
-                        for (si, label) in source_labels.iter().enumerate() {
-                            let is_sel = current_src_idx == Some(si);
-                            if crate::gui::widgets::CraftSelect::option(ui, is_sel, label).clicked() {
-                                self.peak_sources.insert(row.tag.clone(), si);
-                                ui.close();
-                            }
-                        }
-                    },
-                );
+                let mut src_sel = current_src_idx;
+                let resp = crate::gui::widgets::CraftSelect::pairs(
+                    ("eff_peak_src", &row.tag),
+                    &mut src_sel,
+                    source_labels
+                        .iter()
+                        .enumerate()
+                        .map(|(si, label)| (Some(si), label.as_str())),
+                )
+                .a11y_label("Source")
+                .unlisted_label(MISSING_VALUE)
+                .show(ui);
+                if resp.changed()
+                    && let Some(si) = src_sel
+                {
+                    self.peak_sources.insert(row.tag.clone(), si);
+                }
 
                 ui.label(&row.roi_alias);
                 ui.label(&row.spectrum);
@@ -1260,11 +1259,13 @@ impl EfficiencyWindow {
             // Row 1: Nuclide + Half Life
             ui.label("Nuclide:");
             let prev_nuc = d.nuclide.clone();
-            crate::gui::widgets::CraftSelect::new("eff_src_nuc", &d.nuclide).show(ui, |ui| {
-                for n in nuclides {
-                    crate::gui::widgets::CraftSelect::option_value(ui, &mut d.nuclide, n.clone(), n);
-                }
-            });
+            crate::gui::widgets::CraftSelect::pairs(
+                "eff_src_nuc",
+                &mut d.nuclide,
+                nuclides.iter().map(|n| (n.clone(), n.as_str())),
+            )
+            .a11y_label("Nuclide")
+            .show(ui);
             if d.nuclide != prev_nuc {
                 if d.nuclide == "Other" {
                     d.half_life_val = 0.0;
@@ -1288,18 +1289,14 @@ impl EfficiencyWindow {
                     .speed(0.1)
                     .width(96.0 * em)
                     .show(ui);
-                crate::gui::widgets::CraftSelect::new("eff_hl_u", d.half_life_unit.symbol())
-                    .width(64.0 * em)
-                    .show(ui, |ui| {
-                        for &u in TimeUnit::ALL {
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut d.half_life_unit,
-                                u,
-                                u.symbol(),
-                            );
-                        }
-                    });
+                crate::gui::widgets::CraftSelect::pairs(
+                    "eff_hl_u",
+                    &mut d.half_life_unit,
+                    TimeUnit::ALL.iter().map(|&u| (u, u.symbol())),
+                )
+                .a11y_label("Half Life Unit")
+                .width(64.0 * em)
+                .show(ui);
             });
             ui.end_row();
 
@@ -1319,26 +1316,24 @@ impl EfficiencyWindow {
                     .speed(0.5)
                     .width(88.0 * em)
                     .show(ui);
-                crate::gui::widgets::CraftSelect::new("eff_act_u", d.activity_unit.symbol())
-                    .width(68.0 * em)
-                    .show(ui, |ui| {
-                        for &u in ActivityUnit::ALL {
-                            crate::gui::widgets::CraftSelect::option_value(
-                                ui,
-                                &mut d.activity_unit,
-                                u,
-                                u.symbol(),
-                            );
-                        }
-                    });
+                crate::gui::widgets::CraftSelect::pairs(
+                    "eff_act_u",
+                    &mut d.activity_unit,
+                    ActivityUnit::ALL.iter().map(|&u| (u, u.symbol())),
+                )
+                .a11y_label("Activity Unit")
+                .width(68.0 * em)
+                .show(ui);
             });
             ui.label("Spectrum:");
             let prev_spec = d.spectrum.clone();
-            crate::gui::widgets::CraftSelect::new("eff_src_spec", &d.spectrum).show(ui, |ui| {
-                for s in spectra {
-                    crate::gui::widgets::CraftSelect::option_value(ui, &mut d.spectrum, s.clone(), s);
-                }
-            });
+            crate::gui::widgets::CraftSelect::pairs(
+                "eff_src_spec",
+                &mut d.spectrum,
+                spectra.iter().map(|s| (s.clone(), s.as_str())),
+            )
+            .a11y_label("Spectrum")
+            .show(ui);
             if d.spectrum != prev_spec {
                 d.apply_spectrum_timestamps(spectrum_manager);
             }

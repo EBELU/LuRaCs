@@ -61,19 +61,13 @@ impl NetworkWindow {
             ui.end_row();
 
             ui.label("Device Type:");
-            crate::gui::widgets::CraftSelect::new("network_device_kind", self.kind.label()).show(
-                ui,
-                |ui| {
-                    for kind in NetworkDeviceKind::ALL {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.kind,
-                            kind,
-                            kind.label(),
-                        );
-                    }
-                },
-            );
+            crate::gui::widgets::CraftSelect::pairs(
+                "network_device_kind",
+                &mut self.kind,
+                NetworkDeviceKind::ALL.iter().map(|&k| (k, k.label())),
+            )
+            .a11y_label("Device Type")
+            .show(ui);
             ui.end_row();
 
             ui.label("");

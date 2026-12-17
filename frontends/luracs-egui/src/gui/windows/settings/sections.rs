@@ -46,10 +46,18 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Point alpha");
-            crate::gui::widgets::CraftSlider::new(&mut self.draft.gps_point_alpha, 0..=255)
-                .id_salt("settings_gps_point_alpha")
-                .a11y_label("Point alpha")
-                .show(ui);
+            ui.horizontal(|ui| {
+                let mut alpha = f64::from(self.draft.gps_point_alpha);
+                ui.push_id("settings_gps_point_alpha", |ui| {
+                    use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+                    craft_ui_widgets::value_drag::Slider::new(Bind::bound(&mut alpha), 0.0..=255.0)
+                        .label("Point alpha")
+                        .step(1.0)
+                        .show(ui);
+                });
+                self.draft.gps_point_alpha = alpha.round().clamp(0.0, 255.0) as u8;
+                ui.monospace(format!("{}", self.draft.gps_point_alpha));
+            });
             ui.end_row();
 
             ui.label("Move-to-max rate");
@@ -317,19 +325,19 @@ impl SettingsDialog {
 
         form_grid(ui, "settings_theme_grid", 2, |ui| {
             ui.label("Theme");
-            crate::gui::widgets::CraftSelect::new("settings_theme_combo", &label)
-                .width(180.0)
-                .a11y_label("Theme")
-                .show(ui, |ui| {
-                    for theme in registry.iter() {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.draft.theme_name,
-                            theme.id.as_str().to_owned(),
-                            &theme.name,
-                        );
-                    }
-                });
+            let theme_entries: Vec<_> = registry
+                .iter()
+                .map(|theme| (theme.id.as_str().to_owned(), theme.name.clone()))
+                .collect();
+            crate::gui::widgets::CraftSelect::pairs(
+                "settings_theme_combo",
+                &mut self.draft.theme_name,
+                theme_entries,
+            )
+            .width(180.0)
+            .a11y_label("Theme")
+            .unlisted_label(&label)
+            .show(ui);
             ui.end_row();
 
             ui.label("Surface Style");
@@ -344,30 +352,18 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Craft Tone");
-            let tone_label = self
-                .draft
-                .appearance
-                .brightness
-                .map_or("Theme Default", crate::theme_egui::Brightness::label);
-            crate::gui::widgets::CraftSelect::new("settings_craft_brightness", tone_label)
-                .width(180.0)
-                .a11y_label("Craft Tone")
-                .show(ui, |ui| {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.draft.appearance.brightness,
-                        None,
-                        "Theme Default",
-                    );
-                    for tone in crate::theme_egui::Brightness::ALL {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.draft.appearance.brightness,
-                            Some(tone),
-                            tone.label(),
-                        );
-                    }
-                });
+            let mut tone_entries = vec![(None, "Theme Default")];
+            for tone in crate::theme_egui::Brightness::ALL {
+                tone_entries.push((Some(tone), tone.label()));
+            }
+            crate::gui::widgets::CraftSelect::pairs(
+                "settings_craft_brightness",
+                &mut self.draft.appearance.brightness,
+                tone_entries,
+            )
+            .width(180.0)
+            .a11y_label("Craft Tone")
+            .show(ui);
             ui.end_row();
 
             ui.label("UI Density");
@@ -382,30 +378,29 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
-            crate::gui::widgets::CraftSelect::new(
+            crate::gui::widgets::CraftSelect::pairs(
                 "settings_color_scheme_combo",
-                color_scheme_label(self.draft.color_rotator_scheme),
+                &mut self.draft.color_rotator_scheme,
+                color_scheme_choices(),
             )
             .width(180.0)
             .a11y_label("Plot Colour Scheme")
-            .show(ui, |ui| {
-                for (scheme, label) in color_scheme_choices() {
-                    crate::gui::widgets::CraftSelect::option_value(
-                        ui,
-                        &mut self.draft.color_rotator_scheme,
-                        scheme,
-                        label,
-                    );
-                }
-            });
+            .show(ui);
             ui.end_row();
 
             ui.label("Font size");
-            crate::gui::widgets::CraftSlider::new(&mut self.draft.font_size, 8..=48)
-                .id_salt("settings_font_size_slider")
-                .suffix(" pt")
-                .a11y_label("Font size")
-                .show(ui);
+            ui.horizontal(|ui| {
+                let mut font_size = f64::from(self.draft.font_size);
+                ui.push_id("settings_font_size_slider", |ui| {
+                    use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+                    craft_ui_widgets::value_drag::Slider::new(Bind::bound(&mut font_size), 8.0..=48.0)
+                        .label("Font size")
+                        .step(1.0)
+                        .show(ui);
+                });
+                self.draft.font_size = font_size.round().clamp(8.0, 48.0) as u32;
+                ui.monospace(format!("{} pt", self.draft.font_size));
+            });
             ui.end_row();
         });
 

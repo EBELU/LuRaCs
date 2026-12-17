@@ -126,19 +126,13 @@ impl UsbWindow {
 
         ui.horizontal(|ui| {
             ui.label("Device Type:");
-            crate::gui::widgets::CraftSelect::new("usb_device_kind", self.selected_kind.label()).show(
-                ui,
-                |ui| {
-                    for kind in UsbDeviceKind::ALL {
-                        crate::gui::widgets::CraftSelect::option_value(
-                            ui,
-                            &mut self.selected_kind,
-                            kind,
-                            kind.label(),
-                        );
-                    }
-                },
-            );
+            crate::gui::widgets::CraftSelect::pairs(
+                "usb_device_kind",
+                &mut self.selected_kind,
+                UsbDeviceKind::ALL.iter().map(|&k| (k, k.label())),
+            )
+            .a11y_label("Device Type")
+            .show(ui);
         });
 
         crate::gui::widgets::Divider::horizontal().show(ui);
