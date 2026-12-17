@@ -912,6 +912,47 @@ pub trait ToEguiStroke {
     fn to_egui(self) -> egui::Stroke;
 }
 
+const ROOT_ENV_DATA_KEY: &str = "luracs_craft_root_env";
+
+/// Builds a [`craft_ui_contract::runtime::env::RootEnv`] matching `theme_def`, `dark_mode`, and
+/// `density`, and caches it on `ctx` for `craft_ui_shell::shell::embed::before_input`.
+fn store_craft_root_env(
+    ctx: &egui::Context,
+    theme_def: ThemeDef,
+    dark_mode: bool,
+    density: Density,
+) {
+    let mode = if dark_mode {
+        craft_theme::ModeChoice::Dark
+    } else {
+        craft_theme::ModeChoice::Light
+    };
+    let root = craft_ui_contract::runtime::env::RootEnv::new()
+        .library_theme(std::sync::Arc::new(theme_def))
+        .mode(mode)
+        .density(density.to_craft_size());
+    ctx.data_mut(|d| {
+        d.insert_temp(Id::unique(ROOT_ENV_DATA_KEY), root);
+    });
+}
+
+/// Returns the active [`craft_ui_contract::runtime::env::RootEnv`] cached on `ctx` by
+/// [`apply_appearance`], falling back to a dark Craft theme when none has been applied yet.
+#[must_use]
+pub fn craft_root_env(ctx: &egui::Context) -> craft_ui_contract::runtime::env::RootEnv {
+    ctx.data(|d| {
+        d.get_temp::<craft_ui_contract::runtime::env::RootEnv>(Id::unique(ROOT_ENV_DATA_KEY))
+    })
+    .unwrap_or_else(|| {
+        craft_ui_contract::runtime::env::RootEnv::new()
+            .library_theme(std::sync::Arc::new(
+                builtin_for_brightness(Scheme::Flat, Brightness::Dark).clone(),
+            ))
+            .mode(craft_theme::ModeChoice::Dark)
+            .density(Density::Comfortable.to_craft_size())
+    })
+}
+
 /// Applies `appearance` and `font_size` (in logical points) to `ctx`.
 ///
 /// Uses `theme_def` when `appearance.brightness` is `None`, or the resolved
@@ -925,8 +966,10 @@ pub fn apply_appearance(
     font_size: f32,
 ) {
     if let Some(tone) = appearance.brightness {
+        let craft_def = builtin_for_brightness(appearance.scheme, tone).clone();
         let resolved = resolve_craft_theme(appearance.scheme, tone, appearance.density);
         let tokens = resolve_tokens_with_density(appearance.scheme, tone, appearance.density);
+        store_craft_root_env(ctx, craft_def, tone.is_dark(), appearance.density);
         apply_resolved_to_ctx(
             ctx,
             &resolved,
@@ -946,6 +989,7 @@ pub fn apply_appearance(
         .find(|t| t.id.as_str() == theme_def.meta.name)
     {
         let resolved = craft_theme::resolve(craft_def, craft_appearance, None);
+        store_craft_root_env(ctx, craft_def.clone(), dark_mode, appearance.density);
         apply_resolved_to_ctx(
             ctx,
             &resolved,
@@ -958,7 +1002,9 @@ pub fn apply_appearance(
 
     // Legacy / Catppuccin theme: cache a synthesized `craft_theme::Resolved` while preserving
     // exact legacy `ThemeColors` mapping in `Tokens`.
-    let resolved = craft_theme::resolve(&theme_def.to_craft_theme(), craft_appearance, None);
+    let craft_def = theme_def.to_craft_theme();
+    let resolved = craft_theme::resolve(&craft_def, craft_appearance, None);
+    store_craft_root_env(ctx, craft_def, dark_mode, appearance.density);
     apply_resolved_to_ctx(
         ctx,
         &resolved,

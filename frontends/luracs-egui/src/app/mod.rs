@@ -395,6 +395,18 @@ impl EguiApp {
 }
 
 impl eframe::App for EguiApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
+        // INVARIANT: Feed the active `RootEnv` (theme, dark/light mode, density) into
+        // `craft-ui-contract` before each pass so dock tab strips, buttons, rails, and
+        // inspector chrome resolve against LuRaCs's active theme instead of the default
+        // light fallback.
+        craft_ui_shell::shell::embed::before_input(ctx, |_output| {
+            craft_ui_contract::runtime::frame::FrameInput::new(
+                crate::theme_egui::craft_root_env(ctx),
+            )
+        });
+    }
+
     fn on_exit(&mut self) {
         self.shutdown();
     }
