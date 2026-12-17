@@ -183,7 +183,10 @@ impl<C: Copy + PartialEq> SortState<C> {
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let resp = ui
-                    .add(egui::Button::new(egui::RichText::new(label).strong()).frame(false))
+                    .add(
+                        egui::Label::new(egui::RichText::new(label).strong())
+                            .sense(egui::Sense::click()),
+                    )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 let (rect, arrow_resp) =
                     ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
@@ -301,6 +304,7 @@ mod tests {
     #[test]
     fn header_width_is_identical_when_active_or_inactive() {
         let ctx = egui::Context::default();
+        crate::app::install_craft_runtime(&ctx);
         let raw_input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0),

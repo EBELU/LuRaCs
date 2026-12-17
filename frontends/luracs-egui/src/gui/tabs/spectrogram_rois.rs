@@ -4,15 +4,22 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{
+    CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
+    ShowCollection as _, Sizing,
+};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
+use craft_ui_widgets::table::{Table, sort_rows};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use crate::gui::widgets::apply_default_y_margins;
+use crate::gui::widgets::table_sort::{SortDir, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -52,6 +59,68 @@ pub struct CalcRoi {
     pub roi2: String,
 }
 
+const COL_ROI: ColumnKey = ColumnKey::new("roi");
+const COL_SPECTROGRAM: ColumnKey = ColumnKey::new("spectrogram");
+const COL_LAST: ColumnKey = ColumnKey::new("last");
+const COL_MEAN_STD: ColumnKey = ColumnKey::new("mean_std");
+
+struct StatsRow {
+    roi_tag: String,
+    roi_alias: String,
+    spec_name: String,
+    last: f64,
+    mean: f64,
+    std: f64,
+}
+
+struct StatsSource<'a>(&'a [StatsRow]);
+
+impl DisplayOrder<(String, String)> for StatsSource<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> (String, String) {
+        let row = &self.0[at];
+        (row.roi_tag.clone(), row.spec_name.clone())
+    }
+
+    fn index_of(&self, key: &(String, String)) -> Option<usize> {
+        self.0
+            .iter()
+            .position(|row| row.roi_tag == key.0 && row.spec_name == key.1)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0
+            .get(at)
+            .map(|row| std::borrow::Cow::Borrowed(row.roi_alias.as_str()))
+    }
+}
+
+impl ItemSource<(String, String)> for StatsSource<'_> {}
+
+fn stats_table_columns() -> Vec<ColumnSpec> {
+    vec![
+        ColumnSpec::new(COL_ROI, "ROI", ColumnWidth::Content)
+            .at_least(64.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_SPECTROGRAM, "Spectrogram", ColumnWidth::Content)
+            .at_least(72.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_LAST, "Last", ColumnWidth::Controls(3.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_MEAN_STD, "Mean ± Std", ColumnWidth::Controls(5.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+    ]
+}
+
 /// Bottom tab rendering per-ROI strip charts, calculated ROI plots, and summary
 /// statistics (`last`, `mean ± std`) over the configured display window.
 pub struct SpectrogramRoisTab {
@@ -64,6 +133,7 @@ pub struct SpectrogramRoisTab {
     plot_colors: Option<ResolvedPlotColors>,
     calc_rois: Vec<CalcRoi>,
     calc_roi_counter: usize,
+    stats_sort: ColumnSort,
 }
 
 fn compute_plot_height(avail_h: f32, compact: bool) -> f32 {
@@ -154,6 +224,7 @@ impl SpectrogramRoisTab {
             plot_colors: None,
             calc_rois: Vec::new(),
             calc_roi_counter: 0,
+            stats_sort: ColumnSort::ascending(COL_ROI),
         }
     }
 
@@ -222,14 +293,13 @@ impl SpectrogramRoisTab {
 
         let display_len = settings.spectrogram.roi_display_duration_s;
 
-        // Build stats text before mutably borrowing `self.plots`.
-        let mut stats_sections = Vec::with_capacity(roi_tags.len());
+        // Build stats rows before mutably borrowing `self.plots`.
+        let mut stats_rows = Vec::new();
         for tag in &roi_tags {
             let alias = spectrogram_manager
                 .roi_registry
                 .get(tag)
                 .map_or(tag.as_str(), |r| r.alias.as_str());
-            let mut lines = vec![format!("== {alias} ==")];
             if let Some(series_map) = self.roi_data.get(tag) {
                 let mut specs: Vec<&String> = series_map.keys().collect();
                 specs.sort();
@@ -248,20 +318,34 @@ impl SpectrogramRoisTab {
                         .collect();
                     let last = data.last().copied().unwrap_or(0.0);
                     let (mean, std) = mean_std(&window_vals);
-                    lines.push(format!("|{spec}| {last:.2}, ({mean:.2} ± {std:.2})"));
+                    stats_rows.push(StatsRow {
+                        roi_tag: tag.clone(),
+                        roi_alias: alias.to_owned(),
+                        spec_name: spec.clone(),
+                        last,
+                        mean,
+                        std,
+                    });
                 }
             }
-            stats_sections.push(lines.join("\n"));
         }
-        let stats_text = format!(
-            "| Spectrogram | Last Value (mean ± std) |\n{}",
-            stats_sections.join("\n\n")
-        );
+        sort_rows(&mut stats_rows, Some(&self.stats_sort), |a, b, col| {
+            let ord = match col {
+                c if *c == COL_ROI => cmp_str_ci(&a.roi_alias, &b.roi_alias, SortDir::Asc),
+                c if *c == COL_SPECTROGRAM => cmp_str_ci(&a.spec_name, &b.spec_name, SortDir::Asc),
+                c if *c == COL_LAST => cmp_opt_f64(Some(a.last), Some(b.last), SortDir::Asc),
+                c if *c == COL_MEAN_STD => cmp_opt_f64(Some(a.mean), Some(b.mean), SortDir::Asc),
+                _ => std::cmp::Ordering::Equal,
+            };
+            ord.then_with(|| a.roi_tag.cmp(&b.roi_tag))
+                .then_with(|| a.spec_name.cmp(&b.spec_name))
+        });
 
         let avail_h = ui.available_height();
         let plot_h = compute_plot_height(avail_h, compact);
         let metrics = UiMetrics::from_ui(ui);
 
+        let mut next_stats_sort = self.stats_sort.clone();
         Split::horizontal("spectrogram_rois_split")
             .resizable(true)
             .pane(
@@ -472,10 +556,43 @@ impl SpectrogramRoisTab {
                     self.calc_rois = calc_rois;
                 },
             )
-            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::Vertical, |ui| {
-                ui.monospace(stats_text);
+            .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                let source = StatsSource(&stats_rows);
+                let out = Table::<(String, String)>::new(
+                    "Spectrogram ROI Statistics",
+                    stats_table_columns(),
+                )
+                .select(SelectMode::None)
+                .striped(true)
+                .sort(Some(next_stats_sort.clone()))
+                .empty("No spectrogram ROI statistics.")
+                .show_items(ui, &source, &mut |key, icx| {
+                    let row_state = icx.row.clone();
+                    if let Some(row) = stats_rows
+                        .iter()
+                        .find(|r| r.roi_tag == key.0 && r.spec_name == key.1)
+                    {
+                        ListRow::new(row.roi_alias.clone())
+                            .cells(icx.cells())
+                            .state(row_state)
+                            .cell(COL_SPECTROGRAM, row.spec_name.clone())
+                            .cell(COL_LAST, format!("{:.2}", row.last))
+                            .cell(COL_MEAN_STD, format!("{:.2} ± {:.2}", row.mean, row.std))
+                    } else {
+                        ListRow::new("").cells(icx.cells()).state(row_state)
+                    }
+                });
+                for event in out.events {
+                    if let CollectionEvent::Column(ColumnEvent::Sort {
+                        key, descending, ..
+                    }) = event
+                    {
+                        next_stats_sort = ColumnSort::new(key, descending);
+                    }
+                }
             })
             .show(ui);
+        self.stats_sort = next_stats_sort;
     }
     /// Applies updated plot theme colors to all active ROI strip charts.
     pub fn retheme(&mut self, colors: &ResolvedPlotColors) {
@@ -499,7 +616,7 @@ mod tests {
     #[test]
     fn spectrogram_rois_plot_and_stats_fit_without_overflow() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         use luracs_core::NewSpectrogramRoi;
         use luracs_core::settings::{PathOverrides, Paths};
 
@@ -553,12 +670,7 @@ mod tests {
 
         // Stats pane should be present and within the 800px dock width.
         let stats_node = harness
-            .query_all_by_role(egui::accesskit::Role::Label)
-            .find(|n| {
-                n.accesskit_node()
-                    .value()
-                    .is_some_and(|v| v.contains("Cs137_Long_ROI_Name"))
-            })
+            .query_by_role_and_label(egui::accesskit::Role::ListItem, "Cs137_Long_ROI_Name")
             .expect("stats pane should render ROI alias");
         let stats_rect = stats_node.rect();
         assert!(

@@ -2,18 +2,73 @@
 //! Photopeak, and 1st/2nd Escape Peak energies and broadcasting vertical
 //! reference lines to [`SpectrumScreen`].
 
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::{
-    Variant,
+    Srgba, Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_contract::contract::{
+    Bind, CollectionEvent, ColumnKind, ColumnSpec, Props as _, SelectMode, Show as _,
+    ShowCollection as _, ToggleColumn,
+};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::choice::Swatch;
+use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
+use craft_ui_widgets::table::Table;
 use eframe::egui::{self, Color32};
 
 use crate::gui::SpectrumScreen;
 use crate::gui::chrome::render_footer_bar;
-use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
+use crate::gui::widgets::form_grid::MISSING_VALUE;
+
+const COL_SHOW: ColumnKey = ColumnKey::new("show");
+const COL_FEATURE: ColumnKey = ColumnKey::new("feature");
+const COL_ENERGY: ColumnKey = ColumnKey::new("energy");
+const COL_COLOR: ColumnKey = ColumnKey::new("color");
+
+struct PeakFeaturesSource<'a>(&'a [PeakFeatureRow; 5]);
+
+impl DisplayOrder<usize> for PeakFeaturesSource<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> usize {
+        at
+    }
+
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < self.0.len()).then_some(*key)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0
+            .get(at)
+            .map(|row| std::borrow::Cow::Borrowed(row.label))
+    }
+}
+
+impl ItemSource<usize> for PeakFeaturesSource<'_> {
+    fn toggled(&self, at: usize, column: &ColumnKey) -> bool {
+        *column == COL_SHOW && self.0[at].enabled
+    }
+}
+
+fn color32_to_srgba(color: Color32) -> Srgba {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    Srgba::new(
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        f32::from(a) / 255.0,
+    )
+}
+
+fn srgba_to_color32(color: Srgba) -> Color32 {
+    let [r, g, b, a] = color.to_rgba().0;
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
 
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
 
@@ -39,6 +94,7 @@ pub struct PeakFeaturesWindow {
     pub input_energy: f64,
     /// Calculated feature rows: Backscatter, Compton Edge, Photopeak, 1st Escape, 2nd Escape.
     pub rows: [PeakFeatureRow; 5],
+    open_color: Option<usize>,
 }
 
 impl PeakFeaturesWindow {
@@ -137,6 +193,7 @@ impl PeakFeaturesWindow {
                     color: Color32::from_rgb(200, 130, 255),
                 },
             ],
+            open_color: None,
         };
         win.calculate();
         win
@@ -167,24 +224,92 @@ impl PeakFeaturesWindow {
 
         crate::gui::widgets::Divider::horizontal().show(ui);
 
-        form_grid(ui, "peak_features_grid", 4, |ui| {
-            for row in &mut self.rows {
-                ui.label(row.label);
-                Checkbox::new(Bind::bound(&mut row.enabled)).show(ui);
-                let text = row
+        let columns = vec![
+            ColumnSpec::new(COL_SHOW, "Show", ColumnWidth::Controls(1.5))
+                .kind(ColumnKind::Toggle(ToggleColumn::sweepable())),
+            ColumnSpec::new(
+                COL_FEATURE,
+                "Feature",
+                ColumnWidth::fill_at_least(1.0, 120.0),
+            ),
+            ColumnSpec::new(COL_ENERGY, "Energy", ColumnWidth::Controls(4.5)).numeric(),
+            ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.75)),
+        ];
+
+        let clicked_color_idx: std::cell::RefCell<Option<usize>> = std::cell::RefCell::new(None);
+        let color_anchors: std::cell::RefCell<Vec<(usize, egui::Response)>> =
+            std::cell::RefCell::new(Vec::new());
+
+        let source = PeakFeaturesSource(&self.rows);
+        let out = Table::<usize>::new("Peak Features", columns)
+            .select(SelectMode::None)
+            .striped(true)
+            .show_items(ui, &source, &mut |&idx, icx| {
+                let row_state = icx.row.clone();
+                let row = &self.rows[idx];
+                let energy_text = row
                     .energy_kev
                     .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));
-                ui.add_sized([95.0, 20.0], egui::Label::new(text));
-                crate::gui::color_edit_popover(
-                    ui,
-                    ("peak_feature_color", row.label),
-                    format!("{} color", row.label),
-                    &mut row.color,
-                    true,
-                );
-                ui.end_row();
+                let clicked_ref = &clicked_color_idx;
+                let anchors_ref = &color_anchors;
+                ListRow::new(row.label)
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .toggle(ToggleCell::check(
+                        COL_SHOW,
+                        ToggleState::of(row.enabled),
+                        format!("Show {}", row.label),
+                    ))
+                    .cell(COL_ENERGY, energy_text)
+                    .cell_field(
+                        COL_COLOR,
+                        Swatch::new(format!("{} color", row.label), color32_to_srgba(row.color)),
+                        move |out| {
+                            if out.clicked {
+                                *clicked_ref.borrow_mut() = Some(idx);
+                            }
+                            anchors_ref.borrow_mut().push((idx, out.response));
+                        },
+                    )
+            });
+
+        for event in out.events {
+            if let CollectionEvent::Toggle(EditEvent::Commit { after: toggle, .. }) = event
+                && toggle.column == COL_SHOW
+                && let Some(row) = self.rows.get_mut(toggle.key)
+            {
+                row.enabled = toggle.on;
             }
-        });
+        }
+
+        if let Some(idx) = clicked_color_idx.into_inner() {
+            self.open_color = if self.open_color == Some(idx) {
+                None
+            } else {
+                Some(idx)
+            };
+        }
+
+        let color_anchors = color_anchors.into_inner();
+        if let Some(active_idx) = self.open_color {
+            if let Some((_, anchor)) = color_anchors.iter().find(|(i, _)| *i == active_idx) {
+                let row = &mut self.rows[active_idx];
+                let mut open = true;
+                let mut picked = PickedColor::rgb(color32_to_srgba(row.color));
+                let out = ColorPopover::new(format!("{} color", row.label), Bind::bound(&mut picked))
+                    .picker(|p| p.alpha(true))
+                    .anchor(anchor, Bind::bound(&mut open))
+                    .show(ui);
+                if !out.events.is_empty() {
+                    row.color = srgba_to_color32(picked.color);
+                }
+                if !open {
+                    self.open_color = None;
+                }
+            } else {
+                self.open_color = None;
+            }
+        }
     }
 
     /// Renders the peak features panel inline inside a docked tab or container.
@@ -258,12 +383,7 @@ impl PeakFeaturesWindow {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
             .show(ui, |ui| {
-                egui::ScrollArea::both()
-                    .id_salt("peak_features_dock_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.render_body(ui);
-                    });
+                self.render_body(ui);
             });
 
         if clear_requested {
@@ -339,8 +459,16 @@ mod tests {
         // Render and verify feature labels
         harness.state_mut().win.open();
         harness.run();
-        assert!(harness.query_by_label("Backscatter").is_some());
-        assert!(harness.query_by_label("Photopeak").is_some());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::ListItem, "Backscatter")
+                .is_some()
+        );
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::ListItem, "Photopeak")
+                .is_some()
+        );
 
         // Click Apply -> 5 calls (3 enabled, 2 disabled for <1022 keV)
         harness.get_by_label("Apply").click();

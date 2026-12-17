@@ -3,31 +3,34 @@
 
 use std::collections::HashMap;
 
-use craft_theme::{
-    Variant,
-    variant::{Emphasis, Tone},
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
+use craft_theme::{Variant, variant::Tone};
+use craft_ui_contract::contract::{
+    Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
+    ShowCollection as _, ShowContainer as _,
 };
-use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::notices::{Notice, NoticeLayout};
+use craft_ui_widgets::display::Divider;
+use craft_ui_widgets::list::{CellStatus, ListRow};
+use craft_ui_widgets::menu::{Menu, MenuItem};
+use craft_ui_widgets::popover::Popover;
+use craft_ui_widgets::table::{Table, sort_rows};
 use eframe::egui;
 
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
-use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
+use crate::gui::widgets::form_grid::MISSING_VALUE;
+use crate::gui::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use luracs_clients::{DeviceCommand, DeviceState, WrappedStatusPackage};
 use luracs_core::{AppCommand, RunManager};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DetectorCol {
-    Detector,
-    Temperature,
-    Battery,
-    Charging,
-    Voltage,
-    Status,
-    Type,
-    Connection,
-}
+const COL_DETECTOR: ColumnKey = ColumnKey::new("detector");
+const COL_TEMPERATURE: ColumnKey = ColumnKey::new("temperature");
+const COL_BATTERY: ColumnKey = ColumnKey::new("battery");
+const COL_CHARGING: ColumnKey = ColumnKey::new("charging");
+const COL_VOLTAGE: ColumnKey = ColumnKey::new("voltage");
+const COL_STATUS: ColumnKey = ColumnKey::new("status");
+const COL_TYPE: ColumnKey = ColumnKey::new("type");
+const COL_CONNECTION: ColumnKey = ColumnKey::new("connection");
+const COL_ACTIONS: ColumnKey = ColumnKey::new("actions");
 
 #[derive(Debug, Clone, Default)]
 struct DetectorRowState {
@@ -35,11 +38,71 @@ struct DetectorRowState {
     status: Option<WrappedStatusPackage>,
 }
 
+struct DetectorSource<'a>(&'a [String]);
+
+impl DisplayOrder<String> for DetectorSource<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> String {
+        self.0[at].clone()
+    }
+
+    fn index_of(&self, key: &String) -> Option<usize> {
+        self.0.iter().position(|name| name == key)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0
+            .get(at)
+            .map(|name| std::borrow::Cow::Borrowed(name.as_str()))
+    }
+}
+
+impl ItemSource<String> for DetectorSource<'_> {}
+
+fn detector_columns() -> Vec<ColumnSpec> {
+    vec![
+        ColumnSpec::new(COL_DETECTOR, "Detector", ColumnWidth::Content)
+            .at_least(80.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_TEMPERATURE, "Temperature", ColumnWidth::Controls(4.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_BATTERY, "Battery", ColumnWidth::Controls(3.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_CHARGING, "Charging", ColumnWidth::Controls(3.0))
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_VOLTAGE, "Voltage", ColumnWidth::Controls(3.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_STATUS, "Status", ColumnWidth::Controls(4.5))
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Content)
+            .at_least(72.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_CONNECTION, "Connection", ColumnWidth::Controls(4.0))
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(2.0)),
+    ]
+}
+
 /// Sortable table of connected detectors with live status badges and device actions.
 pub struct DetectorsTab {
     rows: HashMap<String, DetectorRowState>,
-    sort: SortState<DetectorCol>,
+    sort: ColumnSort,
     selected_device: Option<String>,
+    open_menu: Option<String>,
     /// Outbound UI actions and device commands queued from row interactions.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
@@ -60,8 +123,9 @@ impl DetectorsTab {
     pub fn new() -> Self {
         Self {
             rows: HashMap::new(),
-            sort: SortState::new(DetectorCol::Detector, SortDir::Asc),
+            sort: ColumnSort::ascending(COL_DETECTOR),
             selected_device: None,
+            open_menu: None,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
@@ -102,16 +166,7 @@ impl DetectorsTab {
     pub fn render(&mut self, ui: &mut egui::Ui, run_manager: &RunManager) {
         let mut names = run_manager.list_devices();
 
-        if names.is_empty() {
-            Notice::new(Tone::Neutral, "No detectors connected.")
-                .layout(NoticeLayout::Centred)
-                .sizing(Sizing::Fill)
-                .show(ui);
-            return;
-        }
-
-        let sort = self.sort;
-        names.sort_by(|a, b| {
+        sort_rows(&mut names, Some(&self.sort), |a, b, col| {
             let da = run_manager.get_device(a);
             let db = run_manager.get_device(b);
             let ra = self.rows.get(a);
@@ -119,28 +174,28 @@ impl DetectorsTab {
             let sa = ra.and_then(|r| r.status.as_ref());
             let sb = rb.and_then(|r| r.status.as_ref());
 
-            let ord = match sort.column {
-                DetectorCol::Detector => cmp_str_ci(a, b, sort.dir),
-                DetectorCol::Temperature => cmp_opt_f64(
+            let ord = match col {
+                c if *c == COL_DETECTOR => cmp_str_ci(a, b, SortDir::Asc),
+                c if *c == COL_TEMPERATURE => cmp_opt_f64(
                     sa.map(|s| s.temperature),
                     sb.map(|s| s.temperature),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
-                DetectorCol::Battery => cmp_opt_f64(
+                c if *c == COL_BATTERY => cmp_opt_f64(
                     sa.and_then(|s| s.battery).map(f64::from),
                     sb.and_then(|s| s.battery).map(f64::from),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
-                DetectorCol::Charging => match (sa.map(|s| s.charging), sb.map(|s| s.charging)) {
-                    (Some(ca), Some(cb)) => cmp_bool(ca, cb, sort.dir),
+                c if *c == COL_CHARGING => match (sa.map(|s| s.charging), sb.map(|s| s.charging)) {
+                    (Some(ca), Some(cb)) => cmp_bool(ca, cb, SortDir::Asc),
                     (Some(_), None) => std::cmp::Ordering::Less,
                     (None, Some(_)) => std::cmp::Ordering::Greater,
                     (None, None) => std::cmp::Ordering::Equal,
                 },
-                DetectorCol::Voltage => {
-                    cmp_opt_f64(sa.map(|s| s.voltage), sb.map(|s| s.voltage), sort.dir)
+                c if *c == COL_VOLTAGE => {
+                    cmp_opt_f64(sa.map(|s| s.voltage), sb.map(|s| s.voltage), SortDir::Asc)
                 }
-                DetectorCol::Status => {
+                c if *c == COL_STATUS => {
                     let sta = format!(
                         "{:?}",
                         ra.and_then(|r| r.state).unwrap_or(DeviceState::Connecting)
@@ -149,18 +204,19 @@ impl DetectorsTab {
                         "{:?}",
                         rb.and_then(|r| r.state).unwrap_or(DeviceState::Connecting)
                     );
-                    cmp_str_ci(&sta, &stb, sort.dir)
+                    cmp_str_ci(&sta, &stb, SortDir::Asc)
                 }
-                DetectorCol::Type => cmp_str_ci(
+                c if *c == COL_TYPE => cmp_str_ci(
                     da.as_ref().map_or("", |d| d.model.as_str()),
                     db.as_ref().map_or("", |d| d.model.as_str()),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
-                DetectorCol::Connection => {
+                c if *c == COL_CONNECTION => {
                     let ca = da.map_or_else(String::new, |d| format!("{:?}", d.connection_type));
                     let cb = db.map_or_else(String::new, |d| format!("{:?}", d.connection_type));
-                    cmp_str_ci(&ca, &cb, sort.dir)
+                    cmp_str_ci(&ca, &cb, SortDir::Asc)
                 }
+                _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| a.cmp(b))
         });
@@ -169,92 +225,31 @@ impl DetectorsTab {
         let mut open_settings_for: Option<String> = None;
         let mut newly_selected: Option<String> = None;
         let mut pending_cmds: Vec<AppCommand> = Vec::new();
+        let clicked_menu_dev: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+        let menu_anchors: std::cell::RefCell<Vec<(String, egui::Response)>> =
+            std::cell::RefCell::new(Vec::new());
 
-        data_table(ui, "detectors_tab_table", None, |ui| {
-            ui.strong("");
-            self.sort.header(ui, DetectorCol::Detector, "Detector");
-            self.sort
-                .header(ui, DetectorCol::Temperature, "Temperature");
-            self.sort.header(ui, DetectorCol::Battery, "Battery");
-            self.sort.header(ui, DetectorCol::Charging, "Charging");
-            self.sort.header(ui, DetectorCol::Voltage, "Voltage");
-            self.sort.header(ui, DetectorCol::Status, "Status");
-            self.sort.header(ui, DetectorCol::Type, "Type");
-            self.sort.header(ui, DetectorCol::Connection, "Connection");
-            ui.end_row();
+        let mut selection = self
+            .selected_device
+            .clone()
+            .filter(|name| names.contains(name))
+            .map_or_else(Selection::default, Selection::single);
 
-            for name in &names {
+        let rows_map = &self.rows;
+        let source = DetectorSource(&names);
+        let out = Table::<String>::new("Detectors", detector_columns())
+            .select(SelectMode::Single)
+            .striped(true)
+            .sort(Some(self.sort.clone()))
+            .empty("No detectors connected.")
+            .selection(Bind::bound(&mut selection))
+            .show_items(ui, &source, &mut |name, icx| {
+                let row_state = icx.row.clone();
                 let Some(dev) = run_manager.get_device(name) else {
-                    continue;
+                    return ListRow::new(name.clone()).cells(icx.cells()).state(row_state);
                 };
-                let row = self.rows.get(name);
+                let row = rows_map.get(name);
                 let status = row.and_then(|r| r.status.as_ref());
-
-                ui.menu_button("...", |ui| {
-                    if Button::new("Settings…")
-                        .variant(Variant::SECONDARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        open_settings_for = Some(name.clone());
-                        ui.close();
-                    }
-                    if Button::new("Disconnect")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                        .show(ui)
-                        .clicked()
-                    {
-                        disconnect_target = Some(name.clone());
-                        ui.close();
-                    }
-                    crate::gui::widgets::Divider::horizontal().show(ui);
-                    if Button::new("Reset Spectrum")
-                        .variant(Variant::SECONDARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        pending_cmds.push(AppCommand::SendDeviceCommand {
-                            name: name.clone(),
-                            command: DeviceCommand::ResetSpectrum,
-                        });
-                        ui.close();
-                    }
-                    if Button::new("Start Acquisition")
-                        .variant(Variant::PRIMARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        pending_cmds.push(AppCommand::SendDeviceCommand {
-                            name: name.clone(),
-                            command: DeviceCommand::StartAcquisition,
-                        });
-                        ui.close();
-                    }
-                    if Button::new("Stop Acquisition")
-                        .variant(Variant::SECONDARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        pending_cmds.push(AppCommand::SendDeviceCommand {
-                            name: name.clone(),
-                            command: DeviceCommand::StopAcquisition,
-                        });
-                        ui.close();
-                    }
-                });
-
-                let is_selected = self.selected_device.as_deref() == Some(name.as_str());
-                if Button::new(name.clone())
-                    .variant(if is_selected {
-                        Variant::look(Emphasis::Soft, Tone::Accent)
-                    } else {
-                        Variant::GHOST
-                    })
-                    .show(ui)
-                    .clicked()
-                {
-                    newly_selected = Some(name.clone());
-                }
 
                 let temp = status.filter(|s| s.temperature.is_finite()).map_or_else(
                     || MISSING_VALUE.to_string(),
@@ -270,31 +265,125 @@ impl DetectorsTab {
                     |s| format!("{:.1}V", s.voltage),
                 );
                 let state = row.and_then(|r| r.state).unwrap_or(DeviceState::Connecting);
-                let badge_tone = match state {
-                    DeviceState::Connected => crate::gui::widgets::BadgeTone::Success,
-                    DeviceState::Connecting | DeviceState::Stopping => {
-                        crate::gui::widgets::BadgeTone::Warning
-                    }
+                let tone = match state {
+                    DeviceState::Connected => Tone::Good,
+                    DeviceState::Connecting | DeviceState::Stopping => Tone::Warn,
                     DeviceState::ConnectionFailed
                     | DeviceState::ConnectionLost
-                    | DeviceState::Error => crate::gui::widgets::BadgeTone::Error,
-                    DeviceState::Stopped | DeviceState::Uninitialized => {
-                        crate::gui::widgets::BadgeTone::Neutral
-                    }
+                    | DeviceState::Error => Tone::Bad,
+                    DeviceState::Stopped | DeviceState::Uninitialized => Tone::Neutral,
                 };
+                let dev_name_for_menu = name.clone();
+                let clicked_menu_ref = &clicked_menu_dev;
+                let menu_anchors_ref = &menu_anchors;
+                ListRow::new(name.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .cell(COL_TEMPERATURE, temp)
+                    .cell(COL_BATTERY, battery)
+                    .cell(COL_CHARGING, charging)
+                    .cell(COL_VOLTAGE, voltage)
+                    .cell_status(COL_STATUS, CellStatus::new(tone, format!("{state:?}")))
+                    .cell(COL_TYPE, dev.model.clone())
+                    .cell(COL_CONNECTION, format!("{:?}", dev.connection_type))
+                    .cell_field(
+                        COL_ACTIONS,
+                        Button::new("...").variant(Variant::GHOST),
+                        move |resp| {
+                            if resp.clicked() {
+                                *clicked_menu_ref.borrow_mut() = Some(dev_name_for_menu.clone());
+                            }
+                            menu_anchors_ref
+                                .borrow_mut()
+                                .push((dev_name_for_menu, resp.response));
+                        },
+                    )
+            });
 
-                ui.label(temp);
-                ui.label(battery);
-                ui.label(charging);
-                ui.label(voltage);
-                crate::gui::widgets::Badge::new(format!("{state:?}"))
-                    .tone(badge_tone)
-                    .show(ui);
-                ui.label(&dev.model);
-                ui.label(format!("{:?}", dev.connection_type));
-                ui.end_row();
+        let clicked_menu_dev = clicked_menu_dev.into_inner();
+        let menu_anchors = menu_anchors.into_inner();
+
+        for event in out.events {
+            match event {
+                CollectionEvent::Column(ColumnEvent::Sort {
+                    key, descending, ..
+                }) => {
+                    self.sort = ColumnSort::new(key, descending);
+                }
+                CollectionEvent::Selection {
+                    change: SelectionChange::Set(keys),
+                    ..
+                } => {
+                    if let Some(key) = keys.into_iter().next() {
+                        newly_selected = Some(key);
+                    }
+                }
+                CollectionEvent::Selection {
+                    change: SelectionChange::Toggle(key),
+                    ..
+                }
+                | CollectionEvent::Picked { key, .. } => {
+                    newly_selected = Some(key);
+                }
+                _ => {}
             }
-        });
+        }
+
+        if let Some(dev) = clicked_menu_dev {
+            self.open_menu = if self.open_menu.as_deref() == Some(dev.as_str()) {
+                None
+            } else {
+                Some(dev)
+            };
+        }
+
+        if let Some(active_dev) = self.open_menu.clone() {
+            if let Some((_, anchor)) = menu_anchors.iter().find(|(k, _)| *k == active_dev) {
+                let mut open = true;
+                let mut ran_action = false;
+                Popover::new("Detector Actions", Bind::bound(&mut open))
+                    .opened_by(anchor)
+                    .show(ui, |ui, _| {
+                        Menu::inline("Detector Actions").show(ui, |ui, _| {
+                            if MenuItem::new("Settings…").show(ui).ran {
+                                open_settings_for = Some(active_dev.clone());
+                                ran_action = true;
+                            }
+                            if MenuItem::new("Disconnect").show(ui).ran {
+                                disconnect_target = Some(active_dev.clone());
+                                ran_action = true;
+                            }
+                            Divider::horizontal().show(ui);
+                            if MenuItem::new("Reset Spectrum").show(ui).ran {
+                                pending_cmds.push(AppCommand::SendDeviceCommand {
+                                    name: active_dev.clone(),
+                                    command: DeviceCommand::ResetSpectrum,
+                                });
+                                ran_action = true;
+                            }
+                            if MenuItem::new("Start Acquisition").show(ui).ran {
+                                pending_cmds.push(AppCommand::SendDeviceCommand {
+                                    name: active_dev.clone(),
+                                    command: DeviceCommand::StartAcquisition,
+                                });
+                                ran_action = true;
+                            }
+                            if MenuItem::new("Stop Acquisition").show(ui).ran {
+                                pending_cmds.push(AppCommand::SendDeviceCommand {
+                                    name: active_dev.clone(),
+                                    command: DeviceCommand::StopAcquisition,
+                                });
+                                ran_action = true;
+                            }
+                        });
+                    });
+                if !open || ran_action {
+                    self.open_menu = None;
+                }
+            } else {
+                self.open_menu = None;
+            }
+        }
 
         for cmd in pending_cmds {
             self.gui_actions.push_cmd(cmd);
@@ -437,7 +526,11 @@ mod tests {
             );
         }
         harness.run();
-        assert!(harness.query_by_label(dev_name.as_str()).is_some());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::ListItem, dev_name.as_str())
+                .is_some()
+        );
         assert!(harness.query_by_label("25.5°C").is_some());
         assert!(harness.query_by_label("88%").is_some());
         assert!(harness.query_by_label("3.7V").is_some());

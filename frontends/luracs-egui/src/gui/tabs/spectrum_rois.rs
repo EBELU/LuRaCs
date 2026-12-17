@@ -1,45 +1,47 @@
 //! Spectrum ROIs bottom tab displaying fitted ROI parameters and counts, a CPS
 //! display toggle, CSV export, and a detailed ROI Info viewer modal.
 
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{
+    Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
+    ShowCollection as _,
+};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::notices::{Notice, NoticeLayout};
+use craft_ui_widgets::list::ListRow;
+use craft_ui_widgets::table::{Table, sort_rows};
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
 use crate::gui::layout::toolbar;
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
-use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
+use crate::gui::widgets::form_grid::MISSING_VALUE;
+use crate::gui::widgets::table_sort::{SortDir, cmp_opt_f64, cmp_str_ci};
 use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::SpectrumManager;
 use luracs_domain::CountField;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RoiTableCol {
-    Roi,
-    Spectrum,
-    Lower,
-    Upper,
-    PeakCenter,
-    Fwhm,
-    PeakArea,
-    RoiCounts,
-    NCounts,
-    BCounts,
-    Nuclide,
-    PhotoPeak,
-    PeakDiff,
-}
+const COL_ROI: ColumnKey = ColumnKey::new("roi");
+const COL_SPECTRUM: ColumnKey = ColumnKey::new("spectrum");
+const COL_LOWER: ColumnKey = ColumnKey::new("lower");
+const COL_UPPER: ColumnKey = ColumnKey::new("upper");
+const COL_PEAK_CENTER: ColumnKey = ColumnKey::new("peak_center");
+const COL_FWHM: ColumnKey = ColumnKey::new("fwhm");
+const COL_PEAK_AREA: ColumnKey = ColumnKey::new("peak_area");
+const COL_ROI_COUNTS: ColumnKey = ColumnKey::new("roi_counts");
+const COL_N_COUNTS: ColumnKey = ColumnKey::new("n_counts");
+const COL_B_COUNTS: ColumnKey = ColumnKey::new("b_counts");
+const COL_NUCLIDE: ColumnKey = ColumnKey::new("nuclide");
+const COL_PHOTO_PEAK: ColumnKey = ColumnKey::new("photo_peak");
+const COL_PEAK_DIFF: ColumnKey = ColumnKey::new("peak_diff");
 
 /// Sortable table of spectrum ROIs with CPS scaling, CSV export, and an info modal.
 pub struct SpectrumRoisTab {
     cps: bool,
-    sort: SortState<RoiTableCol>,
+    sort: ColumnSort,
     info_open: bool,
     info_selected_tag: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
@@ -154,37 +156,123 @@ fn format_val_err(val: Option<f64>, err: Option<f64>, cps: bool) -> String {
     }
 }
 
-fn render_roi_row(
-    ui: &mut egui::Ui,
+type RoiRowKey = (String, String);
+
+struct RoiTableSource<'a>(&'a [(&'a str, bool, &'a luracs_domain::Roi)]);
+
+impl DisplayOrder<RoiRowKey> for RoiTableSource<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> RoiRowKey {
+        let (spec, _, roi) = &self.0[at];
+        ((*spec).to_owned(), roi.tag.clone())
+    }
+
+    fn index_of(&self, key: &RoiRowKey) -> Option<usize> {
+        self.0
+            .iter()
+            .position(|(spec, _, roi)| *spec == key.0 && roi.tag == key.1)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0
+            .get(at)
+            .map(|(_, _, roi)| std::borrow::Cow::Borrowed(roi.alias.as_str()))
+    }
+}
+
+impl ItemSource<RoiRowKey> for RoiTableSource<'_> {}
+
+fn roi_table_columns() -> Vec<ColumnSpec> {
+    vec![
+        ColumnSpec::new(COL_ROI, "ROI", ColumnWidth::Content)
+            .at_least(72.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_SPECTRUM, "Spectrum", ColumnWidth::Content)
+            .at_least(80.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_LOWER, "Lower", ColumnWidth::Controls(3.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_UPPER, "Upper", ColumnWidth::Controls(3.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_PEAK_CENTER, "Peak Center", ColumnWidth::Controls(5.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_FWHM, "FWHM", ColumnWidth::Controls(5.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_PEAK_AREA, "Peak Area", ColumnWidth::Controls(5.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_ROI_COUNTS, "ROI Counts", ColumnWidth::Controls(4.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Controls(5.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_B_COUNTS, "B Counts", ColumnWidth::Controls(5.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_NUCLIDE, "Nuclide", ColumnWidth::Content)
+            .at_least(76.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_PHOTO_PEAK, "Photo Peak", ColumnWidth::Controls(4.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_PEAK_DIFF, "Peak Difference", ColumnWidth::Controls(5.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+    ]
+}
+
+fn build_roi_list_row<'a>(
     spec_name: &str,
     show_in_plot: bool,
     roi: &luracs_domain::Roi,
     cps: bool,
-    is_selected: bool,
-) -> bool {
+    cells: &[(ColumnKey, egui::Rect)],
+    row_state: craft_ui_contract::contract::RowState,
+) -> ListRow<'a> {
+    let base = ListRow::new(roi.alias.clone())
+        .cells(cells)
+        .state(row_state)
+        .cell(COL_SPECTRUM, spec_name.to_owned());
+
     if !show_in_plot {
-        let clicked = Button::new(roi.alias.clone())
-            .variant(if is_selected {
-                Variant::look(Emphasis::Soft, Tone::Accent)
-            } else {
-                Variant::GHOST
-            })
-            .show(ui)
-            .clicked();
-        ui.label(spec_name);
-        ui.label(format!("{:.0} keV", roi.roi_bound.0));
-        ui.label(format!("{:.0} keV", roi.roi_bound.1));
-        ui.label("Spectrum Hidden");
-        for _ in 0..8 {
-            ui.label(MISSING_VALUE);
-        }
-        ui.end_row();
-        return clicked;
+        return base
+            .cell(COL_LOWER, format!("{:.0} keV", roi.roi_bound.0))
+            .cell(COL_UPPER, format!("{:.0} keV", roi.roi_bound.1))
+            .cell(COL_PEAK_CENTER, "Spectrum Hidden")
+            .cell(COL_FWHM, MISSING_VALUE)
+            .cell(COL_PEAK_AREA, MISSING_VALUE)
+            .cell(COL_ROI_COUNTS, MISSING_VALUE)
+            .cell(COL_N_COUNTS, MISSING_VALUE)
+            .cell(COL_B_COUNTS, MISSING_VALUE)
+            .cell(COL_NUCLIDE, MISSING_VALUE)
+            .cell(COL_PHOTO_PEAK, MISSING_VALUE)
+            .cell(COL_PEAK_DIFF, MISSING_VALUE);
     }
 
     let roi_counts = format_count(roi.get_count_data(CountField::RoiCounts, cps), cps);
 
-    let clicked = if let Some(fit) = &roi.fit {
+    if let Some(fit) = &roi.fit {
         let peak_area = format_val_err(
             roi.get_count_data(CountField::PeakArea, cps),
             roi.get_count_data(CountField::PeakAreaErr, cps),
@@ -204,9 +292,9 @@ fn render_roi_row(
         let (nuc_name, photo_peak, diff_str) = roi.emission.as_ref().map_or_else(
             || {
                 (
-                    MISSING_VALUE.into(),
-                    MISSING_VALUE.into(),
-                    MISSING_VALUE.into(),
+                    MISSING_VALUE.to_string(),
+                    MISSING_VALUE.to_string(),
+                    MISSING_VALUE.to_string(),
                 )
             },
             |em| {
@@ -223,50 +311,36 @@ fn render_roi_row(
             },
         );
 
-        let clicked = Button::new(roi.alias.clone())
-            .variant(if is_selected {
-                Variant::look(Emphasis::Soft, Tone::Accent)
-            } else {
-                Variant::GHOST
-            })
-            .show(ui)
-            .clicked();
-        ui.label(spec_name);
-        ui.label(format!("{:.0} keV", fit.lower));
-        ui.label(format!("{:.0} keV", fit.upper));
-        ui.label(format!("{:.2} ± {:.2} keV", fit.mu(), fit.mu_err()));
-        ui.label(format!("{:.2} ± {:.2} keV", fit.fwhm(), fit.fwhm_err()));
-        ui.label(peak_area);
-        ui.label(roi_counts);
-        ui.label(n_str);
-        ui.label(b_str);
-        ui.label(nuc_name);
-        ui.label(photo_peak);
-        ui.label(diff_str);
-        clicked
+        base.cell(COL_LOWER, format!("{:.0} keV", fit.lower))
+            .cell(COL_UPPER, format!("{:.0} keV", fit.upper))
+            .cell(
+                COL_PEAK_CENTER,
+                format!("{:.2} ± {:.2} keV", fit.mu(), fit.mu_err()),
+            )
+            .cell(
+                COL_FWHM,
+                format!("{:.2} ± {:.2} keV", fit.fwhm(), fit.fwhm_err()),
+            )
+            .cell(COL_PEAK_AREA, peak_area)
+            .cell(COL_ROI_COUNTS, roi_counts)
+            .cell(COL_N_COUNTS, n_str)
+            .cell(COL_B_COUNTS, b_str)
+            .cell(COL_NUCLIDE, nuc_name)
+            .cell(COL_PHOTO_PEAK, photo_peak)
+            .cell(COL_PEAK_DIFF, diff_str)
     } else {
-        let clicked = Button::new(roi.alias.clone())
-            .variant(if is_selected {
-                Variant::look(Emphasis::Soft, Tone::Accent)
-            } else {
-                Variant::GHOST
-            })
-            .show(ui)
-            .clicked();
-        ui.label(spec_name);
-        ui.label(format!("{:.0} keV", roi.roi_bound.0));
-        ui.label(format!("{:.0} keV", roi.roi_bound.1));
-        ui.label("No Fit");
-        ui.label(MISSING_VALUE);
-        ui.label(MISSING_VALUE);
-        ui.label(roi_counts);
-        for _ in 0..5 {
-            ui.label(MISSING_VALUE);
-        }
-        clicked
-    };
-    ui.end_row();
-    clicked
+        base.cell(COL_LOWER, format!("{:.0} keV", roi.roi_bound.0))
+            .cell(COL_UPPER, format!("{:.0} keV", roi.roi_bound.1))
+            .cell(COL_PEAK_CENTER, "No Fit")
+            .cell(COL_FWHM, MISSING_VALUE)
+            .cell(COL_PEAK_AREA, MISSING_VALUE)
+            .cell(COL_ROI_COUNTS, roi_counts)
+            .cell(COL_N_COUNTS, MISSING_VALUE)
+            .cell(COL_B_COUNTS, MISSING_VALUE)
+            .cell(COL_NUCLIDE, MISSING_VALUE)
+            .cell(COL_PHOTO_PEAK, MISSING_VALUE)
+            .cell(COL_PEAK_DIFF, MISSING_VALUE)
+    }
 }
 
 /// One `(spectrum name, shown in plot, ROI)` entry per table row, ordered by ROI tag then
@@ -303,11 +377,7 @@ fn roi_rows<'a>(
     rows
 }
 
-fn sort_roi_rows(
-    rows: &mut [(&str, bool, &luracs_domain::Roi)],
-    sort: SortState<RoiTableCol>,
-    cps: bool,
-) {
+fn sort_roi_rows(rows: &mut [(&str, bool, &luracs_domain::Roi)], sort: &ColumnSort, cps: bool) {
     let scale = |roi: &luracs_domain::Roi, v: Option<f64>| -> Option<f64> {
         if cps && roi.live_time > 0.0 {
             v.map(|x| x / roi.live_time)
@@ -333,45 +403,52 @@ fn sort_roi_rows(
             .map_or_else(String::new, ToString::to_string)
     };
 
-    rows.sort_by(|(sa, _, ra), (sb, _, rb)| {
-        let ord = match sort.column {
-            RoiTableCol::Roi => cmp_str_ci(&ra.alias, &rb.alias, sort.dir),
-            RoiTableCol::Spectrum => cmp_str_ci(sa, sb, sort.dir),
-            RoiTableCol::Lower => cmp_opt_f64(Some(ra.roi_bound.0), Some(rb.roi_bound.0), sort.dir),
-            RoiTableCol::Upper => cmp_opt_f64(Some(ra.roi_bound.1), Some(rb.roi_bound.1), sort.dir),
-            RoiTableCol::PeakCenter => cmp_opt_f64(
+    sort_rows(rows, Some(sort), |(sa, _, ra), (sb, _, rb), col| {
+        let ord = match col {
+            c if *c == COL_ROI => cmp_str_ci(&ra.alias, &rb.alias, SortDir::Asc),
+            c if *c == COL_SPECTRUM => cmp_str_ci(sa, sb, SortDir::Asc),
+            c if *c == COL_LOWER => {
+                cmp_opt_f64(Some(ra.roi_bound.0), Some(rb.roi_bound.0), SortDir::Asc)
+            }
+            c if *c == COL_UPPER => {
+                cmp_opt_f64(Some(ra.roi_bound.1), Some(rb.roi_bound.1), SortDir::Asc)
+            }
+            c if *c == COL_PEAK_CENTER => cmp_opt_f64(
                 ra.get_count_data(CountField::Mu, false),
                 rb.get_count_data(CountField::Mu, false),
-                sort.dir,
+                SortDir::Asc,
             ),
-            RoiTableCol::Fwhm => cmp_opt_f64(
+            c if *c == COL_FWHM => cmp_opt_f64(
                 ra.get_count_data(CountField::Fwhm, false),
                 rb.get_count_data(CountField::Fwhm, false),
-                sort.dir,
+                SortDir::Asc,
             ),
-            RoiTableCol::PeakArea => cmp_opt_f64(
+            c if *c == COL_PEAK_AREA => cmp_opt_f64(
                 scale(ra, ra.get_count_data(CountField::PeakArea, false)),
                 scale(rb, rb.get_count_data(CountField::PeakArea, false)),
-                sort.dir,
+                SortDir::Asc,
             ),
-            RoiTableCol::RoiCounts => cmp_opt_f64(
+            c if *c == COL_ROI_COUNTS => cmp_opt_f64(
                 scale(ra, Some(ra.roi_counts)),
                 scale(rb, Some(rb.roi_counts)),
-                sort.dir,
+                SortDir::Asc,
             ),
-            RoiTableCol::NCounts => cmp_opt_f64(
+            c if *c == COL_N_COUNTS => cmp_opt_f64(
                 scale(ra, ra.get_count_data(CountField::N, false)),
                 scale(rb, rb.get_count_data(CountField::N, false)),
-                sort.dir,
+                SortDir::Asc,
             ),
-            RoiTableCol::BCounts => cmp_opt_f64(
+            c if *c == COL_B_COUNTS => cmp_opt_f64(
                 scale(ra, ra.get_count_data(CountField::B, false)),
                 scale(rb, rb.get_count_data(CountField::B, false)),
-                sort.dir,
+                SortDir::Asc,
             ),
-            RoiTableCol::Nuclide => cmp_str_ci(&nuclide_name(ra), &nuclide_name(rb), sort.dir),
-            RoiTableCol::PhotoPeak => cmp_opt_f64(photo_peak(ra), photo_peak(rb), sort.dir),
-            RoiTableCol::PeakDiff => cmp_opt_f64(peak_diff(ra), peak_diff(rb), sort.dir),
+            c if *c == COL_NUCLIDE => {
+                cmp_str_ci(&nuclide_name(ra), &nuclide_name(rb), SortDir::Asc)
+            }
+            c if *c == COL_PHOTO_PEAK => cmp_opt_f64(photo_peak(ra), photo_peak(rb), SortDir::Asc),
+            c if *c == COL_PEAK_DIFF => cmp_opt_f64(peak_diff(ra), peak_diff(rb), SortDir::Asc),
+            _ => std::cmp::Ordering::Equal,
         };
         ord.then_with(|| ra.tag.cmp(&rb.tag))
             .then_with(|| sa.cmp(sb))
@@ -390,7 +467,7 @@ impl SpectrumRoisTab {
             return;
         };
         let mut rows = roi_rows(spectrum_manager, roi_manager);
-        sort_roi_rows(&mut rows, self.sort, self.cps);
+        sort_roi_rows(&mut rows, &self.sort, self.cps);
         let result = luracs_io::csv_export::rois_with_spectrum(
             rows.iter().map(|(spec, _, roi)| (*spec, *roi)),
             &path,
@@ -421,7 +498,7 @@ impl SpectrumRoisTab {
     pub const fn new() -> Self {
         Self {
             cps: false,
-            sort: SortState::new(RoiTableCol::Lower, SortDir::Asc),
+            sort: ColumnSort::ascending(COL_LOWER),
             info_open: false,
             info_selected_tag: String::new(),
             export_slot: PendingFileSlot::new(),
@@ -526,45 +603,63 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
     ) {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
-        if rows.is_empty() {
-            Notice::new(Tone::Neutral, "No ROIs.")
-                .layout(NoticeLayout::Centred)
-                .sizing(Sizing::Fill)
-                .show(ui);
-            return;
-        }
-        sort_roi_rows(&mut rows, self.sort, self.cps);
+        sort_roi_rows(&mut rows, &self.sort, self.cps);
 
-        let selected_roi = roi_manager.selected_roi();
-        let mut clicked_roi: Option<(String, String)> = None;
+        let mut selection = roi_manager
+            .selected_roi()
+            .and_then(|tag| {
+                rows.iter()
+                    .find(|(_, _, roi)| roi.tag == tag)
+                    .map(|(spec, _, roi)| ((*spec).to_owned(), roi.tag.clone()))
+            })
+            .map_or_else(Selection::default, Selection::single);
 
-        data_table(ui, "spectrum_rois_table", None, |ui| {
-            for (col, label) in [
-                (RoiTableCol::Roi, "ROI"),
-                (RoiTableCol::Spectrum, "Spectrum"),
-                (RoiTableCol::Lower, "Lower"),
-                (RoiTableCol::Upper, "Upper"),
-                (RoiTableCol::PeakCenter, "Peak Center"),
-                (RoiTableCol::Fwhm, "FWHM"),
-                (RoiTableCol::PeakArea, "Peak Area"),
-                (RoiTableCol::RoiCounts, "ROI Counts"),
-                (RoiTableCol::NCounts, "N Counts"),
-                (RoiTableCol::BCounts, "B Counts"),
-                (RoiTableCol::Nuclide, "Nuclide"),
-                (RoiTableCol::PhotoPeak, "Photo Peak"),
-                (RoiTableCol::PeakDiff, "Peak Difference"),
-            ] {
-                self.sort.header(ui, col, label);
-            }
-            ui.end_row();
-
-            for (spec_name, show_in_plot, roi) in &rows {
-                let is_selected = selected_roi == Some(roi.tag.as_str());
-                if render_roi_row(ui, spec_name, *show_in_plot, roi, self.cps, is_selected) {
-                    clicked_roi = Some(((*spec_name).to_owned(), roi.tag.clone()));
+        let cps = self.cps;
+        let source = RoiTableSource(&rows);
+        let out = Table::<RoiRowKey>::new("Spectrum ROIs", roi_table_columns())
+            .select(SelectMode::Single)
+            .striped(true)
+            .sort(Some(self.sort.clone()))
+            .empty("No ROIs.")
+            .selection(Bind::bound(&mut selection))
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                if let Some((spec_name, show_in_plot, roi)) = rows
+                    .iter()
+                    .find(|(spec, _, r)| *spec == key.0 && r.tag == key.1)
+                {
+                    build_roi_list_row(spec_name, *show_in_plot, roi, cps, icx.cells(), row_state)
+                } else {
+                    ListRow::new("").cells(icx.cells()).state(row_state)
                 }
+            });
+
+        let mut clicked_roi: Option<RoiRowKey> = None;
+        for event in out.events {
+            match event {
+                CollectionEvent::Column(ColumnEvent::Sort {
+                    key, descending, ..
+                }) => {
+                    self.sort = ColumnSort::new(key, descending);
+                }
+                CollectionEvent::Selection {
+                    change: SelectionChange::Set(keys),
+                    ..
+                } => {
+                    if let Some(key) = keys.into_iter().next() {
+                        clicked_roi = Some(key);
+                    }
+                }
+                CollectionEvent::Selection {
+                    change: SelectionChange::Toggle(key),
+                    ..
+                }
+                | CollectionEvent::Picked { key, .. } => {
+                    clicked_roi = Some(key);
+                }
+                _ => {}
             }
-        });
+        }
 
         if let Some((spectrum, roi_tag)) = clicked_roi {
             self.gui_actions
@@ -903,6 +998,115 @@ mod tests {
         assert!(body.iter().any(|l| l.starts_with("VisSpec,Gauss50,")));
         assert!(body.iter().any(|l| l.starts_with("HiddenSpec,Plain15,")));
         assert_eq!(harness.state().3.len(), 2, "success modal pushed");
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn spectrum_rois_table_empty_single_sorted_and_selected() {
+        let dir = std::env::temp_dir().join("luracs_test_spec_rois_table_states");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let rm = luracs_core::RoiManager::new();
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(900.0, 360.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui,
+                 (tab, sm, rm, modals): &mut (
+                    SpectrumRoisTab,
+                    SpectrumManager,
+                    luracs_core::RoiManager,
+                    Vec<Modal>,
+                )| {
+                    tab.render(ui, sm, rm, modals, false);
+                },
+                (SpectrumRoisTab::default(), sm, rm, Vec::new()),
+            );
+
+        // 0 rows
+        harness.run();
+        assert!(harness.query_by_label("No ROIs.").is_some());
+
+        // 1 row
+        {
+            let (_, sm, rm, _) = harness.state_mut();
+            let fg = SpectrumData {
+                y_axis: Array1::from_vec(vec![15.0; 100]),
+                channels: 100,
+                total_counts: 1500,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            };
+            sm.create_spectrum("Spec1", 100, None, false).unwrap();
+            sm.set_foreground_spectrum("Spec1", ForegroundInput::Raw(fg))
+                .unwrap();
+
+            let mut r1 = NewRoi::new(50.0, 70.0);
+            r1.alias = Some("Zeta".into());
+            let t1 = rm.add_roi(r1);
+            rm.on_roi_change(&mut sm.spectrum_registry, &t1, false, false);
+        }
+        harness.run();
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::ListItem, "Zeta")
+                .is_some()
+        );
+
+        // Multiple rows + sort + selection
+        {
+            let (_, sm, rm, _) = harness.state_mut();
+            let mut r2 = NewRoi::new(10.0, 25.0);
+            r2.alias = Some("Alpha".into());
+            let t2 = rm.add_roi(r2);
+            rm.on_roi_change(&mut sm.spectrum_registry, &t2, false, false);
+        }
+        harness.run();
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::ListItem, "Alpha")
+                .is_some()
+        );
+
+        // Click ROI header to sort by ROI name
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ColumnHeader, "ROI")
+            .click();
+        harness.run();
+        assert_eq!(harness.state().0.sort.key, COL_ROI);
+        assert!(!harness.state().0.sort.descending);
+
+        // Click Alpha row -> queues SelectRoi + SetSelection
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ListItem, "Alpha")
+            .click();
+        harness.run();
+        let actions = harness.state_mut().0.gui_actions.drain();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, crate::gui::GuiAction::SetSelection(_))),
+            "clicking a table row must queue SetSelection"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

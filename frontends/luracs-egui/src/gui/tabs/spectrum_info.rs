@@ -1,34 +1,133 @@
 //! Spectrum Info bottom tab listing loaded foreground and background spectra
 //! with color pickers, visibility toggles, and management actions.
 
-use craft_theme::{
-    Variant,
-    variant::{Emphasis, Tone},
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_theme::{Srgba, Variant};
+use craft_ui_contract::contract::{
+    Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
+    ShowCollection as _, ShowContainer as _,
 };
-use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::notices::{Notice, NoticeLayout};
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
-use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
+use craft_ui_widgets::choice::Swatch;
+use craft_ui_widgets::display::Divider;
+use craft_ui_widgets::list::ListRow;
+use craft_ui_widgets::menu::{Menu, MenuItem};
+use craft_ui_widgets::popover::Popover;
+use craft_ui_widgets::table::{Table, sort_rows};
+use crate::gui::widgets::form_grid::MISSING_VALUE;
+use crate::gui::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{FromEguiColor, ToEguiColor};
 use eframe::egui::{self, Color32};
 
 use luracs_core::{RunManager, SpectrumManager};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpectrumInfoCol {
-    Spectrum,
-    Type,
-    Counts,
-    LiveTime,
-    RealTime,
-    Calibrated,
-    Instrument,
+const COL_SPECTRUM: ColumnKey = ColumnKey::new("spectrum");
+const COL_TYPE: ColumnKey = ColumnKey::new("type");
+const COL_COUNTS: ColumnKey = ColumnKey::new("counts");
+const COL_LIVE_TIME: ColumnKey = ColumnKey::new("live_time");
+const COL_REAL_TIME: ColumnKey = ColumnKey::new("real_time");
+const COL_CALIBRATED: ColumnKey = ColumnKey::new("calibrated");
+const COL_INSTRUMENT: ColumnKey = ColumnKey::new("instrument");
+const COL_COLOR: ColumnKey = ColumnKey::new("color");
+const COL_ACTIONS: ColumnKey = ColumnKey::new("actions");
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SpectrumRowKey {
+    name: String,
+    is_background: bool,
+}
+
+struct SpectrumInfoRow {
+    key: SpectrumRowKey,
+    row_type: &'static str,
+    counts: u64,
+    live_time: f64,
+    real_time: Option<f64>,
+    calibrated: bool,
+    instrument: String,
+    color: Color32,
+    show_in_plot: bool,
+    connection: Option<String>,
+}
+
+struct SpectrumInfoSource<'a>(&'a [SpectrumInfoRow]);
+
+impl DisplayOrder<SpectrumRowKey> for SpectrumInfoSource<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> SpectrumRowKey {
+        self.0[at].key.clone()
+    }
+
+    fn index_of(&self, key: &SpectrumRowKey) -> Option<usize> {
+        self.0.iter().position(|row| row.key == *key)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0
+            .get(at)
+            .map(|row| std::borrow::Cow::Borrowed(row.key.name.as_str()))
+    }
+}
+
+impl ItemSource<SpectrumRowKey> for SpectrumInfoSource<'_> {}
+
+fn spectrum_info_columns() -> Vec<ColumnSpec> {
+    vec![
+        ColumnSpec::new(COL_SPECTRUM, "Spectrum", ColumnWidth::Content)
+            .at_least(80.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Controls(4.0))
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_COUNTS, "Counts", ColumnWidth::Controls(4.5))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(4.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_REAL_TIME, "Real Time", ColumnWidth::Controls(4.0))
+            .numeric()
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_CALIBRATED, "Calibrated", ColumnWidth::Controls(3.5))
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
+            .at_least(80.0)
+            .sortable()
+            .resizable(),
+        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.75)),
+        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(2.0)),
+    ]
+}
+
+fn color32_to_srgba(color: Color32) -> Srgba {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    Srgba::new(
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        f32::from(a) / 255.0,
+    )
+}
+
+fn srgba_to_color32(color: Srgba) -> Color32 {
+    let [r, g, b, a] = color.to_rgba().0;
+    Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
 /// Sortable table of loaded foreground and background spectra with per-row actions.
 pub struct SpectrumInfoTab {
-    sort: SortState<SpectrumInfoCol>,
+    sort: ColumnSort,
+    open_menu: Option<SpectrumRowKey>,
+    open_color: Option<SpectrumRowKey>,
     /// Outbound UI actions and core commands queued from row controls.
     pub gui_actions: crate::gui::GuiActionQueue,
 }
@@ -60,7 +159,9 @@ impl SpectrumInfoTab {
     /// Creates a new spectrum info tab sorted by spectrum name ascending.
     pub const fn new() -> Self {
         Self {
-            sort: SortState::new(SpectrumInfoCol::Spectrum, SortDir::Asc),
+            sort: ColumnSort::ascending(COL_SPECTRUM),
+            open_menu: None,
+            open_color: None,
             gui_actions: crate::gui::GuiActionQueue::new(),
         }
     }
@@ -72,83 +173,66 @@ impl SpectrumInfoTab {
         spectrum_manager: &SpectrumManager,
         _run_manager: &RunManager,
     ) {
-        let mut names: Vec<String> = spectrum_manager.spectrum_registry.keys().cloned().collect();
-        let sort = self.sort;
-        names.sort_by(|a, b| {
-            let sa = spectrum_manager.spectrum_registry.get(a);
-            let sb = spectrum_manager.spectrum_registry.get(b);
-            let ord = match (sa, sb) {
-                (Some(sa), Some(sb)) => match sort.column {
-                    SpectrumInfoCol::Spectrum => cmp_str_ci(a, b, sort.dir),
-                    SpectrumInfoCol::Type => {
-                        let ta = if sa.foreground.is_some() {
-                            "Foreground"
-                        } else {
-                            "Background"
-                        };
-                        let tb = if sb.foreground.is_some() {
-                            "Foreground"
-                        } else {
-                            "Background"
-                        };
-                        cmp_str_ci(ta, tb, sort.dir)
-                    }
-                    SpectrumInfoCol::Counts => cmp_opt_f64(
-                        sa.foreground
-                            .as_ref()
-                            .or(sa.background.as_ref())
-                            .map(|f| f.y_axis.iter().sum::<f64>()),
-                        sb.foreground
-                            .as_ref()
-                            .or(sb.background.as_ref())
-                            .map(|f| f.y_axis.iter().sum::<f64>()),
-                        sort.dir,
-                    ),
-                    SpectrumInfoCol::LiveTime => cmp_opt_f64(
-                        sa.foreground
-                            .as_ref()
-                            .or(sa.background.as_ref())
-                            .map(|f| f.live_time),
-                        sb.foreground
-                            .as_ref()
-                            .or(sb.background.as_ref())
-                            .map(|f| f.live_time),
-                        sort.dir,
-                    ),
-                    SpectrumInfoCol::RealTime => cmp_opt_f64(
-                        sa.foreground
-                            .as_ref()
-                            .or(sa.background.as_ref())
-                            .and_then(|f| f.real_time),
-                        sb.foreground
-                            .as_ref()
-                            .or(sb.background.as_ref())
-                            .and_then(|f| f.real_time),
-                        sort.dir,
-                    ),
-                    SpectrumInfoCol::Calibrated => cmp_bool(sa.calibrated, sb.calibrated, sort.dir),
-                    SpectrumInfoCol::Instrument => cmp_str_ci(
-                        sa.instrument
-                            .as_ref()
-                            .map_or(MISSING_VALUE, |i| i.name.as_str()),
-                        sb.instrument
-                            .as_ref()
-                            .map_or(MISSING_VALUE, |i| i.name.as_str()),
-                        sort.dir,
-                    ),
-                },
-                _ => cmp_str_ci(a, b, sort.dir),
-            };
-            ord.then_with(|| a.cmp(b))
-        });
-
-        if names.is_empty() {
-            Notice::new(Tone::Neutral, "No spectra loaded.")
-                .layout(NoticeLayout::Centred)
-                .sizing(Sizing::Fill)
-                .show(ui);
-            return;
+        let mut rows: Vec<SpectrumInfoRow> = Vec::new();
+        for (name, spect) in &spectrum_manager.spectrum_registry {
+            let instrument = spect
+                .instrument
+                .as_ref()
+                .map_or_else(|| MISSING_VALUE.to_string(), |i| i.name.clone());
+            if let Some(fg) = spect.foreground.as_ref() {
+                rows.push(SpectrumInfoRow {
+                    key: SpectrumRowKey {
+                        name: name.clone(),
+                        is_background: false,
+                    },
+                    row_type: "Foreground",
+                    counts: fg.total_counts,
+                    live_time: fg.live_time,
+                    real_time: fg.real_time,
+                    calibrated: spect.calibrated,
+                    instrument: instrument.clone(),
+                    color: spect.color_foreground.to_egui(),
+                    show_in_plot: spect.show_in_plot,
+                    connection: spect.connection.clone(),
+                });
+            }
+            if let Some(bg) = spect.background.as_ref() {
+                rows.push(SpectrumInfoRow {
+                    key: SpectrumRowKey {
+                        name: name.clone(),
+                        is_background: true,
+                    },
+                    row_type: "Background",
+                    counts: bg.total_counts,
+                    live_time: bg.live_time,
+                    real_time: bg.real_time,
+                    calibrated: spect.calibrated,
+                    instrument,
+                    color: spect.color_background.to_egui(),
+                    show_in_plot: spect.show_in_plot,
+                    connection: spect.connection.clone(),
+                });
+            }
         }
+
+        sort_rows(&mut rows, Some(&self.sort), |a, b, col| {
+            let ord = match col {
+                c if *c == COL_SPECTRUM => cmp_str_ci(&a.key.name, &b.key.name, SortDir::Asc),
+                c if *c == COL_TYPE => cmp_str_ci(a.row_type, b.row_type, SortDir::Asc),
+                c if *c == COL_COUNTS => a.counts.cmp(&b.counts),
+                c if *c == COL_LIVE_TIME => {
+                    cmp_opt_f64(Some(a.live_time), Some(b.live_time), SortDir::Asc)
+                }
+                c if *c == COL_REAL_TIME => cmp_opt_f64(a.real_time, b.real_time, SortDir::Asc),
+                c if *c == COL_CALIBRATED => cmp_bool(a.calibrated, b.calibrated, SortDir::Asc),
+                c if *c == COL_INSTRUMENT => {
+                    cmp_str_ci(&a.instrument, &b.instrument, SortDir::Asc)
+                }
+                _ => std::cmp::Ordering::Equal,
+            };
+            ord.then_with(|| a.key.name.cmp(&b.key.name))
+                .then_with(|| a.key.is_background.cmp(&b.key.is_background))
+        });
 
         let mut toggle_vis: Option<(String, bool)> = None;
         let mut remove_spec: Option<String> = None;
@@ -157,133 +241,187 @@ impl SpectrumInfoTab {
         let mut disconnect_dev: Option<String> = None;
         let mut new_color: Option<(String, &'static str, Color32)> = None;
 
-        data_table(ui, "spectrum_info_table", None, |ui| {
-            ui.strong("");
-            self.sort.header(ui, SpectrumInfoCol::Spectrum, "Spectrum");
-            self.sort.header(ui, SpectrumInfoCol::Type, "Type");
-            self.sort.header(ui, SpectrumInfoCol::Counts, "Counts");
-            self.sort.header(ui, SpectrumInfoCol::LiveTime, "Live Time");
-            self.sort.header(ui, SpectrumInfoCol::RealTime, "Real Time");
-            self.sort
-                .header(ui, SpectrumInfoCol::Calibrated, "Calibrated");
-            self.sort
-                .header(ui, SpectrumInfoCol::Instrument, "Instrument");
-            ui.end_row();
+        let clicked_menu_key: std::cell::RefCell<Option<SpectrumRowKey>> =
+            std::cell::RefCell::new(None);
+        let clicked_color_key: std::cell::RefCell<Option<SpectrumRowKey>> =
+            std::cell::RefCell::new(None);
+        let menu_anchors: std::cell::RefCell<Vec<(SpectrumRowKey, egui::Response)>> =
+            std::cell::RefCell::new(Vec::new());
+        let color_anchors: std::cell::RefCell<Vec<(SpectrumRowKey, egui::Response)>> =
+            std::cell::RefCell::new(Vec::new());
 
-            for name in &names {
-                let Some(spect) = spectrum_manager.spectrum_registry.get(name) else {
-                    continue;
+        let source = SpectrumInfoSource(&rows);
+        let out = Table::<SpectrumRowKey>::new("Spectrum Info", spectrum_info_columns())
+            .select(SelectMode::None)
+            .striped(true)
+            .sort(Some(self.sort.clone()))
+            .empty("No spectra loaded.")
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                let Some(row) = rows.iter().find(|r| r.key == *key) else {
+                    return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
-                let instr_name = spect
-                    .instrument
-                    .as_ref()
-                    .map_or_else(|| MISSING_VALUE.to_string(), |i| i.name.clone());
-                let calibrated_str = if spect.calibrated { "True" } else { "False" };
-                let show_in_plot = spect.show_in_plot;
-                let connection = spect.connection.clone();
-
-                if let Some(fg) = spect.foreground.as_ref() {
-                    let mut fg_col = spect.color_foreground.to_egui();
-                    ui.horizontal(|ui| {
-                        if crate::gui::color_edit_popover(
-                            ui,
-                            (name.as_str(), "fg_color"),
-                            format!("{name} foreground color"),
-                            &mut fg_col,
-                            true,
-                        ) {
-                            new_color = Some((name.clone(), "foreground", fg_col));
-                        }
-                        ui.menu_button("...", |ui| {
-                            let vis_label = if show_in_plot { "Hide" } else { "Show" };
-                            if Button::new(vis_label)
-                                .variant(Variant::SECONDARY)
-                                .show(ui)
-                                .clicked()
-                            {
-                                toggle_vis = Some((name.clone(), !show_in_plot));
-                                ui.close();
-                            }
-                            if Button::new("Save to Library")
-                                .variant(Variant::PRIMARY)
-                                .show(ui)
-                                .clicked()
-                            {
-                                save_spec = Some(name.clone());
-                                ui.close();
-                            }
-                            crate::gui::widgets::Divider::horizontal().show(ui);
-                            if let Some(conn) = &connection
-                                && Button::new("Disconnect & Remove")
-                                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                                    .show(ui)
-                                    .clicked()
-                            {
-                                disconnect_dev = Some(conn.clone());
-                                ui.close();
-                            }
-                            if Button::new("Remove Spectrum")
-                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                                .show(ui)
-                                .clicked()
-                            {
-                                remove_spec = Some(name.clone());
-                                ui.close();
-                            }
-                        });
-                    });
-
-                    ui.label(name);
-                    ui.label("Foreground");
-                    ui.label(format_large_u64(fg.total_counts));
-                    ui.label(format_hms(fg.live_time));
-                    ui.label(
-                        fg.real_time
+                let color_label = format!(
+                    "{} {} color",
+                    row.key.name,
+                    if row.key.is_background {
+                        "background"
+                    } else {
+                        "foreground"
+                    }
+                );
+                let row_key_color = row.key.clone();
+                let row_key_menu = row.key.clone();
+                let clicked_color_ref = &clicked_color_key;
+                let color_anchors_ref = &color_anchors;
+                let clicked_menu_ref = &clicked_menu_key;
+                let menu_anchors_ref = &menu_anchors;
+                ListRow::new(row.key.name.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .cell(COL_TYPE, row.row_type)
+                    .cell(COL_COUNTS, format_large_u64(row.counts))
+                    .cell(COL_LIVE_TIME, format_hms(row.live_time))
+                    .cell(
+                        COL_REAL_TIME,
+                        row.real_time
                             .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
-                    );
-                    ui.label(calibrated_str);
-                    ui.label(&instr_name);
-                    ui.end_row();
-                }
-
-                if let Some(bg) = spect.background.as_ref() {
-                    let mut bg_col = spect.color_background.to_egui();
-                    ui.horizontal(|ui| {
-                        if crate::gui::color_edit_popover(
-                            ui,
-                            (name.as_str(), "bg_color"),
-                            format!("{name} background color"),
-                            &mut bg_col,
-                            true,
-                        ) {
-                            new_color = Some((name.clone(), "background", bg_col));
-                        }
-                        ui.menu_button("...", |ui| {
-                            if Button::new("Remove Background")
-                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                                .show(ui)
-                                .clicked()
-                            {
-                                clear_bkg = Some(name.clone());
-                                ui.close();
+                    )
+                    .cell(COL_CALIBRATED, if row.calibrated { "True" } else { "False" })
+                    .cell(COL_INSTRUMENT, row.instrument.clone())
+                    .cell_field(
+                        COL_COLOR,
+                        Swatch::new(color_label, color32_to_srgba(row.color)),
+                        move |out| {
+                            if out.clicked {
+                                *clicked_color_ref.borrow_mut() = Some(row_key_color.clone());
                             }
-                        });
-                    });
+                            color_anchors_ref
+                                .borrow_mut()
+                                .push((row_key_color, out.response));
+                        },
+                    )
+                    .cell_field(
+                        COL_ACTIONS,
+                        Button::new("...").variant(Variant::GHOST),
+                        move |resp| {
+                            if resp.clicked() {
+                                *clicked_menu_ref.borrow_mut() = Some(row_key_menu.clone());
+                            }
+                            menu_anchors_ref
+                                .borrow_mut()
+                                .push((row_key_menu, resp.response));
+                        },
+                    )
+            });
 
-                    ui.label(name);
-                    ui.label("Background");
-                    ui.label(format_large_u64(bg.total_counts));
-                    ui.label(format_hms(bg.live_time));
-                    ui.label(
-                        bg.real_time
-                            .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
-                    );
-                    ui.label(calibrated_str);
-                    ui.label(&instr_name);
-                    ui.end_row();
-                }
+        let clicked_menu_key = clicked_menu_key.into_inner();
+        let clicked_color_key = clicked_color_key.into_inner();
+        let menu_anchors = menu_anchors.into_inner();
+        let color_anchors = color_anchors.into_inner();
+
+        for event in out.events {
+            if let CollectionEvent::Column(ColumnEvent::Sort {
+                key, descending, ..
+            }) = event
+            {
+                self.sort = ColumnSort::new(key, descending);
             }
-        });
+        }
+
+        if let Some(key) = clicked_color_key {
+            self.open_color = if self.open_color.as_ref() == Some(&key) {
+                None
+            } else {
+                Some(key)
+            };
+        }
+        if let Some(key) = clicked_menu_key {
+            self.open_menu = if self.open_menu.as_ref() == Some(&key) {
+                None
+            } else {
+                Some(key)
+            };
+        }
+
+        if let Some(active_key) = self.open_color.clone() {
+            if let (Some(row), Some((_, anchor))) = (
+                rows.iter().find(|r| r.key == active_key),
+                color_anchors.iter().find(|(k, _)| *k == active_key),
+            ) {
+                let mut open = true;
+                let mut picked = PickedColor::rgb(color32_to_srgba(row.color));
+                let role = if row.key.is_background {
+                    "background"
+                } else {
+                    "foreground"
+                };
+                let label = format!("{} {role} color", row.key.name);
+                let out = ColorPopover::new(label, Bind::bound(&mut picked))
+                    .picker(|p| p.alpha(true))
+                    .anchor(anchor, Bind::bound(&mut open))
+                    .show(ui);
+                if !out.events.is_empty() {
+                    let updated = srgba_to_color32(picked.color);
+                    if updated != row.color {
+                        new_color = Some((row.key.name.clone(), role, updated));
+                    }
+                }
+                if !open {
+                    self.open_color = None;
+                }
+            } else {
+                self.open_color = None;
+            }
+        }
+
+        if let Some(active_key) = self.open_menu.clone() {
+            if let (Some(row), Some((_, anchor))) = (
+                rows.iter().find(|r| r.key == active_key),
+                menu_anchors.iter().find(|(k, _)| *k == active_key),
+            ) {
+                let mut open = true;
+                let mut ran_action = false;
+                Popover::new("Spectrum Actions", Bind::bound(&mut open))
+                    .opened_by(anchor)
+                    .show(ui, |ui, _| {
+                        Menu::inline("Spectrum Actions").show(ui, |ui, _| {
+                            if row.key.is_background {
+                                if MenuItem::new("Remove Background").show(ui).ran {
+                                    clear_bkg = Some(row.key.name.clone());
+                                    ran_action = true;
+                                }
+                            } else {
+                                let vis_label = if row.show_in_plot { "Hide" } else { "Show" };
+                                if MenuItem::new(vis_label).show(ui).ran {
+                                    toggle_vis = Some((row.key.name.clone(), !row.show_in_plot));
+                                    ran_action = true;
+                                }
+                                if MenuItem::new("Save to Library").show(ui).ran {
+                                    save_spec = Some(row.key.name.clone());
+                                    ran_action = true;
+                                }
+                                Divider::horizontal().show(ui);
+                                if let Some(conn) = &row.connection
+                                    && MenuItem::new("Disconnect && Remove").show(ui).ran
+                                {
+                                    disconnect_dev = Some(conn.clone());
+                                    ran_action = true;
+                                }
+                                if MenuItem::new("Remove Spectrum").show(ui).ran {
+                                    remove_spec = Some(row.key.name.clone());
+                                    ran_action = true;
+                                }
+                            }
+                        });
+                    });
+                if !open || ran_action {
+                    self.open_menu = None;
+                }
+            } else {
+                self.open_menu = None;
+            }
+        }
 
         if let Some((name, visible)) = toggle_vis {
             self.gui_actions

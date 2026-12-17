@@ -1,26 +1,174 @@
 //! Sortable table renderers for the five [`DataLibraryWindow`] tabs (spectra,
 //! spectrograms, ROIs, unique instruments, and generic instruments).
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use craft_theme::{
-    Variant,
-    variant::{Emphasis, Tone},
+use craft_behavior::{
+    ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource, Mixed, Selection, SelectionChange,
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
-use craft_ui_widgets::buttons::Button;
+use craft_ui_contract::contract::{
+    Bind, CollectionEvent, ColumnEvent, ColumnKind, ColumnSort, ColumnSpec, Props as _, SelectMode,
+    ShowCollection as _, ToggleColumn,
+};
 use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
+use craft_ui_widgets::table::{Table, sort_rows};
 use eframe::egui;
 
 use luracs_core::FileIndex;
 
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
-use crate::gui::widgets::table_sort::{cmp_bool, cmp_opt_f64, cmp_opt_i64, cmp_str_ci};
+use crate::gui::widgets::form_grid::MISSING_VALUE;
+use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_opt_i64, cmp_str_ci};
 
 use super::{
     DataLibraryWindow, GenericInstrCol, RoiLibCol, SpectrogramLibCol, SpectrumLibCol,
     UniqueInstrCol, format_duration,
 };
+
+const COL_SELECT: ColumnKey = ColumnKey::new("select");
+const COL_NAME: ColumnKey = ColumnKey::new("name");
+const COL_MODEL: ColumnKey = ColumnKey::new("model");
+const COL_DATE: ColumnKey = ColumnKey::new("date");
+const COL_START_DATE: ColumnKey = ColumnKey::new("start_date");
+const COL_END_DATE: ColumnKey = ColumnKey::new("end_date");
+const COL_DURATION: ColumnKey = ColumnKey::new("duration");
+const COL_LIVE_TIME: ColumnKey = ColumnKey::new("live_time");
+const COL_BACKGROUND: ColumnKey = ColumnKey::new("background");
+const COL_ROIS: ColumnKey = ColumnKey::new("rois");
+const COL_REGIONS: ColumnKey = ColumnKey::new("regions");
+const COL_INSTRUMENT: ColumnKey = ColumnKey::new("instrument");
+const COL_CALIBRATION: ColumnKey = ColumnKey::new("calibration");
+const COL_RESOLUTION: ColumnKey = ColumnKey::new("resolution");
+const COL_EFFICIENCY: ColumnKey = ColumnKey::new("efficiency");
+
+fn select_all_header_checkbox(selected_count: usize, total_count: usize) -> Checkbox<'static> {
+    let all_selected = total_count > 0 && selected_count >= total_count;
+    let state = if total_count == 0 || selected_count == 0 {
+        Mixed::Same(false)
+    } else if all_selected {
+        Mixed::Same(true)
+    } else {
+        Mixed::Mixed
+    };
+    let label = if all_selected {
+        "Deselect all"
+    } else {
+        "Select all"
+    };
+    Checkbox::new(Bind::given(state))
+        .enabled(total_count > 0)
+        .tooltip(label)
+        .description(label)
+}
+
+fn select_column() -> ColumnSpec {
+    ColumnSpec::new(COL_SELECT, "Select", ColumnWidth::Controls(1.5))
+        .kind(ColumnKind::Toggle(ToggleColumn::sweepable()))
+}
+
+fn to_column_sort<C: Copy>(sort: SortState<C>, key_of: impl Fn(C) -> ColumnKey) -> ColumnSort {
+    ColumnSort::new(key_of(sort.column), sort.dir == SortDir::Desc)
+}
+
+fn apply_column_sort<C: Copy>(
+    sort: &mut SortState<C>,
+    key: &ColumnKey,
+    descending: bool,
+    from_key: impl Fn(&ColumnKey) -> Option<C>,
+) {
+    if let Some(col) = from_key(key) {
+        sort.column = col;
+        sort.dir = if descending { SortDir::Desc } else { SortDir::Asc };
+    }
+}
+
+fn apply_selection_events<K: Clone + Ord>(
+    events: &[CollectionEvent<K, craft_ui_widgets::list::RowEvent>],
+    selected: &mut BTreeSet<K>,
+) -> Option<K> {
+    let mut activated = None;
+    for event in events {
+        match event {
+            CollectionEvent::Toggle(EditEvent::Commit { after: toggle, .. })
+                if toggle.column == COL_SELECT =>
+            {
+                if toggle.on {
+                    selected.insert(toggle.key.clone());
+                } else {
+                    selected.remove(&toggle.key);
+                }
+            }
+            CollectionEvent::Selection {
+                change: SelectionChange::Set(keys),
+                ..
+            } => {
+                for key in keys {
+                    if !selected.remove(key) {
+                        selected.insert(key.clone());
+                    }
+                }
+            }
+            CollectionEvent::Selection {
+                change: SelectionChange::Toggle(key),
+                ..
+            }
+            | CollectionEvent::Picked { key, .. } => {
+                if !selected.remove(key) {
+                    selected.insert(key.clone());
+                }
+            }
+            CollectionEvent::Activate(key) => {
+                activated = Some(key.clone());
+            }
+            _ => {}
+        }
+    }
+    activated
+}
+
+struct KeyedSource<'a, K, F> {
+    keys: &'a [K],
+    selected: &'a BTreeSet<K>,
+    label_at: F,
+}
+
+impl<'a, K: Clone + Eq + Ord, F: Fn(usize) -> &'a str> DisplayOrder<K> for KeyedSource<'a, K, F> {
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn key(&self, at: usize) -> K {
+        self.keys[at].clone()
+    }
+
+    fn index_of(&self, key: &K) -> Option<usize> {
+        self.keys.iter().position(|k| k == key)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        (at < self.keys.len()).then(|| std::borrow::Cow::Borrowed((self.label_at)(at)))
+    }
+}
+
+impl<'a, K: Clone + Eq + Ord, F: Fn(usize) -> &'a str> ItemSource<K> for KeyedSource<'a, K, F> {
+    fn toggled(&self, at: usize, column: &ColumnKey) -> bool {
+        *column == COL_SELECT && self.selected.contains(&self.keys[at])
+    }
+}
+
+fn selection_from_set<K: Clone + Eq + Ord + std::hash::Hash>(
+    keys: &[K],
+    selected: &BTreeSet<K>,
+) -> Selection<K> {
+    let items: Vec<K> = keys
+        .iter()
+        .filter(|k| selected.contains(*k))
+        .cloned()
+        .collect();
+    let lead = items.last().cloned();
+    Selection::new(items, lead.clone(), lead)
+}
 
 impl DataLibraryWindow {
     pub(super) fn render_generic_instruments_tab(
@@ -34,91 +182,125 @@ impl DataLibraryWindow {
             .filter_map(|(k, v)| v.as_generic().map(|g| (k, g)))
             .collect();
 
-        let sort = self.generic_instr_sort;
-        items.sort_by(|(ka, a), (kb, b)| {
-            let ord = match sort.column {
-                GenericInstrCol::Model => cmp_str_ci(&a.model, &b.model, sort.dir),
-                GenericInstrCol::Resolution => cmp_bool(
+        let col_sort = to_column_sort(self.generic_instr_sort, |c| match c {
+            GenericInstrCol::Model => COL_MODEL,
+            GenericInstrCol::Resolution => COL_RESOLUTION,
+            GenericInstrCol::Efficiency => COL_EFFICIENCY,
+        });
+        sort_rows(&mut items, Some(&col_sort), |(ka, a), (kb, b), col| {
+            let ord = match col {
+                c if *c == COL_MODEL => cmp_str_ci(&a.model, &b.model, SortDir::Asc),
+                c if *c == COL_RESOLUTION => cmp_bool(
                     a.resolution_fn.is_some(),
                     b.resolution_fn.is_some(),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
-                GenericInstrCol::Efficiency => cmp_bool(
+                c if *c == COL_EFFICIENCY => cmp_bool(
                     a.int_efficiency_fn.is_some(),
                     b.int_efficiency_fn.is_some(),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
+                _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| ka.cmp(kb))
         });
 
-        let selected_count = items
+        let keys: Vec<String> = items.iter().map(|(k, _)| (*k).clone()).collect();
+        let selected_count = keys
             .iter()
-            .filter(|(k, _)| self.selected_generic_instruments.contains(*k))
+            .filter(|k| self.selected_generic_instruments.contains(*k))
             .count();
 
-        data_table(ui, "generic_instruments_grid", None, |ui| {
-            // Header
-            if let Some(select_all) = select_all_checkbox(ui, selected_count, items.len()) {
-                if select_all {
-                    self.selected_generic_instruments
-                        .extend(items.iter().map(|(k, _)| (*k).clone()));
-                } else {
-                    self.selected_generic_instruments.clear();
-                }
-            }
-            self.generic_instr_sort
-                .header(ui, GenericInstrCol::Model, "Model");
-            self.generic_instr_sort
-                .header(ui, GenericInstrCol::Resolution, "Resolution");
-            self.generic_instr_sort
-                .header(ui, GenericInstrCol::Efficiency, "Efficiency");
-            ui.end_row();
+        let columns = vec![
+            select_column(),
+            ColumnSpec::new(COL_MODEL, "Model", ColumnWidth::Content)
+                .at_least(120.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(4.0))
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(4.0))
+                .sortable()
+                .resizable(),
+        ];
 
-            // Rows
-            for &(key, g) in &items {
+        let mut select_all_action: Option<bool> = None;
+        let mut selection = selection_from_set(&keys, &self.selected_generic_instruments);
+        let source = KeyedSource {
+            keys: &keys,
+            selected: &self.selected_generic_instruments,
+            label_at: |at: usize| items[at].1.model.as_str(),
+        };
+
+        let out = Table::<String>::new("Generic Instruments", columns)
+            .select(SelectMode::Multi)
+            .striped(true)
+            .sort(Some(col_sort))
+            .empty("No generic instruments.")
+            .selection(Bind::bound(&mut selection))
+            .header_field(
+                COL_SELECT,
+                select_all_header_checkbox(selected_count, items.len()),
+                |resp| {
+                    if let Some(&v) = resp.value() {
+                        select_all_action = Some(v);
+                    }
+                },
+            )
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                let Some((_, g)) = items.iter().find(|(k, _)| *k == key) else {
+                    return ListRow::new("").cells(icx.cells()).state(row_state);
+                };
                 let is_sel = self.selected_generic_instruments.contains(key);
-                let mut row_sel = is_sel;
-                if Checkbox::new(Bind::bound(&mut row_sel))
-                    .show(ui)
-                    .value()
-                    .is_some()
-                {
-                    if row_sel {
-                        self.selected_generic_instruments.insert(key.clone());
-                    } else {
-                        self.selected_generic_instruments.remove(key);
-                    }
-                }
+                ListRow::new(g.model.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .toggle(ToggleCell::check(
+                        COL_SELECT,
+                        ToggleState::of(is_sel),
+                        format!("Select {}", g.model),
+                    ))
+                    .cell(
+                        COL_RESOLUTION,
+                        if g.resolution_fn.is_some() {
+                            "Yes"
+                        } else {
+                            "No"
+                        },
+                    )
+                    .cell(
+                        COL_EFFICIENCY,
+                        if g.int_efficiency_fn.is_some() {
+                            "Yes"
+                        } else {
+                            "No"
+                        },
+                    )
+            });
 
-                let label_resp = Button::new(g.model.clone())
-                    .variant(if is_sel {
-                        Variant::look(Emphasis::Soft, Tone::Accent)
-                    } else {
-                        Variant::GHOST
-                    })
-                    .show(ui);
-                if label_resp.clicked() {
-                    if is_sel {
-                        self.selected_generic_instruments.remove(key);
-                    } else {
-                        self.selected_generic_instruments.insert(key.clone());
-                    }
-                }
-
-                ui.label(if g.resolution_fn.is_some() {
-                    "Yes"
-                } else {
-                    "No"
-                });
-                ui.label(if g.int_efficiency_fn.is_some() {
-                    "Yes"
-                } else {
-                    "No"
-                });
-                ui.end_row();
+        if let Some(select_all) = select_all_action {
+            if select_all {
+                self.selected_generic_instruments.extend(keys);
+            } else {
+                self.selected_generic_instruments.clear();
             }
-        });
+        }
+        for event in &out.events {
+            if let CollectionEvent::Column(ColumnEvent::Sort {
+                key, descending, ..
+            }) = event
+            {
+                apply_column_sort(&mut self.generic_instr_sort, key, *descending, |k| match k {
+                    c if *c == COL_MODEL => Some(GenericInstrCol::Model),
+                    c if *c == COL_RESOLUTION => Some(GenericInstrCol::Resolution),
+                    c if *c == COL_EFFICIENCY => Some(GenericInstrCol::Efficiency),
+                    _ => None,
+                });
+            }
+        }
+        apply_selection_events(&out.events, &mut self.selected_generic_instruments);
     }
 
     pub(super) fn render_roi_tab(
@@ -160,79 +342,105 @@ impl DataLibraryWindow {
             })
             .collect();
 
-        let sort = self.roi_sort;
-        rows.sort_by(|a, b| {
-            let ord = match sort.column {
-                RoiLibCol::Name => cmp_str_ci(&a.name, &b.name, sort.dir),
-                RoiLibCol::Rois => sort.dir.apply(a.rois_count.cmp(&b.rois_count)),
-                RoiLibCol::Regions => cmp_str_ci(&a.regions, &b.regions, sort.dir),
+        let col_sort = to_column_sort(self.roi_sort, |c| match c {
+            RoiLibCol::Name => COL_NAME,
+            RoiLibCol::Rois => COL_ROIS,
+            RoiLibCol::Regions => COL_REGIONS,
+        });
+        sort_rows(&mut rows, Some(&col_sort), |a, b, col| {
+            let ord = match col {
+                c if *c == COL_NAME => cmp_str_ci(&a.name, &b.name, SortDir::Asc),
+                c if *c == COL_ROIS => a.rois_count.cmp(&b.rois_count),
+                c if *c == COL_REGIONS => cmp_str_ci(&a.regions, &b.regions, SortDir::Asc),
+                _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| a.name.cmp(&b.name))
                 .then_with(|| a.path.cmp(&b.path))
         });
 
-        let selected_count = rows
+        let keys: Vec<PathBuf> = rows.iter().map(|r| r.path.clone()).collect();
+        let selected_count = keys
             .iter()
-            .filter(|r| self.selected_rois.contains(&r.path))
+            .filter(|k| self.selected_rois.contains(*k))
             .count();
 
-        let mut double_clicked_path = None;
+        let columns = vec![
+            select_column(),
+            ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
+                .at_least(100.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(3.0))
+                .numeric()
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_REGIONS, "Regions", ColumnWidth::fill_at_least(1.0, 140.0))
+                .sortable()
+                .resizable(),
+        ];
 
-        data_table(ui, "roi_lib_grid", None, |ui| {
-            // Header
-            if let Some(select_all) = select_all_checkbox(ui, selected_count, rows.len()) {
-                if select_all {
-                    self.selected_rois
-                        .extend(rows.iter().map(|r| r.path.clone()));
-                } else {
-                    self.selected_rois.clear();
-                }
-            }
-            self.roi_sort.header(ui, RoiLibCol::Name, "Name");
-            self.roi_sort.header(ui, RoiLibCol::Rois, "ROIs");
-            self.roi_sort.header(ui, RoiLibCol::Regions, "Regions");
-            ui.end_row();
+        let mut select_all_action: Option<bool> = None;
+        let mut selection = selection_from_set(&keys, &self.selected_rois);
+        let source = KeyedSource {
+            keys: &keys,
+            selected: &self.selected_rois,
+            label_at: |at: usize| rows[at].name.as_str(),
+        };
 
-            // Rows
-            for row in &rows {
-                let is_sel = self.selected_rois.contains(&row.path);
-                let mut row_sel = is_sel;
-                if Checkbox::new(Bind::bound(&mut row_sel))
-                    .show(ui)
-                    .value()
-                    .is_some()
-                {
-                    if row_sel {
-                        self.selected_rois.insert(row.path.clone());
-                    } else {
-                        self.selected_rois.remove(&row.path);
+        let out = Table::<PathBuf>::new("ROI Library", columns)
+            .select(SelectMode::Multi)
+            .striped(true)
+            .sort(Some(col_sort))
+            .empty("No ROI files.")
+            .selection(Bind::bound(&mut selection))
+            .header_field(
+                COL_SELECT,
+                select_all_header_checkbox(selected_count, rows.len()),
+                |resp| {
+                    if let Some(&v) = resp.value() {
+                        select_all_action = Some(v);
                     }
-                }
+                },
+            )
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                let Some(row) = rows.iter().find(|r| r.path == *key) else {
+                    return ListRow::new("").cells(icx.cells()).state(row_state);
+                };
+                let is_sel = self.selected_rois.contains(key);
+                ListRow::new(row.name.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .toggle(ToggleCell::check(
+                        COL_SELECT,
+                        ToggleState::of(is_sel),
+                        format!("Select {}", row.name),
+                    ))
+                    .cell(COL_ROIS, row.rois_count.to_string())
+                    .cell(COL_REGIONS, row.regions.clone())
+            });
 
-                let label_resp = Button::new(row.name.clone())
-                    .variant(if is_sel {
-                        Variant::look(Emphasis::Soft, Tone::Accent)
-                    } else {
-                        Variant::GHOST
-                    })
-                    .show(ui);
-                if label_resp.double_clicked() {
-                    double_clicked_path = Some(row.path.clone());
-                } else if label_resp.clicked() {
-                    if is_sel {
-                        self.selected_rois.remove(&row.path);
-                    } else {
-                        self.selected_rois.insert(row.path.clone());
-                    }
-                }
-
-                ui.label(row.rois_count.to_string());
-                ui.label(&row.regions);
-                ui.end_row();
+        if let Some(select_all) = select_all_action {
+            if select_all {
+                self.selected_rois.extend(keys);
+            } else {
+                self.selected_rois.clear();
             }
-        });
-
-        double_clicked_path
+        }
+        for event in &out.events {
+            if let CollectionEvent::Column(ColumnEvent::Sort {
+                key, descending, ..
+            }) = event
+            {
+                apply_column_sort(&mut self.roi_sort, key, *descending, |k| match k {
+                    c if *c == COL_NAME => Some(RoiLibCol::Name),
+                    c if *c == COL_ROIS => Some(RoiLibCol::Rois),
+                    c if *c == COL_REGIONS => Some(RoiLibCol::Regions),
+                    _ => None,
+                });
+            }
+        }
+        apply_selection_events(&out.events, &mut self.selected_rois)
     }
 
     pub(super) fn render_spectrogram_tab(
@@ -300,90 +508,122 @@ impl DataLibraryWindow {
             })
             .collect();
 
-        let sort = self.spectrogram_sort;
-        rows.sort_by(|a, b| {
-            let ord = match sort.column {
-                SpectrogramLibCol::Name => cmp_str_ci(&a.name, &b.name, sort.dir),
-                SpectrogramLibCol::StartDate => cmp_opt_i64(a.start_ts, b.start_ts, sort.dir),
-                SpectrogramLibCol::EndDate => cmp_opt_i64(a.end_ts, b.end_ts, sort.dir),
-                SpectrogramLibCol::Duration => cmp_opt_f64(a.duration_s, b.duration_s, sort.dir),
-                SpectrogramLibCol::Instrument => cmp_str_ci(&a.instr, &b.instr, sort.dir),
+        let col_sort = to_column_sort(self.spectrogram_sort, |c| match c {
+            SpectrogramLibCol::Name => COL_NAME,
+            SpectrogramLibCol::StartDate => COL_START_DATE,
+            SpectrogramLibCol::EndDate => COL_END_DATE,
+            SpectrogramLibCol::Duration => COL_DURATION,
+            SpectrogramLibCol::Instrument => COL_INSTRUMENT,
+        });
+        sort_rows(&mut rows, Some(&col_sort), |a, b, col| {
+            let ord = match col {
+                c if *c == COL_NAME => cmp_str_ci(&a.name, &b.name, SortDir::Asc),
+                c if *c == COL_START_DATE => cmp_opt_i64(a.start_ts, b.start_ts, SortDir::Asc),
+                c if *c == COL_END_DATE => cmp_opt_i64(a.end_ts, b.end_ts, SortDir::Asc),
+                c if *c == COL_DURATION => cmp_opt_f64(a.duration_s, b.duration_s, SortDir::Asc),
+                c if *c == COL_INSTRUMENT => cmp_str_ci(&a.instr, &b.instr, SortDir::Asc),
+                _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| a.name.cmp(&b.name))
                 .then_with(|| a.path.cmp(&b.path))
         });
 
-        let selected_count = rows
+        let keys: Vec<PathBuf> = rows.iter().map(|r| r.path.clone()).collect();
+        let selected_count = keys
             .iter()
-            .filter(|r| self.selected_spectrograms.contains(&r.path))
+            .filter(|k| self.selected_spectrograms.contains(*k))
             .count();
 
-        let mut double_clicked_path = None;
+        let columns = vec![
+            select_column(),
+            ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
+                .at_least(100.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_START_DATE, "Start Date", ColumnWidth::Content)
+                .at_least(110.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_END_DATE, "End Date", ColumnWidth::Content)
+                .at_least(110.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_DURATION, "Duration", ColumnWidth::Controls(4.0))
+                .numeric()
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
+                .at_least(90.0)
+                .sortable()
+                .resizable(),
+        ];
 
-        data_table(ui, "spectrogram_lib_grid", None, |ui| {
-            // Header
-            if let Some(select_all) = select_all_checkbox(ui, selected_count, rows.len()) {
-                if select_all {
-                    self.selected_spectrograms
-                        .extend(rows.iter().map(|r| r.path.clone()));
-                } else {
-                    self.selected_spectrograms.clear();
-                }
-            }
-            self.spectrogram_sort
-                .header(ui, SpectrogramLibCol::Name, "Name");
-            self.spectrogram_sort
-                .header(ui, SpectrogramLibCol::StartDate, "Start Date");
-            self.spectrogram_sort
-                .header(ui, SpectrogramLibCol::EndDate, "End Date");
-            self.spectrogram_sort
-                .header(ui, SpectrogramLibCol::Duration, "Duration");
-            self.spectrogram_sort
-                .header(ui, SpectrogramLibCol::Instrument, "Instrument");
-            ui.end_row();
+        let mut select_all_action: Option<bool> = None;
+        let mut selection = selection_from_set(&keys, &self.selected_spectrograms);
+        let source = KeyedSource {
+            keys: &keys,
+            selected: &self.selected_spectrograms,
+            label_at: |at: usize| rows[at].name.as_str(),
+        };
 
-            // Rows
-            for row in &rows {
-                let is_sel = self.selected_spectrograms.contains(&row.path);
-                let mut row_sel = is_sel;
-                if Checkbox::new(Bind::bound(&mut row_sel))
-                    .show(ui)
-                    .value()
-                    .is_some()
-                {
-                    if row_sel {
-                        self.selected_spectrograms.insert(row.path.clone());
-                    } else {
-                        self.selected_spectrograms.remove(&row.path);
+        let out = Table::<PathBuf>::new("Spectrogram Library", columns)
+            .select(SelectMode::Multi)
+            .striped(true)
+            .sort(Some(col_sort))
+            .empty("No spectrograms.")
+            .selection(Bind::bound(&mut selection))
+            .header_field(
+                COL_SELECT,
+                select_all_header_checkbox(selected_count, rows.len()),
+                |resp| {
+                    if let Some(&v) = resp.value() {
+                        select_all_action = Some(v);
                     }
-                }
+                },
+            )
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                let Some(row) = rows.iter().find(|r| r.path == *key) else {
+                    return ListRow::new("").cells(icx.cells()).state(row_state);
+                };
+                let is_sel = self.selected_spectrograms.contains(key);
+                ListRow::new(row.name.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .toggle(ToggleCell::check(
+                        COL_SELECT,
+                        ToggleState::of(is_sel),
+                        format!("Select {}", row.name),
+                    ))
+                    .cell(COL_START_DATE, row.start_label.clone())
+                    .cell(COL_END_DATE, row.end_label.clone())
+                    .cell(COL_DURATION, row.duration_label.clone())
+                    .cell(COL_INSTRUMENT, row.instr.clone())
+            });
 
-                let label_resp = Button::new(row.name.clone())
-                    .variant(if is_sel {
-                        Variant::look(Emphasis::Soft, Tone::Accent)
-                    } else {
-                        Variant::GHOST
-                    })
-                    .show(ui);
-                if label_resp.double_clicked() {
-                    double_clicked_path = Some(row.path.clone());
-                } else if label_resp.clicked() {
-                    if is_sel {
-                        self.selected_spectrograms.remove(&row.path);
-                    } else {
-                        self.selected_spectrograms.insert(row.path.clone());
-                    }
-                }
-
-                ui.label(&row.start_label);
-                ui.label(&row.end_label);
-                ui.label(&row.duration_label);
-                ui.label(&row.instr);
-                ui.end_row();
+        if let Some(select_all) = select_all_action {
+            if select_all {
+                self.selected_spectrograms.extend(keys);
+            } else {
+                self.selected_spectrograms.clear();
             }
-        });
-
-        double_clicked_path
+        }
+        for event in &out.events {
+            if let CollectionEvent::Column(ColumnEvent::Sort {
+                key, descending, ..
+            }) = event
+            {
+                apply_column_sort(&mut self.spectrogram_sort, key, *descending, |k| match k {
+                    c if *c == COL_NAME => Some(SpectrogramLibCol::Name),
+                    c if *c == COL_START_DATE => Some(SpectrogramLibCol::StartDate),
+                    c if *c == COL_END_DATE => Some(SpectrogramLibCol::EndDate),
+                    c if *c == COL_DURATION => Some(SpectrogramLibCol::Duration),
+                    c if *c == COL_INSTRUMENT => Some(SpectrogramLibCol::Instrument),
+                    _ => None,
+                });
+            }
+        }
+        apply_selection_events(&out.events, &mut self.selected_spectrograms)
     }
 
     pub(super) fn render_spectrum_tab(
@@ -452,91 +692,131 @@ impl DataLibraryWindow {
             })
             .collect();
 
-        let sort = self.spectrum_sort;
-        rows.sort_by(|a, b| {
-            let ord = match sort.column {
-                SpectrumLibCol::Name => cmp_str_ci(&a.name, &b.name, sort.dir),
-                SpectrumLibCol::Date => cmp_opt_i64(a.date_ts, b.date_ts, sort.dir),
-                SpectrumLibCol::LiveTime => cmp_opt_f64(a.live_time_s, b.live_time_s, sort.dir),
-                SpectrumLibCol::Background => cmp_bool(a.has_bg, b.has_bg, sort.dir),
-                SpectrumLibCol::Rois => sort.dir.apply(a.rois_count.cmp(&b.rois_count)),
-                SpectrumLibCol::Instrument => cmp_str_ci(&a.instr, &b.instr, sort.dir),
+        let col_sort = to_column_sort(self.spectrum_sort, |c| match c {
+            SpectrumLibCol::Name => COL_NAME,
+            SpectrumLibCol::Date => COL_DATE,
+            SpectrumLibCol::LiveTime => COL_LIVE_TIME,
+            SpectrumLibCol::Background => COL_BACKGROUND,
+            SpectrumLibCol::Rois => COL_ROIS,
+            SpectrumLibCol::Instrument => COL_INSTRUMENT,
+        });
+        sort_rows(&mut rows, Some(&col_sort), |a, b, col| {
+            let ord = match col {
+                c if *c == COL_NAME => cmp_str_ci(&a.name, &b.name, SortDir::Asc),
+                c if *c == COL_DATE => cmp_opt_i64(a.date_ts, b.date_ts, SortDir::Asc),
+                c if *c == COL_LIVE_TIME => {
+                    cmp_opt_f64(a.live_time_s, b.live_time_s, SortDir::Asc)
+                }
+                c if *c == COL_BACKGROUND => cmp_bool(a.has_bg, b.has_bg, SortDir::Asc),
+                c if *c == COL_ROIS => a.rois_count.cmp(&b.rois_count),
+                c if *c == COL_INSTRUMENT => cmp_str_ci(&a.instr, &b.instr, SortDir::Asc),
+                _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| a.name.cmp(&b.name))
                 .then_with(|| a.path.cmp(&b.path))
         });
 
-        let selected_count = rows
+        let keys: Vec<PathBuf> = rows.iter().map(|r| r.path.clone()).collect();
+        let selected_count = keys
             .iter()
-            .filter(|r| self.selected_spectrums.contains(&r.path))
+            .filter(|k| self.selected_spectrums.contains(*k))
             .count();
 
-        let mut double_clicked_path = None;
+        let columns = vec![
+            select_column(),
+            ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
+                .at_least(100.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_DATE, "Date", ColumnWidth::Content)
+                .at_least(110.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(4.0))
+                .numeric()
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_BACKGROUND, "Background", ColumnWidth::Controls(4.0))
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(3.0))
+                .numeric()
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
+                .at_least(90.0)
+                .sortable()
+                .resizable(),
+        ];
 
-        data_table(ui, "spectrum_lib_grid", None, |ui| {
-            // Header
-            if let Some(select_all) = select_all_checkbox(ui, selected_count, rows.len()) {
-                if select_all {
-                    self.selected_spectrums
-                        .extend(rows.iter().map(|r| r.path.clone()));
-                } else {
-                    self.selected_spectrums.clear();
-                }
-            }
-            self.spectrum_sort.header(ui, SpectrumLibCol::Name, "Name");
-            self.spectrum_sort.header(ui, SpectrumLibCol::Date, "Date");
-            self.spectrum_sort
-                .header(ui, SpectrumLibCol::LiveTime, "Live Time");
-            self.spectrum_sort
-                .header(ui, SpectrumLibCol::Background, "Background");
-            self.spectrum_sort.header(ui, SpectrumLibCol::Rois, "ROIs");
-            self.spectrum_sort
-                .header(ui, SpectrumLibCol::Instrument, "Instrument");
-            ui.end_row();
+        let mut select_all_action: Option<bool> = None;
+        let mut selection = selection_from_set(&keys, &self.selected_spectrums);
+        let source = KeyedSource {
+            keys: &keys,
+            selected: &self.selected_spectrums,
+            label_at: |at: usize| rows[at].name.as_str(),
+        };
 
-            // Rows
-            for row in &rows {
-                let is_sel = self.selected_spectrums.contains(&row.path);
-                let mut row_sel = is_sel;
-                if Checkbox::new(Bind::bound(&mut row_sel))
-                    .show(ui)
-                    .value()
-                    .is_some()
-                {
-                    if row_sel {
-                        self.selected_spectrums.insert(row.path.clone());
-                    } else {
-                        self.selected_spectrums.remove(&row.path);
+        let out = Table::<PathBuf>::new("Spectrum Library", columns)
+            .select(SelectMode::Multi)
+            .striped(true)
+            .sort(Some(col_sort))
+            .empty("No spectra.")
+            .selection(Bind::bound(&mut selection))
+            .header_field(
+                COL_SELECT,
+                select_all_header_checkbox(selected_count, rows.len()),
+                |resp| {
+                    if let Some(&v) = resp.value() {
+                        select_all_action = Some(v);
                     }
-                }
+                },
+            )
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                let Some(row) = rows.iter().find(|r| r.path == *key) else {
+                    return ListRow::new("").cells(icx.cells()).state(row_state);
+                };
+                let is_sel = self.selected_spectrums.contains(key);
+                ListRow::new(row.name.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .toggle(ToggleCell::check(
+                        COL_SELECT,
+                        ToggleState::of(is_sel),
+                        format!("Select {}", row.name),
+                    ))
+                    .cell(COL_DATE, row.date_label.clone())
+                    .cell(COL_LIVE_TIME, row.live_time_label.clone())
+                    .cell(COL_BACKGROUND, if row.has_bg { "Yes" } else { "No" })
+                    .cell(COL_ROIS, row.rois_count.to_string())
+                    .cell(COL_INSTRUMENT, row.instr.clone())
+            });
 
-                let label_resp = Button::new(row.name.clone())
-                    .variant(if is_sel {
-                        Variant::look(Emphasis::Soft, Tone::Accent)
-                    } else {
-                        Variant::GHOST
-                    })
-                    .show(ui);
-                if label_resp.double_clicked() {
-                    double_clicked_path = Some(row.path.clone());
-                } else if label_resp.clicked() {
-                    if is_sel {
-                        self.selected_spectrums.remove(&row.path);
-                    } else {
-                        self.selected_spectrums.insert(row.path.clone());
-                    }
-                }
-
-                ui.label(&row.date_label);
-                ui.label(&row.live_time_label);
-                ui.label(if row.has_bg { "Yes" } else { "No" });
-                ui.label(row.rois_count.to_string());
-                ui.label(&row.instr);
-                ui.end_row();
+        if let Some(select_all) = select_all_action {
+            if select_all {
+                self.selected_spectrums.extend(keys);
+            } else {
+                self.selected_spectrums.clear();
             }
-        });
-
-        double_clicked_path
+        }
+        for event in &out.events {
+            if let CollectionEvent::Column(ColumnEvent::Sort {
+                key, descending, ..
+            }) = event
+            {
+                apply_column_sort(&mut self.spectrum_sort, key, *descending, |k| match k {
+                    c if *c == COL_NAME => Some(SpectrumLibCol::Name),
+                    c if *c == COL_DATE => Some(SpectrumLibCol::Date),
+                    c if *c == COL_LIVE_TIME => Some(SpectrumLibCol::LiveTime),
+                    c if *c == COL_BACKGROUND => Some(SpectrumLibCol::Background),
+                    c if *c == COL_ROIS => Some(SpectrumLibCol::Rois),
+                    c if *c == COL_INSTRUMENT => Some(SpectrumLibCol::Instrument),
+                    _ => None,
+                });
+            }
+        }
+        apply_selection_events(&out.events, &mut self.selected_spectrums)
     }
 
     pub(super) fn render_unique_instruments_tab(
@@ -550,106 +830,150 @@ impl DataLibraryWindow {
             .filter_map(|(k, v)| v.as_unique().map(|u| (k, u)))
             .collect();
 
-        let sort = self.unique_instr_sort;
-        items.sort_by(|(ka, a), (kb, b)| {
-            let ord = match sort.column {
-                UniqueInstrCol::Name => cmp_str_ci(&a.name, &b.name, sort.dir),
-                UniqueInstrCol::Model => cmp_str_ci(&a.generic.model, &b.generic.model, sort.dir),
-                UniqueInstrCol::Calibration => cmp_bool(
+        let col_sort = to_column_sort(self.unique_instr_sort, |c| match c {
+            UniqueInstrCol::Name => COL_NAME,
+            UniqueInstrCol::Model => COL_MODEL,
+            UniqueInstrCol::Calibration => COL_CALIBRATION,
+            UniqueInstrCol::Resolution => COL_RESOLUTION,
+            UniqueInstrCol::Efficiency => COL_EFFICIENCY,
+        });
+        sort_rows(&mut items, Some(&col_sort), |(ka, a), (kb, b), col| {
+            let ord = match col {
+                c if *c == COL_NAME => cmp_str_ci(&a.name, &b.name, SortDir::Asc),
+                c if *c == COL_MODEL => cmp_str_ci(&a.generic.model, &b.generic.model, SortDir::Asc),
+                c if *c == COL_CALIBRATION => cmp_bool(
                     a.calibration_coefficients.is_some(),
                     b.calibration_coefficients.is_some(),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
-                UniqueInstrCol::Resolution => cmp_bool(
+                c if *c == COL_RESOLUTION => cmp_bool(
                     a.generic.resolution_fn.is_some(),
                     b.generic.resolution_fn.is_some(),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
-                UniqueInstrCol::Efficiency => cmp_bool(
+                c if *c == COL_EFFICIENCY => cmp_bool(
                     a.generic.int_efficiency_fn.is_some(),
                     b.generic.int_efficiency_fn.is_some(),
-                    sort.dir,
+                    SortDir::Asc,
                 ),
+                _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| ka.cmp(kb))
         });
 
-        let selected_count = items
+        let keys: Vec<String> = items.iter().map(|(k, _)| (*k).clone()).collect();
+        let selected_count = keys
             .iter()
-            .filter(|(k, _)| self.selected_unique_instruments.contains(*k))
+            .filter(|k| self.selected_unique_instruments.contains(*k))
             .count();
 
-        data_table(ui, "unique_instruments_grid", None, |ui| {
-            // Header
-            if let Some(select_all) = select_all_checkbox(ui, selected_count, items.len()) {
-                if select_all {
-                    self.selected_unique_instruments
-                        .extend(items.iter().map(|(k, _)| (*k).clone()));
-                } else {
-                    self.selected_unique_instruments.clear();
-                }
-            }
-            self.unique_instr_sort
-                .header(ui, UniqueInstrCol::Name, "Name");
-            self.unique_instr_sort
-                .header(ui, UniqueInstrCol::Model, "Model");
-            self.unique_instr_sort
-                .header(ui, UniqueInstrCol::Calibration, "Calibration");
-            self.unique_instr_sort
-                .header(ui, UniqueInstrCol::Resolution, "Resolution");
-            self.unique_instr_sort
-                .header(ui, UniqueInstrCol::Efficiency, "Efficiency");
-            ui.end_row();
+        let columns = vec![
+            select_column(),
+            ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
+                .at_least(100.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_MODEL, "Model", ColumnWidth::Content)
+                .at_least(100.0)
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_CALIBRATION, "Calibration", ColumnWidth::Controls(4.0))
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(4.0))
+                .sortable()
+                .resizable(),
+            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(4.0))
+                .sortable()
+                .resizable(),
+        ];
 
-            // Rows
-            for &(key, u) in &items {
+        let mut select_all_action: Option<bool> = None;
+        let mut selection = selection_from_set(&keys, &self.selected_unique_instruments);
+        let source = KeyedSource {
+            keys: &keys,
+            selected: &self.selected_unique_instruments,
+            label_at: |at: usize| items[at].1.name.as_str(),
+        };
+
+        let out = Table::<String>::new("Instruments", columns)
+            .select(SelectMode::Multi)
+            .striped(true)
+            .sort(Some(col_sort))
+            .empty("No instruments.")
+            .selection(Bind::bound(&mut selection))
+            .header_field(
+                COL_SELECT,
+                select_all_header_checkbox(selected_count, items.len()),
+                |resp| {
+                    if let Some(&v) = resp.value() {
+                        select_all_action = Some(v);
+                    }
+                },
+            )
+            .show_items(ui, &source, &mut |key, icx| {
+                let row_state = icx.row.clone();
+                let Some((_, u)) = items.iter().find(|(k, _)| *k == key) else {
+                    return ListRow::new("").cells(icx.cells()).state(row_state);
+                };
                 let is_sel = self.selected_unique_instruments.contains(key);
-                let mut row_sel = is_sel;
-                if Checkbox::new(Bind::bound(&mut row_sel))
-                    .show(ui)
-                    .value()
-                    .is_some()
-                {
-                    if row_sel {
-                        self.selected_unique_instruments.insert(key.clone());
-                    } else {
-                        self.selected_unique_instruments.remove(key);
-                    }
-                }
+                ListRow::new(u.name.clone())
+                    .cells(icx.cells())
+                    .state(row_state)
+                    .toggle(ToggleCell::check(
+                        COL_SELECT,
+                        ToggleState::of(is_sel),
+                        format!("Select {}", u.name),
+                    ))
+                    .cell(COL_MODEL, u.generic.model.clone())
+                    .cell(
+                        COL_CALIBRATION,
+                        if u.calibration_coefficients.is_some() {
+                            "Yes"
+                        } else {
+                            "No"
+                        },
+                    )
+                    .cell(
+                        COL_RESOLUTION,
+                        if u.generic.resolution_fn.is_some() {
+                            "Yes"
+                        } else {
+                            "No"
+                        },
+                    )
+                    .cell(
+                        COL_EFFICIENCY,
+                        if u.generic.int_efficiency_fn.is_some() {
+                            "Yes"
+                        } else {
+                            "No"
+                        },
+                    )
+            });
 
-                let label_resp = Button::new(u.name.clone())
-                    .variant(if is_sel {
-                        Variant::look(Emphasis::Soft, Tone::Accent)
-                    } else {
-                        Variant::GHOST
-                    })
-                    .show(ui);
-                if label_resp.clicked() {
-                    if is_sel {
-                        self.selected_unique_instruments.remove(key);
-                    } else {
-                        self.selected_unique_instruments.insert(key.clone());
-                    }
-                }
-
-                ui.label(&u.generic.model);
-                ui.label(if u.calibration_coefficients.is_some() {
-                    "Yes"
-                } else {
-                    "No"
-                });
-                ui.label(if u.generic.resolution_fn.is_some() {
-                    "Yes"
-                } else {
-                    "No"
-                });
-                ui.label(if u.generic.int_efficiency_fn.is_some() {
-                    "Yes"
-                } else {
-                    "No"
-                });
-                ui.end_row();
+        if let Some(select_all) = select_all_action {
+            if select_all {
+                self.selected_unique_instruments.extend(keys);
+            } else {
+                self.selected_unique_instruments.clear();
             }
-        });
+        }
+        for event in &out.events {
+            if let CollectionEvent::Column(ColumnEvent::Sort {
+                key, descending, ..
+            }) = event
+            {
+                apply_column_sort(&mut self.unique_instr_sort, key, *descending, |k| match k {
+                    c if *c == COL_NAME => Some(UniqueInstrCol::Name),
+                    c if *c == COL_MODEL => Some(UniqueInstrCol::Model),
+                    c if *c == COL_CALIBRATION => Some(UniqueInstrCol::Calibration),
+                    c if *c == COL_RESOLUTION => Some(UniqueInstrCol::Resolution),
+                    c if *c == COL_EFFICIENCY => Some(UniqueInstrCol::Efficiency),
+                    _ => None,
+                });
+            }
+        }
+        apply_selection_events(&out.events, &mut self.selected_unique_instruments);
     }
 }

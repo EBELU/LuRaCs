@@ -340,7 +340,9 @@ fn test_kittest_data_library_tabs_selection_and_delete() {
     harness.run();
 
     // Tab 1: Spectrum Library -> select row
-    harness.get_by_label("LibSpec").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ListItem, "LibSpec")
+        .click();
     harness.run();
     assert_eq!(harness.state().win.selected_spectrums.len(), 1);
     harness.state_mut().win.initiate_delete();
@@ -363,7 +365,9 @@ fn test_kittest_data_library_tabs_selection_and_delete() {
         harness.state().win.active_tab,
         DataLibraryTab::UniqueInstruments
     );
-    harness.get_by_label("MyDet").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ListItem, "MyDet")
+        .click();
     harness.run();
     assert_eq!(harness.state().win.selected_unique_instruments.len(), 1);
 
@@ -374,7 +378,9 @@ fn test_kittest_data_library_tabs_selection_and_delete() {
         harness.state().win.active_tab,
         DataLibraryTab::GenericInstruments
     );
-    harness.get_by_label("GenX").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ListItem, "GenX")
+        .click();
     harness.run();
     assert_eq!(harness.state().win.selected_generic_instruments.len(), 1);
 
