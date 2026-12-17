@@ -7,16 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use craft_theme::{
-    Variant,
-    variant::{Emphasis, Tone},
-};
-use craft_ui_contract::contract::{Props as _, Show as _};
-use craft_ui_widgets::buttons::Button;
+use craft_theme::variant::Tone;
+use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
+use craft_ui_widgets::notices::{Notice, NoticeAction, NoticeIcon, NoticeLayout};
+use craft_ui_widgets::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 
-use crate::gui::layout::{UiMetrics, toolbar};
 use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
@@ -89,125 +86,64 @@ pub fn format_match_result(matches: &[NuclideMatch]) -> String {
 }
 
 fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiActionQueue) {
-    let rect = ui.available_rect_before_wrap();
-    ui.allocate_rect(rect, egui::Sense::hover());
+    let out = Notice::new(
+        Tone::Neutral,
+        "Drop .n42 / .spe / .tka / .csv files onto the window, or:",
+    )
+    .layout(NoticeLayout::Centred)
+    .icon(NoticeIcon::Custom(
+        crate::gui::widgets::IconId::LineChart.spec(),
+    ))
+    .title("No spectra loaded")
+    .action(NoticeAction::new("Import Spectrum…"))
+    .action(NoticeAction::new("Open Data Library"))
+    .action(NoticeAction::new("Connect Detector…"))
+    .sizing(Sizing::Fill)
+    .show(ui);
 
-    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
-    let metrics = UiMetrics::from_ui(ui);
-    let card_w = metrics
-        .clamp_em(44.0, 320.0, 620.0)
-        .min((rect.width() - 16.0).max(0.0));
-    let height_id = ui.scope_id().with("spectrum_empty_card_h");
-    let prev_h: f32 = ui
-        .data(|d| d.get_temp(height_id))
-        .unwrap_or_else(|| metrics.em(12.0));
-    let top_y = prev_h
-        .mul_add(-0.5, rect.center().y)
-        .max(rect.min.y + 8.0)
-        .min(rect.max.y);
-    let left_x = card_w.mul_add(-0.5, rect.center().x).max(rect.min.x);
-    let avail_card_rect = egui::Rect::from_min_max(
-        egui::pos2(left_x, top_y),
-        egui::pos2((left_x + card_w).min(rect.max.x), rect.max.y),
-    );
-    let floating_cr =
-        egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
-
-    let card_rect = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(avail_card_rect), |ui| {
-            egui::Frame::NONE
-                .fill(tokens.colors.surface.panel)
-                .stroke(egui::Stroke::new(
-                    tokens.shape.stroke_width,
-                    tokens.colors.line.border,
-                ))
-                .corner_radius(floating_cr)
-                .inner_margin(egui::Margin::same(20))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let (icon_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
-                        crate::gui::widgets::paint_icon(
-                            ui.painter(),
-                            icon_rect,
-                            crate::gui::widgets::IconId::LineChart,
-                            tokens.colors.accent.accent,
-                        );
-                        ui.add_space(6.0);
-                        ui.heading("No spectra loaded");
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(
-                                "Drop .n42 / .spe / .tka / .csv files onto the window, or:",
-                            )
-                            .color(tokens.colors.text.muted),
-                        );
-                        ui.add_space(12.0);
-                        toolbar(ui, |ui| {
-                            if crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Plus)
-                                .label("Import Spectrum…")
-                                .accent(true)
-                                .show(ui)
-                                .clicked()
-                            {
-                                gui_actions.push(crate::gui::GuiAction::OpenImportDialog);
-                            }
-                            if crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Library)
-                                .label("Open Data Library")
-                                .show(ui)
-                                .clicked()
-                            {
-                                gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None));
-                            }
-                            if crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Crosshair)
-                                .label("Connect Detector…")
-                                .show(ui)
-                                .clicked()
-                            {
-                                gui_actions.push(crate::gui::GuiAction::OpenUsbConnect);
-                            }
-                        });
-                    });
-                })
-                .response
-                .rect
-        })
-        .inner;
-
-    if (card_rect.height() - prev_h).abs() > 0.5 {
-        ui.data_mut(|d| d.insert_temp(height_id, card_rect.height()));
-        ui.ctx().request_repaint();
+    match out.action {
+        Some(0) => gui_actions.push(crate::gui::GuiAction::OpenImportDialog),
+        Some(1) => gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None)),
+        Some(2) => gui_actions.push(crate::gui::GuiAction::OpenUsbConnect),
+        _ => {}
     }
 }
 
-fn render_tab_strip(tab_order: &[String], current_tab: &mut Option<String>, ui: &mut egui::Ui) {
-    let mut clicked: Option<String> = None;
+fn render_tab_strip(
+    tab_order: &[String],
+    current_tab: &mut Option<String>,
+    ui: &mut egui::Ui,
+) -> Option<String> {
+    let tabs: Vec<DocumentTab<String>> = tab_order
+        .iter()
+        .map(|name| {
+            DocumentTab::new(name.clone(), name.clone())
+                .closable(true)
+                .close_label(format!("Close {name}"))
+        })
+        .collect();
 
-    egui::ScrollArea::horizontal()
-        .id_salt("spectrum_tab_strip_scroll")
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for tab_name in tab_order {
-                    let is_current = current_tab.as_deref() == Some(tab_name.as_str());
-                    if Button::new(tab_name.clone())
-                        .variant(if is_current {
-                            Variant::look(Emphasis::Soft, Tone::Accent)
-                        } else {
-                            Variant::GHOST
-                        })
-                        .show(ui)
-                        .clicked()
-                    {
-                        clicked = Some(tab_name.clone());
-                    }
-                }
-            });
-        });
-
-    if let Some(name) = clicked {
-        *current_tab = Some(name);
+    let mut strip = DocumentTabs::new("Spectrum Tabs", &tabs);
+    if let Some(selected) = current_tab.clone() {
+        strip = strip.selected(selected);
     }
+
+    let out = strip.show(ui);
+    let mut close_requested = None;
+    for event in out.events {
+        match event {
+            DocumentTabsEvent::Selected(name)
+            | DocumentTabsEvent::Activated(name)
+            | DocumentTabsEvent::Picked(name) => {
+                *current_tab = Some(name);
+            }
+            DocumentTabsEvent::CloseRequested(name) => {
+                close_requested = Some(name);
+            }
+            _ => {}
+        }
+    }
+    close_requested
 }
 
 /// `true` when any spectrum already holds a fit for ROI `tag`.
@@ -438,10 +374,15 @@ impl SpectrumScreen {
                 );
             }
             PlotMode::Tabbed => {
+                let mut close_requested = None;
                 let modal_open = self.has_open_modal();
                 ui.add_enabled_ui(!modal_open, |ui| {
-                    render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
+                    close_requested = render_tab_strip(&self.tab_order, &mut self.current_tab, ui);
                 });
+                if let Some(name) = close_requested {
+                    self.gui_actions
+                        .push_cmd(luracs_core::AppCommand::RemoveSpectrum { name });
+                }
                 crate::gui::widgets::Divider::horizontal().show(ui);
 
                 match self.current_tab.clone() {
@@ -806,18 +747,61 @@ mod tests {
         let pos_low = sorted_body.find("ROI_low").unwrap();
         assert!(pos_high < pos_mid && pos_mid < pos_low);
 
-        let tabs = vec!["SpecA".to_string(), "SpecB".to_string()];
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        // 0 tabs: renders cleanly without panicking.
+        let mut zero_harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (tabs, cur): &mut (Vec<String>, Option<String>)| {
-                    render_tab_strip(tabs, cur, ui);
+                |ui, (tabs, cur, closed): &mut (Vec<String>, Option<String>, Option<String>)| {
+                    *closed = render_tab_strip(tabs, cur, ui);
                 },
-                (tabs, Some("SpecA".to_string())),
+                (Vec::new(), None, None),
+            );
+        zero_harness.run();
+        assert_eq!(zero_harness.state().1, None);
+        assert_eq!(zero_harness.state().2, None);
+
+        // 1 tab: renders and handles close callback.
+        let mut single_harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (tabs, cur, closed): &mut (Vec<String>, Option<String>, Option<String>)| {
+                    if let Some(name) = render_tab_strip(tabs, cur, ui) {
+                        *closed = Some(name);
+                    }
+                },
+                (
+                    vec!["OnlySpec".to_string()],
+                    Some("OnlySpec".to_string()),
+                    None,
+                ),
+            );
+        single_harness.run();
+        single_harness.get_by_label("Close OnlySpec").click();
+        single_harness.run();
+        assert_eq!(single_harness.state().2.as_deref(), Some("OnlySpec"));
+
+        // Multiple tabs: selection and close callbacks both fire cleanly.
+        let tabs = vec!["SpecA".to_string(), "SpecB".to_string()];
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (tabs, cur, closed): &mut (Vec<String>, Option<String>, Option<String>)| {
+                    if let Some(name) = render_tab_strip(tabs, cur, ui) {
+                        *closed = Some(name);
+                    }
+                },
+                (tabs, Some("SpecA".to_string()), None),
             );
         harness.run();
         harness.get_by_label("SpecB").click();
         harness.run();
         assert_eq!(harness.state().1.as_deref(), Some("SpecB"));
+
+        harness.get_by_label("Close SpecA").click();
+        harness.run();
+        assert_eq!(harness.state().2.as_deref(), Some("SpecA"));
     }
 }

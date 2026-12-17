@@ -5,8 +5,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::{FromEguiColor, ToEguiColor};
@@ -142,9 +143,10 @@ impl SpectrumInfoTab {
         });
 
         if names.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label("No spectra loaded.");
-            });
+            Notice::new(Tone::Neutral, "No spectra loaded.")
+                .layout(NoticeLayout::Centred)
+                .sizing(Sizing::Fill)
+                .show(ui);
             return;
         }
 

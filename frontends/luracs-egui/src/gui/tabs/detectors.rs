@@ -7,8 +7,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use eframe::egui;
 
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
@@ -102,12 +103,10 @@ impl DetectorsTab {
         let mut names = run_manager.list_devices();
 
         if names.is_empty() {
-            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    egui::RichText::new("No detectors connected.").color(tokens.colors.text.muted),
-                );
-            });
+            Notice::new(Tone::Neutral, "No detectors connected.")
+                .layout(NoticeLayout::Centred)
+                .sizing(Sizing::Fill)
+                .show(ui);
             return;
         }
 

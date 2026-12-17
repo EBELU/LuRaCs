@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use craft_theme::Variant;
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_theme::{Variant, variant::Tone};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::settings::SharedSettingsExt;
@@ -269,13 +270,13 @@ fn render_detector_inspector(
     });
 }
 
-fn render_empty_state(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+fn render_empty_state(ui: &mut egui::Ui, title: &'static str, subtitle: &'static str) {
     ui.add_space(12.0);
-    ui.vertical_centered(|ui| {
-        ui.strong(title);
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(subtitle).weak());
-    });
+    Notice::new(Tone::Neutral, subtitle)
+        .layout(NoticeLayout::Centred)
+        .title(title)
+        .sizing(Sizing::FillWidth)
+        .show(ui);
 }
 
 /// Renders the contextual Inspector panel for `selection`, returning any

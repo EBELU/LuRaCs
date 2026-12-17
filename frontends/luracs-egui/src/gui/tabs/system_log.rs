@@ -7,31 +7,58 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{
+    Bind, Props as _, Show as _, ShowCollection as _, Sizing, WordSetCx as _,
+};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::list::{
+    EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent,
+};
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use crate::gui::layout::{UiMetrics, toolbar};
 use luracs_core::logging::LogBuffer;
 
+/// Parses a formatted [`LogBuffer`] line (e.g. `"[ERROR] link: connection lost"`)
+/// into a Craft [`LogEvent`] with its [`EventLevel`] and source target.
+fn parse_log_event(id: u64, line: &str) -> LogEvent {
+    let level = if line.starts_with("[ERROR]") {
+        EventLevel::Error
+    } else if line.starts_with("[WARN") {
+        EventLevel::Warning
+    } else {
+        EventLevel::Info
+    };
+
+    let source = line
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once("] "))
+        .and_then(|(_, after)| after.split_once(": "))
+        .map_or("app", |(src, _)| src);
+
+    LogEvent::new(id, level, source, line, 0)
+}
+
 /// Filterable live log viewer tab backed by [`LogBuffer`].
 pub struct SystemLogTab {
     filter: String,
     auto_scroll: bool,
+    log_state: EventLogState,
 }
 
 impl SystemLogTab {
     /// Creates a new system log tab with auto-scroll enabled and an empty filter.
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             filter: String::new(),
             auto_scroll: true,
+            log_state: EventLogState::default(),
         }
     }
 
-    /// Renders the filter toolbar and scrollable monospace log output.
+    /// Renders the filter toolbar and Craft [`EventList`] log output.
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
         let metrics = UiMetrics::from_ui(ui);
         let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
@@ -76,24 +103,24 @@ impl SystemLogTab {
 
         let lines = log_buffer.snapshot();
         let needle = self.filter.trim().to_ascii_lowercase();
+        let events: Vec<LogEvent> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| needle.is_empty() || line.to_ascii_lowercase().contains(&needle))
+            .map(|(idx, line)| parse_log_event(idx as u64 + 1, line))
+            .collect();
 
-        egui::Frame::NONE
-            .fill(tokens.colors.surface.field)
-            .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
-            .show(ui, |ui| {
-                egui::ScrollArea::both()
-                    .id_salt("system_log_scroll")
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(self.auto_scroll)
-                    .show(ui, |ui| {
-                        for line in &lines {
-                            if !needle.is_empty() && !line.to_ascii_lowercase().contains(&needle) {
-                                continue;
-                            }
-                            ui.monospace(line);
-                        }
-                    });
-            });
+        let log = EventLog::new(&events, &self.log_state).oldest_first();
+        let mut list = EventList::new("System Log");
+        if self.auto_scroll {
+            list = list.layout(EventListLayout::Console);
+        }
+        list.show_items(ui, &log, &mut |_, icx| {
+            let Some(event) = log.event(icx.at) else {
+                return ListRow::spacer();
+            };
+            event.console_row(&icx.words::<EventWords>(), icx.format())
+        });
     }
 }
 
@@ -110,37 +137,75 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     #[test]
+    fn test_system_log_tab_zero_and_single_entry() {
+        let buf = Arc::new(LogBuffer::new(16));
+        let tab = SystemLogTab::default();
+        let buf_ref = Arc::clone(&buf);
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(640.0, 240.0))
+            .build_ui_state(
+                |ui, (tab, buf): &mut (SystemLogTab, Arc<LogBuffer>)| {
+                    tab.render(ui, buf);
+                },
+                (tab, buf_ref),
+            );
+
+        // 0 entries: renders cleanly without panicking and shows Craft empty text.
+        harness.run();
+        assert!(harness.query_by_label("No events.").is_some());
+
+        // 1 entry: renders cleanly with Info level.
+        buf.push("[INFO ] app: ready".into());
+        harness.run();
+        assert!(harness.query_by_label("No events.").is_none());
+        assert!(harness.query_by_label("[INFO ] app: ready, Info").is_some());
+    }
+
+    #[test]
     fn test_system_log_tab_filter_toggle_and_clear() {
         let buf = Arc::new(LogBuffer::new(16));
         buf.push("[INFO ] app: started".into());
+        buf.push("[WARN ] detector: low battery".into());
         buf.push("[ERROR] link: connection lost".into());
 
         let tab = SystemLogTab::default();
         let buf_ref = Arc::clone(&buf);
         let mut harness = Harness::builder()
             .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(640.0, 240.0))
             .build_ui_state(
-            |ui, (tab, buf): &mut (SystemLogTab, Arc<LogBuffer>)| {
-                tab.render(ui, buf);
-            },
-            (tab, buf_ref),
-        );
+                |ui, (tab, buf): &mut (SystemLogTab, Arc<LogBuffer>)| {
+                    tab.render(ui, buf);
+                },
+                (tab, buf_ref),
+            );
 
         harness.run();
-        assert!(harness.query_by_label("[INFO ] app: started").is_some());
+        assert!(harness.query_by_label("[INFO ] app: started, Info").is_some());
         assert!(
             harness
-                .query_by_label("[ERROR] link: connection lost")
+                .query_by_label("[WARN ] detector: low battery, Warning")
+                .is_some()
+        );
+        assert!(
+            harness
+                .query_by_label("[ERROR] link: connection lost, Error")
                 .is_some()
         );
 
         // Filter to only "error"
         harness.state_mut().0.filter = "error".into();
         harness.run();
-        assert!(harness.query_by_label("[INFO ] app: started").is_none());
+        assert!(harness.query_by_label("[INFO ] app: started, Info").is_none());
         assert!(
             harness
-                .query_by_label("[ERROR] link: connection lost")
+                .query_by_label("[WARN ] detector: low battery, Warning")
+                .is_none()
+        );
+        assert!(
+            harness
+                .query_by_label("[ERROR] link: connection lost, Error")
                 .is_some()
         );
 
@@ -148,7 +213,7 @@ mod tests {
         harness.get_by_label("Clear filter").click();
         harness.run();
         assert!(harness.state().0.filter.is_empty());
-        assert!(harness.query_by_label("[INFO ] app: started").is_some());
+        assert!(harness.query_by_label("[INFO ] app: started, Info").is_some());
 
         // Toggle Auto-scroll
         harness.get_by_label("Auto-scroll").click();
@@ -159,5 +224,6 @@ mod tests {
         harness.get_by_label("Clear").click();
         harness.run();
         assert_eq!(buf.len(), 0);
+        assert!(harness.query_by_label("No events.").is_some());
     }
 }

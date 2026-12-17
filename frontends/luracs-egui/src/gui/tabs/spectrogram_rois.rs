@@ -8,8 +8,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use crate::gui::widgets::apply_default_y_margins;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
@@ -212,9 +213,10 @@ impl SpectrogramRoisTab {
         roi_tags.sort();
 
         if roi_tags.is_empty() && self.calc_rois.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label("No spectrogram ROIs defined.");
-            });
+            Notice::new(Tone::Neutral, "No spectrogram ROIs defined.")
+                .layout(NoticeLayout::Centred)
+                .sizing(Sizing::Fill)
+                .show(ui);
             return;
         }
 

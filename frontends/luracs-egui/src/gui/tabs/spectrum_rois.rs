@@ -5,9 +5,10 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
@@ -526,10 +527,10 @@ impl SpectrumRoisTab {
     ) {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
         if rows.is_empty() {
-            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
-            ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No ROIs.").color(tokens.colors.text.muted));
-            });
+            Notice::new(Tone::Neutral, "No ROIs.")
+                .layout(NoticeLayout::Centred)
+                .sizing(Sizing::Fill)
+                .show(ui);
             return;
         }
         sort_roi_rows(&mut rows, self.sort, self.cps);
