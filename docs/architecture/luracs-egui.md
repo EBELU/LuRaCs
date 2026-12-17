@@ -1,6 +1,6 @@
 # `luracs-egui` — Subsystem Architecture
 
-Desktop GUI built on `eframe 0.38` (`wgpu`), the `craft-libs` UI stack (`craft-theme`, `craft-theme-store`, `craft-theme-editor`, `craft-behavior`, `craft-ui-{contract,widgets,panels,patterns,shell}`, `craft-dialogs`, `craft-menu`, `craft-color-ui`, `craft-window`, `craft-quit`, `craft-keymap`), `rsplot`, `walkers`, and `egui_histogram_lut`. Uses `craft-behavior::dock::Workspace` + `craft-ui-patterns::patterns::dock::DockArea` (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v3), domain vector `IconId` glyphs implementing `craft_ui_contract::primitives::Glyph`, Craft form controls via `gui::widgets::craft`, `craft-keymap::egui` shortcut dispatch, `craft-menu` declarative menu bar, `craft-dialogs` non-blocking file dialogs, `craft-ui-widgets::notices` toasts, `craft-color-ui` colour popovers, `craft-theme-editor` live theme inspection in Settings, and `craft-quit` close guarding.
+Desktop GUI built on `eframe 0.38` (`wgpu`), the `craft-libs` UI stack (`craft-theme`, `craft-theme-store`, `craft-theme-editor`, `craft-behavior`, `craft-ui-{contract,widgets,panels,patterns,shell}`, `craft-dialogs`, `craft-menu`, `craft-color-ui`, `craft-window`, `craft-quit`, `craft-keymap`), `rsplot`, `walkers`, and `egui_histogram_lut`. Uses `craft-behavior::dock::Workspace` + `craft-ui-patterns::patterns::dock::DockArea` (`gui::workbench`) with 20 dockable panels, 5 built-in presets (`analysis`, `survey`, `calibration`, `measure`, and locked full-bleed `si_mode`) persisted atomically in `layouts.json` (schema v3), domain vector `IconId` glyphs implementing `craft_ui_contract::primitives::Glyph`, direct `craft-ui-widgets` interactive controls across all screens, tabs, windows, and overlays (enforced by the `no_raw_egui_controls` integration test, with zero raw `egui` buttons/toggles/checkboxes/radios/text-edits/sliders/progress bars in non-test code), high-level Craft views (`list::EventLog`, `tabs::DocumentTabs`, `notices::Notice` with `EmptyStateLook`, and `table::Table`), `craft-keymap::egui` shortcut dispatch, `craft-menu` declarative menu bar, `craft-dialogs` non-blocking file dialogs, `craft-ui-widgets::notices` toasts, `craft-color-ui` colour popovers, `craft-theme-editor` live theme inspection in Settings, and `craft-quit` close guarding.
 
 ```mermaid
 flowchart TD
@@ -29,19 +29,19 @@ flowchart TD
     subgraph SHARED["Shared UI Abstraction (gui/layout.rs · gui/chrome.rs · gui/widgets/)"]
         LAY["gui/layout.rs (UiMetrics · SizeSpec · Split H/V with opt-in resizable + temp-memory ratios · grid_2x2 · toolbar)"]
         CHR["gui/chrome.rs (ViewportShell Resizable/Fixed · CraftDialog-Backed ModalShell · FooterBar · StatusStrip)"]
-        WID["gui/widgets/ (menu_bar with Dynamic Keymap Shortcut Labels · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · Uniform Craft NumberField/CraftSelect/Divider)"]
+        WID["gui/widgets/ (menu_bar with Dynamic Keymap Shortcut Labels · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · craft.rs adapters: NumberField/CraftSelect/Badge/Divider/Segmented/Section)"]
     end
 
-    subgraph PANELS["20 Dockable Panels — Uniform Craft Controls (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
-        P_SCR["4 Main Screens: Spectrum · Spectrogram · Map · Measure"]
-        P_TAB["8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors (Badge) · Isotopics · Console · SystemLog"]
-        P_ANA["6 Promoted Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures"]
-        P_WB["2 Workbench Panels: SpectrumDerivatives · Inspector"]
+    subgraph PANELS["20 Dockable Panels — Direct craft-ui-widgets Controls & Views (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
+        P_SCR["4 Main Screens: Spectrum (DocumentTabs + Notice Empty State) · Spectrogram · Map · Measure"]
+        P_TAB["8 Dock Tabs: SpectrumInfo (Table) · SpectrumRois (Table + Notice) · SpectrogramRois (Table) · RealTimeValues · Detectors (Table + Badge) · Isotopics · Console · SystemLog (EventLog)"]
+        P_ANA["6 Promoted Analytical & Library Panels: DataLibrary (Table) · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures (Table)"]
+        P_WB["2 Workbench Panels: SpectrumDerivatives · Inspector (Notice Empty State)"]
     end
 
     subgraph OVERLAYS["Overlays & Secondary Viewports (gui/windows/)"]
         W_OV["Connections Hub Overlay: connections/ (usb · ble · network · serial_gps · driver_library)"]
-        W_VP["Secondary OS Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Flat/Quiet + Brightness + Density · Shortcuts Keymap Editor · NumberField/CraftSlider/CraftSelect · Craft Nav Sidebar · detector_settings · Layouts) · documentation (+ Bibliography)"]
+        W_VP["Secondary OS Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Flat/Quiet + Brightness + Density · Shortcuts Keymap Editor · Direct Craft Controls: Button/Checkbox/Radio/TextField/Slider/Progress · Craft Nav Sidebar · detector_settings · Layouts) · documentation (+ Bibliography)"]
     end
 
     RUN --> APP
