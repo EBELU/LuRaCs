@@ -8,8 +8,10 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -1002,18 +1004,21 @@ impl IsotopicsTab {
 
                                     ui.add_space(6.0);
 
-                                    ui.checkbox(
+                                    Checkbox::new(Bind::bound(
                                         &mut self.filter_options.include_isomers,
-                                        "Include isomers (m)",
-                                    );
-                                    ui.checkbox(
+                                    ))
+                                    .label("Include isomers (m)")
+                                    .show(ui);
+                                    Checkbox::new(Bind::bound(
                                         &mut self.filter_options.include_chains,
-                                        "Include decay chains",
-                                    );
-                                    ui.checkbox(
+                                    ))
+                                    .label("Include decay chains")
+                                    .show(ui);
+                                    Checkbox::new(Bind::bound(
                                         &mut self.filter_options.hide_no_emissions,
-                                        "Hide nuclides without emissions",
-                                    );
+                                    ))
+                                    .label("Hide nuclides without emissions")
+                                    .show(ui);
 
                                     if self.filter_options != prev_options {
                                         self.update_filter(nuclide_library);
@@ -1104,14 +1109,14 @@ impl IsotopicsTab {
             .id_salt("isotopics_info_pane")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let mut view = self.cached_info_text.as_str();
-                ui.add(
-                    egui::TextEdit::multiline(&mut view)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .font(egui::TextStyle::Monospace)
-                        .interactive(false),
-                );
+                let mut view = self.cached_info_text.clone();
+                TextField::new("Nuclide info", Bind::bound(&mut view))
+                    .mono()
+                    .lines(30)
+                    .wraps()
+                    .read_only(true)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
             });
     }
 
@@ -1154,12 +1159,12 @@ impl IsotopicsTab {
                 let filter_menu_open = self.filter_menu_open;
                 let mut bar_split = Split::horizontal("isotopics_search_bar")
                     .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
-                        let resp = ui.add_sized(
-                            [ui.available_width(), row_h],
-                            egui::TextEdit::singleline(filter_text)
-                                .hint_text("Search nuclide, element, or keV..."),
-                        );
-                        if resp.changed() {
+                        let resp =
+                            TextField::search("Search nuclides", Bind::bound(filter_text))
+                                .placeholder("Search nuclide, element, or keV...")
+                                .sizing(Sizing::FillWidth)
+                                .show(ui);
+                        if resp.value().is_some() {
                             search_changed = true;
                         }
                     })
@@ -1329,15 +1334,19 @@ impl IsotopicsTab {
         crate::gui::widgets::Section::new("isotopics_peak_search_advanced", "Advanced")
             .default_open(false)
             .show(ui, |ui| {
-                ui.checkbox(&mut self.split_blends, "Split blended peaks")
-                    .on_hover_text(
+                Checkbox::new(Bind::bound(&mut self.split_blends))
+                    .label("Split blended peaks")
+                    .tooltip(
                         "Try to resolve broadened two-peak blends (scintillator spectra).",
-                    );
-                ui.checkbox(&mut self.manual_window_enabled, "Manual search window")
-                    .on_hover_text(
+                    )
+                    .show(ui);
+                Checkbox::new(Bind::bound(&mut self.manual_window_enabled))
+                    .label("Manual search window")
+                    .tooltip(
                         "Use a fixed Savitzky-Golay window instead of the automatic \
                          multi-scale search.",
-                    );
+                    )
+                    .show(ui);
                 ui.add_enabled_ui(self.manual_window_enabled, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Channels");
@@ -1403,7 +1412,11 @@ impl IsotopicsTab {
                     );
 
                     // Checkbox toggles line visibility.
-                    let check_changed = ui.checkbox(&mut checked, display).changed();
+                    let check_changed = Checkbox::new(Bind::bound(&mut checked))
+                        .label(display.clone())
+                        .show(ui)
+                        .value()
+                        .is_some();
 
                     // Info button (ⓘ) selects the nuclide for the info pane.
                     if Button::new("ⓘ")
@@ -1458,9 +1471,12 @@ impl IsotopicsTab {
                 let mut checked = is_checked;
                 let changed = ui
                     .horizontal(|ui| {
-                        ui.checkbox(&mut checked, label)
-                            .on_hover_text("Toggle all members of this decay chain")
-                            .changed()
+                        Checkbox::new(Bind::bound(&mut checked))
+                            .label(label.clone())
+                            .tooltip("Toggle all members of this decay chain")
+                            .show(ui)
+                            .value()
+                            .is_some()
                     })
                     .inner;
 

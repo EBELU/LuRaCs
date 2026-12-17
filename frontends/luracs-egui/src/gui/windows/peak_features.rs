@@ -6,8 +6,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui::{self, Color32};
 
 use crate::gui::SpectrumScreen;
@@ -169,7 +170,7 @@ impl PeakFeaturesWindow {
         form_grid(ui, "peak_features_grid", 4, |ui| {
             for row in &mut self.rows {
                 ui.label(row.label);
-                ui.checkbox(&mut row.enabled, "");
+                Checkbox::new(Bind::bound(&mut row.enabled)).show(ui);
                 let text = row
                     .energy_kev
                     .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));

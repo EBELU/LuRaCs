@@ -1,6 +1,9 @@
 //! Modal dialogs for the spectrogram screen (start recording, export spectrum,
 //! add/edit/clear ROIs, and status notices).
 
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::choice::{Radio, RadioGroup};
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
@@ -45,15 +48,15 @@ impl SpectrogramScreen {
             .show(ui, |ui| {
                 form_grid(ui, "sg_add_roi_grid", 2, |ui| {
                     ui.label("Low (keV):");
-                    ui.text_edit_singleline(&mut dialog.low);
+                    TextField::new("Low (keV)", Bind::bound(&mut dialog.low)).show(ui);
                     ui.end_row();
 
                     ui.label("High (keV):");
-                    ui.text_edit_singleline(&mut dialog.high);
+                    TextField::new("High (keV)", Bind::bound(&mut dialog.high)).show(ui);
                     ui.end_row();
 
                     ui.label("Alias (optional):");
-                    ui.text_edit_singleline(&mut dialog.alias);
+                    TextField::new("Alias", Bind::bound(&mut dialog.alias)).show(ui);
                     ui.end_row();
                 });
             });
@@ -135,15 +138,15 @@ impl SpectrogramScreen {
                     ui.weak(&dialog.tag);
                     form_grid(ui, "sg_edit_roi_grid", 2, |ui| {
                         ui.label("Alias:");
-                        ui.text_edit_singleline(&mut dialog.alias);
+                        TextField::new("Alias", Bind::bound(&mut dialog.alias)).show(ui);
                         ui.end_row();
 
                         ui.label("Low (keV):");
-                        ui.text_edit_singleline(&mut dialog.low);
+                        TextField::new("Low (keV)", Bind::bound(&mut dialog.low)).show(ui);
                         ui.end_row();
 
                         ui.label("High (keV):");
-                        ui.text_edit_singleline(&mut dialog.high);
+                        TextField::new("High (keV)", Bind::bound(&mut dialog.high)).show(ui);
                         ui.end_row();
                     });
 
@@ -224,10 +227,10 @@ impl SpectrogramScreen {
             .show(ui, |ui| {
                 form_grid(ui, "sg_export_grid", 2, |ui| {
                     ui.label("Name:");
-                    ui.text_edit_singleline(&mut dialog.spectrum_name);
+                    TextField::new("Name", Bind::bound(&mut dialog.spectrum_name)).show(ui);
                     ui.end_row();
                     ui.label("Remark:");
-                    ui.text_edit_singleline(&mut dialog.remark);
+                    TextField::new("Remark", Bind::bound(&mut dialog.remark)).show(ui);
                     ui.end_row();
                 });
             });
@@ -304,7 +307,7 @@ impl SpectrogramScreen {
                     ui.end_row();
 
                     ui.label("File name:");
-                    ui.text_edit_singleline(&mut dialog.db_name);
+                    TextField::new("File name", Bind::bound(&mut dialog.db_name)).show(ui);
                     ui.end_row();
 
                     ui.label("Interval (s):");
@@ -317,10 +320,16 @@ impl SpectrogramScreen {
                     ui.end_row();
 
                     ui.label("Channel trunc:");
-                    ui.horizontal(|ui| {
-                        for &v in &[1usize, 2, 4, 8] {
-                            ui.radio_value(&mut dialog.channel_truncation, v, v.to_string());
-                        }
+                    RadioGroup::new(
+                        "Channel truncation",
+                        Bind::bound(&mut dialog.channel_truncation),
+                    )
+                    .show(ui, |ui, _cx| {
+                        ui.horizontal(|ui| {
+                            for &v in &[1usize, 2, 4, 8] {
+                                Radio::new(v).label(v.to_string()).show(ui);
+                            }
+                        });
                     });
                     ui.end_row();
                 });

@@ -10,8 +10,9 @@ use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_check
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
@@ -585,7 +586,11 @@ impl ResolutionWindow {
             ui.end_row();
             for row in sorted {
                 let mut checked = self.selected_peaks.contains(&row.tag);
-                if ui.checkbox(&mut checked, "").changed() {
+                if Checkbox::new(Bind::bound(&mut checked))
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
                     if checked {
                         self.selected_peaks.insert(row.tag.clone());
                     } else {
@@ -606,13 +611,21 @@ impl ResolutionWindow {
         ui.horizontal_wrapped(|ui| {
             ui.label("Plot option:");
             let prev_mode = self.plot_mode;
-            ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::FwhmVsE, "FWHM / E");
-            ui.radio_value(&mut self.plot_mode, ResolutionPlotMode::ResVsE, "R / E");
-            ui.radio_value(
-                &mut self.plot_mode,
-                ResolutionPlotMode::ResVsInvSqrtE,
-                "R / (1 / √(E))",
-            );
+            RadioGroup::new("Plot option", Bind::bound(&mut self.plot_mode)).show(
+                ui,
+                |ui, _cx| {
+                ui.horizontal_wrapped(|ui| {
+                    Radio::new(ResolutionPlotMode::FwhmVsE)
+                        .label("FWHM / E")
+                        .show(ui);
+                    Radio::new(ResolutionPlotMode::ResVsE)
+                        .label("R / E")
+                        .show(ui);
+                    Radio::new(ResolutionPlotMode::ResVsInvSqrtE)
+                        .label("R / (1 / √(E))")
+                        .show(ui);
+                });
+            });
             if self.plot_mode != prev_mode {
                 self.rebuild_plot();
             }

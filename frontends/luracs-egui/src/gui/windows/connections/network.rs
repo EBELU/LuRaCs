@@ -2,8 +2,10 @@
 //! and optional embedded GPS forwarding.
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
@@ -56,11 +58,12 @@ impl NetworkWindow {
     pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "network_connect_grid", 2, |ui| {
             ui.label("Device IP:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.address)
-                    .desired_width(240.0)
-                    .hint_text("192.168.1.100"),
-            );
+            ui.allocate_ui(egui::vec2(240.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Device IP", Bind::bound(&mut self.address))
+                    .placeholder("192.168.1.100")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.end_row();
 
             ui.label("Device Type:");
@@ -74,7 +77,9 @@ impl NetworkWindow {
             ui.end_row();
 
             ui.label("");
-            ui.checkbox(&mut self.use_gps, "Use for GPS");
+            Checkbox::new(Bind::bound(&mut self.use_gps))
+                .label("Use for GPS")
+                .show(ui);
             ui.end_row();
         });
     }

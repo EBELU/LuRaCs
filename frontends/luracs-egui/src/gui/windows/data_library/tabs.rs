@@ -7,8 +7,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 
 use luracs_core::FileIndex;
@@ -78,7 +79,11 @@ impl DataLibraryWindow {
             for &(key, g) in &items {
                 let is_sel = self.selected_generic_instruments.contains(key);
                 let mut row_sel = is_sel;
-                if ui.checkbox(&mut row_sel, "").clicked() {
+                if Checkbox::new(Bind::bound(&mut row_sel))
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
                     if row_sel {
                         self.selected_generic_instruments.insert(key.clone());
                     } else {
@@ -192,7 +197,11 @@ impl DataLibraryWindow {
             for row in &rows {
                 let is_sel = self.selected_rois.contains(&row.path);
                 let mut row_sel = is_sel;
-                if ui.checkbox(&mut row_sel, "").clicked() {
+                if Checkbox::new(Bind::bound(&mut row_sel))
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
                     if row_sel {
                         self.selected_rois.insert(row.path.clone());
                     } else {
@@ -337,7 +346,11 @@ impl DataLibraryWindow {
             for row in &rows {
                 let is_sel = self.selected_spectrograms.contains(&row.path);
                 let mut row_sel = is_sel;
-                if ui.checkbox(&mut row_sel, "").clicked() {
+                if Checkbox::new(Bind::bound(&mut row_sel))
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
                     if row_sel {
                         self.selected_spectrograms.insert(row.path.clone());
                     } else {
@@ -485,7 +498,11 @@ impl DataLibraryWindow {
             for row in &rows {
                 let is_sel = self.selected_spectrums.contains(&row.path);
                 let mut row_sel = is_sel;
-                if ui.checkbox(&mut row_sel, "").clicked() {
+                if Checkbox::new(Bind::bound(&mut row_sel))
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
                     if row_sel {
                         self.selected_spectrums.insert(row.path.clone());
                     } else {
@@ -588,7 +605,11 @@ impl DataLibraryWindow {
             for &(key, u) in &items {
                 let is_sel = self.selected_unique_instruments.contains(key);
                 let mut row_sel = is_sel;
-                if ui.checkbox(&mut row_sel, "").clicked() {
+                if Checkbox::new(Bind::bound(&mut row_sel))
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
                     if row_sel {
                         self.selected_unique_instruments.insert(key.clone());
                     } else {

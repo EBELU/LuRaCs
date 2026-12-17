@@ -10,8 +10,11 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::display::Progress;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 use ndarray::{Array1, Array2};
 use ndarray_npy::NpzReader;
@@ -498,21 +501,28 @@ impl DeconvolutionWindow {
 
             // Background subtraction toggle
             ui.label("");
-            ui.checkbox(&mut self.subtract_background, "Subtract Background");
+            Checkbox::new(Bind::bound(&mut self.subtract_background))
+                .label("Subtract Background")
+                .show(ui);
             ui.end_row();
 
             // Progress bar
             ui.label("Progress");
             let frac = self.progress_percent as f32 / 100.0;
-            ui.add(
-                egui::ProgressBar::new(frac)
-                    .text(if self.progress_message.is_empty() {
-                        format!("{}%", self.progress_percent)
-                    } else {
-                        self.progress_message.clone()
-                    })
-                    .desired_width(400.0),
-            );
+            let progress_text = if self.progress_message.is_empty() {
+                format!("{}%", self.progress_percent)
+            } else {
+                self.progress_message.clone()
+            };
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(320.0, ui.spacing().interact_size.y), |ui| {
+                    Progress::new(frac)
+                        .label(progress_text.clone())
+                        .sizing(Sizing::FillWidth)
+                        .show(ui);
+                });
+                ui.label(progress_text);
+            });
             ui.end_row();
         });
     }
@@ -532,11 +542,12 @@ impl DeconvolutionWindow {
 
         ui.label("Response Matrix");
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.mlem_response_path)
-                    .desired_width(280.0)
-                    .hint_text("Path to .npz response matrix"),
-            );
+            ui.allocate_ui(egui::vec2(280.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Response Matrix", Bind::bound(&mut self.mlem_response_path))
+                    .placeholder("Path to .npz response matrix")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             if Button::new("Browse…")
                 .variant(Variant::SECONDARY)
                 .show(ui)
@@ -609,11 +620,13 @@ impl DeconvolutionWindow {
         ui.horizontal(|ui| {
             // NOTE: resolution prior is always active in RL; kept as a disabled
             // checked box to communicate that it cannot be turned off.
-            ui.add_enabled(
-                false,
-                egui::Checkbox::new(&mut self.rl_use_resolution, "Use Resolution"),
-            );
-            ui.checkbox(&mut self.rl_use_efficiency, "Use Efficiency");
+            Checkbox::new(Bind::bound(&mut self.rl_use_resolution))
+                .label("Use Resolution")
+                .enabled(false)
+                .show(ui);
+            Checkbox::new(Bind::bound(&mut self.rl_use_efficiency))
+                .label("Use Efficiency")
+                .show(ui);
         });
         ui.end_row();
     }

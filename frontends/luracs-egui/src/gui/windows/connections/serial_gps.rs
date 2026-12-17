@@ -5,8 +5,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use crate::gui::events::ConnectionCommand;
@@ -108,11 +109,12 @@ impl SerialGpsWindow {
         let metrics = UiMetrics::from_ui(ui);
         form_grid(ui, "serial_gps_grid", 2, |ui| {
             ui.label("Port:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.port)
-                    .desired_width(260.0)
-                    .hint_text("/dev/ttyUSB0 or COM3"),
-            );
+            ui.allocate_ui(egui::vec2(260.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Port", Bind::bound(&mut self.port))
+                    .placeholder("/dev/ttyUSB0 or COM3")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.end_row();
 
             ui.label("Baud Rate:");

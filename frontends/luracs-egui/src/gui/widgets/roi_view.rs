@@ -6,8 +6,10 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 use iridium::{EmissionKind, NuclideId};
 
@@ -632,7 +634,7 @@ fn render_roi_edit_modal(
                 crate::gui::widgets::Divider::horizontal().show(ui);
                 form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
-                    ui.text_edit_singleline(&mut draft.alias);
+                    TextField::new("Alias", Bind::bound(&mut draft.alias)).show(ui);
                     ui.end_row();
 
                     let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
@@ -822,8 +824,12 @@ fn render_roi_edit_modal(
                 });
 
                 crate::gui::widgets::Divider::horizontal().show(ui);
-                ui.checkbox(&mut draft.merge, "Merge overlapping ROIs");
-                ui.checkbox(&mut draft.movable, "Movable");
+                Checkbox::new(Bind::bound(&mut draft.merge))
+                    .label("Merge overlapping ROIs")
+                    .show(ui);
+                Checkbox::new(Bind::bound(&mut draft.movable))
+                    .label("Movable")
+                    .show(ui);
             },
             |ui| {
                 if Button::new("Delete")

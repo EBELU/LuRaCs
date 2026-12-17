@@ -4,8 +4,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use super::SettingsDialog;
@@ -84,11 +85,21 @@ impl SettingsDialog {
                     toolbar_interacted = true;
                 }
                 let filter_w = ui.available_width().max(80.0);
-                let filter_resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.shortcut_filter)
-                        .desired_width(filter_w)
-                        .hint_text("Filter commands or shortcuts…"),
-                );
+                let filter_resp = ui
+                    .allocate_ui(
+                        egui::vec2(filter_w, ui.spacing().interact_size.y),
+                        |ui| {
+                            TextField::search(
+                                "Filter shortcuts",
+                                Bind::bound(&mut self.shortcut_filter),
+                            )
+                            .placeholder("Filter commands or shortcuts…")
+                            .sizing(Sizing::FillWidth)
+                            .show(ui)
+                        },
+                    )
+                    .inner
+                    .response;
                 if filter_resp.gained_focus() || filter_resp.has_focus() {
                     self.capturing_command = None;
                     toolbar_interacted = true;

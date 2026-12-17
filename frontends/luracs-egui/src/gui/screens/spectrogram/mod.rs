@@ -15,8 +15,10 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
 use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 use crate::gui::widgets::apply_histogram_y_margins;
@@ -619,7 +621,11 @@ impl SpectrogramScreen {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui.checkbox(&mut screen.lut_auto, "Auto").changed()
+                                            if Checkbox::new(Bind::bound(&mut screen.lut_auto))
+                                                .label("Auto")
+                                                .show(ui)
+                                                .value()
+                                                .is_some()
                                                 && screen.lut_auto
                                             {
                                                 screen.lut_state.auto_level();
@@ -733,10 +739,14 @@ impl SpectrogramScreen {
             }
 
             ui.menu_button("…", |ui| {
-                ui.checkbox(&mut self.pause_visual, "Pause Visual Updates");
-                if ui
-                    .checkbox(&mut self.time_selector_enabled, "Time Selector")
-                    .changed()
+                Checkbox::new(Bind::bound(&mut self.pause_visual))
+                    .label("Pause Visual Updates")
+                    .show(ui);
+                if Checkbox::new(Bind::bound(&mut self.time_selector_enabled))
+                    .label("Time Selector")
+                    .show(ui)
+                    .value()
+                    .is_some()
                     && !self.time_selector_enabled
                 {
                     // reset selector info text; derived on next frame
@@ -756,8 +766,12 @@ impl SpectrogramScreen {
                     self.begin_export(false);
                 }
                 crate::gui::widgets::Divider::horizontal().show(ui);
-                ui.checkbox(&mut self.show_break_lines, "Show Break Lines");
-                ui.checkbox(&mut self.show_date_on_y, "Show Date on Y");
+                Checkbox::new(Bind::bound(&mut self.show_break_lines))
+                    .label("Show Break Lines")
+                    .show(ui);
+                Checkbox::new(Bind::bound(&mut self.show_date_on_y))
+                    .label("Show Date on Y")
+                    .show(ui);
                 crate::gui::widgets::Divider::horizontal().show(ui);
                 if Button::new("Add ROI")
                     .variant(Variant::SECONDARY)
@@ -803,13 +817,14 @@ impl SpectrogramScreen {
             .map(|p| self.build_info_text(p))
             .unwrap_or_default();
 
-        let mut view = text.as_str();
-        ui.add(
-            egui::TextEdit::multiline(&mut view)
-                .desired_width(f32::INFINITY)
-                .font(egui::TextStyle::Monospace)
-                .interactive(false),
-        );
+        let mut view = text;
+        TextField::new("Spectrogram info", Bind::bound(&mut view))
+            .mono()
+            .lines(6)
+            .wraps()
+            .read_only(true)
+            .sizing(Sizing::FillWidth)
+            .show(ui);
     }
     /// Applies updated plot theme colors to the bar and waterfall plots.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {

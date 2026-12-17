@@ -18,8 +18,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
@@ -245,11 +246,17 @@ fn render_footer_left_ui(
 
     match active_tab {
         DataLibraryTab::Spectrum => {
-            ui.checkbox(load_instrument, "Load Instrument");
-            ui.checkbox(load_rois, "Load ROIs");
+            Checkbox::new(Bind::bound(load_instrument))
+                .label("Load Instrument")
+                .show(ui);
+            Checkbox::new(Bind::bound(load_rois))
+                .label("Load ROIs")
+                .show(ui);
         }
         DataLibraryTab::Spectrogram => {
-            ui.checkbox(export_spectrum_data, "Export Spectrum Data");
+            Checkbox::new(Bind::bound(export_spectrum_data))
+                .label("Export Spectrum Data")
+                .show(ui);
         }
         DataLibraryTab::Roi
         | DataLibraryTab::UniqueInstruments

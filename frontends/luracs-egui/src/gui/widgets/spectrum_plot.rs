@@ -10,8 +10,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::text::TextField;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -1069,12 +1070,13 @@ fn render_toolbar(
         }
 
         let mut info = state.cursor_info.clone();
-        ui.add(
-            egui::TextEdit::singleline(&mut info)
-                .desired_width(cursor_w)
-                .interactive(false)
-                .hint_text("Cursor"),
-        );
+        ui.allocate_ui(egui::vec2(cursor_w, ui.spacing().interact_size.y), |ui| {
+            TextField::new("Cursor info", Bind::bound(&mut info))
+                .placeholder("Cursor")
+                .read_only(true)
+                .sizing(Sizing::FillWidth)
+                .show(ui);
+        });
     });
 }
 

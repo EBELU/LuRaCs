@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
 use serde_json::Value;
@@ -129,7 +130,13 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
         }
     });
 
-    if ui.checkbox(&mut screen.auto_levels, "Auto").changed() && screen.auto_levels {
+    if Checkbox::new(Bind::bound(&mut screen.auto_levels))
+        .label("Auto")
+        .show(ui)
+        .value()
+        .is_some()
+        && screen.auto_levels
+    {
         screen.recompute_auto_levels();
     }
 }

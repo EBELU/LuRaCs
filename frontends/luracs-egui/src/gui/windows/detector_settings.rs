@@ -9,8 +9,9 @@ use std::collections::HashMap;
 
 use crate::gui::GuiActionQueue;
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 use luracs_clients::{
     DeviceCommand, DeviceInfo, DeviceKind, DeviceState, SettingDescriptor, SettingKind,
@@ -234,7 +235,12 @@ fn render_setting_row(
         (SettingKind::Bool, SettingValue::Bool(flag)) => {
             ui.label(format!("{}:", desc.label));
             let text = if *flag { "Enabled" } else { "Disabled" };
-            if ui.checkbox(flag, text).changed() {
+            if Checkbox::new(Bind::bound(flag))
+                .label(text)
+                .show(ui)
+                .value()
+                .is_some()
+            {
                 let next = *flag;
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: device_name.to_string(),

@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
@@ -327,20 +329,24 @@ impl DataLibraryWindow {
                         ui.end_row();
 
                         ui.label("Name:");
-                        ui.text_edit_singleline(&mut state.name);
+                        TextField::new("Name", Bind::bound(&mut state.name)).show(ui);
                         ui.end_row();
                     }
 
                     ui.label("Model:");
-                    ui.text_edit_singleline(&mut state.model);
+                    TextField::new("Model", Bind::bound(&mut state.model)).show(ui);
                     ui.end_row();
 
                     ui.label("Manufacturer:");
-                    ui.text_edit_singleline(&mut state.manufacturer);
+                    TextField::new("Manufacturer", Bind::bound(&mut state.manufacturer)).show(ui);
                     ui.end_row();
 
                     ui.label("Remark:");
-                    ui.text_edit_multiline(&mut state.remark);
+                    TextField::new("Remark", Bind::bound(&mut state.remark))
+                        .lines(3)
+                        .wraps()
+                        .read_only(false)
+                        .show(ui);
                     ui.end_row();
                 });
 
@@ -393,7 +399,7 @@ impl DataLibraryWindow {
             .show(ui, |ui| {
                 form_grid(ui, "edit_roi_grid", 2, |ui| {
                     ui.label("Name:");
-                    ui.text_edit_singleline(&mut state.name);
+                    TextField::new("Name", Bind::bound(&mut state.name)).show(ui);
                     ui.end_row();
                 });
             });
@@ -433,7 +439,7 @@ impl DataLibraryWindow {
             .show(ui, |ui| {
                 form_grid(ui, "edit_spectrogram_grid", 2, |ui| {
                     ui.label("Name:");
-                    ui.text_edit_singleline(&mut state.name);
+                    TextField::new("Name", Bind::bound(&mut state.name)).show(ui);
                     ui.end_row();
                 });
             });
@@ -471,11 +477,15 @@ impl DataLibraryWindow {
             .show(ui, |ui| {
                 form_grid(ui, "edit_spectrum_grid", 2, |ui| {
                     ui.label("Name:");
-                    ui.text_edit_singleline(&mut state.name);
+                    TextField::new("Name", Bind::bound(&mut state.name)).show(ui);
                     ui.end_row();
 
                     ui.label("Remark:");
-                    ui.text_edit_multiline(&mut state.remark);
+                    TextField::new("Remark", Bind::bound(&mut state.remark))
+                        .lines(3)
+                        .wraps()
+                        .read_only(false)
+                        .show(ui);
                     ui.end_row();
                 });
             });

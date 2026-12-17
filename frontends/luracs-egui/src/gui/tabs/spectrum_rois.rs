@@ -5,8 +5,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
@@ -611,7 +612,12 @@ impl SpectrumRoisTab {
                             self.info_selected_tag = first.clone();
                         }
                     }
-                    if ui.checkbox(&mut self.cps, "CPS").changed() {
+                    if Checkbox::new(Bind::bound(&mut self.cps))
+                        .label("CPS")
+                        .show(ui)
+                        .value()
+                        .is_some()
+                    {
                         self.gui_actions
                             .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
                     }

@@ -11,8 +11,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
@@ -516,7 +517,7 @@ impl CalibrationWindow {
             ui.end_row();
             let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             for (idx, row) in self.rows.iter_mut().enumerate() {
-                ui.checkbox(&mut row.checked, "");
+                Checkbox::new(Bind::bound(&mut row.checked)).show(ui);
                 ui.label(&row.roi_name);
                 ui.label(&row.nuclide);
                 crate::gui::widgets::NumberField::new(&mut row.measured)

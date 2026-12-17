@@ -7,8 +7,11 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::{Radio, RadioGroup};
+use craft_ui_widgets::display::Progress;
+use craft_ui_widgets::text::TextField;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -806,8 +809,19 @@ impl MeasureScreen {
             ui.strong("Controls");
 
             let prev_kind = self.active_kind;
-            ui.radio_value(&mut self.active_kind, MeasureKind::Foreground, "Foreground");
-            ui.radio_value(&mut self.active_kind, MeasureKind::Background, "Background");
+            RadioGroup::new("Measurement kind", Bind::bound(&mut self.active_kind)).show(
+                ui,
+                |ui, _cx| {
+                    ui.horizontal(|ui| {
+                        Radio::new(MeasureKind::Foreground)
+                            .label("Foreground")
+                            .show(ui);
+                        Radio::new(MeasureKind::Background)
+                            .label("Background")
+                            .show(ui);
+                    });
+                },
+            );
             if self.active_kind != prev_kind {
                 let new_kind = self.active_kind;
                 self.active_kind = prev_kind;
@@ -884,23 +898,20 @@ impl MeasureScreen {
                 .unwrap_or_default();
 
             ui.label("Battery:");
-            ui.add(
-                egui::TextEdit::singleline(&mut snap.battery)
-                    .desired_width(60.0)
-                    .interactive(false),
-            );
+            TextField::new("Battery", Bind::bound(&mut snap.battery))
+                .read_only(true)
+                .width_chars(8)
+                .show(ui);
             ui.label("Status:");
-            ui.add(
-                egui::TextEdit::singleline(&mut snap.state)
-                    .desired_width(100.0)
-                    .interactive(false),
-            );
+            TextField::new("Status", Bind::bound(&mut snap.state))
+                .read_only(true)
+                .width_chars(12)
+                .show(ui);
             ui.label("Connection:");
-            ui.add(
-                egui::TextEdit::singleline(&mut snap.connection)
-                    .desired_width(80.0)
-                    .interactive(false),
-            );
+            TextField::new("Connection", Bind::bound(&mut snap.connection))
+                .read_only(true)
+                .width_chars(10)
+                .show(ui);
         });
         pending_detector_change
     }
@@ -971,7 +982,8 @@ impl MeasureScreen {
             } else {
                 (0.0, "Remaining: 00:00:00".to_string())
             };
-            ui.add(egui::ProgressBar::new(fraction).text(text));
+            Progress::new(fraction).label(text.clone()).show(ui);
+            ui.label(text);
         });
     }
     /// Stops acquisition and resets both foreground and background measurements.
@@ -1183,11 +1195,11 @@ impl ReportFormDialog {
 
         form_grid(ui, "report_form_grid", 2, |ui| {
             ui.label("Name:");
-            ui.text_edit_singleline(&mut self.author_name);
+            TextField::new("Name", Bind::bound(&mut self.author_name)).show(ui);
             ui.end_row();
 
             ui.label("Location:");
-            ui.text_edit_singleline(&mut self.location);
+            TextField::new("Location", Bind::bound(&mut self.location)).show(ui);
             ui.end_row();
 
             let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
@@ -1212,7 +1224,7 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Weather:");
-            ui.text_edit_singleline(&mut self.weather);
+            TextField::new("Weather", Bind::bound(&mut self.weather)).show(ui);
             ui.end_row();
 
             ui.label("Wind Direction:");
@@ -1246,11 +1258,11 @@ impl ReportFormDialog {
             ui.end_row();
 
             ui.label("Comments:");
-            ui.add(
-                egui::TextEdit::multiline(&mut self.remark)
-                    .desired_rows(3)
-                    .desired_width(240.0),
-            );
+            TextField::new("Comments", Bind::bound(&mut self.remark))
+                .lines(3)
+                .wraps()
+                .read_only(false)
+                .show(ui);
             ui.end_row();
         });
     }

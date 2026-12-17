@@ -7,8 +7,10 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use crate::gui::layout::{UiMetrics, toolbar};
@@ -41,11 +43,14 @@ impl SystemLogTab {
             .show(ui, |ui| {
                 toolbar(ui, |ui| {
                     ui.label("Filter:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.filter)
-                            .desired_width(metrics.clamp_em(14.0, 140.0, 240.0))
-                            .hint_text("Search logs…"),
-                    );
+                    let filter_w = metrics.clamp_em(14.0, 140.0, 240.0);
+                    ui.allocate_ui(egui::vec2(filter_w, ui.spacing().interact_size.y), |ui| {
+                        TextField::search("Filter logs", Bind::bound(&mut self.filter))
+                            .placeholder("Search logs…")
+                            .clear_button(false)
+                            .sizing(Sizing::FillWidth)
+                            .show(ui);
+                    });
                     if !self.filter.is_empty()
                         && crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Close)
                             .tooltip("Clear filter")
@@ -54,7 +59,9 @@ impl SystemLogTab {
                     {
                         self.filter.clear();
                     }
-                    ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+                    Checkbox::new(Bind::bound(&mut self.auto_scroll))
+                        .label("Auto-scroll")
+                        .show(ui);
                     if Button::new("Clear")
                         .variant(Variant::look(Emphasis::Soft, Tone::Bad))
                         .show(ui)

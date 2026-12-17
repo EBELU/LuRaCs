@@ -4,8 +4,9 @@
 use std::collections::VecDeque;
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 use luracs_core::AppCore;
 use luracs_headless::ScriptEngine;
@@ -21,6 +22,7 @@ pub struct ConsoleTab {
     history: VecDeque<String>,
     history_idx: usize,
     input: String,
+    caret: usize,
     output: Vec<String>,
     engine: ScriptEngine,
     /// Outbound UI actions and core commands produced by executed console commands.
@@ -72,6 +74,7 @@ impl ConsoleTab {
             history: VecDeque::with_capacity(MAX_HISTORY),
             history_idx: 0,
             input: String::new(),
+            caret: 0,
             output: vec!["LuRaCs Console — type 'help' for available commands.".to_string()],
             engine: ScriptEngine::gui_console(),
             gui_actions: GuiActionQueue::new(),
@@ -120,28 +123,21 @@ impl ConsoleTab {
                 Split::horizontal("console_input_split")
                     .pane(SizeSpec::Fill { min: 80.0 }, ScrollMode::None, |ui| {
                         let (tab, _) = &mut *state_cell.borrow_mut();
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut tab.input)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("Enter command…")
-                                .font(egui::TextStyle::Monospace)
-                                .lock_focus(true),
-                        );
-                        input_id = Some(resp.id);
-
-                        if resp.has_focus() {
-                            let mut input_updated = false;
-                            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
-                                && !tab.history.is_empty()
-                            {
+                        let cmd_id = ui.make_persistent_id("console_command_input");
+                        let was_focused =
+                            craft_ui_contract::runtime::focus::is_focused(ui.ctx(), cmd_id);
+                        if was_focused && !tab.history.is_empty() {
+                            if ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                            }) {
                                 tab.history_idx = tab.history_idx.saturating_sub(1);
                                 if let Some(cmd) = tab.history.get(tab.history_idx) {
                                     tab.input = cmd.clone();
-                                    input_updated = true;
+                                    tab.caret = tab.input.len();
                                 }
-                            } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown))
-                                && !tab.history.is_empty()
-                            {
+                            } else if ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                            }) {
                                 let len = tab.history.len();
                                 tab.history_idx = (tab.history_idx + 1).min(len);
                                 tab.input = tab
@@ -149,37 +145,39 @@ impl ConsoleTab {
                                     .get(tab.history_idx)
                                     .cloned()
                                     .unwrap_or_default();
-                                input_updated = true;
-                            } else if ui
-                                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
-                            {
-                                let matches = tab.engine.complete(&tab.input, core);
-                                if matches.len() == 1 {
-                                    tab.input = format!("{} ", matches[0]);
-                                    input_updated = true;
-                                } else if matches.len() > 1 {
-                                    let lcp = longest_common_prefix(&matches);
-                                    if lcp.len() > tab.input.len() {
-                                        tab.input = lcp;
-                                        input_updated = true;
-                                    }
-                                    tab.output.push(matches.join("  "));
-                                }
-                            }
-                            if input_updated
-                                && let Some(mut state) =
-                                    egui::TextEdit::load_state(ui.ctx(), resp.id)
-                            {
-                                let ccursor = egui::text::CCursor::new(tab.input.chars().count());
-                                state
-                                    .cursor
-                                    .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
-                                state.store(ui.ctx(), resp.id);
+                                tab.caret = tab.input.len();
                             }
                         }
 
-                        enter_pressed =
-                            resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let edit = TextField::new("Command", Bind::bound(&mut tab.input))
+                            .id(cmd_id)
+                            .placeholder("Enter command…")
+                            .mono()
+                            .submits()
+                            .tab_reports()
+                            .caret(Bind::bound(&mut tab.caret))
+                            .sizing(Sizing::FillWidth)
+                            .show(ui);
+                        let resp = &edit.response;
+                        input_id = Some(cmd_id);
+
+                        if edit.tab == Some(true) {
+                            let matches = tab.engine.complete(&tab.input, core);
+                            if matches.len() == 1 {
+                                tab.input = format!("{} ", matches[0]);
+                                tab.caret = tab.input.len();
+                            } else if matches.len() > 1 {
+                                let lcp = longest_common_prefix(&matches);
+                                if lcp.len() > tab.input.len() {
+                                    tab.input = lcp;
+                                    tab.caret = tab.input.len();
+                                }
+                                tab.output.push(matches.join("  "));
+                            }
+                        }
+
+                        enter_pressed = edit.submitted
+                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                     })
                     .pane(SizeSpec::Fixed(button_w), ScrollMode::None, |ui| {
                         if Button::new("Enter")
@@ -263,7 +261,9 @@ mod tests {
                 );
             harness.run();
 
-            let input_rect = harness.get_by_role(egui::accesskit::Role::TextInput).rect();
+            let input_rect = harness
+                .get_by_role_and_label(egui::accesskit::Role::TextInput, "Command")
+                .rect();
             let button_rect = harness.get_by_label("Enter").rect();
 
             assert!(
@@ -387,7 +387,7 @@ mod tests {
 
         // History bounded + ArrowUp/ArrowDown navigation
         harness
-            .get_by_role(egui::accesskit::Role::TextInput)
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Command")
             .focus();
         harness.run();
         harness.key_press(egui::Key::ArrowUp);

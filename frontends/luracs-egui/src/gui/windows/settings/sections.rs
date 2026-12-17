@@ -6,8 +6,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use eframe::egui;
 use luracs_core::theme::ColorScheme;
 
@@ -55,7 +56,6 @@ impl SettingsDialog {
             ui.horizontal(|ui| {
                 let mut alpha = f64::from(self.draft.gps_point_alpha);
                 ui.push_id("settings_gps_point_alpha", |ui| {
-                    use craft_ui_contract::contract::{Bind, Props as _, Show as _};
                     craft_ui_widgets::value_drag::Slider::new(Bind::bound(&mut alpha), 0.0..=255.0)
                         .label("Point alpha")
                         .step(1.0)
@@ -76,17 +76,17 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Extra GPS data");
-            ui.checkbox(
-                &mut self.draft.gps_save_extra_gps_data,
-                "Save extra GPS data",
-            );
+            Checkbox::new(Bind::bound(&mut self.draft.gps_save_extra_gps_data))
+                .label("Save extra GPS data")
+                .show(ui);
             ui.end_row();
 
             ui.label("Measurement time data");
-            ui.checkbox(
+            Checkbox::new(Bind::bound(
                 &mut self.draft.gps_save_extra_measurement_time_data,
-                "Save extra measurement time data",
-            );
+            ))
+            .label("Save extra measurement time data")
+            .show(ui);
             ui.end_row();
         });
     }
@@ -94,18 +94,21 @@ impl SettingsDialog {
     pub(super) fn render_importing(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_importing_grid", 2, |ui| {
             ui.label("ROIs");
-            ui.checkbox(&mut self.draft.load_rois, "Load ROIs on import");
+            Checkbox::new(Bind::bound(&mut self.draft.load_rois))
+                .label("Load ROIs on import")
+                .show(ui);
             ui.end_row();
 
             ui.label("Instrument");
-            ui.checkbox(&mut self.draft.load_instrument, "Load instrument on import");
+            Checkbox::new(Bind::bound(&mut self.draft.load_instrument))
+                .label("Load instrument on import")
+                .show(ui);
             ui.end_row();
 
             ui.label("Calibration");
-            ui.checkbox(
-                &mut self.draft.load_calibration,
-                "Load calibration from instrument",
-            );
+            Checkbox::new(Bind::bound(&mut self.draft.load_calibration))
+                .label("Load calibration from instrument")
+                .show(ui);
             ui.end_row();
         });
     }
@@ -167,25 +170,27 @@ impl SettingsDialog {
         let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         form_grid(ui, "settings_logging_grid", 2, |ui| {
             ui.label("Calculations");
-            ui.checkbox(
-                &mut self.draft.logging_verbose_calculations,
-                "Verbose calculation logging",
-            );
+            Checkbox::new(Bind::bound(&mut self.draft.logging_verbose_calculations))
+                .label("Verbose calculation logging")
+                .show(ui);
             ui.end_row();
 
             ui.label("Exceptions");
-            ui.checkbox(&mut self.draft.logging_catch_exceptions, "Log exceptions");
+            Checkbox::new(Bind::bound(&mut self.draft.logging_catch_exceptions))
+                .label("Log exceptions")
+                .show(ui);
             ui.end_row();
 
             ui.label("File output");
-            ui.checkbox(&mut self.draft.logging_write_to_file, "Write logs to file");
+            Checkbox::new(Bind::bound(&mut self.draft.logging_write_to_file))
+                .label("Write logs to file")
+                .show(ui);
             ui.end_row();
 
             ui.label("Console output");
-            ui.checkbox(
-                &mut self.draft.logging_write_to_console,
-                "Write logs to console",
-            );
+            Checkbox::new(Bind::bound(&mut self.draft.logging_write_to_console))
+                .label("Write logs to console")
+                .show(ui);
             ui.end_row();
 
             ui.label("Log buffer length");
@@ -222,7 +227,9 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Weighting");
-            ui.checkbox(&mut self.draft.optimizer_use_chi2_weight, "Use χ² weight");
+            Checkbox::new(Bind::bound(&mut self.draft.optimizer_use_chi2_weight))
+                .label("Use χ² weight")
+                .show(ui);
             ui.end_row();
         });
     }
@@ -230,10 +237,14 @@ impl SettingsDialog {
     pub(super) fn render_plotting(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "settings_plotting_grid", 2, |ui| {
             ui.label("Draw mode");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Pen, "Pen");
-                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Brush, "Brush");
-                ui.radio_value(&mut self.draft.draw_mode, DrawMode::Both, "Pen + Brush");
+            RadioGroup::new("Draw mode", Bind::bound(&mut self.draft.draw_mode)).show(
+                ui,
+                |ui, _cx| {
+                ui.horizontal(|ui| {
+                    Radio::new(DrawMode::Pen).label("Pen").show(ui);
+                    Radio::new(DrawMode::Brush).label("Brush").show(ui);
+                    Radio::new(DrawMode::Both).label("Pen + Brush").show(ui);
+                });
             });
             ui.end_row();
 
@@ -248,7 +259,9 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Spectrum layout");
-            ui.checkbox(&mut self.draft.tabbed_spectrum_view, "Tabbed spectrum view");
+            Checkbox::new(Bind::bound(&mut self.draft.tabbed_spectrum_view))
+                .label("Tabbed spectrum view")
+                .show(ui);
             ui.end_row();
         });
     }
@@ -410,7 +423,6 @@ impl SettingsDialog {
             ui.horizontal(|ui| {
                 let mut font_size = f64::from(self.draft.font_size);
                 ui.push_id("settings_font_size_slider", |ui| {
-                    use craft_ui_contract::contract::{Bind, Props as _, Show as _};
                     craft_ui_widgets::value_drag::Slider::new(Bind::bound(&mut font_size), 8.0..=48.0)
                         .label("Font size")
                         .step(1.0)

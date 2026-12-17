@@ -4,8 +4,10 @@
 use std::path::Path;
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 use walkers::sources::{Attribution, TileSource};
 use walkers::{Style, TileId};
@@ -161,11 +163,12 @@ impl LoadOnlineMapDialog {
     fn render_body(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "load_online_map_grid", 2, |ui| {
             ui.label("Source URL (+ API Key):");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.url)
-                    .desired_width(360.0)
-                    .hint_text("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
-            );
+            ui.allocate_ui(egui::vec2(360.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Source URL", Bind::bound(&mut self.url))
+                    .placeholder("https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.end_row();
 
             ui.label("Tile Type:");
@@ -179,7 +182,9 @@ impl LoadOnlineMapDialog {
             ui.end_row();
 
             ui.label("");
-            ui.checkbox(&mut self.save_url, "Save URL");
+            Checkbox::new(Bind::bound(&mut self.save_url))
+                .label("Save URL")
+                .show(ui);
             ui.end_row();
         });
     }

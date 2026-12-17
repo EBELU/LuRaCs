@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::settings::SharedSettingsExt;
@@ -331,10 +332,9 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
 
     ui.push_id("inspector_map_stack", |ui| {
         Section::new("inspector_map_nav", "Navigation").show(ui, |ui| {
-            ui.checkbox(
-                &mut ctx.map_screen.track_current_location,
-                "Track Current Location",
-            );
+            Checkbox::new(Bind::bound(&mut ctx.map_screen.track_current_location))
+                .label("Track Current Location")
+                .show(ui);
             ui.horizontal_wrapped(|ui| {
                 if Button::new("Move to Current")
                     .variant(Variant::SECONDARY)
@@ -560,22 +560,26 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
     ui.push_id("inspector_spectrogram_stack", |ui| {
         Section::new("inspector_spectrogram_display", "Display & LUT").show(ui, |ui| {
             let mut lut_auto = ctx.spectrogram_screen.lut_auto();
-            if ui.checkbox(&mut lut_auto, "Auto").changed() {
+            if Checkbox::new(Bind::bound(&mut lut_auto))
+                .label("Auto")
+                .show(ui)
+                .value()
+                .is_some()
+            {
                 ctx.spectrogram_screen.set_lut_auto(lut_auto);
             }
-            ui.checkbox(
-                &mut ctx.spectrogram_screen.time_selector_enabled,
-                "Time Selector",
-            );
-            ui.checkbox(
-                &mut ctx.spectrogram_screen.show_break_lines,
-                "Show Break Lines",
-            );
-            ui.checkbox(&mut ctx.spectrogram_screen.show_date_on_y, "Show Date on Y");
-            ui.checkbox(
-                &mut ctx.spectrogram_screen.pause_visual,
-                "Pause Visual Updates",
-            );
+            Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.time_selector_enabled))
+                .label("Time Selector")
+                .show(ui);
+            Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.show_break_lines))
+                .label("Show Break Lines")
+                .show(ui);
+            Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.show_date_on_y))
+                .label("Show Date on Y")
+                .show(ui);
+            Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.pause_visual))
+                .label("Pause Visual Updates")
+                .show(ui);
         });
 
         Section::new("inspector_spectrogram_summary_sec", "Run Summary").show(ui, |ui| {

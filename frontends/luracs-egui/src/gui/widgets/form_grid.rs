@@ -3,6 +3,9 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use craft_behavior::Mixed;
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 
 use crate::gui::layout::UiMetrics;
@@ -64,27 +67,24 @@ pub fn select_all_checkbox(
     total_count: usize,
 ) -> Option<bool> {
     let all_selected = total_count > 0 && selected_count >= total_count;
-    let indeterminate = total_count > 0 && selected_count > 0 && selected_count < total_count;
-    let mut checked = all_selected;
+    let state = if total_count == 0 || selected_count == 0 {
+        Mixed::Same(false)
+    } else if all_selected {
+        Mixed::Same(true)
+    } else {
+        Mixed::Mixed
+    };
     let label = if all_selected {
         "Deselect all"
     } else {
         "Select all"
     };
-    let resp = ui
-        .add_enabled(
-            total_count > 0,
-            egui::Checkbox::without_text(&mut checked).indeterminate(indeterminate),
-        )
-        .on_hover_text(label);
-    resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::CheckBox, total_count > 0, all_selected, label)
-    });
-    if resp.changed() {
-        Some(!all_selected)
-    } else {
-        None
-    }
+    let resp = Checkbox::new(Bind::given(state))
+        .enabled(total_count > 0)
+        .tooltip(label)
+        .description(label)
+        .show(ui);
+    resp.value().copied()
 }
 
 #[cfg(test)]
@@ -148,8 +148,8 @@ mod tests {
     #[test]
     fn select_all_checkbox_toggles_between_all_and_none() {
         assert_eq!(click_select_all(0, 0), None);
-        assert_eq!(click_select_all(0, 3), Some(true));
-        assert_eq!(click_select_all(3, 3), Some(false));
-        assert_eq!(click_select_all(1, 3), Some(true));
+        assert_eq!(click_select_all(0, 5), Some(true));
+        assert_eq!(click_select_all(2, 5), Some(true));
+        assert_eq!(click_select_all(5, 5), Some(false));
     }
 }

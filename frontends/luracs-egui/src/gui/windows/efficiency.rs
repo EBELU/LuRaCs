@@ -14,8 +14,10 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use iridium::kinetics::{decay_activity_uncertain, integrated_decays_uncertain};
@@ -1133,10 +1135,12 @@ impl EfficiencyWindow {
             {
                 do_calc = true;
             }
-            ui.checkbox(&mut self.weighted_fit, "Weighted Fit")
-                .on_hover_text(
+            Checkbox::new(Bind::bound(&mut self.weighted_fit))
+                .label("Weighted Fit")
+                .tooltip(
                     "Apply a 1/s² weight to each point where s is the \nstandard deviation during optimization",
-                );
+                )
+                .show(ui);
         });
         if do_calc {
             self.calculate(peaks);
@@ -1205,15 +1209,18 @@ impl EfficiencyWindow {
             for row in sorted {
                 let selectable = row.is_selectable();
                 let mut checked = selectable && self.selected_peaks.contains(&row.tag);
-                ui.add_enabled_ui(selectable, |ui| {
-                    if ui.checkbox(&mut checked, "").changed() {
-                        if checked {
-                            self.selected_peaks.insert(row.tag.clone());
-                        } else {
-                            self.selected_peaks.remove(&row.tag);
-                        }
+                if Checkbox::new(Bind::bound(&mut checked))
+                    .enabled(selectable)
+                    .show(ui)
+                    .value()
+                    .is_some()
+                {
+                    if checked {
+                        self.selected_peaks.insert(row.tag.clone());
+                    } else {
+                        self.selected_peaks.remove(&row.tag);
                     }
-                });
+                }
 
                 let current_src_idx = self.peak_sources.get(&row.tag).copied().or({
                     if source_labels.is_empty() {
@@ -1360,40 +1367,63 @@ impl EfficiencyWindow {
 
             // Row 3: Calibration + Measurement Duration
             ui.label("Calibration:");
-            ui.add(egui::TextEdit::singleline(&mut d.calibration_str).desired_width(140.0));
+            ui.allocate_ui(egui::vec2(140.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Calibration", Bind::bound(&mut d.calibration_str))
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.label("Measurement Duration:");
             let mut dur_ro = meas_dur_txt;
-            ui.add_enabled(
-                false,
-                egui::TextEdit::singleline(&mut dur_ro).desired_width(140.0),
-            );
+            ui.allocate_ui(egui::vec2(140.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Measurement Duration", Bind::bound(&mut dur_ro))
+                    .read_only(true)
+                    .enabled(false)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.end_row();
 
             // Row 4: Measurement Start + Measurement End
             ui.label("Measurement Start:");
-            ui.add(egui::TextEdit::singleline(&mut d.meas_start_str).desired_width(140.0));
+            ui.allocate_ui(egui::vec2(140.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Measurement Start", Bind::bound(&mut d.meas_start_str))
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.label("Measurement End:");
-            ui.add(egui::TextEdit::singleline(&mut d.meas_end_str).desired_width(140.0));
+            ui.allocate_ui(egui::vec2(140.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Measurement End", Bind::bound(&mut d.meas_end_str))
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.end_row();
 
             // Row 5: Activity Start + Activity End
             ui.label("Activity Start:");
             let mut start_ro = act_start_txt;
-            ui.add_enabled(
-                false,
-                egui::TextEdit::singleline(&mut start_ro).desired_width(140.0),
-            );
+            ui.allocate_ui(egui::vec2(140.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Activity Start", Bind::bound(&mut start_ro))
+                    .read_only(true)
+                    .enabled(false)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.label("Activity End:");
             let mut end_ro = act_end_txt;
-            ui.add_enabled(
-                false,
-                egui::TextEdit::singleline(&mut end_ro).desired_width(140.0),
-            );
+            ui.allocate_ui(egui::vec2(140.0, ui.spacing().interact_size.y), |ui| {
+                TextField::new("Activity End", Bind::bound(&mut end_ro))
+                    .read_only(true)
+                    .enabled(false)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
             ui.end_row();
 
             // Row 6: Decay Correction + Distance
             ui.label("");
-            ui.checkbox(&mut d.measurement_decay_compensate, "Decay Correction");
+            Checkbox::new(Bind::bound(&mut d.measurement_decay_compensate))
+                .label("Decay Correction")
+                .show(ui);
             ui.label("Distance:");
             let mut dist_changed = false;
             let mut dist_u_changed = false;
@@ -1421,7 +1451,11 @@ impl EfficiencyWindow {
 
             // Row 7: Manual Ω + Solid Angle
             ui.label("");
-            let manual_changed = ui.checkbox(&mut d.manual_solid_angle, "Manual Ω").changed();
+            let manual_changed = Checkbox::new(Bind::bound(&mut d.manual_solid_angle))
+                .label("Manual Ω")
+                .show(ui)
+                .value()
+                .is_some();
             if (dist_changed || dist_u_changed || (manual_changed && !d.manual_solid_angle))
                 && !d.manual_solid_angle
             {

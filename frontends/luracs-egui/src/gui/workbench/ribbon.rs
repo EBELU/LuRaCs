@@ -5,8 +5,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use crate::gui::widgets::{Badge, BadgeTone, Divider, IconButton, IconId, paint_icon};
@@ -661,32 +662,45 @@ pub fn render_options_bar(
                                     );
                                     let can_apply = !trimmed.is_empty() && !is_dup;
                                     ui.horizontal(|ui| {
-                                        let edit = ui.add(
-                                            egui::TextEdit::singleline(
-                                                &mut ribbon_state.rename_buffer,
+                                        let edit = ui
+                                            .allocate_ui(
+                                                egui::vec2(
+                                                    rename_edit_w,
+                                                    ui.spacing().interact_size.y,
+                                                ),
+                                                |ui| {
+                                                    TextField::new(
+                                                        "New name",
+                                                        Bind::bound(&mut ribbon_state.rename_buffer),
+                                                    )
+                                                    .placeholder("New name…")
+                                                    .submits()
+                                                    .sizing(Sizing::FillWidth)
+                                                    .show(ui)
+                                                },
                                             )
-                                            .desired_width(rename_edit_w)
-                                            .hint_text("New name…"),
-                                        );
+                                            .inner;
                                         if ribbon_state.rename_focus_requested {
-                                            edit.request_focus();
+                                            edit.response.request_focus();
                                             ribbon_state.rename_focus_requested = false;
                                         }
-                                        let escape_pressed = (edit.has_focus()
-                                            || edit.lost_focus())
-                                            && ui.input_mut(|i| {
-                                                i.consume_key(
-                                                    egui::Modifiers::NONE,
-                                                    egui::Key::Escape,
-                                                )
-                                            });
+                                        let escape_pressed = edit.escaped
+                                            || ((edit.response.has_focus()
+                                                || edit.response.lost_focus())
+                                                && ui.input_mut(|i| {
+                                                    i.consume_key(
+                                                        egui::Modifiers::NONE,
+                                                        egui::Key::Escape,
+                                                    )
+                                                }));
                                         if escape_pressed {
                                             ribbon_state.renaming_preset_id = None;
                                             ribbon_state.rename_buffer.clear();
                                             return;
                                         }
-                                        let enter_pressed = edit.lost_focus()
-                                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        let enter_pressed = edit.submitted
+                                            || (edit.response.lost_focus()
+                                                && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                                         let apply_resp = Button::new("Apply")
                                             .variant(Variant::PRIMARY)
                                             .enabled(can_apply)
@@ -809,13 +823,24 @@ pub fn render_options_bar(
                             preset_name_exists_case_insensitive(presets, save_trimmed, None);
                         let can_save = !save_trimmed.is_empty() && !save_is_dup;
                         ui.horizontal(|ui| {
-                            let edit = ui.add(
-                                egui::TextEdit::singleline(&mut ribbon_state.save_as_name)
-                                    .desired_width(save_edit_w)
-                                    .hint_text("Workspace name…"),
-                            );
-                            let enter_pressed =
-                                edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let edit = ui
+                                .allocate_ui(
+                                    egui::vec2(save_edit_w, ui.spacing().interact_size.y),
+                                    |ui| {
+                                        TextField::new(
+                                            "Workspace name",
+                                            Bind::bound(&mut ribbon_state.save_as_name),
+                                        )
+                                        .placeholder("Workspace name…")
+                                        .submits()
+                                        .sizing(Sizing::FillWidth)
+                                        .show(ui)
+                                    },
+                                )
+                                .inner;
+                            let enter_pressed = edit.submitted
+                                || (edit.response.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                             let save_resp = Button::new("Save")
                                 .variant(Variant::PRIMARY)
                                 .enabled(can_save)
