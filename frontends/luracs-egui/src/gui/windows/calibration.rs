@@ -7,6 +7,12 @@ use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
@@ -350,10 +356,18 @@ impl CalibrationWindow {
 
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("Instrument: {instr_name}"));
-            if ui.button("Get calibration from instrument").clicked() {
+            if Button::new("Get calibration from instrument")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 *do_get_instr = true;
             }
-            if ui.button("Calculate").clicked() {
+            if Button::new("Calculate")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 *do_calc = true;
             }
         });
@@ -428,13 +442,26 @@ impl CalibrationWindow {
                     ui,
                     |_| {},
                     |ui| {
-                        if allow_close && ui.button("Close").clicked() {
+                        if allow_close
+                            && Button::new("Close")
+                                .variant(Variant::SECONDARY)
+                                .show(ui)
+                                .clicked()
+                        {
                             close_requested = true;
                         }
-                        if ui.button("Assign to spectrum").clicked() {
+                        if Button::new("Assign to spectrum")
+                            .variant(Variant::PRIMARY)
+                            .show(ui)
+                            .clicked()
+                        {
                             do_assign_spec = true;
                         }
-                        if ui.button("Assign to instrument").clicked() {
+                        if Button::new("Assign to instrument")
+                            .variant(Variant::SECONDARY)
+                            .show(ui)
+                            .clicked()
+                        {
                             do_assign_instr = true;
                         }
                     },
@@ -506,8 +533,10 @@ impl CalibrationWindow {
                     .show(ui);
                 ui.label(format!("{:.2}", row.reference - row.measured));
                 if row.tag.is_none() {
-                    if ui
-                        .small_button("Delete")
+                    if Button::new("Delete")
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
+                        .response
                         .on_hover_text("Delete manual calibration point")
                         .clicked()
                     {
@@ -564,7 +593,11 @@ impl CalibrationWindow {
             if self.selected_spectrum != prev {
                 self.populate_table(spectrum_manager);
             }
-            if ui.button("Add New Point").clicked() {
+            if Button::new("Add New Point")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 self.rows.push(CalibrationRow {
                     tag: None,
                     checked: true,

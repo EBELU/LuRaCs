@@ -1,5 +1,11 @@
 //! Dialog for listing and deleting installed third-party detector drivers.
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::chrome::{ModalOutcome, ModalShell};
@@ -87,8 +93,13 @@ impl DriverLibraryDialog {
                         .file_name()
                         .and_then(|s| s.to_str())
                         .unwrap_or("<unknown>");
-                    if ui
-                        .selectable_label(self.selected == Some(idx), name)
+                    if Button::new(name.to_owned())
+                        .variant(if self.selected == Some(idx) {
+                            Variant::look(Emphasis::Soft, Tone::Accent)
+                        } else {
+                            Variant::GHOST
+                        })
+                        .show(ui)
                         .clicked()
                     {
                         self.selected = Some(idx);

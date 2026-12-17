@@ -1,5 +1,11 @@
 //! Keyboard shortcuts settings section (search/filter, live chord capture, conflict badges).
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use super::SettingsDialog;
@@ -67,8 +73,10 @@ impl SettingsDialog {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let has_overrides = !keymap.overrides().is_empty();
-                let reset_resp =
-                    ui.add_enabled(has_overrides, egui::Button::new("Reset All Shortcuts"));
+                let reset_resp = Button::new("Reset All Shortcuts")
+                    .variant(Variant::SECONDARY)
+                    .enabled(has_overrides)
+                    .show(ui);
                 if reset_resp.clicked() {
                     keymap.reset_all();
                     self.draft.keybindings = keymap.overrides().clone();
@@ -173,7 +181,9 @@ impl SettingsDialog {
                                     if is_overridden
                                         && ui
                                             .push_id((spec.id, "reset"), |ui| {
-                                                ui.small_button("Reset")
+                                                Button::new("Reset")
+                                                    .variant(Variant::SECONDARY)
+                                                    .show(ui)
                                             })
                                             .inner
                                             .clicked()
@@ -185,7 +195,13 @@ impl SettingsDialog {
                                     if effective.is_some()
                                         && ui
                                             .push_id((spec.id, "unbind"), |ui| {
-                                                ui.small_button("×")
+                                                Button::new("×")
+                                                    .variant(Variant::look(
+                                                        Emphasis::Soft,
+                                                        Tone::Bad,
+                                                    ))
+                                                    .show(ui)
+                                                    .response
                                                     .on_hover_text("Unbind shortcut")
                                             })
                                             .inner
@@ -217,21 +233,18 @@ impl SettingsDialog {
                                     } else {
                                         "Unbound".to_owned()
                                     };
-                                    let mut btn = egui::Button::new(
-                                        egui::RichText::new(&pill_text).monospace().color(
-                                            if is_capturing {
-                                                tokens.colors.text.on_accent
-                                            } else if effective.is_some() {
-                                                tokens.colors.text.primary
-                                            } else {
-                                                tokens.colors.text.muted
-                                            },
-                                        ),
-                                    );
-                                    if is_capturing {
-                                        btn = btn.fill(tokens.colors.accent.accent);
-                                    }
-                                    let resp = ui.push_id(spec.id, |ui| ui.add(btn)).inner;
+                                    let pill_variant = if is_capturing {
+                                        Variant::PRIMARY
+                                    } else if effective.is_some() {
+                                        Variant::SECONDARY
+                                    } else {
+                                        Variant::GHOST
+                                    };
+                                    let resp = ui
+                                        .push_id(spec.id, |ui| {
+                                            Button::new(pill_text).variant(pill_variant).show(ui)
+                                        })
+                                        .inner;
                                     if resp.clicked() {
                                         pill_clicked_this_frame = true;
                                         self.capturing_command =

@@ -9,6 +9,9 @@
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use ndarray::{Array1, Array2};
 use ndarray_npy::NpzReader;
@@ -534,7 +537,11 @@ impl DeconvolutionWindow {
                     .desired_width(280.0)
                     .hint_text("Path to .npz response matrix"),
             );
-            if ui.button("Browse…").clicked() {
+            if Button::new("Browse…")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 let dlg = crate::gui::FileDialog::open().filter("NPZ Files", &["npz"]);
                 self.response_file_slot.open_file(ui.ctx(), dlg);
             }
@@ -790,11 +797,18 @@ impl DeconvolutionWindow {
                         ui,
                         |_| {},
                         |ui| {
-                            if allow_close && ui.button("Close").clicked() {
+                            if allow_close
+                                && Button::new("Close")
+                                    .variant(Variant::SECONDARY)
+                                    .show(ui)
+                                    .clicked()
+                            {
                                 close_requested = true;
                             }
-                            if ui
-                                .add_enabled(can_calculate, egui::Button::new("Calculate"))
+                            if Button::new("Calculate")
+                                .variant(Variant::PRIMARY)
+                                .enabled(can_calculate)
+                                .show(ui)
                                 .clicked()
                             {
                                 calculate_clicked = true;

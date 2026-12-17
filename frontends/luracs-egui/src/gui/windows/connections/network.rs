@@ -1,6 +1,9 @@
 //! Network detector connection dialog for specifying host/IP, protocol kind,
 //! and optional embedded GPS forwarding.
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
@@ -77,9 +80,14 @@ impl NetworkWindow {
     }
 
     pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
-        let cancel_clicked = ui.button("Cancel").clicked();
-        let connect_clicked = ui
-            .add_enabled(self.is_valid(), egui::Button::new("Connect"))
+        let cancel_clicked = Button::new("Cancel")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked();
+        let connect_clicked = Button::new("Connect")
+            .variant(Variant::PRIMARY)
+            .enabled(self.is_valid())
+            .show(ui)
             .clicked();
         (cancel_clicked, connect_clicked)
     }

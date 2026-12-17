@@ -3,6 +3,12 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -177,7 +183,13 @@ impl BluetoothWindow {
                 let prefix = if dev.is_priority { "☢ " } else { "" };
                 let rssi_str = dev.rssi.map_or_else(String::new, |r| format!(" ({r} dBm)"));
                 let label = format!("{prefix}{} [{}]{rssi_str}", dev.name, dev.address);
-                let resp = ui.selectable_label(self.selected_idx == Some(idx), label);
+                let resp = Button::new(label)
+                    .variant(if self.selected_idx == Some(idx) {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if resp.clicked() {
                     self.selected_idx = Some(idx);
                 }
@@ -197,14 +209,22 @@ impl BluetoothWindow {
     }
 
     pub(crate) fn render_footer_left(&self, ui: &mut egui::Ui) -> bool {
-        ui.add_enabled(!self.scanning, egui::Button::new("Rescan"))
+        Button::new("Rescan")
+            .variant(Variant::SECONDARY)
+            .enabled(!self.scanning)
+            .show(ui)
             .clicked()
     }
 
     pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
-        let cancel_clicked = ui.button("Cancel").clicked();
-        let connect_clicked = ui
-            .add_enabled(self.can_connect(), egui::Button::new("Connect"))
+        let cancel_clicked = Button::new("Cancel")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked();
+        let connect_clicked = Button::new("Connect")
+            .variant(Variant::PRIMARY)
+            .enabled(self.can_connect())
+            .show(ui)
             .clicked();
         (cancel_clicked, connect_clicked)
     }

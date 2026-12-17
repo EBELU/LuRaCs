@@ -1,6 +1,12 @@
 //! Serial NMEA GPS connection dialog with OS port enumeration and baud-rate
 //! selection.
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::events::ConnectionCommand;
@@ -128,7 +134,13 @@ impl SerialGpsWindow {
         } else {
             for entry in &self.ports {
                 let label = format!("{} ({})", entry.port_name, entry.description);
-                let resp = ui.selectable_label(self.port == entry.port_name, label);
+                let resp = Button::new(label)
+                    .variant(if self.port == entry.port_name {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if resp.clicked() {
                     self.port = entry.port_name.clone();
                 }
@@ -150,18 +162,31 @@ impl SerialGpsWindow {
         ui: &mut egui::Ui,
         gps_connected: bool,
     ) -> (bool, bool, bool) {
-        let rescan = ui.button("Rescan").clicked();
-        let mock_gps = ui.button("Mock GPS").clicked();
-        let disconnect = ui
-            .add_enabled(gps_connected, egui::Button::new("Disconnect"))
+        let rescan = Button::new("Rescan")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked();
+        let mock_gps = Button::new("Mock GPS")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked();
+        let disconnect = Button::new("Disconnect")
+            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .enabled(gps_connected)
+            .show(ui)
             .clicked();
         (rescan, mock_gps, disconnect)
     }
 
     pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
-        let cancel = ui.button("Cancel").clicked();
-        let connect = ui
-            .add_enabled(self.is_valid(), egui::Button::new("Connect"))
+        let cancel = Button::new("Cancel")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked();
+        let connect = Button::new("Connect")
+            .variant(Variant::PRIMARY)
+            .enabled(self.is_valid())
+            .show(ui)
             .clicked();
         (cancel, connect)
     }

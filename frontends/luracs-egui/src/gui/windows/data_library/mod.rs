@@ -14,6 +14,12 @@ use std::path::PathBuf;
 
 use crate::gui::widgets::table_sort::{SortDir, SortState};
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
@@ -228,8 +234,10 @@ fn render_footer_left_ui(
     export_spectrum_data: &mut bool,
     action: &mut Option<FooterEvent>,
 ) {
-    if ui
-        .add_enabled(has_selection, egui::Button::new("Delete"))
+    if Button::new("Delete")
+        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+        .enabled(has_selection)
+        .show(ui)
         .clicked()
     {
         *action = Some(FooterEvent::Delete);
@@ -256,8 +264,10 @@ fn render_footer_right_ui(
     allow_close: bool,
     action: &mut Option<FooterEvent>,
 ) {
-    if ui
-        .add_enabled(sel_count == 1, egui::Button::new("Edit"))
+    if Button::new("Edit")
+        .variant(Variant::SECONDARY)
+        .enabled(sel_count == 1)
+        .show(ui)
         .clicked()
     {
         *action = Some(FooterEvent::Edit);
@@ -266,36 +276,68 @@ fn render_footer_right_ui(
     ui.add_enabled_ui(sel_count > 0, |ui| {
         ui.menu_button("Export", |ui| match active_tab {
             DataLibraryTab::Spectrum => {
-                if ui.button("LuRaCs XML (*.xml)").clicked() {
+                if Button::new("LuRaCs XML (*.xml)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportSpectrumXml);
                 }
-                if ui.button("CSV (*.csv)").clicked() {
+                if Button::new("CSV (*.csv)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportSpectrumCsv);
                 }
-                if ui.button("Excel Workbook (*.xlsx)").clicked() {
+                if Button::new("Excel Workbook (*.xlsx)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportSpectrumXlsx);
                 }
             }
             DataLibraryTab::Spectrogram => {
-                if ui.button("LuRaCs SQLite Database (*.db)").clicked() {
+                if Button::new("LuRaCs SQLite Database (*.db)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportSpectrogramDb);
                 }
-                if ui.button("Excel Workbook (*.xlsx)").clicked() {
+                if Button::new("Excel Workbook (*.xlsx)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportSpectrogramXlsx);
                 }
             }
             DataLibraryTab::Roi => {
-                if ui.button("LuRaCs ROI File (*.xml)").clicked() {
+                if Button::new("LuRaCs ROI File (*.xml)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportRoiXml);
                 }
             }
             DataLibraryTab::UniqueInstruments => {
-                if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
+                if Button::new("LuRaCs Instrument File (*.xml)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportInstrumentXml(true));
                 }
             }
             DataLibraryTab::GenericInstruments => {
-                if ui.button("LuRaCs Instrument File (*.xml)").clicked() {
+                if Button::new("LuRaCs Instrument File (*.xml)")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     *action = Some(FooterEvent::ExportInstrumentXml(false));
                 }
             }
@@ -304,48 +346,69 @@ fn render_footer_right_ui(
 
     match active_tab {
         DataLibraryTab::Spectrum => {
-            if ui
-                .add_enabled(sel_count > 0, egui::Button::new("Load"))
+            if Button::new("Load")
+                .variant(Variant::SECONDARY)
+                .enabled(sel_count > 0)
+                .show(ui)
                 .clicked()
             {
                 *action = Some(FooterEvent::LoadSpectrum);
             }
         }
         DataLibraryTab::Spectrogram => {
-            if ui
-                .add_enabled(sel_count > 0, egui::Button::new("Load"))
+            if Button::new("Load")
+                .variant(Variant::SECONDARY)
+                .enabled(sel_count > 0)
+                .show(ui)
                 .clicked()
             {
                 *action = Some(FooterEvent::LoadSpectrogram);
             }
         }
         DataLibraryTab::Roi => {
-            if ui
-                .add_enabled(sel_count > 0, egui::Button::new("Load to Spectrum"))
+            if Button::new("Load to Spectrum")
+                .variant(Variant::SECONDARY)
+                .enabled(sel_count > 0)
+                .show(ui)
                 .clicked()
             {
                 *action = Some(FooterEvent::LoadRoiToSpectrum);
             }
-            if ui
-                .add_enabled(sel_count > 0, egui::Button::new("Load to Spectrogram"))
+            if Button::new("Load to Spectrogram")
+                .variant(Variant::SECONDARY)
+                .enabled(sel_count > 0)
+                .show(ui)
                 .clicked()
             {
                 *action = Some(FooterEvent::LoadRoiToSpectrogram);
             }
         }
         DataLibraryTab::UniqueInstruments => {
-            if ui.button("New").clicked() {
+            if Button::new("New")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 *action = Some(FooterEvent::NewInstrument(true));
             }
         }
         DataLibraryTab::GenericInstruments => {
-            if ui.button("New").clicked() {
+            if Button::new("New")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 *action = Some(FooterEvent::NewInstrument(false));
             }
         }
     }
 
-    if allow_close && ui.button("Close").clicked() {
+    if allow_close
+        && Button::new("Close")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+    {
         *action = Some(FooterEvent::Close);
     }
 }
@@ -908,27 +971,25 @@ impl DataLibraryWindow {
         let file_index = &io_manager.file_index;
         let prev_tab = self.active_tab;
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.active_tab,
-                DataLibraryTab::Spectrum,
-                "Spectrum Library",
-            );
-            ui.selectable_value(
-                &mut self.active_tab,
-                DataLibraryTab::Spectrogram,
-                "Spectrogram Library",
-            );
-            ui.selectable_value(&mut self.active_tab, DataLibraryTab::Roi, "ROI Library");
-            ui.selectable_value(
-                &mut self.active_tab,
-                DataLibraryTab::UniqueInstruments,
-                "Instruments",
-            );
-            ui.selectable_value(
-                &mut self.active_tab,
-                DataLibraryTab::GenericInstruments,
-                "Generic Instruments",
-            );
+            for (tab, label) in [
+                (DataLibraryTab::Spectrum, "Spectrum Library"),
+                (DataLibraryTab::Spectrogram, "Spectrogram Library"),
+                (DataLibraryTab::Roi, "ROI Library"),
+                (DataLibraryTab::UniqueInstruments, "Instruments"),
+                (DataLibraryTab::GenericInstruments, "Generic Instruments"),
+            ] {
+                if Button::new(label)
+                    .variant(if self.active_tab == tab {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui)
+                    .clicked()
+                {
+                    self.active_tab = tab;
+                }
+            }
         });
         if self.active_tab != prev_tab {
             self.status_message = None;

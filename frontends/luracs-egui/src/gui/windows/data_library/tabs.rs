@@ -3,6 +3,12 @@
 
 use std::path::PathBuf;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use luracs_core::FileIndex;
@@ -80,7 +86,13 @@ impl DataLibraryWindow {
                     }
                 }
 
-                let label_resp = ui.selectable_label(is_sel, &g.model);
+                let label_resp = Button::new(g.model.clone())
+                    .variant(if is_sel {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if label_resp.clicked() {
                     if is_sel {
                         self.selected_generic_instruments.remove(key);
@@ -188,7 +200,13 @@ impl DataLibraryWindow {
                     }
                 }
 
-                let label_resp = ui.selectable_label(is_sel, &row.name);
+                let label_resp = Button::new(row.name.clone())
+                    .variant(if is_sel {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if label_resp.double_clicked() {
                     double_clicked_path = Some(row.path.clone());
                 } else if label_resp.clicked() {
@@ -327,7 +345,13 @@ impl DataLibraryWindow {
                     }
                 }
 
-                let label_resp = ui.selectable_label(is_sel, &row.name);
+                let label_resp = Button::new(row.name.clone())
+                    .variant(if is_sel {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if label_resp.double_clicked() {
                     double_clicked_path = Some(row.path.clone());
                 } else if label_resp.clicked() {
@@ -469,7 +493,13 @@ impl DataLibraryWindow {
                     }
                 }
 
-                let label_resp = ui.selectable_label(is_sel, &row.name);
+                let label_resp = Button::new(row.name.clone())
+                    .variant(if is_sel {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if label_resp.double_clicked() {
                     double_clicked_path = Some(row.path.clone());
                 } else if label_resp.clicked() {
@@ -566,7 +596,13 @@ impl DataLibraryWindow {
                     }
                 }
 
-                let label_resp = ui.selectable_label(is_sel, &u.name);
+                let label_resp = Button::new(u.name.clone())
+                    .variant(if is_sel {
+                        Variant::look(Emphasis::Soft, Tone::Accent)
+                    } else {
+                        Variant::GHOST
+                    })
+                    .show(ui);
                 if label_resp.clicked() {
                     if is_sel {
                         self.selected_unique_instruments.remove(key);

@@ -3,6 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use walkdir::WalkDir;
@@ -113,7 +119,11 @@ impl BibliographyWindow {
             },
             |_| {},
             |ui| {
-                if ui.button("Close").clicked() {
+                if Button::new("Close")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     close_from_button = true;
                 }
             },
@@ -201,8 +211,13 @@ impl DocumentationWindow {
                     .resizable(true)
                     .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
                         for (idx, entry) in entries.iter().enumerate() {
-                            if ui
-                                .selectable_label(idx == selected_idx, &entry.label)
+                            if Button::new(entry.label.clone())
+                                .variant(if idx == selected_idx {
+                                    Variant::look(Emphasis::Soft, Tone::Accent)
+                                } else {
+                                    Variant::GHOST
+                                })
+                                .show(ui)
                                 .clicked()
                             {
                                 clicked_idx = Some(idx);
@@ -221,7 +236,11 @@ impl DocumentationWindow {
             },
             |_| {},
             |ui| {
-                if ui.button("Close").clicked() {
+                if Button::new("Close")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     close_from_button = true;
                 }
             },

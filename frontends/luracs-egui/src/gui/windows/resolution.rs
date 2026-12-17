@@ -9,6 +9,9 @@ use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::{Marker, Plot1D, YAxis};
@@ -435,7 +438,11 @@ impl ResolutionWindow {
             )
             .a11y_label("Instrument")
             .show(ui);
-            if ui.button("Calculate").clicked() {
+            if Button::new("Calculate")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 *do_calc = true;
             }
         });
@@ -496,13 +503,26 @@ impl ResolutionWindow {
                     ui,
                     |_| {},
                     |ui| {
-                        if allow_close && ui.button("Close").clicked() {
+                        if allow_close
+                            && Button::new("Close")
+                                .variant(Variant::SECONDARY)
+                                .show(ui)
+                                .clicked()
+                        {
                             close_requested = true;
                         }
-                        if ui.button("Assign to Instrument Model").clicked() {
+                        if Button::new("Assign to Instrument Model")
+                            .variant(Variant::SECONDARY)
+                            .show(ui)
+                            .clicked()
+                        {
                             do_assign_model = true;
                         }
-                        if ui.button("Assign to Selected Instrument").clicked() {
+                        if Button::new("Assign to Selected Instrument")
+                            .variant(Variant::PRIMARY)
+                            .show(ui)
+                            .clicked()
+                        {
                             do_assign_one = true;
                         }
                     },

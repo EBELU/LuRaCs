@@ -10,6 +10,12 @@ use crate::gui::widgets::apply_default_y_margins;
 use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
 use crate::theme_egui::ResolvedPlotColorsExt;
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use iridium::kinetics::{decay_activity_uncertain, integrated_decays_uncertain};
@@ -1009,11 +1015,18 @@ impl EfficiencyWindow {
                     ui,
                     |_| {},
                     |ui| {
-                        if allow_close && ui.button("Close").clicked() {
+                        if allow_close
+                            && Button::new("Close")
+                                .variant(Variant::SECONDARY)
+                                .show(ui)
+                                .clicked()
+                        {
                             close_requested = true;
                         }
-                        if ui
-                            .button("Assign to Instrument Model")
+                        if Button::new("Assign to Instrument Model")
+                            .variant(Variant::SECONDARY)
+                            .show(ui)
+                            .response
                             .on_hover_text(
                                 "Assign the calculation to all instruments of the same model as the selected instrument",
                             )
@@ -1021,8 +1034,10 @@ impl EfficiencyWindow {
                         {
                             do_assign_model = true;
                         }
-                        if ui
-                            .button("Assign to Selected Instrument")
+                        if Button::new("Assign to Selected Instrument")
+                            .variant(Variant::PRIMARY)
+                            .show(ui)
+                            .response
                             .on_hover_text("Assign the calculation to only the selected Instrument")
                             .clicked()
                         {
@@ -1111,7 +1126,11 @@ impl EfficiencyWindow {
 
         let mut do_calc = false;
         ui.horizontal(|ui| {
-            if ui.button("Calculate").clicked() {
+            if Button::new("Calculate")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 do_calc = true;
             }
             ui.checkbox(&mut self.weighted_fit, "Weighted Fit")
@@ -1458,8 +1477,13 @@ impl EfficiencyWindow {
                     .show(ui, |ui| {
                         for (i, src) in self.sources.iter().enumerate() {
                             let label = src.display_label();
-                            if ui
-                                .selectable_label(self.selected_source == Some(i), label)
+                            if Button::new(label)
+                                .variant(if self.selected_source == Some(i) {
+                                    Variant::look(Emphasis::Soft, Tone::Accent)
+                                } else {
+                                    Variant::GHOST
+                                })
+                                .show(ui)
                                 .clicked()
                             {
                                 clicked_idx = Some(i);
@@ -1502,22 +1526,36 @@ impl EfficiencyWindow {
         render_footer_bar(
             ui,
             |ui| {
-                if ui.button("Add Source").clicked() {
+                if Button::new("Add Source")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     add_clicked = true;
                 }
-                if ui
-                    .add_enabled(has_selected_source, egui::Button::new("Remove Source"))
+                if Button::new("Remove Source")
+                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .enabled(has_selected_source)
+                    .show(ui)
                     .clicked()
                 {
                     remove_clicked = true;
                 }
             },
             |ui| {
-                if ui.button("From JSON").clicked() {
+                if Button::new("From JSON")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     let dlg = crate::gui::FileDialog::open().filter("JSON", &["json"]);
                     self.import_slot.open_file(ui.ctx(), dlg);
                 }
-                if ui.button("To JSON").clicked() {
+                if Button::new("To JSON")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     if self.sources.is_empty() {
                         self.set_status(StatusLevel::Warning, "No sources to export.");
                     } else {

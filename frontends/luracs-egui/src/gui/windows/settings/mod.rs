@@ -22,6 +22,9 @@ mod tests;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use crate::gui::chrome::{ViewportShell, WindowPolicy};
@@ -776,10 +779,19 @@ impl SettingsDialog {
             |_| {},
             |ui| {
                 ui.add_enabled_ui(!modal_open, |ui| {
-                    if ui.button(cancel_label).clicked() {
+                    if Button::new(cancel_label)
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
                         cancel_clicked = true;
                     }
-                    if ui.add_enabled(dirty, egui::Button::new("Apply")).clicked() {
+                    if Button::new("Apply")
+                        .variant(Variant::PRIMARY)
+                        .enabled(dirty)
+                        .show(ui)
+                        .clicked()
+                    {
                         apply_clicked = true;
                     }
                 });

@@ -2,6 +2,12 @@
 //! Photopeak, and 1st/2nd Escape Peak energies and broadcasting vertical
 //! reference lines to [`SpectrumScreen`].
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui::{self, Color32};
 
 use crate::gui::SpectrumScreen;
@@ -211,18 +217,36 @@ impl PeakFeaturesWindow {
                 render_footer_bar(
                     ui,
                     |ui| {
-                        if ui.button("Remove Lines").clicked() {
+                        if Button::new("Remove Lines")
+                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                            .show(ui)
+                            .clicked()
+                        {
                             clear_requested = true;
                         }
                     },
                     |ui| {
-                        if allow_close && ui.button("Cancel").clicked() {
+                        if allow_close
+                            && Button::new("Cancel")
+                                .variant(Variant::SECONDARY)
+                                .show(ui)
+                                .clicked()
+                        {
                             close_requested = true;
                         }
-                        if ui.button("Apply").clicked() {
+                        if Button::new("Apply")
+                            .variant(Variant::PRIMARY)
+                            .show(ui)
+                            .clicked()
+                        {
                             apply_requested = true;
                         }
-                        if allow_close && ui.button("OK").clicked() {
+                        if allow_close
+                            && Button::new("OK")
+                                .variant(Variant::PRIMARY)
+                                .show(ui)
+                                .clicked()
+                        {
                             apply_requested = true;
                             close_requested = true;
                         }

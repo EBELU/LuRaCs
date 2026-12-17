@@ -2,6 +2,12 @@
 
 use std::path::Path;
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use luracs_core::theme::ColorScheme;
 
@@ -111,7 +117,11 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Built-in presets");
-            if ui.button("Reset All Built-in Presets").clicked() {
+            if Button::new("Reset All Built-in Presets")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 self.gui_actions
                     .push(crate::gui::GuiAction::ResetBuiltInLayouts);
             }
@@ -119,7 +129,11 @@ impl SettingsDialog {
 
             ui.label("Backup / transfer");
             ui.horizontal(|ui| {
-                if ui.button("Export Layouts…").clicked() {
+                if Button::new("Export Layouts…")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     let mut dlg = crate::gui::FileDialog::save()
                         .title("Export Layouts")
                         .filter("JSON", &["json"])
@@ -130,7 +144,11 @@ impl SettingsDialog {
                     self.layout_file_slot
                         .ask_save(ui.ctx(), dlg, LayoutFileResult::Export);
                 }
-                if ui.button("Import Layouts…").clicked() {
+                if Button::new("Import Layouts…")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
                     let mut dlg = crate::gui::FileDialog::open()
                         .title("Import Layouts")
                         .filter("JSON", &["json"]);
@@ -435,7 +453,15 @@ impl SettingsDialog {
             } else {
                 "Inspect Craft Theme Tokens…"
             };
-            if ui.button(toggle_label).clicked() {
+            if Button::new(toggle_label)
+                .variant(if self.show_theme_inspector {
+                    Variant::look(Emphasis::Soft, Tone::Accent)
+                } else {
+                    Variant::SECONDARY
+                })
+                .show(ui)
+                .clicked()
+            {
                 self.show_theme_inspector = !self.show_theme_inspector;
             }
             if self.show_theme_inspector {

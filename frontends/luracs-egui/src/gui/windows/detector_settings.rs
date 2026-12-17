@@ -8,6 +8,9 @@
 use std::collections::HashMap;
 
 use crate::gui::GuiActionQueue;
+use craft_theme::Variant;
+use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use luracs_clients::{
     DeviceCommand, DeviceInfo, DeviceKind, DeviceState, SettingDescriptor, SettingKind,
@@ -74,7 +77,12 @@ pub fn render_detector_settings_pane(
     ui.horizontal(|ui| {
         ui.heading(&dev.name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !dev.settings_schema.is_empty() && ui.button("Refresh").clicked() {
+            if !dev.settings_schema.is_empty()
+                && Button::new("Refresh")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+            {
                 draft.local_note = Some("Requested hardware settings refresh.".to_string());
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: dev.name.clone(),
@@ -116,21 +124,33 @@ pub fn render_detector_settings_pane(
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui.button("Start Acquisition").clicked() {
+        if Button::new("Start Acquisition")
+            .variant(Variant::PRIMARY)
+            .show(ui)
+            .clicked()
+        {
             gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                 name: dev.name.clone(),
                 command: DeviceCommand::StartAcquisition,
             });
             draft.local_note = Some("Sent Start Acquisition.".to_string());
         }
-        if ui.button("Stop Acquisition").clicked() {
+        if Button::new("Stop Acquisition")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
             gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                 name: dev.name.clone(),
                 command: DeviceCommand::StopAcquisition,
             });
             draft.local_note = Some("Sent Stop Acquisition.".to_string());
         }
-        if ui.button("Reset Spectrum").clicked() {
+        if Button::new("Reset Spectrum")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
             gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                 name: dev.name.clone(),
                 command: DeviceCommand::ResetSpectrum,
@@ -252,7 +272,11 @@ fn render_setting_row(
                 nf = nf.suffix(format!(" {unit}"));
             }
             nf.show(ui);
-            if ui.button("Set").clicked() {
+            if Button::new("Set")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 let v = *num;
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: device_name.to_string(),
@@ -281,7 +305,11 @@ fn render_setting_row(
                 nf = nf.suffix(format!(" {unit}"));
             }
             nf.show(ui);
-            if ui.button("Set").clicked() {
+            if Button::new("Set")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 let v = *num;
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: device_name.to_string(),
@@ -307,7 +335,11 @@ fn render_setting_row(
             )
             .a11y_label(desc.label)
             .show(ui);
-            if ui.button("Set").clicked() {
+            if Button::new("Set")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
                 let chosen = selected.clone();
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: device_name.to_string(),
@@ -341,7 +373,11 @@ fn render_setting_row(
                     });
                 }
             });
-            if ui.button("Write").clicked() {
+            if Button::new("Write")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
                 let vec = coeffs[..needed].to_vec();
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: device_name.to_string(),
