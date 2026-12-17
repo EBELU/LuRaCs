@@ -1151,7 +1151,8 @@ impl Gui {
                 let dock_out = ui
                     .add_enabled_ui(!modals.root_modal_open, |ui| {
                         let preset = self.workbench.store.active_preset_mut();
-                        let config = DockConfig::default();
+                        let mut config = DockConfig::default();
+                        config.tab_close_buttons = true;
                         let mut area = DockArea::new(
                             WORKBENCH_DOCK_ID,
                             Bind::bound(&mut preset.dock_state),

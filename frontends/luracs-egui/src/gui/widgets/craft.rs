@@ -249,7 +249,7 @@ impl IconButton {
             } else if self.active {
                 btn = btn.variant(Variant::look(Emphasis::Soft, Tone::Accent));
             } else {
-                btn = btn.variant(Variant::GHOST);
+                btn = btn.variant(Variant::SECONDARY);
             }
             if let Some(tip) = self.tooltip {
                 btn = btn.tooltip(tip);

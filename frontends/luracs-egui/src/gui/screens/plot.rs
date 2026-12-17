@@ -89,7 +89,7 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let metrics = UiMetrics::from_ui(ui);
     let card_w = metrics
-        .clamp_em(36.0, 300.0, 520.0)
+        .clamp_em(44.0, 320.0, 620.0)
         .min((rect.width() - 16.0).max(0.0));
     let height_id = ui.scope_id().with("spectrum_empty_card_h");
     let prev_h: f32 = ui
