@@ -18,7 +18,6 @@ luracs-domain = { workspace = true }
 luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
-quick-xml = { workspace = true, features = ["serde", "serialize"] }
 rusqlite = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

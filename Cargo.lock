@@ -1446,7 +1446,7 @@ dependencies = [
  "craft-xml",
  "flate2",
  "kurbo",
- "quick-xml 0.41.0",
+ "quick-xml",
  "resvg 0.48.1",
  "roxmltree",
  "thiserror 2.0.21",
@@ -1710,7 +1710,7 @@ name = "craft-xml"
 version = "0.1.0"
 source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
 dependencies = [
- "quick-xml 0.41.0",
+ "quick-xml",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -4217,7 +4217,6 @@ dependencies = [
  "ndarray",
  "nuclide",
  "proptest",
- "quick-xml 0.42.0",
  "rusqlite",
  "serde",
  "serde_json",
@@ -6031,16 +6030,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "quick-xml"
-version = "0.42.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
-dependencies = [
- "memchr",
- "serde",
 ]
 
 [[package]]
@@ -8348,7 +8337,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml 0.41.0",
+ "quick-xml",
  "quote",
 ]
 
@@ -9080,7 +9069,7 @@ checksum = "a6c2ad15e0e922856ee89afe862b8992334bbe7953adad56cd1199358cb30566"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
- "quick-xml 0.41.0",
+ "quick-xml",
 ]
 
 [[package]]
