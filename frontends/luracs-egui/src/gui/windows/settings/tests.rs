@@ -424,7 +424,7 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
             .is_dirty(&harness.state().app.core.settings.read_settings())
     );
 
-    // Verify persisted into settings.theme, written to settings.json, and startup-restored identically.
+    // Verify persisted into settings.theme, written to config.toml, and startup-restored identically.
     {
         let s = harness.state().app.core.settings.read_settings();
         assert_eq!(s.theme.craft_scheme.as_deref(), Some("quiet"));
@@ -447,7 +447,7 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
         assert_eq!(restored.typography.body, applied_tokens.typography.body);
     }
 
-    // Clearing craft_brightness back to Theme Default (None) omits it from settings.json.
+    // Clearing craft_brightness back to Theme Default (None) omits it from config.toml.
     harness.state_mut().dlg.draft.appearance.brightness = None;
     harness.run();
     assert!(
@@ -466,8 +466,8 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
         drop(s);
         let raw = std::fs::read_to_string(&settings_path).unwrap();
         assert!(
-            !raw.contains("\"craft_brightness\""),
-            "clearing craft_brightness to None must omit it from settings.json, got:\n{raw}"
+            !raw.contains("craft_brightness"),
+            "clearing craft_brightness to None must omit it from config.toml, got:\n{raw}"
         );
     }
 
@@ -640,7 +640,7 @@ fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
     assert!(!harness.state().dlg.open);
     assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
-    // Reopen, click Compact, and Apply -> commits and persists to settings.json.
+    // Reopen, click Compact, and Apply -> commits and persists to config.toml.
     {
         let st = harness.state_mut();
         st.dlg.open_with(&st.app.core.settings.read_settings());

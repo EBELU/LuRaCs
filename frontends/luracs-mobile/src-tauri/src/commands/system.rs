@@ -313,7 +313,7 @@ pub fn get_settings(state: State<'_, MobileState>) -> Result<SettingsDto, String
     })
 }
 
-/// Applies a batch of settings patches, persists `settings.json`, and returns the updated [`SettingsDto`].
+/// Applies a batch of settings patches, persists `config.toml`, and returns the updated [`SettingsDto`].
 ///
 /// # Errors
 ///
@@ -349,7 +349,7 @@ pub fn update_settings(
                 .map_err(|e| e.to_string())?;
         }
         if let Err(e) = s.save() {
-            tracing::warn!(error = %e, "Failed to persist mobile settings.json");
+            tracing::warn!(error = %e, "Failed to persist mobile config.toml");
         }
         Ok(())
     })??;

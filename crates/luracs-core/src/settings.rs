@@ -1,9 +1,10 @@
 #![allow(dead_code, reason = "settings API used by tests and staged UI")]
 
-//! Application-wide settings, per-user directory layout, and JSON persistence.
+//! Application-wide settings, per-user directory layout, and `config.toml` persistence
+//! via [`craft_settings::SettingsStore`].
 //!
 //! Persisted preferences are grouped into [`Category`] structs matching the
-//! top-level keys of `settings.json`, while [`Paths`] and [`Temp`] hold
+//! top-level tables of `config.toml`, while [`Paths`] and [`Temp`] hold
 //! runtime-only state. Mutations enqueue [`SettingsEvent`]s drained by
 //! [`crate::EventDispatcher`].
 
@@ -12,8 +13,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use craft_settings::{LoadReport, Location, Settings as CraftSettings, SettingsStore, Source};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,7 +27,7 @@ use crate::theme::ColorScheme;
 
 static APP_DATA_ROOT_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Logical group of settings corresponding to one UI section and one `settings.json` key.
+/// Logical group of settings corresponding to one UI section and one `config.toml` table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
@@ -56,7 +58,7 @@ pub enum Category {
 }
 
 /// Bounded list of recently used BLE connection names.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Connections {
     /// Most recent BLE connection wrapper names, bounded to [`Self::MAX_ITEMS`].
@@ -64,7 +66,7 @@ pub struct Connections {
 }
 
 /// GPS sampling and map point rendering/recording preferences.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gps {
     /// GPS polling frequency in Hz.
@@ -80,7 +82,7 @@ pub struct Gps {
 }
 
 /// Automatic actions taken when importing a spectrum file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Importing {
     /// Whether to load ROIs bundled with an imported spectrum.
@@ -92,7 +94,7 @@ pub struct Importing {
 }
 
 /// Logging verbosity, in-memory buffer capacity, and output targets.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Logging {
     /// Emit verbose per-step messages during peak-fit calculations.
@@ -108,7 +110,7 @@ pub struct Logging {
 }
 
 /// Peak-fitting optimizer convergence and weighting parameters.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Optimizer {
     /// Maximum number of Levenberg-Marquardt / nonlinear optimizer iterations.
@@ -124,7 +126,7 @@ pub struct Optimizer {
 pub struct PathOverrides {
     /// Override for the application installation/resource root directory.
     pub base: Option<PathBuf>,
-    /// Override for the configuration directory containing `settings.json` and `app.ron`.
+    /// Override for the configuration directory containing `config.toml` and `app.ron`.
     pub config: Option<PathBuf>,
     /// Override for the data directory containing the seven library subdirectories.
     pub appdata: Option<PathBuf>,
@@ -139,7 +141,7 @@ pub struct Paths {
     pub base: PathBuf,
     /// Root directory under which all seven data libraries are stored.
     pub appdata: PathBuf,
-    /// Per-user configuration directory containing `settings.json` and `app.ron`.
+    /// Per-user configuration directory containing `config.toml` and `app.ron`.
     pub config: PathBuf,
     /// Bundled static resources directory (`<base>/resources`).
     pub resources: PathBuf,
@@ -166,7 +168,7 @@ pub struct Paths {
     pub generic_instrument_library: PathBuf,
     /// Directory storing third-party detector driver definitions (`<appdata>/third_party_drivers_library`).
     pub third_party_drivers_library: PathBuf,
-    /// Full path to the persisted `settings.json` file.
+    /// Full path to the persisted `config.toml` file.
     pub settings_file: PathBuf,
     /// Full path to the GUI layout persistence `app.ron` file.
     pub persistence_file: PathBuf,
@@ -176,7 +178,7 @@ pub struct Paths {
 }
 
 /// Spectrum and map plot rendering preferences.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plotting {
     /// Draw spectrum outline strokes.
@@ -190,7 +192,7 @@ pub struct Plotting {
 }
 
 /// Rolling buffer configuration for the real-time numeric readout panel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RealTime {
     /// Maximum number of recent real-time rate samples retained in memory.
@@ -198,7 +200,7 @@ pub struct RealTime {
 }
 
 /// Acquisition polling delays and Bluetooth/USB discovery scan durations.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Scanning {
     /// Delay in seconds between real-time status/count-rate polling ticks.
@@ -212,7 +214,7 @@ pub struct Scanning {
 }
 
 /// Last-used session values persisted across launches.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
     /// Last custom map tile server URL entered by the user.
@@ -292,6 +294,8 @@ pub struct Settings {
     pub temp: Temp,
 
     events: VecDeque<SettingsEvent>,
+    in_memory: bool,
+    store: Mutex<Option<SettingsStore<SettingsFile>>>,
 }
 
 /// Fluent builder for constructing a [`Settings`] instance.
@@ -301,6 +305,7 @@ pub struct SettingsBuilder {
     paths: Option<Paths>,
     temp: Option<Temp>,
     load_from_disk: bool,
+    in_memory: bool,
 }
 
 /// Error returned when discovering paths, loading/saving, or updating [`Settings`].
@@ -309,9 +314,15 @@ pub enum SettingsError {
     /// Filesystem I/O failure.
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
-    /// JSON serialization or deserialization failure.
+    /// JSON serialization or deserialization failure (dynamic field updates).
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    /// TOML deserialization failure when parsing a `config.toml` document.
+    #[error("TOML parse error: {0}")]
+    Toml(#[from] toml::de::Error),
+    /// Persistent settings store error from `craft-settings`.
+    #[error("settings store error: {0}")]
+    Store(#[from] craft_settings::SettingsError),
     /// Could not resolve the per-user home or configuration directory.
     #[error("cannot determine user home / data directory")]
     NoHomeDir,
@@ -355,8 +366,8 @@ pub enum SettingsEvent {
     LatestConnectionUpdated(Vec<String>),
 }
 
-/// On-disk JSON schema of `settings.json`, mirroring [`Settings`] without runtime-only fields.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// On-disk TOML schema of `config.toml`, mirroring [`Settings`] without runtime-only fields.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SettingsFile {
     /// Persisted theme settings.
@@ -386,6 +397,11 @@ pub struct SettingsFile {
     pub keybindings: BTreeMap<String, String>,
 }
 
+impl CraftSettings for SettingsFile {
+    const APP_ID: &'static str = "luracs";
+    const SCHEMA_VERSION: u32 = 1;
+}
+
 /// Convenience result alias for [`Settings`] operations.
 pub type SettingsResult<T> = std::result::Result<T, SettingsError>;
 
@@ -413,7 +429,7 @@ pub trait SharedSettingsExt {
 }
 
 /// Spectrogram history depth and ROI overlay duration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spectrogram {
     /// Number of recent acquisition rows kept in the spectrogram history.
@@ -422,7 +438,7 @@ pub struct Spectrogram {
     pub roi_display_duration_s: f64,
 }
 
-/// Ephemeral runtime-only UI flags that are never serialized to `settings.json`.
+/// Ephemeral runtime-only UI flags that are never serialized to `config.toml`.
 #[derive(Debug, Clone, Default)]
 pub struct Temp {
     /// Whether the spectrum cursor crosshair is active.
@@ -436,7 +452,7 @@ pub struct Temp {
 }
 
 /// Theme selection, font size, spectrum color rotator scheme, and Craft appearance overrides.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
     /// Currently selected theme identifier.
@@ -465,8 +481,8 @@ fn home_dir() -> SettingsResult<PathBuf> {
     if let Some(root) = APP_DATA_ROOT_OVERRIDE.get() {
         return ensure_dir(root.clone());
     }
-    directories::BaseDirs::new()
-        .map(|b| b.home_dir().to_path_buf())
+    craft_platform::home::home_dir()
+        .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
         .ok_or(SettingsError::NoHomeDir)
 }
 
@@ -909,7 +925,7 @@ impl Paths {
         self.unique_instrument_library = self.appdata.join("unique_instrument_library");
         self.generic_instrument_library = self.appdata.join("generic_instrument_library");
         self.third_party_drivers_library = self.appdata.join("third_party_drivers_library");
-        self.settings_file = self.config.join("settings.json");
+        self.settings_file = self.config.join(craft_settings::store::CONFIG_FILE);
         self.persistence_file = self.config.join("app.ron");
     }
     /// Updates `self.appdata` and recomputes all derived library paths.
@@ -920,7 +936,7 @@ impl Paths {
     /// Updates `self.config` and recomputes `settings_file` and `persistence_file`.
     pub fn set_config(&mut self, path: impl Into<PathBuf>) {
         self.config = path.into();
-        self.settings_file = self.config.join("settings.json");
+        self.settings_file = self.config.join(craft_settings::store::CONFIG_FILE);
         self.persistence_file = self.config.join("app.ron");
     }
     /// Resolves paths using `ov` where provided, falling back to platform defaults.
@@ -1048,40 +1064,7 @@ impl Settings {
     pub fn get_field(&self, category: Category, field: &str) -> Option<Value> {
         self.category_snapshot(category).get(field).cloned()
     }
-    /// Loads settings from `self.paths.settings_file`, keeping defaults if the file does not exist.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SettingsError::Io`] or [`SettingsError::Json`] if an existing file cannot be
-    /// read or parsed.
-    pub fn load(&mut self) -> SettingsResult<()> {
-        let path = self.paths.settings_file.clone();
-        self.load_from(path)
-    }
-    /// Loads settings from `path`, keeping defaults if the file does not exist.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SettingsError::Io`] or [`SettingsError::Json`] if an existing file cannot be
-    /// read or parsed.
-    pub fn load_from(&mut self, path: impl AsRef<Path>) -> SettingsResult<()> {
-        let path = path.as_ref();
-        if !path.exists() {
-            tracing::debug!(path = %path.display(), "Settings file not found, using defaults");
-            return Ok(());
-        }
-        let text = fs::read_to_string(path)?;
-        self.load_from_str(&text)?;
-        tracing::info!(path = %path.display(), "Loaded settings");
-        Ok(())
-    }
-    /// Parses settings from a JSON string, normalizing keybindings and recent connections.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SettingsError::Json`] if `text` is not valid [`SettingsFile`] JSON.
-    pub fn load_from_str(&mut self, text: &str) -> SettingsResult<()> {
-        let file: SettingsFile = serde_json::from_str(text)?;
+    fn apply_file(&mut self, file: SettingsFile) {
         self.theme = file.theme;
         self.plotting = file.plotting;
         self.importing = file.importing;
@@ -1098,6 +1081,63 @@ impl Settings {
             .clone();
         self.connections.trim();
         self.emit_latest_connections();
+    }
+
+    fn open_store(&self) -> (SettingsStore<SettingsFile>, LoadReport) {
+        let location = if self.in_memory {
+            Location::Memory
+        } else {
+            Location::Dir(self.paths.config.clone())
+        };
+        SettingsStore::<SettingsFile>::open(location)
+    }
+
+    /// Loads settings from `self.paths.config/config.toml` via [`craft_settings::SettingsStore`],
+    /// keeping defaults if the file does not exist and moving aside any damaged file.
+    ///
+    /// # Errors
+    ///
+    /// Never fails on missing or damaged TOML files (those fall back to defaults and are
+    /// logged); returns `Err` only if an unexpected error occurs.
+    pub fn load(&mut self) -> SettingsResult<()> {
+        let (store, report) = self.open_store();
+        log_load_report(&report);
+        let loaded = if report.source == Source::Defaults {
+            None
+        } else {
+            Some(store.get().clone())
+        };
+        *self.store.lock().unwrap_or_else(PoisonError::into_inner) = Some(store);
+        if let Some(file) = loaded {
+            self.apply_file(file);
+        }
+        Ok(())
+    }
+    /// Loads TOML settings from `path`, keeping defaults if the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Io`] or [`SettingsError::Toml`] if an existing file cannot be
+    /// read or parsed.
+    pub fn load_from(&mut self, path: impl AsRef<Path>) -> SettingsResult<()> {
+        let path = path.as_ref();
+        if !path.exists() {
+            tracing::debug!(path = %path.display(), "Settings file not found, using defaults");
+            return Ok(());
+        }
+        let text = fs::read_to_string(path)?;
+        self.load_from_str(&text)?;
+        tracing::info!(path = %path.display(), "Loaded settings");
+        Ok(())
+    }
+    /// Parses settings from a TOML string, normalizing keybindings and recent connections.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SettingsError::Toml`] if `text` is not valid [`SettingsFile`] TOML.
+    pub fn load_from_str(&mut self, text: &str) -> SettingsResult<()> {
+        let file: SettingsFile = toml::from_str(text)?;
+        self.apply_file(file);
         Ok(())
     }
 
@@ -1109,26 +1149,72 @@ impl Settings {
     pub fn new() -> SettingsResult<Self> {
         Ok(Self::with_paths(Paths::new()?))
     }
-    /// Persists the current settings as pretty-printed JSON to `self.paths.settings_file`.
+    /// Persists the current settings atomically to `self.paths.config/config.toml` via
+    /// [`craft_settings::SettingsStore`].
+    ///
+    /// No-op when constructed with [`Settings::with_in_memory`] /
+    /// [`SettingsBuilder::in_memory`].
     ///
     /// # Errors
     ///
-    /// Returns [`SettingsError::Json`] or [`SettingsError::Io`] if serialization or writing fails.
+    /// Returns [`SettingsError::Store`] if serialization, backup, or atomic writing fails.
     pub fn save(&self) -> SettingsResult<()> {
-        self.save_to(&self.paths.settings_file)
+        let snapshot = self.to_file();
+        let mut guard = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let needs_reopen = guard.as_ref().is_none_or(|store| {
+            !self.in_memory && store.dir() != Some(self.paths.config.as_path())
+        });
+        if needs_reopen {
+            let (store, report) = self.open_store();
+            if report.has_problems() {
+                log_load_report(&report);
+            }
+            *guard = Some(store);
+        }
+        let result = guard.as_mut().map_or(Ok(()), |store| {
+            store.update(|val| *val = snapshot);
+            let flushed = store.flush();
+            if flushed.is_ok()
+                && let Some(path) = store.path()
+            {
+                tracing::debug!(path = %path.display(), "Saved settings");
+            }
+            flushed
+        });
+        drop(guard);
+        result?;
+        Ok(())
     }
-    /// Persists the current settings as pretty-printed JSON to `path`.
+    /// Persists the current settings as a schema-versioned TOML document to `path`.
     ///
     /// # Errors
     ///
-    /// Returns [`SettingsError::Json`] or [`SettingsError::Io`] if serialization or writing fails.
+    /// Returns [`SettingsError::Store`] or [`SettingsError::Io`] if serialization or writing fails.
     pub fn save_to(&self, path: impl AsRef<Path>) -> SettingsResult<()> {
         let path = path.as_ref();
         let file = self.to_file();
-        let text = serde_json::to_string_pretty(&file)?;
+        let mut doc = craft_settings::document::new_document(SettingsFile::SCHEMA_VERSION);
+        craft_settings::document::merge_into(&mut doc, &file)
+            .map_err(|e| craft_settings::SettingsError::Serialize(e.to_string()))?;
+        let text = craft_settings::document::render(&doc);
         fs::write(path, text)?;
         tracing::debug!(path = %path.display(), "Saved settings");
         Ok(())
+    }
+    /// Advances the underlying [`craft_settings::SettingsStore`] debounce/retry timer if
+    /// persistence is active, syncing any pending edits.
+    pub fn tick_persistence(&self) -> Option<craft_settings::TickResult> {
+        let snapshot = self.to_file();
+        let mut guard = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let tick = guard.as_mut().and_then(|store| {
+            if !store.is_persistent() {
+                return None;
+            }
+            store.update(|val| *val = snapshot);
+            Some(store.tick(std::time::Instant::now()))
+        });
+        drop(guard);
+        tick
     }
     /// Validates, normalizes, and applies keyboard shortcut overrides.
     ///
@@ -1259,23 +1345,79 @@ impl Settings {
             temp: Temp::new(),
 
             events: VecDeque::new(),
+            in_memory: false,
+            store: Mutex::new(None),
+        }
+    }
+
+    /// Constructs default [`Settings`] backed by an in-memory [`craft_settings::Location::Memory`]
+    /// store that never reads from or writes to disk (useful for tests and ephemeral sessions).
+    pub fn with_in_memory(paths: Paths) -> Self {
+        let mut s = Self::with_paths(paths);
+        s.in_memory = true;
+        s
+    }
+}
+
+fn log_load_report(report: &LoadReport) {
+    if let Some(warning) = &report.warning {
+        tracing::warn!(warning = %warning, "Settings location warning");
+    }
+    if let Some(damaged) = &report.damaged {
+        tracing::warn!(
+            path = %damaged.display(),
+            moved_to = ?report.broken_moved_to,
+            "Damaged config.toml moved aside; using defaults"
+        );
+    }
+    for err in &report.section_errors {
+        tracing::warn!(section = %err.section, error = %err.message, "Settings section reset to defaults");
+    }
+    if let Some(reason) = &report.read_only {
+        tracing::warn!(reason = %reason, "Settings store opened read-only");
+    }
+    if let Some(from) = report.migrated_from {
+        tracing::info!(from, to = SettingsFile::SCHEMA_VERSION, "Migrated settings schema");
+    }
+    match (&report.source, &report.dir) {
+        (Source::File, Some(dir)) => {
+            tracing::info!(
+                path = %dir.join(craft_settings::store::CONFIG_FILE).display(),
+                "Loaded settings"
+            );
+        }
+        (Source::Defaults, Some(dir)) => {
+            tracing::debug!(
+                path = %dir.join(craft_settings::store::CONFIG_FILE).display(),
+                "Settings file not found, using defaults"
+            );
+        }
+        (Source::Legacy(path), _) => {
+            tracing::info!(path = %path.display(), "Imported legacy settings");
+        }
+        (_, None) => {
+            tracing::debug!("Settings opened in memory only");
         }
     }
 }
 
 impl SettingsBuilder {
-    /// Builds [`Settings`], optionally loading `settings.json` from disk.
+    /// Builds [`Settings`], optionally loading `config.toml` from disk.
     ///
     /// # Errors
     ///
     /// Returns [`SettingsError`] if path discovery fails or if `load_from_disk` is enabled
-    /// and reading/parsing `settings.json` fails.
+    /// and loading fails.
     pub fn build(self) -> SettingsResult<Settings> {
         let paths = match self.paths {
             Some(p) => p,
             None => Paths::new()?,
         };
-        let mut settings = Settings::with_paths(paths);
+        let mut settings = if self.in_memory {
+            Settings::with_in_memory(paths)
+        } else {
+            Settings::with_paths(paths)
+        };
         if let Some(v) = self.headless {
             settings.headless = v;
         }
@@ -1290,6 +1432,11 @@ impl SettingsBuilder {
     /// Sets whether the constructed [`Settings`] runs in headless mode.
     pub const fn headless(mut self, v: bool) -> Self {
         self.headless = Some(v);
+        self
+    }
+    /// Configures whether the underlying store uses [`craft_settings::Location::Memory`].
+    pub const fn in_memory(mut self, v: bool) -> Self {
+        self.in_memory = v;
         self
     }
     /// Configures whether [`Self::build`] loads `paths.settings_file` from disk.
@@ -1399,7 +1546,7 @@ mod tests {
 
         assert_eq!(paths.config, root);
         assert_eq!(paths.appdata, root);
-        assert_eq!(paths.settings_file, root.join("settings.json"));
+        assert_eq!(paths.settings_file, root.join("config.toml"));
         assert_eq!(paths.persistence_file, root.join("app.ron"));
         for lib in [
             &paths.spectrum_library,
@@ -1531,14 +1678,13 @@ mod tests {
         );
 
         // load_from_str safely filters unknown/malformed entries without failing load.
-        let dirty_json = r#"{
-            "keybindings": {
-                "file.import": "ctrl+shift+o",
-                "unknown.old.cmd": "Ctrl+9",
-                "file.exit": "Ctrl+BogusKey"
-            }
-        }"#;
-        s.load_from_str(dirty_json).unwrap();
+        let dirty_toml = r#"
+[keybindings]
+"file.import" = "ctrl+shift+o"
+"unknown.old.cmd" = "Ctrl+9"
+"file.exit" = "Ctrl+BogusKey"
+"#;
+        s.load_from_str(dirty_toml).unwrap();
         assert_eq!(s.keybindings.len(), 1);
         assert_eq!(
             s.keybindings.get("file.import").map(String::as_str),
@@ -1733,14 +1879,14 @@ mod tests {
         );
 
         // Explicit save_to / load_from roundtrip, plus missing-file no-op
-        let file = dir.join("explicit.json");
+        let file = dir.join("explicit.toml");
         s.save_to(&file).unwrap();
         let mut reloaded = Settings::with_paths(paths);
-        reloaded.load_from(dir.join("missing.json")).unwrap();
+        reloaded.load_from(dir.join("missing.toml")).unwrap();
         assert!(reloaded.connections.recent.is_empty());
         reloaded.load_from(&file).unwrap();
         assert_eq!(reloaded.connections.recent.len(), 2);
-        assert!(reloaded.load_from_str("not json").is_err());
+        assert!(reloaded.load_from_str("not = [valid toml").is_err());
 
         // Read-only environment helpers
         assert!(home_dir().unwrap().is_absolute());
@@ -1751,22 +1897,23 @@ mod tests {
 
     #[test]
     fn test_theme_craft_scheme_and_brightness_roundtrip_and_backwards_compat() {
-        // Legacy settings.json without craft_scheme / craft_brightness deserializes cleanly.
-        let legacy_json = r#"{
-            "theme": {
-                "name": "catppuccin-mocha",
-                "color_rotator_scheme": "Catppuccin",
-                "font_size": 12
-            }
-        }"#;
-        let legacy: SettingsFile = serde_json::from_str(legacy_json).unwrap();
-        assert_eq!(legacy.theme.name, "catppuccin-mocha");
-        assert_eq!(legacy.theme.font_size, 12);
-        assert_eq!(legacy.theme.craft_scheme, None);
-        assert_eq!(legacy.theme.craft_brightness, None);
+        // Partial config.toml without craft_scheme / craft_brightness deserializes cleanly.
+        let partial_toml = r#"
+schema_version = 1
 
-        // When None, fields are omitted from serialized JSON.
-        let serialized_default = serde_json::to_value(&legacy.theme).unwrap();
+[theme]
+name = "catppuccin-mocha"
+color_rotator_scheme = "Catppuccin"
+font_size = 12
+"#;
+        let partial: SettingsFile = toml::from_str(partial_toml).unwrap();
+        assert_eq!(partial.theme.name, "catppuccin-mocha");
+        assert_eq!(partial.theme.font_size, 12);
+        assert_eq!(partial.theme.craft_scheme, None);
+        assert_eq!(partial.theme.craft_brightness, None);
+
+        // When None, fields are omitted from serialized output.
+        let serialized_default = serde_json::to_value(&partial.theme).unwrap();
         assert!(serialized_default.get("craft_scheme").is_none());
         assert!(serialized_default.get("craft_brightness").is_none());
 
@@ -1885,11 +2032,102 @@ mod tests {
             Some("")
         );
 
-        // Legacy settings.json files containing an unknown `"workspace"` key must still load cleanly.
-        let legacy_json =
-            r#"{"theme":{"font_size":15},"workspace":{"loaded_spectra":["a"],"roi_regions":[]}}"#;
-        reloaded2.load_from_str(legacy_json).unwrap();
+        // Unknown top-level tables in config.toml must still load cleanly.
+        let unknown_table_toml = r#"
+schema_version = 1
+
+[theme]
+font_size = 15
+
+[workspace]
+loaded_spectra = ["a"]
+roi_regions = []
+"#;
+        reloaded2.load_from_str(unknown_table_toml).unwrap();
         assert_eq!(reloaded2.theme.font_size, 15);
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_craft_settings_toml_comment_preservation_memory_and_recovery() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_craft_settings_store_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+
+        // 1. Hand-written comment + unknown key survive load -> edit -> save.
+        let initial = "# User custom comment\nschema_version = 1\n\n[theme]\nfont_size = 14\n\n[custom_section]\nkeep_me = true\n";
+        std::fs::write(&paths.settings_file, initial).unwrap();
+
+        let mut s = Settings::with_paths(paths.clone());
+        s.load().unwrap();
+        assert_eq!(s.theme.font_size, 14);
+        s.theme.font_size = 18;
+        s.save().unwrap();
+
+        let saved_text = std::fs::read_to_string(&paths.settings_file).unwrap();
+        assert!(saved_text.contains("# User custom comment"));
+        assert!(saved_text.contains("keep_me = true"));
+        assert!(saved_text.contains("font_size = 18"));
+        assert!(saved_text.contains("schema_version = 1"));
+        assert!(paths.config.join("config.toml.bak").exists());
+
+        // 2. Damaged config.toml is moved aside and defaults are loaded without error.
+        let bad_dir = dir.join("cfg_damaged");
+        let bad_paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(bad_dir.clone())
+                .appdata(dir.join("app_damaged"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        std::fs::write(&bad_paths.settings_file, "this is = [broken toml").unwrap();
+        let mut recovered = Settings::with_paths(bad_paths);
+        recovered.load().unwrap();
+        assert_eq!(recovered.theme.font_size, Theme::default().font_size);
+        let has_broken_copy = std::fs::read_dir(&bad_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with("config.broken-") && name.ends_with(".toml")
+            });
+        assert!(has_broken_copy, "damaged config.toml must be moved aside");
+
+        // 3. In-memory store never reads or writes disk.
+        let mem_dir = dir.join("cfg_mem");
+        let mem_paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(mem_dir)
+                .appdata(dir.join("app_mem"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let mut mem = Settings::builder()
+            .paths(mem_paths.clone())
+            .in_memory(true)
+            .load_from_disk(true)
+            .build()
+            .unwrap();
+        mem.theme.font_size = 22;
+        mem.save().unwrap();
+        assert!(
+            !mem_paths.settings_file.exists(),
+            "in-memory settings must not write config.toml"
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }
@@ -1901,7 +2139,7 @@ mod tests {
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(16))]
             #[test]
-            fn prop_settings_font_size_json_round_trip(font_size in 8_u32..32_u32) {
+            fn prop_settings_font_size_toml_round_trip(font_size in 8_u32..32_u32) {
                 let dir = std::env::temp_dir().join(format!("luracs_settings_prop_{}_{font_size}", std::process::id()));
                 std::fs::create_dir_all(&dir).unwrap();
                 let paths = Paths::with_overrides(
@@ -1914,7 +2152,7 @@ mod tests {
                 .unwrap();
                 let mut s = Settings::with_paths(paths.clone());
                 s.theme.font_size = font_size;
-                let file = dir.join("settings.json");
+                let file = dir.join("config.toml");
                 s.save_to(&file).unwrap();
                 let raw = std::fs::read_to_string(&file).unwrap();
                 let mut s2 = Settings::with_paths(paths);

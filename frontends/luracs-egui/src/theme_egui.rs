@@ -108,7 +108,7 @@ pub fn apply_startup_theme(
     );
 }
 
-/// Formats an optional Craft [`Brightness`] override for persistence in `settings.json`.
+/// Formats an optional Craft [`Brightness`] override for persistence in `config.toml`.
 #[must_use]
 pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&'static str> {
     match brightness {
@@ -120,13 +120,13 @@ pub const fn format_craft_brightness(brightness: Option<Brightness>) -> Option<&
     }
 }
 
-/// Formats a Craft UI [`Density`] for persistence in `settings.json`.
+/// Formats a Craft UI [`Density`] for persistence in `config.toml`.
 #[must_use]
 pub const fn format_craft_density(density: Density) -> &'static str {
     density.slug()
 }
 
-/// Formats a Craft surface [`Scheme`] for persistence in `settings.json`.
+/// Formats a Craft surface [`Scheme`] for persistence in `config.toml`.
 #[must_use]
 pub const fn format_craft_scheme(scheme: Scheme) -> &'static str {
     match scheme {

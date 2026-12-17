@@ -1,6 +1,6 @@
 //! Persisted, remappable keyboard shortcut engine backed by [`CommandRegistry`].
 //!
-//! User overrides are stored as a sparse `BTreeMap<String, String>` in `settings.json`:
+//! User overrides are stored as a sparse `BTreeMap<String, String>` in `config.toml`:
 //! an absent key inherits the [`CommandRegistry`] default, `""` explicitly unbinds a
 //! command, and any non-empty canonical chord string overrides it. Redundant overrides
 //! matching the default are pruned on write.
@@ -329,7 +329,7 @@ impl Keymap {
     #[must_use]
     pub fn from_overrides(overrides: &BTreeMap<String, String>) -> Self {
         let mut map = Self::new();
-        // NOTE: Silently drop unknown IDs and unparseable chords so stale `settings.json`
+        // NOTE: Silently drop unknown IDs and unparseable chords so stale `config.toml`
         // entries from older versions never break startup.
         for (cmd_id, raw) in overrides {
             if CommandRegistry::find(cmd_id).is_none() {

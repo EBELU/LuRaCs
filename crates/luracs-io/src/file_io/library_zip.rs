@@ -4,7 +4,7 @@
 //! [`craft_zip::Archive::entry_name`] and [`craft_zip::has_traversal_component`],
 //! enforces entry-count and decompression byte budgets via [`craft_zip::Limits`],
 //! skips symlinks on export, and excludes machine-local configuration and UI state
-//! files (`settings.json`, `app.ron`, `layouts.json`, and their atomic temp files).
+//! files (`config.toml`, `config.toml.bak`, `settings.json`, `app.ron`, `layouts.json`, and their atomic temp files).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -62,7 +62,16 @@ fn is_machine_local_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    matches!(name, "settings.json" | "app.ron" | "layouts.json")
+    matches!(
+        name,
+        "config.toml"
+            | "config.toml.bak"
+            | ".config.toml.lock"
+            | "settings.json"
+            | "app.ron"
+            | "layouts.json"
+    ) || (name.starts_with("config.broken-") && name.ends_with(".toml"))
+        || (name.starts_with(".config.toml.") && name.ends_with(".tmp"))
         || (name.starts_with(".layouts.json.") && name.ends_with(".tmp"))
         || (name.starts_with(".settings.json.") && name.ends_with(".tmp"))
         || (name.starts_with(".app.ron.") && name.ends_with(".tmp"))
@@ -72,8 +81,9 @@ fn is_machine_local_file(path: &Path) -> bool {
 /// Extracts a library archive into `library_path`, creating it if missing.
 ///
 /// Existing files with matching names are overwritten, except machine-local
-/// configuration and UI state files (`settings.json`, `app.ron`, `layouts.json`,
-/// and their atomic `.tmp` files), which are skipped to preserve local state.
+/// configuration and UI state files (`config.toml`, `config.toml.bak`,
+/// `settings.json`, `app.ron`, `layouts.json`, and their atomic `.tmp` files),
+/// which are skipped to preserve local state.
 ///
 /// # Errors
 ///
@@ -150,9 +160,10 @@ pub fn unzip_library(
 
 /// Archives every regular file under `library_path` into `output_file`, preserving relative paths.
 ///
-/// Skips machine-local config/UI files (`settings.json`, `app.ron`,
-/// `layouts.json`, and their atomic `.tmp` files), top-level runtime/bundled
-/// directories (`resources`, `cache`, `pmtiles`), directories, and symlinks.
+/// Skips machine-local config/UI files (`config.toml`, `config.toml.bak`,
+/// `settings.json`, `app.ron`, `layouts.json`, and their atomic `.tmp` files),
+/// top-level runtime/bundled directories (`resources`, `cache`, `pmtiles`),
+/// directories, and symlinks.
 ///
 /// The caller must ensure `output_file` does not reside inside `library_path`,
 /// otherwise the archive could be read while being written.
@@ -361,6 +372,10 @@ mod tests {
         .unwrap();
         fs::write(src.join(".layouts.json.1234.tmp"), b"temp").unwrap();
         fs::write(src.join(".settings.json.1234.tmp"), b"temp").unwrap();
+        fs::write(src.join("config.toml"), b"schema_version = 1\n").unwrap();
+        fs::write(src.join("config.toml.bak"), b"schema_version = 1\n").unwrap();
+        fs::write(src.join(".config.toml.lock"), b"").unwrap();
+        fs::write(src.join("config.broken-12345.toml"), b"broken").unwrap();
 
         // 1. Export must exclude layouts.json and atomic temp files.
         zip_library(&src, &exported_zip).unwrap();
@@ -449,6 +464,8 @@ mod tests {
         fs::create_dir_all(src.join("cache")).unwrap();
         fs::create_dir_all(src.join("pmtiles")).unwrap();
         fs::write(src.join("nuclide.json"), b"{}").unwrap();
+        fs::write(src.join("config.toml"), b"schema_version = 1\n").unwrap();
+        fs::write(src.join("config.toml.bak"), b"schema_version = 1\n").unwrap();
         fs::write(src.join("settings.json"), b"secret").unwrap();
         fs::write(src.join("app.ron"), b"ui-state").unwrap();
         fs::write(src.join("resources").join("bundled.txt"), b"res").unwrap();
@@ -461,6 +478,8 @@ mod tests {
 
         assert!(dst.join("nuclide.json").exists());
         assert!(dst.join("sub").join("det.xml").exists());
+        assert!(!dst.join("config.toml").exists());
+        assert!(!dst.join("config.toml.bak").exists());
         assert!(!dst.join("settings.json").exists());
         assert!(!dst.join("app.ron").exists());
         assert!(!dst.join("resources").exists());

@@ -90,7 +90,7 @@ pub fn extract_bundled_resources(app_data_dir: &Path) -> std::io::Result<PathBuf
 /// Constructs headless [`Settings`] rooted at `app_data_dir` via [`Paths::with_overrides`].
 ///
 /// Ensures `nuclide_data`, `themes`, `docs/documentation`, `docs/bibliography.md`,
-/// `settings.json`, and `*_library` resolve under a single base directory on both
+/// `config.toml`, and `*_library` resolve under a single base directory on both
 /// Android and desktop Linux.
 ///
 /// # Errors
