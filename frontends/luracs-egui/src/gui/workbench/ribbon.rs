@@ -406,7 +406,7 @@ fn render_status_pill(
         0.0
     };
     let pad_x = tokens.size.pad_sm + 2.0;
-    let height = (galley.size().y + 6.0).max(20.0);
+    let height = (galley.size().y + 8.0).max(24.0);
     let size = egui::vec2(2.0f32.mul_add(pad_x, dot_w + galley.size().x), height);
     let sense = if clickable {
         egui::Sense::click()

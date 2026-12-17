@@ -268,7 +268,7 @@ impl SizeTokens {
     pub const fn for_density(density: Density) -> Self {
         match density {
             Density::Compact => Self {
-                control_height: 20.0,
+                control_height: 24.0,
                 menu_bar_height: 24.0,
                 bar_height: 32.0,
                 status_height: 22.0,
@@ -283,7 +283,7 @@ impl SizeTokens {
                 pad_md: 8.0,
             },
             Density::Comfortable => Self {
-                control_height: 24.0,
+                control_height: 28.0,
                 menu_bar_height: 26.0,
                 bar_height: 36.0,
                 status_height: 24.0,
