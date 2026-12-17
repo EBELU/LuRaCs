@@ -77,8 +77,10 @@ The software authors and integration contributors accept no responsibility for e
 - `crates/luracs-numerics` — Peak search, Gaussian/polynomial fitting, calibration, and ML-EM deconvolution
 - `crates/luracs-io` — File parsers/writers (`.n42`, `.spe`, `.xml`, `.csv`, `.xlsx`, `.geojson`, SQLite spectrograms)
 - `crates/luracs-clients` — Detector drivers, BLE/USB/TCP links, GPS, and mock devices
-- `crates/luracs-core` — Shared `AppCore` runtime, event dispatcher, managers, and file indexer
-- `frontends/luracs-egui` — Native desktop GUI (`egui` / `eframe`)
+- `crates/luracs-core` — Shared `AppCore` runtime, event dispatcher, managers, command registry, keymap, and file indexer
+- `crates/luracs-ui-theme` — Semantic UI design tokens, palettes, and `egui` appearance bridge
+- `crates/luracs-ui-kit` — Reusable workbench UI kit (docking workspace, bars, controls, dialogs, icons, rail, tabs)
+- `frontends/luracs-egui` — Native desktop GUI (`egui` / `eframe` docking workbench)
 - `frontends/luracs-headless` — Headless CLI / REPL frontend
 - `frontends/luracs-mobile` — Android / mobile frontend (`Tauri v2` + `Svelte 5` + Kotlin plugin)
 
@@ -99,17 +101,20 @@ cargo run --release
 # Run the headless CLI
 cargo run --release -- --headless
 
-# Run the test suite
+# Run the test suite (including doctests)
 cargo test --workspace
+
+# Build API documentation
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 ### Mobile (Android)
 See [frontends/luracs-mobile/README.md](frontends/luracs-mobile/README.md) for Android SDK/NDK, JDK, and Node.js prerequisites and build commands (`./build-android.sh`, `./build-android.sh install`).
 
 ## Documentation
-LuRaCs documentation can be found [here](resources/docs/documentation/Welcome.md) or under the *Help* / *Documentation* view in the open program.
+LuRaCs user documentation can be found [here](resources/docs/documentation/Welcome.md) or under the *Help* / *Documentation* view in the open program.
 
-The full reference manual can be found [here](https://github.com/EBELU/LuRaCs-UserManual).
+The full reference manual can be found [here](https://github.com/EBELU/LuRaCs-UserManual), and the system architecture maps live in [docs/architecture.md](docs/architecture.md).
 
 ## Licence
 The LuRaCs source code is licensed under the GPL-3.0 license (see [LICENSE](LICENSE)).

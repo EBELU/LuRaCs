@@ -49,6 +49,16 @@ single_call_fn = { level = "allow", priority = 1 }
 cognitive_complexity = { level = "allow", priority = 1 }
 fn_to_numeric_cast_any = { level = "allow", priority = 1 }
 multiple_unsafe_ops_per_block = { level = "allow", priority = 1 }
+doc_markdown = { level = "warn", priority = 1 }
+missing_errors_doc = { level = "warn", priority = 1 }
+missing_panics_doc = { level = "warn", priority = 1 }
+missing_safety_doc = { level = "deny", priority = 1 }
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "warn"
+invalid_codeblock_attributes = "deny"
+bare_urls = "warn"
 
 [workspace.lints.rust]
 closure_returning_async_block = "warn"
@@ -60,7 +70,7 @@ let_underscore_drop = "warn"
 macro_use_extern_crate = "warn"
 meta_variable_misuse = "deny"
 missing_debug_implementations = "deny"
-# missing_docs = "warn"
+missing_docs = "warn"
 missing_unsafe_on_extern = "deny"
 redundant_imports = "deny"
 redundant_lifetimes = "deny"
