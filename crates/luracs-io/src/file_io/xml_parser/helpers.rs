@@ -1,16 +1,12 @@
 //! Shared XML traversal, duration/timestamp parsing, and N42 `CountedZeroes` helpers.
 
-use std::borrow::Cow;
-
+use craft_xml::{El, Local};
 use luracs_numerics::Quantity;
 use ndarray::Array1;
-use roxmltree::Node;
 use serde_json::{Map, Value};
 
 use iridium::EmissionKind;
 use luracs_domain::{Emission, SpectrumData, kev, percent};
-
-use super::{DHS, N42};
 
 pub(super) fn build_spectrum(
     y_axis: Array1<f64>,
@@ -42,15 +38,6 @@ pub(super) fn build_spectrum(
         spectrum_name,
         instrument: None,
     }
-}
-
-pub(super) fn child<'a, 'input>(
-    node: Node<'a, 'input>,
-    ns: Option<&'a str>,
-    local: &'a str,
-) -> Option<Node<'a, 'input>> {
-    node.children()
-        .find(|c| c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local)
 }
 
 pub(super) fn combine_dims(
@@ -104,51 +91,18 @@ pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
     Array1::from_vec(result)
 }
 
-pub(super) fn descendant<'a, 'input>(
-    node: Node<'a, 'input>,
-    ns: Option<&'a str>,
-    local: &'a str,
-) -> Option<Node<'a, 'input>> {
-    node.descendants()
-        .find(|c| c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local)
+pub(super) fn get_descendant_text(node: &El, local: &str) -> Option<String> {
+    node.find(Local(local)).and_then(non_empty_text)
 }
 
-pub(super) fn descendant_no_ns<'a>(node: Node<'a, '_>, local: &'a str) -> Option<String> {
-    descendant(node, None, local)
-        .and_then(|n| n.text())
-        .map(String::from)
-}
-
-pub(super) fn descendants<'a, 'input>(
-    node: Node<'a, 'input>,
-    ns: Option<&'a str>,
-    local: &'a str,
-) -> impl Iterator<Item = Node<'a, 'input>> + 'a {
-    node.descendants().filter(move |c| {
-        c.is_element() && c.tag_name().namespace() == ns && c.tag_name().name() == local
-    })
-}
-
-pub(super) fn get_descendant_text(
-    node: Node<'_, '_>,
-    ns: Option<&str>,
-    local: &str,
-) -> Option<String> {
-    descendant(node, ns, local)
-        .and_then(|n| n.text())
-        .map(String::from)
-}
-
-pub(super) fn get_float(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> f64 {
-    get_descendant_text(node, ns, local)
+pub(super) fn get_float(node: &El, local: &str) -> f64 {
+    get_descendant_text(node, local)
         .and_then(|t| t.trim().parse().ok())
         .unwrap_or(0.0)
 }
 
-pub(super) fn get_text(node: Node<'_, '_>, ns: Option<&str>, local: &str) -> Option<String> {
-    child(node, ns, local)
-        .and_then(|n| n.text())
-        .map(String::from)
+pub(super) fn get_text(node: &El, local: &str) -> Option<String> {
+    node.child(Local(local)).and_then(non_empty_text)
 }
 
 pub(super) fn is_annihilation_origin(s: &str) -> bool {
@@ -171,6 +125,15 @@ pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Op
     }
 }
 
+pub(super) fn non_empty_text(node: &El) -> Option<String> {
+    let text = node.text();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.into_owned())
+    }
+}
+
 pub(super) fn parse_array(text: &str) -> Array1<f64> {
     Array1::from_iter(
         text.split_whitespace()
@@ -186,16 +149,16 @@ pub(super) fn parse_array_opt(text: Option<&str>) -> Option<Array1<f64>> {
     Some(parse_array(text))
 }
 
-pub(super) fn parse_emission(nuclide: Node<'_, '_>) -> Option<Emission> {
-    let parent_text = get_text(nuclide, Some(N42), "Name")?;
+pub(super) fn parse_emission(nuclide: &El) -> Option<Emission> {
+    let parent_text = get_text(nuclide, "Name")?;
     let parent_nuclide = iridium::NuclideId::from_name(&parent_text).ok();
 
-    let energy_pair = parse_pair_at(nuclide, Some(N42), "Energy");
-    let intensity_pair = parse_pair_at(nuclide, Some(N42), "Intensity");
-    let r#type = get_text(nuclide, Some(N42), "Type")
+    let energy_pair = parse_pair_at(nuclide, "Energy");
+    let intensity_pair = parse_pair_at(nuclide, "Intensity");
+    let r#type = get_text(nuclide, "Type")
         .and_then(|t| EmissionKind::parse(&t))
         .or_else(|| {
-            get_text(nuclide, Some(N42), "EmissionOrigin")
+            get_text(nuclide, "EmissionOrigin")
                 .is_some_and(|t| is_annihilation_origin(&t))
                 .then_some(EmissionKind::Annihilation)
         });
@@ -224,44 +187,14 @@ pub(super) fn parse_pair(text: Option<&str>) -> Option<(f64, f64)> {
     Some((a, b))
 }
 
-pub(super) fn parse_pair_at(
-    node: Node<'_, '_>,
-    ns: Option<&str>,
-    local: &str,
-) -> Option<(f64, f64)> {
-    parse_pair(child(node, ns, local).and_then(|n| n.text()))
+pub(super) fn parse_pair_at(node: &El, local: &str) -> Option<(f64, f64)> {
+    parse_pair(get_text(node, local).as_deref())
 }
 
 // NOTE: Preserves explicit offsets (`Z`, `+01:00`) or IANA annotations;
 // zone-less timestamps are interpreted as UTC.
 pub(super) fn safe_iso(text: Option<&str>) -> Option<jiff::ZonedDateTime> {
     luracs_domain::datetime::parse_lenient(text?)
-}
-
-// NOTE: Some Raysid and legacy N42 exports emit `<DHS:...>` or `<n42:...>`
-// tags without declaring those prefixes on `<RadInstrumentData>`, which
-// `roxmltree` rejects; inject the standard `xmlns:*` bindings before parsing.
-pub(super) fn sanitize_xml_namespaces(xml: &str) -> Cow<'_, str> {
-    let mut extra = String::new();
-    if xml.contains("<DHS:") && !xml.contains("xmlns:DHS") {
-        extra.push_str("xmlns:DHS=\"");
-        extra.push_str(DHS);
-        extra.push_str("\" ");
-    }
-    if xml.contains("<n42:") && !xml.contains("xmlns:n42") {
-        extra.push_str("xmlns:n42=\"");
-        extra.push_str(N42);
-        extra.push_str("\" ");
-    }
-    if extra.is_empty() {
-        Cow::Borrowed(xml)
-    } else {
-        Cow::Owned(xml.replacen(
-            "<RadInstrumentData ",
-            &format!("<RadInstrumentData {extra}"),
-            1,
-        ))
-    }
 }
 
 pub(super) fn str_to_bool(s: &str) -> Option<bool> {

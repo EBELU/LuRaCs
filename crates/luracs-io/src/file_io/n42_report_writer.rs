@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use craft_xml::El;
 use jiff::ZonedDateTime;
 use luracs_domain::datetime;
 
@@ -13,7 +14,7 @@ use luracs_domain::Spectrum;
 use luracs_domain::{GroundMeasurement, MeasurementReport};
 
 use super::n42_writer::{
-    N42Result, N42Writer, WriteOptions, XmlNode, XmlValue, append_text, append_text_attrs,
+    N42Result, N42Writer, WriteOptions, XmlValue, append_text, append_text_attrs,
 };
 
 /// Writer that serializes a [`Spectrum`] and [`MeasurementReport`] into an N42 XML file.
@@ -122,8 +123,8 @@ fn py_str_opt_dt(dt: &Option<ZonedDateTime>) -> String {
     dt.as_ref().map(py_str_dt).unwrap_or_else(|| "None".into())
 }
 
-fn write_ground_measurement(branch: &mut XmlNode, name: &str, data: &GroundMeasurement) {
-    let mut sec = XmlNode::new(name);
+fn write_ground_measurement(branch: &mut El, name: &str, data: &GroundMeasurement) {
+    let mut sec = El::new(name);
 
     // Guarded by the caller, but keep the check here for direct callers.
     if let Some(st) = &data.start_time {
@@ -196,8 +197,8 @@ impl<'a> N42ReportWriter<'a> {
         Ok(Self { inner, report })
     }
 
-    fn write_measurement_report(&self, ext: &mut XmlNode) {
-        let mut branch = XmlNode::new("MeasurementReport");
+    fn write_measurement_report(&self, ext: &mut El) {
+        let mut branch = El::new("MeasurementReport");
 
         // NOTE: Unprefixed `<Date>` inherits the root default N42 namespace.
         append_text(
@@ -206,7 +207,7 @@ impl<'a> N42ReportWriter<'a> {
             XmlValue::scalar(py_isoformat(&self.report.date)),
         );
 
-        let mut meta = XmlNode::new("MetaData");
+        let mut meta = El::new("MetaData");
         append_text(
             &mut meta,
             "Creator",
@@ -272,7 +273,7 @@ impl<'a> N42ReportWriter<'a> {
     pub fn write_out(&self) -> N42Result<()> {
         let mut root = self.inner.build_root()?;
 
-        let mut ext = XmlNode::new("LRC:LuRaCs").attr("version", "1");
+        let mut ext = El::new("LRC:LuRaCs").with_attr("version", "1");
         self.write_measurement_report(&mut ext);
         root.push(ext);
 
@@ -343,8 +344,11 @@ mod tests {
         assert!(xml.contains("Foreground Summary"));
         assert!(xml.contains("<Date>"));
         assert!(!xml.contains("<n42:Date>"));
-        // Written report must be strictly valid XML (no undeclared namespace prefixes).
-        roxmltree::Document::parse(&xml).expect("N42 report XML must be valid XML");
+        // Written report must be strictly valid XML.
+        craft_xml::Options::default()
+            .strict()
+            .parse(xml.as_bytes())
+            .expect("N42 report XML must be valid XML");
 
         drop(std::fs::remove_dir_all(&dir));
     }

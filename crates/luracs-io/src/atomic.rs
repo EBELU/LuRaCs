@@ -1,22 +1,21 @@
-//! Crash-safe atomic file writer.
+//! Crash-safe atomic file writer backed by [`craft_atomic`].
 //!
-//! Adapted from `storytold/craft-libs` (`crates/atomic/src/lib.rs`, MIT OR Apache-2.0).
 //! Ensures target files are never partially written by staging payloads in a unique
-//! sibling `.tmp` file, flushing with [`File::sync_all`], atomically renaming over
+//! sibling temporary file, flushing to durable storage, atomically renaming over
 //! the destination, and cleaning up the staging file on any error.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs;
+use std::io;
+use std::path::Path;
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+pub use craft_atomic;
 
 /// Atomically writes `bytes` to `path`, creating parent directories as needed.
 ///
-/// The payload is staged in a unique sibling `.tmp` file in the same directory,
-/// flushed with [`File::sync_all`], and renamed over `path`. On any write, sync,
-/// or rename failure, the staging file is removed and `path` is left untouched.
+/// Missing parent directories are created with [`fs::create_dir_all`], after which
+/// the write delegates directly to [`craft_atomic::atomic_write`]. On any write,
+/// sync, or rename failure, the staging file is removed and `path` is left
+/// untouched.
 ///
 /// # Examples
 ///
@@ -37,85 +36,20 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// be created, the staging file cannot be created, written, or synced, or the
 /// rename fails.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{}: not a file path", path.display()),
-            )
-        })?
-        .to_string_lossy()
-        .into_owned();
-
-    let dir = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => {
-            fs::create_dir_all(parent)?;
-            parent.to_path_buf()
-        }
-        _ => PathBuf::from("."),
-    };
-
-    // INVARIANT: Stage in the destination's parent directory so `fs::rename`
-    // stays on the same filesystem and replaces `path` atomically.
-    let (mut file, tmp_path) = create_unique_stage(&dir, &file_name)?;
-
-    // INVARIANT: Flush data to storage and close the handle before renaming so
-    // `path` never exposes partial writes and non-Unix platforms allow rename.
-    let write_res = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-
-    if let Err(err) = write_res {
-        drop(fs::remove_file(&tmp_path));
-        return Err(err);
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{}: not a file path", path.display()),
+        ));
     }
 
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        drop(fs::remove_file(&tmp_path));
-        return Err(err);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
 
-    sync_parent_dir(&dir);
-    Ok(())
-}
-
-fn create_unique_stage(dir: &Path, file_name: &str) -> io::Result<(File, PathBuf)> {
-    // INVARIANT: `create_new(true)` (`O_EXCL`) guarantees exclusive creation so
-    // concurrent writers in the same directory never clobber each other's stage.
-    for _ in 0..16 {
-        let candidate = sibling_temp_path(dir, file_name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((file, candidate)),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        format!("{}: could not create unique staging file", dir.display()),
-    ))
-}
-
-fn sibling_temp_path(dir: &Path, file_name: &str) -> PathBuf {
-    let pid = std::process::id();
-    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!(".{file_name}.{pid}.{seq}.tmp"))
-}
-
-// NOTE: Best-effort parent directory fsync on Unix ensures the rename entry
-// survives power loss; failures are ignored on platforms/filesystems that
-// disallow syncing directory descriptors.
-fn sync_parent_dir(dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(folder) = File::open(dir) {
-        drop(folder.sync_all());
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
+    craft_atomic::atomic_write(path, bytes)
 }
 
 #[cfg(test)]
@@ -142,15 +76,15 @@ mod tests {
             .expect_err("renaming file over directory must fail");
         assert_ne!(err.kind(), std::io::ErrorKind::InvalidInput);
 
-        // Ensure no sibling .tmp file was left behind in `root`.
-        let leftover_tmps: Vec<_> = fs::read_dir(root.path())
+        // Ensure no sibling temporary file was left behind in `root`.
+        let leftover: Vec<_> = fs::read_dir(root.path())
             .expect("read_dir")
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .filter(|e| e.file_name() != "existing_dir")
             .collect();
         assert!(
-            leftover_tmps.is_empty(),
-            "expected no leftover .tmp files, found {leftover_tmps:?}"
+            leftover.is_empty(),
+            "expected no leftover staging files, found {leftover:?}"
         );
     }
 
@@ -169,7 +103,7 @@ mod tests {
             br#"{"v":2,"longer":true}"#
         );
 
-        // Verify no leftover .tmp files in the parent directory.
+        // Verify no leftover staging files in the parent directory.
         let parent = target.parent().expect("parent dir");
         let entries: Vec<_> = fs::read_dir(parent)
             .expect("read_dir")

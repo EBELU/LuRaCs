@@ -1,16 +1,14 @@
 //! ANSI N42.42 XML writer for spectra, `LuRaCs` ROI extensions, and instruments.
 //!
-//! Emits standard N42.42 elements under the default namespace
-//! (`http://physics.nist.gov/N42/2011/N42`) and `LuRaCs` extensions under the
-//! `LRC` namespace prefix (`<LRC:LuRaCs>`).
+//! Backed by [`craft_xml`]. Emits standard N42.42 elements under the default
+//! namespace (`http://physics.nist.gov/N42/2011/N42`) and `LuRaCs` extensions
+//! under the `LRC` namespace prefix (`<LRC:LuRaCs>`).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use craft_xml::{DECL, El, Writer};
 use luracs_domain::datetime;
 use ndarray::Array2;
-use quick_xml::Writer;
-use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -26,7 +24,7 @@ pub enum N42Error {
     /// Filesystem I/O error while writing the XML file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    /// XML event encoding error from `quick-xml`.
+    /// XML serialization error.
     #[error("XML write error: {0}")]
     Xml(String),
     /// Compression or Base64 encoding error (for example, response matrices).
@@ -57,25 +55,7 @@ pub struct WriteOptions {
     pub comment: Option<String>,
 }
 
-/// Lightweight in-memory XML DOM node used to assemble N42 documents.
-#[derive(Debug, Clone)]
-pub enum XmlNode {
-    /// XML element with attributes, optional text content, and child nodes.
-    Element {
-        /// Qualified element tag name.
-        name: String,
-        /// Ordered `(key, value)` XML attributes.
-        attrs: Vec<(String, String)>,
-        /// Optional character data payload.
-        text: Option<String>,
-        /// Child XML nodes.
-        children: Vec<Self>,
-    },
-    /// XML comment node (`<!-- ... -->`).
-    Comment(String),
-}
-
-/// Text value encoded into an [`XmlNode`] element body.
+/// Text value encoded into a [`craft_xml::El`] element body.
 #[derive(Debug, Clone)]
 pub enum XmlValue {
     /// Single string value.
@@ -85,13 +65,13 @@ pub enum XmlValue {
 }
 
 /// Appends a child text element `<name>value</name>` to `parent`.
-pub fn append_text(parent: &mut XmlNode, name: &str, value: XmlValue) {
+pub fn append_text(parent: &mut El, name: &str, value: XmlValue) {
     parent.push(text_node(name, value, &[]));
 }
 
 /// Appends a child text element with attributes to `parent`.
 pub fn append_text_attrs(
-    parent: &mut XmlNode,
+    parent: &mut El,
     name: &str,
     value: XmlValue,
     attrs: &[(&str, &str)],
@@ -131,23 +111,31 @@ fn meta_bool(meta: &serde_json::Map<String, serde_json::Value>, key: &str, defau
     meta.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
-fn text_node(name: &str, value: XmlValue, attrs: &[(&str, &str)]) -> XmlNode {
-    let mut n = XmlNode::new(name).text(value.text());
-    for (k, v) in attrs {
-        n = n.attr(*k, *v);
+fn sanitize_xml_comment(comment: &str) -> String {
+    let mut sanitized = comment.replace("--", "- -");
+    if sanitized.ends_with('-') {
+        sanitized.push(' ');
     }
-    n
+    sanitized
+}
+
+fn text_node(name: &str, value: XmlValue, attrs: &[(&str, &str)]) -> El {
+    let mut el = El::new(name).with_text(value.text());
+    for (k, v) in attrs {
+        el = el.with_attr(k, v);
+    }
+    el
 }
 
 fn write_coupled_points(
-    parent: &mut XmlNode,
+    parent: &mut El,
     point_name: &str,
     column_names: &[&str],
     columns: &[Vec<String>],
 ) {
     let n = columns.iter().map(Vec::len).min().unwrap_or(0);
     for i in 0..n {
-        let mut dp = XmlNode::new(point_name);
+        let mut dp = El::new(point_name);
         for (j, col) in columns.iter().enumerate() {
             append_text(&mut dp, column_names[j], XmlValue::scalar(col[i].clone()));
         }
@@ -157,7 +145,7 @@ fn write_coupled_points(
 
 fn write_generic_instrument_fields(
     instrument: &GenericInstrument,
-    section: &mut XmlNode,
+    section: &mut El,
 ) -> N42Result<()> {
     append_text(section, "Model", XmlValue::scalar(instrument.model.clone()));
     append_text(
@@ -225,8 +213,8 @@ pub fn write_generic_instrument_xml(
         },
     )?;
     let mut root = writer.build_root()?;
-    let mut ext = XmlNode::new("LRC:LuRaCs").attr("version", "1");
-    let mut section = XmlNode::new("Instrument").attr("generic_instrument", "true");
+    let mut ext = El::new("LRC:LuRaCs").with_attr("version", "1");
+    let mut section = El::new("Instrument").with_attr("generic_instrument", "true");
     write_generic_instrument_fields(instrument, &mut section)?;
     if !instrument.remark.is_empty() {
         append_text(
@@ -240,8 +228,8 @@ pub fn write_generic_instrument_xml(
     writer.write_root(&root)
 }
 
-fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N42Result<()> {
-    let mut section = XmlNode::new("Instrument").attr("generic_instrument", "false");
+fn write_instrument_data(instrument: &UniqueInstrument, root: &mut El) -> N42Result<()> {
+    let mut section = El::new("Instrument").with_attr("generic_instrument", "false");
 
     append_text(
         &mut section,
@@ -251,7 +239,7 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
     write_generic_instrument_fields(instrument, &mut section)?;
 
     if let Some(coeffs) = &instrument.calibration_coefficients {
-        let mut cal = XmlNode::new("Calibration");
+        let mut cal = El::new("Calibration");
         append_text(
             &mut cal,
             "PolynomialOrder",
@@ -263,7 +251,7 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
             XmlValue::floats(coeffs.iter().copied()),
         );
 
-        let mut points = XmlNode::new("CalibrationPoints").attr("energy_unit", "keV");
+        let mut points = El::new("CalibrationPoints").with_attr("energy_unit", "keV");
         if let (Some(e_pts), Some(c_pts)) = (
             &instrument.calibration_energy_points,
             &instrument.calibration_channel_points,
@@ -298,11 +286,11 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut XmlNode) -> N
     Ok(())
 }
 
-fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut XmlNode) {
+fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut El) {
     let Some(fn_name) = &instrument.int_efficiency_fn else {
         return;
     };
-    let mut eff = XmlNode::new("Efficiency").attr("type", "intrinsic");
+    let mut eff = El::new("Efficiency").with_attr("type", "intrinsic");
 
     if let Some(dt) = &instrument.int_efficiency_created {
         append_text(
@@ -330,9 +318,9 @@ fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut Xml
         );
     }
 
-    let mut points = XmlNode::new("EfficiencyPoints")
-        .attr("energy_unit", "keV")
-        .attr("efficiency_unit", "unitless");
+    let mut points = El::new("EfficiencyPoints")
+        .with_attr("energy_unit", "keV")
+        .with_attr("efficiency_unit", "unitless");
     if let (Some(eff_pts), Some(e_pts)) = (
         &instrument.int_efficiency_eff_points,
         &instrument.int_efficiency_e_points,
@@ -367,11 +355,11 @@ fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut Xml
     section.push(eff);
 }
 
-fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut XmlNode) {
+fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut El) {
     let Some(fn_name) = &instrument.resolution_fn else {
         return;
     };
-    let mut res = XmlNode::new("Resolution").attr("type", "energy");
+    let mut res = El::new("Resolution").with_attr("type", "energy");
 
     if let Some(dt) = &instrument.resolution_created {
         append_text(
@@ -393,9 +381,9 @@ fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut Xml
         );
     }
 
-    let mut points = XmlNode::new("ResolutionPoints")
-        .attr("energy_unit", "keV")
-        .attr("FWHM_unit", "keV");
+    let mut points = El::new("ResolutionPoints")
+        .with_attr("energy_unit", "keV")
+        .with_attr("FWHM_unit", "keV");
     if let (Some(fwhm), Some(e_pts)) = (
         &instrument.resolution_fwhm_points,
         &instrument.resolution_e_points,
@@ -418,7 +406,7 @@ fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut Xml
 
 fn write_instrument_response_matrix(
     instrument: &GenericInstrument,
-    section: &mut XmlNode,
+    section: &mut El,
 ) -> N42Result<()> {
     let Some(matrix) = &instrument.response_matrix else {
         return Ok(());
@@ -466,18 +454,18 @@ pub fn write_n42_file(spectrum: &Spectrum, path: impl AsRef<Path>) -> N42Result<
     .write_out()
 }
 
-fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
-    let mut peak = XmlNode::new("Roi")
-        .attr("id", tag)
-        .attr("alias", roi.alias.clone())
-        .attr("spectrum_ref", roi.spectrum.clone())
-        .attr("version", "1");
+fn write_one_roi(parent: &mut El, tag: &str, roi: &Roi) {
+    let mut peak = El::new("Roi")
+        .with_attr("id", tag)
+        .with_attr("alias", &roi.alias)
+        .with_attr("spectrum_ref", &roi.spectrum)
+        .with_attr("version", "1");
 
     // --- Continuum ---
-    let mut continuum = XmlNode::new("PeakContinuum")
-        .attr("merge", bool_py(meta_bool(&roi.meta, "merge", true)))
-        .attr("movable", bool_py(meta_bool(&roi.meta, "movable", true)))
-        .attr(
+    let mut continuum = El::new("PeakContinuum")
+        .with_attr("merge", bool_py(meta_bool(&roi.meta, "merge", true)))
+        .with_attr("movable", bool_py(meta_bool(&roi.meta, "movable", true)))
+        .with_attr(
             "background_subtracted",
             bool_py(meta_bool(&roi.meta, "background_subtracted", false)),
         );
@@ -521,7 +509,7 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
 
     // --- Fit results ---
     if let Some(fit) = &roi.fit {
-        let mut p = XmlNode::new("Peak");
+        let mut p = El::new("Peak");
 
         if let Some(bp) = fit.continuum.to_raw_params() {
             append_text(&mut p, "BackgroundParameters", XmlValue::floats(bp));
@@ -564,7 +552,7 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
     if let Some(em) = &roi.emission
         && let Some(nuclide_id) = &em.parent_nuclide
     {
-        let mut nuclide = XmlNode::new("Nuclide");
+        let mut nuclide = El::new("Nuclide");
         append_text(&mut nuclide, "Name", XmlValue::scalar(nuclide_id.to_name()));
 
         if let Some(q) = &em.energy_kev {
@@ -598,7 +586,7 @@ fn write_one_roi(parent: &mut XmlNode, tag: &str, roi: &Roi) {
     parent.push(peak);
 }
 
-fn write_roi_data(rois: &std::collections::HashMap<String, Roi>, peaks_section: &mut XmlNode) {
+fn write_roi_data(rois: &std::collections::HashMap<String, Roi>, peaks_section: &mut El) {
     append_text(
         peaks_section,
         "NumberOfPeaks",
@@ -610,8 +598,8 @@ fn write_roi_data(rois: &std::collections::HashMap<String, Roi>, peaks_section: 
     }
 }
 
-fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec_id: &str) {
-    let mut rad = XmlNode::new("RadMeasurement").attr("id", spec_id);
+fn write_spectrum_data(root: &mut El, data: &SpectrumData, kind: &str, spec_id: &str) {
+    let mut rad = El::new("RadMeasurement").with_attr("id", spec_id);
 
     append_text(&mut rad, "MeasurementClassCode", XmlValue::scalar(kind));
 
@@ -638,9 +626,9 @@ fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec
         _ => "Sample1Spectrum".into(),
     });
 
-    let mut spectrum = XmlNode::new("Spectrum")
-        .attr("energyCalibrationReference", "EnergyCal0")
-        .attr("id", id);
+    let mut spectrum = El::new("Spectrum")
+        .with_attr("energyCalibrationReference", "EnergyCal0")
+        .with_attr("id", id);
 
     append_text(
         &mut spectrum,
@@ -660,12 +648,6 @@ fn write_spectrum_data(root: &mut XmlNode, data: &SpectrumData, kind: &str, spec
     root.push(rad);
 }
 
-impl From<quick_xml::Error> for N42Error {
-    fn from(e: quick_xml::Error) -> Self {
-        Self::Xml(e.to_string())
-    }
-}
-
 impl<'a> N42Writer<'a> {
     /// Builds the `<RadInstrumentData>` XML tree according to the configured [`WriteOptions`].
     ///
@@ -673,15 +655,15 @@ impl<'a> N42Writer<'a> {
     ///
     /// Returns [`N42Error::Codec`] if compressing an attached instrument's
     /// response matrix fails.
-    pub fn build_root(&self) -> N42Result<XmlNode> {
+    pub fn build_root(&self) -> N42Result<El> {
         let uuid = Uuid::new_v4().to_string();
         let now = datetime::to_rfc3339(&datetime::now());
 
-        let mut root = XmlNode::new("RadInstrumentData")
-            .attr("xmlns", NS)
-            .attr("xmlns:LRC", MY)
-            .attr("n42DocUUID", uuid)
-            .attr("n42DocDateTime", now);
+        let mut root = El::new("RadInstrumentData")
+            .with_attr("xmlns", NS)
+            .with_attr("xmlns:LRC", MY)
+            .with_attr("n42DocUUID", uuid)
+            .with_attr("n42DocDateTime", now);
 
         append_text(
             &mut root,
@@ -689,7 +671,7 @@ impl<'a> N42Writer<'a> {
             XmlValue::scalar("LuRaCs"),
         );
 
-        let mut rad_info = XmlNode::new("RadInstrumentInformation");
+        let mut rad_info = El::new("RadInstrumentInformation");
         append_text(
             &mut rad_info,
             "RadInstrumentIdentifier",
@@ -716,12 +698,12 @@ impl<'a> N42Writer<'a> {
             self.write_spectrum_section(&mut root)?;
         }
 
-        let mut extension: Option<XmlNode> = None;
+        let mut extension: Option<El> = None;
 
         if self.opts.export_rois && !self.spectrum.rois.is_empty() {
             let ext =
-                extension.get_or_insert_with(|| XmlNode::new("LRC:LuRaCs").attr("version", "1"));
-            let mut peaks = XmlNode::new("Peaks");
+                extension.get_or_insert_with(|| El::new("LRC:LuRaCs").with_attr("version", "1"));
+            let mut peaks = El::new("Peaks");
             write_roi_data(&self.spectrum.rois, &mut peaks);
             ext.push(peaks);
         }
@@ -730,7 +712,7 @@ impl<'a> N42Writer<'a> {
             && let Some(inst) = &self.spectrum.instrument
         {
             let ext =
-                extension.get_or_insert_with(|| XmlNode::new("LRC:LuRaCs").attr("version", "1"));
+                extension.get_or_insert_with(|| El::new("LRC:LuRaCs").with_attr("version", "1"));
             write_instrument_data(inst, ext)?;
         }
 
@@ -769,29 +751,29 @@ impl<'a> N42Writer<'a> {
         self.write_root(&root)
     }
 
-    /// Serializes an arbitrary [`XmlNode`] root (such as an extended N42 tree) to `<file_name>.xml`.
+    /// Serializes an arbitrary [`craft_xml::El`] root (such as an extended N42 tree) to `<file_name>.xml`.
     ///
     /// # Errors
     ///
-    /// Returns [`N42Error::Xml`] on XML encoding failure or [`N42Error::Io`] on
-    /// filesystem write failure.
-    pub fn write_root(&self, root: &XmlNode) -> N42Result<()> {
+    /// Returns [`N42Error::Io`] on filesystem write failure.
+    pub fn write_root(&self, root: &El) -> N42Result<()> {
         let path = self.file_name.with_extension("xml");
-        let mut buf = Vec::with_capacity(64 * 1024);
-        {
-            let mut writer = Writer::new_with_indent(&mut buf, b' ', 2);
-            writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-            if let Some(c) = &self.opts.comment {
-                writer.write_event(Event::Comment(BytesText::new(c.as_str())))?;
-            }
-            root.write_to(&mut writer)?;
+        let mut writer = Writer::pretty("  ");
+        writer.raw(DECL);
+        if let Some(comment) = &self.opts.comment {
+            let sanitized = sanitize_xml_comment(comment);
+            writer.raw("<!--");
+            writer.raw(&sanitized);
+            writer.raw("-->\n");
         }
-        std::fs::write(&path, &buf)?;
-        tracing::debug!(path = %path.display(), bytes = buf.len(), "Wrote N42 XML file");
+        writer.tree(root);
+        let xml = writer.finish();
+        std::fs::write(&path, xml.as_bytes())?;
+        tracing::debug!(path = %path.display(), bytes = xml.len(), "Wrote N42 XML file");
         Ok(())
     }
 
-    fn write_spectrum_section(&self, root: &mut XmlNode) -> N42Result<()> {
+    fn write_spectrum_section(&self, root: &mut El) -> N42Result<()> {
         let s = self.spectrum;
 
         let fg_id = s
@@ -809,7 +791,7 @@ impl<'a> N42Writer<'a> {
         if s.calibrated
             && let Some(coeffs) = &s.calibration_coefficients
         {
-            let mut energy_cal = XmlNode::new("EnergyCalibration").attr("id", "EnergyCal0");
+            let mut energy_cal = El::new("EnergyCalibration").with_attr("id", "EnergyCal0");
             // INVARIANT: `Spectrum` stores polynomial coefficients highest-degree-first
             // (`polyval` order); N42 `<CoefficientValues>` requires lowest-degree-first.
             let reversed: Vec<f64> = coeffs.iter().rev().copied().collect();
@@ -844,71 +826,6 @@ impl Default for WriteOptions {
             export_instrument: true,
             comment: None,
         }
-    }
-}
-
-impl XmlNode {
-    /// Appends an XML attribute `(key, value)` to an element node (no-op on comments).
-    pub fn attr(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        if let Self::Element { attrs, .. } = &mut self {
-            attrs.push((key.into(), value.into()));
-        }
-        self
-    }
-
-    /// Creates an empty XML element node with the given tag `name`.
-    pub fn new(name: impl Into<String>) -> Self {
-        Self::Element {
-            name: name.into(),
-            attrs: Vec::new(),
-            text: None,
-            children: Vec::new(),
-        }
-    }
-    /// Appends `child` to an element node's children (no-op on comments).
-    pub fn push(&mut self, child: Self) {
-        if let Self::Element { children, .. } = self {
-            children.push(child);
-        }
-    }
-    fn text(mut self, text: impl Into<String>) -> Self {
-        if let Self::Element { text: t, .. } = &mut self {
-            *t = Some(text.into());
-        }
-        self
-    }
-    fn write_to<W: Write>(&self, writer: &mut Writer<W>) -> N42Result<()> {
-        match self {
-            Self::Element {
-                name,
-                attrs,
-                text,
-                children,
-            } => {
-                let mut start = BytesStart::new(name.as_str());
-                for (k, v) in attrs {
-                    start.push_attribute((k.as_str(), v.as_str()));
-                }
-                if children.is_empty() && text.is_none() {
-                    writer.write_event(Event::Empty(start))?;
-                } else {
-                    writer.write_event(Event::Start(start))?;
-                    if let Some(t) = text
-                        && !t.is_empty()
-                    {
-                        writer.write_event(Event::Text(BytesText::new(t)))?;
-                    }
-                    for c in children {
-                        c.write_to(writer)?;
-                    }
-                    writer.write_event(Event::End(BytesEnd::new(name.as_str())))?;
-                }
-            }
-            Self::Comment(c) => {
-                writer.write_event(Event::Comment(BytesText::new(c.as_str())))?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -967,7 +884,8 @@ mod tests {
         use luracs_numerics::Quantity;
         use ndarray::Array1;
 
-        let dir = std::env::temp_dir().join(format!("luracs_n42_writer_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("luracs_n42_writer_test_{}", std::process::id()));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
 

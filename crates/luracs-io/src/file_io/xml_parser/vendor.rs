@@ -1,33 +1,32 @@
 //! Vendor-specific XML spectrum parsers for `RadiaCode` and Raysid exports.
 
+use craft_xml::{El, Local};
 use ndarray::Array1;
-use roxmltree::Node;
 
 use luracs_numerics::polyfit_weighted;
 
 use super::helpers::{
-    build_spectrum, child, descendant, descendants, get_descendant_text, get_text, parse_array,
+    build_spectrum, get_descendant_text, get_text, non_empty_text, parse_array,
     parse_iso8601_duration, safe_iso,
 };
-use super::{DHS, N42, ParsedData, XmlParser, XmlParserResult};
+use super::{ParsedData, XmlParser, XmlParserResult};
 
 impl XmlParser {
-    pub(super) fn parse_radiacode(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
+    pub(super) fn parse_radiacode(root: &El, name: &str) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
 
         data.instrument_model = Some(
-            descendant(root, None, "DeviceConfigReference")
-                .and_then(|n| child(n, None, "Name"))
-                .and_then(|n| n.text())
-                .unwrap_or("Unknown")
-                .to_string(),
+            root.find(Local("DeviceConfigReference"))
+                .and_then(|n| get_text(n, "Name"))
+                .unwrap_or_else(|| "Unknown".to_string()),
         );
 
-        if let Some(cal) = descendant(root, None, "EnergyCalibration")
-            && let Some(coeffs_node) = descendant(cal, None, "Coefficients")
+        if let Some(cal) = root.find(Local("EnergyCalibration"))
+            && let Some(coeffs_node) = cal.find(Local("Coefficients"))
         {
-            let mut coeffs: Vec<f64> = descendants(coeffs_node, None, "Coefficient")
-                .filter_map(|n| n.text().and_then(|t| t.parse().ok()))
+            let mut coeffs: Vec<f64> = coeffs_node
+                .find_all(Local("Coefficient"))
+                .filter_map(|n| non_empty_text(n).and_then(|t| t.parse().ok()))
                 .collect();
             // NOTE: RadiaCode lists calibration coefficients ascending;
             // reverse to descending Horner order and cap at quadratic (3 terms).
@@ -38,70 +37,49 @@ impl XmlParser {
             }
         }
 
-        for result in descendants(root, None, "ResultData") {
-            if let Some(fg_spec) =
-                descendant(result, None, "EnergySpectrum").and_then(|n| child(n, None, "Spectrum"))
+        for result in root.find_all(Local("ResultData")) {
+            if let Some(fg_parent) = result.find(Local("EnergySpectrum"))
+                && let Some(fg_spec) = fg_parent.child(Local("Spectrum"))
             {
-                data.instrument_id = descendant(result, None, "SerialNumber")
-                    .and_then(|n| n.text())
-                    .map(String::from);
+                data.instrument_id = get_descendant_text(result, "SerialNumber");
 
-                let y: Array1<f64> = descendants(fg_spec, None, "DataPoint")
-                    .filter_map(|n| n.text().and_then(|t| t.parse().ok()))
+                let y: Array1<f64> = fg_spec
+                    .find_all(Local("DataPoint"))
+                    .filter_map(|n| non_empty_text(n).and_then(|t| t.parse().ok()))
                     .collect();
-                let live = descendant(result, None, "EnergySpectrum")
-                    .and_then(|n| child(n, None, "LiveTime"))
-                    .and_then(|n| n.text())
-                    .and_then(|t| t.parse().ok());
-                let real = descendant(result, None, "EnergySpectrum")
-                    .and_then(|n| child(n, None, "MeasurementTime"))
-                    .and_then(|n| n.text())
-                    .and_then(|t| t.parse().ok());
-                let spectrum_name = descendant(result, None, "SpectrumName")
-                    .and_then(|n| n.text())
-                    .map(String::from);
-                let instrument = descendant(result, None, "DeviceConfigReference")
-                    .and_then(|n| child(n, None, "Name"))
-                    .and_then(|n| n.text())
-                    .map(String::from);
+                let live = get_text(fg_parent, "LiveTime").and_then(|t| t.parse().ok());
+                let real = get_text(fg_parent, "MeasurementTime").and_then(|t| t.parse().ok());
+                let spectrum_name = get_descendant_text(result, "SpectrumName");
 
                 data.foreground = Some(build_spectrum(
                     y,
                     live,
                     real,
                     None,
-                    safe_iso(descendant(result, None, "StartTime").and_then(|n| n.text())),
-                    safe_iso(descendant(result, None, "EndTime").and_then(|n| n.text())),
+                    safe_iso(get_descendant_text(result, "StartTime").as_deref()),
+                    safe_iso(get_descendant_text(result, "EndTime").as_deref()),
                     spectrum_name,
                 ));
-                drop(instrument);
             }
 
-            if let Some(bg_spec) = descendant(result, None, "BackgroundEnergySpectrum")
-                .and_then(|n| child(n, None, "Spectrum"))
+            if let Some(bg_parent) = result.find(Local("BackgroundEnergySpectrum"))
+                && let Some(bg_spec) = bg_parent.child(Local("Spectrum"))
             {
-                let y: Array1<f64> = descendants(bg_spec, None, "DataPoint")
-                    .filter_map(|n| n.text().and_then(|t| t.parse().ok()))
+                let y: Array1<f64> = bg_spec
+                    .find_all(Local("DataPoint"))
+                    .filter_map(|n| non_empty_text(n).and_then(|t| t.parse().ok()))
                     .collect();
-                let live = descendant(result, None, "BackgroundEnergySpectrum")
-                    .and_then(|n| child(n, None, "LiveTime"))
-                    .and_then(|n| n.text())
-                    .and_then(|t| t.parse().ok());
-                let real = descendant(result, None, "BackgroundEnergySpectrum")
-                    .and_then(|n| child(n, None, "MeasurementTime"))
-                    .and_then(|n| n.text())
-                    .and_then(|t| t.parse().ok());
-                let spectrum_name = descendant(result, None, "SpectrumName")
-                    .and_then(|n| n.text())
-                    .map(String::from);
+                let live = get_text(bg_parent, "LiveTime").and_then(|t| t.parse().ok());
+                let real = get_text(bg_parent, "MeasurementTime").and_then(|t| t.parse().ok());
+                let spectrum_name = get_descendant_text(result, "SpectrumName");
 
                 data.background = Some(build_spectrum(
                     y,
                     live,
                     real,
                     None,
-                    safe_iso(descendant(result, None, "StartTime").and_then(|n| n.text())),
-                    safe_iso(descendant(result, None, "EndTime").and_then(|n| n.text())),
+                    safe_iso(get_descendant_text(result, "StartTime").as_deref()),
+                    safe_iso(get_descendant_text(result, "EndTime").as_deref()),
                     spectrum_name,
                 ));
             }
@@ -109,26 +87,24 @@ impl XmlParser {
         Ok(data)
     }
 
-    pub(super) fn parse_raysid(root: Node<'_, '_>, name: &str) -> XmlParserResult<ParsedData> {
+    pub(super) fn parse_raysid(root: &El, name: &str) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
 
-        data.instrument_id = get_descendant_text(root, Some(N42), "RadInstrumentIdentifier")
-            .or_else(|| {
-                descendant(root, Some(N42), "RadInstrumentInformation")
-                    .and_then(|n| n.attribute("id"))
-                    .map(String::from)
-            });
-        data.instrument_model = get_descendant_text(root, Some(N42), "RadInstrumentModelName");
-        data.instrument_class_code = get_descendant_text(root, Some(N42), "RadInstrumentClassCode");
-        data.remark = get_descendant_text(root, Some(N42), "Remark");
+        data.instrument_id = get_descendant_text(root, "RadInstrumentIdentifier").or_else(|| {
+            root.find(Local("RadInstrumentInformation"))
+                .and_then(|n| n.attr("id"))
+                .map(String::from)
+        });
+        data.instrument_model = get_descendant_text(root, "RadInstrumentModelName");
+        data.instrument_class_code = get_descendant_text(root, "RadInstrumentClassCode");
+        data.remark = get_descendant_text(root, "Remark");
 
         // NOTE: Raysid exports per-channel `<EnergyBoundaryValues>` instead of
         // polynomial coefficients; fit a cubic polynomial over positive entries.
-        if let Some(ec) = descendant(root, Some(N42), "EnergyCalibration")
-            && let Some(ebv) = child(ec, Some(N42), "EnergyBoundaryValues")
-            && let Some(text) = ebv.text()
+        if let Some(ec) = root.find(Local("EnergyCalibration"))
+            && let Some(text) = get_text(ec, "EnergyBoundaryValues")
         {
-            let b = parse_array(text);
+            let b = parse_array(&text);
             let xs: Vec<f64> = (0..b.len())
                 .filter(|&i| b[i] > 0.0)
                 .map(|i| i as f64)
@@ -141,39 +117,34 @@ impl XmlParser {
         }
 
         // NOTE: `<DHS:Raysid>` sits at the root level in Raysid N42 exports
-        // (with per-measurement fallback); unprefixed children inherit the
-        // default `N42` namespace.
-        let root_dose = child(root, Some(DHS), "Raysid")
-            .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
-            .and_then(|n| n.text())
+        // (with per-measurement fallback).
+        let root_dose = root
+            .child(Local("Raysid"))
+            .and_then(|n| get_text(n, "AverageDoseRate"))
             .and_then(|t| t.trim().parse().ok());
 
-        for meas in descendants(root, Some(N42), "RadMeasurement") {
-            let code = get_text(meas, Some(N42), "MeasurementClassCode").unwrap_or_default();
+        for meas in root.find_all(Local("RadMeasurement")) {
+            let code = get_text(meas, "MeasurementClassCode").unwrap_or_default();
             let kind = if code.to_lowercase().contains("foreground") {
                 "fg"
             } else {
                 "bg"
             };
 
-            let Some(spec) = child(meas, Some(N42), "Spectrum") else {
+            let Some(spec) = meas.child(Local("Spectrum")) else {
                 continue;
             };
 
-            let y = get_text(spec, Some(N42), "ChannelData")
+            let y = get_text(spec, "ChannelData")
                 .map(|t| parse_array(&t))
                 .unwrap_or_else(|| Array1::zeros(0));
 
-            let live = parse_iso8601_duration(
-                child(spec, Some(N42), "LiveTimeDuration").and_then(|n| n.text()),
-            );
-            let real = parse_iso8601_duration(
-                child(meas, Some(N42), "RealTimeDuration").and_then(|n| n.text()),
-            );
+            let live = parse_iso8601_duration(get_text(spec, "LiveTimeDuration").as_deref());
+            let real = parse_iso8601_duration(get_text(meas, "RealTimeDuration").as_deref());
 
-            let dose = child(meas, Some(DHS), "Raysid")
-                .and_then(|n| child(n, Some(N42), "AverageDoseRate"))
-                .and_then(|n| n.text())
+            let dose = meas
+                .child(Local("Raysid"))
+                .and_then(|n| get_text(n, "AverageDoseRate"))
                 .and_then(|t| t.trim().parse().ok())
                 .or(root_dose);
 
@@ -182,9 +153,9 @@ impl XmlParser {
                 live,
                 real,
                 dose,
-                safe_iso(child(meas, Some(N42), "StartDateTime").and_then(|n| n.text())),
-                safe_iso(child(meas, Some(N42), "EndDateTime").and_then(|n| n.text())),
-                spec.attribute("id").map(String::from),
+                safe_iso(get_text(meas, "StartDateTime").as_deref()),
+                safe_iso(get_text(meas, "EndDateTime").as_deref()),
+                spec.attr("id").map(String::from),
             );
 
             if kind == "fg" {

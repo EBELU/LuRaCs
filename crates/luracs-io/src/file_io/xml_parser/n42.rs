@@ -1,19 +1,19 @@
 //! ANSI N42.42 parser and `<LRC:LuRaCs>` ROI/instrument extension decoder.
 
+use craft_xml::{El, Local};
 use luracs_numerics::Quantity;
 use ndarray::Array1;
-use roxmltree::Node;
 use serde_json::{Map, Value};
 
 use luracs_domain::{GenericInstrument, Roi, UniqueInstrument, cm, dimensionless, kev};
 use luracs_numerics::{BkgType, EfficiencySignature, Fit, FitType, ResolutionSignature};
 
 use super::helpers::{
-    build_spectrum, child, combine_dims, combine_quantity_pairs, decompress_counted_zeroes,
-    descendant, descendants, get_descendant_text, get_float, get_text, meta_from_attr, parse_array,
+    build_spectrum, combine_dims, combine_quantity_pairs, decompress_counted_zeroes,
+    get_descendant_text, get_float, get_text, meta_from_attr, non_empty_text, parse_array,
     parse_array_opt, parse_emission, parse_iso8601_duration, parse_pair_at, safe_iso, str_to_bool,
 };
-use super::{InstrumentData, LRC, N42, ParsedData, PeakExtras, XmlParser, XmlParserResult};
+use super::{InstrumentData, LRC, ParsedData, PeakExtras, XmlParser, XmlParserResult};
 
 type ParsedCalibration = (
     Option<u32>,
@@ -40,24 +40,34 @@ type ParsedResolution = (
     Option<jiff::ZonedDateTime>,
 );
 
-fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
-    let Some(cal) = child(instrument, Some(N42), "Calibration") else {
+fn find_lrc_extension(root: &El) -> Option<&El> {
+    let root_lrc_prefix = root
+        .ns_decls()
+        .find_map(|(prefix, uri)| (uri == LRC).then_some(prefix));
+    root.children(Local("LuRaCs")).find(|el| {
+        let self_declares_lrc = el
+            .ns_decls()
+            .any(|(prefix, uri)| prefix == el.prefix() && uri == LRC);
+        self_declares_lrc || root_lrc_prefix.is_none_or(|p| el.prefix() == p)
+    })
+}
+
+fn parse_instrument_calibration(instrument: &El) -> ParsedCalibration {
+    let Some(cal) = instrument.child(Local("Calibration")) else {
         return (None, None, None, None, None);
     };
-    let order = get_text(cal, Some(N42), "PolynomialOrder")
+    let order = get_text(cal, "PolynomialOrder")
         .and_then(|t| t.parse::<u32>().ok())
         .unwrap_or(1);
-    let coeffs =
-        parse_array_opt(get_text(cal, Some(N42), "Coefficients").as_deref()).map(|a| a.to_vec());
+    let coeffs = parse_array_opt(get_text(cal, "Coefficients").as_deref()).map(|a| a.to_vec());
 
     let mut e_pts: Vec<f64> = Vec::new();
     let mut c_pts: Vec<f64> = Vec::new();
-    for dp in descendants(cal, Some(N42), "DataPoint") {
-        e_pts.push(get_float(dp, Some(N42), "Energy"));
-        c_pts.push(get_float(dp, Some(N42), "Channel"));
+    for dp in cal.find_all(Local("DataPoint")) {
+        e_pts.push(get_float(dp, "Energy"));
+        c_pts.push(get_float(dp, "Channel"));
     }
-    let date =
-        get_text(cal, Some(N42), "Date").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
+    let date = get_text(cal, "Date").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
     (
         Some(order),
         coeffs,
@@ -67,26 +77,26 @@ fn parse_instrument_calibration(instrument: Node<'_, '_>) -> ParsedCalibration {
     )
 }
 
-fn parse_instrument_efficiency(instrument: Node<'_, '_>) -> ParsedEfficiency {
-    let Some(eff) = child(instrument, Some(N42), "Efficiency") else {
+fn parse_instrument_efficiency(instrument: &El) -> ParsedEfficiency {
+    let Some(eff) = instrument.child(Local("Efficiency")) else {
         return (None, None, None, None, None, None);
     };
     let fn_name: Option<EfficiencySignature> =
-        get_text(eff, Some(N42), "Function").and_then(|t| t.parse::<EfficiencySignature>().ok());
+        get_text(eff, "Function").and_then(|t| t.parse::<EfficiencySignature>().ok());
 
-    let means = parse_array_opt(get_text(eff, Some(N42), "Parameters").as_deref());
-    let uncerts = parse_array_opt(get_text(eff, Some(N42), "ParametersUncertainty").as_deref());
+    let means = parse_array_opt(get_text(eff, "Parameters").as_deref());
+    let uncerts = parse_array_opt(get_text(eff, "ParametersUncertainty").as_deref());
     let params = combine_quantity_pairs(means, uncerts, dimensionless);
-    let created = get_text(eff, Some(N42), "CreatedTS")
-        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
-    let desc = get_text(eff, Some(N42), "Description");
+    let created =
+        get_text(eff, "CreatedTS").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
+    let desc = get_text(eff, "Description");
 
     let mut eff_pts: Vec<Quantity> = Vec::new();
     let mut e_pts: Vec<f64> = Vec::new();
-    for dp in descendants(eff, Some(N42), "DataPoint") {
-        let v = get_float(dp, Some(N42), "Efficiency");
-        let vu = get_float(dp, Some(N42), "EfficiencyUncertainty");
-        let e = get_float(dp, Some(N42), "Energy");
+    for dp in eff.find_all(Local("DataPoint")) {
+        let v = get_float(dp, "Efficiency");
+        let vu = get_float(dp, "EfficiencyUncertainty");
+        let e = get_float(dp, "Energy");
         eff_pts.push(Quantity::new(v, vu, dimensionless()));
         e_pts.push(e);
     }
@@ -104,24 +114,23 @@ fn parse_instrument_efficiency(instrument: Node<'_, '_>) -> ParsedEfficiency {
     )
 }
 
-fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
-    let Some(res) = child(instrument, Some(N42), "Resolution") else {
+fn parse_instrument_resolution(instrument: &El) -> ParsedResolution {
+    let Some(res) = instrument.child(Local("Resolution")) else {
         return (None, None, None, None, None);
     };
     let fn_name: Option<ResolutionSignature> =
-        get_text(res, Some(N42), "Function").and_then(|t| t.parse::<ResolutionSignature>().ok());
+        get_text(res, "Function").and_then(|t| t.parse::<ResolutionSignature>().ok());
 
-    let params =
-        parse_array_opt(get_text(res, Some(N42), "Parameters").as_deref()).map(|a| a.to_vec());
-    let created = get_text(res, Some(N42), "CreatedTS")
-        .and_then(|t| luracs_domain::datetime::parse_lenient(&t));
+    let params = parse_array_opt(get_text(res, "Parameters").as_deref()).map(|a| a.to_vec());
+    let created =
+        get_text(res, "CreatedTS").and_then(|t| luracs_domain::datetime::parse_lenient(&t));
 
     let mut fwhm: Vec<Quantity> = Vec::new();
     let mut e_pts: Vec<f64> = Vec::new();
-    for dp in descendants(res, Some(N42), "DataPoint") {
-        let f = get_float(dp, Some(N42), "FWHM");
-        let fu = get_float(dp, Some(N42), "FWHMUncertainty");
-        let e = get_float(dp, Some(N42), "Energy");
+    for dp in res.find_all(Local("DataPoint")) {
+        let f = get_float(dp, "FWHM");
+        let fu = get_float(dp, "FWHMUncertainty");
+        let e = get_float(dp, "Energy");
         fwhm.push(Quantity::new(f, fu, kev()));
         e_pts.push(e);
     }
@@ -135,29 +144,27 @@ fn parse_instrument_resolution(instrument: Node<'_, '_>) -> ParsedResolution {
 }
 
 impl XmlParser {
-    fn parse_instrument(ext_root: Node<'_, '_>) -> XmlParserResult<Option<InstrumentData>> {
-        let Some(instrument) = descendant(ext_root, Some(N42), "Instrument") else {
+    fn parse_instrument(ext_root: &El) -> XmlParserResult<Option<InstrumentData>> {
+        let Some(instrument) = ext_root.find(Local("Instrument")) else {
             return Ok(None);
         };
 
         let is_generic = instrument
-            .attribute("generic_instrument")
+            .attr("generic_instrument")
             .and_then(str_to_bool)
             .unwrap_or(false);
 
         // Shared fields
-        let model = get_text(instrument, Some(N42), "Model").unwrap_or_default();
-        let manufacturer = get_text(instrument, Some(N42), "Manufacturer").unwrap_or_default();
-        let detector_type = get_text(instrument, Some(N42), "DetectorType").unwrap_or_default();
-        let detector_material = get_text(instrument, Some(N42), "DetectorMaterial");
-        let detector_shape = get_text(instrument, Some(N42), "DetectorShape");
-        let remark = get_text(instrument, Some(N42), "Remark").unwrap_or_default();
+        let model = get_text(instrument, "Model").unwrap_or_default();
+        let manufacturer = get_text(instrument, "Manufacturer").unwrap_or_default();
+        let detector_type = get_text(instrument, "DetectorType").unwrap_or_default();
+        let detector_material = get_text(instrument, "DetectorMaterial");
+        let detector_shape = get_text(instrument, "DetectorShape");
+        let remark = get_text(instrument, "Remark").unwrap_or_default();
 
         let dims = combine_dims(
-            parse_array_opt(get_text(instrument, Some(N42), "DetectorDimensions").as_deref()),
-            parse_array_opt(
-                get_text(instrument, Some(N42), "DetectorDimensionsUncertainty").as_deref(),
-            ),
+            parse_array_opt(get_text(instrument, "DetectorDimensions").as_deref()),
+            parse_array_opt(get_text(instrument, "DetectorDimensionsUncertainty").as_deref()),
             cm,
         );
 
@@ -197,7 +204,7 @@ impl XmlParser {
         }
 
         // Unique-only fields
-        let name = get_text(instrument, Some(N42), "Name").unwrap_or_default();
+        let name = get_text(instrument, "Name").unwrap_or_default();
         let (poly_order, coeffs, cal_e_pts, cal_c_pts, cal_date) =
             parse_instrument_calibration(instrument);
 
@@ -213,22 +220,19 @@ impl XmlParser {
     }
 
     pub(super) fn parse_n42(
-        root: Node<'_, '_>,
+        root: &El,
         name: &str,
         meta_only: bool,
     ) -> XmlParserResult<ParsedData> {
         let mut data = ParsedData::new(name.to_string());
-        // NOTE: Derive the N42 namespace from the root element so N42-2006,
-        // N42-2011, N42-2012 (InterSpec/ORTEC/Mirion), and N42-2020 all parse cleanly.
-        let n42 = root.tag_name().namespace();
 
-        data.instrument_id = get_descendant_text(root, n42, "RadInstrumentIdentifier");
-        data.instrument_model = get_descendant_text(root, n42, "RadInstrumentModelName");
-        data.instrument_class_code = get_descendant_text(root, n42, "RadInstrumentClassCode");
-        data.remark = get_descendant_text(root, n42, "Remark");
+        data.instrument_id = get_descendant_text(root, "RadInstrumentIdentifier");
+        data.instrument_model = get_descendant_text(root, "RadInstrumentModelName");
+        data.instrument_class_code = get_descendant_text(root, "RadInstrumentClassCode");
+        data.remark = get_descendant_text(root, "Remark");
 
-        if let Some(ec) = descendant(root, n42, "EnergyCalibration")
-            && let Some(text) = child(ec, n42, "CoefficientValues").and_then(|n| n.text())
+        if let Some(ec) = root.find(Local("EnergyCalibration"))
+            && let Some(text) = get_text(ec, "CoefficientValues")
         {
             let mut coeffs: Vec<f64> = text
                 .split_whitespace()
@@ -243,8 +247,8 @@ impl XmlParser {
             }
         }
 
-        for meas in descendants(root, n42, "RadMeasurement") {
-            let code = get_text(meas, n42, "MeasurementClassCode")
+        for meas in root.find_all(Local("RadMeasurement")) {
+            let code = get_text(meas, "MeasurementClassCode")
                 .unwrap_or_default()
                 .to_lowercase();
             let kind = if code.contains("foreground") {
@@ -252,35 +256,33 @@ impl XmlParser {
             } else {
                 "bg"
             };
-            let Some(spec) = child(meas, n42, "Spectrum") else {
+            let Some(spec) = meas.child(Local("Spectrum")) else {
                 continue;
             };
 
             let y = if meta_only {
                 Array1::zeros(0)
             } else {
-                let chan = child(spec, n42, "ChannelData");
+                let chan = spec.child(Local("ChannelData"));
                 let mut parsed = chan
-                    .and_then(|n| n.text())
-                    .map(parse_array)
+                    .and_then(non_empty_text)
+                    .map(|t| parse_array(&t))
                     .unwrap_or_else(|| Array1::zeros(0));
-                if chan.and_then(|n| n.attribute("compressionCode")) == Some("CountedZeroes") {
+                if chan.and_then(|n| n.attr("compressionCode")) == Some("CountedZeroes") {
                     parsed = decompress_counted_zeroes(&parsed);
                 }
                 parsed
             };
 
-            let live =
-                parse_iso8601_duration(child(spec, n42, "LiveTimeDuration").and_then(|n| n.text()));
-            let real =
-                parse_iso8601_duration(child(meas, n42, "RealTimeDuration").and_then(|n| n.text()));
+            let live = parse_iso8601_duration(get_text(spec, "LiveTimeDuration").as_deref());
+            let real = parse_iso8601_duration(get_text(meas, "RealTimeDuration").as_deref());
             let sd = build_spectrum(
                 y,
                 live,
                 real,
                 None,
-                safe_iso(child(meas, n42, "StartDateTime").and_then(|n| n.text())),
-                safe_iso(child(meas, n42, "EndDateTime").and_then(|n| n.text())),
+                safe_iso(get_text(meas, "StartDateTime").as_deref()),
+                safe_iso(get_text(meas, "EndDateTime").as_deref()),
                 Some(name.to_string()),
             );
 
@@ -291,7 +293,7 @@ impl XmlParser {
             }
         }
 
-        if let Some(lrc) = child(root, Some(LRC), "LuRaCs") {
+        if let Some(lrc) = find_lrc_extension(root) {
             let (peaks, peak_data) = Self::parse_rois_v1(lrc);
             data.peaks = peaks;
             data.peak_data = peak_data;
@@ -301,77 +303,70 @@ impl XmlParser {
         Ok(data)
     }
 
-    fn parse_rois_v1(ext_root: Node<'_, '_>) -> (Vec<Roi>, Vec<Option<PeakExtras>>) {
+    fn parse_rois_v1(ext_root: &El) -> (Vec<Roi>, Vec<Option<PeakExtras>>) {
         let mut peaks = Vec::new();
         let mut peak_data = Vec::new();
 
-        for roi in descendants(ext_root, Some(N42), "Roi") {
-            let alias = roi.attribute("alias").unwrap_or("").to_string();
-            let spectrum = roi.attribute("spectrum_ref").unwrap_or("").to_string();
+        for roi in ext_root.find_all(Local("Roi")) {
+            let alias = roi.attr("alias").unwrap_or("").to_string();
+            let spectrum = roi.attr("spectrum_ref").unwrap_or("").to_string();
 
-            let cont = child(roi, Some(N42), "PeakContinuum");
+            let cont = roi.child(Local("PeakContinuum"));
             let (region_counts, live_time, e_low, e_high) =
                 cont.map_or((0.0, 0.0, 0.0, 0.0), |c| {
                     (
-                        get_float(c, Some(N42), "RegionCounts"),
-                        get_float(c, Some(N42), "LiveTime"),
-                        get_float(c, Some(N42), "LowerEnergy"),
-                        get_float(c, Some(N42), "UpperEnergy"),
+                        get_float(c, "RegionCounts"),
+                        get_float(c, "LiveTime"),
+                        get_float(c, "LowerEnergy"),
+                        get_float(c, "UpperEnergy"),
                     )
                 });
 
             let mut meta: Map<String, Value> = Map::new();
             if let Some(c) = cont {
-                meta_from_attr(&mut meta, "merge", c.attribute("merge"));
-                meta_from_attr(&mut meta, "movable", c.attribute("movable"));
+                meta_from_attr(&mut meta, "merge", c.attr("merge"));
+                meta_from_attr(&mut meta, "movable", c.attr("movable"));
                 meta_from_attr(
                     &mut meta,
                     "background_subtracted",
-                    c.attribute("background_subtracted"),
+                    c.attr("background_subtracted"),
                 );
             }
 
-            let Some(fit_node) = child(roi, Some(N42), "Fit") else {
+            let Some(fit_node) = roi.child(Local("Fit")) else {
                 continue;
             };
-            let fit_type = fit_node
-                .text()
+            let fit_type = non_empty_text(fit_node)
                 .and_then(|t| t.parse::<FitType>().ok())
                 .unwrap_or(FitType::None);
-            let bkg_type = descendant(roi, Some(N42), "BackgroundType")
-                .and_then(|n| n.text())
+            let bkg_type = get_descendant_text(roi, "BackgroundType")
                 .and_then(|t| t.parse::<BkgType>().ok())
                 .unwrap_or(BkgType::None);
             let weighting = fit_node
-                .attribute("weighting")
+                .attr("weighting")
                 .and_then(|t| t.parse::<luracs_numerics::RoiWeighting>().ok())
                 .unwrap_or_default();
             meta_from_attr(
                 &mut meta,
                 "chi2_weighted_err",
-                fit_node.attribute("chi2_weighted_err"),
+                fit_node.attr("chi2_weighted_err"),
             );
 
             // Peak fit results
-            let (fit, extras) = child(roi, Some(N42), "Peak").map_or_else(
+            let (fit, extras) = roi.child(Local("Peak")).map_or_else(
                 || (None, PeakExtras::default()),
                 |peak| {
-                    let params = parse_array_opt(
-                        child(peak, Some(N42), "FitParameters").and_then(|n| n.text()),
-                    );
-                    let param_errs = parse_array_opt(
-                        child(peak, Some(N42), "FitParametersErr").and_then(|n| n.text()),
-                    );
-                    let bkg_params = parse_array_opt(
-                        child(peak, Some(N42), "BackgroundParameters").and_then(|n| n.text()),
-                    );
-                    let centroid_pair = parse_pair_at(peak, Some(N42), "Centroid");
-                    let sigma_pair = parse_pair_at(peak, Some(N42), "StandardDeviation");
-                    let amp_pair = parse_pair_at(peak, Some(N42), "Amplitude");
-                    let peak_area_pair = parse_pair_at(peak, Some(N42), "PeakArea");
-                    let n_pair = parse_pair_at(peak, Some(N42), "NetCounts");
-                    let b_pair = parse_pair_at(peak, Some(N42), "BkgCounts");
-                    let g_pair = parse_pair_at(peak, Some(N42), "GrossCounts");
+                    let params = parse_array_opt(get_text(peak, "FitParameters").as_deref());
+                    let param_errs = parse_array_opt(get_text(peak, "FitParametersErr").as_deref());
+                    let bkg_params =
+                        parse_array_opt(get_text(peak, "BackgroundParameters").as_deref());
+                    let centroid_pair = parse_pair_at(peak, "Centroid");
+                    let sigma_pair = parse_pair_at(peak, "StandardDeviation");
+                    let amp_pair = parse_pair_at(peak, "Amplitude");
+                    let peak_area_pair = parse_pair_at(peak, "PeakArea");
+                    let n_pair = parse_pair_at(peak, "NetCounts");
+                    let b_pair = parse_pair_at(peak, "BkgCounts");
+                    let g_pair = parse_pair_at(peak, "GrossCounts");
 
                     let fit = match (params, param_errs) {
                         (Some(p), Some(pe)) => luracs_numerics::PeakShape::from_raw_params(
@@ -429,10 +424,10 @@ impl XmlParser {
             );
 
             // Emission (nuclide)
-            let emission = child(roi, Some(N42), "Nuclide").and_then(parse_emission);
+            let emission = roi.child(Local("Nuclide")).and_then(parse_emission);
 
             let movable = roi
-                .attribute("movable")
+                .attr("movable")
                 .and_then(str_to_bool)
                 .unwrap_or(false);
 

@@ -4,15 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+craft-atomic = { workspace = true }
+craft-csv = { workspace = true }
+craft-naming = { workspace = true }
+craft-xml = { workspace = true }
+craft-zip = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
-csv = { workspace = true }
 flate2 = { workspace = true }
 iridium = { workspace = true }
 luracs-domain = { workspace = true }
 luracs-numerics = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
-quick-xml = { workspace = true, features = ["serde", "serialize"] }
-roxmltree = { workspace = true }
 rusqlite = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -21,7 +23,6 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
 walkdir = { workspace = true }
-zip = { workspace = true, features = ["deflate", "rayon"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }

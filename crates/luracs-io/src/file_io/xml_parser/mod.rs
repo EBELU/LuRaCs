@@ -1,6 +1,6 @@
 //! XML spectrum parsers for ANSI N42.42, Raysid, and `RadiaCode` files.
 //!
-//! Dispatches automatically based on the XML root element:
+//! Backed by [`craft_xml`]; dispatches automatically based on the XML root element:
 //! - `<ResultDataFile>` — `RadiaCode` spectrum XML
 //! - `<RadInstrumentData>` with `RadInstrumentInformation[@id="Raysid"]` — Raysid N42
 //! - `<RadInstrumentData>` otherwise — standard ANSI N42.42 (with optional `<LRC:LuRaCs>` extensions)
@@ -13,18 +13,13 @@ mod vendor;
 
 use std::path::{Path, PathBuf};
 
-use roxmltree::{Document, Node};
+use craft_xml::{El, Local, Options};
 use thiserror::Error;
 
 use luracs_domain::{GenericInstrument, Roi, Spectrum, SpectrumData, UniqueInstrument};
 use luracs_numerics::PolyfitError;
 
-use helpers::{descendant, sanitize_xml_namespaces};
-
-pub(super) const DHS: &str = "http://www.dhs.gov/n42";
 pub(super) const LRC: &str = "https://example.com/n42/extensions";
-
-pub(super) const N42: &str = "http://physics.nist.gov/N42/2011/N42";
 
 /// Instrument metadata parsed from a `<LRC:LuRaCs><Instrument>` extension.
 #[derive(Debug, Clone)]
@@ -103,9 +98,9 @@ pub enum XmlParseError {
     /// Filesystem I/O error while reading the XML file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    /// Malformed XML syntax reported by `roxmltree`.
+    /// Malformed XML syntax or safety limit violation reported by [`craft_xml`].
     #[error("XML parse error: {0}")]
-    Xml(#[from] roxmltree::Error),
+    Xml(#[from] craft_xml::Error),
     /// Unrecognized XML root element tag.
     #[error("unknown XML root format: {0}")]
     UnknownFormat(String),
@@ -147,12 +142,12 @@ impl ParsedData {
 }
 
 impl XmlParser {
-    fn dispatch(root: Node<'_, '_>, name: &str, meta_only: bool) -> XmlParserResult<ParsedData> {
-        match root.tag_name().name().to_lowercase().as_str() {
+    fn dispatch(root: &El, name: &str, meta_only: bool) -> XmlParserResult<ParsedData> {
+        match root.local().to_ascii_lowercase().as_str() {
             "radinstrumentdata" => {
-                let n42_ns = root.tag_name().namespace();
-                let is_raysid = descendant(root, n42_ns, "RadInstrumentInformation")
-                    .and_then(|n| n.attribute("id"))
+                let is_raysid = root
+                    .find(Local("RadInstrumentInformation"))
+                    .and_then(|n| n.attr("id"))
                     .is_some_and(|id| id == "Raysid");
                 if is_raysid {
                     Self::parse_raysid(root, name)
@@ -262,11 +257,13 @@ impl XmlParser {
             .and_then(|s| s.to_str())
             .unwrap_or("unknown")
             .to_string();
-        let raw_content = std::fs::read_to_string(&path)?;
-        let content = sanitize_xml_namespaces(&raw_content);
-        let doc = Document::parse(&content)?;
-        let root = doc.root_element();
-        let data = Self::dispatch(root, &file_name, meta_only)?;
+        let raw_bytes = std::fs::read(&path)?;
+        let opts = Options {
+            strict_end_tags: true,
+            ..Options::default()
+        };
+        let root = opts.parse(&raw_bytes)?;
+        let data = Self::dispatch(&root, &file_name, meta_only)?;
         tracing::debug!(
             path = %path.display(),
             meta_only,

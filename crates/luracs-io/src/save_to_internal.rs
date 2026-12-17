@@ -50,7 +50,7 @@ pub fn save_instrument_to_library(
     match instrument {
         InstrumentRef::Unique(u) => {
             std::fs::create_dir_all(unique_library)?;
-            let stem = unique_library.join(&u.name);
+            let stem = unique_library.join(craft_naming::replace_reserved(&u.name));
             let new_file = stem.with_extension("xml");
 
             let mut dummy = Spectrum::new(1, "Dummy");
@@ -73,7 +73,7 @@ pub fn save_instrument_to_library(
         }
         InstrumentRef::Generic(g) => {
             std::fs::create_dir_all(generic_library)?;
-            let stem = generic_library.join(&g.model);
+            let stem = generic_library.join(craft_naming::replace_reserved(&g.model));
             let new_file = stem.with_extension("xml");
             write_generic_instrument_xml(g, &stem)?;
             tracing::debug!(path = %new_file.display(), "generic instrument saved to library");
@@ -93,7 +93,7 @@ pub fn save_instrument_to_library(
 /// [`SaveError::N42`] if XML serialization or writing fails.
 pub fn save_rois_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<PathBuf> {
     std::fs::create_dir_all(library)?;
-    let stem = library.join(&spectrum.name);
+    let stem = library.join(craft_naming::replace_reserved(&spectrum.name));
     let new_file = stem.with_extension("xml");
 
     N42Writer::new(
@@ -122,7 +122,7 @@ pub fn save_rois_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<P
 /// [`SaveError::N42`] if XML serialization or writing fails.
 pub fn save_spectrum_to_library(spectrum: &Spectrum, library: &Path) -> SaveResult<PathBuf> {
     std::fs::create_dir_all(library)?;
-    let stem = library.join(&spectrum.name);
+    let stem = library.join(craft_naming::replace_reserved(&spectrum.name));
     let new_file = stem.with_extension("xml");
 
     N42Writer::new(spectrum, &stem, WriteOptions::default())?.write_out()?;

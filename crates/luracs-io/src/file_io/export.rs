@@ -56,10 +56,6 @@ pub enum CsvXlsxError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// CSV serialization error.
-    #[error("CSV error: {0}")]
-    Csv(#[from] csv::Error),
-
     /// Excel workbook serialization error.
     #[error("XLSX error: {0}")]
     Xlsx(#[from] rust_xlsxwriter::XlsxError),
@@ -272,26 +268,54 @@ impl Cell {
     }
 }
 
-/// CSV export functions for spectra and ROIs.
+/// CSV export functions for spectra and ROIs backed by [`craft_csv`].
 pub mod csv_export {
+    use std::fs::File;
+    use std::io::{BufWriter, Write};
+
     use super::*;
+
+    fn write_record<W: Write, I, S>(
+        wtr: &mut W,
+        line: &mut String,
+        fields: I,
+    ) -> std::io::Result<()>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        line.clear();
+        for (idx, field) in fields.into_iter().enumerate() {
+            if idx > 0 {
+                line.push(',');
+            }
+            craft_csv::push_field(line, field.as_ref(), ',');
+        }
+        line.push('\n');
+        wtr.write_all(line.as_bytes())
+    }
 
     /// Exports an iterator of ROIs to a `.csv` file with the standard 20-column ROI header.
     ///
     /// # Errors
     ///
-    /// Returns [`CsvXlsxError::Csv`] or [`CsvXlsxError::Io`] if the output file
-    /// cannot be created, written, or flushed.
+    /// Returns [`CsvXlsxError::Io`] if the output file cannot be created,
+    /// written, or flushed.
     pub fn rois<'a>(
         rois: impl IntoIterator<Item = &'a Roi>,
         path: impl AsRef<Path>,
     ) -> CsvXlsxResult<()> {
         let out_path = with_extension(path, "csv");
-        let mut wtr = csv::Writer::from_path(&out_path)?;
-        wtr.write_record(ROI_HEADERS)?;
+        let mut wtr = BufWriter::new(File::create(&out_path)?);
+        let mut line = String::new();
+        write_record(&mut wtr, &mut line, ROI_HEADERS)?;
         let mut count = 0usize;
         for roi in rois {
-            wtr.write_record(roi_row(roi).iter().map(Cell::to_csv_field))?;
+            write_record(
+                &mut wtr,
+                &mut line,
+                roi_row(roi).iter().map(Cell::to_csv_field),
+            )?;
             count += 1;
         }
         wtr.flush()?;
@@ -303,18 +327,25 @@ pub mod csv_export {
     ///
     /// # Errors
     ///
-    /// Returns [`CsvXlsxError::Csv`] or [`CsvXlsxError::Io`] if the output file
-    /// cannot be created, written, or flushed.
+    /// Returns [`CsvXlsxError::Io`] if the output file cannot be created,
+    /// written, or flushed.
     pub fn rois_with_spectrum<'a, S: AsRef<str> + 'a>(
         rows: impl IntoIterator<Item = (S, &'a Roi)>,
         path: impl AsRef<Path>,
     ) -> CsvXlsxResult<()> {
         let out_path = with_extension(path, "csv");
-        let mut wtr = csv::Writer::from_path(&out_path)?;
-        wtr.write_record(std::iter::once("Spectrum").chain(ROI_HEADERS))?;
+        let mut wtr = BufWriter::new(File::create(&out_path)?);
+        let mut line = String::new();
+        write_record(
+            &mut wtr,
+            &mut line,
+            std::iter::once("Spectrum").chain(ROI_HEADERS),
+        )?;
         let mut count = 0usize;
         for (spectrum, roi) in rows {
-            wtr.write_record(
+            write_record(
+                &mut wtr,
+                &mut line,
                 std::iter::once(spectrum.as_ref().to_owned())
                     .chain(roi_row(roi).iter().map(Cell::to_csv_field)),
             )?;
@@ -329,14 +360,15 @@ pub mod csv_export {
     ///
     /// # Errors
     ///
-    /// Returns [`CsvXlsxError::Csv`] or [`CsvXlsxError::Io`] if the output file
-    /// cannot be created, written, or flushed.
+    /// Returns [`CsvXlsxError::Io`] if the output file cannot be created,
+    /// written, or flushed.
     pub fn spectrum(spectrum: &Spectrum, path: impl AsRef<Path>) -> CsvXlsxResult<()> {
         let out_path = with_extension(path, "csv");
-        let mut wtr = csv::Writer::from_path(&out_path)?;
-        wtr.write_record(SPECTRUM_HEADERS)?;
+        let mut wtr = BufWriter::new(File::create(&out_path)?);
+        let mut line = String::new();
+        write_record(&mut wtr, &mut line, SPECTRUM_HEADERS)?;
         for row in spectrum_rows(spectrum) {
-            wtr.write_record(row.iter().map(Cell::to_csv_field))?;
+            write_record(&mut wtr, &mut line, row.iter().map(Cell::to_csv_field))?;
         }
         wtr.flush()?;
         tracing::info!(path = %out_path.display(), spectrum = %spectrum.name, "Exported spectrum to CSV");
