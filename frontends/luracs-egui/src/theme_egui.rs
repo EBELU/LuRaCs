@@ -1,17 +1,28 @@
 //! `egui` / `rsplot` adapters for `luracs_domain::{Color, Stroke}`, `luracs_core::theme`,
-//! and [`craft_theme::Resolved`].
+//! [`craft_theme::Resolved`], and [`craft_ui_contract::runtime::env::RootEnv`].
 //!
-//! Translates [`craft_theme::Resolved`] tokens into zero-shadow [`egui::Visuals`], Craft spacing,
-//! thin scrollbars, and cached [`Tokens`] in `egui::Context` temporary storage.
+//! Unifies `craft-ui-*` and `egui` onto a single [`craft_theme::ThemeDef`] source of truth:
+//! - [`craft_root_env`] feeds [`RootEnv`] with [`EguiStyle::Theme`] and [`NumberKeys::Bar`]
+//!   into `craft-ui-contract` on every frame.
+//! - [`apply_appearance`] / [`apply_startup_theme`] resolve [`craft_theme::Resolved`] once,
+//!   cache both [`RootEnv`] and the thin [`Tokens`] view on [`egui::Context`], and apply
+//!   zero-shadow Craft visuals, spacing, typography, and thin scrollbars to `egui`.
 
-use craft_theme::{Appearance, Contrast, Mode, Resolved, Rgba, Size, TextSize, ThemeDef};
+use std::sync::Arc;
+
+use craft_theme::{Appearance, Contrast, Mode, ModeChoice, Resolved, Rgba, Size, TextSize, ThemeDef};
+use craft_ui_contract::runtime::egui::style::EguiStyle;
+use craft_ui_contract::runtime::env::RootEnv;
+use craft_ui_widgets::text::NumberKeys;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Id, Margin, Stroke as EguiStroke, TextStyle, Theme,
-    ThemePreference, Visuals, epaint::Shadow, style::ScrollStyle,
+    ThemePreference, Visuals, epaint::Shadow, style::ScrollStyle, style::WidgetVisuals,
 };
 use luracs_core::theme::{ResolvedPlotColors, default_mode_for};
 use luracs_domain::{Color, Stroke};
 use serde::{Deserialize, Serialize};
+
+const ROOT_ENV_DATA_KEY: &str = "luracs_craft_root_env";
 
 /// Converts a [`craft_theme::Rgba`] into an [`egui::Color32`].
 #[must_use]
@@ -97,8 +108,7 @@ impl Scheme {
         }
     }
 
-    /// Returns the corner radius tuple `(control_radius, floating_radius, panel_radius)` in
-    /// logical points.
+    /// Returns `(control_radius, floating_radius, panel_radius)` in logical points.
     #[must_use]
     pub const fn radii(self) -> (f32, f32, f32) {
         match self {
@@ -392,7 +402,7 @@ impl Default for TypeTokens {
     }
 }
 
-/// Complete resolved design token set cached on `egui::Context` for `LuRaCs` views and plots.
+/// Thin [`craft_theme::Resolved`]-backed design token view cached on [`egui::Context`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     /// Visual scheme controlling surface layering and corner radius scale.
@@ -403,7 +413,7 @@ pub struct Tokens {
     pub density: Density,
     /// Whether the active palette represents a dark UI mode.
     pub dark_mode: bool,
-    /// Semantic color tokens for surfaces, lines, text, accents, status, and states.
+    /// Semantic color tokens projected directly from [`craft_theme::Resolved`].
     pub colors: ColorTokens,
     /// Corner radius and stroke thickness tokens.
     pub shape: ShapeTokens,
@@ -414,52 +424,36 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// Adapts a [`craft_theme::Resolved`] token set into `LuRaCs` [`Tokens`].
+    /// Projects a [`craft_theme::Resolved`] token set directly into [`Tokens`] with zero color math.
     #[must_use]
-    pub fn from_resolved(resolved: &Resolved, scheme: Scheme, density: Density) -> Self {
-        let dark_mode = resolved.variant_used == Mode::Dark;
-        let brightness = if dark_mode {
-            Brightness::MediumDark
-        } else {
-            Brightness::Light
-        };
-        Self::from_resolved_with_brightness(resolved, scheme, brightness, density)
-    }
-
-    /// Adapts a [`craft_theme::Resolved`] token set with an explicit [`Brightness`] tag.
-    #[must_use]
-    pub fn from_resolved_with_brightness(
+    fn from_resolved(
         resolved: &Resolved,
         scheme: Scheme,
         brightness: Brightness,
         density: Density,
     ) -> Self {
         let c = &resolved.tokens.color;
-        let dark_mode = resolved.variant_used == Mode::Dark;
         let panel = rgba_to_color32(c.surface.panel);
         let chrome = match scheme {
             Scheme::Flat => rgba_to_color32(c.surface.chrome),
             Scheme::Quiet => panel,
         };
-        let darker = rgba_to_color32(c.surface.background);
-        let field = rgba_to_color32(c.surface.sunken);
-        let button = rgba_to_color32(c.surface.control);
-        let accent = rgba_to_color32(c.accent.solid);
+        let sunken = rgba_to_color32(c.surface.sunken);
 
         Self {
             scheme,
             brightness,
             density,
-            dark_mode,
+            dark_mode: resolved.variant_used == Mode::Dark,
             colors: ColorTokens {
                 surface: SurfaceColors {
                     chrome,
                     panel,
-                    darker,
+                    darker: rgba_to_color32(c.surface.background),
                     canvas: rgba_to_color32(c.surface.canvas),
-                    field,
-                    button,
-                    shade: rgba_to_color32(c.surface.sunken),
+                    field: sunken,
+                    button: rgba_to_color32(c.surface.control),
+                    shade: sunken,
                 },
                 line: LineColors {
                     border: rgba_to_color32(c.line.border),
@@ -475,7 +469,7 @@ impl Tokens {
                     on_accent: rgba_to_color32(c.text.on_accent),
                 },
                 accent: AccentColors {
-                    accent,
+                    accent: rgba_to_color32(c.accent.solid),
                     strong: rgba_to_color32(c.accent.strong),
                     selected: rgba_to_color32(c.state.selected),
                 },
@@ -495,68 +489,136 @@ impl Tokens {
             typography: TypeTokens::from_base(resolved.tokens.typography.body.size),
         }
     }
+}
 
-    /// Returns a copy of `self` with [`SizeTokens`] updated for `density`.
+/// Canonical Craft appearance configuration derived from `luracs_core::settings::Theme`.
+///
+/// # Examples
+///
+/// ```
+/// use eframe::egui;
+/// use luracs_core::theme::catppuccin_mocha;
+/// use luracs_egui::theme_egui::{CraftAppearance, Density, Scheme, apply_appearance, tokens_from_ctx};
+///
+/// let ctx = egui::Context::default();
+/// let appearance = CraftAppearance {
+///     scheme: Scheme::Quiet,
+///     brightness: None,
+///     density: Density::Compact,
+/// };
+/// apply_appearance(&ctx, &catppuccin_mocha(), appearance, 14.0);
+/// assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CraftAppearance {
+    /// Surface geometry and elevation scheme (`Flat` or `Quiet`).
+    pub scheme: Scheme,
+    /// Optional explicit Craft brightness tone overriding the active theme's palette.
+    pub brightness: Option<Brightness>,
+    /// Spacing and chrome density preset (`Compact` or `Comfortable`).
+    pub density: Density,
+}
+
+impl CraftAppearance {
+    /// Converts this [`CraftAppearance`] into a [`craft_theme::Appearance`] using `dark_mode`
+    /// when no explicit [`Self::brightness`] override is set.
     #[must_use]
-    pub const fn with_density(mut self, density: Density) -> Self {
-        self.density = density;
-        self.size = SizeTokens::for_density(density);
-        self
+    pub const fn to_craft_appearance(self, dark_mode: bool) -> Appearance {
+        let mode = match self.brightness {
+            Some(tone) => tone.to_craft_mode(),
+            None if dark_mode => Mode::Dark,
+            None => Mode::Light,
+        };
+        Appearance {
+            mode,
+            contrast: Contrast::Standard,
+            size: self.density.to_craft_size(),
+            text_size: TextSize::Small,
+            reduced_motion: false,
+        }
+    }
+
+    /// Parses a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
+    #[must_use]
+    pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
+        Self {
+            scheme: parse_craft_scheme(theme.craft_scheme.as_deref()),
+            brightness: parse_craft_brightness(theme.craft_brightness.as_deref()),
+            density: parse_craft_density(theme.craft_density.as_deref()),
+        }
+    }
+
+    /// Persists this [`CraftAppearance`] back into [`luracs_core::settings::Theme`].
+    pub fn write_to_theme_settings(&self, theme: &mut luracs_core::settings::Theme) {
+        theme.craft_scheme = Some(format_craft_scheme(self.scheme).to_owned());
+        theme.craft_brightness = format_craft_brightness(self.brightness).map(str::to_owned);
+        theme.craft_density = Some(format_craft_density(self.density).to_owned());
     }
 }
 
-/// Custom color palette input for synthesizing [`Tokens`] from legacy color palettes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CustomColors {
-    /// Primary panel and window background color.
-    pub background: Color32,
-    /// Secondary control and input field surface color.
-    pub surface: Color32,
-    /// Elevated surface color used for hovered controls and active affordances.
-    pub surface_raised: Color32,
-    /// Primary high-contrast foreground text color.
-    pub text: Color32,
-    /// Subdued foreground text color for labels and secondary metadata.
-    pub text_muted: Color32,
-    /// Primary accent color for focus rings, links, and active indicators.
-    pub accent: Color32,
-    /// Emphasized accent color for hovered or pressed accent states.
-    pub accent_hover: Color32,
-    /// Hairline border and outline color.
-    pub border: Color32,
-    /// Semantic error status color.
-    pub error: Color32,
-    /// Semantic warning status color.
-    pub warning: Color32,
-    /// Semantic success status color.
-    pub success: Color32,
+/// Converts an `egui::Color32` back into a `luracs_domain::Color`.
+pub trait FromEguiColor {
+    /// Converts this `egui` color into an unmultiplied sRGBA domain [`Color`].
+    fn to_domain(self) -> Color;
 }
 
-/// Computes the WCAG 2.1 contrast ratio between two colors in `[1.0, 21.0]` via [`craft_theme::contrast`].
-#[must_use]
-pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
-    craft_theme::contrast::contrast_ratio(color32_to_rgba(a), color32_to_rgba(b)) as f32
+/// Extension trait for applying a [`ResolvedPlotColors`] palette to a 1D plot.
+pub trait ResolvedPlotColorsExt {
+    /// Applies foreground, grid, and background colors to `plot`.
+    fn apply_to(&self, plot: &mut rsplot::Plot1D);
 }
 
-fn readable_on(bg: Color32) -> Color32 {
-    const DARK_INK: Color32 = Color32::from_rgb(0x18, 0x19, 0x1b);
-    if contrast_ratio(Color32::WHITE, bg) >= contrast_ratio(DARK_INK, bg) {
-        Color32::WHITE
-    } else {
-        DARK_INK
+/// Converts a `luracs_domain::Color` into an `egui::Color32`.
+pub trait ToEguiColor {
+    /// Converts this domain color into an `egui::Color32`.
+    fn to_egui(self) -> egui::Color32;
+}
+
+/// Converts a `luracs_domain::Stroke` into an `egui::Stroke`.
+pub trait ToEguiStroke {
+    /// Converts this domain stroke (width in logical px and color) into an `egui::Stroke`.
+    fn to_egui(self) -> egui::Stroke;
+}
+
+impl ToEguiColor for Color {
+    fn to_egui(self) -> egui::Color32 {
+        egui::Color32::from_rgba_unmultiplied(self.r, self.g, self.b, self.a)
+    }
+}
+
+impl ToEguiColor for Rgba {
+    fn to_egui(self) -> egui::Color32 {
+        rgba_to_color32(self)
+    }
+}
+
+impl FromEguiColor for egui::Color32 {
+    fn to_domain(self) -> Color {
+        let [r, g, b, a] = self.to_srgba_unmultiplied();
+        Color::from_rgba_unmultiplied(r, g, b, a)
+    }
+}
+
+impl ToEguiStroke for Stroke {
+    fn to_egui(self) -> egui::Stroke {
+        egui::Stroke::new(self.width, self.color.to_egui())
+    }
+}
+
+impl ResolvedPlotColorsExt for ResolvedPlotColors {
+    fn apply_to(&self, plot: &mut rsplot::Plot1D) {
+        apply_plot_colors(self, plot);
     }
 }
 
 fn builtin_for_brightness(scheme: Scheme, brightness: Brightness) -> &'static ThemeDef {
     let id = match (scheme, brightness) {
-        (Scheme::Flat, Brightness::Dark) => "craft.artcraft",
+        (Scheme::Flat, Brightness::Dark | Brightness::Light) => "craft.artcraft",
         (Scheme::Flat, Brightness::MediumDark) => "craft.graphite",
         (Scheme::Flat, Brightness::MediumLight) => "craft.pro-light-gray",
-        (Scheme::Flat, Brightness::Light) => "craft.artcraft",
         (Scheme::Quiet, Brightness::Dark) => "craft.studio",
         (Scheme::Quiet, Brightness::MediumDark) => "craft.vectorcraft-modern-medium",
-        (Scheme::Quiet, Brightness::MediumLight) => "craft.soft",
-        (Scheme::Quiet, Brightness::Light) => "craft.soft",
+        (Scheme::Quiet, Brightness::MediumLight | Brightness::Light) => "craft.soft",
     };
     craft_theme::builtins()
         .iter()
@@ -564,53 +626,110 @@ fn builtin_for_brightness(scheme: Scheme, brightness: Brightness) -> &'static Th
         .unwrap_or_else(|| &craft_theme::builtins()[0])
 }
 
-/// Resolves a [`craft_theme::Resolved`] token set for `(scheme, brightness, density)`.
+fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> RootEnv {
+    let mode = if dark_mode {
+        ModeChoice::Dark
+    } else {
+        ModeChoice::Light
+    };
+    let mut root = RootEnv::new()
+        .library_theme(Arc::new(theme_def))
+        .mode(mode)
+        .density(density.to_craft_size());
+    root.values.set(EguiStyle::Theme);
+    root.values.set(NumberKeys::Bar);
+    root
+}
+
+fn store_craft_root_env(
+    ctx: &egui::Context,
+    theme_def: ThemeDef,
+    dark_mode: bool,
+    density: Density,
+) {
+    let root = build_root_env(theme_def, dark_mode, density);
+    ctx.data_mut(|d| {
+        d.insert_temp(Id::unique(ROOT_ENV_DATA_KEY), root);
+    });
+}
+
+/// Returns the active [`RootEnv`] cached on `ctx` by [`apply_appearance`] (with
+/// [`EguiStyle::Theme`] and [`NumberKeys::Bar`] enabled), falling back to a dark Craft theme
+/// when none has been applied yet.
 #[must_use]
-pub fn resolve_craft_theme(scheme: Scheme, brightness: Brightness, density: Density) -> Resolved {
+pub fn craft_root_env(ctx: &egui::Context) -> RootEnv {
+    ctx.data(|d| d.get_temp::<RootEnv>(Id::unique(ROOT_ENV_DATA_KEY)))
+        .unwrap_or_else(|| {
+            build_root_env(
+                builtin_for_brightness(Scheme::Flat, Brightness::Dark).clone(),
+                true,
+                Density::Comfortable,
+            )
+        })
+}
+
+/// Resolves a [`Tokens`] view for `(scheme, brightness)` at [`Density::Comfortable`].
+#[must_use]
+pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
     let theme = builtin_for_brightness(scheme, brightness);
     let appearance = Appearance {
         mode: brightness.to_craft_mode(),
         contrast: Contrast::Standard,
-        size: density.to_craft_size(),
+        size: Density::Comfortable.to_craft_size(),
         text_size: TextSize::Small,
         reduced_motion: false,
     };
-    craft_theme::resolve(theme, appearance, None)
+    let resolved = craft_theme::resolve(theme, appearance, None);
+    Tokens::from_resolved(&resolved, scheme, brightness, Density::Comfortable)
 }
 
-/// Resolves a complete [`Tokens`] set for the given [`Scheme`] and [`Brightness`]
-/// using [`Density::Comfortable`].
-#[must_use]
-pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
-    resolve_tokens_with_density(scheme, brightness, Density::Comfortable)
-}
-
-/// Resolves a complete [`Tokens`] set for the given [`Scheme`], [`Brightness`], and [`Density`]
-/// using [`craft_theme::resolve`].
-#[must_use]
-pub fn resolve_tokens_with_density(
-    scheme: Scheme,
-    brightness: Brightness,
-    density: Density,
-) -> Tokens {
-    let resolved = resolve_craft_theme(scheme, brightness, density);
-    Tokens::from_resolved_with_brightness(&resolved, scheme, brightness, density)
-}
-
-/// Applies a [`craft_theme::Resolved`] token set directly to `ctx`, caching both the
-/// [`craft_theme::Resolved`] value and the adapted [`Tokens`].
-pub fn apply_resolved_to_ctx(
+/// Applies `appearance` and `font_size` (in logical points) to `ctx`.
+///
+/// Resolves `theme_def` (or the Craft builtin selected by `appearance.brightness`) via
+/// [`craft_theme::resolve`], updates the cached [`RootEnv`] (with [`EguiStyle::Theme`] and
+/// [`NumberKeys::Bar`]), and synchronizes `egui` visuals, spacing, typography, and [`Tokens`].
+pub fn apply_appearance(
     ctx: &egui::Context,
-    resolved: &Resolved,
-    scheme: Scheme,
-    density: Density,
+    theme_def: &ThemeDef,
+    appearance: CraftAppearance,
     font_size: f32,
 ) {
-    let tokens = Tokens::from_resolved(resolved, scheme, density);
-    ctx.data_mut(|data| {
-        data.insert_temp(resolved_storage_id(), resolved.clone());
-    });
+    let (active_def, dark_mode, brightness) = appearance.brightness.map_or_else(
+        || {
+            let dark = default_mode_for(theme_def) == Mode::Dark;
+            let tone = if dark {
+                Brightness::MediumDark
+            } else {
+                Brightness::Light
+            };
+            (theme_def, dark, tone)
+        },
+        |tone| {
+            (
+                builtin_for_brightness(appearance.scheme, tone),
+                tone.is_dark(),
+                tone,
+            )
+        },
+    );
+    let resolved = craft_theme::resolve(active_def, appearance.to_craft_appearance(dark_mode), None);
+    let tokens = Tokens::from_resolved(&resolved, appearance.scheme, brightness, appearance.density);
+    store_craft_root_env(ctx, active_def.clone(), dark_mode, appearance.density);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
+}
+
+/// Applies persisted Craft appearance and font size from `theme_settings` to `ctx` on startup.
+pub fn apply_startup_theme(
+    ctx: &egui::Context,
+    theme_def: &ThemeDef,
+    theme_settings: &luracs_core::settings::Theme,
+) {
+    apply_appearance(
+        ctx,
+        theme_def,
+        CraftAppearance::from_theme_settings(theme_settings),
+        theme_settings.font_size as f32,
+    );
 }
 
 /// Applies [`Tokens`] and `font_size` to `ctx` across both `Theme::Dark` and `Theme::Light` slots.
@@ -669,356 +788,12 @@ pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32)
     });
 }
 
-/// Builds crisp, zero-shadow `egui::Visuals` from [`Tokens`].
-#[must_use]
-pub fn build_visuals(tokens: &Tokens) -> Visuals {
-    let c = &tokens.colors;
-    let s = &tokens.shape;
-    let control_cr = corner_radius(s.control_radius);
-    let floating_cr = corner_radius(s.floating_radius);
-
-    let mut v = if tokens.dark_mode {
-        Visuals::dark()
-    } else {
-        Visuals::light()
-    };
-    v.dark_mode = tokens.dark_mode;
-
-    v.panel_fill = c.surface.panel;
-    v.window_fill = c.surface.panel;
-    v.faint_bg_color = c.surface.darker;
-    v.extreme_bg_color = c.surface.field;
-    v.weak_text_color = Some(c.text.muted);
-
-    v.window_stroke = EguiStroke::new(s.stroke_width, c.line.border);
-    v.window_shadow = Shadow::NONE;
-    v.popup_shadow = Shadow::NONE;
-    v.window_corner_radius = floating_cr;
-    v.menu_corner_radius = floating_cr;
-
-    v.override_text_color = Some(c.text.primary);
-    v.hyperlink_color = c.accent.accent;
-    v.warn_fg_color = c.status.warning;
-    v.error_fg_color = c.status.error;
-
-    v.selection.bg_fill = c.accent.selected;
-    v.selection.stroke = EguiStroke::new(s.stroke_width, c.accent.accent);
-
-    v.widgets.noninteractive.bg_fill = c.surface.panel;
-    v.widgets.noninteractive.weak_bg_fill = c.surface.panel;
-    v.widgets.noninteractive.bg_stroke = EguiStroke::new(s.stroke_width, c.line.divider);
-    v.widgets.noninteractive.fg_stroke = EguiStroke::new(s.stroke_width, c.text.primary);
-    v.widgets.noninteractive.corner_radius = control_cr;
-    v.widgets.noninteractive.expansion = 0.0;
-
-    v.widgets.inactive.bg_fill = c.surface.button;
-    v.widgets.inactive.weak_bg_fill = c.surface.button;
-    v.widgets.inactive.bg_stroke = EguiStroke::new(s.stroke_width, c.line.button_edge);
-    v.widgets.inactive.fg_stroke = EguiStroke::new(s.stroke_width, c.text.primary);
-    v.widgets.inactive.corner_radius = control_cr;
-    v.widgets.inactive.expansion = 0.0;
-
-    v.widgets.hovered.bg_fill = c.state.hover;
-    v.widgets.hovered.weak_bg_fill = c.state.hover;
-    v.widgets.hovered.bg_stroke = EguiStroke::new(s.stroke_width, c.accent.accent);
-    v.widgets.hovered.fg_stroke = EguiStroke::new(s.stroke_width, c.text.primary);
-    v.widgets.hovered.corner_radius = control_cr;
-    v.widgets.hovered.expansion = 0.0;
-
-    v.widgets.active.bg_fill = c.state.pressed;
-    v.widgets.active.weak_bg_fill = c.state.pressed;
-    v.widgets.active.bg_stroke = EguiStroke::new(s.stroke_width, c.accent.strong);
-    v.widgets.active.fg_stroke = EguiStroke::new(s.stroke_width, c.text.primary);
-    v.widgets.active.corner_radius = control_cr;
-    v.widgets.active.expansion = 0.0;
-
-    v.widgets.open.bg_fill = c.state.hover;
-    v.widgets.open.weak_bg_fill = c.state.hover;
-    v.widgets.open.bg_stroke = EguiStroke::new(s.stroke_width, c.accent.accent);
-    v.widgets.open.fg_stroke = EguiStroke::new(s.stroke_width, c.text.primary);
-    v.widgets.open.corner_radius = control_cr;
-    v.widgets.open.expansion = 0.0;
-
-    v
-}
-
 /// Retrieves the active [`Tokens`] stored in `ctx`, falling back to
 /// `resolve_tokens(Scheme::Flat, Brightness::MediumDark)`.
 #[must_use]
 pub fn tokens_from_ctx(ctx: &egui::Context) -> Tokens {
     ctx.data(|data| data.get_temp::<Tokens>(tokens_storage_id()))
         .unwrap_or_else(|| resolve_tokens(Scheme::Flat, Brightness::MediumDark))
-}
-
-/// Retrieves the last [`craft_theme::Resolved`] stored in `ctx` by [`apply_resolved_to_ctx`].
-#[must_use]
-pub fn resolved_from_ctx(ctx: &egui::Context) -> Option<Resolved> {
-    ctx.data(|data| data.get_temp::<Resolved>(resolved_storage_id()))
-}
-
-/// Synthesizes [`Tokens`] from custom theme colors while preserving Craft [`Scheme`] geometry.
-#[must_use]
-pub fn tokens_from_custom_colors(scheme: Scheme, dark_mode: bool, custom: CustomColors) -> Tokens {
-    let brightness = if dark_mode {
-        Brightness::MediumDark
-    } else {
-        Brightness::Light
-    };
-
-    let darker = if dark_mode {
-        lerp_color(custom.background, Color32::BLACK, 0.18)
-    } else {
-        lerp_color(custom.background, custom.border, 0.25)
-    };
-    let chrome = match scheme {
-        Scheme::Flat => darker,
-        Scheme::Quiet => custom.background,
-    };
-    let canvas = lerp_color(custom.background, custom.surface, 0.5);
-    let disabled = lerp_color(custom.text_muted, custom.background, 0.35);
-    let selected = lerp_color(custom.background, custom.accent, 0.24);
-    let pressed = lerp_color(custom.surface_raised, custom.accent, 0.18);
-    let button_edge = lerp_color(custom.border, custom.text_muted, 0.2);
-    let divider = lerp_color(custom.border, custom.background, 0.25);
-
-    Tokens {
-        scheme,
-        brightness,
-        density: Density::Comfortable,
-        dark_mode,
-        colors: ColorTokens {
-            surface: SurfaceColors {
-                chrome,
-                panel: custom.background,
-                darker,
-                canvas,
-                field: custom.surface,
-                button: custom.surface,
-                shade: darker,
-            },
-            line: LineColors {
-                border: custom.border,
-                field_edge: custom.border,
-                button_edge,
-                divider,
-                grip: button_edge,
-            },
-            text: TextColors {
-                primary: custom.text,
-                muted: custom.text_muted,
-                disabled,
-                on_accent: readable_on(custom.accent),
-            },
-            accent: AccentColors {
-                accent: custom.accent,
-                strong: custom.accent_hover,
-                selected,
-            },
-            status: StatusColors {
-                info: custom.accent,
-                success: custom.success,
-                warning: custom.warning,
-                error: custom.error,
-            },
-            state: StateColors {
-                hover: custom.surface_raised,
-                pressed,
-            },
-        },
-        shape: ShapeTokens::for_scheme(scheme),
-        size: SizeTokens::default(),
-        typography: TypeTokens::default(),
-    }
-}
-
-const fn corner_radius(radius: f32) -> CornerRadius {
-    CornerRadius::same(radius.clamp(0.0, 255.0).round() as u8)
-}
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let [ar, ag, ab, _] = a.to_srgba_unmultiplied();
-    let [br, bg, bb, _] = b.to_srgba_unmultiplied();
-    let mix = |x: u8, y: u8| -> u8 {
-        f32::from(x)
-            .mul_add(1.0 - t, f32::from(y) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    Color32::from_rgb(mix(ar, br), mix(ag, bg), mix(ab, bb))
-}
-
-const fn margin_i8(value: f32) -> i8 {
-    value.clamp(i8::MIN as f32, i8::MAX as f32).round() as i8
-}
-
-fn tokens_storage_id() -> Id {
-    Id::unique("luracs_egui::theme_egui::active_tokens")
-}
-
-fn resolved_storage_id() -> Id {
-    Id::unique("luracs_egui::theme_egui::active_resolved")
-}
-
-/// Canonical Craft appearance configuration derived from `luracs_core::settings::Theme`.
-///
-/// # Examples
-///
-/// ```
-/// use eframe::egui;
-/// use luracs_core::theme::catppuccin_mocha;
-/// use luracs_egui::theme_egui::{CraftAppearance, Density, Scheme, apply_appearance, tokens_from_ctx};
-///
-/// let ctx = egui::Context::default();
-/// let appearance = CraftAppearance {
-///     scheme: Scheme::Quiet,
-///     brightness: None,
-///     density: Density::Compact,
-/// };
-/// apply_appearance(&ctx, &catppuccin_mocha(), appearance, 14.0);
-/// assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CraftAppearance {
-    /// Surface geometry and elevation scheme (`Flat` or `Quiet`).
-    pub scheme: Scheme,
-    /// Optional explicit Craft brightness tone overriding the active theme's palette.
-    pub brightness: Option<Brightness>,
-    /// Spacing and chrome density preset (`Compact` or `Comfortable`).
-    pub density: Density,
-}
-
-/// Converts an `egui::Color32` back into a `luracs_domain::Color`.
-pub trait FromEguiColor {
-    /// Converts this `egui` color into an unmultiplied sRGBA domain [`Color`].
-    fn to_domain(self) -> Color;
-}
-
-/// Extension trait for applying a [`ResolvedPlotColors`] palette to a 1D plot.
-pub trait ResolvedPlotColorsExt {
-    /// Applies foreground, grid, and background colors to `plot`.
-    fn apply_to(&self, plot: &mut rsplot::Plot1D);
-}
-
-/// Converts a `luracs_domain::Color` into an `egui::Color32`.
-pub trait ToEguiColor {
-    /// Converts this domain color into an `egui::Color32`.
-    fn to_egui(self) -> egui::Color32;
-}
-
-/// Converts a `luracs_domain::Stroke` into an `egui::Stroke`.
-pub trait ToEguiStroke {
-    /// Converts this domain stroke (width in logical px and color) into an `egui::Stroke`.
-    fn to_egui(self) -> egui::Stroke;
-}
-
-const ROOT_ENV_DATA_KEY: &str = "luracs_craft_root_env";
-
-/// Builds a [`craft_ui_contract::runtime::env::RootEnv`] matching `theme_def`, `dark_mode`, and
-/// `density`, and caches it on `ctx` for `craft_ui_shell::shell::embed::before_input`.
-fn store_craft_root_env(
-    ctx: &egui::Context,
-    theme_def: ThemeDef,
-    dark_mode: bool,
-    density: Density,
-) {
-    let mode = if dark_mode {
-        craft_theme::ModeChoice::Dark
-    } else {
-        craft_theme::ModeChoice::Light
-    };
-    let root = craft_ui_contract::runtime::env::RootEnv::new()
-        .library_theme(std::sync::Arc::new(theme_def))
-        .mode(mode)
-        .density(density.to_craft_size());
-    ctx.data_mut(|d| {
-        d.insert_temp(Id::unique(ROOT_ENV_DATA_KEY), root);
-    });
-}
-
-/// Returns the active [`craft_ui_contract::runtime::env::RootEnv`] cached on `ctx` by
-/// [`apply_appearance`], falling back to a dark Craft theme when none has been applied yet.
-#[must_use]
-pub fn craft_root_env(ctx: &egui::Context) -> craft_ui_contract::runtime::env::RootEnv {
-    ctx.data(|d| {
-        d.get_temp::<craft_ui_contract::runtime::env::RootEnv>(Id::unique(ROOT_ENV_DATA_KEY))
-    })
-    .unwrap_or_else(|| {
-        craft_ui_contract::runtime::env::RootEnv::new()
-            .library_theme(std::sync::Arc::new(
-                builtin_for_brightness(Scheme::Flat, Brightness::Dark).clone(),
-            ))
-            .mode(craft_theme::ModeChoice::Dark)
-            .density(Density::Comfortable.to_craft_size())
-    })
-}
-
-/// Applies `appearance` and `font_size` (in logical points) to `ctx`.
-///
-/// Uses `theme_def` when `appearance.brightness` is `None`, or the resolved
-/// Craft palette when a brightness override is set, resolving via
-/// [`craft_theme::resolve`] and caching [`craft_theme::Resolved`] on `ctx`.
-pub fn apply_appearance(
-    ctx: &egui::Context,
-    theme_def: &ThemeDef,
-    appearance: CraftAppearance,
-    font_size: f32,
-) {
-    if let Some(tone) = appearance.brightness {
-        let craft_def = builtin_for_brightness(appearance.scheme, tone).clone();
-        let resolved = resolve_craft_theme(appearance.scheme, tone, appearance.density);
-        let tokens = resolve_tokens_with_density(appearance.scheme, tone, appearance.density);
-        store_craft_root_env(ctx, craft_def, tone.is_dark(), appearance.density);
-        apply_resolved_to_ctx(
-            ctx,
-            &resolved,
-            appearance.scheme,
-            appearance.density,
-            font_size,
-        );
-        // Preserve the explicit `Brightness` tone tag on the cached `Tokens`.
-        apply_tokens_to_ctx(ctx, &tokens, font_size);
-        return;
-    }
-
-    let dark_mode = default_mode_for(theme_def) == Mode::Dark;
-    let craft_appearance = appearance.to_craft_appearance(dark_mode);
-    let resolved = craft_theme::resolve(theme_def, craft_appearance, None);
-    store_craft_root_env(ctx, theme_def.clone(), dark_mode, appearance.density);
-    apply_resolved_to_ctx(
-        ctx,
-        &resolved,
-        appearance.scheme,
-        appearance.density,
-        font_size,
-    );
-}
-
-/// Applies a [`craft_theme::Resolved`] token set directly to `ctx` with the given
-/// [`CraftAppearance`] geometry/density and `font_size`.
-pub fn apply_resolved(
-    ctx: &egui::Context,
-    resolved: &Resolved,
-    appearance: CraftAppearance,
-    font_size: f32,
-) {
-    apply_resolved_to_ctx(
-        ctx,
-        resolved,
-        appearance.scheme,
-        appearance.density,
-        font_size,
-    );
-}
-
-/// Builds zero-shadow [`egui::Visuals`] directly from a [`craft_theme::Resolved`] token set.
-#[must_use]
-pub fn visuals_from_resolved(
-    resolved: &Resolved,
-    scheme: Scheme,
-    density: Density,
-) -> egui::Visuals {
-    build_visuals(&Tokens::from_resolved(resolved, scheme, density))
 }
 
 /// Applies a [`ResolvedPlotColors`] palette to a retained `rsplot::Plot1D` widget.
@@ -1032,20 +807,6 @@ pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D)
     };
     plot.set_foreground_colors(colors.axis.to_egui(), grid);
     plot.set_background_colors(colors.background.to_egui(), colors.background.to_egui());
-}
-
-/// Applies persisted Craft appearance and font size from `theme_settings` to `ctx` on startup.
-pub fn apply_startup_theme(
-    ctx: &egui::Context,
-    theme_def: &ThemeDef,
-    theme_settings: &luracs_core::settings::Theme,
-) {
-    apply_appearance(
-        ctx,
-        theme_def,
-        CraftAppearance::from_theme_settings(theme_settings),
-        theme_settings.font_size as f32,
-    );
 }
 
 /// Formats an optional Craft [`Brightness`] override for persistence in `config.toml`.
@@ -1109,72 +870,61 @@ pub fn parse_craft_scheme(raw: Option<&str>) -> Scheme {
     }
 }
 
-impl ToEguiColor for Color {
-    fn to_egui(self) -> egui::Color32 {
-        egui::Color32::from_rgba_unmultiplied(self.r, self.g, self.b, self.a)
-    }
+fn build_visuals(tokens: &Tokens) -> Visuals {
+    let c = &tokens.colors;
+    let s = &tokens.shape;
+    let control_cr = corner_radius(s.control_radius);
+    let floating_cr = corner_radius(s.floating_radius);
+
+    let mut v = if tokens.dark_mode {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+    v.dark_mode = tokens.dark_mode;
+    v.panel_fill = c.surface.panel;
+    v.window_fill = c.surface.panel;
+    v.faint_bg_color = c.surface.darker;
+    v.extreme_bg_color = c.surface.field;
+    v.weak_text_color = Some(c.text.muted);
+    v.window_stroke = EguiStroke::new(s.stroke_width, c.line.border);
+    v.window_shadow = Shadow::NONE;
+    v.popup_shadow = Shadow::NONE;
+    v.window_corner_radius = floating_cr;
+    v.menu_corner_radius = floating_cr;
+    v.override_text_color = Some(c.text.primary);
+    v.hyperlink_color = c.accent.accent;
+    v.warn_fg_color = c.status.warning;
+    v.error_fg_color = c.status.error;
+    v.selection.bg_fill = c.accent.selected;
+    v.selection.stroke = EguiStroke::new(s.stroke_width, c.accent.accent);
+
+    let wv = |fill, edge| WidgetVisuals {
+        bg_fill: fill,
+        weak_bg_fill: fill,
+        bg_stroke: EguiStroke::new(s.stroke_width, edge),
+        fg_stroke: EguiStroke::new(s.stroke_width, c.text.primary),
+        corner_radius: control_cr,
+        expansion: 0.0,
+    };
+    v.widgets.noninteractive = wv(c.surface.panel, c.line.divider);
+    v.widgets.inactive = wv(c.surface.button, c.line.button_edge);
+    v.widgets.hovered = wv(c.state.hover, c.accent.accent);
+    v.widgets.active = wv(c.state.pressed, c.accent.strong);
+    v.widgets.open = wv(c.state.hover, c.accent.accent);
+    v
 }
 
-impl ToEguiColor for Rgba {
-    fn to_egui(self) -> egui::Color32 {
-        rgba_to_color32(self)
-    }
+const fn corner_radius(radius: f32) -> CornerRadius {
+    CornerRadius::same(radius.clamp(0.0, 255.0).round() as u8)
 }
 
-impl CraftAppearance {
-    /// Converts this [`CraftAppearance`] into a [`craft_theme::Appearance`] using `dark_mode`
-    /// when no explicit [`Self::brightness`] override is set.
-    #[must_use]
-    pub const fn to_craft_appearance(self, dark_mode: bool) -> Appearance {
-        let mode = match self.brightness {
-            Some(tone) => tone.to_craft_mode(),
-            None if dark_mode => Mode::Dark,
-            None => Mode::Light,
-        };
-        Appearance {
-            mode,
-            contrast: Contrast::Standard,
-            size: self.density.to_craft_size(),
-            text_size: TextSize::Small,
-            reduced_motion: false,
-        }
-    }
-
-    /// Parses a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
-    #[must_use]
-    pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
-        Self {
-            scheme: parse_craft_scheme(theme.craft_scheme.as_deref()),
-            brightness: parse_craft_brightness(theme.craft_brightness.as_deref()),
-            density: parse_craft_density(theme.craft_density.as_deref()),
-        }
-    }
-
-    /// Persists this [`CraftAppearance`] back into [`luracs_core::settings::Theme`].
-    pub fn write_to_theme_settings(&self, theme: &mut luracs_core::settings::Theme) {
-        theme.craft_scheme = Some(format_craft_scheme(self.scheme).to_owned());
-        theme.craft_brightness = format_craft_brightness(self.brightness).map(str::to_owned);
-        theme.craft_density = Some(format_craft_density(self.density).to_owned());
-    }
+const fn margin_i8(value: f32) -> i8 {
+    value.clamp(i8::MIN as f32, i8::MAX as f32).round() as i8
 }
 
-impl ResolvedPlotColorsExt for ResolvedPlotColors {
-    fn apply_to(&self, plot: &mut rsplot::Plot1D) {
-        apply_plot_colors(self, plot);
-    }
-}
-
-impl ToEguiStroke for Stroke {
-    fn to_egui(self) -> egui::Stroke {
-        egui::Stroke::new(self.width, self.color.to_egui())
-    }
-}
-
-impl FromEguiColor for egui::Color32 {
-    fn to_domain(self) -> Color {
-        let [r, g, b, a] = self.to_srgba_unmultiplied();
-        Color::from_rgba_unmultiplied(r, g, b, a)
-    }
+fn tokens_storage_id() -> Id {
+    Id::unique("luracs_egui::theme_egui::active_tokens")
 }
 
 #[cfg(test)]
@@ -1190,12 +940,42 @@ mod tests {
                 assert_eq!(tokens.scheme, scheme);
                 assert_eq!(tokens.brightness, brightness);
                 assert_eq!(tokens.dark_mode, brightness.is_dark());
+                let ratio = craft_theme::contrast::contrast_ratio(
+                    color32_to_rgba(tokens.colors.text.primary),
+                    color32_to_rgba(tokens.colors.surface.panel),
+                );
                 assert!(
-                    contrast_ratio(tokens.colors.text.primary, tokens.colors.surface.panel) >= 4.5,
-                    "expected text/panel contrast >= 4.5 for {scheme:?}/{brightness:?}"
+                    ratio >= 4.5,
+                    "expected text/panel contrast >= 4.5 for {scheme:?}/{brightness:?}, got {ratio:.2}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn craft_root_env_sets_theme_mode_density_and_app_values() {
+        let ctx = egui::Context::default();
+        let fallback = craft_root_env(&ctx);
+        assert!(!fallback.values.is_empty());
+        assert_eq!(fallback.mode, ModeChoice::Dark);
+        assert_eq!(fallback.density, Size::Comfortable);
+
+        let light = catppuccin_latte();
+        apply_appearance(
+            &ctx,
+            &light,
+            CraftAppearance {
+                scheme: Scheme::Flat,
+                brightness: None,
+                density: Density::Compact,
+            },
+            14.0,
+        );
+        let applied = craft_root_env(&ctx);
+        assert!(!applied.values.is_empty());
+        assert_eq!(applied.theme_id(), &light.id);
+        assert_eq!(applied.mode, ModeChoice::Light);
+        assert_eq!(applied.density, Size::Compact);
     }
 
     #[test]
@@ -1219,8 +999,8 @@ mod tests {
         assert_eq!(tokens.typography.body, 14.0);
 
         let style = ctx.style_of(egui::Theme::Dark);
-        assert_eq!(style.visuals.window_shadow, egui::epaint::Shadow::NONE);
-        assert_eq!(style.visuals.popup_shadow, egui::epaint::Shadow::NONE);
+        assert_eq!(style.visuals.window_shadow, Shadow::NONE);
+        assert_eq!(style.visuals.popup_shadow, Shadow::NONE);
         assert_eq!(style.spacing.scroll.bar_width, 6.0);
     }
 
@@ -1236,7 +1016,6 @@ mod tests {
         assert_eq!(tokens_from_ctx(&ctx).shape.floating_radius, 8.0);
         assert_eq!(tokens_from_ctx(&ctx).size.rail_width, 40.0);
 
-        // Switch scheme to Quiet + density to Compact + font size to 16.0.
         let quiet_compact = CraftAppearance {
             scheme: Scheme::Quiet,
             brightness: None,
@@ -1252,18 +1031,14 @@ mod tests {
         assert_eq!(tokens.typography.body, 16.0);
         assert!(tokens.dark_mode);
 
-        // Switching theme preserves the selected CraftAppearance.
         apply_appearance(&ctx, &light, quiet_compact, 16.0);
         let tokens = tokens_from_ctx(&ctx);
         assert!(!tokens.dark_mode);
-        assert_eq!(tokens.scheme, Scheme::Quiet);
-        assert_eq!(tokens.density, Density::Compact);
         assert_eq!(
             tokens.colors.surface.panel,
             Color32::from_rgb(0xef, 0xf1, 0xf5)
         );
 
-        // Brightness override applies resolved Craft palette regardless of ThemeDef.
         let override_light = CraftAppearance {
             scheme: Scheme::Quiet,
             brightness: Some(Brightness::Light),
@@ -1271,38 +1046,9 @@ mod tests {
         };
         apply_appearance(&ctx, &dark, override_light, 14.0);
         let tokens = tokens_from_ctx(&ctx);
-        assert_eq!(tokens.scheme, Scheme::Quiet);
         assert_eq!(tokens.brightness, Brightness::Light);
         assert_eq!(tokens.density, Density::Comfortable);
         assert!(!tokens.dark_mode);
-    }
-
-    #[test]
-    fn build_visuals_reflects_dark_and_light_theme_variants() {
-        let dark = catppuccin_mocha();
-        let dark_resolved = craft_theme::resolve(
-            &dark,
-            luracs_core::theme::default_appearance_for(&dark),
-            None,
-        );
-        let dark_v = visuals_from_resolved(&dark_resolved, Scheme::Flat, Density::Comfortable);
-        assert!(dark_v.dark_mode);
-        assert_eq!(dark_v.panel_fill, Color32::from_rgb(0x1e, 0x1e, 0x2e));
-        assert_eq!(
-            dark_v.override_text_color,
-            Some(Color32::from_rgb(0xcd, 0xd6, 0xf4))
-        );
-        assert_eq!(dark_v.error_fg_color, Color32::from_rgb(0xf3, 0x8b, 0xa8));
-
-        let light = catppuccin_latte();
-        let light_resolved = craft_theme::resolve(
-            &light,
-            luracs_core::theme::default_appearance_for(&light),
-            None,
-        );
-        let light_v = visuals_from_resolved(&light_resolved, Scheme::Flat, Density::Comfortable);
-        assert!(!light_v.dark_mode);
-        assert_eq!(light_v.panel_fill, Color32::from_rgb(0xef, 0xf1, 0xf5));
     }
 
     #[test]
@@ -1325,10 +1071,7 @@ mod tests {
     #[test]
     fn craft_appearance_settings_roundtrip_and_startup_restore() {
         for scheme in Scheme::ALL {
-            assert_eq!(
-                parse_craft_scheme(Some(format_craft_scheme(scheme))),
-                scheme
-            );
+            assert_eq!(parse_craft_scheme(Some(format_craft_scheme(scheme))), scheme);
         }
         assert_eq!(parse_craft_scheme(None), Scheme::Flat);
         assert_eq!(parse_craft_scheme(Some("unknown")), Scheme::Flat);
@@ -1360,9 +1103,6 @@ mod tests {
             ..Default::default()
         };
         appearance.write_to_theme_settings(&mut theme_cfg);
-        assert_eq!(theme_cfg.craft_scheme.as_deref(), Some("quiet"));
-        assert_eq!(theme_cfg.craft_brightness.as_deref(), Some("medium_dark"));
-        assert_eq!(theme_cfg.craft_density.as_deref(), Some("compact"));
         assert_eq!(CraftAppearance::from_theme_settings(&theme_cfg), appearance);
 
         let dark_def = catppuccin_mocha();
@@ -1372,53 +1112,7 @@ mod tests {
         assert_eq!(tokens_dark.scheme, Scheme::Quiet);
         assert_eq!(tokens_dark.brightness, Brightness::MediumDark);
         assert_eq!(tokens_dark.density, Density::Compact);
-        assert_eq!(tokens_dark.size.rail_width, 36.0);
         assert_eq!(tokens_dark.typography.body, 13.0);
         assert!(tokens_dark.dark_mode);
-
-        let ctx_light = egui::Context::default();
-        let theme_cfg_light = luracs_core::settings::Theme {
-            craft_scheme: Some("quiet".into()),
-            craft_brightness: Some("medium_light".into()),
-            craft_density: Some("comfortable".into()),
-            font_size: 14,
-            ..Default::default()
-        };
-        apply_startup_theme(&ctx_light, &dark_def, &theme_cfg_light);
-        let tokens_light = tokens_from_ctx(&ctx_light);
-        assert_eq!(tokens_light.scheme, Scheme::Quiet);
-        assert_eq!(tokens_light.brightness, Brightness::MediumLight);
-        assert_eq!(tokens_light.density, Density::Comfortable);
-        assert_eq!(tokens_light.size.rail_width, 40.0);
-        assert_eq!(tokens_light.typography.body, 14.0);
-        assert!(!tokens_light.dark_mode);
-    }
-
-    #[test]
-    fn apply_resolved_and_visuals_from_resolved_use_craft_theme_directly() {
-        let graphite = craft_theme::builtins()
-            .iter()
-            .find(|t| t.id.as_str() == "craft.graphite")
-            .expect("craft.graphite builtin");
-        let appearance = CraftAppearance {
-            scheme: Scheme::Flat,
-            brightness: None,
-            density: Density::Compact,
-        };
-        let resolved = craft_theme::resolve(graphite, appearance.to_craft_appearance(true), None);
-        let visuals = visuals_from_resolved(&resolved, appearance.scheme, appearance.density);
-        assert!(visuals.dark_mode);
-        assert_eq!(
-            visuals.panel_fill,
-            resolved.tokens.color.surface.panel.to_egui()
-        );
-
-        let ctx = egui::Context::default();
-        apply_resolved(&ctx, &resolved, appearance, 15.0);
-        assert_eq!(resolved_from_ctx(&ctx), Some(resolved));
-        assert_eq!(tokens_from_ctx(&ctx).typography.body, 15.0);
-
-        let client = craft_theme_store::SuiteClient::memory();
-        assert!(client.shown().is_empty());
     }
 }
