@@ -103,11 +103,20 @@ fn apply_selection_events<K: Clone + Ord>(
                 change: SelectionChange::Set(keys),
                 ..
             } => {
-                for key in keys {
+                if let [key] = keys.as_slice() {
                     if !selected.remove(key) {
                         selected.insert(key.clone());
                     }
+                } else {
+                    selected.clear();
+                    selected.extend(keys.iter().cloned());
                 }
+            }
+            CollectionEvent::Selection {
+                change: SelectionChange::Clear,
+                ..
+            } => {
+                selected.clear();
             }
             CollectionEvent::Selection {
                 change: SelectionChange::Toggle(key),
@@ -975,5 +984,55 @@ impl DataLibraryWindow {
             }
         }
         apply_selection_events(&out.events, &mut self.selected_unique_instruments);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_keymap::Mods;
+    use craft_ui_contract::contract::LeadSource;
+
+    #[test]
+    fn apply_selection_events_handles_single_toggle_multi_range_set_and_clear() {
+        let mut selected = BTreeSet::new();
+
+        // Single-key Set toggles on, then off.
+        let single_a = [CollectionEvent::Selection {
+            change: SelectionChange::Set(vec!["A".to_string()]),
+            by: LeadSource::Pointer,
+            mods: Mods::NONE,
+        }];
+        apply_selection_events(&single_a, &mut selected);
+        assert_eq!(selected, BTreeSet::from(["A".to_string()]));
+
+        // Multi-key Set (e.g., Shift-click range [A, B, C] when {A} is already selected)
+        // must replace selection with {A, B, C} without inverting A.
+        let range_abc = [CollectionEvent::Selection {
+            change: SelectionChange::Set(vec!["A".to_string(), "B".to_string(), "C".to_string()]),
+            by: LeadSource::Pointer,
+            mods: Mods::NONE,
+        }];
+        apply_selection_events(&range_abc, &mut selected);
+        assert_eq!(
+            selected,
+            BTreeSet::from(["A".to_string(), "B".to_string(), "C".to_string()])
+        );
+
+        // Single-key Set on already-selected item toggles it off.
+        apply_selection_events(&single_a, &mut selected);
+        assert_eq!(
+            selected,
+            BTreeSet::from(["B".to_string(), "C".to_string()])
+        );
+
+        // SelectionChange::Clear empties the selection.
+        let clear = [CollectionEvent::Selection {
+            change: SelectionChange::Clear,
+            by: LeadSource::Pointer,
+            mods: Mods::NONE,
+        }];
+        apply_selection_events(&clear, &mut selected);
+        assert!(selected.is_empty());
     }
 }
