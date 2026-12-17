@@ -17,7 +17,9 @@ use craft_ui_panels::sections::Section as CraftSection;
 use craft_ui_widgets::buttons::{Button as CraftButton, IconButton as CraftIconButton};
 use craft_ui_widgets::choice::{Segmented as CraftSegmented, SegmentedLayout};
 use craft_ui_widgets::display::{Badge as CraftBadge, Divider as CraftDivider};
-use craft_ui_widgets::text::NumberField as CraftNumberField;
+use craft_ui_widgets::text::{
+    NumberField as CraftNumberField, NumberFit, NumberKeys,
+};
 use craft_ui_widgets::value_drag::Slider as CraftValueSlider;
 use eframe::egui::emath::Numeric;
 use eframe::egui::{
@@ -446,7 +448,9 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             }
         });
 
-        let mut field = CraftNumberField::new(label, Bind::bound(&mut current));
+        let mut field = CraftNumberField::new(label, Bind::bound(&mut current))
+            .keys(NumberKeys::Bar)
+            .fit(NumberFit::Value);
         if let Some(range) = self.range.clone() {
             field = field.range(range);
         }
@@ -458,6 +462,11 @@ impl<'a, T: Numeric> NumberField<'a, T> {
         } else if T::INTEGRAL {
             field = field.step(1.0).scrub_step(1.0);
         }
+        if T::INTEGRAL {
+            field = field.whole_only(true).max_decimals(0);
+        } else if let Some(d) = self.fixed_decimals.or(self.decimals) {
+            field = field.max_decimals(d);
+        }
         if let Some(unit) = self.suffix {
             let trimmed = unit.trim();
             if !trimmed.is_empty() {
@@ -465,43 +474,52 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             }
         }
         let prefix = self.prefix;
+        let tokens = tokens_from_ctx(ui.ctx());
+        let target_h = craft_control_height(&tokens, None);
+        let show_field = |ui: &mut Ui, field: CraftNumberField<'_>| {
+            if let Some(w) = self.width {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(w, target_h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(w);
+                        field.show(ui)
+                    },
+                )
+                .inner
+            } else {
+                field.show(ui)
+            }
+        };
         let out = if let Some(salt) = self.id_salt {
             ui.push_id(salt, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(p) = prefix {
-                        let tokens = tokens_from_ctx(ui.ctx());
                         ui.label(
                             egui::RichText::new(p)
                                 .size(tokens.typography.small)
                                 .color(tokens.colors.text.muted),
                         );
                     }
-                    if let Some(w) = self.width {
-                        ui.set_max_width(w);
-                    }
-                    field.show(ui)
+                    show_field(ui, field)
                 })
                 .inner
             })
             .inner
-        } else if prefix.is_some() || self.width.is_some() {
+        } else if prefix.is_some() {
             ui.horizontal(|ui| {
                 if let Some(p) = prefix {
-                    let tokens = tokens_from_ctx(ui.ctx());
                     ui.label(
                         egui::RichText::new(p)
                             .size(tokens.typography.small)
                             .color(tokens.colors.text.muted),
                     );
                 }
-                if let Some(w) = self.width {
-                    ui.set_max_width(w);
-                }
-                field.show(ui)
+                show_field(ui, field)
             })
             .inner
         } else {
-            field.show(ui)
+            show_field(ui, field)
         };
 
         let mut resp = out.edit.response;
