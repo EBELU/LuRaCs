@@ -2,7 +2,7 @@
 //! with color pickers, visibility toggles, and management actions.
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, PickedColor};
 use craft_theme::Variant;
 use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
@@ -15,10 +15,10 @@ use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::table::{Table, sort_rows};
+use eframe::egui::{self, Color32};
+use luracs_egui_kit::theme_egui::{FromEguiColor, ToEguiColor};
 use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
 use luracs_egui_kit::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
-use luracs_egui_kit::theme_egui::{FromEguiColor, ToEguiColor};
-use eframe::egui::{self, Color32};
 
 use luracs_core::{RunManager, SpectrumManager};
 
@@ -212,9 +212,7 @@ impl SpectrumInfoTab {
                 }
                 c if *c == COL_REAL_TIME => cmp_opt_f64(a.real_time, b.real_time, SortDir::Asc),
                 c if *c == COL_CALIBRATED => cmp_bool(a.calibrated, b.calibrated, SortDir::Asc),
-                c if *c == COL_INSTRUMENT => {
-                    cmp_str_ci(&a.instrument, &b.instrument, SortDir::Asc)
-                }
+                c if *c == COL_INSTRUMENT => cmp_str_ci(&a.instrument, &b.instrument, SortDir::Asc),
                 _ => std::cmp::Ordering::Equal,
             };
             ord.then_with(|| a.key.name.cmp(&b.key.name))
@@ -274,7 +272,10 @@ impl SpectrumInfoTab {
                         row.real_time
                             .map_or_else(|| MISSING_VALUE.to_string(), format_hms),
                     )
-                    .cell(COL_CALIBRATED, if row.calibrated { "True" } else { "False" })
+                    .cell(
+                        COL_CALIBRATED,
+                        if row.calibrated { "True" } else { "False" },
+                    )
                     .cell(COL_INSTRUMENT, row.instrument.clone())
                     .cell_field(
                         COL_COLOR,
@@ -344,11 +345,20 @@ impl SpectrumInfoTab {
                     "foreground"
                 };
                 let label = format!("{} {role} color", row.key.name);
-                let out = ColorPopover::new(label, Bind::bound(&mut picked))
-                    .picker(|p| p.alpha(true))
-                    .anchor(anchor, Bind::bound(&mut open))
-                    .show(ui);
-                if !out.events.is_empty() {
+                let mut changed = false;
+                Popover::new(label.clone(), Bind::bound(&mut open))
+                    .opened_by(anchor)
+                    .show(ui, |ui, _| {
+                        let out = ColorPicker::new(label.clone(), Bind::bound(&mut picked))
+                            .layout(ColorPickerLayout::Full)
+                            .alpha(true)
+                            .show(ui);
+                        if !out.events.is_empty() {
+                            changed = true;
+                        }
+                    });
+
+                if changed {
                     let updated = srgba_to_color32(picked.color);
                     if updated != row.color {
                         new_color = Some((row.key.name.clone(), role, updated));
