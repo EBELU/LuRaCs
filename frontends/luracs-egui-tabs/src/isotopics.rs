@@ -36,7 +36,7 @@ const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
 const MAX_MANUAL_WINDOW: usize = 1001;
 /// Smallest / largest manual Savitzky-Golay window (both odd).
 const MIN_MANUAL_WINDOW: usize = 5;
-const ROW_HEIGHT: f32 = 22.0;
+const ROW_HEIGHT: f32 = 26.0;
 
 /// Allowed range of the sensitivity (σ) control.
 const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
@@ -1108,18 +1108,28 @@ impl IsotopicsTab {
             );
         }
 
-        egui::ScrollArea::vertical()
-            .id_salt("isotopics_info_pane")
-            .auto_shrink([false, false])
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        egui::Frame::new()
+            .fill(tokens.colors.surface.field)
+            .stroke(egui::Stroke::new(1.0, tokens.colors.line.border))
+            .corner_radius(egui::CornerRadius::same(
+                tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+            ))
+            .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
             .show(ui, |ui| {
-                let mut view = self.cached_info_text.clone();
-                TextField::new("Nuclide info", Bind::bound(&mut view))
-                    .mono()
-                    .lines(30)
-                    .wraps()
-                    .read_only(true)
-                    .sizing(Sizing::FillWidth)
-                    .show(ui);
+                ui.set_min_size(ui.available_size());
+                egui::ScrollArea::vertical()
+                    .id_salt("isotopics_info_pane")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&self.cached_info_text).monospace(),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                    });
             });
     }
 
@@ -1250,10 +1260,11 @@ impl IsotopicsTab {
             );
         }
 
+        ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .id_salt("isotopics_nuclide_list")
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, self.filtered_rows.len(), |ui, row_range| {
+            .show_rows(ui, row_h, self.filtered_rows.len(), |ui, row_range| {
                 for idx in row_range {
                     let row_idx = self.filtered_rows[idx];
                     let row = self.all_rows[row_idx].clone();
@@ -1279,7 +1290,7 @@ impl IsotopicsTab {
                 .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
         }
 
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         if Button::new("Search peaks")
             .variant(Variant::PRIMARY)
             .show(ui)
@@ -1288,7 +1299,7 @@ impl IsotopicsTab {
             self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
         }
 
-        ui.add_space(4.0);
+        ui.add_space(10.0);
         ui.label("Spectrum");
         let names: Vec<(String, String)> = spectrum_manager
             .spectrum_registry
@@ -1302,7 +1313,7 @@ impl IsotopicsTab {
             .unwrap_or_else(|| "(none)".into());
         let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let is_tabbed_synced = active_tab_spectrum.is_some();
-        let combo_w = ui.available_width().max(80.0);
+        let combo_w = ui.available_width().max(150.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "isotopics_search_spectrum",
@@ -1319,7 +1330,7 @@ impl IsotopicsTab {
         .response
         .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
 
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         ui.label("Sensitivity (σ)");
         luracs_egui_kit::widgets::NumberField::new(&mut self.sensitivity_sigma)
             .id_salt("isotopics_sensitivity_sigma")
@@ -1333,7 +1344,7 @@ impl IsotopicsTab {
                  Lower finds weaker peaks (and more false positives).",
             );
 
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         ui.push_id("isotopics_peak_search_advanced", |ui| {
             craft_ui_panels::sections::Section::new("Advanced")
                 .initially_open(false)
@@ -1373,7 +1384,7 @@ impl IsotopicsTab {
                 });
         });
 
-        ui.add_space(4.0);
+        ui.add_space(8.0);
         if Button::new("View Derivatives")
             .variant(Variant::SECONDARY)
             .show(ui)

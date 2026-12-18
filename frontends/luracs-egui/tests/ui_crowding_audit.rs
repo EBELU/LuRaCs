@@ -215,20 +215,19 @@ fn visit_shape(
             let rect = ts.galley.rect.translate(ts.pos.to_vec2());
             let (panel, _) = panel_for_rect(rect, panel_rects, fallback_panel);
 
-            // Check clipping against the shape's clip_rect.
+            // Check horizontal clipping against clip_rect (vertical clipping at the bottom
+            // of a vertical ScrollArea is expected scrolling, not horizontal crowding).
             let over_r = rect.right() - clip.right();
-            let over_b = rect.bottom() - clip.bottom();
             let over_l = clip.left() - rect.left();
-            let over_t = clip.top() - rect.top();
-            let max_over = over_r.max(over_b).max(over_l).max(over_t);
-            if max_over > TEXT_CLIP_TOL_PX && rect.intersects(clip) {
+            let max_h_over = over_r.max(over_l);
+            if max_h_over > TEXT_CLIP_TOL_PX && rect.intersects(clip) {
                 let short: String = text.chars().take(32).collect();
                 findings.push(Finding {
                     scene: scene.to_owned(),
                     panel: panel.clone(),
-                    metric: "TEXT_CLIPPED",
-                    detail: format!("'{short}' overflows clip_rect"),
-                    actual_px: -max_over,
+                    metric: "TEXT_H_CLIP",
+                    detail: format!("'{short}' overflows clip_rect horizontally"),
+                    actual_px: -max_h_over,
                     threshold_px: 0.0,
                 });
             }

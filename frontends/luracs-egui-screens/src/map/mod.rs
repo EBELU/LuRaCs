@@ -504,7 +504,9 @@ impl MapScreen {
         let mut action_export_geojson = false;
 
         let metrics = UiMetrics::from_ui(ui);
+        ui.add_space(4.0);
         toolbar(ui, |ui| {
+            ui.add_space(4.0);
             ui.menu_button("Map Options", |ui| {
                 if Button::new("Load Offline Map (.pmtiles)")
                     .variant(Variant::SECONDARY)

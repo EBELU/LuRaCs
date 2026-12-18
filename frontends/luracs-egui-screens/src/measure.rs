@@ -748,7 +748,17 @@ impl MeasureScreen {
                             .max_height(inner_h)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                ui.monospace(format_summary(fg, bg, spectrum_update_delay));
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format_summary(
+                                            fg,
+                                            bg,
+                                            spectrum_update_delay,
+                                        ))
+                                        .monospace(),
+                                    )
+                                    .wrap(),
+                                );
                             });
                     });
             },

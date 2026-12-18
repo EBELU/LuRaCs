@@ -220,7 +220,7 @@ fn roi_table_columns() -> Vec<ColumnSpec> {
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Controls(5.5))
+        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Controls(6.8))
             .numeric()
             .sortable()
             .resizable(),

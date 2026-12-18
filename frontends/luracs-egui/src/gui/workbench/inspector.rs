@@ -643,6 +643,7 @@ fn render_spectrum_inspector(
 
     ui.push_id("inspector_spectrum_stack", |ui| {
         Section::new("Display").show(ui, |ui, _| {
+            ui.add_space(4.0);
             let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
                 let s = ctx.core.settings.read_settings();
                 (
@@ -667,6 +668,7 @@ fn render_spectrum_inspector(
                 s.temp.spectrum_view_show_roi_labels = show_roi_labels;
             }
 
+            ui.add_space(4.0);
             let prev_tabbed = tabbed;
             ui.horizontal(|ui| {
                 ui.label("View Mode:");
@@ -695,10 +697,11 @@ fn render_spectrum_inspector(
         });
 
         Section::new("Metadata & Calibration").show(ui, |ui, _| {
+            ui.add_space(4.0);
             egui::Grid::new("inspector_spectrum_meta")
                 .num_columns(2)
                 .striped(true)
-                .spacing([12.0, 4.0])
+                .spacing([16.0, 6.0])
                 .show(ui, |ui| {
                     kv_row(ui, "Channels", &spec.channels.to_string());
                     kv_row(ui, "Total Counts", &format!("{fg_counts:.0}"));
@@ -724,6 +727,7 @@ fn render_spectrum_inspector(
         });
 
         Section::new("Tools").show(ui, |ui, _| {
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if IconButton::new(IconId::Ruler)
                     .label("Calibration")
