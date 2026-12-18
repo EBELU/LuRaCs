@@ -352,10 +352,13 @@ impl WorkbenchTabViewer<'_> {
             PanelId::PeakFeatures => {
                 let mut close_req = false;
                 ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.peak_features_window.render_contents(
+                    close_req = self.peak_features_window.render_contents_with(
                         ui,
-                        self.spectrum_screen,
                         !self.locked,
+                        |label, line_enabled, val, color| {
+                            self.spectrum_screen
+                                .set_feature_line(label, line_enabled, val, color);
+                        },
                     );
                 });
                 if close_req {

@@ -1,6 +1,6 @@
 //! Peak Features calculator panel computing Backscatter, Compton Edge,
 //! Photopeak, and 1st/2nd Escape Peak energies and broadcasting vertical
-//! reference lines to [`SpectrumScreen`].
+//! reference lines to the active spectrum plot.
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
@@ -18,9 +18,8 @@ use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
 use craft_ui_widgets::table::Table;
 use eframe::egui::{self, Color32};
 
-use crate::gui::SpectrumScreen;
-use crate::gui::chrome::render_footer_bar;
-use crate::gui::widgets::form_grid::MISSING_VALUE;
+use luracs_egui_kit::chrome::render_footer_bar;
+use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
 
 const COL_SHOW: ColumnKey = ColumnKey::new("show");
 const COL_FEATURE: ColumnKey = ColumnKey::new("feature");
@@ -55,7 +54,7 @@ impl ItemSource<usize> for PeakFeaturesSource<'_> {
     }
 }
 
-use crate::theme_egui::{color32_to_srgba, srgba_to_color32};
+use luracs_egui_kit::theme_egui::{color32_to_srgba, srgba_to_color32};
 
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
 
@@ -85,14 +84,6 @@ pub struct PeakFeaturesWindow {
 }
 
 impl PeakFeaturesWindow {
-    /// Broadcasts all enabled feature lines to `spectrum_screen`.
-    #[allow(dead_code)]
-    pub fn apply(&self, spectrum_screen: &mut SpectrumScreen) {
-        self.apply_with(&mut |label, enabled, val, color| {
-            spectrum_screen.set_feature_line(label, enabled, val, color);
-        });
-    }
-
     /// Invokes `set_line` for each feature row, disabling rows with no valid energy.
     pub fn apply_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
         for row in &self.rows {
@@ -126,14 +117,6 @@ impl PeakFeaturesWindow {
         self.rows[2].energy_kev = Some(photopeak);
         self.rows[3].energy_kev = first_escape;
         self.rows[4].energy_kev = second_escape;
-    }
-
-    /// Removes all peak-feature reference lines from `spectrum_screen`.
-    #[allow(dead_code)]
-    pub fn clear_lines(&self, spectrum_screen: &mut SpectrumScreen) {
-        self.clear_lines_with(&mut |label, enabled, val, color| {
-            spectrum_screen.set_feature_line(label, enabled, val, color);
-        });
     }
 
     /// Invokes `set_line` with `enabled = false` for every feature row.
@@ -192,10 +175,10 @@ impl PeakFeaturesWindow {
     }
 
     fn render_body(&mut self, ui: &mut egui::Ui) {
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal(|ui| {
             ui.label("Input Energy:");
-            if crate::gui::widgets::NumberField::new(&mut self.input_energy)
+            if luracs_egui_kit::widgets::NumberField::new(&mut self.input_energy)
                 .id_salt("peak_features_input_energy")
                 .range(0.0..=10_000.0)
                 .speed(1.0)
@@ -209,7 +192,7 @@ impl PeakFeaturesWindow {
             }
         });
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         let columns = vec![
             ColumnSpec::new(COL_SHOW, "Show", ColumnWidth::Controls(1.5))
@@ -297,19 +280,6 @@ impl PeakFeaturesWindow {
                 self.open_color = None;
             }
         }
-    }
-
-    /// Renders the peak features panel inline inside a docked tab or container.
-    /// Returns `true` if the user clicked Cancel or OK.
-    pub fn render_contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        spectrum_screen: &mut SpectrumScreen,
-        allow_close: bool,
-    ) -> bool {
-        self.render_contents_with(ui, allow_close, |label, enabled, val, color| {
-            spectrum_screen.set_feature_line(label, enabled, val, color);
-        })
     }
 
     /// Renders the peak-features form and footer, forwarding line updates to
@@ -430,7 +400,7 @@ mod tests {
             closed: bool,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {

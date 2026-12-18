@@ -1,0 +1,33 @@
+[package]
+name = "luracs-egui-tools"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+craft-behavior = { workspace = true }
+craft-color-ui = { workspace = true, features = ["ui"] }
+craft-keymap = { workspace = true, features = ["egui"] }
+craft-theme = { workspace = true }
+craft-ui-contract = { workspace = true }
+craft-ui-widgets = { workspace = true }
+eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
+iridium = { workspace = true }
+jiff = { workspace = true, features = ["serde"] }
+luracs-core = { workspace = true }
+luracs-domain = { workspace = true }
+luracs-egui-kit = { workspace = true }
+luracs-io = { workspace = true }
+luracs-numerics = { workspace = true }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+ndarray-npy = { workspace = true }
+rsplot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+egui_kittest = { workspace = true }
+proptest = { workspace = true }
+
+[lints]
+workspace = true

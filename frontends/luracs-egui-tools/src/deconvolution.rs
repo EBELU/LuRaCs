@@ -23,11 +23,11 @@ use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
 
-use crate::gui::chrome::{ModalOutcome, ModalShell, render_footer_bar};
-use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
+use luracs_egui_kit::chrome::{ModalOutcome, ModalShell, render_footer_bar};
+use luracs_egui_kit::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 /// Persistent viewport identifier for the deconvolution panel.
-pub const VIEWPORT_ID: &str = crate::gui::chrome::DECONVOLUTION_VIEWPORT_ID;
+pub const VIEWPORT_ID: &str = luracs_egui_kit::chrome::DECONVOLUTION_VIEWPORT_ID;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Algorithm {
@@ -46,7 +46,7 @@ pub struct DeconvolutionWindow {
 
     mlem_iterations: i32,
     mlem_response_path: String,
-    response_file_slot: crate::gui::PendingFileSlot<Option<std::path::PathBuf>>,
+    response_file_slot: luracs_egui_kit::PendingFileSlot<Option<std::path::PathBuf>>,
 
     instruments: Vec<(String, String)>,
     spectra: Vec<(String, String)>,
@@ -62,7 +62,7 @@ pub struct DeconvolutionWindow {
     pending_source_key: Option<String>,
     is_calculating: bool,
     /// Outbound UI actions and core commands queued when deconvolution completes.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 
     calculate_requested: bool,
     confirmed_algorithm: Option<Algorithm>,
@@ -244,7 +244,7 @@ fn run_rl_worker(
 }
 
 impl DeconvolutionWindow {
-    /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
+    /// Fixed viewport base size at [`BASE_FONT_SIZE`](luracs_egui_kit::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [620.0, 340.0];
 
     /// Pre-fills the last-used response-matrix path from persisted settings.
@@ -448,13 +448,13 @@ impl DeconvolutionWindow {
     }
 
     fn draw_instrument_combo(&mut self, ui: &mut egui::Ui) {
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let instr_entries: Vec<_> = self
             .instruments
             .iter()
             .map(|(key, display)| (Some(key.clone()), display.clone()))
             .collect();
-        crate::gui::widgets::CraftSelect::pairs(
+        luracs_egui_kit::widgets::CraftSelect::pairs(
             "deconv_instrument_combo",
             &mut self.selected_instrument,
             instr_entries,
@@ -469,8 +469,8 @@ impl DeconvolutionWindow {
         form_grid(ui, "deconv_form", 2, |ui| {
             // Algorithm selector
             ui.label("Algorithm");
-            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-            crate::gui::widgets::CraftSelect::pairs(
+            let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "deconv_algorithm_combo",
                 &mut self.algorithm,
                 [
@@ -531,9 +531,9 @@ impl DeconvolutionWindow {
         if let Some(Some(path)) = self.response_file_slot.take_ready() {
             self.mlem_response_path = path.display().to_string();
         }
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.label("Iterations");
-        crate::gui::widgets::NumberField::new(&mut self.mlem_iterations)
+        luracs_egui_kit::widgets::NumberField::new(&mut self.mlem_iterations)
             .id_salt("deconv_mlem_iterations")
             .range(1..=100_000)
             .width(110.0 * em)
@@ -553,7 +553,7 @@ impl DeconvolutionWindow {
                 .show(ui)
                 .clicked()
             {
-                let dlg = crate::gui::FileDialog::open().filter("NPZ Files", &["npz"]);
+                let dlg = luracs_egui_kit::FileDialog::open().filter("NPZ Files", &["npz"]);
                 self.response_file_slot.open_file(ui.ctx(), dlg);
             }
         });
@@ -607,9 +607,9 @@ impl DeconvolutionWindow {
     }
 
     fn draw_rl_rows(&mut self, ui: &mut egui::Ui) {
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.label("Iterations");
-        crate::gui::widgets::NumberField::new(&mut self.rl_iterations)
+        luracs_egui_kit::widgets::NumberField::new(&mut self.rl_iterations)
             .id_salt("deconv_rl_iterations")
             .range(1..=100_000)
             .width(110.0 * em)
@@ -632,13 +632,13 @@ impl DeconvolutionWindow {
     }
 
     fn draw_spectrum_combo(&mut self, ui: &mut egui::Ui) {
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let spec_entries: Vec<_> = self
             .spectra
             .iter()
             .map(|(key, display)| (Some(key.clone()), display.clone()))
             .collect();
-        crate::gui::widgets::CraftSelect::pairs(
+        luracs_egui_kit::widgets::CraftSelect::pairs(
             "deconv_spectrum_combo",
             &mut self.selected_spectrum,
             spec_entries,
@@ -668,7 +668,7 @@ impl DeconvolutionWindow {
             spectra: Vec::new(),
             selected_instrument: None,
             selected_spectrum: None,
-            response_file_slot: crate::gui::PendingFileSlot::new(),
+            response_file_slot: luracs_egui_kit::PendingFileSlot::new(),
             subtract_background: false,
             progress_percent: 0,
             progress_message: String::new(),
@@ -679,7 +679,7 @@ impl DeconvolutionWindow {
             confirmed_algorithm: None,
             pending_confirmation: None,
             error_message: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
@@ -953,7 +953,7 @@ mod tests {
 
         let viewport_w = 620.0;
         let viewport_h = 340.0;
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(viewport_w, viewport_h))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1110,7 +1110,7 @@ mod tests {
         let settings: SharedSettings =
             Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(620.0, 340.0))
             .with_accessibility_check(false)
             .build_ui_state(

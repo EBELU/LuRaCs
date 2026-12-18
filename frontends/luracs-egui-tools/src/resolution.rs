@@ -3,12 +3,12 @@
 
 use std::collections::HashSet;
 
-use crate::gui::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
-use crate::gui::layout::UiMetrics;
-use crate::gui::widgets::apply_default_y_margins;
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
-use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
-use crate::theme_egui::ResolvedPlotColorsExt;
+use luracs_egui_kit::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
+use luracs_egui_kit::layout::UiMetrics;
+use luracs_egui_kit::widgets::apply_default_y_margins;
+use luracs_egui_kit::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
+use luracs_egui_kit::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
+use luracs_egui_kit::theme_egui::ResolvedPlotColorsExt;
 use craft_theme::Variant;
 use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
@@ -72,10 +72,10 @@ pub struct ResolutionWindow {
     status_msg: String,
     plot: Option<Plot1D>,
     /// Outbound UI actions and core commands queued when assigning resolution curves.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
-pub(super) fn count_matching_instruments(
+pub fn count_matching_instruments(
     io_manager: &IoManager,
     target_key: &str,
     include_all_of_model: bool,
@@ -306,7 +306,7 @@ impl ResolutionWindow {
             status_level: StatusLevel::Info,
             status_msg: String::new(),
             plot,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
     fn prepare_frame(
@@ -428,11 +428,11 @@ impl ResolutionWindow {
         do_calc: &mut bool,
     ) {
         self.render_peaks_table(ui, peaks);
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "res_instr_combo",
                 &mut self.selected_instrument,
                 instruments.iter().map(|k| (k.clone(), k.as_str())),
@@ -728,7 +728,7 @@ mod tests {
             let mut win = ResolutionWindow::new(None);
             win.result_text = "R(E) = 1.8000/SQRT(E)   R² = 0.9999".into();
 
-            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+            let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
                 .with_size(egui::vec2(width, height))
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -850,7 +850,7 @@ mod tests {
             .add_instrument(luracs_core::Instrument::Unique(u))
             .unwrap();
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
             |ui, (w, sm, io, closed): &mut (ResolutionWindow, SpectrumManager, IoManager, bool)| {

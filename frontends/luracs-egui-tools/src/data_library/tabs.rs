@@ -18,8 +18,8 @@ use eframe::egui;
 
 use luracs_core::FileIndex;
 
-use crate::gui::widgets::form_grid::MISSING_VALUE;
-use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_opt_i64, cmp_str_ci};
+use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
+use luracs_egui_kit::widgets::table_sort::{SortDir, SortState, cmp_bool, cmp_opt_f64, cmp_opt_i64, cmp_str_ci};
 
 use super::{
     DataLibraryWindow, GenericInstrCol, RoiLibCol, SpectrogramLibCol, SpectrumLibCol,

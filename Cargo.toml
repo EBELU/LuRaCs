@@ -28,6 +28,7 @@ members = [
     "frontends/luracs-egui-kit",
     "frontends/luracs-egui-screens",
     "frontends/luracs-egui-tabs",
+    "frontends/luracs-egui-tools",
     "frontends/luracs-headless",
 ]
 exclude = [
@@ -128,6 +129,7 @@ luracs-egui = { path = "frontends/luracs-egui" }
 luracs-egui-kit = { path = "frontends/luracs-egui-kit" }
 luracs-egui-screens = { path = "frontends/luracs-egui-screens" }
 luracs-egui-tabs = { path = "frontends/luracs-egui-tabs" }
+luracs-egui-tools = { path = "frontends/luracs-egui-tools" }
 luracs-headless = { path = "frontends/luracs-headless" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }

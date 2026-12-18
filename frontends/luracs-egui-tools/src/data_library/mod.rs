@@ -12,7 +12,7 @@ mod tests;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::gui::widgets::table_sort::{SortDir, SortState};
+use luracs_egui_kit::widgets::table_sort::{SortDir, SortState};
 
 use craft_theme::{
     Variant,
@@ -23,10 +23,10 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 
-use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
-use crate::gui::events::DataLibraryTab;
-use crate::gui::layout::UiMetrics;
-use crate::gui::{GuiAction, PendingFileSlot};
+use luracs_egui_kit::chrome::{StatusMessage, render_footer_bar, render_status_strip};
+use luracs_egui_kit::events::DataLibraryTab;
+use luracs_egui_kit::layout::UiMetrics;
+use luracs_egui_kit::{GuiAction, PendingFileSlot};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use luracs_core::{
@@ -45,11 +45,11 @@ pub struct DataLibraryWindow {
     /// When `true`, triggers a file-index refresh on the next rendered frame.
     pub needs_refresh: bool,
 
-    pub(super) spectrum_sort: SortState<SpectrumLibCol>,
-    pub(super) spectrogram_sort: SortState<SpectrogramLibCol>,
-    pub(super) roi_sort: SortState<RoiLibCol>,
-    pub(super) unique_instr_sort: SortState<UniqueInstrCol>,
-    pub(super) generic_instr_sort: SortState<GenericInstrCol>,
+    spectrum_sort: SortState<SpectrumLibCol>,
+    spectrogram_sort: SortState<SpectrogramLibCol>,
+    roi_sort: SortState<RoiLibCol>,
+    unique_instr_sort: SortState<UniqueInstrCol>,
+    generic_instr_sort: SortState<GenericInstrCol>,
 
     /// Selected spectrum XML file paths in the Spectrum Library tab.
     pub selected_spectrums: BTreeSet<PathBuf>,
@@ -79,7 +79,7 @@ pub struct DataLibraryWindow {
     export_slot: PendingFileSlot<Option<PathBuf>>,
     pending_export: Option<PendingExport>,
     /// Outbound UI actions and core commands queued by load/delete/edit actions.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
 #[derive(Debug, Clone)]
@@ -133,7 +133,7 @@ enum FooterEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum GenericInstrCol {
+enum GenericInstrCol {
     Model,
     Resolution,
     Efficiency,
@@ -180,14 +180,14 @@ pub enum QuickLoad {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RoiLibCol {
+enum RoiLibCol {
     Name,
     Rois,
     Regions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SpectrogramLibCol {
+enum SpectrogramLibCol {
     Name,
     StartDate,
     EndDate,
@@ -196,7 +196,7 @@ pub(super) enum SpectrogramLibCol {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SpectrumLibCol {
+enum SpectrumLibCol {
     Name,
     Date,
     LiveTime,
@@ -206,7 +206,7 @@ pub(super) enum SpectrumLibCol {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum UniqueInstrCol {
+enum UniqueInstrCol {
     Name,
     Model,
     Calibration,
@@ -707,7 +707,7 @@ impl DataLibraryWindow {
             edit_instrument: None,
             export_slot: PendingFileSlot::default(),
             pending_export: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
@@ -831,7 +831,7 @@ impl DataLibraryWindow {
         let mut left_action: Option<FooterEvent> = None;
         let mut right_action: Option<FooterEvent> = None;
 
-        crate::gui::chrome::render_footer_bar(
+        luracs_egui_kit::chrome::render_footer_bar(
             ui,
             |ui| {
                 render_footer_left_ui(
@@ -1002,7 +1002,7 @@ impl DataLibraryWindow {
             self.status_message = None;
         }
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         match self.active_tab {
             DataLibraryTab::Spectrum => self

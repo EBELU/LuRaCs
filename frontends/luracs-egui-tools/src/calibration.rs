@@ -1,12 +1,12 @@
 //! Polynomial energy calibration panel fitting channel centroids to reference
 //! gamma-ray energies with optional ODR uncertainty weighting.
 
-use crate::gui::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
-use crate::gui::layout::{UiMetrics, toolbar};
-use crate::gui::widgets::apply_default_y_margins;
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
-use crate::gui::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
-use crate::theme_egui::ResolvedPlotColorsExt;
+use luracs_egui_kit::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
+use luracs_egui_kit::layout::{UiMetrics, toolbar};
+use luracs_egui_kit::widgets::apply_default_y_margins;
+use luracs_egui_kit::widgets::form_grid::{MISSING_VALUE, data_table, select_all_checkbox};
+use luracs_egui_kit::widgets::table_sort::{SortDir, SortState, cmp_opt_f64, cmp_str_ci};
+use luracs_egui_kit::theme_egui::ResolvedPlotColorsExt;
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
@@ -65,7 +65,7 @@ pub struct CalibrationWindow {
     status_msg: String,
     plot: Option<Plot1D>,
     /// Outbound UI actions and core commands queued when assigning calibration.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
 impl CalibrationWindow {
@@ -309,7 +309,7 @@ impl CalibrationWindow {
             status_level: StatusLevel::Info,
             status_msg: String::new(),
             plot,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
@@ -350,9 +350,9 @@ impl CalibrationWindow {
         do_calc: &mut bool,
     ) {
         self.render_spectrum_bar(ui, spectrum_manager, spectra);
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
         self.render_points_table(ui);
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
         self.render_coeff_controls(ui);
 
         ui.horizontal_wrapped(|ui| {
@@ -384,17 +384,17 @@ impl CalibrationWindow {
         });
     }
     fn render_coeff_controls(&mut self, ui: &mut egui::Ui) {
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Degree:");
-            crate::gui::widgets::NumberField::new(&mut self.poly_degree)
+            luracs_egui_kit::widgets::NumberField::new(&mut self.poly_degree)
                 .id_salt("cal_poly_degree")
                 .range(0..=3)
                 .width(60.0 * em)
                 .show(ui);
             for i in 0..4 {
                 ui.add_enabled_ui(i <= self.poly_degree, |ui| {
-                    crate::gui::widgets::NumberField::new(&mut self.poly_coeffs_asc[i])
+                    luracs_egui_kit::widgets::NumberField::new(&mut self.poly_coeffs_asc[i])
                         .id_salt(("cal_poly_coeff", i))
                         .prefix(format!("a{i}"))
                         .speed(0.01)
@@ -515,18 +515,18 @@ impl CalibrationWindow {
             sort_changed |= self.sort.header(ui, CalRowCol::Difference, "Difference");
             ui.strong("");
             ui.end_row();
-            let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
             for (idx, row) in self.rows.iter_mut().enumerate() {
                 Checkbox::new(Bind::bound(&mut row.checked)).show(ui);
                 ui.label(&row.roi_name);
                 ui.label(&row.nuclide);
-                crate::gui::widgets::NumberField::new(&mut row.measured)
+                luracs_egui_kit::widgets::NumberField::new(&mut row.measured)
                     .id_salt(("cal_measured", idx))
                     .speed(0.5)
                     .decimals(2)
                     .width(88.0 * em)
                     .show(ui);
-                crate::gui::widgets::NumberField::new(&mut row.reference)
+                luracs_egui_kit::widgets::NumberField::new(&mut row.reference)
                     .id_salt(("cal_reference", idx))
                     .speed(0.5)
                     .decimals(2)
@@ -583,7 +583,7 @@ impl CalibrationWindow {
         toolbar(ui, |ui| {
             ui.label("Spectrum:");
             let prev = self.selected_spectrum.clone();
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "cal_spec_combo",
                 &mut self.selected_spectrum,
                 spectra.iter().map(|s| (s.clone(), s.as_str())),
@@ -732,7 +732,7 @@ mod tests {
         };
 
         let (dir1, win1, sm1, io1) = make_state("480");
-        let mut h_min = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut h_min = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(880.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -761,7 +761,7 @@ mod tests {
         let plot_span_min = assign_min.min.y - calc_min.max.y;
 
         let (dir2, win2, sm2, io2) = make_state("600");
-        let mut h_default = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut h_default = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(880.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -868,7 +868,7 @@ mod tests {
         win.poly_degree = 1;
 
         let mut harness =
-            Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+            Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
                 .with_accessibility_check(false)
                 .build_ui_state(
                     |ui,
@@ -882,7 +882,7 @@ mod tests {
                             *closed = true;
                         }
                         for ev in w.gui_actions.drain() {
-                            if let crate::gui::GuiAction::Command(cmd) = ev {
+                            if let luracs_egui_kit::GuiAction::Command(cmd) = ev {
                                 sm.handle_command(&cmd, false);
                                 io.handle_command(&cmd);
                             }

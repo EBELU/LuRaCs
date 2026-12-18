@@ -4270,10 +4270,10 @@ dependencies = [
  "luracs-egui-kit",
  "luracs-egui-screens",
  "luracs-egui-tabs",
+ "luracs-egui-tools",
  "luracs-io",
  "luracs-numerics",
  "ndarray",
- "ndarray-npy",
  "nuclide",
  "proptest",
  "rsplot",
@@ -4370,6 +4370,34 @@ dependencies = [
  "proptest",
  "rsplot",
  "serde",
+ "tracing",
+]
+
+[[package]]
+name = "luracs-egui-tools"
+version = "0.1.0"
+dependencies = [
+ "craft-behavior",
+ "craft-color-ui",
+ "craft-keymap",
+ "craft-theme",
+ "craft-ui-contract",
+ "craft-ui-widgets",
+ "eframe",
+ "egui_kittest",
+ "jiff",
+ "luracs-core",
+ "luracs-domain",
+ "luracs-egui-kit",
+ "luracs-io",
+ "luracs-numerics",
+ "ndarray",
+ "ndarray-npy",
+ "nuclide",
+ "proptest",
+ "rsplot",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 

@@ -7,8 +7,8 @@ use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
-use crate::gui::chrome::{ModalOutcome, ModalShell};
-use crate::gui::widgets::form_grid::form_grid;
+use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
+use luracs_egui_kit::widgets::form_grid::form_grid;
 use luracs_core::{AppCommand, Instrument, IoManager, SpectrogramManager};
 use luracs_domain::{GenericInstrument, UniqueInstrument};
 use luracs_io::XmlParser;
@@ -234,7 +234,7 @@ fn render_instrument_calibration_plots(ui: &mut egui::Ui, generic: &GenericInstr
     }
 
     ui.add_space(6.0);
-    crate::gui::widgets::Divider::horizontal().show(ui);
+    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
     ui.strong("Saved Calibration Curves");
     ui.add_space(4.0);
 
@@ -300,7 +300,7 @@ impl DataLibraryWindow {
                 form_grid(ui, "edit_instrument_grid", 2, |ui| {
                     if state.is_unique {
                         ui.label("Generic Template:");
-                        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body
+                        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body
                             / 13.5)
                             .max(1.0);
                         let mut template_entries = vec![(None, "None".to_owned())];
@@ -308,7 +308,7 @@ impl DataLibraryWindow {
                             template_entries
                                 .push((Some(key.clone()), inst.name_or_model().to_owned()));
                         }
-                        let resp = crate::gui::widgets::CraftSelect::pairs(
+                        let resp = luracs_egui_kit::widgets::CraftSelect::pairs(
                             "inst_template_combo",
                             &mut state.selected_generic_template,
                             template_entries,
