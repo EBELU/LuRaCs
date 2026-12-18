@@ -33,15 +33,15 @@ flowchart TD
     end
 
     subgraph PANELS["20 Dockable Panels — Direct craft-ui-widgets Controls & Views (gui/screens/ · gui/tabs/ · gui/windows/ · gui/workbench/)"]
-        P_SCR["4 Main Screens: Spectrum (DocumentTabs + Notice Empty State) · Spectrogram · Map · Measure"]
-        P_TAB["8 Dock Tabs: SpectrumInfo (Table) · SpectrumRois (Table + Notice) · SpectrogramRois (Table) · RealTimeValues · Detectors (Table + Badge) · Isotopics · Console · SystemLog (EventLog)"]
-        P_ANA["6 Promoted Analytical & Library Panels: DataLibrary (Table) · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures (Table)"]
+        P_SCR["4 Main Screens: Spectrum (DocumentTabs + Notice Empty State) · Spectrogram · Map · Measure (Progress)"]
+        P_TAB["8 Dock Tabs: SpectrumInfo (Table) · SpectrumRois (Table) · SpectrogramRois (Table + Notice) · RealTimeValues · Detectors (Table + CellStatus) · Isotopics · Console · SystemLog (EventLog)"]
+        P_ANA["6 Promoted Analytical & Library Panels: DataLibrary (Table) · Calibration · Resolution · Efficiency · Deconvolution (Progress) · PeakFeatures (Table)"]
         P_WB["2 Workbench Panels: SpectrumDerivatives · Inspector (Notice Empty State)"]
     end
 
     subgraph OVERLAYS["Overlays & Secondary Viewports (gui/windows/)"]
         W_OV["Connections Hub Overlay: connections/ (usb · ble · network · serial_gps · driver_library)"]
-        W_VP["Secondary OS Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Flat/Quiet + Brightness + Density · Shortcuts Keymap Editor · Direct Craft Controls: Button/Checkbox/Radio/TextField/Slider/Progress · Craft Nav Sidebar · detector_settings · Layouts) · documentation (+ Bibliography)"]
+        W_VP["Secondary OS Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Flat/Quiet + Brightness + Density · Shortcuts Keymap Editor · Direct Craft Controls: Button/Checkbox/Radio/TextField/Slider · Craft Nav Sidebar · detector_settings · Layouts) · documentation (+ Bibliography)"]
     end
 
     RUN --> APP

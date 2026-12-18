@@ -1,7 +1,12 @@
 //! Modal dialogs for the spectrogram screen (start recording, export spectrum,
 //! add/edit/clear ROIs, and status notices).
 
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
 use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
@@ -155,8 +160,9 @@ impl SpectrogramScreen {
                     }
                 },
                 |ui| {
-                    if ui
-                        .button(egui::RichText::new("Delete").color(ui.visuals().error_fg_color))
+                    if Button::new("Delete")
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
                         .clicked()
                     {
                         delete_requested = true;

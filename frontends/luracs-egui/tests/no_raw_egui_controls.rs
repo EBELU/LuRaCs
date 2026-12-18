@@ -52,8 +52,14 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CfgTestState {
     None,
-    PendingItem { bracket_depth: usize, paren_depth: usize },
-    InBlock { brace_depth: usize },
+    PendingItem {
+        bracket_depth: usize,
+        paren_depth: usize,
+        angle_depth: usize,
+    },
+    InBlock {
+        brace_depth: usize,
+    },
 }
 
 /// Returns `true` if `bytes[pos..]` starts with `#[cfg(test)]` (allowing ASCII
@@ -269,6 +275,7 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
             cfg_state = CfgTestState::PendingItem {
                 bracket_depth: 0,
                 paren_depth: 0,
+                angle_depth: 0,
             };
             i = end;
             continue;
@@ -282,6 +289,7 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
             CfgTestState::PendingItem {
                 mut bracket_depth,
                 mut paren_depth,
+                mut angle_depth,
             } => {
                 out.push(if b == b'\n' { b'\n' } else { b' ' });
                 match b {
@@ -289,12 +297,18 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
                     b']' => bracket_depth = bracket_depth.saturating_sub(1),
                     b'(' => paren_depth += 1,
                     b')' => paren_depth = paren_depth.saturating_sub(1),
-                    b';' if bracket_depth == 0 && paren_depth == 0 => {
+                    b'<' => angle_depth += 1,
+                    b'>' if i == 0 || !matches!(bytes[i - 1], b'-' | b'=') => {
+                        angle_depth = angle_depth.saturating_sub(1);
+                    }
+                    b';' | b',' | b'}'
+                        if bracket_depth == 0 && paren_depth == 0 && angle_depth == 0 =>
+                    {
                         cfg_state = CfgTestState::None;
                         i += 1;
                         continue;
                     }
-                    b'{' if bracket_depth == 0 && paren_depth == 0 => {
+                    b'{' if bracket_depth == 0 && paren_depth == 0 && angle_depth == 0 => {
                         cfg_state = CfgTestState::InBlock { brace_depth: 1 };
                         i += 1;
                         continue;
@@ -304,6 +318,7 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
                 cfg_state = CfgTestState::PendingItem {
                     bracket_depth,
                     paren_depth,
+                    angle_depth,
                 };
             }
             CfgTestState::InBlock { mut brace_depth } => {
@@ -326,19 +341,75 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
     String::from_utf8(out).expect("stripped source remains valid UTF-8")
 }
 
-/// Scans a single source string and returns `(line_number, pattern, trimmed_line)`
-/// for every forbidden raw `egui` control occurrence outside comments and
-/// `#[cfg(test)]` items.
-fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
-    let cleaned = strip_comments_and_cfg_test(src);
-    let mut violations = Vec::new();
-    for (idx, line) in cleaned.lines().enumerate() {
-        for &pattern in FORBIDDEN_PATTERNS {
-            if line.contains(pattern) {
-                violations.push((idx + 1, pattern, line.trim().to_owned()));
+/// Normalizes ASCII whitespace around `.` and `::` across newlines so
+/// multiline-wrapped method/path calls (e.g. `ui\n    .button(` or
+/// `egui::TextEdit\n    ::singleline(`) match `FORBIDDEN_PATTERNS`, while
+/// returning a per-byte 1-based original line number map.
+fn normalize_for_scan(cleaned: &str) -> (String, Vec<usize>) {
+    let bytes = cleaned.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut line_map = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    let mut line_no = 1usize;
+
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            let ws_start_line = line_no;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                if bytes[i] == b'\n' {
+                    line_no += 1;
+                }
+                i += 1;
             }
+            let prev_is_joiner = out.last() == Some(&b'.') || out.ends_with(b"::");
+            let next_is_joiner = bytes.get(i) == Some(&b'.')
+                || bytes.get(i..).is_some_and(|rest| rest.starts_with(b"::"));
+            if !prev_is_joiner && !next_is_joiner {
+                out.push(b' ');
+                line_map.push(ws_start_line);
+            }
+        } else {
+            out.push(bytes[i]);
+            line_map.push(line_no);
+            i += 1;
         }
     }
+
+    (
+        String::from_utf8(out).expect("normalized source remains valid UTF-8"),
+        line_map,
+    )
+}
+
+/// Scans a single source string and returns `(line_number, pattern, trimmed_snippet)`
+/// for every forbidden raw `egui` control occurrence outside comments and
+/// `#[cfg(test)]` items, including multiline-wrapped calls.
+fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
+    let cleaned = strip_comments_and_cfg_test(src);
+    let cleaned_lines: Vec<&str> = cleaned.lines().collect();
+    let (normalized, line_map) = normalize_for_scan(&cleaned);
+    let mut violations = Vec::new();
+
+    for &pattern in FORBIDDEN_PATTERNS {
+        for (byte_idx, _) in normalized.match_indices(pattern) {
+            let start_line = line_map[byte_idx];
+            let end_line = line_map[byte_idx + pattern.len() - 1];
+            let snippet = cleaned_lines
+                .get(start_line.saturating_sub(1)..end_line.min(cleaned_lines.len()))
+                .map(|slice| {
+                    slice
+                        .iter()
+                        .map(|l| l.trim())
+                        .filter(|l| !l.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            violations.push((start_line, pattern, snippet));
+        }
+    }
+
+    violations.sort_by_key(|(line_no, pattern, _)| (*line_no, *pattern));
     violations
 }
 
@@ -413,6 +484,63 @@ fn production_after(ui: &mut egui::Ui) {
     assert_eq!(findings[0].1, "ui.button(");
     assert!(
         findings[0].2.contains("must be caught after cfg(test)"),
+        "unexpected snippet: {}",
+        findings[0].2
+    );
+}
+
+#[test]
+fn scanner_catches_multiline_wrapped_calls() {
+    let synthetic = r#"
+fn wrapped_controls(ui: &mut egui::Ui, flag: &mut bool, text: &mut String) {
+    if ui
+        .button("x")
+        .clicked()
+    {}
+    let _ = ui
+        .checkbox(flag, "y");
+    let _ = egui::TextEdit
+        ::singleline(text);
+}
+"#;
+
+    let findings = scan_source(synthetic);
+    let patterns: Vec<&str> = findings.iter().map(|(_, p, _)| *p).collect();
+    assert_eq!(
+        patterns,
+        vec!["ui.button(", "ui.checkbox(", "TextEdit::singleline("],
+        "expected all three multiline-wrapped calls to be caught, got: {findings:?}"
+    );
+}
+
+#[test]
+fn scanner_exits_cfg_test_on_struct_field_and_catches_following_production_fn() {
+    let synthetic = r#"
+struct State {
+    #[cfg(test)]
+    test_only_flag: bool,
+    #[cfg(test)]
+    test_only_map: std::collections::HashMap<String, usize>,
+    #[cfg(test)]
+    last_field_without_trailing_comma: usize
+}
+
+fn production_after_struct(ui: &mut egui::Ui) {
+    let _ = ui.button("must not be swallowed by cfg(test) field");
+}
+"#;
+
+    let findings = scan_source(synthetic);
+    assert_eq!(
+        findings.len(),
+        1,
+        "expected production function after #[cfg(test)] struct fields to be caught, got: {findings:?}"
+    );
+    assert_eq!(findings[0].1, "ui.button(");
+    assert!(
+        findings[0]
+            .2
+            .contains("must not be swallowed by cfg(test) field"),
         "unexpected snippet: {}",
         findings[0].2
     );

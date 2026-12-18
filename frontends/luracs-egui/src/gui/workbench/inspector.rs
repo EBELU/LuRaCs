@@ -657,12 +657,16 @@ fn render_spectrum_inspector(
                     s.plotting.tabbed_spectrum_view,
                 )
             };
-            let cursor_changed = ui
-                .checkbox(&mut show_cursor_emissions, "Show Cursor Emissions")
-                .changed();
-            let labels_changed = ui
-                .checkbox(&mut show_roi_labels, "Show ROI Labels")
-                .changed();
+            let cursor_changed = Checkbox::new(Bind::bound(&mut show_cursor_emissions))
+                .label("Show Cursor Emissions")
+                .show(ui)
+                .value()
+                .is_some();
+            let labels_changed = Checkbox::new(Bind::bound(&mut show_roi_labels))
+                .label("Show ROI Labels")
+                .show(ui)
+                .value()
+                .is_some();
             if cursor_changed || labels_changed {
                 let mut s = ctx.core.settings.write_settings();
                 s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
