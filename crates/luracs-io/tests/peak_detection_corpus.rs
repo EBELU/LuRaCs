@@ -1,3 +1,5 @@
+//! Corpus integration tests validating peak detection ROI invariants across real spectra.
+
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

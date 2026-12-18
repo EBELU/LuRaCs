@@ -440,6 +440,7 @@ impl DbParser {
     }
 }
 
+/// Unit tests and in-memory SQLite fixture helpers for the spectrogram DB parser.
 #[cfg(test)]
 pub mod tests {
     use super::*;

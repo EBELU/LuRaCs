@@ -1,3 +1,5 @@
+//! Corpus integration tests verifying peak-search ROIs converge cleanly in `RoiManager`.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
