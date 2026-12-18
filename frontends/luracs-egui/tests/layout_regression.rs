@@ -1724,12 +1724,13 @@ fn workbench_large_font_24_presets_and_ribbon() {
 }
 
 #[test]
-fn workbench_tool_rail_toggles_and_command_registry_availability() {
-    let tmp = TempDirGuard::new("wb_rail_and_cmd_avail");
+fn workbench_command_registry_availability() {
+    let tmp = TempDirGuard::new("wb_cmd_avail");
     let app = make_headless_app(tmp.path(), None);
     let size = egui::vec2(1280.0, 800.0);
 
-    let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
+    let mut harness = Harness::builder()
+        .with_context_setup(luracs_egui::app::install_craft_runtime)
         .with_size(size)
         .with_accessibility_check(false)
         .build_ui_state(
@@ -1742,83 +1743,7 @@ fn workbench_tool_rail_toggles_and_command_registry_availability() {
         );
     harness.run();
 
-    // 1. ToolRail "Data Library" icon toggles PanelId::DataLibrary open and closed cleanly.
-    let lib_initially_open = harness
-        .state()
-        .gui
-        .workbench
-        .is_panel_open(PanelId::DataLibrary);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Data Library")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .state()
-            .gui
-            .workbench
-            .is_panel_open(PanelId::DataLibrary),
-        !lib_initially_open,
-        "clicking ToolRail Data Library must toggle DataLibrary panel"
-    );
-    assert_all_visible_panels_positive_and_non_overlapping(
-        &harness.state().gui.last_panel_rects,
-        "rail_toggle_data_library_1",
-    );
-
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Data Library")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .state()
-            .gui
-            .workbench
-            .is_panel_open(PanelId::DataLibrary),
-        lib_initially_open,
-        "clicking ToolRail Data Library a second time must restore DataLibrary panel state"
-    );
-
-    // 2. ToolRail "Detectors" icon toggles PanelId::Detectors cleanly.
-    let det_initially_open = harness
-        .state()
-        .gui
-        .workbench
-        .is_panel_open(PanelId::Detectors);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Detectors")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .state()
-            .gui
-            .workbench
-            .is_panel_open(PanelId::Detectors),
-        !det_initially_open,
-        "clicking ToolRail Detectors must toggle Detectors panel"
-    );
-    assert_all_visible_panels_positive_and_non_overlapping(
-        &harness.state().gui.last_panel_rects,
-        "rail_toggle_detectors_1",
-    );
-
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Detectors")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .state()
-            .gui
-            .workbench
-            .is_panel_open(PanelId::Detectors),
-        det_initially_open,
-        "clicking ToolRail Detectors a second time must restore Detectors panel state"
-    );
-
-    // 3. Command Palette respects live CommandRegistry availability:
+    // 1. Command Palette respects live CommandRegistry availability:
     //    with no detector connected, needs_detector commands ("Start Acquisition",
     //    "Disconnect All") must be excluded from the palette.
     assert!(

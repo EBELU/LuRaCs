@@ -277,7 +277,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph EGUI["Desktop GUI (frontends/luracs-egui + craft-libs UI)"]
-        EAPP["EguiApp / Gui (app/{mod,commands,shortcuts,toasts}.rs · craft-menu MenuBar + Options/Telemetry Bar + ToolRail + craft-ui-patterns DockArea + Status Bar · Unified 64-Command Dispatch · craft-ui-widgets Notices · craft-quit CloseGuard)"]
+        EAPP["EguiApp / Gui (app/{mod,commands,shortcuts,toasts}.rs · craft-menu MenuBar + Options/Telemetry Bar + craft-ui-patterns DockArea · Unified 64-Command Dispatch · craft-ui-widgets Notices · craft-quit CloseGuard)"]
         EWB["Craft Workbench (craft-behavior Dock Workspace · layouts.json v3 5 presets + Workspace Switcher · CommandRegistry Palette · Connections Hub · Inspector)"]
         EKIT["craft-libs UI Stack: craft-theme / craft-theme-store / craft-theme-editor · craft-ui-contract / craft-ui-widgets / craft-ui-panels / craft-ui-patterns / craft-ui-shell · craft-dialogs · craft-menu · craft-color-ui · craft-window · craft-quit"]
         ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · CraftDialog-Backed ModalShell · FooterBar)"]

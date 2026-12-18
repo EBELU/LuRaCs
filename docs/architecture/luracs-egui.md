@@ -14,14 +14,14 @@ flowchart TD
 
     subgraph ENTRY["Entry & Shell (lib.rs · app/ · theme_egui.rs)"]
         RUN["lib.rs (run_gui · wgpu + walkers init · persistence_path)"]
-        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + ToolRail + DockArea + Bar(Status) · Unified 64-Command CommandRegistry Dispatch · Dynamic Keymap Shortcut Dispatch via settings.keybindings · Craft Order::Tooltip Toasts · AppCommand queue)"]
+        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 64-Command CommandRegistry Dispatch · Dynamic Keymap Shortcut Dispatch via settings.keybindings · Craft Order::Tooltip Toasts · AppCommand queue)"]
         THM["theme_egui.rs (Canonical CraftAppearance in settings::Theme · apply_appearance / apply_startup_theme · font_size 8..=48 scaling)"]
     end
 
     subgraph WORKBENCH["Craft Workbench (gui/workbench/)"]
         WB_LAY["layouts.rs & mod.rs (20 PanelId · LayoutStore · 5 built-in + user presets · atomic layouts.json v2 · WorkbenchState)"]
         WB_VIEW["viewer.rs (WorkbenchTabViewer impl DockTabViewer · DockModalState)"]
-        WB_CHROME["ribbon.rs & rail.rs (Row 1 Flat Menu Bar · Row 2 Telemetry/Acquisition + right-end Search & Workspace Switcher Dropdown · Density-Scaled ToolRail · Craft Status Bar)"]
+        WB_CHROME["ribbon.rs (Row 1 Flat Menu Bar · Row 2 Telemetry/Acquisition + right-end Search & Workspace Switcher Dropdown)"]
         WB_OVR["command_palette.rs & connections_hub.rs (CommandRegistry + Keymap Palette with Craft Badges · 5-Tab Craft TabStrip Connections Hub)"]
         WB_INSP["inspector.rs (Contextual Inspector driven by SelectionContext · SectionStack · Segmented · Badge · IconButton)"]
     end

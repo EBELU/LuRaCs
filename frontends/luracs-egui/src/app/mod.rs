@@ -6,11 +6,9 @@
 //!   `Tools`, `Options`, `Help` + right-aligned `Ctrl+K` Command Palette trigger)
 //! - Row 2 Craft Options & Instrument Telemetry Bar (workspace preset pills + `+` layout
 //!   menu on the left, live device/CPS/GPS/Start telemetry cluster on the right)
-//! - the left Craft Activity Rail (quick vector-icon panel toggles, SI Mode lock, Settings)
 //! - the central [`craft_ui_patterns::patterns::dock::DockArea`] workbench hosting 20 dockable panels
 //!   (screens, analytical/library tools, info/ROI/log docks, and contextual Inspector)
 //!   persisted as workspace presets in `layouts.json`
-//! - the slim bottom status strip (active spectrum summary, calibration, layout)
 //! - foreground overlays (Command Palette `Ctrl+K`, unified 5-tab Connections Hub)
 //! - standalone floating dialogs (`Settings`, `Documentation`, `Bibliography`)
 //! - the per-viewport modal stack and transient status toasts
@@ -20,7 +18,7 @@
 //! 1. `core.tick(&mut gui)` — step background managers and deliver `AppEvent`s
 //!    to `Gui::apply_core_events`.
 //! 2. `Gui::render` — re-theme on version bump, handle dropped files, sync
-//!    selection context, draw ribbon / status strip / activity rail / `DockArea`
+//!    selection context, draw top chrome (menu + options/telemetry bar) and `DockArea`
 //!    workbench, floating dialogs, overlays, background workers, collect &
 //!    dispatch `GuiAction`s, render modals, and render toasts.
 //! 3. If `Gui` queued any `AppCommand`s during the frame, `core.tick(&mut gui)`
@@ -36,6 +34,22 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::gui::workbench::{
+    CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalState,
+    PanelId, RibbonState, RibbonTelemetry, SelectionContext, WorkbenchState, WorkbenchTabViewer,
+    render_menu_bar, render_options_bar, workspace_remove_panel,
+};
+use crate::gui::{
+    BibliographyWindow, BluetoothWindow, CalibrationWindow, ConnectionCommand, ConsoleTab,
+    DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog,
+    EfficiencyWindow, GuiAction, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
+    MenuBarViewState, MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkWindow,
+    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
+    SettingsDialog, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
+    SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_file_dialog,
+    build_pick_files_dialog, render_modals_in_stack,
+};
+use crate::theme_egui::tokens_from_ctx;
 use craft_ui_contract::contract::Bind;
 use craft_ui_panels::docking::DockConfig;
 use craft_ui_patterns::patterns::dock::DockArea;
@@ -50,23 +64,6 @@ use luracs_core::{
     AppCommand, AppCore, AppEvent, Frontend, ImportFilter, IoManager, IoManagerEvent,
     RoiManagerEvent, RunManager, RunManagerEvent, SpectrogramManager, SpectrogramManagerEvent,
     SpectrumManager, SpectrumManagerEvent, resolve_connection_command,
-};
-use crate::gui::workbench::{
-    CommandPaletteState, ConnectionTab, ConnectionsHubContext, ConnectionsHubState, DockModalState,
-    PanelId, RailViewState, RibbonState, RibbonTelemetry, SelectionContext, StatusStripInfo,
-    WorkbenchState, WorkbenchTabViewer, render_activity_rail, render_menu_bar, render_options_bar,
-    render_status_strip, workspace_remove_panel,
-};
-use crate::theme_egui::tokens_from_ctx;
-use crate::gui::{
-    BibliographyWindow, BluetoothWindow, CalibrationWindow, ConnectionCommand, ConsoleTab,
-    DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog,
-    EfficiencyWindow, GuiAction, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
-    MenuBarViewState, MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkWindow,
-    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
-    SettingsDialog, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
-    SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_file_dialog,
-    build_pick_files_dialog, render_modals_in_stack,
 };
 
 #[cfg(test)]
@@ -398,9 +395,9 @@ impl eframe::App for EguiApp {
         // inspector chrome resolve against LuRaCs's active theme instead of the default
         // light fallback.
         craft_ui_shell::shell::embed::before_input(ctx, |_output| {
-            craft_ui_contract::runtime::frame::FrameInput::new(
-                crate::theme_egui::craft_root_env(ctx),
-            )
+            craft_ui_contract::runtime::frame::FrameInput::new(crate::theme_egui::craft_root_env(
+                ctx,
+            ))
         });
     }
 
@@ -1069,28 +1066,6 @@ impl Gui {
         // --- Top Craft chrome: Row 1 Menu Bar + Row 2 Options/Telemetry Bar ---
         self.render_top_chrome(ui, core, !any_root_modal_open);
 
-        // --- Slim bottom Craft status bar (24 px) ---
-        egui::Panel::bottom("status_strip")
-            .exact_size(tokens.size.status_height)
-            .resizable(false)
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                self.render_status_strip_panel(ui, core);
-            });
-
-        // --- Left Craft Activity Rail (hidden when active preset is locked / SI mode) ---
-        if !self.workbench.is_locked() {
-            egui::Panel::left("activity_rail")
-                .exact_size(tokens.size.rail_width)
-                .resizable(false)
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| {
-                    ui.add_enabled_ui(!any_root_modal_open, |ui| {
-                        self.render_activity_rail_panel(ui, core);
-                    });
-                });
-        }
-
         // --- Native Craft DockWorkspace workbench shell ---
         let mut inspector_actions: Vec<GuiAction> = Vec::new();
         egui::CentralPanel::default()
@@ -1100,12 +1075,7 @@ impl Gui {
                 self.last_panel_rects.clear();
 
                 let locked = self.workbench.is_locked();
-                let before_rev = self
-                    .workbench
-                    .store
-                    .active_preset()
-                    .dock_state
-                    .revision();
+                let before_rev = self.workbench.store.active_preset().dock_state.revision();
                 if self.workbench.panel_specs.locked != locked {
                     self.workbench.panel_specs.edit(|s| s.locked = locked);
                 }
@@ -1181,12 +1151,7 @@ impl Gui {
                         }
                     }
                 }
-                let after_rev = self
-                    .workbench
-                    .store
-                    .active_preset()
-                    .dock_state
-                    .revision();
+                let after_rev = self.workbench.store.active_preset().dock_state.revision();
                 if closed_any || before_rev != after_rev {
                     self.workbench.mark_dirty();
                 }
@@ -1243,14 +1208,15 @@ impl Gui {
                 craft_quit::CloseScope::Quit,
                 active,
             ));
-            self.modal_stack
-                .push(Modal::root(ModalKind::Confirm(crate::gui::ConfirmModal::new(
+            self.modal_stack.push(Modal::root(ModalKind::Confirm(
+                crate::gui::ConfirmModal::new(
                     "Active Acquisition",
                     format!(
                         "Detectors are currently acquiring ({list}). Stop acquisition and quit?"
                     ),
                     crate::gui::ConfirmAction::ConfirmQuit,
-                ))));
+                ),
+            )));
         }
 
         // --- Transient status toasts ---
@@ -1259,21 +1225,6 @@ impl Gui {
         // Periodic redraw for live plots and device status.
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
-    }
-
-    fn render_activity_rail_panel(&mut self, ui: &mut egui::Ui, core: &AppCore) {
-        let view = RailViewState {
-            data_library_open: self.workbench.is_panel_open(PanelId::DataLibrary),
-            detectors_open: self.workbench.is_panel_open(PanelId::Detectors),
-            documentation_open: self.documentation_dialog.open,
-            si_mode: self.si_mode,
-            settings_open: self.settings_dialog.open,
-            locked: self.workbench.is_locked(),
-        };
-        let command_ids = render_activity_rail(ui, &view);
-        for command_id in command_ids {
-            self.handle_rail_command(ui.ctx(), core, command_id);
-        }
     }
 
     fn render_command_palette(&mut self, ui: &mut egui::Ui, core: &AppCore) {
@@ -1355,47 +1306,6 @@ impl Gui {
         if outcome.import_drivers {
             self.execute_command_id(ui.ctx(), core, "file.drivers.import");
         }
-    }
-
-    fn render_status_strip_panel(&self, ui: &mut egui::Ui, core: &AppCore) {
-        let sm = core.spectrum_manager();
-        let (spectrum_summary, calibration_status) = if sm.spectrum_registry.is_empty() {
-            ("No spectra loaded".to_owned(), "Uncalibrated".to_owned())
-        } else {
-            let mut names: Vec<&String> = sm.spectrum_registry.keys().collect();
-            names.sort();
-            let primary_name = names[0];
-            let primary = &sm.spectrum_registry[primary_name];
-            let counts: f64 = primary
-                .foreground
-                .as_ref()
-                .or(primary.background.as_ref())
-                .map_or(0.0, |d| d.y_axis.iter().sum());
-            let summary = if names.len() == 1 {
-                format!("{primary_name} · {:.0} cts", counts)
-            } else {
-                format!(
-                    "{primary_name} (+{} more) · {:.0} cts",
-                    names.len() - 1,
-                    counts
-                )
-            };
-            let cal = if primary.calibrated {
-                "Calibrated"
-            } else {
-                "Uncalibrated"
-            };
-            (summary, cal.to_owned())
-        };
-
-        let active_preset = self.workbench.active_preset();
-        let info = StatusStripInfo {
-            spectrum_summary,
-            calibration_status,
-            active_layout_name: active_preset.name.clone(),
-            locked: active_preset.locked,
-        };
-        render_status_strip(ui, &info);
     }
 
     fn render_top_chrome(&mut self, ui: &mut egui::Ui, core: &AppCore, enabled: bool) {

@@ -106,11 +106,11 @@ struct PersistedLayouts {
 pub struct WorkspacePreset {
     /// Stable slug identifier (`"analysis"`, `"si_mode"`, or generated user slug).
     pub id: String,
-    /// Human-readable preset name shown in the workspace switcher and status strip.
+    /// Human-readable preset name shown in the workspace switcher.
     pub name: String,
     /// `true` for the 5 factory presets (cannot be deleted or renamed, only reset).
     pub built_in: bool,
-    /// `true` when docking mutations and the activity rail are locked (SI Mode).
+    /// `true` when docking mutations are locked (SI Mode).
     pub locked: bool,
     /// Serialized `craft-behavior` dock workspace of [`PanelId`] tabs.
     #[serde(with = "arc_workspace")]

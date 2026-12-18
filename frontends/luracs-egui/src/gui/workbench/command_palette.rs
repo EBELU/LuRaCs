@@ -218,7 +218,7 @@ impl CommandPaletteState {
 
     #[cfg(test)]
     pub(crate) fn matched_labels(
-        &mut self,
+        &self,
         presets: &[WorkspacePreset],
         recent_files: &[PathBuf],
         recent_connections: &[String],
@@ -265,11 +265,7 @@ impl CommandPaletteState {
     /// Renders the command palette overlay when open via
     /// [`craft_ui_patterns::patterns::panels::CommandPalette`] and returns the
     /// selected [`PaletteCommand`] if the user activated an entry this frame.
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        input: PaletteContext<'_>,
-    ) -> Option<PaletteCommand> {
+    pub fn show(&mut self, ui: &mut egui::Ui, input: PaletteContext<'_>) -> Option<PaletteCommand> {
         if !self.open {
             return None;
         }
@@ -304,16 +300,11 @@ impl CommandPaletteState {
         let synonyms = Synonyms::of(&view.words::<SearchWords>());
         let index = SearchIndex::new(&view, &entries, &synonyms);
 
-        let output = CommandPalette::new(
-            "Commands",
-            &entries,
-            &index,
-            Bind::bound(&mut self.open),
-        )
-        .state(Bind::bound(&mut self.state))
-        .recents(Bind::bound(&mut self.recents))
-        .placeholder("Type a panel, preset, or command...")
-        .show(ui);
+        let output = CommandPalette::new("Commands", &entries, &index, Bind::bound(&mut self.open))
+            .state(Bind::bound(&mut self.state))
+            .recents(Bind::bound(&mut self.recents))
+            .placeholder("Type a panel, preset, or command...")
+            .show(ui);
 
         output
             .picked
@@ -401,7 +392,7 @@ mod tests {
         let files_clone = harness.state().recent_files.clone();
         let conns_clone = harness.state().recent_connections.clone();
         let top_labels: Vec<String> = harness
-            .state_mut()
+            .state()
             .palette
             .matched_labels(
                 &presets_clone,
@@ -459,24 +450,16 @@ mod tests {
             has_detector: true,
             si_mode: false,
         };
-        let entries = build_catalog(
-            &presets,
-            &[],
-            &[],
-            full_avail,
-            &default_keymap,
-            true,
-            false,
-        );
+        let entries = build_catalog(&presets, &[], &[], full_avail, &default_keymap, true, false);
         for spec in CommandRegistry::all() {
             assert!(
                 crate::app::is_command_id_handled(spec.id),
                 "CommandRegistry spec {:?} must be handled in Gui::execute_command_id",
                 spec.id
             );
-            let in_palette = entries
-                .iter()
-                .any(|e| palette_command_for_ref(e.command(), &[]) == Some(PaletteCommand::Command(spec.id)));
+            let in_palette = entries.iter().any(|e| {
+                palette_command_for_ref(e.command(), &[]) == Some(PaletteCommand::Command(spec.id))
+            });
             if spec.id == "options.command_palette.open" {
                 assert!(!in_palette);
             } else {
@@ -488,7 +471,7 @@ mod tests {
             }
         }
 
-        let mut palette = CommandPaletteState::new();
+        let palette = CommandPaletteState::new();
 
         // Without a connected detector, needs_detector commands are gated out.
         let no_dev_labels = palette.matched_labels(
