@@ -1138,28 +1138,7 @@ impl IsotopicsTab {
         let list_row_h = (metrics.row_h + 6.0).max(ROW_HEIGHT);
         let row_h = metrics.row_h.max(26.0);
         let filters_active = self.filter_options.is_active();
-        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-        let filter_btn_w = (row_h + tokens.size.pad_md + 4.0).max(36.0);
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
-        let clear_btn_w = if has_selected {
-            let font_id = egui::TextStyle::Button.resolve(ui.style());
-            let text_w = ui
-                .painter()
-                .layout_no_wrap(
-                    "Clear Selected".to_owned(),
-                    font_id,
-                    tokens.colors.text.primary,
-                )
-                .size()
-                .x;
-            tokens
-                .size
-                .pad_md
-                .mul_add(2.0, text_w + tokens.size.pad_sm)
-                .max(metrics.em(7.5))
-        } else {
-            0.0
-        };
 
         let mut search_changed = false;
         let mut toggle_filter_menu = false;
@@ -1167,53 +1146,42 @@ impl IsotopicsTab {
 
         let bar_resp = ui.allocate_ui_with_layout(
             egui::vec2((ui.available_width() - 4.0).max(80.0), row_h),
-            egui::Layout::top_down(egui::Align::LEFT),
+            egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 let filter_text = &mut self.filter;
                 let filter_menu_open = self.filter_menu_open;
-                let mut bar_split = Split::horizontal("isotopics_search_bar")
-                    .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
-                        let resp =
-                            TextField::search("Search nuclides", Bind::bound(filter_text))
-                                .placeholder("Search nuclide, element, or keV...")
-                                .sizing(Sizing::FillWidth)
-                                .show(ui);
-                        if resp.value().is_some() {
-                            search_changed = true;
-                        }
-                    })
-                    .pane(SizeSpec::Fixed(filter_btn_w), ScrollMode::None, |ui| {
-                        let btn_label = if filter_menu_open { "×" } else { "+" };
-                        let variant = if filters_active && !filter_menu_open {
-                            Variant::look(Emphasis::Soft, Tone::Accent)
-                        } else {
-                            Variant::SECONDARY
-                        };
-                        if Button::new(btn_label)
-                            .variant(variant)
-                            .tooltip("Toggle nuclide filter menu")
-                            .show(ui)
-                            .clicked()
-                        {
-                            toggle_filter_menu = true;
-                        }
-                    });
-
-                if has_selected {
-                    bar_split =
-                        bar_split.pane(SizeSpec::Fixed(clear_btn_w), ScrollMode::None, |ui| {
-                            if Button::new("Clear Selected")
-                                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                                .tooltip("Clear selected nuclides")
-                                .show(ui)
-                                .clicked()
-                            {
-                                clear_selected = true;
-                            }
-                        });
+                if has_selected
+                    && Button::new("Clear Selected")
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .tooltip("Clear selected nuclides")
+                        .show(ui)
+                        .clicked()
+                {
+                    clear_selected = true;
                 }
 
-                bar_split.show(ui);
+                let btn_label = if filter_menu_open { "×" } else { "+" };
+                let variant = if filters_active && !filter_menu_open {
+                    Variant::look(Emphasis::Soft, Tone::Accent)
+                } else {
+                    Variant::SECONDARY
+                };
+                if Button::new(btn_label)
+                    .variant(variant)
+                    .tooltip("Toggle nuclide filter menu")
+                    .show(ui)
+                    .clicked()
+                {
+                    toggle_filter_menu = true;
+                }
+
+                let resp = TextField::search("Search nuclides", Bind::bound(filter_text))
+                    .placeholder("Search nuclide, element, or keV...")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+                if resp.value().is_some() {
+                    search_changed = true;
+                }
             },
         );
 

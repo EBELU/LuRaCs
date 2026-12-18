@@ -200,6 +200,7 @@ fn collect_shape_findings(
 ) {
     let mut text_rects: Vec<egui::Rect> = Vec::new();
     let mut framed_boxes: Vec<(egui::Rect, String)> = Vec::new();
+    let mut bg_rects: Vec<(egui::Rect, egui::Rect)> = Vec::new();
     for clipped in shapes {
         let clip = clipped.clip_rect;
         visit_shape(
@@ -210,8 +211,47 @@ fn collect_shape_findings(
             fallback_panel,
             &mut text_rects,
             &mut framed_boxes,
+            &mut bg_rects,
             findings,
         );
+    }
+
+    // Check every interactive widget against any painted rect matching its outer
+    // bounds: if that rect extends past its own paint clip_rect, the widget's frame
+    // is being sliced off by a parent Split/UiBuilder clip_rect.
+    for w in widgets {
+        if matches!(w.panel.as_str(), "Spectrum" | "Spectrogram" | "Map" | "Shell") {
+            continue;
+        }
+        for &(r, clip) in &bg_rects {
+            if (r.left() - w.rect.left()).abs() <= 3.0
+                && (r.top() - w.rect.top()).abs() <= 3.0
+                && (r.width() - w.rect.width()).abs() <= 4.0
+                && (r.height() - w.rect.height()).abs() <= 4.0
+            {
+                let over_r = r.right() - clip.right();
+                let over_l = clip.left() - r.left();
+                let max_h_over = over_r.max(over_l);
+                if max_h_over > 1.5 {
+                    findings.push(Finding {
+                        scene: scene.to_owned(),
+                        panel: w.panel.clone(),
+                        metric: "PAINT_CLIPPED",
+                        detail: format!(
+                            "{:?} '{}' ({:.0}x{:.0}) sliced by parent clip_rect by {:.1}px",
+                            w.role,
+                            w.label,
+                            w.rect.width(),
+                            w.rect.height(),
+                            max_h_over
+                        ),
+                        actual_px: -max_h_over,
+                        threshold_px: 0.0,
+                    });
+                    break;
+                }
+            }
+        }
     }
 
     // Check for large bordered frames that contain zero painted text and zero interactive widgets
@@ -248,6 +288,7 @@ fn visit_shape(
     fallback_panel: &str,
     text_rects: &mut Vec<egui::Rect>,
     framed_boxes: &mut Vec<(egui::Rect, String)>,
+    bg_rects: &mut Vec<(egui::Rect, egui::Rect)>,
     findings: &mut Vec<Finding>,
 ) {
     match shape {
@@ -261,12 +302,14 @@ fn visit_shape(
                     fallback_panel,
                     text_rects,
                     framed_boxes,
+                    bg_rects,
                     findings,
                 );
             }
         }
         egui::Shape::Rect(rs) => {
             let r = rs.rect;
+            bg_rects.push((r, clip));
             if rs.stroke.width > 0.0 && r.width() >= 160.0 && r.height() >= 100.0 {
                 let (panel, _) = panel_for_rect(r, panel_rects, fallback_panel);
                 framed_boxes.push((r, panel));

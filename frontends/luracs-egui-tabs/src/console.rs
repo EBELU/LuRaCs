@@ -92,7 +92,6 @@ impl ConsoleTab {
         let metrics = UiMetrics::from_ui(ui);
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let input_h = metrics.row_h + metrics.gap.y;
-        let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
         let state_cell = std::cell::RefCell::new((&mut *self, &mut submitted));
 
         Split::vertical("console_tab_split")
@@ -120,75 +119,71 @@ impl ConsoleTab {
                 let mut enter_pressed = false;
                 let mut input_id: Option<egui::Id> = None;
 
-                Split::horizontal("console_input_split")
-                    .pane(SizeSpec::Fill { min: 80.0 }, ScrollMode::None, |ui| {
-                        let (tab, _) = &mut *state_cell.borrow_mut();
-                        let cmd_id = ui.make_persistent_id("console_command_input");
-                        let was_focused =
-                            craft_ui_contract::runtime::focus::is_focused(ui.ctx(), cmd_id);
-                        if was_focused && !tab.history.is_empty() {
-                            if ui.input_mut(|i| {
-                                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
-                            }) {
-                                tab.history_idx = tab.history_idx.saturating_sub(1);
-                                if let Some(cmd) = tab.history.get(tab.history_idx) {
-                                    tab.input = cmd.clone();
-                                    tab.caret = tab.input.len();
-                                }
-                            } else if ui.input_mut(|i| {
-                                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-                            }) {
-                                let len = tab.history.len();
-                                tab.history_idx = (tab.history_idx + 1).min(len);
-                                tab.input = tab
-                                    .history
-                                    .get(tab.history_idx)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                tab.caret = tab.input.len();
-                            }
-                        }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if Button::new("Enter")
+                        .variant(Variant::PRIMARY)
+                        .show(ui)
+                        .clicked()
+                    {
+                        enter_clicked = true;
+                    }
 
-                        let edit = TextField::new("Command", Bind::bound(&mut tab.input))
-                            .id(cmd_id)
-                            .placeholder("Enter command…")
-                            .mono()
-                            .submits()
-                            .tab_reports()
-                            .caret(Bind::bound(&mut tab.caret))
-                            .sizing(Sizing::FillWidth)
-                            .show(ui);
-                        let resp = &edit.response;
-                        input_id = Some(cmd_id);
-
-                        if edit.tab == Some(true) {
-                            let matches = tab.engine.complete(&tab.input, core);
-                            if matches.len() == 1 {
-                                tab.input = format!("{} ", matches[0]);
-                                tab.caret = tab.input.len();
-                            } else if matches.len() > 1 {
-                                let lcp = longest_common_prefix(&matches);
-                                if lcp.len() > tab.input.len() {
-                                    tab.input = lcp;
-                                    tab.caret = tab.input.len();
-                                }
-                                tab.output.push(matches.join("  "));
-                            }
-                        }
-
-                        enter_pressed = edit.submitted
-                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                    })
-                    .pane(SizeSpec::Fixed(button_w), ScrollMode::None, |ui| {
-                        if Button::new("Enter")
-                            .variant(Variant::PRIMARY)
-                            .show(ui)
-                            .clicked()
+                    let (tab, _) = &mut *state_cell.borrow_mut();
+                    let cmd_id = ui.make_persistent_id("console_command_input");
+                    let was_focused =
+                        craft_ui_contract::runtime::focus::is_focused(ui.ctx(), cmd_id);
+                    if was_focused && !tab.history.is_empty() {
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
                         {
-                            enter_clicked = true;
+                            tab.history_idx = tab.history_idx.saturating_sub(1);
+                            if let Some(cmd) = tab.history.get(tab.history_idx) {
+                                tab.input = cmd.clone();
+                                tab.caret = tab.input.len();
+                            }
+                        } else if ui.input_mut(|i| {
+                            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                        }) {
+                            let len = tab.history.len();
+                            tab.history_idx = (tab.history_idx + 1).min(len);
+                            tab.input = tab
+                                .history
+                                .get(tab.history_idx)
+                                .cloned()
+                                .unwrap_or_default();
+                            tab.caret = tab.input.len();
                         }
-                    })
-                    .show(ui);
+                    }
+
+                    let edit = TextField::new("Command", Bind::bound(&mut tab.input))
+                        .id(cmd_id)
+                        .placeholder("Enter command…")
+                        .mono()
+                        .submits()
+                        .tab_reports()
+                        .caret(Bind::bound(&mut tab.caret))
+                        .sizing(Sizing::FillWidth)
+                        .show(ui);
+                    let resp = &edit.response;
+                    input_id = Some(cmd_id);
+
+                    if edit.tab == Some(true) {
+                        let matches = tab.engine.complete(&tab.input, core);
+                        if matches.len() == 1 {
+                            tab.input = format!("{} ", matches[0]);
+                            tab.caret = tab.input.len();
+                        } else if matches.len() > 1 {
+                            let lcp = longest_common_prefix(&matches);
+                            if lcp.len() > tab.input.len() {
+                                tab.input = lcp;
+                                tab.caret = tab.input.len();
+                            }
+                            tab.output.push(matches.join("  "));
+                        }
+                    }
+
+                    enter_pressed = edit.submitted
+                        || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                });
 
                 let (tab, submitted_ref) = &mut *state_cell.borrow_mut();
                 if (enter_clicked || enter_pressed) && !tab.input.trim().is_empty() {
