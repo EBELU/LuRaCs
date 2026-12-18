@@ -438,10 +438,15 @@ impl<'a, T: Value + 'static> CraftSelect<'a, T> {
     pub fn show(self, ui: &mut Ui) -> Response {
         let before = self.value.clone();
         let enabled = ui.is_enabled();
+        let sizing = if self.width.is_some() {
+            Sizing::FillWidth
+        } else {
+            Sizing::Content
+        };
         let mut select =
             CraftPickerSelect::new(self.label, Bind::bound(self.value), &self.entries)
                 .id(ui.make_persistent_id(self.id_salt))
-                .sizing(Sizing::Content)
+                .sizing(sizing)
                 .enabled(enabled);
         if self.searchable {
             select = select.searchable();

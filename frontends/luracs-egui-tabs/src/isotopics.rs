@@ -36,7 +36,7 @@ const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
 const MAX_MANUAL_WINDOW: usize = 1001;
 /// Smallest / largest manual Savitzky-Golay window (both odd).
 const MIN_MANUAL_WINDOW: usize = 5;
-const ROW_HEIGHT: f32 = 26.0;
+const ROW_HEIGHT: f32 = 30.0;
 
 /// Allowed range of the sensitivity (σ) control.
 const SENSITIVITY_RANGE: std::ops::RangeInclusive<f64> = 2.5..=10.0;
@@ -1095,7 +1095,7 @@ impl IsotopicsTab {
     }
 
     fn render_info_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
-        if self.cached_info_id != self.selected_info {
+        if self.cached_info_id != self.selected_info || self.cached_info_text.is_empty() {
             self.cached_info_id = self.selected_info;
             self.cached_info_text = self.selected_info.map_or_else(
                 || "Click a nuclide to see its details.".into(),
@@ -1135,10 +1135,11 @@ impl IsotopicsTab {
 
     fn render_nuclide_list_pane(&mut self, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
         let metrics = UiMetrics::from_ui(ui);
-        let row_h = metrics.row_h.max(ROW_HEIGHT);
+        let list_row_h = (metrics.row_h + 6.0).max(ROW_HEIGHT);
+        let row_h = metrics.row_h.max(26.0);
         let filters_active = self.filter_options.is_active();
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-        let filter_btn_w = (row_h + tokens.size.pad_md).max(32.0);
+        let filter_btn_w = (row_h + tokens.size.pad_md + 4.0).max(36.0);
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
         let clear_btn_w = if has_selected {
             let font_id = egui::TextStyle::Button.resolve(ui.style());
@@ -1165,7 +1166,7 @@ impl IsotopicsTab {
         let mut clear_selected = false;
 
         let bar_resp = ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), row_h),
+            egui::vec2((ui.available_width() - 4.0).max(80.0), row_h),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
                 let filter_text = &mut self.filter;
@@ -1264,7 +1265,7 @@ impl IsotopicsTab {
         egui::ScrollArea::vertical()
             .id_salt("isotopics_nuclide_list")
             .auto_shrink([false, false])
-            .show_rows(ui, row_h, self.filtered_rows.len(), |ui, row_range| {
+            .show_rows(ui, list_row_h, self.filtered_rows.len(), |ui, row_range| {
                 for idx in row_range {
                     let row_idx = self.filtered_rows[idx];
                     let row = self.all_rows[row_idx].clone();
