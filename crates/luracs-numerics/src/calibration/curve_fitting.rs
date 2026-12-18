@@ -2,7 +2,7 @@
 //! powered by [`rslmfit`].
 
 use rslmfit::models::{BSpline, Exponential, LogPolynomial, PowerLaw};
-use rslmfit::{FitReport, Model, Prior, TrustRegionLm, Weights};
+use rslmfit::{FitReport, Model, Prior, SandwichKind, TrustRegionLm, Weights};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -15,6 +15,9 @@ pub struct CalibrationCurveFit {
     pub params: Vec<f64>,
     /// 1σ parameter standard errors matching [`Self::params`].
     pub param_errs: Vec<f64>,
+    /// Small-sample HC3 Huber–White heteroscedasticity-robust 1σ parameter standard errors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub robust_param_errs: Vec<f64>,
     /// Total weighted sum of squared residuals (`chi²`).
     pub chisq: f64,
     /// Coefficient of determination (`R²`).
@@ -28,6 +31,9 @@ pub struct CalibrationCurveFit {
     /// Optional pointwise confidence band evaluated on the caller's energy grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence_band: Option<ConfidenceBand>,
+    /// Optional pointwise prediction band (expected scatter of new observations) on the caller's energy grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prediction_band: Option<ConfidenceBand>,
 }
 
 /// Error returned by detector calibration curve fitting.
@@ -91,6 +97,10 @@ pub struct PSplineEfficiencyFit {
     pub r_squared: f64,
     /// Degrees of freedom of the fitted spline.
     pub dof: usize,
+    /// Effective degrees of freedom $\operatorname{tr}(\Sigma_{\phi,\text{unscaled}} J_{\text{data}}^T J_{\text{data}})$
+    /// under smoothness regularization (strictly less than `coeffs.len()` when `smoothing_lambda > 0`).
+    #[serde(default)]
+    pub effective_dof: f64,
 }
 
 fn compute_band(
@@ -109,6 +119,48 @@ fn compute_band(
     } else {
         None
     }
+}
+
+fn compute_prediction_band(
+    report: &FitReport<f64>,
+    band_grid: Option<&[f64]>,
+    confidence: f64,
+) -> Option<ConfidenceBand> {
+    let xs = band_grid.filter(|g| !g.is_empty())?;
+    let (lower, upper) = report.eval_prediction_band(xs, confidence).ok()?;
+    if lower.iter().all(|v| v.is_finite()) && upper.iter().all(|v| v.is_finite()) {
+        Some(ConfidenceBand {
+            x: xs.to_vec(),
+            lower,
+            upper,
+        })
+    } else {
+        None
+    }
+}
+
+fn compute_hc3_stderrs(
+    report: &FitReport<f64>,
+    x: &[f64],
+    y: &[f64],
+    weights: &Weights,
+    param_names: &[&str],
+) -> Vec<f64> {
+    let Ok(cov_hc3) =
+        report.sandwich_covariance_hc(x, y, weights, report.loss(), SandwichKind::Hc3)
+    else {
+        return Vec::new();
+    };
+    param_names
+        .iter()
+        .map(|name| {
+            report
+                .param_names
+                .iter()
+                .position(|p| p == name)
+                .map_or(0.0, |idx| cov_hc3[(idx, idx)].max(0.0).sqrt())
+        })
+        .collect()
 }
 
 /// Fits an intrinsic efficiency calibration curve for `signature`.
@@ -202,7 +254,7 @@ pub fn fit_efficiency_curve_with_band(
 
             let rep = model
                 .fit(&params, energies_kev, efficiencies)
-                .weights(weights)
+                .weights(weights.clone())
                 .solver(TrustRegionLm::default().with_max_iter(200))
                 .run()?;
 
@@ -212,18 +264,25 @@ pub fn fit_efficiency_curve_with_band(
             let fitted_errs: Vec<f64> = (0..4)
                 .map(|k| rep.stderr(comp.coeff(k)).unwrap_or(0.0))
                 .collect();
+            let coeff_ids: Vec<_> = (0..4).map(|k| comp.coeff(k)).collect();
+            let coeff_refs: Vec<&str> = coeff_ids.iter().map(|id| id.as_str()).collect();
+            let robust_param_errs =
+                compute_hc3_stderrs(&rep, energies_kev, efficiencies, &weights, &coeff_refs);
 
             let confidence_band = compute_band(&rep, band_grid, confidence);
+            let prediction_band = compute_prediction_band(&rep, band_grid, confidence);
 
             Ok(CalibrationCurveFit {
                 params: fitted_params,
                 param_errs: fitted_errs,
+                robust_param_errs,
                 chisq: rep.chisq,
                 r_squared: rep.r_squared,
                 reduced_chisq: rep.reduced_chisq,
                 p_value: rep.p_value,
                 dof: rep.dof,
                 confidence_band,
+                prediction_band,
             })
         }
         EfficiencySignature::ExpAtten => {
@@ -238,11 +297,19 @@ pub fn fit_efficiency_curve_with_band(
 
             let rep = model
                 .fit(&params, energies_kev, efficiencies)
-                .weights(weights)
+                .weights(weights.clone())
                 .solver(TrustRegionLm::default().with_max_iter(200))
                 .run()?;
 
+            let robust_param_errs = compute_hc3_stderrs(
+                &rep,
+                energies_kev,
+                efficiencies,
+                &weights,
+                &[comp.amplitude().as_str(), comp.decay().as_str()],
+            );
             let confidence_band = compute_band(&rep, band_grid, confidence);
+            let prediction_band = compute_prediction_band(&rep, band_grid, confidence);
 
             Ok(CalibrationCurveFit {
                 params: vec![
@@ -253,12 +320,14 @@ pub fn fit_efficiency_curve_with_band(
                     rep.stderr(comp.amplitude()).unwrap_or(0.0),
                     rep.stderr(comp.decay()).unwrap_or(0.0),
                 ],
+                robust_param_errs,
                 chisq: rep.chisq,
                 r_squared: rep.r_squared,
                 reduced_chisq: rep.reduced_chisq,
                 p_value: rep.p_value,
                 dof: rep.dof,
                 confidence_band,
+                prediction_band,
             })
         }
     }
@@ -322,9 +391,14 @@ pub fn fit_efficiency_pspline(
         return Err(CalibrationFitError::InvalidData);
     }
 
-    // INVARIANT: A cubic B-spline requires at least 4 basis functions and cannot exceed
-    // the data count without becoming under-determined; capping at 12 prevents oscillation.
-    let k = n_basis.clamp(4, n.min(12));
+    // INVARIANT: A cubic B-spline requires at least 4 basis functions. When smoothness
+    // regularization is active (`smoothing_lambda > 0`), `rslmfit 0.3` supports dense
+    // P-splines with `k > n` via augmented QR/SVD; without regularization `k <= n`.
+    let k = if smoothing_lambda > 0.0 {
+        n_basis.clamp(4, 16)
+    } else {
+        n_basis.clamp(4, n.min(12))
+    };
     let spline = BSpline::cubic_uniform("ps_", x_min, x_max, k)?;
     let model = Model::from(spline.clone());
     let mut params = model.make_params()?;
@@ -367,10 +441,30 @@ pub fn fit_efficiency_pspline(
         rep.eval(&eval_ln_e)?.into_iter().map(f64::exp).collect()
     };
 
-    let confidence_band = if !eval_ln_e.is_empty() && rep.dof > 0 {
-        rep.eval_confidence_band(&eval_ln_e, confidence)
-            .ok()
-            .filter(|(lo, hi)| lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()))
+    let has_band_dof = rep.dof > 0
+        || (smoothing_lambda > 0.0 && (n as f64) > rep.effective_dof + 0.5);
+    let confidence_band = if !eval_ln_e.is_empty() && has_band_dof {
+        let band = if rep.dof > 0 {
+            rep.eval_confidence_band(&eval_ln_e, confidence).ok()
+        } else {
+            // For penalized k >= N splines where raw dof == 0, compute the exact two-sided
+            // normal critical value via Newton inversion of `rslmfit::special::erf`.
+            let target = confidence.clamp(1e-6, 1.0 - 1e-12);
+            let mut z = 1.959_963_984_540_054_f64;
+            let inv_sqrt_2 = std::f64::consts::FRAC_1_SQRT_2;
+            let two_over_sqrt_pi = std::f64::consts::FRAC_2_SQRT_PI;
+            for _ in 0..8 {
+                let u = z * inv_sqrt_2;
+                let f = rslmfit::special::erf(u) - target;
+                let df = two_over_sqrt_pi * (-u * u).exp() * inv_sqrt_2;
+                if df <= 1e-30 {
+                    break;
+                }
+                z = (z - f / df).max(0.0);
+            }
+            rep.eval_uncertainty_band(&eval_ln_e, z).ok()
+        };
+        band.filter(|(lo, hi)| lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()))
             .map(|(lo, hi)| ConfidenceBand {
                 x: eval_energies.to_vec(),
                 lower: lo.into_iter().map(f64::exp).collect(),
@@ -389,6 +483,7 @@ pub fn fit_efficiency_pspline(
         chisq: rep.chisq,
         r_squared: rep.r_squared,
         dof: rep.dof,
+        effective_dof: rep.effective_dof,
     })
 }
 
@@ -480,21 +575,31 @@ pub fn fit_resolution_curve_with_band(
 
             let rep = model
                 .fit(&params, energies_kev, resolutions)
-                .weights(weights)
+                .weights(weights.clone())
                 .solver(TrustRegionLm::default().with_max_iter(200))
                 .run()?;
 
+            let robust_param_errs = compute_hc3_stderrs(
+                &rep,
+                energies_kev,
+                resolutions,
+                &weights,
+                &[pw.amplitude().as_str()],
+            );
             let confidence_band = compute_band(&rep, band_grid, confidence);
+            let prediction_band = compute_prediction_band(&rep, band_grid, confidence);
 
             Ok(CalibrationCurveFit {
                 params: vec![rep.value(pw.amplitude()).unwrap_or(0.0)],
                 param_errs: vec![rep.stderr(pw.amplitude()).unwrap_or(0.0)],
+                robust_param_errs,
                 chisq: rep.chisq,
                 r_squared: rep.r_squared,
                 reduced_chisq: rep.reduced_chisq,
                 p_value: rep.p_value,
                 dof: rep.dof,
                 confidence_band,
+                prediction_band,
             })
         }
     }
@@ -620,5 +725,54 @@ mod tests {
         assert!((fit.params[0] - k_true).abs() < 1e-9);
         assert!((fit.r_squared - 1.0).abs() < 1e-9);
         assert_eq!(fit.dof, 3);
+    }
+
+    #[test]
+    fn rslmfit_03_pspline_edf_overparameterized_prediction_band_and_hc3() {
+        // 1. Dense P-spline with k = 12 basis functions on N = 8 calibration points (k > N)
+        let energies = [45.0_f64, 60.0, 81.0, 122.0, 244.0, 344.0, 661.7, 1332.5];
+        let effs: Vec<f64> = energies
+            .iter()
+            .map(|&e| {
+                let atten = 1.0 - (-((e / 75.0).powi(2))).exp();
+                0.08 * atten * (e / 100.0).powf(-0.75)
+            })
+            .collect();
+        let grid = [60.0, 122.0, 661.7, 1332.5];
+
+        let ps = fit_efficiency_pspline(&energies, &effs, None, &grid, 12, 2.0, 0.95).unwrap();
+        assert_eq!(ps.coeffs.len(), 12);
+        assert!(
+            ps.effective_dof > 1.0 && ps.effective_dof < (energies.len() as f64),
+            "expected 1 < effective_dof < N ({}), got {}",
+            energies.len(),
+            ps.effective_dof
+        );
+        assert!(ps.confidence_band.is_some());
+
+        // 2. Prediction band & HC3 robust SEs on noisy resolution curve
+        let res_e = [100.0_f64, 250.0, 500.0, 800.0, 1173.2, 1332.5];
+        let res_y: Vec<f64> = res_e
+            .iter()
+            .enumerate()
+            .map(|(i, &e)| 1.8 / e.sqrt() + if i % 2 == 0 { 0.004 } else { -0.004 })
+            .collect();
+        let res_fit = fit_resolution_curve_with_band(
+            ResolutionSignature::KOverSqrtE,
+            &res_e,
+            &res_y,
+            None,
+            Some(&res_e),
+            0.95,
+        )
+        .unwrap();
+        assert_eq!(res_fit.robust_param_errs.len(), 1);
+        assert!(res_fit.robust_param_errs[0].is_finite() && res_fit.robust_param_errs[0] > 0.0);
+        let cb = res_fit.confidence_band.as_ref().unwrap();
+        let pb = res_fit.prediction_band.as_ref().unwrap();
+        for i in 0..res_e.len() {
+            assert!(pb.upper[i] >= cb.upper[i]);
+            assert!(pb.lower[i] <= cb.lower[i]);
+        }
     }
 }

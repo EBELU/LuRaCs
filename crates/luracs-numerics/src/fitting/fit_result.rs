@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use rslmfit::Component;
-use rslmfit::models::{Bortel, ErfcStep, Gaussian};
+use rslmfit::models::{Bortel, CrystalBall, ErfcStep, Gaussian, Voigt};
 use serde::{Deserialize, Serialize};
 
 use crate::helpers::polyval;
@@ -117,6 +117,21 @@ pub struct FitQuality {
     /// Low values flag systematic structure such as an unresolved doublet or mis-specified continuum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_p_value: Option<f64>,
+    /// Number of outer solver iterations performed by `rslmfit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<usize>,
+    /// Exact derived full width at half maximum from `rslmfit` (accounts for tail/Lorentzian broadening).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived_fwhm: Option<f64>,
+    /// Delta-method 1σ uncertainty on [`Self::derived_fwhm`] using the full peak covariance matrix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived_fwhm_err: Option<f64>,
+    /// Exact peak apex (mode) from `rslmfit` (equals `center` for symmetric peaks; shifted for Bortel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived_mode: Option<f64>,
+    /// Delta-method 1σ uncertainty on [`Self::derived_mode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived_mode_err: Option<f64>,
 }
 
 /// Peak profile family used by [`super::gaussian_fitter::fit_roi_peaks`].
@@ -128,6 +143,10 @@ pub enum FitType {
     Gaussian,
     /// Bortel skewed Gaussian peak with low-energy exponential tail (`[area, center, sigma, tau]`).
     SkewedGaussian,
+    /// Voigt profile (convolution of Gaussian and Lorentzian: `[amplitude, center, sigma, gamma]`).
+    Voigt,
+    /// Crystal Ball profile (Gaussian core + smooth C¹ power-law left tail: `[amplitude, center, sigma, alpha, n]`).
+    CrystalBall,
 }
 
 /// Typed fitted peak parameters and 1σ uncertainties.
@@ -166,6 +185,48 @@ pub enum PeakShape {
         tau: f64,
         /// 1σ uncertainty on [`tau`](Self::SkewedGaussian::tau).
         tau_err: f64,
+    },
+    /// Voigt profile (exact Faddeeva convolution of Gaussian `sigma` and Lorentzian `gamma`).
+    Voigt {
+        /// Integrated area / amplitude scale parameter.
+        amplitude: f64,
+        /// 1σ uncertainty on [`amplitude`](Self::Voigt::amplitude).
+        amplitude_err: f64,
+        /// Peak center (`keV` or channel).
+        center: f64,
+        /// 1σ uncertainty on [`center`](Self::Voigt::center).
+        center_err: f64,
+        /// Gaussian standard deviation (`keV` or channel).
+        sigma: f64,
+        /// 1σ uncertainty on [`sigma`](Self::Voigt::sigma).
+        sigma_err: f64,
+        /// Lorentzian half-width at half-maximum (`keV` or channel).
+        gamma: f64,
+        /// 1σ uncertainty on [`gamma`](Self::Voigt::gamma).
+        gamma_err: f64,
+    },
+    /// Crystal Ball profile (Gaussian core with smooth C¹ power-law low-energy tail).
+    CrystalBall {
+        /// Peak amplitude at `center` (counts).
+        amplitude: f64,
+        /// 1σ uncertainty on [`amplitude`](Self::CrystalBall::amplitude).
+        amplitude_err: f64,
+        /// Gaussian core center (`keV` or channel).
+        center: f64,
+        /// 1σ uncertainty on [`center`](Self::CrystalBall::center).
+        center_err: f64,
+        /// Gaussian core standard deviation (`keV` or channel).
+        sigma: f64,
+        /// 1σ uncertainty on [`sigma`](Self::CrystalBall::sigma).
+        sigma_err: f64,
+        /// Left-tail transition threshold `alpha > 0` (in units of `sigma`).
+        alpha: f64,
+        /// 1σ uncertainty on [`alpha`](Self::CrystalBall::alpha).
+        alpha_err: f64,
+        /// Power-law tail exponent `n > 1`.
+        n: f64,
+        /// 1σ uncertainty on [`n`](Self::CrystalBall::n).
+        n_err: f64,
     },
 }
 
@@ -294,10 +355,12 @@ impl ContinuumShape {
 }
 
 impl Fit {
-    /// Returns the peak amplitude (for [`PeakShape::Gaussian`]) or area (for [`PeakShape::SkewedGaussian`]).
+    /// Returns the peak amplitude (Gaussian/Voigt/CrystalBall) or area (SkewedGaussian).
     pub const fn a(&self) -> f64 {
         match self.peak {
-            PeakShape::Gaussian { amplitude, .. } => amplitude,
+            PeakShape::Gaussian { amplitude, .. }
+            | PeakShape::Voigt { amplitude, .. }
+            | PeakShape::CrystalBall { amplitude, .. } => amplitude,
             PeakShape::SkewedGaussian { area, .. } => area,
         }
     }
@@ -305,7 +368,9 @@ impl Fit {
     /// Returns the 1σ uncertainty on [`Self::a`].
     pub const fn a_err(&self) -> f64 {
         match self.peak {
-            PeakShape::Gaussian { amplitude_err, .. } => amplitude_err,
+            PeakShape::Gaussian { amplitude_err, .. }
+            | PeakShape::Voigt { amplitude_err, .. }
+            | PeakShape::CrystalBall { amplitude_err, .. } => amplitude_err,
             PeakShape::SkewedGaussian { area_err, .. } => area_err,
         }
     }
@@ -320,20 +385,47 @@ impl Fit {
         self.peak.eval(x)
     }
 
-    /// Returns the Gaussian FWHM (`2 * sqrt(2 * ln 2) * sigma`).
+    /// Returns the peak FWHM (exact derived Bortel/Voigt/CrystalBall FWHM when available,
+    /// falling back to `2 * sqrt(2 * ln 2) * sigma` for Gaussian peaks).
     pub fn fwhm(&self) -> f64 {
-        FWHM_PER_SIGMA * self.sigma()
+        self.quality
+            .derived_fwhm
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or_else(|| self.peak.fwhm())
     }
 
-    /// Returns the 1σ uncertainty on [`Self::fwhm`].
+    /// Returns the 1σ uncertainty on [`Self::fwhm`] (exact delta-method SE when fitted).
     pub fn fwhm_err(&self) -> f64 {
-        FWHM_PER_SIGMA * self.sigma_err()
+        self.quality
+            .derived_fwhm_err
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or_else(|| self.peak.fwhm_err())
+    }
+
+    /// Returns the exact peak apex (mode): equals [`Self::mu`] for symmetric peaks and the
+    /// shifted Bortel mode for [`PeakShape::SkewedGaussian`].
+    pub fn mode(&self) -> f64 {
+        self.quality
+            .derived_mode
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| self.peak.mode())
+    }
+
+    /// Returns the 1σ uncertainty on [`Self::mode`].
+    pub fn mode_err(&self) -> f64 {
+        self.quality
+            .derived_mode_err
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or_else(|| self.mu_err())
     }
 
     /// Returns the peak centroid `mu`.
     pub const fn mu(&self) -> f64 {
         match self.peak {
-            PeakShape::Gaussian { center, .. } | PeakShape::SkewedGaussian { center, .. } => center,
+            PeakShape::Gaussian { center, .. }
+            | PeakShape::SkewedGaussian { center, .. }
+            | PeakShape::Voigt { center, .. }
+            | PeakShape::CrystalBall { center, .. } => center,
         }
     }
 
@@ -341,39 +433,69 @@ impl Fit {
     pub const fn mu_err(&self) -> f64 {
         match self.peak {
             PeakShape::Gaussian { center_err, .. }
-            | PeakShape::SkewedGaussian { center_err, .. } => center_err,
+            | PeakShape::SkewedGaussian { center_err, .. }
+            | PeakShape::Voigt { center_err, .. }
+            | PeakShape::CrystalBall { center_err, .. } => center_err,
         }
     }
 
-    /// Returns the Gaussian standard deviation `sigma`.
+    /// Returns the Gaussian core standard deviation `sigma`.
     pub const fn sigma(&self) -> f64 {
         match self.peak {
-            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
+            PeakShape::Gaussian { sigma, .. }
+            | PeakShape::SkewedGaussian { sigma, .. }
+            | PeakShape::Voigt { sigma, .. }
+            | PeakShape::CrystalBall { sigma, .. } => sigma,
         }
     }
 
     /// Returns the 1σ uncertainty on [`Self::sigma`].
     pub const fn sigma_err(&self) -> f64 {
         match self.peak {
-            PeakShape::Gaussian { sigma_err, .. } | PeakShape::SkewedGaussian { sigma_err, .. } => {
-                sigma_err
-            }
+            PeakShape::Gaussian { sigma_err, .. }
+            | PeakShape::SkewedGaussian { sigma_err, .. }
+            | PeakShape::Voigt { sigma_err, .. }
+            | PeakShape::CrystalBall { sigma_err, .. } => sigma_err,
         }
     }
 
     /// Returns the Bortel low-energy tail parameter `tau`, if this peak is skewed.
     pub const fn tau(&self) -> Option<f64> {
         match self.peak {
-            PeakShape::Gaussian { .. } => None,
             PeakShape::SkewedGaussian { tau, .. } => Some(tau),
+            PeakShape::Gaussian { .. }
+            | PeakShape::Voigt { .. }
+            | PeakShape::CrystalBall { .. } => None,
         }
     }
 
     /// Returns the 1σ uncertainty on [`Self::tau`], if this peak is skewed.
     pub const fn tau_err(&self) -> Option<f64> {
         match self.peak {
-            PeakShape::Gaussian { .. } => None,
             PeakShape::SkewedGaussian { tau_err, .. } => Some(tau_err),
+            PeakShape::Gaussian { .. }
+            | PeakShape::Voigt { .. }
+            | PeakShape::CrystalBall { .. } => None,
+        }
+    }
+
+    /// Returns the Lorentzian half-width `gamma`, if this peak is a [`PeakShape::Voigt`].
+    pub const fn gamma(&self) -> Option<f64> {
+        match self.peak {
+            PeakShape::Voigt { gamma, .. } => Some(gamma),
+            PeakShape::Gaussian { .. }
+            | PeakShape::SkewedGaussian { .. }
+            | PeakShape::CrystalBall { .. } => None,
+        }
+    }
+
+    /// Returns the 1σ uncertainty on [`Self::gamma`], if this peak is a [`PeakShape::Voigt`].
+    pub const fn gamma_err(&self) -> Option<f64> {
+        match self.peak {
+            PeakShape::Voigt { gamma_err, .. } => Some(gamma_err),
+            PeakShape::Gaussian { .. }
+            | PeakShape::SkewedGaussian { .. }
+            | PeakShape::CrystalBall { .. } => None,
         }
     }
 }
@@ -386,6 +508,8 @@ impl FromStr for FitType {
             "None" => Ok(Self::None),
             "Gaussian" => Ok(Self::Gaussian),
             "SkewedGaussian" | "Bortel" => Ok(Self::SkewedGaussian),
+            "Voigt" => Ok(Self::Voigt),
+            "CrystalBall" | "Crystal_Ball" => Ok(Self::CrystalBall),
             _ => Err(format!("unknown FitType: {s}")),
         }
     }
@@ -425,9 +549,145 @@ impl PeakShape {
             } => {
                 Bortel::new("b_").eval_into(x, &[area, center, sigma, tau], &mut buf);
             }
+            Self::Voigt {
+                amplitude,
+                center,
+                sigma,
+                gamma,
+                ..
+            } => {
+                Voigt::new("v_").eval_into(x, &[amplitude, center, sigma, gamma], &mut buf);
+            }
+            Self::CrystalBall {
+                amplitude,
+                center,
+                sigma,
+                alpha,
+                n,
+                ..
+            } => {
+                CrystalBall::new("cb_").eval_into(x, &[amplitude, center, sigma, alpha, n], &mut buf);
+            }
         }
         for (dst, src) in out.iter_mut().zip(buf.iter()) {
             *dst += *src;
+        }
+    }
+
+    /// Computes the exact full width at half maximum (FWHM) for this peak profile.
+    pub fn fwhm(&self) -> f64 {
+        match *self {
+            Self::Gaussian { sigma, .. } => FWHM_PER_SIGMA * sigma,
+            Self::SkewedGaussian {
+                area,
+                center,
+                sigma,
+                tau,
+                ..
+            } => {
+                let comp = Bortel::new("b_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma, |d| (d.eval)(&[area, center, sigma, tau]))
+            }
+            Self::Voigt {
+                amplitude,
+                center,
+                sigma,
+                gamma,
+                ..
+            } => {
+                let comp = Voigt::new("v_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma, |d| {
+                        (d.eval)(&[amplitude, center, sigma, gamma])
+                    })
+            }
+            Self::CrystalBall { sigma, alpha, n, .. } => {
+                // Right half-width is always Gaussian: sqrt(2 ln 2) * sigma.
+                let half_g = 0.5 * FWHM_PER_SIGMA;
+                let left_z = if alpha >= half_g {
+                    half_g
+                } else {
+                    // Solve c * (b - z)^(-n) = 0.5 => b - z = (2 c)^(1/n)
+                    let n_over_a = n / alpha;
+                    let c = n_over_a.powf(n) * (-0.5 * alpha * alpha).exp();
+                    let b = n_over_a - alpha;
+                    ((2.0 * c).powf(1.0 / n) - b).max(half_g)
+                };
+                (half_g + left_z) * sigma
+            }
+        }
+    }
+
+    /// Computes a first-order 1σ uncertainty estimate on [`Self::fwhm`] from marginal parameter
+    /// errors (used when full covariance delta-method `FitQuality::derived_fwhm_err` is absent).
+    pub fn fwhm_err(&self) -> f64 {
+        match *self {
+            Self::Gaussian { sigma_err, .. } | Self::CrystalBall { sigma_err, .. } => {
+                FWHM_PER_SIGMA * sigma_err
+            }
+            Self::SkewedGaussian {
+                area,
+                center,
+                sigma,
+                sigma_err,
+                tau,
+                tau_err,
+                ..
+            } => {
+                let comp = Bortel::new("b_");
+                if let Some(d) = comp.derived_specs().iter().find(|d| d.name == "fwhm") {
+                    let mut g = [0.0; 4];
+                    (d.grad)(&[area, center, sigma, tau], &mut g);
+                    (g[2] * sigma_err).hypot(g[3] * tau_err)
+                } else {
+                    FWHM_PER_SIGMA * sigma_err
+                }
+            }
+            Self::Voigt {
+                amplitude,
+                center,
+                sigma,
+                sigma_err,
+                gamma,
+                gamma_err,
+                ..
+            } => {
+                let comp = Voigt::new("v_");
+                if let Some(d) = comp.derived_specs().iter().find(|d| d.name == "fwhm") {
+                    let mut g = [0.0; 4];
+                    (d.grad)(&[amplitude, center, sigma, gamma], &mut g);
+                    (g[2] * sigma_err).hypot(g[3] * gamma_err)
+                } else {
+                    FWHM_PER_SIGMA * sigma_err
+                }
+            }
+        }
+    }
+
+    /// Computes the exact peak apex (mode) coordinate.
+    pub fn mode(&self) -> f64 {
+        match *self {
+            Self::Gaussian { center, .. }
+            | Self::Voigt { center, .. }
+            | Self::CrystalBall { center, .. } => center,
+            Self::SkewedGaussian {
+                area,
+                center,
+                sigma,
+                tau,
+                ..
+            } => {
+                let comp = Bortel::new("b_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "mode")
+                    .map_or(center, |d| (d.eval)(&[area, center, sigma, tau]))
+            }
         }
     }
 
@@ -436,6 +696,8 @@ impl PeakShape {
         match self {
             Self::Gaussian { .. } => FitType::Gaussian,
             Self::SkewedGaussian { .. } => FitType::SkewedGaussian,
+            Self::Voigt { .. } => FitType::Voigt,
+            Self::CrystalBall { .. } => FitType::CrystalBall,
         }
     }
 
@@ -454,7 +716,35 @@ impl PeakShape {
                     tau_err: errs[3],
                 })
             }
-            FitType::Gaussian | FitType::SkewedGaussian | FitType::None
+            FitType::Voigt if params.len() >= 4 && errs.len() >= 4 => Some(Self::Voigt {
+                amplitude: params[0],
+                amplitude_err: errs[0],
+                center: params[1],
+                center_err: errs[1],
+                sigma: params[2],
+                sigma_err: errs[2],
+                gamma: params[3],
+                gamma_err: errs[3],
+            }),
+            FitType::CrystalBall if params.len() >= 5 && errs.len() >= 5 => {
+                Some(Self::CrystalBall {
+                    amplitude: params[0],
+                    amplitude_err: errs[0],
+                    center: params[1],
+                    center_err: errs[1],
+                    sigma: params[2],
+                    sigma_err: errs[2],
+                    alpha: params[3],
+                    alpha_err: errs[3],
+                    n: params[4],
+                    n_err: errs[4],
+                })
+            }
+            FitType::Gaussian
+            | FitType::SkewedGaussian
+            | FitType::Voigt
+            | FitType::CrystalBall
+            | FitType::None
                 if params.len() >= 3 && errs.len() >= 3 =>
             {
                 Some(Self::Gaussian {
@@ -496,6 +786,34 @@ impl PeakShape {
             } => (
                 vec![area, center, sigma, tau],
                 vec![area_err, center_err, sigma_err, tau_err],
+            ),
+            Self::Voigt {
+                amplitude,
+                amplitude_err,
+                center,
+                center_err,
+                sigma,
+                sigma_err,
+                gamma,
+                gamma_err,
+            } => (
+                vec![amplitude, center, sigma, gamma],
+                vec![amplitude_err, center_err, sigma_err, gamma_err],
+            ),
+            Self::CrystalBall {
+                amplitude,
+                amplitude_err,
+                center,
+                center_err,
+                sigma,
+                sigma_err,
+                alpha,
+                alpha_err,
+                n,
+                n_err,
+            } => (
+                vec![amplitude, center, sigma, alpha, n],
+                vec![amplitude_err, center_err, sigma_err, alpha_err, n_err],
             ),
         }
     }
@@ -661,7 +979,9 @@ mod tests {
         assert_eq!(skewed_fit.a_err(), 20.0);
         assert_eq!(skewed_fit.mu_err(), 0.15);
         assert_eq!(skewed_fit.sigma_err(), 0.05);
-        assert!(FWHM_PER_SIGMA.mul_add(-0.05, skewed_fit.fwhm_err()).abs() < 1e-12);
+        assert!(skewed_fit.fwhm() > FWHM_PER_SIGMA * skewed_fit.sigma());
+        assert!(skewed_fit.fwhm_err().is_finite() && skewed_fit.fwhm_err() > 0.0);
+        assert!(skewed_fit.mode() < skewed_fit.mu());
         assert_eq!(skewed_fit.tau(), Some(0.8));
         assert_eq!(skewed_fit.tau_err(), Some(0.1));
         assert_eq!(fit.tau_err(), None);

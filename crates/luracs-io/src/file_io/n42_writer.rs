@@ -103,6 +103,8 @@ fn fit_type_str(t: FitType) -> String {
     match t {
         FitType::Gaussian => "Gaussian".into(),
         FitType::SkewedGaussian => "SkewedGaussian".into(),
+        FitType::Voigt => "Voigt".into(),
+        FitType::CrystalBall => "CrystalBall".into(),
         FitType::None => "None".into(),
     }
 }

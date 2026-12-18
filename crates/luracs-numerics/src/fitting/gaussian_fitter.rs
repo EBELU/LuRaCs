@@ -9,11 +9,14 @@
 //!   optimizes `Peaks + Continuum` jointly for exact peak–background covariance)
 //!   and [`ContinuumMode::FlankLocked`] (flank-locked continuum with propagated covariance).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use nalgebra::{DMatrix, DVector};
-use rslmfit::models::{Bortel, ErfcStep, Gaussian, Polynomial, Quadratic};
+use rslmfit::models::{Bortel, CrystalBall, ErfcStep, Gaussian, Polynomial, Quadratic, Voigt};
 use rslmfit::{
-    Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher, Prior, Tie,
-    Trf, TrustRegionLm, Weights,
+    CallbackAction, Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher,
+    Prior, TerminationReason, Tie, Trf, TrustRegionLm, Weights,
 };
 use thiserror::Error;
 
@@ -62,6 +65,10 @@ pub enum FitError {
     /// Caller provided an empty peak-bounds slice.
     #[error("empty bounds")]
     EmptyBounds,
+
+    /// Fit was cancelled early via a cooperative cancellation flag.
+    #[error("fit cancelled")]
+    Cancelled,
 }
 
 /// Convenience `Result` alias for [`FitError`].
@@ -96,6 +103,8 @@ pub struct PeakFitOptions {
 enum PeakHandle {
     Gaussian(Gaussian),
     Bortel(Bortel),
+    Voigt(Voigt),
+    CrystalBall(CrystalBall),
 }
 
 /// Converged ROI peak-fit results returned by [`fit_roi_peaks`].
@@ -105,6 +114,8 @@ pub struct RoiFitOutcome {
     pub fits: Vec<Fit>,
     /// Indicates whether the nonlinear solver converged to a physically valid solution.
     pub converged: bool,
+    /// Per-iteration objective cost history recorded by `TrustRegionLm` (empty for other solvers).
+    pub cost_history: Vec<f64>,
 }
 
 /// Input data and configuration for fitting one or more peaks within a shared ROI.
@@ -158,7 +169,8 @@ fn evaluate_fitted_peaks(
     step_val: Option<f64>,
     bkg_est_channels: usize,
     region_bounds: (f64, f64),
-    quality: FitQuality,
+    base_quality: FitQuality,
+    per_peak_derived: &[(Option<f64>, Option<f64>, Option<f64>, Option<f64>)],
 ) -> Vec<Fit> {
     let (region_min, region_max) = region_bounds;
     let n_peaks = peak_flat.len() / peak_arity;
@@ -203,6 +215,28 @@ fn evaluate_fitted_peaks(
                 tau: peak_slice[3],
                 tau_err: errs[3],
             },
+            FitType::Voigt => PeakShape::Voigt {
+                amplitude: peak_slice[0],
+                amplitude_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+                gamma: peak_slice[3],
+                gamma_err: errs[3],
+            },
+            FitType::CrystalBall => PeakShape::CrystalBall {
+                amplitude: peak_slice[0],
+                amplitude_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+                alpha: peak_slice[3],
+                alpha_err: errs[3],
+                n: peak_slice[4],
+                n_err: errs[4],
+            },
             FitType::Gaussian | FitType::None => PeakShape::Gaussian {
                 amplitude: peak_slice[0],
                 amplitude_err: errs[0],
@@ -238,6 +272,26 @@ fn evaluate_fitted_peaks(
                 bortel.eval_and_jacobian_into(x_region, peak_slice, &mut vals_buf, &mut jac_buf);
                 let m = x_region.len();
                 for k in 0..4 {
+                    grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
+                }
+            }
+            FitType::Voigt => {
+                let mut vals_buf = vec![0.0; x_region.len()];
+                let mut jac_buf = vec![0.0; x_region.len() * 4];
+                let voigt = Voigt::new("v_");
+                voigt.eval_and_jacobian_into(x_region, peak_slice, &mut vals_buf, &mut jac_buf);
+                let m = x_region.len();
+                for k in 0..4 {
+                    grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
+                }
+            }
+            FitType::CrystalBall => {
+                let mut vals_buf = vec![0.0; x_region.len()];
+                let mut jac_buf = vec![0.0; x_region.len() * 5];
+                let cb = CrystalBall::new("cb_");
+                cb.eval_and_jacobian_into(x_region, peak_slice, &mut vals_buf, &mut jac_buf);
+                let m = x_region.len();
+                for k in 0..5 {
                     grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
                 }
             }
@@ -288,6 +342,14 @@ fn evaluate_fitted_peaks(
 
         let n_uncert = (n_var_stat + b_var).max(0.0).sqrt();
         let g_err = g_var.max(0.0).sqrt();
+
+        let (derived_fwhm, derived_fwhm_err, derived_mode, derived_mode_err) =
+            per_peak_derived.get(i).copied().unwrap_or((None, None, None, None));
+        let mut quality = base_quality;
+        quality.derived_fwhm = derived_fwhm;
+        quality.derived_fwhm_err = derived_fwhm_err;
+        quality.derived_mode = derived_mode;
+        quality.derived_mode_err = derived_mode_err;
 
         results.push(Fit {
             region_lower: Some(region_min),
@@ -417,6 +479,20 @@ fn fit_and_subtract_background(
 /// - Returns [`FitError::NonPhysical`] if both the primary and bounded-retry fits
 ///   fail to converge or violate physical parameter/covariance checks.
 pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
+    fit_roi_peaks_cancellable(req, None)
+}
+
+/// Fits one or more gamma-ray peaks within a shared ROI with optional cooperative cancellation.
+///
+/// When `cancel` is `Some(flag)` and becomes `true` during optimization, `TrustRegionLm` stops
+/// early via `rslmfit::CallbackAction::Stop` and this function returns [`FitError::Cancelled`].
+pub fn fit_roi_peaks_cancellable(
+    req: &RoiFitRequest<'_>,
+    cancel: Option<Arc<AtomicBool>>,
+) -> FitterResult<RoiFitOutcome> {
+    if cancel.as_ref().is_some_and(|f| f.load(Ordering::Relaxed)) {
+        return Err(FitError::Cancelled);
+    }
     let x_axis = req.x_axis;
     let fg_y_axis = req.fg_counts;
     let fg_live_time = req.fg_live_time;
@@ -478,7 +554,8 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
 
     // Determine whether we have enough data points for joint continuum optimization.
     let peak_arity = match opts.fit_type {
-        FitType::SkewedGaussian => 4,
+        FitType::SkewedGaussian | FitType::Voigt => 4,
+        FitType::CrystalBall => 5,
         FitType::Gaussian | FitType::None => 3,
     };
     let continuum_dof = match opts.bkg_type {
@@ -609,13 +686,21 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
                     )
                     .run()
             } else {
-                builder
-                    .solver(
-                        TrustRegionLm::default()
-                            .with_max_iter(max_iter)
-                            .with_tolerances(tol, tol, tol),
-                    )
-                    .run()
+                let mut lm = TrustRegionLm::default()
+                    .with_max_iter(max_iter)
+                    .with_tolerances(tol, tol, tol)
+                    .with_record_history(true);
+                if let Some(ref flag) = cancel {
+                    let flag_cb = Arc::clone(flag);
+                    lm = lm.with_callback(move |_| {
+                        if flag_cb.load(Ordering::Relaxed) {
+                            CallbackAction::Stop
+                        } else {
+                            CallbackAction::Continue
+                        }
+                    });
+                }
+                builder.solver(lm).run()
             }
         };
 
@@ -659,7 +744,16 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         }
     };
 
-    let primary_report = run_solver(&primary_params, false).ok().filter(|rep| {
+    let primary_res = run_solver(&primary_params, false);
+    if let Ok(ref rep) = primary_res
+        && rep.termination == TerminationReason::UserStopped
+    {
+        return Err(FitError::Cancelled);
+    }
+    if cancel.as_ref().is_some_and(|f| f.load(Ordering::Relaxed)) {
+        return Err(FitError::Cancelled);
+    }
+    let primary_report = primary_res.ok().filter(|rep| {
         validate_report(&fit_spec, rep, &x_region, region_bounds, &active_bounds).is_ok()
     });
 
@@ -678,6 +772,9 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
             )?;
             let rep = run_solver(&retry_params, true)
                 .map_err(|_| FitError::NonPhysical("rslmfit solver failed"))?;
+            if rep.termination == TerminationReason::UserStopped {
+                return Err(FitError::Cancelled);
+            }
             validate_report(&fit_spec, &rep, &x_region, region_bounds, &active_bounds)?;
             rep
         }
@@ -720,7 +817,39 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
             .as_ref()
             .map(|d| d.runs_p_value)
             .filter(|v| v.is_finite()),
+        iterations: Some(report.niter),
+        derived_fwhm: None,
+        derived_fwhm_err: None,
+        derived_mode: None,
+        derived_mode_err: None,
     };
+
+    let per_peak_derived: Vec<(Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = fit_spec
+        .peaks
+        .iter()
+        .map(|handle| match handle {
+            PeakHandle::Bortel(b) => {
+                let fwhm = report.derived(b.fwhm()).ok();
+                let mode = report.derived(b.mode()).ok();
+                (
+                    fwhm.map(|d| d.value).filter(|v| v.is_finite() && *v > 0.0),
+                    fwhm.map(|d| d.stderr).filter(|v| v.is_finite() && *v >= 0.0),
+                    mode.map(|d| d.value).filter(|v| v.is_finite()),
+                    mode.map(|d| d.stderr).filter(|v| v.is_finite() && *v >= 0.0),
+                )
+            }
+            PeakHandle::Voigt(v) => {
+                let fwhm = report.derived(v.fwhm()).ok();
+                (
+                    fwhm.map(|d| d.value).filter(|x| x.is_finite() && *x > 0.0),
+                    fwhm.map(|d| d.stderr).filter(|x| x.is_finite() && *x >= 0.0),
+                    None,
+                    None,
+                )
+            }
+            PeakHandle::Gaussian(_) | PeakHandle::CrystalBall(_) => (None, None, None, None),
+        })
+        .collect();
 
     let results = evaluate_fitted_peaks(
         opts.fit_type,
@@ -741,6 +870,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
         opts.bkg_est_channels,
         region_bounds,
         quality,
+        &per_peak_derived,
     );
 
     tracing::debug!(
@@ -757,6 +887,7 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
     Ok(RoiFitOutcome {
         fits: results,
         converged: true,
+        cost_history: report.cost_history,
     })
 }
 
@@ -1102,6 +1233,16 @@ impl ComposedRoiModel {
                     let m = Model::from(b.clone());
                     (PeakHandle::Bortel(b), m)
                 }
+                FitType::Voigt => {
+                    let v = Voigt::new(prefix);
+                    let m = Model::from(v.clone());
+                    (PeakHandle::Voigt(v), m)
+                }
+                FitType::CrystalBall => {
+                    let cb = CrystalBall::new(prefix);
+                    let m = Model::from(cb.clone());
+                    (PeakHandle::CrystalBall(cb), m)
+                }
                 FitType::Gaussian | FitType::None => {
                     let g = Gaussian::new(prefix);
                     let m = Model::from(g.clone());
@@ -1301,6 +1442,107 @@ impl ComposedRoiModel {
                             .map_err(|_| FitError::InvalidInitialParams)?;
                     }
                 }
+                PeakHandle::Voigt(v) => {
+                    let s_init = (0.8 * s0).max(0.5 * dx_reg);
+                    let gamma0 = (0.25 * s_init).max(0.1 * dx_reg);
+                    let amp0 = (a0 * s_init * SQRT_2PI).max(1e-8);
+                    if bounded_shared_sigma {
+                        let mu_lo = 0.08f64.mul_add(span, lo);
+                        let mu_hi = (-0.08f64).mul_add(span, hi);
+                        params
+                            .set(v.area(), amp0)
+                            .and_then(|p| p.min(1e-12))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(v.center(), mu0.clamp(mu_lo, mu_hi))
+                            .and_then(|p| p.bounds(mu_lo, mu_hi))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        if i == 0 {
+                            params
+                                .set(v.sigma(), shared_s0)
+                                .and_then(|p| p.bounds(sigma_floor, sigma_cap))
+                                .map_err(|_| FitError::InvalidInitialParams)?;
+                        } else {
+                            params
+                                .tie(v.sigma(), Tie::alias(first_sigma_name.as_str()))
+                                .map_err(|_| FitError::InvalidInitialParams)?;
+                        }
+                        params
+                            .set(v.gamma(), gamma0)
+                            .and_then(|p| p.bounds(1e-5 * dx_reg, 3.0 * sigma_cap))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                    } else {
+                        params
+                            .set(v.area(), amp0)
+                            .and_then(|p| p.min(1e-12))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(v.center(), mu0)
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(v.sigma(), s_init.max(0.25 * dx_reg))
+                            .and_then(|p| p.min(0.25 * dx_reg))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(v.gamma(), gamma0)
+                            .and_then(|p| p.min(1e-5 * dx_reg))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                    }
+                }
+                PeakHandle::CrystalBall(cb) => {
+                    if bounded_shared_sigma {
+                        let a_lo = (0.05 * a0).max(1e-8);
+                        let a_hi = (6.0 * a0).max(a_lo * 10.0);
+                        let mu_lo = 0.08f64.mul_add(span, lo);
+                        let mu_hi = (-0.08f64).mul_add(span, hi);
+                        params
+                            .set(cb.amplitude(), a0.clamp(a_lo, a_hi))
+                            .and_then(|p| p.bounds(a_lo, a_hi))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(cb.center(), mu0.clamp(mu_lo, mu_hi))
+                            .and_then(|p| p.bounds(mu_lo, mu_hi))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        if i == 0 {
+                            params
+                                .set(cb.sigma(), shared_s0)
+                                .and_then(|p| p.bounds(sigma_floor, sigma_cap))
+                                .map_err(|_| FitError::InvalidInitialParams)?;
+                        } else {
+                            params
+                                .tie(cb.sigma(), Tie::alias(first_sigma_name.as_str()))
+                                .map_err(|_| FitError::InvalidInitialParams)?;
+                        }
+                        params
+                            .set(cb.alpha(), 1.5)
+                            .and_then(|p| p.bounds(0.1, 10.0))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(cb.n(), 3.0)
+                            .and_then(|p| p.bounds(1.05, 50.0))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                    } else {
+                        params
+                            .set(cb.amplitude(), a0)
+                            .and_then(|p| p.min(1e-12))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(cb.center(), mu0)
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(cb.sigma(), s0.max(0.25 * dx_reg))
+                            .and_then(|p| p.min(0.25 * dx_reg))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(cb.alpha(), 1.5)
+                            .and_then(|p| p.bounds(0.1, 10.0))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(cb.n(), 3.0)
+                            .and_then(|p| p.bounds(1.05, 50.0))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                    }
+                }
             }
         }
 
@@ -1405,6 +1647,8 @@ impl PeakHandle {
         match self {
             Self::Gaussian(g) => g.center().as_str().to_owned(),
             Self::Bortel(b) => b.center().as_str().to_owned(),
+            Self::Voigt(v) => v.center().as_str().to_owned(),
+            Self::CrystalBall(cb) => cb.center().as_str().to_owned(),
         }
     }
 
@@ -1421,6 +1665,19 @@ impl PeakHandle {
                 b.sigma().as_str().to_owned(),
                 b.tau().as_str().to_owned(),
             ],
+            Self::Voigt(v) => vec![
+                v.area().as_str().to_owned(),
+                v.center().as_str().to_owned(),
+                v.sigma().as_str().to_owned(),
+                v.gamma().as_str().to_owned(),
+            ],
+            Self::CrystalBall(cb) => vec![
+                cb.amplitude().as_str().to_owned(),
+                cb.center().as_str().to_owned(),
+                cb.sigma().as_str().to_owned(),
+                cb.alpha().as_str().to_owned(),
+                cb.n().as_str().to_owned(),
+            ],
         }
     }
 
@@ -1428,6 +1685,8 @@ impl PeakHandle {
         match self {
             Self::Gaussian(g) => g.sigma().as_str().to_owned(),
             Self::Bortel(b) => b.sigma().as_str().to_owned(),
+            Self::Voigt(v) => v.sigma().as_str().to_owned(),
+            Self::CrystalBall(cb) => cb.sigma().as_str().to_owned(),
         }
     }
 }
@@ -2208,6 +2467,119 @@ mod tests {
                 prop_assert!((fit.mu() - mu).abs() < 0.25, "mu={}, got {}", mu, fit.mu());
                 prop_assert!((fit.sigma() - sigma).abs() < 0.25, "sigma={}, got {}", sigma, fit.sigma());
             }
+        }
+    }
+
+    #[test]
+    fn test_rslmfit_03_bortel_exact_fwhm_voigt_crystalball_and_cancel() {
+        let x: Vec<f64> = (0..120).map(|i| 600.0 + (i as f64)).collect();
+
+        // 1. Bortel exact derived FWHM (> Gaussian core) & shifted mode (< mu) + cost_history
+        {
+            let mut y = vec![0.0; x.len()];
+            Bortel::new("b_").eval_into(&x, &[8000.0, 662.0, 2.5, 4.0], &mut y);
+            for yi in &mut y {
+                *yi += 15.0;
+            }
+            let out = fit_roi_peaks(&req(
+                &x,
+                &y,
+                1.0,
+                None,
+                &[(625.0, 685.0)],
+                PeakFitOptions {
+                    fit_type: FitType::SkewedGaussian,
+                    bkg_type: BkgType::Linear,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+            let fit = &out.fits[0];
+            assert!(fit.quality.iterations.unwrap_or(0) > 0);
+            assert!(!out.cost_history.is_empty());
+            assert!(fit.quality.derived_fwhm.is_some());
+            assert!(fit.quality.derived_mode.is_some());
+            let gauss_core_fwhm = 2.354_820_045_030_949_3 * fit.sigma();
+            assert!(
+                fit.fwhm() > gauss_core_fwhm * 1.15,
+                "Bortel FWHM {} should exceed Gaussian core {}",
+                fit.fwhm(),
+                gauss_core_fwhm
+            );
+            assert!(fit.mode() < fit.mu());
+        }
+
+        // 2. Voigt profile fit + exact derived FWHM
+        {
+            let mut y = vec![0.0; x.len()];
+            Voigt::new("v_").eval_into(&x, &[4000.0, 661.7, 2.0, 1.5], &mut y);
+            for yi in &mut y {
+                *yi += 20.0;
+            }
+            let out = fit_roi_peaks(&req(
+                &x,
+                &y,
+                1.0,
+                None,
+                &[(625.0, 695.0)],
+                PeakFitOptions {
+                    fit_type: FitType::Voigt,
+                    bkg_type: BkgType::Linear,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+            let fit = &out.fits[0];
+            assert!((fit.mu() - 661.7).abs() < 0.05);
+            assert!((fit.gamma().unwrap() - 1.5).abs() < 0.05);
+            assert!(fit.quality.derived_fwhm.is_some());
+        }
+
+        // 3. CrystalBall profile fit
+        {
+            let mut y = vec![0.0; x.len()];
+            CrystalBall::new("cb_").eval_into(&x, &[500.0, 662.0, 2.5, 1.2, 3.0], &mut y);
+            for yi in &mut y {
+                *yi += 10.0;
+            }
+            let out = fit_roi_peaks(&req(
+                &x,
+                &y,
+                1.0,
+                None,
+                &[(620.0, 690.0)],
+                PeakFitOptions {
+                    fit_type: FitType::CrystalBall,
+                    bkg_type: BkgType::Linear,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+            let fit = &out.fits[0];
+            assert!((fit.mu() - 662.0).abs() < 0.05);
+            assert!((fit.sigma() - 2.5).abs() < 0.05);
+        }
+
+        // 4. Cooperative cancellation returns FitError::Cancelled
+        {
+            let y: Vec<f64> = x
+                .iter()
+                .map(|&xi| 500.0 * (-0.5 * ((xi - 661.7) / 2.2).powi(2)).exp() + 10.0)
+                .collect();
+            let flag = Arc::new(AtomicBool::new(true));
+            let err = fit_roi_peaks_cancellable(
+                &req(
+                    &x,
+                    &y,
+                    1.0,
+                    None,
+                    &[(640.0, 680.0)],
+                    PeakFitOptions::default(),
+                ),
+                Some(flag),
+            )
+            .unwrap_err();
+            assert!(matches!(err, FitError::Cancelled));
         }
     }
 }

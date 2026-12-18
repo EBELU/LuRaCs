@@ -185,7 +185,10 @@ fn build_roi_curve_grid(x_min: f64, x_max: f64, peaks: &[PeakShape]) -> Vec<f64>
     let min_sigma = peaks
         .iter()
         .map(|peak| match *peak {
-            PeakShape::Gaussian { sigma, .. } | PeakShape::SkewedGaussian { sigma, .. } => sigma,
+            PeakShape::Gaussian { sigma, .. }
+            | PeakShape::SkewedGaussian { sigma, .. }
+            | PeakShape::Voigt { sigma, .. }
+            | PeakShape::CrystalBall { sigma, .. } => sigma,
         })
         .filter(|s| s.is_finite() && *s > 0.0)
         .fold(f64::INFINITY, f64::min);

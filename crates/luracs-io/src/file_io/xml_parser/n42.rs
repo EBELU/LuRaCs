@@ -381,7 +381,11 @@ impl XmlParser {
                                     center,
                                     sigma,
                                     ..
-                                } => (center, sigma),
+                                }
+                                | luracs_numerics::PeakShape::Voigt { center, sigma, .. }
+                                | luracs_numerics::PeakShape::CrystalBall { center, sigma, .. } => {
+                                    (center, sigma)
+                                }
                             };
                             let continuum = luracs_numerics::ContinuumShape::from_raw_params(
                                 bkg_type,

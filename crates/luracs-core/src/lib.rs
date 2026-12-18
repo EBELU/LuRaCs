@@ -49,10 +49,10 @@ pub use core::*;
 pub use keymap::{KeyChord, Keymap};
 pub use logging::*;
 pub use luracs_numerics::{
-    CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumShape, FitQuality,
+    CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumShape, FitQuality, FitType,
     PSplineEfficiencyFit, PeakShape, RoiWeighting, fit_efficiency_curve,
     fit_efficiency_curve_with_band, fit_efficiency_pspline, fit_resolution_curve,
-    fit_resolution_curve_with_band,
+    fit_resolution_curve_with_band, fit_roi_peaks_cancellable,
 };
 pub use settings::*;
 pub use spectrogram::*;
