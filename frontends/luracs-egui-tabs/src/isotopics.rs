@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
@@ -12,7 +13,9 @@ use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
-use luracs_egui_kit::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
+use luracs_egui_kit::theme_egui::{
+    FromEguiColor, ResolvedPlotColorsExt, color32_to_srgba, srgba_to_color32,
+};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use iridium::kinetics::format_half_life;
@@ -1402,14 +1405,26 @@ impl IsotopicsTab {
                     let mut checked = is_selected;
                     let mut color = stored_color;
 
-                    // Color swatch (click opens Craft color picker popover).
-                    let color_changed = luracs_egui_kit::color_edit_popover(
-                        ui,
-                        ("nuclide_color", id),
-                        format!("{display} color"),
-                        &mut color,
-                        true,
-                    );
+                    // Color swatch (click opens Craft full color picker popover).
+                    let mut picked = PickedColor::rgb(color32_to_srgba(color));
+                    let color_out = ui
+                        .push_id(("nuclide_color", id), |ui| {
+                            ColorPopover::new(format!("{display} color"), Bind::bound(&mut picked))
+                                .picker(|p| p.layout(ColorPickerLayout::Full).alpha(true))
+                                .show(ui)
+                        })
+                        .inner;
+                    let color_changed = if !color_out.events.is_empty() {
+                        let updated = srgba_to_color32(picked.color);
+                        if updated != color {
+                            color = updated;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
 
                     // Checkbox toggles line visibility.
                     let check_changed = Checkbox::new(Bind::bound(&mut checked))

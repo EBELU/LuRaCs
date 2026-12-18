@@ -1,6 +1,5 @@
 //! Reusable `egui` and `rsplot` widgets: plots, legends, ROI overlays, menus, tables, modals, and async file pickers.
 
-mod color_picker;
 pub mod craft;
 mod file_dialog;
 pub mod form_grid;
@@ -14,7 +13,6 @@ pub mod roi_view;
 pub mod spectrum_plot;
 pub mod table_sort;
 
-pub use color_picker::color_edit_popover;
 pub use craft::{
     Badge, BadgeTone, CraftSelect, Divider, IconButton, NumberField, Section, Segmented,
 };
