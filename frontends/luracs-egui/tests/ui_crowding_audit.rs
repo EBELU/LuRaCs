@@ -398,10 +398,11 @@ fn audit_workbench_scene(
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         ..Default::default()
     };
-    let output = ctx.run_ui(raw_input, |ui| {
+    let mut output = ctx.run_ui(raw_input, |ui| {
         harness.state_mut().render_ui(ui);
     });
     collect_text_findings(&output.shapes, &panel_rects, scene_name, "Shell", findings);
+    output.textures_delta.clear();
 }
 
 #[test]
