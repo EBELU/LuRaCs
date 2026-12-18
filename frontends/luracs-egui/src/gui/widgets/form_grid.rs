@@ -93,8 +93,15 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    fn click_select_all(selected_count: usize, total_count: usize) -> Option<bool> {
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    fn click_select_all(
+        selected_count: usize,
+        total_count: usize,
+        expected_toggled: egui::accesskit::Toggled,
+    ) -> Option<bool> {
+        use egui_kittest::kittest::NodeT;
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(200.0, 100.0))
             .build_ui_state(
                 move |ui, result: &mut Option<bool>| {
@@ -105,7 +112,9 @@ mod tests {
                 None,
             );
         harness.run();
-        harness.get_by_role(egui::accesskit::Role::CheckBox).click();
+        let cb = harness.get_by_role(egui::accesskit::Role::CheckBox);
+        assert_eq!(cb.accesskit_node().toggled(), Some(expected_toggled));
+        cb.click();
         harness.step();
         *harness.state()
     }
@@ -147,9 +156,10 @@ mod tests {
 
     #[test]
     fn select_all_checkbox_toggles_between_all_and_none() {
-        assert_eq!(click_select_all(0, 0), None);
-        assert_eq!(click_select_all(0, 5), Some(true));
-        assert_eq!(click_select_all(2, 5), Some(true));
-        assert_eq!(click_select_all(5, 5), Some(false));
+        use egui::accesskit::Toggled;
+        assert_eq!(click_select_all(0, 0, Toggled::False), None);
+        assert_eq!(click_select_all(0, 5, Toggled::False), Some(true));
+        assert_eq!(click_select_all(2, 5, Toggled::Mixed), Some(true));
+        assert_eq!(click_select_all(5, 5, Toggled::True), Some(false));
     }
 }

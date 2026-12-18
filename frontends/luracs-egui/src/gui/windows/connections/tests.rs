@@ -175,14 +175,21 @@ fn driver_library_delete_requires_destructive_confirmation() {
                 render_footer_bar(
                     ui,
                     |ui| {
-                        ui.add_enabled_ui(!modal_open, |ui| {
-                            if ui
-                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
-                                .clicked()
-                            {
-                                delete_requested = true;
-                            }
-                        });
+                        use craft_theme::{
+                            Variant,
+                            variant::{Emphasis, Tone},
+                        };
+                        use craft_ui_contract::contract::{Props as _, Show as _};
+                        use craft_ui_widgets::buttons::Button;
+
+                        if Button::new("Delete Selected")
+                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                            .enabled(!modal_open && can_delete)
+                            .show(ui)
+                            .clicked()
+                        {
+                            delete_requested = true;
+                        }
                     },
                     |_| {},
                 );
@@ -442,21 +449,35 @@ fn test_kittest_driver_library_dialog() {
                 render_footer_bar(
                     ui,
                     |ui| {
-                        ui.add_enabled_ui(!modal_open, |ui| {
-                            if ui
-                                .add_enabled(can_delete, egui::Button::new("Delete Selected"))
-                                .clicked()
-                            {
-                                delete_requested = true;
-                            }
-                        });
+                        use craft_theme::{
+                            Variant,
+                            variant::{Emphasis, Tone},
+                        };
+                        use craft_ui_contract::contract::{Props as _, Show as _};
+                        use craft_ui_widgets::buttons::Button;
+
+                        if Button::new("Delete Selected")
+                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                            .enabled(!modal_open && can_delete)
+                            .show(ui)
+                            .clicked()
+                        {
+                            delete_requested = true;
+                        }
                     },
                     |ui| {
-                        ui.add_enabled_ui(!modal_open, |ui| {
-                            if ui.button("Close").clicked() {
-                                close_requested = true;
-                            }
-                        });
+                        use craft_theme::Variant;
+                        use craft_ui_contract::contract::{Props as _, Show as _};
+                        use craft_ui_widgets::buttons::Button;
+
+                        if Button::new("Close")
+                            .variant(Variant::SECONDARY)
+                            .enabled(!modal_open)
+                            .show(ui)
+                            .clicked()
+                        {
+                            close_requested = true;
+                        }
                     },
                 );
                 if delete_requested {

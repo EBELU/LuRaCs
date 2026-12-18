@@ -201,11 +201,7 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
 
         // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
         if let Some(end) = consume_raw_string(bytes, i) {
-            if cfg_state == CfgTestState::None {
-                out.extend_from_slice(&bytes[i..end]);
-            } else {
-                push_blank(&mut out, &bytes[i..end]);
-            }
+            push_blank(&mut out, &bytes[i..end]);
             i = end;
             continue;
         }
@@ -224,11 +220,7 @@ fn strip_comments_and_cfg_test(src: &str) -> String {
                     i += 1;
                 }
             }
-            if cfg_state == CfgTestState::None {
-                out.extend_from_slice(&bytes[start..i]);
-            } else {
-                push_blank(&mut out, &bytes[start..i]);
-            }
+            push_blank(&mut out, &bytes[start..i]);
             continue;
         }
 
@@ -386,7 +378,7 @@ fn normalize_for_scan(cleaned: &str) -> (String, Vec<usize>) {
 /// `#[cfg(test)]` items, including multiline-wrapped calls.
 fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
     let cleaned = strip_comments_and_cfg_test(src);
-    let cleaned_lines: Vec<&str> = cleaned.lines().collect();
+    let orig_lines: Vec<&str> = src.lines().collect();
     let (normalized, line_map) = normalize_for_scan(&cleaned);
     let mut violations = Vec::new();
 
@@ -394,8 +386,8 @@ fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
         for (byte_idx, _) in normalized.match_indices(pattern) {
             let start_line = line_map[byte_idx];
             let end_line = line_map[byte_idx + pattern.len() - 1];
-            let snippet = cleaned_lines
-                .get(start_line.saturating_sub(1)..end_line.min(cleaned_lines.len()))
+            let snippet = orig_lines
+                .get(start_line.saturating_sub(1)..end_line.min(orig_lines.len()))
                 .map(|slice| {
                     slice
                         .iter()
@@ -543,5 +535,20 @@ fn production_after_struct(ui: &mut egui::Ui) {
             .contains("must not be swallowed by cfg(test) field"),
         "unexpected snippet: {}",
         findings[0].2
+    );
+}
+
+#[test]
+fn scanner_ignores_banned_patterns_inside_production_string_literals() {
+    let synthetic = r##"
+fn docs_helper() -> (&'static str, &'static str) {
+    ("Do not call ui.button() here", r#"or egui::Button::new("x")"#)
+}
+"##;
+
+    let findings = scan_source(synthetic);
+    assert!(
+        findings.is_empty(),
+        "string literals in production code must not trigger false positives, got: {findings:?}"
     );
 }

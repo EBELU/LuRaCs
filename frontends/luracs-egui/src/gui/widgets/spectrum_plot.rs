@@ -1750,7 +1750,6 @@ mod tests {
         ));
         drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).unwrap();
-        let settings = make_test_settings(&dir);
         let sm = SpectrumManager::new(
             ColorScheme::default(),
             dir.clone(),
@@ -1764,8 +1763,6 @@ mod tests {
         struct State {
             plot_state: SpectrumPlotState,
             sm: SpectrumManager,
-            rm: luracs_core::RoiManager,
-            settings: Settings,
             toolbar_height: f32,
         }
 
@@ -1784,14 +1781,11 @@ mod tests {
                         let mut cmds = Vec::new();
                         render_toolbar(&mut st.plot_state, &st.sm, ui, &mut cmds);
                         st.toolbar_height = ui.cursor().top() - start_y;
-                        let _ = (&st.rm, &st.settings);
                     });
                 },
                 State {
                     plot_state,
                     sm,
-                    rm: luracs_core::RoiManager::new(),
-                    settings,
                     toolbar_height: 0.0,
                 },
             );
