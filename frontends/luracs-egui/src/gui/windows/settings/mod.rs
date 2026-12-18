@@ -46,7 +46,7 @@ use sections::color_scheme_label;
 use sections::section;
 
 /// Persistent viewport identifier for the floating Settings window.
-pub const VIEWPORT_ID: &str = "settings_window";
+pub const VIEWPORT_ID: &str = crate::gui::chrome::SETTINGS_VIEWPORT_ID;
 
 /// Application-level settings categories in the left navigation sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

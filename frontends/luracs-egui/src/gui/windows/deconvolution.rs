@@ -27,7 +27,7 @@ use crate::gui::chrome::{ModalOutcome, ModalShell, render_footer_bar};
 use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
 
 /// Persistent viewport identifier for the deconvolution panel.
-pub const VIEWPORT_ID: &str = "deconvolution_window";
+pub const VIEWPORT_ID: &str = crate::gui::chrome::DECONVOLUTION_VIEWPORT_ID;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Algorithm {

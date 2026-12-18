@@ -26,6 +26,7 @@ egui_histogram_lut = { workspace = true }
 luracs-clients = { workspace = true }
 luracs-core = { workspace = true }
 luracs-domain = { workspace = true }
+luracs-egui-kit = { workspace = true }
 luracs-headless = { workspace = true }
 luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }

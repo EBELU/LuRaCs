@@ -10,9 +10,32 @@ use std::path::PathBuf;
 
 use luracs_core::theme::ColorScheme;
 
-use crate::gui::workbench::{PanelId, SelectionContext};
+use crate::layouts::PanelId;
 
 pub use luracs_core::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
+
+/// Currently inspected entity driving the contextual Inspector panel.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SelectionContext {
+    /// No workbench entity is currently selected.
+    #[default]
+    None,
+    /// Active 1D spectrum identified by its name in `SpectrumManager`.
+    Spectrum(String),
+    /// Specific ROI belonging to a spectrum.
+    Roi {
+        /// Owning spectrum name in `SpectrumManager`.
+        spectrum: String,
+        /// Unique ROI tag in `RoiManager`.
+        roi_tag: String,
+    },
+    /// Active 2D spectrogram logger identified by name.
+    Spectrogram(String),
+    /// Geospatial map panel is active.
+    Map,
+    /// Connected detector identified by its device name.
+    Detector(String),
+}
 
 /// Tab selector for [`GuiAction::OpenDataLibrary`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

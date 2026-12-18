@@ -4268,6 +4268,7 @@ dependencies = [
  "luracs-clients",
  "luracs-core",
  "luracs-domain",
+ "luracs-egui-kit",
  "luracs-headless",
  "luracs-io",
  "luracs-numerics",
@@ -4284,6 +4285,38 @@ dependencies = [
  "tracing",
  "walkdir 3.1.1",
  "walkers",
+]
+
+[[package]]
+name = "luracs-egui-kit"
+version = "0.1.0"
+dependencies = [
+ "craft-behavior",
+ "craft-color-ui",
+ "craft-dialogs",
+ "craft-keymap",
+ "craft-menu",
+ "craft-theme",
+ "craft-theme-store",
+ "craft-ui-contract",
+ "craft-ui-panels",
+ "craft-ui-widgets",
+ "craft-window",
+ "eframe",
+ "egui_kittest",
+ "jiff",
+ "luracs-clients",
+ "luracs-core",
+ "luracs-domain",
+ "luracs-io",
+ "luracs-numerics",
+ "ndarray",
+ "nuclide",
+ "proptest",
+ "rsplot",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

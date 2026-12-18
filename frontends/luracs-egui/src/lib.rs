@@ -45,7 +45,7 @@ extern crate craft_ui_contract as craft_ui;
 
 pub mod app;
 pub mod gui;
-pub mod theme_egui;
+pub use luracs_egui_kit::theme_egui;
 
 pub use app::{EguiApp, Gui};
 

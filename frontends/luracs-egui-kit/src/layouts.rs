@@ -9,7 +9,7 @@ use craft_behavior::dock::{Action, Layout, Node, Permissions, SplitSize, Workspa
 use luracs_io::atomic_write;
 use serde::{Deserialize, Serialize};
 
-use crate::gui::widgets::IconId;
+use crate::widgets::IconId;
 
 const BUILT_IN_IDS: [&str; 5] = ["analysis", "survey", "calibration", "measure", "si_mode"];
 

@@ -67,7 +67,7 @@ pub struct MenuBarViewState {
 #[derive(Default)]
 pub struct MenuFileDialog {
     /// Pending background OS file dialog receiver.
-    pub slot: crate::gui::PendingFileSlot<MenuFileResult>,
+    pub slot: crate::widgets::PendingFileSlot<MenuFileResult>,
 }
 
 /// Completed result from an asynchronous menu bar OS file dialog.
@@ -414,7 +414,7 @@ impl MenuFileDialog {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slot: crate::gui::PendingFileSlot::new(),
+            slot: crate::widgets::PendingFileSlot::new(),
         }
     }
 }
@@ -460,7 +460,7 @@ mod tests {
             ui_state: MenuBarViewState,
             cmds: Vec<MenuAction>,
         }
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(900.0, 400.0))
             .build_ui_state(
                 |ui, st: &mut State| {

@@ -8,10 +8,16 @@ use std::fmt;
 
 use eframe::egui;
 
-use crate::gui::layout::UiMetrics;
+use crate::layout::UiMetrics;
 
 /// Baseline body font size (in logical points) at which fixed dialogs are authored.
 pub const BASE_FONT_SIZE: f32 = 14.0;
+
+/// Canonical viewport ID for the Settings OS viewport.
+pub const SETTINGS_VIEWPORT_ID: &str = "settings_window";
+
+/// Canonical viewport ID for the Deconvolution OS viewport.
+pub const DECONVOLUTION_VIEWPORT_ID: &str = "deconvolution_window";
 const DEFAULT_MODAL_MAX_WIDTH: f32 = 460.0;
 const MAX_FIXED_HEIGHT: f32 = 1000.0;
 
@@ -703,7 +709,7 @@ mod tests {
             confirm_btn: egui::Rect,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(480.0, 140.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -772,7 +778,7 @@ mod tests {
             apply_btn: egui::Rect,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(220.0, 140.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -844,7 +850,7 @@ mod tests {
 
     #[test]
     fn modal_shell_backdrop_click_keeps_modal_buttons_clickable() {
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -895,7 +901,7 @@ mod tests {
 
     #[test]
     fn modal_shell_destructive_ignores_enter() {
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -936,7 +942,7 @@ mod tests {
 
     #[test]
     fn modal_shell_escape_cancels_and_enter_confirms_non_destructive() {
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -975,7 +981,7 @@ mod tests {
             outcome: ViewportOutcome,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1043,7 +1049,7 @@ mod tests {
             close_requested: bool,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1110,7 +1116,7 @@ mod tests {
         }
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(320.0, 120.0))
             .with_accessibility_check(false)
             .build_ui_state(

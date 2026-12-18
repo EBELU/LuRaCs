@@ -94,17 +94,7 @@ pub(super) const SCREEN_PANELS: [PanelId; 4] = [
 
 pub(super) const WORKBENCH_DOCK_ID: &str = "luracs_workbench_dock";
 
-/// Installs the `craft-ui-contract` runtime plugin on `ctx` (no-op if already installed).
-///
-/// Must be called before the first UI pass so `craft-ui-widgets`, `craft-color-ui`,
-/// and `craft-theme-editor` components receive pointer, keyboard, and overlay events.
-pub fn install_craft_runtime(ctx: &egui::Context) {
-    let spec = craft_ui_contract::InstallSpec::new(
-        Default::default(),
-        Arc::new(craft_window::system::NoWindows),
-    );
-    drop(craft_ui_contract::install(ctx, spec));
-}
+pub use luracs_egui_kit::install_craft_runtime;
 
 /// Top-level `eframe::App` pairing headless [`AppCore`] managers with [`Gui`] state.
 pub struct EguiApp {

@@ -23,7 +23,7 @@ use craft_ui_widgets::text::{NumberField as CraftNumberField, NumberFit};
 use eframe::egui::emath::Numeric;
 use eframe::egui::{self, Response, Ui, Vec2};
 
-use crate::gui::widgets::IconId;
+use crate::widgets::IconId;
 use crate::theme_egui::tokens_from_ctx;
 
 fn hash_salt(salt: impl Hash) -> u64 {

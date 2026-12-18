@@ -29,7 +29,7 @@
 use eframe::egui;
 use eframe::egui::ViewportId;
 
-use crate::gui::chrome::{ModalOutcome as ShellModalOutcome, ModalShell};
+use crate::chrome::{ModalOutcome as ShellModalOutcome, ModalShell};
 
 /// Typed confirmation action returned by [`render_modals_in_stack`] when the user clicks OK.
 #[derive(Debug)]
@@ -245,7 +245,7 @@ mod tests {
             actions: Vec<ConfirmAction>,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -329,7 +329,7 @@ mod tests {
         let root_modal = Modal::root(ModalKind::Info(InfoModal::new("Root", "Msg")));
         assert_eq!(root_modal.target, ViewportId::ROOT);
 
-        let settings_id = ViewportId::from_hash_of(crate::gui::windows::settings::VIEWPORT_ID);
+        let settings_id = ViewportId::from_hash_of(crate::chrome::SETTINGS_VIEWPORT_ID);
         let settings_modal = Modal::new(
             settings_id,
             ModalKind::Info(InfoModal::new("Settings", "Msg")),
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(settings_modal.target, settings_id);
         assert_ne!(settings_modal.target, ViewportId::ROOT);
 
-        let deconv_id = ViewportId::from_hash_of(crate::gui::windows::deconvolution::VIEWPORT_ID);
+        let deconv_id = ViewportId::from_hash_of(crate::chrome::DECONVOLUTION_VIEWPORT_ID);
         let deconv_modal = Modal::new(deconv_id, ModalKind::Info(InfoModal::new("Deconv", "Msg")));
         assert_eq!(deconv_modal.target, deconv_id);
         assert_ne!(deconv_modal.target, settings_id);
@@ -355,7 +355,7 @@ mod tests {
         }
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(crate::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
             |ui, st: &mut State| {

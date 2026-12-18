@@ -8,7 +8,7 @@ use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 
-use crate::gui::layout::UiMetrics;
+use crate::layout::UiMetrics;
 
 /// Standard placeholder for missing/empty table and detail values.
 pub const MISSING_VALUE: &str = "—";
@@ -101,7 +101,7 @@ mod tests {
         use egui_kittest::kittest::NodeT;
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(200.0, 100.0))
             .build_ui_state(
                 move |ui, result: &mut Option<bool>| {
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn data_table_and_form_grid_render_cleanly() {
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (table_rendered, form_rendered): &mut (bool, bool)| {

@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn header_width_is_identical_when_active_or_inactive() {
         let ctx = egui::Context::default();
-        crate::app::install_craft_runtime(&ctx);
+        crate::install_craft_runtime(&ctx);
         let raw_input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0),

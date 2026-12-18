@@ -41,28 +41,7 @@ pub struct InspectorContext<'a> {
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
 }
 
-/// Currently inspected entity driving the contextual Inspector panel.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum SelectionContext {
-    /// No workbench entity is currently selected.
-    #[default]
-    None,
-    /// Active 1D spectrum identified by its name in `SpectrumManager`.
-    Spectrum(String),
-    /// Specific ROI belonging to a spectrum.
-    Roi {
-        /// Owning spectrum name in `SpectrumManager`.
-        spectrum: String,
-        /// Unique ROI tag in `RoiManager`.
-        roi_tag: String,
-    },
-    /// Active 2D spectrogram logger identified by name.
-    Spectrogram(String),
-    /// Geospatial map panel is active.
-    Map,
-    /// Connected detector identified by its device name.
-    Detector(String),
-}
+pub use luracs_egui_kit::SelectionContext;
 
 fn format_matched_nuclide(roi: &Roi) -> String {
     let Some(em) = &roi.emission else {

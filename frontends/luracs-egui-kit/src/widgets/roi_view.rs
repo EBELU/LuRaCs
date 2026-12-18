@@ -13,8 +13,8 @@ use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Color32, Rect, Stroke, Ui};
 use iridium::{EmissionKind, NuclideId};
 
-use crate::gui::chrome::{ModalOutcome, ModalShell};
-use crate::gui::widgets::form_grid::{MISSING_VALUE, form_grid};
+use crate::chrome::{ModalOutcome, ModalShell};
+use crate::widgets::form_grid::{MISSING_VALUE, form_grid};
 use luracs_core::{NuclideLibrary, RoiManager, RoiSettingsPatch};
 use luracs_domain::{
     Edge, Emission, NuclideView, Roi, RoiEditDraft, RoiEvent, RoiInteraction, RoiViewState,
@@ -631,7 +631,7 @@ fn render_roi_edit_modal(
             ui,
             |ui| {
                 ui.strong(&draft.tag);
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                crate::widgets::Divider::horizontal().show(ui);
                 form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
                     TextField::new("Alias", Bind::bound(&mut draft.alias)).show(ui);
@@ -640,7 +640,7 @@ fn render_roi_edit_modal(
                     let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
                         .max(1.0);
                     ui.label("Lower bound:");
-                    crate::gui::widgets::NumberField::new(&mut draft.roi_bound.0)
+                    crate::widgets::NumberField::new(&mut draft.roi_bound.0)
                         .speed(0.5)
                         .suffix(" keV")
                         .width(124.0 * em)
@@ -649,7 +649,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Upper bound:");
-                    crate::gui::widgets::NumberField::new(&mut draft.roi_bound.1)
+                    crate::widgets::NumberField::new(&mut draft.roi_bound.1)
                         .speed(0.5)
                         .suffix(" keV")
                         .width(124.0 * em)
@@ -658,7 +658,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Fit model:");
-                    crate::gui::widgets::CraftSelect::pairs(
+                    crate::widgets::CraftSelect::pairs(
                         "roi_edit_fit_type",
                         &mut draft.fit_type,
                         [
@@ -673,7 +673,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Background:");
-                    crate::gui::widgets::CraftSelect::pairs(
+                    crate::widgets::CraftSelect::pairs(
                         "roi_edit_bkg_type",
                         &mut draft.bkg_type,
                         [
@@ -689,7 +689,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Bkg channels:");
-                    crate::gui::widgets::NumberField::new(&mut draft.bkg_est_channels)
+                    crate::widgets::NumberField::new(&mut draft.bkg_est_channels)
                         .range(1..=64)
                         .suffix(" ch")
                         .width(104.0 * em)
@@ -745,7 +745,7 @@ fn render_roi_edit_modal(
                             id.to_name(),
                         ));
                     }
-                    let resp = crate::gui::widgets::CraftSelect::new(
+                    let resp = crate::widgets::CraftSelect::new(
                         "roi_edit_nuclide",
                         &mut nuclide_choice,
                         nuclide_entries,
@@ -791,7 +791,7 @@ fn render_roi_edit_modal(
                         emission_entries.push((Some(i), format_emission_label(em)));
                     }
                     ui.add_enabled_ui(selected_nuclide_rec.is_some(), |ui| {
-                        let resp = crate::gui::widgets::CraftSelect::pairs(
+                        let resp = crate::widgets::CraftSelect::pairs(
                             "roi_edit_emission",
                             &mut emission_idx,
                             emission_entries,
@@ -808,7 +808,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
 
                     ui.label("Weighting:");
-                    crate::gui::widgets::CraftSelect::pairs(
+                    crate::widgets::CraftSelect::pairs(
                         "roi_edit_weighting",
                         &mut draft.weighting,
                         [
@@ -823,7 +823,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
                 });
 
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                crate::widgets::Divider::horizontal().show(ui);
                 Checkbox::new(Bind::bound(&mut draft.merge))
                     .label("Merge overlapping ROIs")
                     .show(ui);
@@ -1137,7 +1137,7 @@ mod tests {
             commands: Vec<luracs_core::AppCommand>,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(

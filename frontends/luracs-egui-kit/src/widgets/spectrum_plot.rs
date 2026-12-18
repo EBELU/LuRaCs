@@ -25,8 +25,8 @@ use super::{
     padded_histogram_y_bounds,
 };
 
-use crate::gui::draw_rois;
-use crate::gui::layout::{UiMetrics, toolbar};
+use crate::widgets::draw_rois;
+use crate::layout::{UiMetrics, toolbar};
 use luracs_core::NewRoi;
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
@@ -1051,7 +1051,7 @@ fn render_toolbar(
         }
 
         let mut new_mode = state.bkg_mode;
-        crate::gui::widgets::CraftSelect::pairs(
+        crate::widgets::CraftSelect::pairs(
             "spectrum_bkg_mode",
             &mut new_mode,
             [
@@ -1558,7 +1558,7 @@ mod tests {
         plot_state.x_range = (0.0, 1280.0);
         plot_state.cursor_x = 661.7;
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(960.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1771,7 +1771,7 @@ mod tests {
         plot_state.cps = true;
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(1024.0, 240.0))
             .with_accessibility_check(false)
             .build_ui_state(

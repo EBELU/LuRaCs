@@ -103,7 +103,7 @@ impl<T> PendingFileSlot<T> {
     }
 
     /// Test helper: pre-populates the slot with an immediately ready result.
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn set_ready_for_test(&mut self, val: T) {
         self.ready = Some(val);
     }

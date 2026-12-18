@@ -1,11 +1,11 @@
 //! UI modules for the `LuRaCs` Craft workbench, screens, tabs, widgets, and dialogs.
 
-pub mod chrome;
-mod events;
-pub mod layout;
+pub use luracs_egui_kit::chrome;
+pub use luracs_egui_kit::events;
+pub use luracs_egui_kit::layout;
 pub mod screens;
 pub mod tabs;
-pub mod widgets;
+pub use luracs_egui_kit::widgets;
 pub mod windows;
 pub mod workbench;
 
