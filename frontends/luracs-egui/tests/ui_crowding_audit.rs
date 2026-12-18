@@ -41,6 +41,7 @@ struct WidgetBox {
     role: String,
     label: String,
     rect: egui::Rect,
+    parent_rect: Option<egui::Rect>,
 }
 
 #[derive(Debug, Clone)]
@@ -101,7 +102,7 @@ fn make_seeded_app(dir: &Path) -> EguiApp {
         )),
     )
     .expect("create spectrum manager");
-    sm.create_spectrum("fontan.Spe", 1024, None, false)
+    sm.create_spectrum("Eu152_HPGe_calibration_2026.Spe", 1024, None, false)
         .expect("seed spectrum");
 
     let io = IoManager::from_settings(&settings.read_settings());
@@ -117,6 +118,7 @@ fn is_interactive_role(role: &str) -> bool {
         role,
         "Button"
             | "CheckBox"
+            | "ColorWell"
             | "TextInput"
             | "MultilineTextInput"
             | "SearchBox"
@@ -148,38 +150,56 @@ fn collect_widgets(
     node: Node<'_>,
     panel_rects: &HashMap<PanelId, egui::Rect>,
     fallback_panel: &str,
+    parent_container_rect: Option<egui::Rect>,
     out: &mut Vec<WidgetBox>,
 ) {
     let ak = node.accesskit_node();
     let role = format!("{:?}", ak.role());
-    if is_interactive_role(&role) && ak.raw_bounds().is_some() {
-        let rect = node.rect();
-        if rect.width() > 1.0 && rect.height() > 1.0 {
-            let label = ak
-                .label()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "<unlabeled>".to_owned());
-            let (panel, _) = panel_for_rect(rect, panel_rects, fallback_panel);
-            out.push(WidgetBox {
-                panel,
-                role,
-                label,
-                rect,
-            });
-        }
+    let this_rect = ak.raw_bounds().map(|_| node.rect());
+    if is_interactive_role(&role)
+        && let Some(rect) = this_rect
+        && rect.width() > 1.0
+        && rect.height() > 1.0
+    {
+        let label = ak
+            .label()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "<unlabeled>".to_owned());
+        let (panel, _) = panel_for_rect(rect, panel_rects, fallback_panel);
+        out.push(WidgetBox {
+            panel,
+            role: role.clone(),
+            label,
+            rect,
+            parent_rect: parent_container_rect,
+        });
     }
+    let next_parent = if matches!(
+        role.as_str(),
+        "Group" | "ScrollView" | "Pane" | "Region" | "GenericContainer"
+    ) && let Some(r) = this_rect
+        && r.width() > 20.0
+        && r.height() > 20.0
+    {
+        Some(r)
+    } else {
+        parent_container_rect
+    };
     for child in node.children() {
-        collect_widgets(child, panel_rects, fallback_panel, out);
+        collect_widgets(child, panel_rects, fallback_panel, next_parent, out);
     }
 }
 
-fn collect_text_findings(
+fn collect_shape_findings(
     shapes: &[egui::epaint::ClippedShape],
+    widgets: &[WidgetBox],
     panel_rects: &HashMap<PanelId, egui::Rect>,
     scene: &str,
     fallback_panel: &str,
     findings: &mut Vec<Finding>,
 ) {
+    let mut text_rects: Vec<egui::Rect> = Vec::new();
+    let mut framed_boxes: Vec<(egui::Rect, String)> = Vec::new();
     for clipped in shapes {
         let clip = clipped.clip_rect;
         visit_shape(
@@ -188,23 +208,68 @@ fn collect_text_findings(
             panel_rects,
             scene,
             fallback_panel,
+            &mut text_rects,
+            &mut framed_boxes,
             findings,
         );
     }
+
+    // Check for large bordered frames that contain zero painted text and zero interactive widgets
+    // (catches blank uninitialized info panes / empty boxes).
+    for (box_rect, panel) in framed_boxes {
+        if matches!(panel.as_str(), "Spectrum" | "Spectrogram" | "Map" | "Shell") {
+            continue;
+        }
+        let has_text = text_rects.iter().any(|t| box_rect.intersects(*t));
+        let has_widget = widgets.iter().any(|w| box_rect.intersects(w.rect));
+        if !has_text && !has_widget {
+            findings.push(Finding {
+                scene: scene.to_owned(),
+                panel,
+                metric: "EMPTY_FRAME",
+                detail: format!(
+                    "bordered box ({:.0}x{:.0} px) has no text or widgets",
+                    box_rect.width(),
+                    box_rect.height()
+                ),
+                actual_px: 0.0,
+                threshold_px: 1.0,
+            });
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn visit_shape(
     shape: &egui::Shape,
     clip: egui::Rect,
     panel_rects: &HashMap<PanelId, egui::Rect>,
     scene: &str,
     fallback_panel: &str,
+    text_rects: &mut Vec<egui::Rect>,
+    framed_boxes: &mut Vec<(egui::Rect, String)>,
     findings: &mut Vec<Finding>,
 ) {
     match shape {
         egui::Shape::Vec(children) => {
             for child in children {
-                visit_shape(child, clip, panel_rects, scene, fallback_panel, findings);
+                visit_shape(
+                    child,
+                    clip,
+                    panel_rects,
+                    scene,
+                    fallback_panel,
+                    text_rects,
+                    framed_boxes,
+                    findings,
+                );
+            }
+        }
+        egui::Shape::Rect(rs) => {
+            let r = rs.rect;
+            if rs.stroke.width > 0.0 && r.width() >= 160.0 && r.height() >= 100.0 {
+                let (panel, _) = panel_for_rect(r, panel_rects, fallback_panel);
+                framed_boxes.push((r, panel));
             }
         }
         egui::Shape::Text(ts) => {
@@ -213,6 +278,7 @@ fn visit_shape(
                 return;
             }
             let rect = ts.galley.rect.translate(ts.pos.to_vec2());
+            text_rects.push(rect);
             let (panel, _) = panel_for_rect(rect, panel_rects, fallback_panel);
 
             // Check horizontal clipping against clip_rect (vertical clipping at the bottom
@@ -287,6 +353,49 @@ fn analyze_widgets(
                             detail: format!("{} '{}' near {side} edge", w.role, w.label),
                             actual_px: dist,
                             threshold_px: MIN_EDGE_INSET_PX,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Check internal parent container clipping (catches widgets clipped by internal Split panes)
+        // and under-filled standalone ComboBoxes inside wide containers.
+        for w in &list {
+            if let Some(cr) = w.parent_rect {
+                let over_r = w.rect.right() - cr.right();
+                let over_l = cr.left() - w.rect.left();
+                let max_over = over_r.max(over_l);
+                if max_over > 2.0 {
+                    findings.push(Finding {
+                        scene: scene.to_owned(),
+                        panel: panel.to_owned(),
+                        metric: "WIDGET_CLIPPED",
+                        detail: format!("{} '{}' overflows parent container", w.role, w.label),
+                        actual_px: -max_over,
+                        threshold_px: 0.0,
+                    });
+                }
+                if w.role == "ComboBox" && cr.width() >= 140.0 && w.rect.width() < 75.0 {
+                    let shares_row = list.iter().any(|other| {
+                        !std::ptr::eq(*w, *other)
+                            && (w.rect.bottom().min(other.rect.bottom())
+                                - w.rect.top().max(other.rect.top()))
+                                > 4.0
+                    });
+                    if !shares_row {
+                        findings.push(Finding {
+                            scene: scene.to_owned(),
+                            panel: panel.to_owned(),
+                            metric: "UNDERFILLED_CTRL",
+                            detail: format!(
+                                "ComboBox '{}' only {:.0}px wide in {:.0}px container",
+                                w.label,
+                                w.rect.width(),
+                                cr.width()
+                            ),
+                            actual_px: w.rect.width(),
+                            threshold_px: 75.0,
                         });
                     }
                 }
@@ -388,10 +497,10 @@ fn audit_workbench_scene(
 
     let panel_rects = harness.state().gui.last_panel_rects.clone();
     let mut widgets = Vec::new();
-    collect_widgets(harness.root(), &panel_rects, "Shell", &mut widgets);
+    collect_widgets(harness.root(), &panel_rects, "Shell", None, &mut widgets);
     analyze_widgets(&widgets, &panel_rects, scene_name, findings);
 
-    // Run one raw frame on the same context to inspect painted text shapes against clip_rects.
+    // Run one raw frame on the same context to inspect painted text & frame shapes.
     let ctx = harness.ctx.clone();
     let raw_input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -400,7 +509,14 @@ fn audit_workbench_scene(
     let mut output = ctx.run_ui(raw_input, |ui| {
         harness.state_mut().render_ui(ui);
     });
-    collect_text_findings(&output.shapes, &panel_rects, scene_name, "Shell", findings);
+    collect_shape_findings(
+        &output.shapes,
+        &widgets,
+        &panel_rects,
+        scene_name,
+        "Shell",
+        findings,
+    );
     output.textures_delta.clear();
 }
 
@@ -478,7 +594,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
         harness.run();
         let mut widgets = Vec::new();
         let empty = HashMap::new();
-        collect_widgets(harness.root(), &empty, "EfficiencyWindow", &mut widgets);
+        collect_widgets(harness.root(), &empty, "EfficiencyWindow", None, &mut widgets);
         analyze_widgets(&widgets, &empty, "Efficiency@1020x680", &mut findings);
 
         // Resolution
@@ -498,7 +614,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             );
         harness2.run();
         let mut widgets2 = Vec::new();
-        collect_widgets(harness2.root(), &empty, "ResolutionWindow", &mut widgets2);
+        collect_widgets(harness2.root(), &empty, "ResolutionWindow", None, &mut widgets2);
         analyze_widgets(&widgets2, &empty, "Resolution@860x620", &mut findings);
 
         // Calibration
@@ -518,7 +634,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             );
         harness3.run();
         let mut widgets3 = Vec::new();
-        collect_widgets(harness3.root(), &empty, "CalibrationWindow", &mut widgets3);
+        collect_widgets(harness3.root(), &empty, "CalibrationWindow", None, &mut widgets3);
         analyze_widgets(&widgets3, &empty, "Calibration@900x640", &mut findings);
 
         // Settings
@@ -546,7 +662,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             );
         harness4.run();
         let mut widgets4 = Vec::new();
-        collect_widgets(harness4.root(), &empty, "SettingsDialog", &mut widgets4);
+        collect_widgets(harness4.root(), &empty, "SettingsDialog", None, &mut widgets4);
         analyze_widgets(&widgets4, &empty, "Settings@900x680", &mut findings);
     }
 
