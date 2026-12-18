@@ -592,6 +592,25 @@ impl ToEguiColor for Rgba {
     }
 }
 
+/// Converts an `egui::Color32` into a [`craft_theme::Srgba`].
+#[must_use]
+pub fn color32_to_srgba(color: egui::Color32) -> craft_theme::Srgba {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    craft_theme::Srgba::new(
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        f32::from(a) / 255.0,
+    )
+}
+
+/// Converts a [`craft_theme::Srgba`] into an `egui::Color32`.
+#[must_use]
+pub fn srgba_to_color32(color: craft_theme::Srgba) -> egui::Color32 {
+    let [r, g, b, a] = color.to_rgba().0;
+    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 impl FromEguiColor for egui::Color32 {
     fn to_domain(self) -> Color {
         let [r, g, b, a] = self.to_srgba_unmultiplied();

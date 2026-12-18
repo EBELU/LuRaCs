@@ -194,6 +194,7 @@ impl ConsoleTab {
                 if (enter_clicked || enter_pressed) && !tab.input.trim().is_empty() {
                     **submitted_ref = Some(tab.input.trim().to_string());
                     tab.input.clear();
+                    tab.caret = 0;
                     if let Some(id) = input_id {
                         ui.ctx().memory_mut(|m| m.request_focus(id));
                     }

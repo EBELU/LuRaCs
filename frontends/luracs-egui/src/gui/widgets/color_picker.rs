@@ -1,24 +1,10 @@
 //! Colour-swatch popover picker backed by [`craft_color_ui::ui::ColorPopover`].
 
 use craft_color_ui::ui::{ColorPopover, PickedColor};
-use craft_theme::Srgba;
 use craft_ui_contract::contract::Bind;
 use eframe::egui;
 
-fn color32_to_srgba(color: egui::Color32) -> Srgba {
-    let [r, g, b, a] = color.to_srgba_unmultiplied();
-    Srgba::new(
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        f32::from(a) / 255.0,
-    )
-}
-
-fn srgba_to_color32(color: Srgba) -> egui::Color32 {
-    let [r, g, b, a] = color.to_rgba().0;
-    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
-}
+use crate::theme_egui::{color32_to_srgba, srgba_to_color32};
 
 /// Renders a colour swatch that opens a [`craft_color_ui::ui::ColorPopover`] on click.
 ///

@@ -5,7 +5,7 @@
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::{
-    Srgba, Variant,
+    Variant,
     variant::{Emphasis, Tone},
 };
 use craft_ui_contract::contract::{
@@ -55,20 +55,7 @@ impl ItemSource<usize> for PeakFeaturesSource<'_> {
     }
 }
 
-fn color32_to_srgba(color: Color32) -> Srgba {
-    let [r, g, b, a] = color.to_srgba_unmultiplied();
-    Srgba::new(
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        f32::from(a) / 255.0,
-    )
-}
-
-fn srgba_to_color32(color: Srgba) -> Color32 {
-    let [r, g, b, a] = color.to_rgba().0;
-    Color32::from_rgba_unmultiplied(r, g, b, a)
-}
+use crate::theme_egui::{color32_to_srgba, srgba_to_color32};
 
 const ELECTRON_REST_MASS_KEV: f64 = 511.0;
 
@@ -361,7 +348,11 @@ impl PeakFeaturesWindow {
                             close_requested = true;
                         }
                         if Button::new("Apply")
-                            .variant(Variant::PRIMARY)
+                            .variant(if allow_close {
+                                Variant::SECONDARY
+                            } else {
+                                Variant::PRIMARY
+                            })
                             .show(ui)
                             .clicked()
                         {

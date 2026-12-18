@@ -1124,10 +1124,10 @@ impl IsotopicsTab {
         let metrics = UiMetrics::from_ui(ui);
         let row_h = metrics.row_h.max(ROW_HEIGHT);
         let filters_active = self.filter_options.is_active();
-        let filter_btn_w = row_h + 4.0;
+        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let filter_btn_w = (row_h + tokens.size.pad_md).max(32.0);
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
         let clear_btn_w = if has_selected {
-            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
             let font_id = egui::TextStyle::Button.resolve(ui.style());
             let text_w = ui
                 .painter()
@@ -1138,11 +1138,11 @@ impl IsotopicsTab {
                 )
                 .size()
                 .x;
-            ui.spacing()
-                .button_padding
-                .x
-                .mul_add(2.0, text_w + 4.0)
-                .max(metrics.em(6.5))
+            tokens
+                .size
+                .pad_md
+                .mul_add(2.0, text_w + tokens.size.pad_sm)
+                .max(metrics.em(7.5))
         } else {
             0.0
         };

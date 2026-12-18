@@ -188,6 +188,9 @@ impl<C: Copy + PartialEq> SortState<C> {
                             .sense(egui::Sense::click()),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+                });
                 let (rect, arrow_resp) =
                     ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
                 if is_active {

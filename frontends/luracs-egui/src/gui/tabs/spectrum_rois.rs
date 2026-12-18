@@ -42,6 +42,7 @@ const COL_PEAK_DIFF: ColumnKey = ColumnKey::new("peak_diff");
 pub struct SpectrumRoisTab {
     cps: bool,
     sort: ColumnSort,
+    selected_row: Option<RoiRowKey>,
     info_open: bool,
     info_selected_tag: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
@@ -499,6 +500,7 @@ impl SpectrumRoisTab {
         Self {
             cps: false,
             sort: ColumnSort::ascending(COL_LOWER),
+            selected_row: None,
             info_open: false,
             info_selected_tag: String::new(),
             export_slot: PendingFileSlot::new(),
@@ -608,9 +610,20 @@ impl SpectrumRoisTab {
         let mut selection = roi_manager
             .selected_roi()
             .and_then(|tag| {
-                rows.iter()
-                    .find(|(_, _, roi)| roi.tag == tag)
-                    .map(|(spec, _, roi)| ((*spec).to_owned(), roi.tag.clone()))
+                self.selected_row
+                    .as_ref()
+                    .filter(|(spec, sel_tag)| {
+                        sel_tag == tag
+                            && rows
+                                .iter()
+                                .any(|(s, _, r)| *s == spec.as_str() && r.tag == tag)
+                    })
+                    .cloned()
+                    .or_else(|| {
+                        rows.iter()
+                            .find(|(_, _, roi)| roi.tag == tag)
+                            .map(|(spec, _, roi)| ((*spec).to_owned(), roi.tag.clone()))
+                    })
             })
             .map_or_else(Selection::default, Selection::single);
 
@@ -622,12 +635,9 @@ impl SpectrumRoisTab {
             .sort(Some(self.sort.clone()))
             .empty("No ROIs.")
             .selection(Bind::bound(&mut selection))
-            .show_items(ui, &source, &mut |key, icx| {
+            .show_items(ui, &source, &mut |_key, icx| {
                 let row_state = icx.row.clone();
-                if let Some((spec_name, show_in_plot, roi)) = rows
-                    .iter()
-                    .find(|(spec, _, r)| *spec == key.0 && r.tag == key.1)
-                {
+                if let Some((spec_name, show_in_plot, roi)) = rows.get(icx.at) {
                     build_roi_list_row(spec_name, *show_in_plot, roi, cps, icx.cells(), row_state)
                 } else {
                     ListRow::new("").cells(icx.cells()).state(row_state)
@@ -662,6 +672,7 @@ impl SpectrumRoisTab {
         }
 
         if let Some((spectrum, roi_tag)) = clicked_roi {
+            self.selected_row = Some((spectrum.clone(), roi_tag.clone()));
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SelectRoi(Some(roi_tag.clone())));
             self.gui_actions.push(crate::gui::GuiAction::SetSelection(

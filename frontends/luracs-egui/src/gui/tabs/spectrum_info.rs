@@ -3,7 +3,7 @@
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
-use craft_theme::{Srgba, Variant};
+use craft_theme::Variant;
 use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
     ShowCollection as _, ShowContainer as _,
@@ -108,20 +108,7 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
     ]
 }
 
-fn color32_to_srgba(color: Color32) -> Srgba {
-    let [r, g, b, a] = color.to_srgba_unmultiplied();
-    Srgba::new(
-        f32::from(r) / 255.0,
-        f32::from(g) / 255.0,
-        f32::from(b) / 255.0,
-        f32::from(a) / 255.0,
-    )
-}
-
-fn srgba_to_color32(color: Srgba) -> Color32 {
-    let [r, g, b, a] = color.to_rgba().0;
-    Color32::from_rgba_unmultiplied(r, g, b, a)
-}
+use crate::theme_egui::{color32_to_srgba, srgba_to_color32};
 
 /// Sortable table of loaded foreground and background spectra with per-row actions.
 pub struct SpectrumInfoTab {
@@ -256,9 +243,9 @@ impl SpectrumInfoTab {
             .striped(true)
             .sort(Some(self.sort.clone()))
             .empty("No spectra loaded.")
-            .show_items(ui, &source, &mut |key, icx| {
+            .show_items(ui, &source, &mut |_key, icx| {
                 let row_state = icx.row.clone();
-                let Some(row) = rows.iter().find(|r| r.key == *key) else {
+                let Some(row) = rows.get(icx.at) else {
                     return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
                 let color_label = format!(

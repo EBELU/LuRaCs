@@ -259,7 +259,7 @@ impl DataLibraryWindow {
             )
             .show_items(ui, &source, &mut |key, icx| {
                 let row_state = icx.row.clone();
-                let Some((_, g)) = items.iter().find(|(k, _)| *k == key) else {
+                let Some((_, g)) = items.get(icx.at) else {
                     return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
                 let is_sel = self.selected_generic_instruments.contains(key);
@@ -413,7 +413,7 @@ impl DataLibraryWindow {
             )
             .show_items(ui, &source, &mut |key, icx| {
                 let row_state = icx.row.clone();
-                let Some(row) = rows.iter().find(|r| r.path == *key) else {
+                let Some(row) = rows.get(icx.at) else {
                     return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
                 let is_sel = self.selected_rois.contains(key);
@@ -592,7 +592,7 @@ impl DataLibraryWindow {
             )
             .show_items(ui, &source, &mut |key, icx| {
                 let row_state = icx.row.clone();
-                let Some(row) = rows.iter().find(|r| r.path == *key) else {
+                let Some(row) = rows.get(icx.at) else {
                     return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
                 let is_sel = self.selected_spectrograms.contains(key);
@@ -783,7 +783,7 @@ impl DataLibraryWindow {
             )
             .show_items(ui, &source, &mut |key, icx| {
                 let row_state = icx.row.clone();
-                let Some(row) = rows.iter().find(|r| r.path == *key) else {
+                let Some(row) = rows.get(icx.at) else {
                     return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
                 let is_sel = self.selected_spectrums.contains(key);
@@ -922,7 +922,7 @@ impl DataLibraryWindow {
             )
             .show_items(ui, &source, &mut |key, icx| {
                 let row_state = icx.row.clone();
-                let Some((_, u)) = items.iter().find(|(k, _)| *k == key) else {
+                let Some((_, u)) = items.get(icx.at) else {
                     return ListRow::new("").cells(icx.cells()).state(row_state);
                 };
                 let is_sel = self.selected_unique_instruments.contains(key);

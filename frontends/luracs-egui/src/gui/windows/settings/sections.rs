@@ -469,7 +469,7 @@ impl SettingsDialog {
                 .variant(if self.show_theme_inspector {
                     Variant::look(Emphasis::Soft, Tone::Accent)
                 } else {
-                    Variant::SECONDARY
+                    Variant::GHOST
                 })
                 .show(ui)
                 .clicked()
