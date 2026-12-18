@@ -1,0 +1,34 @@
+[package]
+name = "luracs-egui-tabs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+craft-behavior = { workspace = true }
+craft-color-ui = { workspace = true, features = ["ui"] }
+craft-theme = { workspace = true }
+craft-ui-contract = { workspace = true }
+craft-ui-widgets = { workspace = true }
+eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
+iridium = { workspace = true }
+jiff = { workspace = true, features = ["serde"] }
+luracs-clients = { workspace = true }
+luracs-core = { workspace = true }
+luracs-domain = { workspace = true }
+luracs-egui-kit = { workspace = true }
+luracs-headless = { workspace = true }
+luracs-io = { workspace = true }
+luracs-numerics = { workspace = true }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+nucleo-matcher = { workspace = true }
+rsplot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+egui_kittest = { workspace = true }
+proptest = { workspace = true }
+
+[lints]
+workspace = true

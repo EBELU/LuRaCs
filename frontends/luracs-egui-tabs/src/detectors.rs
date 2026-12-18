@@ -17,8 +17,8 @@ use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::table::{Table, sort_rows};
 use eframe::egui;
 
-use crate::gui::widgets::form_grid::MISSING_VALUE;
-use crate::gui::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
+use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
+use luracs_egui_kit::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
 use luracs_clients::{DeviceCommand, DeviceState, WrappedStatusPackage};
 use luracs_core::{AppCommand, RunManager};
 
@@ -104,7 +104,7 @@ pub struct DetectorsTab {
     selected_device: Option<String>,
     open_menu: Option<String>,
     /// Outbound UI actions and device commands queued from row interactions.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
 impl DetectorsTab {
@@ -126,7 +126,7 @@ impl DetectorsTab {
             sort: ColumnSort::ascending(COL_DETECTOR),
             selected_device: None,
             open_menu: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
@@ -391,14 +391,14 @@ impl DetectorsTab {
 
         if let Some(dev_name) = newly_selected {
             self.selected_device = Some(dev_name.clone());
-            self.gui_actions.push(crate::gui::GuiAction::SetSelection(
-                crate::gui::workbench::SelectionContext::Detector(dev_name),
+            self.gui_actions.push(luracs_egui_kit::GuiAction::SetSelection(
+                luracs_egui_kit::SelectionContext::Detector(dev_name),
             ));
         }
 
         if let Some(dev_name) = open_settings_for {
             self.gui_actions
-                .push(crate::gui::GuiAction::OpenDetectorSettings(dev_name));
+                .push(luracs_egui_kit::GuiAction::OpenDetectorSettings(dev_name));
         }
 
         if let Some(name) = disconnect_target {
@@ -410,7 +410,6 @@ impl DetectorsTab {
     }
 
     /// Returns the currently selected detector name, if any.
-    #[cfg(test)]
     #[must_use]
     pub fn selected_device(&self) -> Option<&str> {
         self.selected_device.as_deref()
@@ -487,7 +486,7 @@ mod tests {
 
         // 1. Empty state
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .build_ui_state(
                 |ui, (tab, rm): &mut (DetectorsTab, RunManager)| {
                     tab.render(ui, rm);
@@ -567,7 +566,7 @@ mod tests {
         assert_eq!(queued.len(), 4);
         assert!(matches!(
             &queued[0],
-            crate::gui::GuiAction::Command(cmd)
+            luracs_egui_kit::GuiAction::Command(cmd)
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::SendDeviceCommand { name, command: DeviceCommand::ResetSpectrum }
@@ -576,7 +575,7 @@ mod tests {
         ));
         assert!(matches!(
             &queued[1],
-            crate::gui::GuiAction::Command(cmd)
+            luracs_egui_kit::GuiAction::Command(cmd)
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::SendDeviceCommand { name, command: DeviceCommand::StartAcquisition }
@@ -585,7 +584,7 @@ mod tests {
         ));
         assert!(matches!(
             &queued[2],
-            crate::gui::GuiAction::Command(cmd)
+            luracs_egui_kit::GuiAction::Command(cmd)
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::SendDeviceCommand { name, command: DeviceCommand::StopAcquisition }
@@ -594,7 +593,7 @@ mod tests {
         ));
         assert!(matches!(
             &queued[3],
-            crate::gui::GuiAction::Command(cmd)
+            luracs_egui_kit::GuiAction::Command(cmd)
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::DisconnectDevice { name, remove_spectrum: false }

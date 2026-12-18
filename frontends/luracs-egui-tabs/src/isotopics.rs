@@ -12,7 +12,7 @@ use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
-use crate::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
+use luracs_egui_kit::theme_egui::{FromEguiColor, ResolvedPlotColorsExt};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use iridium::kinetics::format_half_life;
@@ -21,8 +21,8 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str};
 use rsplot::{Plot1D, YAxis};
 
-use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
-use crate::gui::{VLine, add_vline, apply_default_y_margins};
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use luracs_egui_kit::{VLine, add_vline, apply_default_y_margins};
 
 use luracs_core::settings::Settings;
 use luracs_core::{NewRoi, NuclideLibrary, SpectrumManager};
@@ -87,7 +87,7 @@ pub struct IsotopicsTab {
     /// State for the dockable 3-pane peak-search derivatives diagnostic view.
     pub debug: DebugViewState,
     /// Outbound UI actions and core commands queued during tab interaction.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
     #[cfg(test)]
     last_left_pane_rect: egui::Rect,
     #[cfg(test)]
@@ -494,7 +494,7 @@ fn render_one_plot(
     plot.set_graph_y_label("", YAxis::Left);
     plot.set_x_min_pos(Some(0.0));
 
-    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
     if let Some(y) = y_data {
         let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
         plot.add_curve(&x, y, tokens.colors.text.primary);
@@ -795,7 +795,7 @@ impl IsotopicsTab {
             manual_window_enabled: false,
             search_window_length: 31,
             debug: DebugViewState::new(render_state),
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
             #[cfg(test)]
             last_left_pane_rect: egui::Rect::NOTHING,
             #[cfg(test)]
@@ -880,7 +880,7 @@ impl IsotopicsTab {
         nuclide_library: &NuclideLibrary,
         parent_enabled: bool,
     ) {
-        if parent_enabled && crate::gui::chrome::consume_escape(ctx) {
+        if parent_enabled && luracs_egui_kit::chrome::consume_escape(ctx) {
             self.filter_menu_open = false;
             return;
         }
@@ -895,7 +895,7 @@ impl IsotopicsTab {
         let frame_inset = f32::from(frame_margin) * 2.0;
         let scroll_max_height = (max_popover_height - frame_inset - 4.0).max(80.0);
 
-        let tokens = crate::theme_egui::tokens_from_ctx(ctx);
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ctx);
         let floating_cr =
             egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
         let area_resp = egui::Area::new(egui::Id::unique("isotopics_filter_overlay"))
@@ -926,7 +926,7 @@ impl IsotopicsTab {
                                             .color(tokens.colors.text.muted),
                                     );
                                     ui.add_space(2.0);
-                                    crate::gui::widgets::Divider::horizontal().show(ui);
+                                    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                                     ui.add_space(4.0);
 
                                     // Dataset filter
@@ -935,7 +935,7 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    crate::gui::widgets::CraftSelect::pairs(
+                                    luracs_egui_kit::widgets::CraftSelect::pairs(
                                         "isotopics_filter_source",
                                         &mut self.filter_options.source,
                                         [
@@ -958,7 +958,7 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    crate::gui::widgets::CraftSelect::pairs(
+                                    luracs_egui_kit::widgets::CraftSelect::pairs(
                                         "isotopics_filter_radiation",
                                         &mut self.filter_options.radiation,
                                         [
@@ -984,7 +984,7 @@ impl IsotopicsTab {
                                             .small()
                                             .color(tokens.colors.text.muted),
                                     );
-                                    crate::gui::widgets::CraftSelect::pairs(
+                                    luracs_egui_kit::widgets::CraftSelect::pairs(
                                         "isotopics_filter_halflife",
                                         &mut self.filter_options.min_half_life,
                                         [
@@ -1025,7 +1025,7 @@ impl IsotopicsTab {
                                     }
 
                                     ui.add_space(6.0);
-                                    crate::gui::widgets::Divider::horizontal().show(ui);
+                                    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                                     ui.add_space(4.0);
 
                                     ui.label(
@@ -1124,7 +1124,7 @@ impl IsotopicsTab {
         let metrics = UiMetrics::from_ui(ui);
         let row_h = metrics.row_h.max(ROW_HEIGHT);
         let filters_active = self.filter_options.is_active();
-        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let filter_btn_w = (row_h + tokens.size.pad_md).max(32.0);
         let has_selected = !spectrum_manager.nuclide_library.selected().is_empty();
         let clear_btn_w = if has_selected {
@@ -1273,7 +1273,7 @@ impl IsotopicsTab {
             .clicked()
         {
             self.gui_actions
-                .push(crate::gui::GuiAction::AutoSetIsotopicEmissions);
+                .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
         }
 
         ui.add_space(4.0);
@@ -1297,11 +1297,11 @@ impl IsotopicsTab {
             .as_ref()
             .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
             .unwrap_or_else(|| "(none)".into());
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         let is_tabbed_synced = active_tab_spectrum.is_some();
         let combo_w = ui.available_width().max(80.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "isotopics_search_spectrum",
                 &mut self.search_spectrum,
                 names
@@ -1318,7 +1318,7 @@ impl IsotopicsTab {
 
         ui.add_space(4.0);
         ui.label("Sensitivity (σ)");
-        crate::gui::widgets::NumberField::new(&mut self.sensitivity_sigma)
+        luracs_egui_kit::widgets::NumberField::new(&mut self.sensitivity_sigma)
             .id_salt("isotopics_sensitivity_sigma")
             .range(SENSITIVITY_RANGE)
             .speed(0.05)
@@ -1331,7 +1331,7 @@ impl IsotopicsTab {
             );
 
         ui.add_space(4.0);
-        crate::gui::widgets::Section::new("isotopics_peak_search_advanced", "Advanced")
+        luracs_egui_kit::widgets::Section::new("isotopics_peak_search_advanced", "Advanced")
             .default_open(false)
             .show(ui, |ui| {
                 Checkbox::new(Bind::bound(&mut self.split_blends))
@@ -1351,7 +1351,7 @@ impl IsotopicsTab {
                     ui.horizontal(|ui| {
                         ui.label("Channels");
                         let mut wl_f = self.search_window_length as f64;
-                        if crate::gui::widgets::NumberField::new(&mut wl_f)
+                        if luracs_egui_kit::widgets::NumberField::new(&mut wl_f)
                             .id_salt("isotopics_manual_window_channels")
                             .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
                             .speed(1.0)
@@ -1375,8 +1375,8 @@ impl IsotopicsTab {
             .clicked()
         {
             self.gui_actions
-                .push(crate::gui::GuiAction::FocusOrOpenPanel(
-                    crate::gui::workbench::PanelId::SpectrumDerivatives,
+                .push(luracs_egui_kit::GuiAction::FocusOrOpenPanel(
+                    luracs_egui_kit::PanelId::SpectrumDerivatives,
                 ));
         }
     }
@@ -1403,7 +1403,7 @@ impl IsotopicsTab {
                     let mut color = stored_color;
 
                     // Color swatch (click opens Craft color picker popover).
-                    let color_changed = crate::gui::color_edit_popover(
+                    let color_changed = luracs_egui_kit::color_edit_popover(
                         ui,
                         ("nuclide_color", id),
                         format!("{display} color"),
@@ -1685,7 +1685,7 @@ mod tests {
             .track_selected_nuclide(co60, true, DEFAULT_ROW_COLOR.to_domain());
         assert_eq!(sm.nuclide_library.selected().len(), 2);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1723,7 +1723,7 @@ mod tests {
 
         let actions = harness.state_mut().0.gui_actions.drain();
         for action in actions {
-            if let crate::gui::GuiAction::Command(cmd) = action {
+            if let luracs_egui_kit::GuiAction::Command(cmd) = action {
                 harness.state_mut().1.handle_command(&cmd, false);
             }
         }
@@ -1742,7 +1742,7 @@ mod tests {
         let (dir, _sm, _roi_mgr, _settings) = make_test_env("derivatives_split");
         let tab = IsotopicsTab::new(None);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(860.0, 620.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1784,7 +1784,7 @@ mod tests {
         let mut tab = IsotopicsTab::new(None);
         tab.filter_menu_open = true;
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1980,7 +1980,7 @@ mod tests {
         .unwrap();
 
         let roi_mgr = luracs_core::RoiManager::new();
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui,
@@ -2024,7 +2024,7 @@ mod tests {
         assert!(!harness.state().0.gui_actions.is_empty());
         assert!(matches!(
             harness.state_mut().0.gui_actions.drain().as_slice(),
-            [crate::gui::GuiAction::AutoSetIsotopicEmissions]
+            [luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions]
         ));
 
         // Advanced section is collapsed by default.
@@ -2054,7 +2054,7 @@ mod tests {
         let batches: Vec<&Vec<NewRoi>> = actions
             .iter()
             .filter_map(|a| match a {
-                crate::gui::GuiAction::Command(cmd) => match cmd.as_ref() {
+                luracs_egui_kit::GuiAction::Command(cmd) => match cmd.as_ref() {
                     luracs_core::AppCommand::AddAndFitRois(rois) => Some(rois),
                     _ => None,
                 },
@@ -2091,8 +2091,8 @@ mod tests {
         let actions = harness.state_mut().0.gui_actions.drain();
         assert!(actions.iter().any(|a| matches!(
             a,
-            crate::gui::GuiAction::FocusOrOpenPanel(
-                crate::gui::workbench::PanelId::SpectrumDerivatives
+            luracs_egui_kit::GuiAction::FocusOrOpenPanel(
+                luracs_egui_kit::PanelId::SpectrumDerivatives
             )
         )));
 

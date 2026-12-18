@@ -18,7 +18,7 @@ use craft_ui_widgets::list::{
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
-use crate::gui::layout::{UiMetrics, toolbar};
+use luracs_egui_kit::layout::{UiMetrics, toolbar};
 use luracs_core::logging::LogBuffer;
 
 /// Parses a formatted [`LogBuffer`] line (e.g. `"[ERROR] link: connection lost"`)
@@ -61,7 +61,7 @@ impl SystemLogTab {
     /// Renders the filter toolbar and Craft [`EventList`] log output.
     pub fn render(&mut self, ui: &mut egui::Ui, log_buffer: &Arc<LogBuffer>) {
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(
                 tokens.size.pad_sm as i8,
@@ -79,7 +79,7 @@ impl SystemLogTab {
                             .show(ui);
                     });
                     if !self.filter.is_empty()
-                        && crate::gui::widgets::IconButton::new(crate::gui::widgets::IconId::Close)
+                        && luracs_egui_kit::widgets::IconButton::new(luracs_egui_kit::widgets::IconId::Close)
                             .tooltip("Clear filter")
                             .show(ui)
                             .clicked()
@@ -99,7 +99,7 @@ impl SystemLogTab {
                 });
             });
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         let lines = log_buffer.snapshot();
         let needle = self.filter.trim().to_ascii_lowercase();
@@ -142,7 +142,7 @@ mod tests {
         let tab = SystemLogTab::default();
         let buf_ref = Arc::clone(&buf);
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(640.0, 240.0))
             .build_ui_state(
                 |ui, (tab, buf): &mut (SystemLogTab, Arc<LogBuffer>)| {
@@ -172,7 +172,7 @@ mod tests {
         let tab = SystemLogTab::default();
         let buf_ref = Arc::clone(&buf);
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(640.0, 240.0))
             .build_ui_state(
                 |ui, (tab, buf): &mut (SystemLogTab, Arc<LogBuffer>)| {

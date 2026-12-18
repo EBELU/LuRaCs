@@ -16,11 +16,11 @@ use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::table::{Table, sort_rows};
 use eframe::egui;
 
-use crate::gui::chrome::{ModalOutcome, ModalShell};
-use crate::gui::layout::toolbar;
-use crate::gui::widgets::form_grid::MISSING_VALUE;
-use crate::gui::widgets::table_sort::{SortDir, cmp_opt_f64, cmp_str_ci};
-use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
+use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
+use luracs_egui_kit::layout::toolbar;
+use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
+use luracs_egui_kit::widgets::table_sort::{SortDir, cmp_opt_f64, cmp_str_ci};
+use luracs_egui_kit::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::SpectrumManager;
 use luracs_domain::CountField;
 
@@ -47,7 +47,7 @@ pub struct SpectrumRoisTab {
     info_selected_tag: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
     /// Outbound UI actions and core commands queued from toolbar and row interactions.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
 fn format_count(val: Option<f64>, cps: bool) -> String {
@@ -504,7 +504,7 @@ impl SpectrumRoisTab {
             info_open: false,
             info_selected_tag: String::new(),
             export_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
@@ -521,7 +521,7 @@ impl SpectrumRoisTab {
         self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
         ui.add_enabled_ui(!self.info_open, |ui| {
             self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
-            crate::gui::widgets::Divider::horizontal().show(ui);
+            luracs_egui_kit::widgets::Divider::horizontal().show(ui);
             self.render_roi_table(ui, spectrum_manager, roi_manager);
         });
 
@@ -553,7 +553,7 @@ impl SpectrumRoisTab {
 
                 let mut copy_clicked = false;
                 toolbar(ui, |ui| {
-                    crate::gui::widgets::CraftSelect::pairs(
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
                         "roi_info_combo",
                         &mut self.info_selected_tag,
                         tags.iter().map(|tag| {
@@ -582,7 +582,7 @@ impl SpectrumRoisTab {
                     ui.ctx().copy_text(text.clone());
                 }
 
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
                 egui::ScrollArea::both()
                     .id_salt("roi_info_text_scroll")
@@ -675,8 +675,8 @@ impl SpectrumRoisTab {
             self.selected_row = Some((spectrum.clone(), roi_tag.clone()));
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SelectRoi(Some(roi_tag.clone())));
-            self.gui_actions.push(crate::gui::GuiAction::SetSelection(
-                crate::gui::workbench::SelectionContext::Roi { spectrum, roi_tag },
+            self.gui_actions.push(luracs_egui_kit::GuiAction::SetSelection(
+                luracs_egui_kit::SelectionContext::Roi { spectrum, roi_tag },
             ));
         }
     }
@@ -688,7 +688,7 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
         modal_stack: &mut Vec<Modal>,
     ) {
-        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(
                 tokens.size.pad_sm as i8,
@@ -735,7 +735,7 @@ impl SpectrumRoisTab {
                         .show(ui)
                         .clicked()
                     {
-                        let dlg = crate::gui::FileDialog::save()
+                        let dlg = luracs_egui_kit::FileDialog::save()
                             .filter("CSV", &["csv"])
                             .file_name("spectrum_rois.csv");
                         self.export_slot.save_file(ui.ctx(), dlg);
@@ -809,7 +809,7 @@ mod tests {
         let tag = rm.add_roi(roi);
         rm.on_roi_change(&mut sm.spectrum_registry, &tag, false, false);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -881,7 +881,7 @@ mod tests {
         .unwrap();
 
         let roi_mgr = luracs_core::RoiManager::new();
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui,
@@ -893,7 +893,7 @@ mod tests {
                 )| {
                     tab.render(ui, sm, rm, modals, false);
                     for ev in tab.gui_actions.drain() {
-                        if let crate::gui::GuiAction::Command(cmd) = ev {
+                        if let luracs_egui_kit::GuiAction::Command(cmd) = ev {
                             rm.handle_command(&cmd, &mut sm.spectrum_registry, false);
                         }
                     }
@@ -1031,7 +1031,7 @@ mod tests {
         let rm = luracs_core::RoiManager::new();
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(900.0, 360.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1115,7 +1115,7 @@ mod tests {
         assert!(
             actions
                 .iter()
-                .any(|a| matches!(a, crate::gui::GuiAction::SetSelection(_))),
+                .any(|a| matches!(a, luracs_egui_kit::GuiAction::SetSelection(_))),
             "clicking a table row must queue SetSelection"
         );
 

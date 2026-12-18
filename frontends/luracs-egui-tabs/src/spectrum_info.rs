@@ -15,9 +15,9 @@ use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::table::{Table, sort_rows};
-use crate::gui::widgets::form_grid::MISSING_VALUE;
-use crate::gui::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
-use crate::theme_egui::{FromEguiColor, ToEguiColor};
+use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
+use luracs_egui_kit::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
+use luracs_egui_kit::theme_egui::{FromEguiColor, ToEguiColor};
 use eframe::egui::{self, Color32};
 
 use luracs_core::{RunManager, SpectrumManager};
@@ -108,7 +108,7 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
     ]
 }
 
-use crate::theme_egui::{color32_to_srgba, srgba_to_color32};
+use luracs_egui_kit::theme_egui::{color32_to_srgba, srgba_to_color32};
 
 /// Sortable table of loaded foreground and background spectra with per-row actions.
 pub struct SpectrumInfoTab {
@@ -116,7 +116,7 @@ pub struct SpectrumInfoTab {
     open_menu: Option<SpectrumRowKey>,
     open_color: Option<SpectrumRowKey>,
     /// Outbound UI actions and core commands queued from row controls.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
 fn format_hms(secs: f64) -> String {
@@ -149,7 +149,7 @@ impl SpectrumInfoTab {
             sort: ColumnSort::ascending(COL_SPECTRUM),
             open_menu: None,
             open_color: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
@@ -500,12 +500,12 @@ mod tests {
         .unwrap();
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .build_ui_state(
                 |ui, (tab, sm, rm): &mut (SpectrumInfoTab, SpectrumManager, RunManager)| {
                     tab.render(ui, sm, rm);
                     for ev in tab.gui_actions.drain() {
-                        if let crate::gui::GuiAction::Command(cmd) = ev {
+                        if let luracs_egui_kit::GuiAction::Command(cmd) = ev {
                             sm.handle_command(&cmd, false);
                         }
                     }

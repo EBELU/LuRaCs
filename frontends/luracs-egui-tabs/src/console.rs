@@ -11,8 +11,8 @@ use eframe::egui;
 use luracs_core::AppCore;
 use luracs_headless::ScriptEngine;
 
-use crate::gui::GuiActionQueue;
-use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use luracs_egui_kit::GuiActionQueue;
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 
 const MAX_HISTORY: usize = 200;
 
@@ -90,7 +90,7 @@ impl ConsoleTab {
     pub fn render(&mut self, ui: &mut egui::Ui, core: &AppCore) {
         let mut submitted: Option<String> = None;
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let input_h = metrics.row_h + metrics.gap.y;
         let button_w = metrics.clamp_em(4.5, 56.0, 96.0);
         let state_cell = std::cell::RefCell::new((&mut *self, &mut submitted));
@@ -114,7 +114,7 @@ impl ConsoleTab {
                     });
             })
             .pane(SizeSpec::Fixed(input_h + 10.0), ScrollMode::None, |ui| {
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                 ui.add_space(2.0);
                 let mut enter_clicked = false;
                 let mut enter_pressed = false;
@@ -222,7 +222,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use crate::gui::GuiAction;
+    use luracs_egui_kit::GuiAction;
 
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
@@ -244,7 +244,7 @@ mod tests {
                 width as u32, font_size as u32
             ));
             let core = make_test_core(&dir);
-            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+            let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
                 .with_size(egui::vec2(width, 260.0))
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -329,7 +329,7 @@ mod tests {
         drop(core.step_with_commands([AppCommand::AddRoi(Box::new(NewRoi::new(10.0, 20.0)))]));
 
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .build_ui_state(
                 |ui, (tab, core): &mut (ConsoleTab, AppCore)| {
                     tab.render(ui, core);

@@ -27,12 +27,11 @@ luracs-core = { workspace = true }
 luracs-domain = { workspace = true }
 luracs-egui-kit = { workspace = true }
 luracs-egui-screens = { workspace = true }
-luracs-headless = { workspace = true }
+luracs-egui-tabs = { workspace = true }
 luracs-io = { workspace = true }
 luracs-numerics = { workspace = true }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
 ndarray-npy = { workspace = true }
-nucleo-matcher = { workspace = true }
 iridium = { workspace = true }
 rsplot = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

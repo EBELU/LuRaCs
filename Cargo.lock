@@ -4269,12 +4269,11 @@ dependencies = [
  "luracs-domain",
  "luracs-egui-kit",
  "luracs-egui-screens",
- "luracs-headless",
+ "luracs-egui-tabs",
  "luracs-io",
  "luracs-numerics",
  "ndarray",
  "ndarray-npy",
- "nucleo-matcher",
  "nuclide",
  "proptest",
  "rsplot",
@@ -4343,6 +4342,35 @@ dependencies = [
  "tokio",
  "tracing",
  "walkers",
+]
+
+[[package]]
+name = "luracs-egui-tabs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "craft-behavior",
+ "craft-color-ui",
+ "craft-theme",
+ "craft-ui-contract",
+ "craft-ui-widgets",
+ "eframe",
+ "egui_kittest",
+ "jiff",
+ "luracs-clients",
+ "luracs-core",
+ "luracs-domain",
+ "luracs-egui-kit",
+ "luracs-headless",
+ "luracs-io",
+ "luracs-numerics",
+ "ndarray",
+ "nucleo-matcher",
+ "nuclide",
+ "proptest",
+ "rsplot",
+ "serde",
+ "tracing",
 ]
 
 [[package]]

@@ -3,13 +3,13 @@
 
 use std::collections::HashMap;
 
-use crate::gui::layout::{ScrollMode, SizeSpec, Split};
-use crate::gui::widgets::form_grid::{MISSING_VALUE, data_table};
-use crate::gui::widgets::{
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split};
+use luracs_egui_kit::widgets::form_grid::{MISSING_VALUE, data_table};
+use luracs_egui_kit::widgets::{
     LegendEntry, apply_default_y_margins, draw_plot_legend, padded_y_bounds,
     padded_y_bounds_from_iter,
 };
-use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
+use luracs_egui_kit::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
@@ -49,7 +49,7 @@ fn draw_strip_plot(
     let mut names: Vec<&String> = buffers.keys().collect();
     names.sort();
 
-    let fallback_color = crate::theme_egui::tokens_from_ctx(ui.ctx())
+    let fallback_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
         .colors
         .accent
         .accent;
@@ -384,7 +384,7 @@ mod tests {
 
         type BufMap = HashMap<String, Vec<f64>>;
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (cps, dr): &mut (BufMap, BufMap)| {

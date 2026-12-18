@@ -17,10 +17,10 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use craft_ui_widgets::table::{Table, sort_rows};
-use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
-use crate::gui::widgets::apply_default_y_margins;
-use crate::gui::widgets::table_sort::{SortDir, cmp_opt_f64, cmp_str_ci};
-use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
+use luracs_egui_kit::widgets::apply_default_y_margins;
+use luracs_egui_kit::widgets::table_sort::{SortDir, cmp_opt_f64, cmp_str_ci};
+use luracs_egui_kit::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 use rsplot::core::items::CurveInterpolation;
@@ -272,7 +272,8 @@ impl SpectrogramRoisTab {
             compact,
         );
     }
-    pub(crate) fn render_impl(
+    /// Renders the spectrogram ROIs tab with an optional `wgpu` render state.
+    pub fn render_impl(
         &mut self,
         ui: &mut egui::Ui,
         spectrogram_manager: &SpectrogramManager,
@@ -371,7 +372,7 @@ impl SpectrogramRoisTab {
                                 specs
                                     .into_iter()
                                     .map(|spec| {
-                                        let fallback = crate::theme_egui::tokens_from_ctx(ui.ctx())
+                                        let fallback = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
                                             .colors
                                             .accent
                                             .accent;
@@ -436,14 +437,14 @@ impl SpectrogramRoisTab {
                                 remove_calc_idx = Some(idx);
                             }
                             ui.label(&calc.label);
-                            crate::gui::widgets::CraftSelect::pairs(
+                            luracs_egui_kit::widgets::CraftSelect::pairs(
                                 ("calc_sg1", &calc.label),
                                 &mut calc.sg1,
                                 sg_names.iter().map(|s| (s.clone(), s.as_str())),
                             )
                             .a11y_label("Spectrogram 1")
                             .show(ui);
-                            crate::gui::widgets::CraftSelect::pairs(
+                            luracs_egui_kit::widgets::CraftSelect::pairs(
                                 ("calc_r1", &calc.label),
                                 &mut calc.roi1,
                                 roi_tags.iter().map(|tag| {
@@ -457,7 +458,7 @@ impl SpectrogramRoisTab {
                             .a11y_label("ROI 1")
                             .unlisted_label("Select ROI")
                             .show(ui);
-                            crate::gui::widgets::CraftSelect::pairs(
+                            luracs_egui_kit::widgets::CraftSelect::pairs(
                                 ("calc_op", &calc.label),
                                 &mut calc.op,
                                 [CalcOp::Add, CalcOp::Sub, CalcOp::Div]
@@ -467,14 +468,14 @@ impl SpectrogramRoisTab {
                             .a11y_label("Operator")
                             .width(metrics.clamp_em(3.5, 48.0, 72.0))
                             .show(ui);
-                            crate::gui::widgets::CraftSelect::pairs(
+                            luracs_egui_kit::widgets::CraftSelect::pairs(
                                 ("calc_sg2", &calc.label),
                                 &mut calc.sg2,
                                 sg_names.iter().map(|s| (s.clone(), s.as_str())),
                             )
                             .a11y_label("Spectrogram 2")
                             .show(ui);
-                            crate::gui::widgets::CraftSelect::pairs(
+                            luracs_egui_kit::widgets::CraftSelect::pairs(
                                 ("calc_r2", &calc.label),
                                 &mut calc.roi2,
                                 roi_tags.iter().map(|tag| {
@@ -531,7 +532,7 @@ impl SpectrogramRoisTab {
                                         .collect();
                                     let x: Vec<f64> =
                                         (0..len).map(|i| ((len - 1 - i) as f64) * dt).collect();
-                                    let calc_color = crate::theme_egui::tokens_from_ctx(ui.ctx())
+                                    let calc_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
                                         .colors
                                         .accent
                                         .accent;
@@ -651,7 +652,7 @@ mod tests {
         tab.on_counts_updated("Spectrogram_Alpha_Long", &Arc::new(counts));
         tab.add_calc_roi();
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(800.0, 240.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -758,7 +759,7 @@ mod tests {
 
         let tab = SpectrogramRoisTab::new(ColorScheme::default());
         let mut harness =
-            Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+            Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
                 .with_accessibility_check(false)
                 .build_ui_state(
                     |ui,
