@@ -10,12 +10,13 @@ use craft_theme::{
 use craft_ui_contract::contract::{Bind, Entry, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Segmented as CraftSegmented, SegmentedLayout};
+use craft_ui_widgets::display::Divider;
 use eframe::egui;
 use tokio::runtime::Handle;
 
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::events::ConnectionCommand;
-use crate::gui::widgets::{Divider, IconButton, IconId};
+use crate::gui::widgets::{IconButton, IconId};
 use crate::gui::{BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow};
 use crate::theme_egui::tokens_from_ctx;
 

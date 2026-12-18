@@ -1024,10 +1024,10 @@ impl EfficiencyWindow {
                     let mut win = win_cell.borrow_mut();
                     win.last_controls_rect = ui.clip_rect();
                     win.render_peaks_table(ui, &peaks);
-                    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                    craft_ui_widgets::display::Divider::horizontal().show(ui);
                     win.render_sources_toolbar(ui);
                     win.render_sources_panel(ui, spectrum_manager, &nuclides, &spectra);
-                    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                    craft_ui_widgets::display::Divider::horizontal().show(ui);
                     win.render_instrument_and_calc(
                         ui,
                         &generic_instruments,

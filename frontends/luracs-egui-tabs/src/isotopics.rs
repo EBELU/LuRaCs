@@ -9,7 +9,7 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
@@ -929,7 +929,7 @@ impl IsotopicsTab {
                                             .color(tokens.colors.text.muted),
                                     );
                                     ui.add_space(2.0);
-                                    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                                    craft_ui_widgets::display::Divider::horizontal().show(ui);
                                     ui.add_space(4.0);
 
                                     // Dataset filter
@@ -1028,7 +1028,7 @@ impl IsotopicsTab {
                                     }
 
                                     ui.add_space(6.0);
-                                    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                                    craft_ui_widgets::display::Divider::horizontal().show(ui);
                                     ui.add_space(4.0);
 
                                     ui.label(
@@ -1334,42 +1334,44 @@ impl IsotopicsTab {
             );
 
         ui.add_space(4.0);
-        luracs_egui_kit::widgets::Section::new("isotopics_peak_search_advanced", "Advanced")
-            .default_open(false)
-            .show(ui, |ui| {
-                Checkbox::new(Bind::bound(&mut self.split_blends))
-                    .label("Split blended peaks")
-                    .tooltip(
-                        "Try to resolve broadened two-peak blends (scintillator spectra).",
-                    )
-                    .show(ui);
-                Checkbox::new(Bind::bound(&mut self.manual_window_enabled))
-                    .label("Manual search window")
-                    .tooltip(
-                        "Use a fixed Savitzky-Golay window instead of the automatic \
-                         multi-scale search.",
-                    )
-                    .show(ui);
-                ui.add_enabled_ui(self.manual_window_enabled, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Channels");
-                        let mut wl_f = self.search_window_length as f64;
-                        if luracs_egui_kit::widgets::NumberField::new(&mut wl_f)
-                            .id_salt("isotopics_manual_window_channels")
-                            .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
-                            .speed(1.0)
-                            .fixed_decimals(0)
-                            .width(84.0 * em)
-                            .show(ui)
-                            .on_hover_text("Odd channel count, at least 5")
-                            .changed()
-                        {
-                            self.search_window_length =
-                                snap_odd_window(wl_f, self.search_window_length);
-                        }
+        ui.push_id("isotopics_peak_search_advanced", |ui| {
+            craft_ui_panels::sections::Section::new("Advanced")
+                .initially_open(false)
+                .show(ui, |ui, _| {
+                    Checkbox::new(Bind::bound(&mut self.split_blends))
+                        .label("Split blended peaks")
+                        .tooltip(
+                            "Try to resolve broadened two-peak blends (scintillator spectra).",
+                        )
+                        .show(ui);
+                    Checkbox::new(Bind::bound(&mut self.manual_window_enabled))
+                        .label("Manual search window")
+                        .tooltip(
+                            "Use a fixed Savitzky-Golay window instead of the automatic \
+                             multi-scale search.",
+                        )
+                        .show(ui);
+                    ui.add_enabled_ui(self.manual_window_enabled, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Channels");
+                            let mut wl_f = self.search_window_length as f64;
+                            if luracs_egui_kit::widgets::NumberField::new(&mut wl_f)
+                                .id_salt("isotopics_manual_window_channels")
+                                .range(MIN_MANUAL_WINDOW as f64..=MAX_MANUAL_WINDOW as f64)
+                                .speed(1.0)
+                                .fixed_decimals(0)
+                                .width(84.0 * em)
+                                .show(ui)
+                                .on_hover_text("Odd channel count, at least 5")
+                                .changed()
+                            {
+                                self.search_window_length =
+                                    snap_odd_window(wl_f, self.search_window_length);
+                            }
+                        });
                     });
                 });
-            });
+        });
 
         ui.add_space(4.0);
         if Button::new("View Derivatives")

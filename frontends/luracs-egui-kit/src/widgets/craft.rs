@@ -13,11 +13,8 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui_panels::sections::Section as CraftSection;
+use craft_ui_contract::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::{Button as CraftButton, IconButton as CraftIconButton};
-use craft_ui_widgets::choice::{Segmented as CraftSegmented, SegmentedLayout};
-use craft_ui_widgets::display::{Badge as CraftBadge, Divider as CraftDivider};
 use craft_ui_widgets::pickers::Select as CraftPickerSelect;
 use craft_ui_widgets::text::{NumberField as CraftNumberField, NumberFit};
 use eframe::egui::emath::Numeric;
@@ -30,124 +27,6 @@ fn hash_salt(salt: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     salt.hash(&mut hasher);
     hasher.finish()
-}
-
-/// Semantic tone for [`Badge`] and status indicators.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum BadgeTone {
-    /// Neutral muted pill.
-    #[default]
-    Neutral,
-    /// Primary brand accent tint and foreground.
-    Accent,
-    /// Positive / healthy status tint and foreground.
-    Success,
-    /// Caution / degraded status tint and foreground.
-    Warning,
-    /// Error / failure status tint and foreground.
-    Error,
-}
-
-impl BadgeTone {
-    /// Converts this tone into a [`craft_theme::variant::Tone`].
-    #[must_use]
-    pub const fn to_craft_tone(self) -> Tone {
-        match self {
-            Self::Neutral => Tone::Neutral,
-            Self::Accent => Tone::Accent,
-            Self::Success => Tone::Good,
-            Self::Warning => Tone::Warn,
-            Self::Error => Tone::Bad,
-        }
-    }
-}
-
-/// Compact semantic pill badge backed by [`craft_ui_widgets::display::Badge`].
-#[derive(Clone, Debug)]
-pub struct Badge {
-    text: String,
-    tone: BadgeTone,
-}
-
-impl Badge {
-    /// Creates a neutral badge with `text`.
-    #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            tone: BadgeTone::Neutral,
-        }
-    }
-
-    /// Sets the semantic tone of the badge.
-    #[must_use]
-    pub const fn tone(mut self, tone: BadgeTone) -> Self {
-        self.tone = tone;
-        self
-    }
-
-    /// Renders the badge into `ui` via [`craft_ui_widgets::display::Badge`].
-    pub fn show(self, ui: &mut Ui) -> Response {
-        CraftBadge::new(self.text)
-            .variant(Variant::look(Emphasis::Soft, self.tone.to_craft_tone()))
-            .show(ui)
-    }
-}
-
-/// Hairline divider backed by [`craft_ui_widgets::display::Divider`].
-#[derive(Clone, Copy, Debug)]
-pub struct Divider {
-    vertical: bool,
-    length: Option<f32>,
-}
-
-impl Divider {
-    /// Creates a horizontal hairline divider.
-    #[must_use]
-    pub const fn horizontal() -> Self {
-        Self {
-            vertical: false,
-            length: None,
-        }
-    }
-
-    /// Creates a vertical hairline divider.
-    #[must_use]
-    pub const fn vertical() -> Self {
-        Self {
-            vertical: true,
-            length: None,
-        }
-    }
-
-    /// Overrides explicit divider length along its vertical axis.
-    #[must_use]
-    pub const fn length(mut self, length: f32) -> Self {
-        self.length = Some(length);
-        self
-    }
-
-    /// Renders the divider into `ui` via [`craft_ui_widgets::display::Divider`].
-    pub fn show(self, ui: &mut Ui) -> Response {
-        if self.vertical {
-            if let Some(len) = self.length {
-                let avail = ui.available_rect_before_wrap();
-                let clamped = len.max(1.0).min(avail.height().max(1.0));
-                let cy = avail.center().y;
-                let mut child_rect = avail;
-                child_rect.min.y = 0.5f32.mul_add(-clamped, cy);
-                child_rect.max.y = 0.5f32.mul_add(clamped, cy);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(child_rect), |ui| {
-                    CraftDivider::vertical().show(ui)
-                })
-                .inner
-            } else {
-                CraftDivider::vertical().show(ui)
-            }
-        } else {
-            CraftDivider::horizontal().show(ui)
-        }
-    }
 }
 
 /// Flat icon (or icon + label) button backed by [`craft_ui_widgets::buttons::IconButton`]
@@ -264,48 +143,6 @@ impl IconButton {
         };
         if !self.enabled {
             resp = resp.on_disabled_hover_text("");
-        }
-        resp
-    }
-}
-
-/// Segmented control backed by [`craft_ui_widgets::choice::Segmented`].
-#[derive(Clone, Copy, Debug)]
-pub struct Segmented {
-    id_salt: u64,
-}
-
-impl Segmented {
-    /// Creates a new segmented control keyed by `id_salt`.
-    #[must_use]
-    pub fn new(id_salt: impl Hash + std::fmt::Debug) -> Self {
-        Self {
-            id_salt: hash_salt(id_salt),
-        }
-    }
-
-    /// Renders the segmented control via [`craft_ui_widgets::choice::Segmented`].
-    pub fn show<T: PartialEq + Copy + Send + Sync + std::fmt::Debug + 'static>(
-        self,
-        ui: &mut Ui,
-        current: &mut T,
-        items: &[(T, &str)],
-    ) -> Response {
-        let entries: Vec<Entry<T>> = items
-            .iter()
-            .map(|&(val, label)| Entry::new(val, label.to_owned()))
-            .collect();
-        let before = *current;
-        let out = ui
-            .push_id(self.id_salt, |ui| {
-                CraftSegmented::new("Segmented", Bind::bound(current), &entries)
-                    .layout(SegmentedLayout::Row)
-                    .show(ui)
-            })
-            .inner;
-        let mut resp = out.response;
-        if *current != before || !out.events.is_empty() {
-            resp.mark_changed();
         }
         resp
     }
@@ -507,50 +344,6 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             resp.mark_changed();
         }
         resp
-    }
-}
-
-/// Collapsible inspector section backed by [`craft_ui_panels::sections::Section`].
-#[derive(Debug)]
-pub struct Section {
-    id_salt: u64,
-    title: String,
-    default_open: bool,
-}
-
-impl Section {
-    /// Creates a new collapsible section with `id_salt` and `title`.
-    #[must_use]
-    pub fn new(id_salt: impl Hash, title: impl Into<String>) -> Self {
-        Self {
-            id_salt: hash_salt(id_salt),
-            title: title.into(),
-            default_open: true,
-        }
-    }
-
-    /// Sets whether the section starts expanded on first render.
-    #[must_use]
-    pub const fn default_open(mut self, open: bool) -> Self {
-        self.default_open = open;
-        self
-    }
-
-    /// Renders the section header and collapsible body into `ui` via
-    /// [`craft_ui_panels::sections::Section`].
-    pub fn show(self, ui: &mut Ui, mut add_body: impl FnMut(&mut Ui)) {
-        let mut pass_idx = 0u8;
-        ui.push_id(self.id_salt, |ui| {
-            CraftSection::new(self.title)
-                .initially_open(self.default_open)
-                .show(ui, |ui, _cx| {
-                    let idx = pass_idx;
-                    pass_idx = pass_idx.wrapping_add(1);
-                    ui.push_id(idx, |ui| {
-                        add_body(ui);
-                    });
-                });
-        });
     }
 }
 

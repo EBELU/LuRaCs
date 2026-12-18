@@ -930,7 +930,7 @@ impl MeasureScreen {
         let pending_detector_change = self.render_detector_status_row(ui);
         self.render_timer_row(ui);
         let (request_start, request_clear, request_report) = self.render_controls_row(ui);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
         self.render_central_grid(ui, spectrum_update_delay);
 
         (
@@ -1275,7 +1275,7 @@ impl ReportFormDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {

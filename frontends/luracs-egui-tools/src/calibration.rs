@@ -350,9 +350,9 @@ impl CalibrationWindow {
         do_calc: &mut bool,
     ) {
         self.render_spectrum_bar(ui, spectrum_manager, spectra);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
         self.render_points_table(ui);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
         self.render_coeff_controls(ui);
 
         ui.horizontal_wrapped(|ui| {

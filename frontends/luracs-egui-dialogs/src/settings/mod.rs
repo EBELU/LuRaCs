@@ -947,7 +947,7 @@ impl SettingsDialog {
                             }
 
                             ui.add_space(8.0);
-                            luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                            craft_ui_widgets::display::Divider::horizontal().show(ui);
                             ui.add_space(6.0);
                             ui.label(
                                 egui::RichText::new("CONNECTED DETECTORS")

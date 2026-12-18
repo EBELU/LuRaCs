@@ -14,7 +14,7 @@ use super::SettingsDialog;
 impl SettingsDialog {
     pub(super) fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
         use luracs_core::command_registry::{CommandCategory, CommandRegistry};
-        use luracs_egui_kit::widgets::{Badge, BadgeTone};
+        use craft_ui_widgets::display::Badge;
 
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let platform = craft_keymap::egui::platform(ui.ctx());
@@ -179,9 +179,9 @@ impl SettingsDialog {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         let tone = match spec.category {
-                            CommandCategory::Panel => BadgeTone::Accent,
-                            CommandCategory::Workspace => BadgeTone::Success,
-                            _ => BadgeTone::Neutral,
+                            CommandCategory::Panel => Tone::Accent,
+                            CommandCategory::Workspace => Tone::Good,
+                            _ => Tone::Neutral,
                         };
 
                         ui.horizontal(|ui| {
@@ -232,7 +232,7 @@ impl SettingsDialog {
                                         let tooltip =
                                             format!("Conflicts with: {}", names.join(", "));
                                         Badge::new("Conflict")
-                                            .tone(BadgeTone::Warning)
+                                            .variant(Variant::look(Emphasis::Soft, Tone::Warn))
                                             .show(ui)
                                             .on_hover_text(tooltip);
                                     }
@@ -268,7 +268,7 @@ impl SettingsDialog {
                                         |ui| {
                                             if !narrow {
                                                 Badge::new(spec.category.label())
-                                                    .tone(tone)
+                                                    .variant(Variant::look(Emphasis::Soft, tone))
                                                     .show(ui);
                                             }
                                             ui.add(egui::Label::new(spec.label).truncate())
@@ -281,7 +281,9 @@ impl SettingsDialog {
 
                         if narrow {
                             ui.horizontal(|ui| {
-                                Badge::new(spec.category.label()).tone(tone).show(ui);
+                                Badge::new(spec.category.label())
+                                    .variant(Variant::look(Emphasis::Soft, tone))
+                                    .show(ui);
                             });
                         }
                     });

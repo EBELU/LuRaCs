@@ -114,7 +114,7 @@ impl ConsoleTab {
                     });
             })
             .pane(SizeSpec::Fixed(input_h + 10.0), ScrollMode::None, |ui| {
-                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
                 ui.add_space(2.0);
                 let mut enter_clicked = false;
                 let mut enter_pressed = false;

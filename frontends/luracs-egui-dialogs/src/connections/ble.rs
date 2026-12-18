@@ -168,7 +168,7 @@ impl BluetoothWindow {
             .show(ui);
         });
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         if self.scanning {
             let remaining = self.scan_started_at.map_or(0, |t| {

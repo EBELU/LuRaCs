@@ -7,10 +7,11 @@ use craft_theme::{
 };
 use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::display::{Badge, Divider};
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
-use crate::gui::widgets::{Badge, BadgeTone, Divider, IconButton, IconId, paint_icon};
+use crate::gui::widgets::{IconButton, IconId, paint_icon};
 use crate::gui::workbench::WorkspacePreset;
 use crate::gui::workbench::layouts::preset_name_exists_case_insensitive;
 use crate::gui::{MenuAction, MenuBarViewState, draw_menu_items};
@@ -390,20 +391,32 @@ fn render_bar_strip(
     }
 }
 
+fn vertical_divider(ui: &mut egui::Ui, len: f32) {
+    let avail = ui.available_rect_before_wrap();
+    let clamped = len.max(1.0).min(avail.height().max(1.0));
+    let cy = avail.center().y;
+    let mut child_rect = avail;
+    child_rect.min.y = 0.5f32.mul_add(-clamped, cy);
+    child_rect.max.y = 0.5f32.mul_add(clamped, cy);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(child_rect), |ui| {
+        Divider::vertical().show(ui);
+    });
+}
+
 fn render_status_pill(
     ui: &mut egui::Ui,
     label: &str,
     dot: Option<egui::Color32>,
-    tone: Option<BadgeTone>,
+    tone: Option<Tone>,
     clickable: bool,
 ) -> egui::Response {
     let tokens = tokens_from_ctx(ui.ctx());
     let font = egui::FontId::proportional(tokens.typography.small);
     let fg = match tone {
-        Some(BadgeTone::Success) => tokens.colors.status.success,
-        Some(BadgeTone::Warning) => tokens.colors.status.warning,
-        Some(BadgeTone::Error) => tokens.colors.status.error,
-        Some(BadgeTone::Accent) => tokens.colors.accent.accent,
+        Some(Tone::Good) => tokens.colors.status.success,
+        Some(Tone::Warn) => tokens.colors.status.warning,
+        Some(Tone::Bad) => tokens.colors.status.error,
+        Some(Tone::Accent) => tokens.colors.accent.accent,
         _ => tokens.colors.text.primary,
     };
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
@@ -539,7 +552,7 @@ pub fn render_options_bar(
         let has_devices = !telemetry.connected_devices.is_empty();
         let (dev_label, dev_tip) = format_device_badge(&telemetry.connected_devices, compact);
         let dev_resp = if has_devices {
-            render_status_pill(ui, &dev_label, None, Some(BadgeTone::Success), true)
+            render_status_pill(ui, &dev_label, None, Some(Tone::Good), true)
         } else {
             render_status_pill(ui, &dev_label, Some(tokens.colors.text.disabled), None, true)
         };
@@ -549,12 +562,12 @@ pub fn render_options_bar(
 
         // Live CPS / μSv/h readout (when available)
         if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
-            Divider::vertical().length(ctrl_h - 6.0).show(ui);
+            vertical_divider(ui, ctrl_h - 6.0);
             render_status_readout(ui, "", &display_text).on_hover_text(full_text);
         }
 
         // GPS status indicator pill
-        Divider::vertical().length(ctrl_h - 6.0).show(ui);
+        vertical_divider(ui, ctrl_h - 6.0);
         let gps_color = if telemetry.gps_connected {
             tokens.colors.status.success
         } else {
@@ -568,7 +581,7 @@ pub fn render_options_bar(
         render_status_pill(ui, "GPS", Some(gps_color), None, false).on_hover_text(gps_tip);
 
         // Start / Stop acquisition toggle (disabled with tooltip when no connected devices)
-        Divider::vertical().length(ctrl_h - 6.0).show(ui);
+        vertical_divider(ui, ctrl_h - 6.0);
         let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
         let acq_icon = if telemetry.acquiring {
             IconId::Stop
@@ -611,7 +624,9 @@ pub fn render_options_bar(
                 {
                     actions.push(RibbonAction::Command("options.si_mode.toggle"));
                 }
-                Badge::new("SI Mode").tone(BadgeTone::Warning).show(ui);
+                Badge::new("SI Mode")
+                    .variant(Variant::look(Emphasis::Soft, Tone::Warn))
+                    .show(ui);
             } else {
                 let active_preset = presets.iter().find(|p| p.id == active_preset_id);
                 let active_name = active_preset.map_or("Workspace", |p| p.name.as_str());
@@ -898,7 +913,7 @@ pub fn render_status_strip(ui: &mut egui::Ui, info: &StatusStripInfo) {
     let bar_h = tokens.size.status_height.max(tokens.typography.small + 10.0);
     render_bar_strip(ui, bar_h, true, false, |ui| {
         render_status_readout(ui, "", &info.spectrum_summary);
-        Divider::vertical().length(bar_h - 8.0).show(ui);
+        vertical_divider(ui, bar_h - 8.0);
         render_status_pill(ui, &info.calibration_status, None, None, false);
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

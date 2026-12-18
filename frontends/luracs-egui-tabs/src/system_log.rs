@@ -99,7 +99,7 @@ impl SystemLogTab {
                 });
             });
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         let lines = log_buffer.snapshot();
         let needle = self.filter.trim().to_ascii_lowercase();

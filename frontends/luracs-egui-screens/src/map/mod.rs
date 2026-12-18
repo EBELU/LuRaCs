@@ -522,7 +522,7 @@ impl MapScreen {
                     action_load_online = true;
                     ui.close();
                 }
-                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
                 if Button::new("Import Simple Track")
                     .variant(Variant::SECONDARY)
                     .show(ui)
@@ -580,7 +580,7 @@ impl MapScreen {
             }
         });
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         let gps_text = self
             .latest_gps

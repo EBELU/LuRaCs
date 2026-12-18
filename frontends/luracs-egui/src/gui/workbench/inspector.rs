@@ -6,10 +6,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use craft_theme::{Variant, variant::Tone};
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui_panels::sections::Section;
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::choice::{Checkbox, Segmented, SegmentedLayout};
+use craft_ui_widgets::display::{Badge, Divider};
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
@@ -17,9 +22,7 @@ use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_core::{AppCommand, AppCore};
 use luracs_domain::{CountField, Roi};
-use crate::gui::widgets::{
-    Badge, BadgeTone, Divider, IconButton, IconId, Section, Segmented,
-};
+use crate::gui::widgets::{IconButton, IconId};
 
 use crate::gui::{DetectorsTab, GuiAction, MapScreen, PlotMode, SpectrogramScreen, SpectrumScreen};
 
@@ -148,22 +151,24 @@ fn render_detector_inspector(
         .map_or_else(|| "-".to_owned(), |b| format!("{b}%"));
 
     let state_tone = match state {
-        DeviceState::Connected => BadgeTone::Success,
-        DeviceState::Connecting | DeviceState::Stopping => BadgeTone::Warning,
+        DeviceState::Connected => Tone::Good,
+        DeviceState::Connecting | DeviceState::Stopping => Tone::Warn,
         DeviceState::Error | DeviceState::ConnectionFailed | DeviceState::ConnectionLost => {
-            BadgeTone::Error
+            Tone::Bad
         }
-        DeviceState::Uninitialized | DeviceState::Stopped => BadgeTone::Neutral,
+        DeviceState::Uninitialized | DeviceState::Stopped => Tone::Neutral,
     };
 
     ui.horizontal(|ui| {
         ui.heading(format!("Detector: {name}"));
-        Badge::new(format!("{state:?}")).tone(state_tone).show(ui);
+        Badge::new(format!("{state:?}"))
+            .variant(Variant::look(Emphasis::Soft, state_tone))
+            .show(ui);
     });
     ui.add_space(4.0);
 
     ui.push_id("inspector_detector_stack", |ui| {
-        Section::new("inspector_detector_telemetry_sec", "Telemetry").show(ui, |ui| {
+        Section::new("Telemetry").show(ui, |ui, _| {
             egui::Grid::new("inspector_detector_telemetry")
                 .num_columns(2)
                 .striped(true)
@@ -178,7 +183,7 @@ fn render_detector_inspector(
                 });
         });
 
-        Section::new("inspector_detector_actions_sec", "Actions").show(ui, |ui| {
+        Section::new("Actions").show(ui, |ui, _| {
             ui.horizontal_wrapped(|ui| {
                 if IconButton::new(IconId::Play)
                     .label("Start Acquisition")
@@ -302,16 +307,18 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
         ui.heading("Map");
         if ctx.map_screen.gps_connected() {
             Badge::new("GPS Connected")
-                .tone(BadgeTone::Success)
+                .variant(Variant::look(Emphasis::Soft, Tone::Good))
                 .show(ui);
         } else {
-            Badge::new("GPS Offline").tone(BadgeTone::Neutral).show(ui);
+            Badge::new("GPS Offline")
+                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+                .show(ui);
         }
     });
     ui.add_space(4.0);
 
     ui.push_id("inspector_map_stack", |ui| {
-        Section::new("inspector_map_nav", "Navigation").show(ui, |ui| {
+        Section::new("Navigation").show(ui, |ui, _| {
             Checkbox::new(Bind::bound(&mut ctx.map_screen.track_current_location))
                 .label("Track Current Location")
                 .show(ui);
@@ -340,7 +347,7 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
             });
         });
 
-        Section::new("inspector_map_status_sec", "Map & GPS Status").show(ui, |ui| {
+        Section::new("Map & GPS Status").show(ui, |ui, _| {
             let map_name = ctx.map_screen.loaded_map_name();
             let map_label = if map_name.is_empty() {
                 "None"
@@ -414,16 +421,20 @@ fn render_roi_inspector(
     ui.horizontal(|ui| {
         ui.heading(format!("ROI: {}", roi.alias));
         if roi.fit.is_some() {
-            Badge::new("Fitted").tone(BadgeTone::Success).show(ui);
+            Badge::new("Fitted")
+                .variant(Variant::look(Emphasis::Soft, Tone::Good))
+                .show(ui);
         } else {
-            Badge::new("Unfitted").tone(BadgeTone::Neutral).show(ui);
+            Badge::new("Unfitted")
+                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+                .show(ui);
         }
     });
     ui.label(egui::RichText::new(format!("Spectrum: {spectrum_name}")).weak());
     ui.add_space(4.0);
 
     ui.push_id("inspector_roi_stack", |ui| {
-        Section::new("inspector_roi_fit_metrics", "Fit Metrics").show(ui, |ui| {
+        Section::new("Fit Metrics").show(ui, |ui, _| {
             egui::Grid::new("inspector_roi_metrics")
                 .num_columns(2)
                 .striped(true)
@@ -472,7 +483,7 @@ fn render_roi_inspector(
                 });
         });
 
-        Section::new("inspector_roi_actions", "Actions").show(ui, |ui| {
+        Section::new("Actions").show(ui, |ui, _| {
             ui.horizontal_wrapped(|ui| {
                 if Button::new("Copy")
                     .variant(Variant::SECONDARY)
@@ -538,7 +549,7 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
     ui.add_space(4.0);
 
     ui.push_id("inspector_spectrogram_stack", |ui| {
-        Section::new("inspector_spectrogram_display", "Display & LUT").show(ui, |ui| {
+        Section::new("Display & LUT").show(ui, |ui, _| {
             let mut lut_auto = ctx.spectrogram_screen.lut_auto();
             if Checkbox::new(Bind::bound(&mut lut_auto))
                 .label("Auto")
@@ -562,7 +573,7 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
                 .show(ui);
         });
 
-        Section::new("inspector_spectrogram_summary_sec", "Run Summary").show(ui, |ui| {
+        Section::new("Run Summary").show(ui, |ui, _| {
             if let Some(data) = ctx.spectrogram_data.get(name) {
                 egui::Grid::new("inspector_spectrogram_summary")
                     .num_columns(2)
@@ -602,9 +613,13 @@ fn render_spectrum_inspector(
     ui.horizontal(|ui| {
         ui.heading(format!("Spectrum: {name}"));
         if spec.calibrated {
-            Badge::new("Calibrated").tone(BadgeTone::Success).show(ui);
+            Badge::new("Calibrated")
+                .variant(Variant::look(Emphasis::Soft, Tone::Good))
+                .show(ui);
         } else {
-            Badge::new("Uncalibrated").tone(BadgeTone::Warning).show(ui);
+            Badge::new("Uncalibrated")
+                .variant(Variant::look(Emphasis::Soft, Tone::Warn))
+                .show(ui);
         }
     });
     ui.add_space(4.0);
@@ -627,7 +642,7 @@ fn render_spectrum_inspector(
     };
 
     ui.push_id("inspector_spectrum_stack", |ui| {
-        Section::new("inspector_spectrum_display", "Display").show(ui, |ui| {
+        Section::new("Display").show(ui, |ui, _| {
             let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
                 let s = ctx.core.settings.read_settings();
                 (
@@ -655,11 +670,12 @@ fn render_spectrum_inspector(
             let prev_tabbed = tabbed;
             ui.horizontal(|ui| {
                 ui.label("View Mode:");
-                Segmented::new("inspector_spectrum_mode").show(
-                    ui,
-                    &mut tabbed,
-                    &[(false, "Combined"), (true, "Tabbed")],
-                );
+                ui.push_id("inspector_spectrum_mode", |ui| {
+                    let entries = [Entry::new(false, "Combined"), Entry::new(true, "Tabbed")];
+                    Segmented::new("View Mode", Bind::bound(&mut tabbed), &entries)
+                        .layout(SegmentedLayout::Row)
+                        .show(ui);
+                });
             });
             if tabbed != prev_tabbed {
                 ctx.core
@@ -678,7 +694,7 @@ fn render_spectrum_inspector(
             }
         });
 
-        Section::new("inspector_spectrum_metadata", "Metadata & Calibration").show(ui, |ui| {
+        Section::new("Metadata & Calibration").show(ui, |ui, _| {
             egui::Grid::new("inspector_spectrum_meta")
                 .num_columns(2)
                 .striped(true)
@@ -707,7 +723,7 @@ fn render_spectrum_inspector(
                 });
         });
 
-        Section::new("inspector_spectrum_tools", "Tools").show(ui, |ui| {
+        Section::new("Tools").show(ui, |ui, _| {
             ui.horizontal_wrapped(|ui| {
                 if IconButton::new(IconId::Ruler)
                     .label("Calibration")

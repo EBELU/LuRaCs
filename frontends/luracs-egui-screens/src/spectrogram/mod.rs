@@ -519,7 +519,7 @@ impl SpectrogramScreen {
                             let (screen, cmds) = &mut *state_cell.borrow_mut();
                             screen.render_controls(spectrogram_manager, cmds, devices, ui);
                             ui.add_space(tokens.size.gap_xs);
-                            luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                            craft_ui_widgets::display::Divider::horizontal().show(ui);
                             ui.add_space(tokens.size.gap_xs);
                             screen.render_info_pane(spectrogram_data, ui);
                             // Save/restore per-spectrogram LUT state after any selection change in controls.
@@ -688,7 +688,7 @@ impl SpectrogramScreen {
             }
         });
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         // Spectrogram selector
         let available: Vec<String> = spectrogram_manager
@@ -706,7 +706,7 @@ impl SpectrogramScreen {
         .width(ui.available_width().max(120.0))
         .show(ui);
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         // Stop / Resume / menu
         ui.horizontal(|ui| {
@@ -765,14 +765,14 @@ impl SpectrogramScreen {
                 {
                     self.begin_export(false);
                 }
-                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
                 Checkbox::new(Bind::bound(&mut self.show_break_lines))
                     .label("Show Break Lines")
                     .show(ui);
                 Checkbox::new(Bind::bound(&mut self.show_date_on_y))
                     .label("Show Date on Y")
                     .show(ui);
-                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
                 if Button::new("Add ROI")
                     .variant(Variant::SECONDARY)
                     .show(ui)

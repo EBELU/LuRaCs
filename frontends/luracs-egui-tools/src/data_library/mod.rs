@@ -1002,7 +1002,7 @@ impl DataLibraryWindow {
             self.status_message = None;
         }
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         match self.active_tab {
             DataLibraryTab::Spectrum => self

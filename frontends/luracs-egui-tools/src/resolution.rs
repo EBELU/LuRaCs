@@ -464,7 +464,7 @@ impl ResolutionWindow {
         do_calc: &mut bool,
     ) {
         self.render_peaks_table(ui, peaks);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         ui.horizontal_wrapped(|ui| {
             ui.label("Instrument:");

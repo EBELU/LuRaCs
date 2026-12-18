@@ -147,7 +147,7 @@ impl UsbWindow {
             .show(ui);
         });
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         if self.scanning {
             ui.label("Scanning USB bus...");

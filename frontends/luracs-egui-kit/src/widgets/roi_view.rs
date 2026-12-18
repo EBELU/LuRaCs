@@ -631,7 +631,7 @@ fn render_roi_edit_modal(
             ui,
             |ui| {
                 ui.strong(&draft.tag);
-                crate::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
                 form_grid(ui, "roi_edit_grid", 2, |ui| {
                     ui.label("Alias:");
                     TextField::new("Alias", Bind::bound(&mut draft.alias)).show(ui);
@@ -825,7 +825,7 @@ fn render_roi_edit_modal(
                     ui.end_row();
                 });
 
-                crate::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
                 Checkbox::new(Bind::bound(&mut draft.merge))
                     .label("Merge overlapping ROIs")
                     .show(ui);

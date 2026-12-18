@@ -383,7 +383,7 @@ impl SpectrumScreen {
                     self.gui_actions
                         .push_cmd(luracs_core::AppCommand::RemoveSpectrum { name });
                 }
-                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
 
                 match self.current_tab.clone() {
                     Some(current) => {

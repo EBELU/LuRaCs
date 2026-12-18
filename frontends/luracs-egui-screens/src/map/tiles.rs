@@ -197,7 +197,7 @@ impl LoadOnlineMapDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         ui.horizontal(|ui| {
             if Button::new("OK")

@@ -234,7 +234,7 @@ fn render_instrument_calibration_plots(ui: &mut egui::Ui, generic: &GenericInstr
     }
 
     ui.add_space(6.0);
-    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+    craft_ui_widgets::display::Divider::horizontal().show(ui);
     ui.strong("Saved Calibration Curves");
     ui.add_space(4.0);
 

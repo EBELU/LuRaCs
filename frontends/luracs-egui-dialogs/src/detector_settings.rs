@@ -105,19 +105,18 @@ pub fn render_detector_settings_pane(
 
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        let sep_h = ui.text_style_height(&egui::TextStyle::Body).max(12.0);
         ui.label(format!("State: {state:?}"));
         if let Some(s) = &status {
             if s.voltage.is_finite() {
-                luracs_egui_kit::widgets::Divider::vertical().length(sep_h).show(ui);
+                craft_ui_widgets::display::Divider::vertical().show(ui);
                 ui.label(format!("HV: {:.1} V", s.voltage));
             }
             if s.temperature.is_finite() {
-                luracs_egui_kit::widgets::Divider::vertical().length(sep_h).show(ui);
+                craft_ui_widgets::display::Divider::vertical().show(ui);
                 ui.label(format!("Temp: {:.1} °C", s.temperature));
             }
             if let Some(b) = s.battery {
-                luracs_egui_kit::widgets::Divider::vertical().length(sep_h).show(ui);
+                craft_ui_widgets::display::Divider::vertical().show(ui);
                 ui.label(format!("Battery: {b}%"));
             }
         }
@@ -161,7 +160,7 @@ pub fn render_detector_settings_pane(
     });
 
     ui.add_space(4.0);
-    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+    craft_ui_widgets::display::Divider::horizontal().show(ui);
     ui.add_space(4.0);
 
     if dev.settings_schema.is_empty() {
@@ -200,7 +199,7 @@ pub fn render_detector_settings_pane(
     let hw_feedback = run_manager.device_setting_feedback(&dev.name);
     if let Some((id, res)) = hw_feedback {
         ui.add_space(6.0);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
         match res {
             Ok(()) => {
                 ui.weak(format!("Applied '{id}' successfully."));
@@ -214,7 +213,7 @@ pub fn render_detector_settings_pane(
         }
     } else if let Some(note) = &draft.local_note {
         ui.add_space(6.0);
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
         ui.weak(note);
     }
 }

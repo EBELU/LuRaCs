@@ -521,7 +521,7 @@ impl SpectrumRoisTab {
         self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
         ui.add_enabled_ui(!self.info_open, |ui| {
             self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
-            luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+            craft_ui_widgets::display::Divider::horizontal().show(ui);
             self.render_roi_table(ui, spectrum_manager, roi_manager);
         });
 
@@ -582,7 +582,7 @@ impl SpectrumRoisTab {
                     ui.ctx().copy_text(text.clone());
                 }
 
-                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
 
                 egui::ScrollArea::both()
                     .id_salt("roi_info_text_scroll")

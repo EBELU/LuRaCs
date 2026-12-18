@@ -33,7 +33,7 @@ pub(super) fn section(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egu
             .color(tokens.colors.text.primary),
     );
     ui.add_space(tokens.size.gap_xs);
-    luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+    craft_ui_widgets::display::Divider::horizontal().show(ui);
     ui.add_space(tokens.size.gap_md);
     body(ui);
     ui.add_space(tokens.size.gap_md);
@@ -372,14 +372,25 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("Surface Style");
-            luracs_egui_kit::widgets::Segmented::new("settings_craft_scheme").show(
-                ui,
-                &mut self.draft.appearance.scheme,
-                &[
-                    (luracs_egui_kit::theme_egui::Scheme::Flat, "Flat"),
-                    (luracs_egui_kit::theme_egui::Scheme::Quiet, "Quiet"),
-                ],
-            );
+            ui.push_id("settings_craft_scheme", |ui| {
+                let entries = [
+                    craft_ui_contract::contract::Entry::new(
+                        luracs_egui_kit::theme_egui::Scheme::Flat,
+                        "Flat",
+                    ),
+                    craft_ui_contract::contract::Entry::new(
+                        luracs_egui_kit::theme_egui::Scheme::Quiet,
+                        "Quiet",
+                    ),
+                ];
+                craft_ui_widgets::choice::Segmented::new(
+                    "Surface Style",
+                    Bind::bound(&mut self.draft.appearance.scheme),
+                    &entries,
+                )
+                .layout(craft_ui_widgets::choice::SegmentedLayout::Row)
+                .show(ui);
+            });
             ui.end_row();
 
             ui.label("Craft Tone");
@@ -398,14 +409,25 @@ impl SettingsDialog {
             ui.end_row();
 
             ui.label("UI Density");
-            luracs_egui_kit::widgets::Segmented::new("settings_craft_density").show(
-                ui,
-                &mut self.draft.appearance.density,
-                &[
-                    (luracs_egui_kit::theme_egui::Density::Compact, "Compact"),
-                    (luracs_egui_kit::theme_egui::Density::Comfortable, "Comfortable"),
-                ],
-            );
+            ui.push_id("settings_craft_density", |ui| {
+                let entries = [
+                    craft_ui_contract::contract::Entry::new(
+                        luracs_egui_kit::theme_egui::Density::Compact,
+                        "Compact",
+                    ),
+                    craft_ui_contract::contract::Entry::new(
+                        luracs_egui_kit::theme_egui::Density::Comfortable,
+                        "Comfortable",
+                    ),
+                ];
+                craft_ui_widgets::choice::Segmented::new(
+                    "UI Density",
+                    Bind::bound(&mut self.draft.appearance.density),
+                    &entries,
+                )
+                .layout(craft_ui_widgets::choice::SegmentedLayout::Row)
+                .show(ui);
+            });
             ui.end_row();
 
             ui.label("Plot Colour Scheme");
@@ -477,14 +499,25 @@ impl SettingsDialog {
                 self.show_theme_inspector = !self.show_theme_inspector;
             }
             if self.show_theme_inspector {
-                luracs_egui_kit::widgets::Segmented::new("settings_theme_inspector_tab").show(
-                    ui,
-                    &mut self.theme_inspector_tab,
-                    &[
-                        (super::ThemeInspectorTab::Tokens, "Tokens"),
-                        (super::ThemeInspectorTab::Problems, "Contrast"),
-                    ],
-                );
+                ui.push_id("settings_theme_inspector_tab", |ui| {
+                    let entries = [
+                        craft_ui_contract::contract::Entry::new(
+                            super::ThemeInspectorTab::Tokens,
+                            "Tokens",
+                        ),
+                        craft_ui_contract::contract::Entry::new(
+                            super::ThemeInspectorTab::Problems,
+                            "Contrast",
+                        ),
+                    ];
+                    craft_ui_widgets::choice::Segmented::new(
+                        "Theme Inspector Tab",
+                        Bind::bound(&mut self.theme_inspector_tab),
+                        &entries,
+                    )
+                    .layout(craft_ui_widgets::choice::SegmentedLayout::Row)
+                    .show(ui);
+                });
             }
         });
 

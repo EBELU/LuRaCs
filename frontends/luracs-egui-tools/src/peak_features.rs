@@ -192,7 +192,7 @@ impl PeakFeaturesWindow {
             }
         });
 
-        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         let columns = vec![
             ColumnSpec::new(COL_SHOW, "Show", ColumnWidth::Controls(1.5))
