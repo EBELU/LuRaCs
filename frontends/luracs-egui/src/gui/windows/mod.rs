@@ -1,14 +1,13 @@
-//! Auxiliary tool windows, connection dialogs, data library, and settings dialogs.
+//! Re-exports of promoted analytical/library panels (`luracs-egui-tools`) and
+//! secondary dialogs/connections (`luracs-egui-dialogs`).
 
-pub mod connections;
-pub use luracs_egui_tools::deconvolution;
-pub mod detector_settings;
-mod documentation;
-pub mod settings;
-
-pub use connections::{
-    BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow,
+pub use luracs_egui_dialogs::{
+    BibliographyWindow, BluetoothWindow, DocumentationWindow, DriverLibraryDialog, NetworkWindow,
+    SerialGpsWindow, SettingsDialog, UsbWindow, connections, detector_settings, settings,
 };
-pub use documentation::{BibliographyWindow, DocumentationWindow};
+pub use luracs_egui_tools::{
+    CalibrationWindow, DataLibraryWindow, DeconvolutionWindow, EfficiencyWindow, PeakFeatureRow,
+    PeakFeaturesWindow, ResolutionWindow, deconvolution,
+};
+pub use luracs_egui_dialogs::settings::*;
 pub use luracs_egui_tools::*;
-pub use settings::*;

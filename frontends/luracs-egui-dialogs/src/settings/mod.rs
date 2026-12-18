@@ -8,7 +8,7 @@
 //! `SettingChanged` events, and [`AppCommand::SetTheme`](luracs_core::AppCommand::SetTheme)
 //! when the active theme name changes. All 5 appearance controls (Theme,
 //! Surface Style, Craft Tone, UI Density, and Font Size) live-preview through
-//! [`crate::theme_egui::apply_appearance`] and revert cleanly on Cancel/Discard.
+//! [`luracs_egui_kit::theme_egui::apply_appearance`] and revert cleanly on Cancel/Discard.
 //!
 //! Fields whose new value only takes effect on next launch
 //! (`logging.buffer_length` today) trigger a restart-required modal on Apply.
@@ -27,11 +27,11 @@ use craft_ui_contract::contract::{Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
-use crate::gui::chrome::{ViewportShell, WindowPolicy};
-use crate::gui::events::SettingsSideEffects;
-use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
-use crate::gui::workbench::LayoutStore;
-use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
+use luracs_egui_kit::chrome::{ViewportShell, WindowPolicy};
+use luracs_egui_kit::events::SettingsSideEffects;
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use luracs_egui_kit::LayoutStore;
+use luracs_egui_kit::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::RunManager;
 use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::theme::ThemeManager;
@@ -46,7 +46,7 @@ use sections::color_scheme_label;
 use sections::section;
 
 /// Persistent viewport identifier for the floating Settings window.
-pub const VIEWPORT_ID: &str = crate::gui::chrome::SETTINGS_VIEWPORT_ID;
+pub const VIEWPORT_ID: &str = luracs_egui_kit::chrome::SETTINGS_VIEWPORT_ID;
 
 /// Application-level settings categories in the left navigation sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +94,7 @@ pub struct SettingsDialog {
     pub open: bool,
     draft: SettingsDraft,
     committed_theme_name: String,
-    committed_appearance: crate::theme_egui::CraftAppearance,
+    committed_appearance: luracs_egui_kit::theme_egui::CraftAppearance,
     committed_font_size: u32,
     live_preview_dirty: bool,
     show_theme_inspector: bool,
@@ -106,7 +106,7 @@ pub struct SettingsDialog {
     device_drafts: HashMap<String, DeviceSettingsDraft>,
     layout_file_slot: PendingFileSlot<LayoutFileResult>,
     /// Outbox for `GuiAction`s (theme commands, layout import/export/reset, settings side effects).
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
     #[cfg(test)]
     last_sidebar_rect: egui::Rect,
     #[cfg(test)]
@@ -126,7 +126,7 @@ pub enum SettingsNavSelection {
 /// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
 /// truncation with hover tooltip.
 fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
-    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
     let enabled = ui.is_enabled();
     let height = ui
         .spacing()
@@ -259,7 +259,7 @@ impl SettingsDialog {
                 .get(&self.draft.theme_name)
                 .or_else(|| registry.iter().next())
             {
-                crate::theme_egui::apply_appearance(
+                luracs_egui_kit::theme_egui::apply_appearance(
                     ui.ctx(),
                     theme_def,
                     self.draft.appearance,
@@ -303,19 +303,19 @@ impl SettingsDialog {
             }
             if appearance_changed {
                 let scheme_val = Some(
-                    crate::theme_egui::format_craft_scheme(self.draft.appearance.scheme).to_owned(),
+                    luracs_egui_kit::theme_egui::format_craft_scheme(self.draft.appearance.scheme).to_owned(),
                 );
                 if s.theme.craft_scheme != scheme_val {
                     put!(Category::Theme, "craft_scheme", scheme_val);
                 }
                 let brightness_val =
-                    crate::theme_egui::format_craft_brightness(self.draft.appearance.brightness)
+                    luracs_egui_kit::theme_egui::format_craft_brightness(self.draft.appearance.brightness)
                         .map(str::to_owned);
                 if s.theme.craft_brightness != brightness_val {
                     put!(Category::Theme, "craft_brightness", brightness_val);
                 }
                 let density_val = Some(
-                    crate::theme_egui::format_craft_density(self.draft.appearance.density)
+                    luracs_egui_kit::theme_egui::format_craft_density(self.draft.appearance.density)
                         .to_owned(),
                 );
                 if s.theme.craft_density != density_val {
@@ -589,7 +589,7 @@ impl SettingsDialog {
     }
 
     /// Revert any active live preview, clear shortcut capture, and close the dialog.
-    pub(crate) fn discard_and_close(
+    pub fn discard_and_close(
         &mut self,
         ctx: &egui::Context,
         registry: &luracs_core::theme::ThemeRegistry,
@@ -624,7 +624,7 @@ impl SettingsDialog {
             open: false,
             draft: SettingsDraft::default(),
             committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
-            committed_appearance: crate::theme_egui::CraftAppearance::default(),
+            committed_appearance: luracs_egui_kit::theme_egui::CraftAppearance::default(),
             committed_font_size: luracs_core::settings::Theme::default().font_size,
             live_preview_dirty: false,
             show_theme_inspector: false,
@@ -635,7 +635,7 @@ impl SettingsDialog {
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             layout_file_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
             #[cfg(test)]
             last_sidebar_rect: egui::Rect::NOTHING,
             #[cfg(test)]
@@ -645,7 +645,8 @@ impl SettingsDialog {
 
     #[cfg(test)]
     #[allow(dead_code)]
-    pub(crate) fn new_with(settings: &Settings) -> Self {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn new_with(settings: &Settings) -> Self {
         let draft = SettingsDraft::from_settings(settings);
         Self {
             open: false,
@@ -662,7 +663,7 @@ impl SettingsDialog {
             selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             device_drafts: HashMap::new(),
             layout_file_slot: PendingFileSlot::new(),
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
             #[cfg(test)]
             last_sidebar_rect: egui::Rect::NOTHING,
             #[cfg(test)]
@@ -703,11 +704,11 @@ impl SettingsDialog {
         match result {
             LayoutFileResult::Export(Some(path)) => {
                 self.gui_actions
-                    .push(crate::gui::GuiAction::ExportLayouts(path));
+                    .push(luracs_egui_kit::GuiAction::ExportLayouts(path));
             }
             LayoutFileResult::Import(Some(path)) => {
                 self.gui_actions
-                    .push(crate::gui::GuiAction::ImportLayouts(path));
+                    .push(luracs_egui_kit::GuiAction::ImportLayouts(path));
             }
             LayoutFileResult::Export(None) | LayoutFileResult::Import(None) => {}
         }
@@ -736,7 +737,7 @@ impl SettingsDialog {
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
 
         let dirty = self.is_dirty(&settings.read_settings());
-        let modal_open = crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id);
+        let modal_open = luracs_egui_kit::modals::has_modal_in_stack(modal_stack, viewport_id);
         let cancel_label = if dirty { "Cancel" } else { "Close" };
 
         let mut apply_clicked = false;
@@ -770,7 +771,7 @@ impl SettingsDialog {
                 );
 
                 if matches!(
-                    crate::gui::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
+                    luracs_egui_kit::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
                     Some(ConfirmAction::DiscardSettingsChanges)
                 ) {
                     close_from_modal = true;
@@ -815,7 +816,7 @@ impl SettingsDialog {
             || effects.keybindings.is_some()
         {
             self.gui_actions
-                .push(crate::gui::GuiAction::SettingsApplied(effects));
+                .push(luracs_egui_kit::GuiAction::SettingsApplied(effects));
         }
     }
 
@@ -898,7 +899,7 @@ impl SettingsDialog {
         }
 
         let metrics = UiMetrics::from_ui(ui);
-        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
         let active_nav = self.selected_nav.clone();
         let mut next_nav: Option<SettingsNavSelection> = None;
@@ -946,7 +947,7 @@ impl SettingsDialog {
                             }
 
                             ui.add_space(8.0);
-                            crate::gui::widgets::Divider::horizontal().show(ui);
+                            luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                             ui.add_space(6.0);
                             ui.label(
                                 egui::RichText::new("CONNECTED DETECTORS")
@@ -1049,7 +1050,7 @@ impl SettingsDialog {
         }
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-        if !crate::gui::modals::has_modal_in_stack(modal_stack, viewport_id) {
+        if !luracs_egui_kit::modals::has_modal_in_stack(modal_stack, viewport_id) {
             modal_stack.push(Modal::new(
                 viewport_id,
                 ModalKind::Confirm(ConfirmModal::new(
@@ -1062,7 +1063,8 @@ impl SettingsDialog {
         false // keep dialog open until the modal decides
     }
 
-    pub(crate) fn revert_live_preview(
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn revert_live_preview(
         &mut self,
         ctx: &egui::Context,
         registry: &luracs_core::theme::ThemeRegistry,
@@ -1072,7 +1074,7 @@ impl SettingsDialog {
                 .get(&self.committed_theme_name)
                 .or_else(|| registry.iter().next())
             {
-                crate::theme_egui::apply_appearance(
+                luracs_egui_kit::theme_egui::apply_appearance(
                     ctx,
                     theme_def,
                     self.committed_appearance,

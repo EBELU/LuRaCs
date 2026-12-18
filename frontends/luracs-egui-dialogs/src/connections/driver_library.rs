@@ -8,7 +8,7 @@ use craft_ui_contract::contract::{Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
-use crate::gui::chrome::{ModalOutcome, ModalShell};
+use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
 
 /// Dialog state for inspecting and removing installed third-party driver files.
 #[derive(Debug, Default)]
@@ -21,21 +21,25 @@ pub struct DriverLibraryDialog {
 }
 
 impl DriverLibraryDialog {
-    pub(crate) const fn can_delete(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub const fn can_delete(&self) -> bool {
         self.selected.is_some() && !self.has_open_modal()
     }
 
-    pub(crate) fn clear_pending_delete(&mut self) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn clear_pending_delete(&mut self) {
         self.pending_delete = None;
     }
 
-    pub(crate) fn ensure_loaded(&mut self, drivers_dir: &std::path::Path) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn ensure_loaded(&mut self, drivers_dir: &std::path::Path) {
         if self.last_dir.as_deref() != Some(drivers_dir) {
             self.reload(drivers_dir);
         }
     }
 
-    pub(crate) fn error_message(&self) -> Option<&str> {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
 
@@ -45,7 +49,8 @@ impl DriverLibraryDialog {
         self.pending_delete.is_some()
     }
 
-    pub(crate) fn invalidate_cache(&mut self) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn invalidate_cache(&mut self) {
         self.last_dir = None;
     }
 
@@ -61,7 +66,8 @@ impl DriverLibraryDialog {
         }
     }
 
-    pub(crate) fn prepare_for_open(&mut self) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn prepare_for_open(&mut self) {
         self.selected = None;
         self.last_dir = None;
         self.pending_delete = None;
@@ -82,7 +88,8 @@ impl DriverLibraryDialog {
         self.last_dir = Some(dir.to_path_buf());
     }
 
-    pub(crate) fn render_body_list(&mut self, ui: &mut egui::Ui) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_body_list(&mut self, ui: &mut egui::Ui) {
         let modal_open = self.has_open_modal();
         ui.add_enabled_ui(!modal_open, |ui| {
             if self.drivers.is_empty() {
@@ -109,7 +116,8 @@ impl DriverLibraryDialog {
         });
     }
 
-    pub(crate) fn render_confirm_modal(&mut self, ui: &mut egui::Ui, drivers_dir: &std::path::Path) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_confirm_modal(&mut self, ui: &mut egui::Ui, drivers_dir: &std::path::Path) {
         let Some(path) = self.pending_delete.clone() else {
             return;
         };
@@ -144,7 +152,8 @@ impl DriverLibraryDialog {
         }
     }
 
-    pub(crate) fn request_delete_selected(&mut self) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn request_delete_selected(&mut self) {
         if let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned() {
             self.pending_delete = Some(path);
         }

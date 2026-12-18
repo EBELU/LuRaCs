@@ -14,9 +14,9 @@ use super::SettingsDialog;
 impl SettingsDialog {
     pub(super) fn render_shortcuts(&mut self, ui: &mut egui::Ui) {
         use luracs_core::command_registry::{CommandCategory, CommandRegistry};
-        use crate::gui::widgets::{Badge, BadgeTone};
+        use luracs_egui_kit::widgets::{Badge, BadgeTone};
 
-        let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let platform = craft_keymap::egui::platform(ui.ctx());
         let macos = platform.is_mac();
         let mut keymap = luracs_core::Keymap::from_overrides(&self.draft.keybindings);
@@ -57,7 +57,7 @@ impl SettingsDialog {
                     self.draft.keybindings = keymap.overrides().clone();
                     self.capturing_command = None;
                 } else if let Some(chord) =
-                    crate::app::egui_event_to_key_chord(ui.ctx(), key, &modifiers)
+                    luracs_egui_kit::egui_event_to_key_chord(ui.ctx(), key, &modifiers)
                     && (chord.ctrl() || chord.alt() || chord.is_function_key())
                     && !keymap.is_reserved(&chord)
                 {

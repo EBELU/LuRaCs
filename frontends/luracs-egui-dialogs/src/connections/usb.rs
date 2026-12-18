@@ -11,7 +11,7 @@ use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 use tokio::runtime::Handle;
 
-use crate::gui::events::{ConnectionCommand, UsbDeviceKind};
+use luracs_egui_kit::events::{ConnectionCommand, UsbDeviceKind};
 
 /// USB device discovered during a bus enumeration scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,24 +75,28 @@ pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDev
 }
 
 impl UsbWindow {
-    /// Fixed viewport base size at [`BASE_FONT_SIZE`](crate::gui::chrome::BASE_FONT_SIZE).
+    /// Fixed viewport base size at [`BASE_FONT_SIZE`](luracs_egui_kit::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [460.0, 360.0];
 
-    pub(crate) fn can_connect(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn can_connect(&self) -> bool {
         self.selected_idx
             .and_then(|i| self.devices.get(i))
             .is_some()
     }
 
-    pub(crate) fn error_message(&self) -> Option<&str> {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
 
-    pub(crate) const fn is_empty(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub const fn is_empty(&self) -> bool {
         self.devices.is_empty()
     }
 
-    pub(crate) const fn is_scanning(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub const fn is_scanning(&self) -> bool {
         self.scanning
     }
 
@@ -109,7 +113,8 @@ impl UsbWindow {
         }
     }
 
-    pub(crate) fn poll_scan(&mut self) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn poll_scan(&mut self) {
         if let Some(rx) = &self.rx
             && let Ok(res) = rx.try_recv()
         {
@@ -126,13 +131,14 @@ impl UsbWindow {
         }
     }
 
-    pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_body(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
         let mut body_request = None;
         let mut body_close = false;
 
         ui.horizontal(|ui| {
             ui.label("Device Type:");
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "usb_device_kind",
                 &mut self.selected_kind,
                 UsbDeviceKind::ALL.iter().map(|&k| (k, k.label())),
@@ -141,7 +147,7 @@ impl UsbWindow {
             .show(ui);
         });
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         if self.scanning {
             ui.label("Scanning USB bus...");
@@ -182,7 +188,8 @@ impl UsbWindow {
         (body_request, body_close)
     }
 
-    pub(crate) fn render_footer_left(&self, ui: &mut egui::Ui) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_footer_left(&self, ui: &mut egui::Ui) -> bool {
         Button::new("Rescan")
             .variant(Variant::SECONDARY)
             .enabled(!self.scanning)
@@ -190,7 +197,8 @@ impl UsbWindow {
             .clicked()
     }
 
-    pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
         let cancel_clicked = Button::new("Cancel")
             .variant(Variant::SECONDARY)
             .show(ui)
@@ -203,7 +211,8 @@ impl UsbWindow {
         (cancel_clicked, connect_clicked)
     }
 
-    pub(crate) fn selected_command(&self) -> Option<ConnectionCommand> {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn selected_command(&self) -> Option<ConnectionCommand> {
         self.selected_idx
             .and_then(|i| self.devices.get(i))
             .map(|dev| ConnectionCommand::Usb {

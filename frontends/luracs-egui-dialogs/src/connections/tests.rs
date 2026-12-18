@@ -2,13 +2,13 @@ use eframe::egui;
 
 use super::ble::BleScanMessage;
 use super::*;
-use crate::gui::events::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
+use luracs_egui_kit::events::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
 use std::sync::mpsc;
 use std::time::Instant;
 
 #[test]
 fn connection_dialogs_use_standardized_footer_order() {
-    use crate::gui::chrome::render_footer_bar;
+    use luracs_egui_kit::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -17,7 +17,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 1. USB: Rescan left, [Cancel | Connect] right
     let usb = UsbWindow::new();
-    let mut usb_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut usb_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -50,7 +50,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 2. BLE: Rescan left, [Cancel | Connect] right
     let ble = BluetoothWindow::new();
-    let mut ble_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut ble_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -83,7 +83,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 3. Network: [Cancel | Connect] right
     let net = NetworkWindow::new();
-    let mut net_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut net_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(380.0, 200.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -113,7 +113,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
     // 4. Serial GPS: Rescan left, [Cancel | Connect] right
     let gps = SerialGpsWindow::new();
-    let mut gps_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut gps_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(width, height))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -147,7 +147,7 @@ fn connection_dialogs_use_standardized_footer_order() {
 
 #[test]
 fn driver_library_delete_requires_destructive_confirmation() {
-    use crate::gui::chrome::render_footer_bar;
+    use luracs_egui_kit::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -161,7 +161,7 @@ fn driver_library_delete_requires_destructive_confirmation() {
     dlg.prepare_for_open();
 
     let dir_clone = dir.clone();
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(420.0, 320.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -307,7 +307,7 @@ fn test_driver_library_dialog_reload() {
 
 #[test]
 fn test_kittest_bluetooth_window() {
-    use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
+    use luracs_egui_kit::chrome::{StatusMessage, render_footer_bar, render_status_strip};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -339,7 +339,7 @@ fn test_kittest_bluetooth_window() {
         rescan: bool,
         close: bool,
     }
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(460.0, 380.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -414,7 +414,7 @@ fn test_kittest_bluetooth_window() {
 
 #[test]
 fn test_kittest_driver_library_dialog() {
-    use crate::gui::chrome::render_footer_bar;
+    use luracs_egui_kit::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -431,7 +431,7 @@ fn test_kittest_driver_library_dialog() {
         closed: bool,
     }
     let dir_clone = dir.clone();
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(420.0, 320.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -506,7 +506,7 @@ fn test_kittest_driver_library_dialog() {
 
 #[test]
 fn test_kittest_network_and_serial_gps_windows() {
-    use crate::gui::chrome::render_footer_bar;
+    use luracs_egui_kit::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -519,7 +519,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         req: Option<ConnectionCommand>,
         closed: bool,
     }
-    let mut net_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut net_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(400.0, 220.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -578,7 +578,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         req: Option<ConnectionCommand>,
         closed: bool,
     }
-    let mut gps_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut gps_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(460.0, 340.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -656,7 +656,7 @@ fn test_kittest_network_and_serial_gps_windows() {
 
 #[test]
 fn test_kittest_usb_window() {
-    use crate::gui::chrome::render_footer_bar;
+    use luracs_egui_kit::chrome::render_footer_bar;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -682,7 +682,7 @@ fn test_kittest_usb_window() {
         rescan: bool,
         close: bool,
     }
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(480.0, 380.0))
         .with_accessibility_check(false)
         .build_ui_state(

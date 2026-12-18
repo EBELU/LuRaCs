@@ -35,6 +35,19 @@ pub use layouts::{
 pub use widgets::*;
 pub use widgets::{menu_bar, modals, spectrum_plot};
 
+/// Converts an `egui` key + modifiers pair into a canonical [`luracs_core::KeyChord`].
+#[must_use]
+pub fn egui_event_to_key_chord(
+    ctx: &egui::Context,
+    key: egui::Key,
+    modifiers: &egui::Modifiers,
+) -> Option<luracs_core::KeyChord> {
+    let platform = craft_keymap::egui::platform(ctx);
+    let craft_key = craft_keymap::Key::from_egui(key)?;
+    let mods = craft_keymap::Mods::from_egui(modifiers, platform);
+    luracs_core::KeyChord::from_craft(craft_keymap::Chord::new(mods, craft_key))
+}
+
 /// Installs the `craft-ui-contract` runtime plugin on `ctx` (no-op if already installed).
 ///
 /// Must be called before the first UI pass so `craft-ui-widgets`, `craft-color-ui`,

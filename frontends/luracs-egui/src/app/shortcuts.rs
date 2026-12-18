@@ -1,7 +1,7 @@
 //! Global keyboard shortcut mapping and key-chord matching for the egui shell,
 //! powered by [`craft_keymap::egui`].
 
-use craft_keymap::{Chord, Key, Mods};
+use craft_keymap::Key;
 use eframe::egui;
 
 pub(super) fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyChord) -> bool {
@@ -29,17 +29,6 @@ pub(super) fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyC
 
 /// Converts an `egui` key press and modifier set into a canonical [`luracs_core::KeyChord`]
 /// using [`craft_keymap::egui`].
-pub fn egui_event_to_key_chord(
-    ctx: &egui::Context,
-    key: egui::Key,
-    modifiers: &egui::Modifiers,
-) -> Option<luracs_core::KeyChord> {
-    let platform = craft_keymap::egui::platform(ctx);
-    let craft_key = Key::from_egui(key)?;
-    let mods = Mods::from_egui(modifiers, platform);
-    luracs_core::KeyChord::from_craft(Chord::new(mods, craft_key))
-}
-
 /// Maps an `egui::Key` to its canonical `luracs_core::KeyChord` key name via [`craft_keymap::Key::from_egui`].
 #[must_use]
 pub fn egui_key_to_chord_name(key: egui::Key) -> Option<&'static str> {

@@ -68,7 +68,6 @@ use luracs_core::{
 
 #[cfg(test)]
 pub(crate) use commands::is_command_id_handled;
-pub(crate) use shortcuts::egui_event_to_key_chord;
 #[allow(unused_imports)]
 pub(crate) use shortcuts::egui_key_to_chord_name;
 use shortcuts::{consume_exact_chord, is_chord_function_key, poll_global_shortcut_command_id};

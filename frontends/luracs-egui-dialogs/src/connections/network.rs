@@ -8,8 +8,8 @@ use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
-use crate::gui::events::{ConnectionCommand, NetworkDeviceKind};
-use crate::gui::widgets::form_grid::form_grid;
+use luracs_egui_kit::events::{ConnectionCommand, NetworkDeviceKind};
+use luracs_egui_kit::widgets::form_grid::form_grid;
 
 /// Dialog state for connecting to a network-attached radiation detector.
 pub struct NetworkWindow {
@@ -22,7 +22,8 @@ pub struct NetworkWindow {
 }
 
 impl NetworkWindow {
-    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn build_command(&self) -> Option<ConnectionCommand> {
         let trimmed = self.address.trim();
         if trimmed.is_empty() {
             None
@@ -35,13 +36,15 @@ impl NetworkWindow {
         }
     }
 
-    pub(crate) fn init_last_ip(&mut self, last_ip: &str) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn init_last_ip(&mut self, last_ip: &str) {
         if self.address.is_empty() && !last_ip.is_empty() {
             self.address = last_ip.to_string();
         }
     }
 
-    pub(crate) fn is_valid(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn is_valid(&self) -> bool {
         !self.address.trim().is_empty()
     }
 
@@ -55,7 +58,8 @@ impl NetworkWindow {
         }
     }
 
-    pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_body(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "network_connect_grid", 2, |ui| {
             ui.label("Device IP:");
             ui.allocate_ui(egui::vec2(240.0, ui.spacing().interact_size.y), |ui| {
@@ -67,7 +71,7 @@ impl NetworkWindow {
             ui.end_row();
 
             ui.label("Device Type:");
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "network_device_kind",
                 &mut self.kind,
                 NetworkDeviceKind::ALL.iter().map(|&k| (k, k.label())),
@@ -84,7 +88,8 @@ impl NetworkWindow {
         });
     }
 
-    pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
         let cancel_clicked = Button::new("Cancel")
             .variant(Variant::SECONDARY)
             .show(ui)

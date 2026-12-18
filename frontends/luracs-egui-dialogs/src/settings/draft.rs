@@ -20,7 +20,7 @@ pub(super) enum DrawMode {
 pub(super) struct SettingsDraft {
     // Theme
     pub(super) theme_name: String,
-    pub(super) appearance: crate::theme_egui::CraftAppearance,
+    pub(super) appearance: luracs_egui_kit::theme_egui::CraftAppearance,
     pub(super) color_rotator_scheme: ColorScheme,
     pub(super) font_size: u32,
 
@@ -103,7 +103,7 @@ impl SettingsDraft {
     pub(super) fn from_settings(s: &Settings) -> Self {
         Self {
             theme_name: s.theme.name.clone(),
-            appearance: crate::theme_egui::CraftAppearance::from_theme_settings(&s.theme),
+            appearance: luracs_egui_kit::theme_egui::CraftAppearance::from_theme_settings(&s.theme),
             color_rotator_scheme: s.theme.color_rotator_scheme,
             font_size: s.theme.font_size,
             keybindings: luracs_core::Keymap::from_overrides(&s.keybindings)

@@ -10,9 +10,9 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
-use crate::gui::events::ConnectionCommand;
-use crate::gui::layout::UiMetrics;
-use crate::gui::widgets::form_grid::form_grid;
+use luracs_egui_kit::events::ConnectionCommand;
+use luracs_egui_kit::layout::UiMetrics;
+use luracs_egui_kit::widgets::form_grid::form_grid;
 
 const BAUD_RATES: [u32; 8] = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 
@@ -36,7 +36,8 @@ pub struct SerialPortEntry {
 }
 
 impl SerialGpsWindow {
-    pub(crate) fn build_command(&self) -> Option<ConnectionCommand> {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn build_command(&self) -> Option<ConnectionCommand> {
         let trimmed = self.port.trim();
         if trimmed.is_empty() {
             None
@@ -48,15 +49,18 @@ impl SerialGpsWindow {
         }
     }
 
-    pub(crate) fn error_message(&self) -> Option<&str> {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
 
-    pub(crate) const fn is_ports_empty(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub const fn is_ports_empty(&self) -> bool {
         self.ports.is_empty()
     }
 
-    pub(crate) fn is_valid(&self) -> bool {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn is_valid(&self) -> bool {
         !self.port.trim().is_empty()
     }
 
@@ -103,7 +107,8 @@ impl SerialGpsWindow {
         }
     }
 
-    pub(crate) fn render_body(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_body(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
         let mut body_request = None;
         let mut body_close = false;
         let metrics = UiMetrics::from_ui(ui);
@@ -118,7 +123,7 @@ impl SerialGpsWindow {
             ui.end_row();
 
             ui.label("Baud Rate:");
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "serial_gps_baud",
                 &mut self.baud_rate,
                 BAUD_RATES.iter().map(|&b| (b, b.to_string())),
@@ -159,7 +164,8 @@ impl SerialGpsWindow {
         (body_request, body_close)
     }
 
-    pub(crate) fn render_footer_left(
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_footer_left(
         &self,
         ui: &mut egui::Ui,
         gps_connected: bool,
@@ -180,7 +186,8 @@ impl SerialGpsWindow {
         (rescan, mock_gps, disconnect)
     }
 
-    pub(crate) fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
+    /// Internal workbench helper exposed across frontend crates.
+    pub fn render_footer_right(&self, ui: &mut egui::Ui) -> (bool, bool) {
         let cancel = Button::new("Cancel")
             .variant(Variant::SECONDARY)
             .show(ui)
