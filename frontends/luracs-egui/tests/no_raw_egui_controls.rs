@@ -1,4 +1,4 @@
-//! Regression guard ensuring `frontends/luracs-egui/src/` contains zero raw
+//! Regression guard ensuring all `frontends/luracs-egui*/src/` crates contain zero raw
 //! `egui` interactive controls that have `craft-ui-widgets` equivalents.
 
 use std::fs;
@@ -407,20 +407,39 @@ fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
 
 #[test]
 fn no_raw_egui_controls_in_src() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let frontends_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("luracs-egui must live under frontends/");
+    let expected_crates = [
+        "luracs-egui",
+        "luracs-egui-kit",
+        "luracs-egui-screens",
+        "luracs-egui-tabs",
+        "luracs-egui-tools",
+        "luracs-egui-dialogs",
+    ];
     let mut files = Vec::new();
-    collect_rs_files(&src_root, &mut files);
-    assert!(
-        !files.is_empty(),
-        "expected non-empty list of .rs files under {}",
-        src_root.display()
-    );
+    for crate_name in expected_crates {
+        let src_root = frontends_root.join(crate_name).join("src");
+        assert!(
+            src_root.is_dir(),
+            "expected crate source directory {}",
+            src_root.display()
+        );
+        let before = files.len();
+        collect_rs_files(&src_root, &mut files);
+        assert!(
+            files.len() > before,
+            "expected non-empty list of .rs files under {}",
+            src_root.display()
+        );
+    }
 
     let mut violations = Vec::new();
     for path in files {
         let content = fs::read_to_string(&path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
-        let rel = path.strip_prefix(&src_root).unwrap_or(&path);
+        let rel = path.strip_prefix(frontends_root).unwrap_or(&path);
         for (line_no, pattern, snippet) in scan_source(&content) {
             violations.push(format!(
                 "{}:{line_no}: forbidden `{pattern}` -> {snippet}",
@@ -431,7 +450,7 @@ fn no_raw_egui_controls_in_src() {
 
     assert!(
         violations.is_empty(),
-        "Found {} raw egui interactive control(s) in frontends/luracs-egui/src/:\n{}",
+        "Found {} raw egui interactive control(s) in frontends/luracs-egui*/src/:\n{}",
         violations.len(),
         violations.join("\n")
     );

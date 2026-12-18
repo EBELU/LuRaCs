@@ -11,7 +11,7 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 | `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence (`craft-atomic`, `craft-naming`, `craft-zip`, `craft-csv`, `craft-xml`) |
 | `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, Unified 64-Command `CommandRegistry`, `craft-keymap` Engine, `craft-settings` (`config.toml`), `craft-theme` / `craft-theme-store`, `craft-platform`, `Logging` |
-| `frontends/luracs-egui` | [luracs-egui.md](architecture/luracs-egui.md) — Craft Workbench (`app/{mod,commands,shortcuts,toasts}.rs` · `settings/{mod,draft,shortcuts,sections}.rs` · 20 Panels · `layouts.json` v3 on `craft-behavior` + `craft-ui-*` · `craft-theme-editor` · `craft-dialogs` · `craft-menu` · `craft-color-ui` · `craft-window` · `craft-quit` · `craft-keymap` `egui` dispatch) |
+| `frontends/luracs-egui*` | [luracs-egui.md](architecture/luracs-egui.md) — 6-Crate Craft Desktop Workbench (`luracs-egui-kit` foundation · parallel `luracs-egui-{screens,tabs,tools,dialogs}` · `luracs-egui` shell · 20 Panels · `layouts.json` v3 on `craft-behavior` + `craft-ui-*` · `craft-theme-editor` · `craft-dialogs` · `craft-menu` · `craft-color-ui` · `craft-window` · `craft-quit` · `craft-keymap` `egui` dispatch) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
 | `frontends/luracs-mobile/plugins/tauri-plugin-luracs-android` | [tauri-plugin-luracs-android.md](architecture/tauri-plugin-luracs-android.md) — Kotlin BLE GATT, USB Host FD, Foreground Service, GPS, SAF & Rust JNI Bridge |
 | `src/main.rs` & `frontends/luracs-headless` | [luracs-headless-and-cli.md](architecture/luracs-headless-and-cli.md) — CLI Bootstrap, REPL, `ScriptEngine` |
@@ -35,7 +35,7 @@ flowchart TD
     BIN["LuRaCs Binary (src/main.rs · clap CLI)"]
 
     subgraph FRONTENDS["Frontends"]
-        EGUI["frontends/luracs-egui (Desktop · eframe/wgpu · Craft DockWorkspace · rsplot · walkers)"]
+        EGUI["frontends/luracs-egui* (6-Crate Desktop DAG: kit -> screens/tabs/tools/dialogs -> luracs-egui shell · eframe/wgpu · Craft DockWorkspace · rsplot · walkers)"]
         HEADLESS["frontends/luracs-headless (CLI REPL · CommandRegistry · Script Engine)"]
         MOBILE["frontends/luracs-mobile (Svelte 5 + Tauri 2 + Android Kotlin Plugin)"]
     end
@@ -276,21 +276,18 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    subgraph EGUI["Desktop GUI (frontends/luracs-egui + craft-libs UI)"]
-        EAPP["EguiApp / Gui (app/{mod,commands,shortcuts,toasts}.rs · craft-menu MenuBar + Options/Telemetry Bar + craft-ui-patterns DockArea · Unified 64-Command Dispatch · craft-ui-widgets Notices · craft-quit CloseGuard)"]
-        EWB["Craft Workbench (craft-behavior Dock Workspace · layouts.json v3 5 presets + Workspace Switcher · CommandRegistry Palette · Connections Hub · Inspector)"]
-        EKIT["craft-libs UI Stack: craft-theme / craft-theme-store / craft-theme-editor · craft-ui-contract / craft-ui-widgets / craft-ui-panels / craft-ui-patterns / craft-ui-shell · craft-dialogs · craft-menu · craft-color-ui · craft-window · craft-quit"]
-        ECHROME["Shared Abstraction: gui::layout (Split · grid_2x2 · UiMetrics) + gui::chrome (ViewportShell · CraftDialog-Backed ModalShell · FooterBar)"]
-        EPAN["20 Dockable Panels (Uniform Craft NumberField/CraftSlider/CraftSelect/Divider): 4 Screens · 8 Tabs · 6 Analytical/Library Panels · SpectrumDerivatives · Inspector"]
-        EWIN["Secondary Viewports: settings/{mod,draft,shortcuts,sections}.rs (Persisted Craft Scheme/Brightness/Density · Shortcuts Keymap Editor · Craft Form Controls · Craft Sidebar Nav · Layouts) · Documentation · Bibliography"]
+    subgraph EGUI["Desktop GUI (6 Crates: frontends/luracs-egui* + craft-libs UI)"]
+        EAPP["luracs-egui Shell (app/{mod,commands,shortcuts,toasts}.rs · craft-menu MenuBar + Options/Telemetry Bar + craft-ui-patterns DockArea · Unified 64-Command Dispatch · craft-ui-widgets Notices · craft-quit CloseGuard)"]
+        EWB["Craft Workbench (luracs-egui::gui::workbench · craft-behavior Dock Workspace · layouts.json v3 5 presets + Workspace Switcher · CommandRegistry Palette · Connections Hub · Inspector)"]
+        EKIT["luracs-egui-kit Foundation (theme_egui · layout · chrome · widgets · events · layouts/PanelId/LayoutStore · SelectionContext · install_craft_runtime)"]
+        EPAN["Parallel Leaf Crates: luracs-egui-screens (4 Screens · walkers/LUT) · luracs-egui-tabs (8 Tabs · luracs-headless) · luracs-egui-tools (6 Analytical/Library Panels · ndarray-npy)"]
+        EWIN["luracs-egui-dialogs (Settings + craft-theme-editor · DetectorSettings · Connections + serialport · Documentation + egui_commonmark · Bibliography)"]
         EAPP --> EWB
         EAPP --> EKIT
-        EAPP --> ECHROME
         EWB --> EPAN
-        EKIT --> EWB
-        EKIT --> EPAN
-        ECHROME --> EPAN
-        ECHROME --> EWIN
+        EWB --> EWIN
+        EPAN --> EKIT
+        EWIN --> EKIT
     end
 
     subgraph MOBILE["Android / Mobile App (frontends/luracs-mobile)"]
