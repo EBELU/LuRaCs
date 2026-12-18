@@ -3,7 +3,7 @@
 //! reference lines to the active spectrum plot.
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
@@ -267,7 +267,7 @@ impl PeakFeaturesWindow {
                 let mut open = true;
                 let mut picked = PickedColor::rgb(color32_to_srgba(row.color));
                 let out = ColorPopover::new(format!("{} color", row.label), Bind::bound(&mut picked))
-                    .picker(|p| p.alpha(true))
+                    .picker(|p| p.layout(ColorPickerLayout::Full).alpha(true))
                     .anchor(anchor, Bind::bound(&mut open))
                     .show(ui);
                 if !out.events.is_empty() {

@@ -1,6 +1,6 @@
 //! Colour-swatch popover picker backed by [`craft_color_ui::ui::ColorPopover`].
 
-use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
 use craft_ui_contract::contract::Bind;
 use eframe::egui;
 
@@ -22,7 +22,11 @@ pub fn color_edit_popover(
     let out = ui
         .push_id(id_salt, |ui| {
             ColorPopover::new(label, Bind::bound(&mut picked))
-                .picker(move |picker| picker.alpha(with_alpha))
+                .picker(move |picker| {
+                    picker
+                        .layout(ColorPickerLayout::Full)
+                        .alpha(with_alpha)
+                })
                 .show(ui)
         })
         .inner;
