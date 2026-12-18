@@ -67,6 +67,7 @@ pub struct ResolutionWindow {
     resolution_points: Vec<f64>,
     params: Vec<f64>,
     fit_band: Option<ConfidenceBand>,
+    prediction_band: Option<ConfidenceBand>,
     result_text: String,
     status_level: StatusLevel,
     status_msg: String,
@@ -207,10 +208,20 @@ impl ResolutionWindow {
         match fit_res {
             Ok(res) => {
                 let k = res.params.first().copied().unwrap_or(0.0);
+                let k_err = res
+                    .robust_param_errs
+                    .first()
+                    .copied()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .or_else(|| res.param_errs.first().copied());
                 let r2 = res.r_squared;
                 self.params = res.params;
                 self.fit_band = res.confidence_band;
-                self.result_text = format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}");
+                self.prediction_band = res.prediction_band;
+                self.result_text = k_err.map_or_else(
+                    || format!("R(E) = {k:.4}/SQRT(E)   R² = {r2:.4}"),
+                    |se| format!("R(E) = ({k:.4} ± {se:.4})/SQRT(E)   R² = {r2:.4}"),
+                );
                 self.clear_status();
                 tracing::info!(
                     k,
@@ -302,6 +313,7 @@ impl ResolutionWindow {
             resolution_points: Vec::new(),
             params: Vec::new(),
             fit_band: None,
+            prediction_band: None,
             result_text: String::new(),
             status_level: StatusLevel::Info,
             status_msg: String::new(),
@@ -377,6 +389,23 @@ impl ResolutionWindow {
                     plot.add_curve(&band.x, &lo, band_color);
                     plot.add_curve(&band.x, &hi, band_color);
                 }
+                if let Some(pband) = &self.prediction_band {
+                    let pband_color = Color32::from_rgba_unmultiplied(160, 210, 255, 65);
+                    let lo: Vec<f64> = pband
+                        .lower
+                        .iter()
+                        .zip(pband.x.iter())
+                        .map(|(r, e)| r * e)
+                        .collect();
+                    let hi: Vec<f64> = pband
+                        .upper
+                        .iter()
+                        .zip(pband.x.iter())
+                        .map(|(r, e)| r * e)
+                        .collect();
+                    plot.add_curve(&pband.x, &lo, pband_color);
+                    plot.add_curve(&pband.x, &hi, pband_color);
+                }
             }
             ResolutionPlotMode::ResVsE => {
                 plot.set_graph_x_label("E [keV]");
@@ -394,6 +423,13 @@ impl ResolutionWindow {
                     let hi: Vec<f64> = band.upper.iter().map(|r| r * 100.0).collect();
                     plot.add_curve(&band.x, &lo, band_color);
                     plot.add_curve(&band.x, &hi, band_color);
+                }
+                if let Some(pband) = &self.prediction_band {
+                    let pband_color = Color32::from_rgba_unmultiplied(160, 210, 255, 65);
+                    let lo: Vec<f64> = pband.lower.iter().map(|r| r * 100.0).collect();
+                    let hi: Vec<f64> = pband.upper.iter().map(|r| r * 100.0).collect();
+                    plot.add_curve(&pband.x, &lo, pband_color);
+                    plot.add_curve(&pband.x, &hi, pband_color);
                 }
             }
             ResolutionPlotMode::ResVsInvSqrtE => {

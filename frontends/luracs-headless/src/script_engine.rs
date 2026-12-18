@@ -197,6 +197,9 @@ enum RoiCmd {
         hi: f64,
         #[arg(long)]
         alias: Option<String>,
+        /// Peak fit model (`gaussian`, `skewed`, `voigt`, `crystalball`, `none`).
+        #[arg(long)]
+        fit: Option<String>,
     },
     /// Remove an ROI by tag
     Remove { tag: String },
@@ -533,10 +536,30 @@ fn handle_plot(
 
 fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
     match action {
-        RoiCmd::Add { lo, hi, alias } => {
+        RoiCmd::Add { lo, hi, alias, fit } => {
             let (lo, hi) = (lo.min(hi), lo.max(hi));
             let mut spec = NewRoi::new(lo, hi);
             spec.alias = alias;
+            if let Some(raw_fit) = fit {
+                let parsed = match raw_fit.trim().to_ascii_lowercase().as_str() {
+                    "gaussian" | "gauss" => Some(luracs_core::FitType::Gaussian),
+                    "skewed" | "skewedgaussian" | "bortel" => {
+                        Some(luracs_core::FitType::SkewedGaussian)
+                    }
+                    "voigt" => Some(luracs_core::FitType::Voigt),
+                    "crystalball" | "crystal_ball" | "cb" => {
+                        Some(luracs_core::FitType::CrystalBall)
+                    }
+                    "none" => Some(luracs_core::FitType::None),
+                    other => {
+                        out.line(format!("Unknown ROI fit model '{other}'."));
+                        return;
+                    }
+                };
+                if let Some(ft) = parsed {
+                    spec.fit_type = ft;
+                }
+            }
             out.commands.push(AppCommand::AddAndFitRoi(Box::new(spec)));
             out.line(format!("Queued ROI [{lo}, {hi}]."));
         }

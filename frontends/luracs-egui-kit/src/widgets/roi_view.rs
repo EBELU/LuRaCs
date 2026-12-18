@@ -664,6 +664,8 @@ fn render_roi_edit_modal(
                         [
                             (FitType::Gaussian, "Gaussian"),
                             (FitType::SkewedGaussian, "Skewed Gaussian"),
+                            (FitType::Voigt, "Voigt"),
+                            (FitType::CrystalBall, "Crystal Ball"),
                             (FitType::None, "None"),
                         ],
                     )

@@ -27,7 +27,10 @@ use luracs_domain::datetime;
 use rsplot::{Marker, Plot1D, YAxis};
 use serde::{Deserialize, Serialize};
 
-use luracs_core::{ConfidenceBand, IoManager, SpectrumManager, fit_efficiency_curve_with_band};
+use luracs_core::{
+    ConfidenceBand, IoManager, PSplineEfficiencyFit, SpectrumManager,
+    fit_efficiency_curve_with_band, fit_efficiency_pspline,
+};
 use luracs_domain::CountField;
 use luracs_numerics::EfficiencySignature;
 use luracs_numerics::calibration::physics_models::efficiency::lookup as lookup_efficiency;
@@ -99,11 +102,15 @@ pub struct EfficiencyWindow {
     detector_area_cm2: f64,
     detector_area_unc_cm2: f64,
     weighted_fit: bool,
+    use_pspline: bool,
     energies: Vec<f64>,
     efficiencies: Vec<(f64, f64)>,
     fit_params: Vec<f64>,
     fit_uncerts: Vec<f64>,
+    robust_uncerts: Vec<f64>,
     fit_band: Option<ConfidenceBand>,
+    prediction_band: Option<ConfidenceBand>,
+    pspline_fit: Option<PSplineEfficiencyFit>,
     status_level: StatusLevel,
     status_msg: String,
     plot: Option<Plot1D>,
@@ -589,6 +596,47 @@ impl EfficiencyWindow {
         let xs: Vec<f64> = (0..n_curve)
             .map(|i| 25.0 + (i as f64) * (e_hi - 25.0) / ((n_curve - 1) as f64))
             .collect();
+        if self.use_pspline {
+            self.fit_params.clear();
+            self.fit_uncerts.clear();
+            self.robust_uncerts.clear();
+            self.prediction_band = None;
+            let ps_res = fit_efficiency_pspline(
+                &self.energies,
+                &ydata,
+                self.weighted_fit.then_some(sigmas.as_slice()),
+                &xs,
+                10,
+                2.0,
+                0.95,
+            );
+            match ps_res {
+                Ok(ps) => {
+                    self.fit_band = ps.confidence_band.clone();
+                    let edf = ps.effective_dof;
+                    let chisq = ps.chisq;
+                    self.pspline_fit = Some(ps);
+                    self.set_status(
+                        StatusLevel::Info,
+                        format!(
+                            "Fitted P-spline to {} points (chi2 = {:.4}, EDF = {:.2}).",
+                            self.efficiencies.len(),
+                            chisq,
+                            edf
+                        ),
+                    );
+                }
+                Err(e) => {
+                    self.pspline_fit = None;
+                    self.fit_band = None;
+                    tracing::warn!(error = ?e, points = self.efficiencies.len(), "P-spline efficiency fit failed");
+                    self.set_status(StatusLevel::Error, format!("P-spline fit failed: {e:?}"));
+                }
+            }
+            self.rebuild_plot();
+            return;
+        }
+        self.pspline_fit = None;
         let fit_res = fit_efficiency_curve_with_band(
             EfficiencySignature::ExpPoly,
             &self.energies,
@@ -601,7 +649,9 @@ impl EfficiencyWindow {
             Ok(res) => {
                 self.fit_params = res.params;
                 self.fit_uncerts = res.param_errs;
+                self.robust_uncerts = res.robust_param_errs;
                 self.fit_band = res.confidence_band;
+                self.prediction_band = res.prediction_band;
                 self.set_status(
                     StatusLevel::Info,
                     format!(
@@ -616,11 +666,13 @@ impl EfficiencyWindow {
                     chisq = res.chisq,
                     params = ?self.fit_params,
                     uncertainties = ?self.fit_uncerts,
+                    hc3_uncertainties = ?self.robust_uncerts,
                     "Efficiency curve fitted"
                 );
             }
             Err(e) => {
                 self.fit_band = None;
+                self.prediction_band = None;
                 tracing::warn!(error = ?e, points = self.efficiencies.len(), "Efficiency fit failed");
                 self.set_status(StatusLevel::Error, format!("Efficiency fit failed: {e:?}"));
             }
@@ -835,7 +887,18 @@ impl EfficiencyWindow {
             plot.add_marker_data(&m);
         }
 
-        if self.fit_params.len() == 4 {
+        if let Some(ps) = &self.pspline_fit {
+            plot.add_curve(
+                &ps.eval_energies,
+                &ps.eval_efficiencies,
+                Color32::from_rgb(255, 200, 60),
+            );
+            if let Some(band) = &self.fit_band {
+                let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                plot.add_curve(&band.x, &band.lower, band_color);
+                plot.add_curve(&band.x, &band.upper, band_color);
+            }
+        } else if self.fit_params.len() == 4 {
             let eval_fn = lookup_efficiency(EfficiencySignature::ExpPoly);
             let n_curve = 1000usize;
             let e_hi = max_e + 500.0;
@@ -851,6 +914,11 @@ impl EfficiencyWindow {
                 let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
                 plot.add_curve(&band.x, &band.lower, band_color);
                 plot.add_curve(&band.x, &band.upper, band_color);
+            }
+            if let Some(pband) = &self.prediction_band {
+                let pband_color = Color32::from_rgba_unmultiplied(160, 210, 255, 65);
+                plot.add_curve(&pband.x, &pband.lower, pband_color);
+                plot.add_curve(&pband.x, &pband.upper, pband_color);
             }
         }
         plot.set_auto_reset_zoom(true);
@@ -1139,6 +1207,12 @@ impl EfficiencyWindow {
                 .label("Weighted Fit")
                 .tooltip(
                     "Apply a 1/s² weight to each point where s is the \nstandard deviation during optimization",
+                )
+                .show(ui);
+            Checkbox::new(Bind::bound(&mut self.use_pspline))
+                .label("P-Spline")
+                .tooltip(
+                    "Fit a penalized cubic B-spline in log-log space (captures sharp low-energy knees)",
                 )
                 .show(ui);
         });
@@ -1668,11 +1742,15 @@ impl EfficiencyWindow {
             detector_area_cm2: 1.0,
             detector_area_unc_cm2: 0.05,
             weighted_fit: true,
+            use_pspline: false,
             energies: Vec::new(),
             efficiencies: Vec::new(),
             fit_params: Vec::new(),
             fit_uncerts: Vec::new(),
+            robust_uncerts: Vec::new(),
             fit_band: None,
+            prediction_band: None,
+            pspline_fit: None,
             status_level: StatusLevel::Info,
             status_msg: String::new(),
             plot,

@@ -454,6 +454,8 @@ fn parse_fit_type(raw: Option<&str>) -> Result<Option<FitType>, String> {
         Some("skewedgaussian") | Some("skewed") | Some("bortel") => {
             Ok(Some(FitType::SkewedGaussian))
         }
+        Some("voigt") => Ok(Some(FitType::Voigt)),
+        Some("crystalball") | Some("crystal_ball") | Some("cb") => Ok(Some(FitType::CrystalBall)),
         Some("none") => Ok(Some(FitType::None)),
         Some(other) => Err(format!("unknown ROI fitType: {other}")),
     }

@@ -289,6 +289,15 @@ pub struct RoiFitDto {
     /// Wald-Wolfowitz runs-test p-value on fit residuals.
     #[serde(default)]
     pub runs_p_value: Option<f64>,
+    /// Exact peak apex (mode) in keV (or channels).
+    #[serde(default)]
+    pub mode: Option<f64>,
+    /// 1-sigma uncertainty on [`Self::mode`].
+    #[serde(default)]
+    pub mode_err: Option<f64>,
+    /// Number of outer solver iterations performed.
+    #[serde(default)]
+    pub iterations: Option<usize>,
 }
 
 /// 1D spectrum region of interest (ROI) configuration and optional fit result.

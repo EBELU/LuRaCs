@@ -1647,6 +1647,9 @@ pub fn map_roi_dto(roi: &Roi, roi_mgr: &RoiManager) -> RoiDto {
         dof: f.quality.dof,
         durbin_watson: f.quality.durbin_watson.and_then(finite_opt),
         runs_p_value: f.quality.runs_p_value.and_then(finite_opt),
+        mode: finite_opt(f.mode()),
+        mode_err: finite_opt(f.mode_err()),
+        iterations: f.quality.iterations,
     });
 
     RoiDto {
