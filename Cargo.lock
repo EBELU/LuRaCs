@@ -4262,13 +4262,13 @@ dependencies = [
  "craft-window",
  "eframe",
  "egui_commonmark",
- "egui_histogram_lut",
  "egui_kittest",
  "jiff",
  "luracs-clients",
  "luracs-core",
  "luracs-domain",
  "luracs-egui-kit",
+ "luracs-egui-screens",
  "luracs-headless",
  "luracs-io",
  "luracs-numerics",
@@ -4284,7 +4284,6 @@ dependencies = [
  "tokio",
  "tracing",
  "walkdir 3.1.1",
- "walkers",
 ]
 
 [[package]]
@@ -4317,6 +4316,33 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "luracs-egui-screens"
+version = "0.1.0"
+dependencies = [
+ "craft-theme",
+ "craft-ui-contract",
+ "craft-ui-widgets",
+ "eframe",
+ "egui_histogram_lut",
+ "egui_kittest",
+ "jiff",
+ "luracs-clients",
+ "luracs-core",
+ "luracs-domain",
+ "luracs-egui-kit",
+ "luracs-io",
+ "luracs-numerics",
+ "ndarray",
+ "proptest",
+ "rsplot",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "walkers",
 ]
 
 [[package]]

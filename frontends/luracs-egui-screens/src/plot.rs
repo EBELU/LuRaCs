@@ -1,7 +1,7 @@
 //! Spectrum screen switching between a single combined plot and a tabbed
 //! per-spectrum view.
 //!
-//! All plot rendering is delegated to `crate::gui::spectrum_plot::render`; this
+//! All plot rendering is delegated to `luracs_egui_kit::spectrum_plot::render`; this
 //! module owns the active [`PlotMode`], per-spectrum [`SpectrumPlotState`]
 //! lifecycle, persistent peak-feature lines, and nuclide-to-ROI matching.
 
@@ -14,7 +14,7 @@ use craft_ui_widgets::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
 
-use crate::gui::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
+use luracs_egui_kit::spectrum_plot::{self, FeatureLine, SpectrumPlotState};
 use luracs_core::SpectrumManager;
 use luracs_core::settings::Settings;
 use luracs_core::theme;
@@ -61,7 +61,7 @@ pub struct SpectrumScreen {
     feature_lines: HashMap<String, FeatureLine>,
     plot_colors: Option<theme::ResolvedPlotColors>,
     /// Outbound UI actions and core commands queued during rendering and interaction.
-    pub gui_actions: crate::gui::GuiActionQueue,
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
 
 /// Formats the "Nuclides matched to ROIs" modal body, sorted by emission
@@ -85,14 +85,14 @@ pub fn format_match_result(matches: &[NuclideMatch]) -> String {
     out
 }
 
-fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiActionQueue) {
+fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut luracs_egui_kit::GuiActionQueue) {
     let out = Notice::new(
         Tone::Neutral,
         "Drop .n42 / .spe / .tka / .csv files onto the window, or:",
     )
     .layout(NoticeLayout::Centred)
     .icon(NoticeIcon::Custom(
-        crate::gui::widgets::IconId::LineChart.spec(),
+        luracs_egui_kit::widgets::IconId::LineChart.spec(),
     ))
     .title("No spectra loaded")
     .action(NoticeAction::new("Import Spectrum…"))
@@ -102,9 +102,9 @@ fn render_empty_state(ui: &mut egui::Ui, gui_actions: &mut crate::gui::GuiAction
     .show(ui);
 
     match out.action {
-        Some(0) => gui_actions.push(crate::gui::GuiAction::OpenImportDialog),
-        Some(1) => gui_actions.push(crate::gui::GuiAction::OpenDataLibrary(None)),
-        Some(2) => gui_actions.push(crate::gui::GuiAction::OpenUsbConnect),
+        Some(0) => gui_actions.push(luracs_egui_kit::GuiAction::OpenImportDialog),
+        Some(1) => gui_actions.push(luracs_egui_kit::GuiAction::OpenDataLibrary(None)),
+        Some(2) => gui_actions.push(luracs_egui_kit::GuiAction::OpenUsbConnect),
         _ => {}
     }
 }
@@ -283,7 +283,7 @@ impl SpectrumScreen {
             current_tab: None,
             feature_lines: HashMap::new(),
             plot_colors: None,
-            gui_actions: crate::gui::GuiActionQueue::new(),
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
     /// Handles ROI creation events by adopting the active tab as owner and
@@ -383,7 +383,7 @@ impl SpectrumScreen {
                     self.gui_actions
                         .push_cmd(luracs_core::AppCommand::RemoveSpectrum { name });
                 }
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
                 match self.current_tab.clone() {
                     Some(current) => {
@@ -547,11 +547,11 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
-    fn fit_roi_tags(actions: &[crate::gui::GuiAction]) -> Vec<String> {
+    fn fit_roi_tags(actions: &[luracs_egui_kit::GuiAction]) -> Vec<String> {
         actions
             .iter()
             .filter_map(|a| match a {
-                crate::gui::GuiAction::Command(cmd) => match cmd.as_ref() {
+                luracs_egui_kit::GuiAction::Command(cmd) => match cmd.as_ref() {
                     luracs_core::AppCommand::FitRoi { tag, .. } => Some(tag.clone()),
                     _ => None,
                 },
@@ -564,10 +564,10 @@ mod tests {
     fn spectrum_empty_state_and_tabs_do_not_clip_at_800x600() {
         // 1. Empty state card at 800x600 must fit cleanly without clipping its action buttons.
         struct EmptyState {
-            actions: crate::gui::GuiActionQueue,
+            actions: luracs_egui_kit::GuiActionQueue,
             viewport_rect: egui::Rect,
         }
-        let mut empty_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut empty_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -578,7 +578,7 @@ mod tests {
                     render_empty_state(ui, &mut st.actions);
                 },
                 EmptyState {
-                    actions: crate::gui::GuiActionQueue::new(),
+                    actions: luracs_egui_kit::GuiActionQueue::new(),
                     viewport_rect: egui::Rect::NOTHING,
                 },
             );
@@ -609,7 +609,7 @@ mod tests {
             cur: Option<String>,
             strip_rect: egui::Rect,
         }
-        let mut tab_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut tab_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(800.0, 600.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -749,7 +749,7 @@ mod tests {
 
         // 0 tabs: renders cleanly without panicking.
         let mut zero_harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (tabs, cur, closed): &mut (Vec<String>, Option<String>, Option<String>)| {
@@ -763,7 +763,7 @@ mod tests {
 
         // 1 tab: renders and handles close callback.
         let mut single_harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (tabs, cur, closed): &mut (Vec<String>, Option<String>, Option<String>)| {
@@ -785,7 +785,7 @@ mod tests {
         // Multiple tabs: selection and close callbacks both fire cleanly.
         let tabs = vec!["SpecA".to_string(), "SpecB".to_string()];
         let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (tabs, cur, closed): &mut (Vec<String>, Option<String>, Option<String>)| {

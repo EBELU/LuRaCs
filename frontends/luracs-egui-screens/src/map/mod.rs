@@ -24,8 +24,8 @@ use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, 
 use serde_json::Value;
 use walkers::{HttpTiles, Map, MapMemory, PmTiles, Style, Tiles, lat_lon};
 
-use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
-use crate::gui::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
+use luracs_egui_kit::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_clients::{GpsData, format_gps};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{MappingBuffer, SpectrogramRoi};
@@ -76,7 +76,7 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     let metrics = UiMetrics::from_ui(ui);
     let avail_w = ui.available_width().max(100.0);
     let mut preset_sel = screen.lut_state.gradient.preset;
-    let resp = crate::gui::widgets::CraftSelect::pairs(
+    let resp = luracs_egui_kit::widgets::CraftSelect::pairs(
         "map_colormap_preset",
         &mut preset_sel,
         GradientPreset::ALL.iter().map(|&p| (Some(p), p.label())),
@@ -104,7 +104,7 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label("Max:");
         let field_w = ui.available_width().max(64.0);
-        if crate::gui::widgets::NumberField::new(&mut screen.lut_state.levels.1)
+        if luracs_egui_kit::widgets::NumberField::new(&mut screen.lut_state.levels.1)
             .id_salt("map_lut_max")
             .speed(0.1)
             .range((screen.lut_state.levels.0 + 0.001)..=1e6)
@@ -118,7 +118,7 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label("Min:");
         let field_w = ui.available_width().max(64.0);
-        if crate::gui::widgets::NumberField::new(&mut screen.lut_state.levels.0)
+        if luracs_egui_kit::widgets::NumberField::new(&mut screen.lut_state.levels.0)
             .id_salt("map_lut_min")
             .speed(0.1)
             .range(0.0..=(screen.lut_state.levels.1 - 0.001).max(0.0))
@@ -461,14 +461,14 @@ impl MapScreen {
         }
 
         if action_load_offline {
-            let dlg = crate::gui::FileDialog::open().filter("PMTiles", &["pmtiles"]);
+            let dlg = luracs_egui_kit::FileDialog::open().filter("PMTiles", &["pmtiles"]);
             self.pending_file_op = Some(PendingMapFileOp::OfflineMap);
             self.file_slot.open_file(ui.ctx(), dlg);
         }
 
         if action_import_track {
             let last_dir = settings.read_settings().paths.last_opened_dir.clone();
-            let dialog = crate::gui::FileDialog::open()
+            let dialog = luracs_egui_kit::FileDialog::open()
                 .filter("Track Files", &["geojson", "rctrk", "csv", "tsv"])
                 .directory(luracs_core::initial_dialog_dir(&last_dir));
             self.pending_file_op = Some(PendingMapFileOp::ImportTrack);
@@ -477,7 +477,7 @@ impl MapScreen {
 
         if action_export_geojson {
             if let Some((track_name, geojson)) = self.selected_track_geojson() {
-                let dlg = crate::gui::FileDialog::save()
+                let dlg = luracs_egui_kit::FileDialog::save()
                     .filter("GeoJSON", &["geojson"])
                     .file_name(format!("{track_name}.geojson"));
                 self.pending_file_op = Some(PendingMapFileOp::ExportGeoJson(geojson));
@@ -522,7 +522,7 @@ impl MapScreen {
                     action_load_online = true;
                     ui.close();
                 }
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                 if Button::new("Import Simple Track")
                     .variant(Variant::SECONDARY)
                     .show(ui)
@@ -551,7 +551,7 @@ impl MapScreen {
             ));
 
             let prev_track = self.selected_track.clone();
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "map_track_combo",
                 &mut self.selected_track,
                 self.track_names.iter().map(|name| (name.clone(), name.as_str())),
@@ -565,7 +565,7 @@ impl MapScreen {
             }
 
             let prev_key = self.selected_data_key.clone();
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "map_data_kind_combo",
                 &mut self.selected_data_key,
                 self.data_kinds
@@ -580,7 +580,7 @@ impl MapScreen {
             }
         });
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         let gps_text = self
             .latest_gps

@@ -113,7 +113,7 @@ pub fn run_gui(
         title,
         options,
         Box::new(move |cc| {
-            walkers::install_renderer(cc.wgpu_render_state.as_ref());
+            luracs_egui_screens::install_map_renderer(cc.wgpu_render_state.as_ref());
             let mut app = EguiApp::new(
                 cc,
                 shared_settings,

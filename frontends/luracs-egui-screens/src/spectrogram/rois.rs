@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::gui::events::SpectrogramCommand;
+use luracs_egui_kit::events::SpectrogramCommand;
 use eframe::egui::{self, Color32};
 
 use luracs_core::spectrogram::WrappedSpectrogramData;
@@ -405,7 +405,7 @@ impl SpectrogramScreen {
             );
 
             if plot_kind == SgRoiPlot::Bar && (x_max - x_min) >= 36.0 {
-                let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+                let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
                 let label = if roi.alias.is_empty() {
                     tag.as_str()
                 } else {
@@ -455,7 +455,7 @@ impl SpectrogramScreen {
         if self.roi_interaction.plot() == Some(plot_kind)
             && let Some((lo, hi)) = self.roi_interaction.active_range()
         {
-            let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+            let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
             let text = format!("{lo:.1} – {hi:.1} keV");
             let font = egui::FontId::monospace(11.5);
             let galley = painter.layout_no_wrap(text, font, tokens.colors.text.primary);
@@ -526,17 +526,17 @@ impl SpectrogramScreen {
         }
 
         // NumberField range matches half-open `[0, n_rows]`.
-        let em = (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
         ui.horizontal(|ui| {
             ui.label("Time selector:");
-            crate::gui::widgets::NumberField::new(&mut self.selector_range.0)
+            luracs_egui_kit::widgets::NumberField::new(&mut self.selector_range.0)
                 .id_salt("sg_time_sel_start")
                 .speed(0.2)
                 .range(0.0..=n_rows as f64)
                 .width(88.0 * em)
                 .show(ui);
             ui.label("→");
-            crate::gui::widgets::NumberField::new(&mut self.selector_range.1)
+            luracs_egui_kit::widgets::NumberField::new(&mut self.selector_range.1)
                 .id_salt("sg_time_sel_end")
                 .speed(0.2)
                 .range(0.0..=n_rows as f64)

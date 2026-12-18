@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::gui::events::SpectrogramCommand;
-use crate::gui::layout::UiMetrics;
-use crate::gui::widgets::padded_histogram_y_bounds_from_iter;
+use luracs_egui_kit::events::SpectrogramCommand;
+use luracs_egui_kit::layout::UiMetrics;
+use luracs_egui_kit::widgets::padded_histogram_y_bounds_from_iter;
 use eframe::egui::{self, Color32};
 use rsplot::{Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, YAxis};
 

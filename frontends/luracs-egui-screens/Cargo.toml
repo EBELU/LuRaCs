@@ -1,0 +1,32 @@
+[package]
+name = "luracs-egui-screens"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+craft-theme = { workspace = true }
+craft-ui-contract = { workspace = true }
+craft-ui-widgets = { workspace = true }
+eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
+egui_histogram_lut = { workspace = true }
+jiff = { workspace = true, features = ["serde"] }
+luracs-clients = { workspace = true }
+luracs-core = { workspace = true }
+luracs-domain = { workspace = true }
+luracs-egui-kit = { workspace = true }
+luracs-io = { workspace = true }
+luracs-numerics = { workspace = true }
+ndarray = { workspace = true, features = ["serde", "rayon"] }
+rsplot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = { workspace = true }
+walkers = { workspace = true, features = ["mvt", "pmtiles"] }
+
+[dev-dependencies]
+egui_kittest = { workspace = true }
+proptest = { workspace = true }
+
+[lints]
+workspace = true

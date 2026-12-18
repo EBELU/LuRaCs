@@ -114,7 +114,7 @@ fn test_kittest_load_online_map_dialog_and_map_screen() {
 
     // 1. LoadOnlineMapDialog closed + open interaction
     let mut dlg = LoadOnlineMapDialog::default();
-    let mut closed = Harness::builder().with_context_setup(crate::app::install_craft_runtime).build_ui(|ui| {
+    let mut closed = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime).build_ui(|ui| {
         assert!(dlg.render(ui).is_none());
     });
     closed.run();
@@ -127,7 +127,7 @@ fn test_kittest_load_online_map_dialog_and_map_screen() {
         submitted: Option<(String, bool, bool)>,
         closed: bool,
     }
-    let mut dlg_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut dlg_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(580.0, 200.0))
         .with_accessibility_check(false)
         .build_ui_state(
@@ -197,7 +197,7 @@ fn test_kittest_load_online_map_dialog_and_map_screen() {
         ms: MapScreen,
         actions: (bool, bool, bool, bool),
     }
-    let mut map_harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut map_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
         .with_size(egui::vec2(900.0, 600.0))
         .with_accessibility_check(false)
         .build_ui_state(

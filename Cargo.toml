@@ -26,6 +26,7 @@ members = [
     "crates/luracs-numerics",
     "frontends/luracs-egui",
     "frontends/luracs-egui-kit",
+    "frontends/luracs-egui-screens",
     "frontends/luracs-headless",
 ]
 exclude = [
@@ -124,6 +125,7 @@ luracs-core = { path = "crates/luracs-core" }
 luracs-domain = { path = "crates/luracs-domain" }
 luracs-egui = { path = "frontends/luracs-egui" }
 luracs-egui-kit = { path = "frontends/luracs-egui-kit" }
+luracs-egui-screens = { path = "frontends/luracs-egui-screens" }
 luracs-headless = { path = "frontends/luracs-headless" }
 luracs-io = { path = "crates/luracs-io" }
 luracs-numerics = { path = "crates/luracs-numerics" }

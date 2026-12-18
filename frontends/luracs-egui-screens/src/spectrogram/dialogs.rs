@@ -11,9 +11,9 @@ use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
-use crate::gui::chrome::{ModalOutcome, ModalShell};
-use crate::gui::events::SpectrogramCommand;
-use crate::gui::widgets::form_grid::form_grid;
+use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
+use luracs_egui_kit::events::SpectrogramCommand;
+use luracs_egui_kit::widgets::form_grid::form_grid;
 use luracs_core::{AppCommand, SpectrogramManager};
 
 use super::{ExportDialogState, MIN_SG_ROI_WIDTH, SpectrogramScreen};
@@ -300,10 +300,10 @@ impl SpectrogramScreen {
             .cancel_label(Some("Cancel"))
             .show(ui, |ui| {
                 let em =
-                    (crate::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+                    (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
                 form_grid(ui, "sg_start_grid", 2, |ui| {
                     ui.label("Instrument:");
-                    crate::gui::widgets::CraftSelect::pairs(
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
                         "sg_start_device",
                         &mut dialog.device,
                         dialog.devices.iter().map(|d| (d.clone(), d.as_str())),
@@ -317,7 +317,7 @@ impl SpectrogramScreen {
                     ui.end_row();
 
                     ui.label("Interval (s):");
-                    crate::gui::widgets::NumberField::new(&mut dialog.interval)
+                    luracs_egui_kit::widgets::NumberField::new(&mut dialog.interval)
                         .id_salt("sg_start_interval")
                         .speed(0.1)
                         .range(0.001..=1_000_000.0)

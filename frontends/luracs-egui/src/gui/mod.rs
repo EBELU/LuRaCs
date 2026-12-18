@@ -3,7 +3,7 @@
 pub use luracs_egui_kit::chrome;
 pub use luracs_egui_kit::events;
 pub use luracs_egui_kit::layout;
-pub mod screens;
+pub use luracs_egui_screens as screens;
 pub mod tabs;
 pub use luracs_egui_kit::widgets;
 pub mod windows;

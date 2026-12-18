@@ -12,8 +12,8 @@ use eframe::egui;
 use walkers::sources::{Attribution, TileSource};
 use walkers::{Style, TileId};
 
-use crate::gui::chrome::{ViewportShell, WindowPolicy};
-use crate::gui::widgets::form_grid::form_grid;
+use luracs_egui_kit::chrome::{ViewportShell, WindowPolicy};
+use luracs_egui_kit::widgets::form_grid::form_grid;
 
 pub(super) struct CustomUrlSource {
     pub(super) template: String,
@@ -172,7 +172,7 @@ impl LoadOnlineMapDialog {
             ui.end_row();
 
             ui.label("Tile Type:");
-            crate::gui::widgets::CraftSelect::pairs(
+            luracs_egui_kit::widgets::CraftSelect::pairs(
                 "online_map_tile_type",
                 &mut self.is_vector,
                 [(false, "Raster Tiles"), (true, "Vector Tiles")],
@@ -197,7 +197,7 @@ impl LoadOnlineMapDialog {
         self.render_body(ui);
 
         ui.add_space(10.0);
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         ui.horizontal(|ui| {
             if Button::new("OK")

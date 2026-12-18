@@ -19,10 +19,10 @@ use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
-use crate::gui::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
-use crate::gui::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
-use crate::gui::widgets::apply_histogram_y_margins;
-use crate::theme_egui::ResolvedPlotColorsExt;
+use luracs_egui_kit::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use luracs_egui_kit::widgets::apply_histogram_y_margins;
+use luracs_egui_kit::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
@@ -35,10 +35,10 @@ use luracs_domain::Edge;
 
 use helpers::{epoch_to_local_string, format_dose, format_duration, format_duration_secs};
 
-pub(super) const MIN_SG_ROI_WIDTH: f64 = 1e-3;
+const MIN_SG_ROI_WIDTH: f64 = 1e-3;
 
-pub(super) const ROI_GRAB_PX: f32 = 6.0;
-pub(super) const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
+const ROI_GRAB_PX: f32 = 6.0;
+const TIME_SELECTOR_GRAB_PX: f32 = 10.0;
 
 /// Modal form state for creating a new spectrogram energy ROI.
 #[derive(Debug, Clone)]
@@ -512,14 +512,14 @@ impl SpectrogramScreen {
             Split::horizontal("spectrogram_main_split")
                 .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+                    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
                     egui::Frame::NONE
                         .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                         .show(ui, |ui| {
                             let (screen, cmds) = &mut *state_cell.borrow_mut();
                             screen.render_controls(spectrogram_manager, cmds, devices, ui);
                             ui.add_space(tokens.size.gap_xs);
-                            crate::gui::widgets::Divider::horizontal().show(ui);
+                            luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                             ui.add_space(tokens.size.gap_xs);
                             screen.render_info_pane(spectrogram_data, ui);
                             // Save/restore per-spectrogram LUT state after any selection change in controls.
@@ -688,7 +688,7 @@ impl SpectrogramScreen {
             }
         });
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         // Spectrogram selector
         let available: Vec<String> = spectrogram_manager
@@ -696,7 +696,7 @@ impl SpectrogramScreen {
             .iter()
             .cloned()
             .collect();
-        crate::gui::widgets::CraftSelect::pairs(
+        luracs_egui_kit::widgets::CraftSelect::pairs(
             "spectrogram_selection",
             &mut self.selected_spectrogram,
             available.iter().map(|name| (Some(name.clone()), name.as_str())),
@@ -706,7 +706,7 @@ impl SpectrogramScreen {
         .width(ui.available_width().max(120.0))
         .show(ui);
 
-        crate::gui::widgets::Divider::horizontal().show(ui);
+        luracs_egui_kit::widgets::Divider::horizontal().show(ui);
 
         // Stop / Resume / menu
         ui.horizontal(|ui| {
@@ -765,14 +765,14 @@ impl SpectrogramScreen {
                 {
                     self.begin_export(false);
                 }
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                 Checkbox::new(Bind::bound(&mut self.show_break_lines))
                     .label("Show Break Lines")
                     .show(ui);
                 Checkbox::new(Bind::bound(&mut self.show_date_on_y))
                     .label("Show Date on Y")
                     .show(ui);
-                crate::gui::widgets::Divider::horizontal().show(ui);
+                luracs_egui_kit::widgets::Divider::horizontal().show(ui);
                 if Button::new("Add ROI")
                     .variant(Variant::SECONDARY)
                     .show(ui)
