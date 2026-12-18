@@ -633,8 +633,13 @@ impl MapScreen {
                         screen.tiles = tiles;
                     })
                     .pane(SizeSpec::Fixed(lut_w), ScrollMode::None, |ui| {
-                        let screen = &mut *screen_cell.borrow_mut();
-                        draw_lut_sidebar(screen, ui);
+                        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+                        egui::Frame::NONE
+                            .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                            .show(ui, |ui| {
+                                let screen = &mut *screen_cell.borrow_mut();
+                                draw_lut_sidebar(screen, ui);
+                            });
                     })
                     .show(ui);
             })

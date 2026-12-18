@@ -298,7 +298,7 @@ fn visit_shape(
                 });
             }
 
-            if text.contains('…') && !text.ends_with("...") {
+            if text.contains('…') && !text.ends_with("...") && text != "…" {
                 let short: String = text.chars().take(32).collect();
                 findings.push(Finding {
                     scene: scene.to_owned(),

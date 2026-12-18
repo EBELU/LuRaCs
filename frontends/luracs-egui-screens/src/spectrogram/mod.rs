@@ -591,30 +591,41 @@ impl SpectrogramScreen {
                             state_cell.borrow_mut().0.last_lut_rect = ui.max_rect();
                             Split::horizontal("spectrogram_lut_strip")
                                 .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
-                                    let (screen, _) = &mut *state_cell.borrow_mut();
-                                    let avail = ui.available_size();
-                                    let resp = HistogramLutWidget::new("spectrogram_lut_widget")
-                                        .orientation(Orientation::Horizontal)
-                                        .size(egui::vec2(avail.x.max(80.0), avail.y.max(60.0)))
-                                        .show(ui, &mut screen.lut_state);
-                                    if resp.levels_changed {
-                                        if !screen.lut_state.is_at_auto_level() {
-                                            screen.lut_auto = false;
-                                        }
-                                        screen.lut_dirty = true;
-                                    }
-                                    if resp.levels_drag_stopped {
-                                        if screen.lut_state.is_at_auto_level() {
-                                            screen.lut_auto = true;
-                                            screen.lut_state.auto_level();
-                                            screen.lut_dirty = true;
-                                        } else {
-                                            screen.lut_auto = false;
-                                        }
-                                    }
-                                    if resp.gradient_changed {
-                                        screen.lut_dirty = true;
-                                    }
+                                    let tokens =
+                                        luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+                                    egui::Frame::NONE
+                                        .inner_margin(egui::Margin::symmetric(
+                                            tokens.size.pad_sm as i8,
+                                            0,
+                                        ))
+                                        .show(ui, |ui| {
+                                            let (screen, _) = &mut *state_cell.borrow_mut();
+                                            let avail = ui.available_size();
+                                            let resp = HistogramLutWidget::new(
+                                                "spectrogram_lut_widget",
+                                            )
+                                            .orientation(Orientation::Horizontal)
+                                            .size(egui::vec2(avail.x.max(80.0), avail.y.max(60.0)))
+                                            .show(ui, &mut screen.lut_state);
+                                            if resp.levels_changed {
+                                                if !screen.lut_state.is_at_auto_level() {
+                                                    screen.lut_auto = false;
+                                                }
+                                                screen.lut_dirty = true;
+                                            }
+                                            if resp.levels_drag_stopped {
+                                                if screen.lut_state.is_at_auto_level() {
+                                                    screen.lut_auto = true;
+                                                    screen.lut_state.auto_level();
+                                                    screen.lut_dirty = true;
+                                                } else {
+                                                    screen.lut_auto = false;
+                                                }
+                                            }
+                                            if resp.gradient_changed {
+                                                screen.lut_dirty = true;
+                                            }
+                                        });
                                 })
                                 .pane(SizeSpec::Fixed(auto_w), ScrollMode::None, |ui| {
                                     let (screen, _) = &mut *state_cell.borrow_mut();

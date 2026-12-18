@@ -159,12 +159,11 @@ fn render_detector_inspector(
         DeviceState::Uninitialized | DeviceState::Stopped => Tone::Neutral,
     };
 
-    ui.horizontal(|ui| {
-        ui.heading(format!("Detector: {name}"));
-        Badge::new(format!("{state:?}"))
-            .variant(Variant::look(Emphasis::Soft, state_tone))
-            .show(ui);
-    });
+    ui.add(egui::Label::new(egui::RichText::new(format!("Detector: {name}")).heading()).wrap());
+    ui.add_space(2.0);
+    Badge::new(format!("{state:?}"))
+        .variant(Variant::look(Emphasis::Soft, state_tone))
+        .show(ui);
     ui.add_space(4.0);
 
     ui.push_id("inspector_detector_stack", |ui| {
@@ -418,18 +417,19 @@ fn render_roi_inspector(
         return;
     };
 
-    ui.horizontal(|ui| {
-        ui.heading(format!("ROI: {}", roi.alias));
-        if roi.fit.is_some() {
-            Badge::new("Fitted")
-                .variant(Variant::look(Emphasis::Soft, Tone::Good))
-                .show(ui);
-        } else {
-            Badge::new("Unfitted")
-                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
-                .show(ui);
-        }
-    });
+    ui.add(
+        egui::Label::new(egui::RichText::new(format!("ROI: {}", roi.alias)).heading()).wrap(),
+    );
+    ui.add_space(2.0);
+    if roi.fit.is_some() {
+        Badge::new("Fitted")
+            .variant(Variant::look(Emphasis::Soft, Tone::Good))
+            .show(ui);
+    } else {
+        Badge::new("Unfitted")
+            .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+            .show(ui);
+    }
     ui.label(egui::RichText::new(format!("Spectrum: {spectrum_name}")).weak());
     ui.add_space(4.0);
 
@@ -610,18 +610,17 @@ fn render_spectrum_inspector(
         return;
     };
 
-    ui.horizontal(|ui| {
-        ui.heading(format!("Spectrum: {name}"));
-        if spec.calibrated {
-            Badge::new("Calibrated")
-                .variant(Variant::look(Emphasis::Soft, Tone::Good))
-                .show(ui);
-        } else {
-            Badge::new("Uncalibrated")
-                .variant(Variant::look(Emphasis::Soft, Tone::Warn))
-                .show(ui);
-        }
-    });
+    ui.add(egui::Label::new(egui::RichText::new(format!("Spectrum: {name}")).heading()).wrap());
+    ui.add_space(2.0);
+    if spec.calibrated {
+        Badge::new("Calibrated")
+            .variant(Variant::look(Emphasis::Soft, Tone::Good))
+            .show(ui);
+    } else {
+        Badge::new("Uncalibrated")
+            .variant(Variant::look(Emphasis::Soft, Tone::Warn))
+            .show(ui);
+    }
     ui.add_space(4.0);
 
     let fg_counts: f64 = spec
