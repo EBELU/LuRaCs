@@ -2,7 +2,7 @@
 //! with color pickers, visibility toggles, and management actions.
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
-use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, PickedColor};
+use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
 use craft_theme::Variant;
 use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
@@ -345,20 +345,12 @@ impl SpectrumInfoTab {
                     "foreground"
                 };
                 let label = format!("{} {role} color", row.key.name);
-                let mut changed = false;
-                Popover::new(label.clone(), Bind::bound(&mut open))
-                    .opened_by(anchor)
-                    .show(ui, |ui, _| {
-                        let out = ColorPicker::new(label.clone(), Bind::bound(&mut picked))
-                            .layout(ColorPickerLayout::Full)
-                            .alpha(true)
-                            .show(ui);
-                        if !out.events.is_empty() {
-                            changed = true;
-                        }
-                    });
+                let out = ColorPopover::new(label, Bind::bound(&mut picked))
+                    .picker(|p| p.layout(ColorPickerLayout::Full).alpha(true))
+                    .anchor(anchor, Bind::bound(&mut open))
+                    .show(ui);
 
-                if changed {
+                if !out.events.is_empty() {
                     let updated = srgba_to_color32(picked.color);
                     if updated != row.color {
                         new_color = Some((row.key.name.clone(), role, updated));
