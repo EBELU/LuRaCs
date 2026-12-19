@@ -277,20 +277,26 @@ impl MapScreen {
         }
     }
 
-    /// Stores the latest GPS fix and re-centers the map when live tracking is
-    /// enabled and at least `max_rate_s` seconds have elapsed since the last pan.
+    /// Stores the latest GPS fix and re-centers the map on the first valid fix
+    /// or whenever live tracking is enabled and at least `max_rate_s` seconds
+    /// have elapsed since the last pan.
     pub fn on_gps_updated(&mut self, data: &GpsData, max_rate_s: f64) {
+        let had_valid_fix = self.latest_gps.as_ref().is_some_and(|g| g.valid);
         self.latest_gps = Some(data.clone());
-        if self.track_current_location
-            && data.valid
+        if data.valid
             && let (Some(lat), Some(lon)) = (data.latitude, data.longitude)
         {
-            let ready = self
-                .last_move_to_current
-                .is_none_or(|t| t.elapsed().as_secs_f64() >= max_rate_s);
-            if ready {
+            if !had_valid_fix {
                 self.map_state.center_at(lat_lon(lat, lon));
                 self.last_move_to_current = Some(Instant::now());
+            } else if self.track_current_location {
+                let ready = self
+                    .last_move_to_current
+                    .is_none_or(|t| t.elapsed().as_secs_f64() >= max_rate_s);
+                if ready {
+                    self.map_state.center_at(lat_lon(lat, lon));
+                    self.last_move_to_current = Some(Instant::now());
+                }
             }
         }
     }
@@ -628,10 +634,16 @@ impl MapScreen {
 
         craft_ui_widgets::display::Divider::horizontal().show(ui);
 
-        let gps_text = self
-            .latest_gps
-            .as_ref()
-            .map_or_else(|| "GPS: Disconnected".to_string(), format_gps);
+        let gps_text = self.latest_gps.as_ref().map_or_else(
+            || {
+                if self.gps_connected {
+                    "GPS: Waiting for fix...".to_string()
+                } else {
+                    "GPS: Disconnected".to_string()
+                }
+            },
+            format_gps,
+        );
         let tile_attribution = self.tiles.as_mut().map(|t| t.as_tiles_mut().attribution());
         let lut_w = metrics.clamp_em(10.5, 136.0, 180.0);
         let status_h = metrics.gap.y.mul_add(2.0, metrics.row_h);
@@ -642,48 +654,40 @@ impl MapScreen {
                 Split::horizontal("map_canvas_and_lut")
                     .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
                         let screen = &mut *screen_cell.borrow_mut();
-                        let gps_pos = if screen.gps_connected {
-                            screen
-                                .latest_gps
-                                .as_ref()
-                                .filter(|g| g.valid)
-                                .and_then(|g| Some(lat_lon(g.latitude?, g.longitude?)))
-                        } else {
-                            None
-                        };
+                        let gps_pos = screen
+                            .latest_gps
+                            .as_ref()
+                            .filter(|g| g.valid)
+                            .and_then(|g| Some(lat_lon(g.latitude?, g.longitude?)));
                         let my_position =
                             gps_pos.unwrap_or_else(|| lat_lon(55.591_592_4, 12.998_014_9));
                         let mut tiles = screen.tiles.take();
 
-                        let has_map = tiles.is_some();
                         let tiles_ref = tiles.as_mut().map(ActiveTiles::as_tiles_mut);
-                        let mut map_widget =
-                            Map::new(tiles_ref, &mut screen.map_state, my_position)
-                                .zoom_with_ctrl(false);
-                        if has_map {
-                            let field_layer = screen.field_layer;
-                            let active_track = screen.tracks.get(&screen.selected_track);
-                            let kriging = if field_layer == MapFieldLayer::PointsOnly {
-                                None
-                            } else {
-                                active_track.and_then(|t| {
-                                    screen
-                                        .kriging_cache
-                                        .get_or_fit(&screen.selected_track, t, &screen.selected_data_key)
-                                        .map(|g| (g, field_layer))
-                                })
-                            };
-                            let plugin = TrackOverlayPlugin {
-                                track: active_track,
-                                data_key: &screen.selected_data_key,
-                                lut_state: &screen.lut_state,
-                                alpha: point_alpha,
-                                gps_pos,
-                                hover_out: &mut screen.hover_lat_lon,
-                                kriging,
-                            };
-                            map_widget = map_widget.with_plugin(plugin);
-                        }
+                        let field_layer = screen.field_layer;
+                        let active_track = screen.tracks.get(&screen.selected_track);
+                        let kriging = if field_layer == MapFieldLayer::PointsOnly {
+                            None
+                        } else {
+                            active_track.and_then(|t| {
+                                screen
+                                    .kriging_cache
+                                    .get_or_fit(&screen.selected_track, t, &screen.selected_data_key)
+                                    .map(|g| (g, field_layer))
+                            })
+                        };
+                        let plugin = TrackOverlayPlugin {
+                            track: active_track,
+                            data_key: &screen.selected_data_key,
+                            lut_state: &screen.lut_state,
+                            alpha: point_alpha,
+                            gps_pos,
+                            hover_out: &mut screen.hover_lat_lon,
+                            kriging,
+                        };
+                        let map_widget = Map::new(tiles_ref, &mut screen.map_state, my_position)
+                            .zoom_with_ctrl(false)
+                            .with_plugin(plugin);
 
                         ui.add(map_widget);
                         screen.tiles = tiles;

@@ -293,3 +293,54 @@ fn test_map_screen_hooks_and_import() {
     assert!(MapTrack::import_from_file(&dir.join("missing.geojson")).is_err());
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn test_map_screen_gps_overlay_works_without_tiles_and_status_states() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    let mut harness = Harness::builder()
+        .with_context_setup(luracs_egui_kit::install_craft_runtime)
+        .with_size(egui::vec2(900.0, 600.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, ms: &mut MapScreen| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                let _ = ms.render_screen(ui, 200);
+            },
+            MapScreen::new(),
+        );
+
+    // 1. Disconnected state
+    harness.run();
+    assert!(harness.query_by_label("GPS: Disconnected").is_some());
+
+    // 2. Connected without fix yet -> "GPS: Waiting for fix..."
+    harness.state_mut().on_gps_connection(true);
+    harness.run();
+    assert!(harness.query_by_label("GPS: Waiting for fix...").is_some());
+
+    // 3. First valid GPS fix centers the map and updates overlay even with no tiles loaded.
+    harness.state_mut().on_gps_updated(
+        &GpsData {
+            latitude: Some(59.3293),
+            longitude: Some(18.0686),
+            valid: true,
+            satellites: 7,
+            ..Default::default()
+        },
+        0.0,
+    );
+    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
+    harness.run();
+    assert!(
+        harness.state().hover_lat_lon.is_some(),
+        "TrackOverlayPlugin must run even when no map tiles are loaded"
+    );
+    let (lat, lon) = harness.state().hover_lat_lon.unwrap();
+    assert!(
+        (lat - 59.3293).abs() < 1.0 && (lon - 18.0686).abs() < 1.0,
+        "first valid GPS fix should center map near (59.33, 18.07), hovered ({lat}, {lon})"
+    );
+}

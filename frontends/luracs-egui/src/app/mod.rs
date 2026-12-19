@@ -552,7 +552,10 @@ impl Gui {
                 AppEvent::Run(RunManagerEvent::GpsConnection(connected)) => {
                     self.map_screen.on_gps_connection(*connected);
                 }
-                AppEvent::Run(RunManagerEvent::GpsUpdated(data)) => {
+                AppEvent::Run(
+                    RunManagerEvent::GpsUpdated(data)
+                    | RunManagerEvent::DeviceGpsUpdated { data, .. },
+                ) => {
                     let max_rate = core.settings.read_settings().gps.move_to_current_max_rate_s;
                     self.map_screen.on_gps_updated(data, max_rate);
                 }
