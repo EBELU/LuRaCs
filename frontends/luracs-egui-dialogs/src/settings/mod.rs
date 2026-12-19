@@ -27,14 +27,14 @@ use craft_ui_contract::contract::{Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
-use luracs_egui_kit::chrome::{ViewportShell, WindowPolicy};
-use luracs_egui_kit::events::SettingsSideEffects;
-use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
-use luracs_egui_kit::LayoutStore;
-use luracs_egui_kit::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 use luracs_core::RunManager;
 use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
 use luracs_core::theme::ThemeManager;
+use luracs_egui_kit::LayoutStore;
+use luracs_egui_kit::chrome::{ViewportShell, WindowPolicy};
+use luracs_egui_kit::events::SettingsSideEffects;
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use luracs_egui_kit::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
 
 use super::detector_settings::{DeviceSettingsDraft, render_detector_settings_pane};
 
@@ -303,20 +303,24 @@ impl SettingsDialog {
             }
             if appearance_changed {
                 let scheme_val = Some(
-                    luracs_egui_kit::theme_egui::format_craft_scheme(self.draft.appearance.scheme).to_owned(),
+                    luracs_egui_kit::theme_egui::format_craft_scheme(self.draft.appearance.scheme)
+                        .to_owned(),
                 );
                 if s.theme.craft_scheme != scheme_val {
                     put!(Category::Theme, "craft_scheme", scheme_val);
                 }
-                let brightness_val =
-                    luracs_egui_kit::theme_egui::format_craft_brightness(self.draft.appearance.brightness)
-                        .map(str::to_owned);
+                let brightness_val = luracs_egui_kit::theme_egui::format_craft_brightness(
+                    self.draft.appearance.brightness,
+                )
+                .map(str::to_owned);
                 if s.theme.craft_brightness != brightness_val {
                     put!(Category::Theme, "craft_brightness", brightness_val);
                 }
                 let density_val = Some(
-                    luracs_egui_kit::theme_egui::format_craft_density(self.draft.appearance.density)
-                        .to_owned(),
+                    luracs_egui_kit::theme_egui::format_craft_density(
+                        self.draft.appearance.density,
+                    )
+                    .to_owned(),
                 );
                 if s.theme.craft_density != density_val {
                     put!(Category::Theme, "craft_density", density_val);
@@ -747,9 +751,8 @@ impl SettingsDialog {
         let outcome = ViewportShell::new(
             VIEWPORT_ID,
             "Settings",
-            WindowPolicy::Resizable {
-                default: [720.0, 560.0],
-                min: [600.0, 460.0],
+            WindowPolicy::Fixed {
+                base_size: [720.0, 560.0],
             },
         )
         .dirty(dirty)

@@ -2704,7 +2704,6 @@ dependencies = [
  "luracs-numerics",
  "ndarray",
  "nuclide",
- "quick-xml 0.42.0",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3634,7 +3633,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
- "serde",
 ]
 
 [[package]]
@@ -3843,8 +3841,9 @@ dependencies = [
 
 [[package]]
 name = "rslmfit"
-version = "0.2.1"
-source = "git+https://github.com/elongatedsquid/rslmfit?branch=dev#2759daa9b726f47d83791445c162481f1a7914e1"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8797ee89b97531ec42f452f997152fe11dbdb65304be35763408e9cde2abd660"
 dependencies = [
  "libm",
  "nalgebra",

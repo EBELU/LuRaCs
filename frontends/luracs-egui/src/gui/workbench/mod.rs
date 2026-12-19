@@ -4,7 +4,6 @@ pub mod command_palette;
 pub mod connections_hub;
 pub mod inspector;
 pub use luracs_egui_kit::layouts;
-pub mod rail;
 pub mod ribbon;
 pub mod viewer;
 
@@ -18,13 +17,12 @@ pub use connections_hub::{
     ConnectionTab, ConnectionsHubContext, ConnectionsHubOutcome, ConnectionsHubState,
 };
 pub use inspector::{InspectorContext, render_inspector};
-pub use luracs_egui_kit::SelectionContext;
 pub use layouts::{
     CURRENT_SCHEMA_VERSION, LayoutStore, PanelId, WorkspacePreset, workspace_find_anchor,
     workspace_focus_or_open, workspace_is_panel_active, workspace_is_panel_open, workspace_panels,
     workspace_remove_panel,
 };
-pub use rail::{ACTIVITY_RAIL_WIDTH, RailViewState, render_activity_rail};
+pub use luracs_egui_kit::SelectionContext;
 pub use ribbon::{
     RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, render_menu_bar,
     render_options_bar, render_status_strip,
@@ -262,7 +260,8 @@ mod tests {
         let dir = TempDirGuard::new("all_presets");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(

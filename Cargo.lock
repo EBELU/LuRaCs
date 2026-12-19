@@ -4314,7 +4314,6 @@ name = "luracs-egui-kit"
 version = "0.1.0"
 dependencies = [
  "craft-behavior",
- "craft-color-ui",
  "craft-dialogs",
  "craft-keymap",
  "craft-menu",
@@ -4377,6 +4376,7 @@ dependencies = [
  "craft-color-ui",
  "craft-theme",
  "craft-ui-contract",
+ "craft-ui-panels",
  "craft-ui-widgets",
  "eframe",
  "egui_kittest",

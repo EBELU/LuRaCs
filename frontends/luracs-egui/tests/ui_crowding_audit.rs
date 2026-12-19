@@ -388,7 +388,7 @@ fn analyze_widgets(
                     ("top", top),
                     ("bottom", bottom),
                 ] {
-                    if dist >= -0.5 && dist < MIN_EDGE_INSET_PX {
+                    if (-0.5..MIN_EDGE_INSET_PX).contains(&dist) {
                         findings.push(Finding {
                             scene: scene.to_owned(),
                             panel: panel.to_owned(),
@@ -475,7 +475,7 @@ fn analyze_widgets(
                 if h_ov / min_w >= 0.4 {
                     let vgap = (b.rect.top() - a.rect.bottom())
                         .max(a.rect.top() - b.rect.bottom());
-                    if vgap >= 0.0 && vgap < MIN_VGAP_PX {
+                    if (0.0..MIN_VGAP_PX).contains(&vgap) {
                         findings.push(Finding {
                             scene: scene.to_owned(),
                             panel: panel.to_owned(),
@@ -494,7 +494,7 @@ fn analyze_widgets(
                 if v_ov / min_h >= 0.4 {
                     let hgap = (b.rect.left() - a.rect.right())
                         .max(a.rect.left() - b.rect.right());
-                    if hgap >= 0.0 && hgap < MIN_HGAP_PX {
+                    if (0.0..MIN_HGAP_PX).contains(&hgap) {
                         findings.push(Finding {
                             scene: scene.to_owned(),
                             panel: panel.to_owned(),
@@ -710,7 +710,9 @@ fn audit_ui_crowding_across_workbench_and_tools() {
     }
 
     // Aggregate summary by (scene, panel, metric)
-    let mut counts: HashMap<(&str, &str, &str), (usize, f32, f32, String)> = HashMap::new();
+    type SummaryKey<'a> = (&'a str, &'a str, &'a str);
+    type SummaryEntry = (usize, f32, f32, String);
+    let mut counts: HashMap<SummaryKey<'_>, SummaryEntry> = HashMap::new();
     for f in &findings {
         let key = (f.scene.as_str(), f.panel.as_str(), f.metric);
         let entry = counts

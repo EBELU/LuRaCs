@@ -150,6 +150,9 @@ fn descending_to_pivoted(desc: &[f64], x0: f64) -> Vec<f64> {
     }
 }
 
+/// Delta-method derived `(fwhm, fwhm_err, mode, mode_err)` values for a single fitted peak.
+type PeakDerivedMetrics = (Option<f64>, Option<f64>, Option<f64>, Option<f64>);
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_fitted_peaks(
     fit_type: FitType,
@@ -170,7 +173,7 @@ fn evaluate_fitted_peaks(
     bkg_est_channels: usize,
     region_bounds: (f64, f64),
     base_quality: FitQuality,
-    per_peak_derived: &[(Option<f64>, Option<f64>, Option<f64>, Option<f64>)],
+    per_peak_derived: &[PeakDerivedMetrics],
 ) -> Vec<Fit> {
     let (region_min, region_max) = region_bounds;
     let n_peaks = peak_flat.len() / peak_arity;
@@ -486,6 +489,16 @@ pub fn fit_roi_peaks(req: &RoiFitRequest<'_>) -> FitterResult<RoiFitOutcome> {
 ///
 /// When `cancel` is `Some(flag)` and becomes `true` during optimization, `TrustRegionLm` stops
 /// early via `rslmfit::CallbackAction::Stop` and this function returns [`FitError::Cancelled`].
+///
+/// # Errors
+///
+/// - Returns [`FitError::Cancelled`] if `cancel` is set to `true` before or during fitting.
+/// - Returns [`FitError::EmptyBounds`] if `req.bounds` is empty.
+/// - Returns [`FitError::InvalidInitialParams`] if the ROI contains no bins or
+///   produces degenerate initial peak guesses.
+/// - Returns [`FitError::Background`] if flank continuum seeding fails.
+/// - Returns [`FitError::NonPhysical`] if both the primary and bounded-retry fits
+///   fail to converge or violate physical parameter/covariance checks.
 pub fn fit_roi_peaks_cancellable(
     req: &RoiFitRequest<'_>,
     cancel: Option<Arc<AtomicBool>>,
@@ -824,7 +837,7 @@ pub fn fit_roi_peaks_cancellable(
         derived_mode_err: None,
     };
 
-    let per_peak_derived: Vec<(Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = fit_spec
+    let per_peak_derived: Vec<PeakDerivedMetrics> = fit_spec
         .peaks
         .iter()
         .map(|handle| match handle {
@@ -2564,7 +2577,7 @@ mod tests {
         {
             let y: Vec<f64> = x
                 .iter()
-                .map(|&xi| 500.0 * (-0.5 * ((xi - 661.7) / 2.2).powi(2)).exp() + 10.0)
+                .map(|&xi| 500.0_f64.mul_add((-0.5 * ((xi - 661.7) / 2.2).powi(2)).exp(), 10.0))
                 .collect();
             let flag = Arc::new(AtomicBool::new(true));
             let err = fit_roi_peaks_cancellable(

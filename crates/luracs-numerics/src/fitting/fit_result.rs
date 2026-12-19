@@ -355,7 +355,7 @@ impl ContinuumShape {
 }
 
 impl Fit {
-    /// Returns the peak amplitude (Gaussian/Voigt/CrystalBall) or area (SkewedGaussian).
+    /// Returns the peak amplitude (`Gaussian`/`Voigt`/`CrystalBall`) or area (`SkewedGaussian`).
     pub const fn a(&self) -> f64 {
         match self.peak {
             PeakShape::Gaussian { amplitude, .. }
@@ -640,13 +640,14 @@ impl PeakShape {
                 ..
             } => {
                 let comp = Bortel::new("b_");
-                if let Some(d) = comp.derived_specs().iter().find(|d| d.name == "fwhm") {
-                    let mut g = [0.0; 4];
-                    (d.grad)(&[area, center, sigma, tau], &mut g);
-                    (g[2] * sigma_err).hypot(g[3] * tau_err)
-                } else {
-                    FWHM_PER_SIGMA * sigma_err
-                }
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma_err, |d| {
+                        let mut g = [0.0; 4];
+                        (d.grad)(&[area, center, sigma, tau], &mut g);
+                        (g[2] * sigma_err).hypot(g[3] * tau_err)
+                    })
             }
             Self::Voigt {
                 amplitude,
@@ -658,13 +659,14 @@ impl PeakShape {
                 ..
             } => {
                 let comp = Voigt::new("v_");
-                if let Some(d) = comp.derived_specs().iter().find(|d| d.name == "fwhm") {
-                    let mut g = [0.0; 4];
-                    (d.grad)(&[amplitude, center, sigma, gamma], &mut g);
-                    (g[2] * sigma_err).hypot(g[3] * gamma_err)
-                } else {
-                    FWHM_PER_SIGMA * sigma_err
-                }
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma_err, |d| {
+                        let mut g = [0.0; 4];
+                        (d.grad)(&[amplitude, center, sigma, gamma], &mut g);
+                        (g[2] * sigma_err).hypot(g[3] * gamma_err)
+                    })
             }
         }
     }
