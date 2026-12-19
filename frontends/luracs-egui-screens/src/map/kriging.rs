@@ -209,6 +209,8 @@ mod tests {
                     lut_state: &lut,
                     alpha: 200,
                     gps_pos: Some(center),
+                    live_gps_trail: &[],
+                    has_tiles: true,
                     hover_out: &mut hover_out,
                     kriging: Some((&grid, layer)),
                 });

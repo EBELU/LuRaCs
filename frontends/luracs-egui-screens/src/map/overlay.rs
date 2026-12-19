@@ -16,6 +16,8 @@ pub(super) struct TrackOverlayPlugin<'a> {
     pub(super) lut_state: &'a HistogramLutState,
     pub(super) alpha: u8,
     pub(super) gps_pos: Option<Position>,
+    pub(super) live_gps_trail: &'a [Position],
+    pub(super) has_tiles: bool,
     pub(super) hover_out: &'a mut Option<(f64, f64)>,
     pub(super) kriging: Option<(&'a SpatialKrigingGrid, MapFieldLayer)>,
 }
@@ -145,11 +147,60 @@ impl Plugin for TrackOverlayPlugin<'_> {
             });
         }
 
+        if self.live_gps_trail.len() >= 2 {
+            let points: Vec<egui::Pos2> = self
+                .live_gps_trail
+                .iter()
+                .map(|&p| projector.project(p).to_pos2())
+                .collect();
+            painter.add(egui::Shape::line(
+                points,
+                egui::Stroke::new(2.5, Color32::from_rgba_unmultiplied(30, 136, 229, 180)),
+            ));
+        }
+
         if let Some(gps) = self.gps_pos {
             let pos = projector.project(gps).to_pos2();
             if rect.contains(pos) {
+                painter.circle_filled(
+                    pos,
+                    15.0,
+                    Color32::from_rgba_unmultiplied(30, 136, 229, 48),
+                );
                 painter.circle_filled(pos, 7.0, Color32::from_rgb(30, 136, 229));
                 painter.circle_stroke(pos, 7.0, egui::Stroke::new(2.0, Color32::WHITE));
+            }
+        }
+
+        if !self.has_tiles {
+            let hint_pos = rect.left_top() + egui::vec2(12.0, 12.0);
+            let galley = painter.layout_no_wrap(
+                "No basemap loaded — open Map Options -> Load Online Map or Load Offline Map"
+                    .to_owned(),
+                egui::FontId::proportional(12.0),
+                Color32::from_rgb(220, 224, 232),
+            );
+            let bg_rect = egui::Rect::from_min_size(
+                hint_pos,
+                galley.size() + egui::vec2(16.0, 8.0),
+            );
+            if rect.contains(bg_rect.left_top()) {
+                painter.rect_filled(
+                    bg_rect,
+                    6.0,
+                    Color32::from_rgba_unmultiplied(24, 26, 34, 210),
+                );
+                painter.rect_stroke(
+                    bg_rect,
+                    6.0,
+                    egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 130, 150, 90)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(
+                    hint_pos + egui::vec2(8.0, 4.0),
+                    galley,
+                    Color32::from_rgb(220, 224, 232),
+                );
             }
         }
     }
@@ -181,12 +232,15 @@ mod tests {
             );
             let projector = Projector::new(rect, &walkers::MercatorProjection, &mem, center);
             let mut hover_out = None;
+            let trail = [center, lat_lon(55.7050, 13.1920)];
             let plugin = Box::new(TrackOverlayPlugin {
                 track: Some(&track),
                 data_key: "Count Rate [cps]",
                 lut_state: &lut,
                 alpha: 200,
                 gps_pos: Some(center),
+                live_gps_trail: &trail,
+                has_tiles: false,
                 hover_out: &mut hover_out,
                 kriging: None,
             });

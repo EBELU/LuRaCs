@@ -837,6 +837,14 @@ impl Gui {
                     self.pending_commands.push(AppCommand::StartAcquisitionAll);
                 }
             }
+            RibbonAction::GpsStatusClicked => {
+                if core.run_manager().has_gps() || self.map_screen.gps_connected() {
+                    self.focus_or_open_panel(PanelId::Map);
+                    self.workbench.selection = SelectionContext::Map;
+                } else {
+                    self.open_connections_hub(ctx, core, ConnectionTab::SerialGps);
+                }
+            }
         }
     }
 }

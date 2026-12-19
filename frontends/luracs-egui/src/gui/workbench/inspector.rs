@@ -305,11 +305,18 @@ pub fn render_inspector(
 }
 
 fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
+    let latest_gps = ctx.map_screen.latest_gps().cloned();
+    let has_valid_fix = latest_gps.as_ref().is_some_and(|g| g.valid);
+
     ui.horizontal(|ui| {
         ui.heading("Map");
-        if ctx.map_screen.gps_connected() {
-            Badge::new("GPS Connected")
+        if has_valid_fix {
+            Badge::new("GPS Fix")
                 .variant(Variant::look(Emphasis::Soft, Tone::Good))
+                .show(ui);
+        } else if ctx.map_screen.gps_connected() {
+            Badge::new("GPS Searching")
+                .variant(Variant::look(Emphasis::Soft, Tone::Warn))
                 .show(ui);
         } else {
             Badge::new("GPS Offline")
@@ -362,14 +369,15 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
             } else {
                 track_name
             };
-            let gps_status = if ctx.map_screen.gps_connected() {
-                "Connected"
+            let gps_status = if has_valid_fix {
+                "Fix Locked"
+            } else if ctx.map_screen.gps_connected() {
+                "Waiting for fix"
             } else {
                 "Disconnected"
             };
-            let gps_fix = ctx
-                .map_screen
-                .latest_gps()
+            let gps_fix = latest_gps
+                .as_ref()
                 .filter(|g| g.valid)
                 .and_then(|g| Some((g.latitude?, g.longitude?)))
                 .map_or_else(
@@ -387,6 +395,26 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
                     kv_row(ui, "Tracks", &ctx.map_screen.track_count().to_string());
                     kv_row(ui, "GPS", gps_status);
                     kv_row(ui, "Position", &gps_fix);
+                    if let Some(gps) = latest_gps.as_ref() {
+                        kv_row(
+                            ui,
+                            "Satellites",
+                            &format!("{} / {}", gps.satellites, gps.satellites_in_view),
+                        );
+                        let alt = gps
+                            .altitude
+                            .map_or_else(|| "-".to_owned(), |a| format!("{a:.1} m"));
+                        kv_row(ui, "Altitude", &alt);
+                        let speed = gps
+                            .speed
+                            .map_or_else(|| "-".to_owned(), |s| format!("{s:.2} m/s"));
+                        kv_row(ui, "Speed", &speed);
+                        let hdop = gps
+                            .hdop
+                            .map_or_else(|| "-".to_owned(), |h| format!("{h:.1}"));
+                        kv_row(ui, "HDOP", &hdop);
+                        kv_row(ui, "Rate", &format!("{:.1} Hz", gps.update_rate));
+                    }
                 });
         });
     });

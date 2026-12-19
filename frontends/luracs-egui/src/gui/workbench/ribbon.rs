@@ -43,6 +43,8 @@ pub enum RibbonAction {
     ToggleConnectionsHub,
     /// Starts or stops acquisition across all connected detectors.
     ToggleAcquisition,
+    /// Focuses the Map panel when GPS is connected, or opens the Serial GPS connection tab.
+    GpsStatusClicked,
 }
 
 /// Persistent UI state for interactive controls inside the options bar (Save As, inline rename,
@@ -74,6 +76,8 @@ pub struct RibbonTelemetry {
     pub dose_rate_usv_h: Option<f64>,
     /// Whether a GPS receiver is currently connected.
     pub gps_connected: bool,
+    /// Latest GPS fix snapshot (from serial, mock, or device GPS), if any.
+    pub latest_gps: Option<luracs_clients::GpsData>,
     /// Whether at least one connected detector is actively acquiring data.
     pub acquiring: bool,
 }
@@ -308,6 +312,53 @@ fn format_device_badge(devices: &[String], compact: bool) -> (String, String) {
             };
             (label, format!("Connected: {}", devices.join(", ")))
         }
+    }
+}
+
+fn format_gps_pill(
+    connected: bool,
+    latest_gps: Option<&luracs_clients::GpsData>,
+    compact: bool,
+    disabled_color: egui::Color32,
+    warning_color: egui::Color32,
+    success_color: egui::Color32,
+) -> (String, egui::Color32, String) {
+    if !connected && latest_gps.is_none() {
+        return (
+            "GPS".to_owned(),
+            disabled_color,
+            "GPS disconnected — click to configure Serial GPS".to_owned(),
+        );
+    }
+    let Some(gps) = latest_gps else {
+        return (
+            "GPS".to_owned(),
+            warning_color,
+            "GPS connected — waiting for NMEA data (check baud rate if no data arrives)\nClick to open Map"
+                .to_owned(),
+        );
+    };
+    let details = luracs_clients::format_gps(gps);
+    if gps.valid
+        && let (Some(lat), Some(lon)) = (gps.latitude, gps.longitude)
+    {
+        let label = if compact {
+            "GPS Fix".to_owned()
+        } else if gps.satellites > 0 {
+            format!("GPS {lat:.4}, {lon:.4} ({} sat)", gps.satellites)
+        } else {
+            format!("GPS {lat:.4}, {lon:.4}")
+        };
+        (label, success_color, format!("{details}\nClick to open Map"))
+    } else {
+        let label = if compact {
+            "GPS".to_owned()
+        } else if gps.satellites_in_view > 0 {
+            format!("GPS (No fix · {} in view)", gps.satellites_in_view)
+        } else {
+            "GPS (No fix)".to_owned()
+        };
+        (label, warning_color, format!("{details}\nClick to open Map"))
     }
 }
 
@@ -566,19 +617,22 @@ pub fn render_options_bar(
             render_status_readout(ui, "", &display_text).on_hover_text(full_text);
         }
 
-        // GPS status indicator pill
+        // GPS status indicator pill (clickable: opens Map when connected, Serial GPS setup when offline)
         vertical_divider(ui, ctrl_h - 6.0);
-        let gps_color = if telemetry.gps_connected {
-            tokens.colors.status.success
-        } else {
-            tokens.colors.text.disabled
-        };
-        let gps_tip = if telemetry.gps_connected {
-            "GPS connected"
-        } else {
-            "GPS disconnected"
-        };
-        render_status_pill(ui, "GPS", Some(gps_color), None, false).on_hover_text(gps_tip);
+        let (gps_label, gps_color, gps_tip) = format_gps_pill(
+            telemetry.gps_connected,
+            telemetry.latest_gps.as_ref(),
+            compact,
+            tokens.colors.text.disabled,
+            tokens.colors.status.warning,
+            tokens.colors.status.success,
+        );
+        if render_status_pill(ui, &gps_label, Some(gps_color), None, true)
+            .on_hover_text(gps_tip)
+            .clicked()
+        {
+            actions.push(RibbonAction::GpsStatusClicked);
+        }
 
         // Start / Stop acquisition toggle (disabled with tooltip when no connected devices)
         vertical_divider(ui, ctrl_h - 6.0);
@@ -1130,6 +1184,7 @@ mod tests {
                         cps: Some(1234.5),
                         dose_rate_usv_h: Some(0.42),
                         gps_connected: true,
+                        latest_gps: None,
                         acquiring: false,
                     },
                     actions: Vec::new(),
@@ -1298,6 +1353,7 @@ mod tests {
                             cps: Some(142.5),
                             dose_rate_usv_h: Some(0.18),
                             gps_connected: true,
+                            latest_gps: None,
                             acquiring: false,
                         },
                         actions: Vec::new(),
@@ -1449,6 +1505,7 @@ mod tests {
                         cps: Some(95.0),
                         dose_rate_usv_h: Some(0.11),
                         gps_connected: false,
+                        latest_gps: None,
                         acquiring: false,
                     },
                     actions: Vec::new(),
@@ -1612,5 +1669,67 @@ mod tests {
         harness.state_mut().locked = true;
         harness.run();
         assert!(harness.query_by_label("Layout: SI Mode (Locked)").is_some());
+    }
+
+    #[test]
+    fn ribbon_gps_pill_shows_live_coordinates_and_emits_click_action() {
+        struct State {
+            store: LayoutStore,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(1280.0, 200.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let active_id = st.store.active_preset_id().to_owned();
+                    let active_locked = st.store.active_preset().locked;
+                    egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                active_locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store: LayoutStore::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry: RibbonTelemetry {
+                        gps_connected: true,
+                        latest_gps: Some(luracs_clients::GpsData {
+                            latitude: Some(59.3293),
+                            longitude: Some(18.0686),
+                            satellites: 9,
+                            valid: true,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+        let pill = harness.get_by_label("GPS 59.3293, 18.0686 (9 sat)");
+        pill.click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&RibbonAction::GpsStatusClicked),
+            "clicking live GPS pill must emit RibbonAction::GpsStatusClicked"
+        );
     }
 }

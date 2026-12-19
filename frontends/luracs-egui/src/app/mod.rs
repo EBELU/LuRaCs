@@ -1390,7 +1390,8 @@ impl Gui {
         });
         let telemetry = RibbonTelemetry {
             acquiring: !self.acquiring_devices.is_empty(),
-            gps_connected: core.run_manager().has_gps(),
+            gps_connected: core.run_manager().has_gps() || self.map_screen.gps_connected(),
+            latest_gps: self.map_screen.latest_gps().cloned(),
             connected_devices,
             cps,
             dose_rate_usv_h,

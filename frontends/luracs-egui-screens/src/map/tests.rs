@@ -343,4 +343,20 @@ fn test_map_screen_gps_overlay_works_without_tiles_and_status_states() {
         (lat - 59.3293).abs() < 1.0 && (lon - 18.0686).abs() < 1.0,
         "first valid GPS fix should center map near (59.33, 18.07), hovered ({lat}, {lon})"
     );
+    assert_eq!(harness.state().live_gps_trail.len(), 1);
+
+    // 4. Subsequent moved fix appends to live GPS trail; disconnect clears it.
+    harness.state_mut().on_gps_updated(
+        &GpsData {
+            latitude: Some(59.3300),
+            longitude: Some(18.0700),
+            valid: true,
+            satellites: 8,
+            ..Default::default()
+        },
+        0.0,
+    );
+    assert_eq!(harness.state().live_gps_trail.len(), 2);
+    harness.state_mut().on_gps_connection(false);
+    assert!(harness.state().live_gps_trail.is_empty());
 }

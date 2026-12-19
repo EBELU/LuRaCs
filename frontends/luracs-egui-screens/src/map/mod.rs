@@ -24,7 +24,7 @@ use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 use egui_histogram_lut::{GradientPreset, HistogramLutState, HistogramLutWidget, Orientation};
 use serde_json::Value;
-use walkers::{HttpTiles, Map, MapMemory, PmTiles, Style, Tiles, lat_lon};
+use walkers::{HttpTiles, Map, MapMemory, PmTiles, Position, Style, Tiles, lat_lon};
 
 use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use luracs_egui_kit::{ConfirmAction, ConfirmModal, InfoModal, Modal, ModalKind, PendingFileSlot};
@@ -62,6 +62,8 @@ pub struct MapScreen {
 
     gps_connected: bool,
     latest_gps: Option<GpsData>,
+    /// Bounded live GPS breadcrumb trail recorded from incoming valid fixes.
+    live_gps_trail: Vec<Position>,
     /// When `true`, continuously re-centers the map on incoming valid GPS fixes.
     pub track_current_location: bool,
     last_move_to_current: Option<Instant>,
@@ -262,6 +264,7 @@ impl MapScreen {
             kriging_cache: KrigingCache::default(),
             gps_connected: false,
             latest_gps: None,
+            live_gps_trail: Vec::new(),
             track_current_location: false,
             last_move_to_current: None,
             online_dialog: LoadOnlineMapDialog::default(),
@@ -274,6 +277,7 @@ impl MapScreen {
         self.gps_connected = connected;
         if !connected {
             self.latest_gps = None;
+            self.live_gps_trail.clear();
         }
     }
 
@@ -281,20 +285,35 @@ impl MapScreen {
     /// or whenever live tracking is enabled and at least `max_rate_s` seconds
     /// have elapsed since the last pan.
     pub fn on_gps_updated(&mut self, data: &GpsData, max_rate_s: f64) {
+        const MAX_LIVE_GPS_TRAIL_POINTS: usize = 5_000;
+        const MIN_TRAIL_STEP_DEG: f64 = 1e-6;
+
         let had_valid_fix = self.latest_gps.as_ref().is_some_and(|g| g.valid);
+        self.gps_connected = true;
         self.latest_gps = Some(data.clone());
         if data.valid
             && let (Some(lat), Some(lon)) = (data.latitude, data.longitude)
         {
+            let pos = lat_lon(lat, lon);
+            let moved = self.live_gps_trail.last().is_none_or(|prev| {
+                (prev.y() - lat).abs() >= MIN_TRAIL_STEP_DEG
+                    || (prev.x() - lon).abs() >= MIN_TRAIL_STEP_DEG
+            });
+            if moved {
+                if self.live_gps_trail.len() >= MAX_LIVE_GPS_TRAIL_POINTS {
+                    self.live_gps_trail.remove(0);
+                }
+                self.live_gps_trail.push(pos);
+            }
             if !had_valid_fix {
-                self.map_state.center_at(lat_lon(lat, lon));
+                self.map_state.center_at(pos);
                 self.last_move_to_current = Some(Instant::now());
             } else if self.track_current_location {
                 let ready = self
                     .last_move_to_current
                     .is_none_or(|t| t.elapsed().as_secs_f64() >= max_rate_s);
                 if ready {
-                    self.map_state.center_at(lat_lon(lat, lon));
+                    self.map_state.center_at(pos);
                     self.last_move_to_current = Some(Instant::now());
                 }
             }
@@ -663,6 +682,7 @@ impl MapScreen {
                             gps_pos.unwrap_or_else(|| lat_lon(55.591_592_4, 12.998_014_9));
                         let mut tiles = screen.tiles.take();
 
+                        let has_tiles = tiles.is_some();
                         let tiles_ref = tiles.as_mut().map(ActiveTiles::as_tiles_mut);
                         let field_layer = screen.field_layer;
                         let active_track = screen.tracks.get(&screen.selected_track);
@@ -682,6 +702,8 @@ impl MapScreen {
                             lut_state: &screen.lut_state,
                             alpha: point_alpha,
                             gps_pos,
+                            live_gps_trail: &screen.live_gps_trail,
+                            has_tiles,
                             hover_out: &mut screen.hover_lat_lon,
                             kriging,
                         };

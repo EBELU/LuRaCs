@@ -49,6 +49,9 @@ struct GpsState {
 struct ParsedNmea {
     data: GpsData,
     valid: Option<bool>,
+    /// True when `valid` came from an overall fix sentence (`GGA`/`RMC`) rather than
+    /// a per-constellation `GSA` sentence.
+    valid_authoritative: bool,
     matched: bool,
 }
 
@@ -178,6 +181,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
     let mut pdop = None;
     let mut fix_type: u32 = 0;
     let mut valid: Option<bool> = None;
+    let mut valid_authoritative = false;
     let mut matched = false;
 
     for line in nmea.lines() {
@@ -205,6 +209,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                 hdop = parse_finite_f64(fields[8]);
                 alt = parse_finite_f64(fields[9]);
                 valid = Some(fix > 0);
+                valid_authoritative = true;
                 matched = true;
             }
             "RMC" => {
@@ -212,6 +217,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                     continue;
                 }
                 valid = Some(fields[2] == "A");
+                valid_authoritative = true;
                 let rmc_lat = nmea_lat(fields[3], fields[4]);
                 let rmc_lon = nmea_lon(fields[5], fields[6]);
                 if lat.is_none() {
@@ -232,7 +238,10 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                 pdop = parse_finite_f64(fields[15]);
                 hdop = parse_finite_f64(fields[16]);
                 vdop = parse_finite_f64(fields[17]);
-                valid = Some(matches!(fix_type, 2 | 3));
+                let gsa_valid = matches!(fix_type, 2 | 3);
+                if !valid_authoritative && (gsa_valid || valid.is_none()) {
+                    valid = Some(gsa_valid);
+                }
                 matched = true;
             }
             "GSV" => {
@@ -265,6 +274,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
             timestamp: 0,
         },
         valid,
+        valid_authoritative,
         matched,
     }
 }
@@ -516,7 +526,13 @@ impl GpsState {
             } else {
                 self.data.fix_type
             },
-            valid: parsed.valid.unwrap_or(self.data.valid),
+            valid: if parsed.valid_authoritative {
+                parsed.valid.unwrap_or(self.data.valid)
+            } else if parsed.valid == Some(true) {
+                true
+            } else {
+                self.data.valid
+            },
             update_rate,
             source: self.data.source.clone(),
             timestamp: if new.latitude.is_some() {
@@ -609,6 +625,33 @@ impl PlatformSerialPort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gps_multi_gnss_gsa_no_fix_does_not_clobber_valid_gga_fix() {
+        let with_cs = |body: &str| {
+            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            format!("${body}*{cs:02X}\r\n")
+        };
+
+        let mut gps = Gps::new();
+        assert!(gps.feed_nmea_bytes(
+            with_cs("GNGGA,123519,4807.038,N,01131.000,E,1,10,0.9,545.4,M,46.9,M,,").as_bytes()
+        ));
+        assert!(gps.data().valid);
+
+        // Secondary constellation GSA (e.g. Galileo/BeiDou with fix_type = 1) must NOT clear `valid`.
+        assert!(
+            gps.feed_nmea_bytes(with_cs("GNGSA,A,1,,,,,,,,,,,,,99.9,99.9,99.9,3").as_bytes())
+        );
+        assert!(
+            gps.data().valid,
+            "per-constellation GSA with fix_type=1 must not clear a valid GGA/RMC fix"
+        );
+
+        // Authoritative RMC with void status 'V' MUST still clear `valid`.
+        assert!(gps.feed_nmea_bytes(with_cs("GNRMC,123520,V,,,,,,,230394,,,N").as_bytes()));
+        assert!(!gps.data().valid, "RMC status 'V' must clear valid fix");
+    }
 
     #[test]
     fn gps_gpgsv_does_not_reset_valid_to_false() {
