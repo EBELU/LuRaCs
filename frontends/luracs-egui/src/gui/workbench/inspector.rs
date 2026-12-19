@@ -284,6 +284,9 @@ pub fn render_inspector(
                 SelectionContext::Spectrum(name) => {
                     render_spectrum_inspector(ui, name, ctx, &mut actions);
                 }
+                SelectionContext::CombinedSpectra => {
+                    render_combined_spectra_inspector(ui, ctx, &mut actions);
+                }
                 SelectionContext::Roi { spectrum, roi_tag } => {
                     render_roi_inspector(ui, spectrum, roi_tag, ctx, &mut actions);
                 }
@@ -595,12 +598,153 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
     });
 }
 
+fn render_spectrum_display_section(
+    ui: &mut egui::Ui,
+    ctx: &mut InspectorContext<'_>,
+    actions: &mut Vec<GuiAction>,
+) {
+    Section::new("Display").show(ui, |ui, _| {
+        ui.add_space(4.0);
+        let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
+            let s = ctx.core.settings.read_settings();
+            (
+                s.temp.spectrum_view_emission_lines_to_cursor,
+                s.temp.spectrum_view_show_roi_labels,
+                s.plotting.tabbed_spectrum_view,
+            )
+        };
+        let cursor_changed = Checkbox::new(Bind::bound(&mut show_cursor_emissions))
+            .label("Show Cursor Emissions")
+            .show(ui)
+            .value()
+            .is_some();
+        let labels_changed = Checkbox::new(Bind::bound(&mut show_roi_labels))
+            .label("Show ROI Labels")
+            .show(ui)
+            .value()
+            .is_some();
+        if cursor_changed || labels_changed {
+            let mut s = ctx.core.settings.write_settings();
+            s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
+            s.temp.spectrum_view_show_roi_labels = show_roi_labels;
+        }
+
+        ui.add_space(4.0);
+        let prev_tabbed = tabbed;
+        ui.horizontal(|ui| {
+            ui.label("View Mode:");
+            ui.push_id("inspector_spectrum_mode", |ui| {
+                let entries = [Entry::new(false, "Combined"), Entry::new(true, "Tabbed")];
+                Segmented::new("View Mode", Bind::bound(&mut tabbed), &entries)
+                    .layout(SegmentedLayout::Row)
+                    .show(ui);
+            });
+        });
+        if tabbed != prev_tabbed {
+            ctx.core
+                .settings
+                .write_settings()
+                .plotting
+                .tabbed_spectrum_view = tabbed;
+            actions.push(GuiAction::Command(Box::new(
+                AppCommand::SetTabbedSpectrumView(tabbed),
+            )));
+            ctx.spectrum_screen.set_mode(if tabbed {
+                PlotMode::Tabbed
+            } else {
+                PlotMode::Combined
+            });
+        }
+    });
+}
+
+fn render_combined_spectra_inspector(
+    ui: &mut egui::Ui,
+    ctx: &mut InspectorContext<'_>,
+    actions: &mut Vec<GuiAction>,
+) {
+    let sm = ctx.core.spectrum_manager();
+    let total = sm.spectrum_registry.len();
+    if total == 0 {
+        render_empty_state(
+            ui,
+            "No spectra loaded",
+            "Import a spectrum or connect a detector to inspect properties.",
+        );
+        return;
+    }
+
+    let visible = sm
+        .spectrum_registry
+        .values()
+        .filter(|s| s.show_in_plot)
+        .count();
+    let calibrated = sm
+        .spectrum_registry
+        .values()
+        .filter(|s| s.calibrated)
+        .count();
+    let total_rois: usize = sm.spectrum_registry.values().map(|s| s.rois.len()).sum();
+    let mut names: Vec<String> = sm.spectrum_registry.keys().cloned().collect();
+    names.sort();
+
+    ui.add(egui::Label::new(egui::RichText::new("Combined Spectra").heading()).wrap());
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        Badge::new(format!("{total} loaded"))
+            .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+            .show(ui);
+        if visible < total {
+            Badge::new(format!("{visible} visible"))
+                .variant(Variant::look(Emphasis::Soft, Tone::Warn))
+                .show(ui);
+        }
+    });
+    ui.add_space(4.0);
+
+    ui.push_id("inspector_combined_spectra_stack", |ui| {
+        render_spectrum_display_section(ui, ctx, actions);
+
+        Section::new("Overview").show(ui, |ui, _| {
+            ui.add_space(4.0);
+            egui::Grid::new("inspector_combined_spectra_meta")
+                .num_columns(2)
+                .striped(true)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    kv_row(ui, "Loaded Spectra", &total.to_string());
+                    kv_row(ui, "Visible", &format!("{visible} / {total}"));
+                    kv_row(ui, "Calibrated", &format!("{calibrated} / {total}"));
+                    kv_row(ui, "Total ROIs", &total_rois.to_string());
+                });
+        });
+
+        Section::new("Inspect Spectrum").show(ui, |ui, _| {
+            ui.add_space(4.0);
+            for name in &names {
+                if Button::new(name.clone())
+                    .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+                    .sizing(Sizing::Fill)
+                    .show(ui)
+                    .clicked()
+                {
+                    actions.push(GuiAction::SetSelection(SelectionContext::Spectrum(
+                        name.clone(),
+                    )));
+                }
+            }
+        });
+    });
+}
+
 fn render_spectrum_inspector(
     ui: &mut egui::Ui,
     name: &str,
     ctx: &mut InspectorContext<'_>,
     actions: &mut Vec<GuiAction>,
 ) {
+    let show_combined_back = !ctx.core.settings.read_settings().plotting.tabbed_spectrum_view
+        && ctx.core.spectrum_manager().spectrum_registry.len() > 1;
     let Some(spec) = ctx.core.spectrum_manager().spectrum_registry.get(name) else {
         render_empty_state(
             ui,
@@ -609,6 +753,17 @@ fn render_spectrum_inspector(
         );
         return;
     };
+
+    if show_combined_back {
+        if Button::new("← All Spectra")
+            .variant(Variant::look(Emphasis::Ghost, Tone::Neutral))
+            .show(ui)
+            .clicked()
+        {
+            actions.push(GuiAction::SetSelection(SelectionContext::CombinedSpectra));
+        }
+        ui.add_space(2.0);
+    }
 
     ui.add(egui::Label::new(egui::RichText::new(format!("Spectrum: {name}")).heading()).wrap());
     ui.add_space(2.0);
@@ -641,59 +796,7 @@ fn render_spectrum_inspector(
     };
 
     ui.push_id("inspector_spectrum_stack", |ui| {
-        Section::new("Display").show(ui, |ui, _| {
-            ui.add_space(4.0);
-            let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
-                let s = ctx.core.settings.read_settings();
-                (
-                    s.temp.spectrum_view_emission_lines_to_cursor,
-                    s.temp.spectrum_view_show_roi_labels,
-                    s.plotting.tabbed_spectrum_view,
-                )
-            };
-            let cursor_changed = Checkbox::new(Bind::bound(&mut show_cursor_emissions))
-                .label("Show Cursor Emissions")
-                .show(ui)
-                .value()
-                .is_some();
-            let labels_changed = Checkbox::new(Bind::bound(&mut show_roi_labels))
-                .label("Show ROI Labels")
-                .show(ui)
-                .value()
-                .is_some();
-            if cursor_changed || labels_changed {
-                let mut s = ctx.core.settings.write_settings();
-                s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
-                s.temp.spectrum_view_show_roi_labels = show_roi_labels;
-            }
-
-            ui.add_space(4.0);
-            let prev_tabbed = tabbed;
-            ui.horizontal(|ui| {
-                ui.label("View Mode:");
-                ui.push_id("inspector_spectrum_mode", |ui| {
-                    let entries = [Entry::new(false, "Combined"), Entry::new(true, "Tabbed")];
-                    Segmented::new("View Mode", Bind::bound(&mut tabbed), &entries)
-                        .layout(SegmentedLayout::Row)
-                        .show(ui);
-                });
-            });
-            if tabbed != prev_tabbed {
-                ctx.core
-                    .settings
-                    .write_settings()
-                    .plotting
-                    .tabbed_spectrum_view = tabbed;
-                actions.push(GuiAction::Command(Box::new(
-                    AppCommand::SetTabbedSpectrumView(tabbed),
-                )));
-                ctx.spectrum_screen.set_mode(if tabbed {
-                    PlotMode::Tabbed
-                } else {
-                    PlotMode::Combined
-                });
-            }
-        });
+        render_spectrum_display_section(ui, ctx, actions);
 
         Section::new("Metadata & Calibration").show(ui, |ui, _| {
             ui.add_space(4.0);
@@ -1097,7 +1200,7 @@ mod tests {
         harness.run();
         assert_eq!(
             harness.state().gui.workbench.selection,
-            SelectionContext::Spectrum("SpecA".to_owned())
+            SelectionContext::CombinedSpectra
         );
 
         // 2. Combined-mode ROI row click for non-first spectrum ("SpecB") must NOT be clobbered.
@@ -1189,8 +1292,8 @@ mod tests {
         );
         assert_eq!(
             harness.state().gui.workbench.selection,
-            SelectionContext::Spectrum("SpecA".to_owned()),
-            "deleting the inspected ROI must fall back to the active spectrum"
+            SelectionContext::CombinedSpectra,
+            "deleting the inspected ROI in Combined mode with multiple spectra must fall back to CombinedSpectra"
         );
 
         // 6. Switching selected_spectrogram inside an already-focused Spectrogram updates selection.
@@ -1425,6 +1528,129 @@ mod tests {
         assert_eq!(
             harness.state().gui.workbench.selection,
             SelectionContext::None
+        );
+    }
+
+    #[test]
+    fn test_kittest_combined_mode_shows_overview_and_spectrum_picker() {
+        let dir = TempDirGuard::new("combined_overview");
+        let app = crate::app::tests::make_headless_app(&dir.0);
+        // Ensure Combined mode (tabbed_spectrum_view = false) before adding spectra.
+        app.core
+            .settings
+            .write_settings()
+            .plotting
+            .tabbed_spectrum_view = false;
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        // Add two spectra via AppCommand so SpectrumCreated events drive selection.
+        for name in ["AlphaSpec", "BetaSpec"] {
+            let x_axis = ndarray::Array1::from_iter((0..16).map(|i| f64::from(i) * 10.0));
+            let y_axis = ndarray::Array1::from_elem(16, 5.0);
+            harness
+                .state_mut()
+                .gui
+                .pending_commands
+                .push(AppCommand::CreateDeconvolvedSpectrum {
+                    name: name.into(),
+                    source_name: None,
+                    channels: 16,
+                    x_axis,
+                    data: luracs_domain::SpectrumData {
+                        y_axis,
+                        channels: 16,
+                        total_counts: 80,
+                        live_time: 10.0,
+                        real_time: Some(10.0),
+                        avg_dose_rate: None,
+                        avg_cps: None,
+                        start_date: None,
+                        end_date: None,
+                        spectrum_name: Some(name.into()),
+                        instrument: None,
+                    },
+                });
+        }
+        harness.run();
+
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::CombinedSpectra
+        );
+        assert!(harness.query_by_label("Combined Spectra").is_some());
+        assert!(harness.query_by_label("2 loaded").is_some());
+        assert!(harness.query_by_label("BetaSpec").is_some());
+
+        // Clicking a spectrum in the Combined overview inspects that single spectrum.
+        harness.get_by_label("BetaSpec").click();
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum("BetaSpec".into())
+        );
+        assert!(harness.query_by_label("Spectrum: BetaSpec").is_some());
+        assert!(harness.query_by_label("← All Spectra").is_some());
+
+        // Clicking "← All Spectra" returns to the Combined overview.
+        harness.get_by_label("← All Spectra").click();
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::CombinedSpectra
+        );
+
+        // Switching to Tabbed mode selects an individual spectrum; switching back to Combined restores CombinedSpectra.
+        harness
+            .state_mut()
+            .core
+            .settings
+            .write_settings()
+            .plotting
+            .tabbed_spectrum_view = true;
+        harness.run();
+        assert!(matches!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum(_)
+        ));
+
+        harness
+            .state_mut()
+            .core
+            .settings
+            .write_settings()
+            .plotting
+            .tabbed_spectrum_view = false;
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::CombinedSpectra
+        );
+
+        // Removing one spectrum leaves a single spectrum -> transitions to SelectionContext::Spectrum.
+        harness
+            .state_mut()
+            .gui
+            .pending_commands
+            .push(AppCommand::RemoveSpectrum {
+                name: "BetaSpec".into(),
+            });
+        harness.run();
+        assert_eq!(
+            harness.state().gui.workbench.selection,
+            SelectionContext::Spectrum("AlphaSpec".into())
         );
     }
 

@@ -22,6 +22,8 @@ pub enum SelectionContext {
     None,
     /// Active 1D spectrum identified by its name in `SpectrumManager`.
     Spectrum(String),
+    /// Multiple 1D spectra overlaid in Combined mode with no single spectrum selected.
+    CombinedSpectra,
     /// Specific ROI belonging to a spectrum.
     Roi {
         /// Owning spectrum name in `SpectrumManager`.

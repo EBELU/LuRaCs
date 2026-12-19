@@ -128,6 +128,7 @@ pub struct Gui {
     last_selected_roi: Option<String>,
     last_focused_panel: Option<PanelId>,
     last_spectrum_tab: Option<String>,
+    last_tabbed_spectrum_view: bool,
     last_selected_spectrogram: Option<String>,
     /// Whether locked SI Mode (simplified `Measure`-only field interface) is active.
     pub si_mode: bool,
@@ -428,6 +429,27 @@ impl Gui {
         names.first().map(|s| (*s).clone())
     }
 
+    fn default_spectrum_selection(&self, core: &AppCore) -> SelectionContext {
+        let sm = core.spectrum_manager();
+        match sm.spectrum_registry.len() {
+            0 => SelectionContext::None,
+            1 => sm
+                .spectrum_registry
+                .keys()
+                .next()
+                .cloned()
+                .map_or(SelectionContext::None, SelectionContext::Spectrum),
+            _ => {
+                if core.settings.read_settings().plotting.tabbed_spectrum_view {
+                    self.active_spectrum_name(core)
+                        .map_or(SelectionContext::None, SelectionContext::Spectrum)
+                } else {
+                    SelectionContext::CombinedSpectra
+                }
+            }
+        }
+    }
+
     fn apply_core_events(&mut self, core: &AppCore, frame_events: &[AppEvent]) {
         for ev in frame_events {
             match ev {
@@ -435,19 +457,28 @@ impl Gui {
                     SpectrumManagerEvent::SpectrumCreated(name) => {
                         if matches!(
                             self.workbench.selection,
-                            SelectionContext::None | SelectionContext::Spectrum(_)
+                            SelectionContext::None
+                                | SelectionContext::Spectrum(_)
+                                | SelectionContext::CombinedSpectra
                         ) {
-                            self.workbench.selection = SelectionContext::Spectrum(name.clone());
+                            let tabbed =
+                                core.settings.read_settings().plotting.tabbed_spectrum_view;
+                            if !tabbed && core.spectrum_manager().spectrum_registry.len() > 1 {
+                                self.workbench.selection = SelectionContext::CombinedSpectra;
+                            } else {
+                                self.workbench.selection = SelectionContext::Spectrum(name.clone());
+                            }
                         }
                     }
                     SpectrumManagerEvent::SpectrumRemoved(name) => {
                         if matches!(
                             &self.workbench.selection,
+                            SelectionContext::CombinedSpectra
+                        ) || matches!(
+                            &self.workbench.selection,
                             SelectionContext::Spectrum(sel) if sel == name
                         ) {
-                            self.workbench.selection = self
-                                .active_spectrum_name(core)
-                                .map_or(SelectionContext::None, SelectionContext::Spectrum);
+                            self.workbench.selection = self.default_spectrum_selection(core);
                         }
                     }
                     SpectrumManagerEvent::SpectrumRenamed { old_name, new_name } => {
@@ -635,6 +666,7 @@ impl Gui {
             last_selected_roi: None,
             last_focused_panel: None,
             last_spectrum_tab: None,
+            last_tabbed_spectrum_view: tabbed,
             last_selected_spectrogram: None,
             si_mode,
             pending_clear_dock_transient: false,
@@ -1531,9 +1563,18 @@ impl Gui {
                     };
                 }
             } else if matches!(self.workbench.selection, SelectionContext::Roi { .. }) {
-                self.workbench.selection = self
-                    .active_spectrum_name(core)
-                    .map_or(SelectionContext::None, SelectionContext::Spectrum);
+                self.workbench.selection = self.default_spectrum_selection(core);
+            }
+        }
+
+        let tabbed = core.settings.read_settings().plotting.tabbed_spectrum_view;
+        if tabbed != self.last_tabbed_spectrum_view {
+            self.last_tabbed_spectrum_view = tabbed;
+            if matches!(
+                self.workbench.selection,
+                SelectionContext::Spectrum(_) | SelectionContext::CombinedSpectra
+            ) {
+                self.workbench.selection = self.default_spectrum_selection(core);
             }
         }
 
@@ -1542,10 +1583,11 @@ impl Gui {
             self.last_focused_panel = focused;
             match focused {
                 Some(PanelId::Spectrum) => {
-                    if !matches!(self.workbench.selection, SelectionContext::Roi { .. })
-                        && let Some(name) = self.active_spectrum_name(core)
-                    {
-                        self.workbench.selection = SelectionContext::Spectrum(name);
+                    if !matches!(self.workbench.selection, SelectionContext::Roi { .. }) {
+                        let next = self.default_spectrum_selection(core);
+                        if next != SelectionContext::None {
+                            self.workbench.selection = next;
+                        }
                     }
                 }
                 Some(PanelId::Spectrogram) => {
@@ -1562,9 +1604,10 @@ impl Gui {
 
         if self.spectrum_screen.current_tab != self.last_spectrum_tab {
             self.last_spectrum_tab = self.spectrum_screen.current_tab.clone();
-            if (matches!(self.workbench.selection, SelectionContext::Spectrum(_))
-                || (focused == Some(PanelId::Spectrum)
-                    && !matches!(self.workbench.selection, SelectionContext::Roi { .. })))
+            if tabbed
+                && (matches!(self.workbench.selection, SelectionContext::Spectrum(_))
+                    || (focused == Some(PanelId::Spectrum)
+                        && !matches!(self.workbench.selection, SelectionContext::Roi { .. })))
                 && let Some(name) = &self.spectrum_screen.current_tab
             {
                 self.workbench.selection = SelectionContext::Spectrum(name.clone());
