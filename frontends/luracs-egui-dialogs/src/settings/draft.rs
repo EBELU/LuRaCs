@@ -54,6 +54,7 @@ pub(super) struct SettingsDraft {
     pub(super) optimizer_max_iter: usize,
     pub(super) optimizer_tolerance: f64,
     pub(super) optimizer_use_chi2_weight: bool,
+    pub(super) optimizer_integrate_bins: bool,
 
     // Real-time
     pub(super) real_time_values_buffer_length: usize,
@@ -132,6 +133,7 @@ impl SettingsDraft {
             optimizer_max_iter: s.optimizer.max_iter,
             optimizer_tolerance: s.optimizer.tolerance,
             optimizer_use_chi2_weight: s.optimizer.use_chi2_weight,
+            optimizer_integrate_bins: s.optimizer.integrate_bins,
 
             real_time_values_buffer_length: s.real_time.values_buffer_length,
 

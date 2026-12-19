@@ -159,7 +159,12 @@ export function createDefaultMockSettings(): SettingsDto {
     importing: { autoCalibrate: true, defaultFormat: 'n42' },
     scanning: { bleDurationMs: 3000, autoConnectPriority: true },
     gps: { useAndroidGps: true, updateIntervalMs: 1000 },
-    optimizer: { defaultFitType: 'Gaussian', defaultBkgType: 'Linear', poissonWeights: true },
+    optimizer: {
+      defaultFitType: 'Gaussian',
+      defaultBkgType: 'Linear',
+      poissonWeights: true,
+      integrate_bins: false,
+    },
     realTime: { bufferSize: 120, doseUnit: 'uSv/h' },
     spectrogram: { defaultIntervalS: 1.0, defaultDequeLength: 180, colorMap: 'viridis' },
     logging: { level: 'info', maxLines: 1000 },

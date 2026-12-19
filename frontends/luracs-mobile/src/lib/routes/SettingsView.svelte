@@ -482,6 +482,12 @@
       description: 'Weight peak-fit residuals by 1/√N counting statistics.',
       defaultValue: true,
     },
+    'optimizer.integrate_bins': {
+      label: 'Finite-Bin Quadrature',
+      description:
+        'Integrate peak models across bin widths via 5-point Gauss–Legendre quadrature.',
+      defaultValue: false,
+    },
     'optimizer.defaultFitType': {
       label: 'Default Peak Fit Model',
       description: 'Default peak shape assigned to newly created ROIs.',

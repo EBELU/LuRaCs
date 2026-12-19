@@ -64,6 +64,7 @@ pub struct RoiManager {
     spectrum_is_bkg_sub: bool,
     optimizer_max_iter: usize,
     optimizer_tolerance: f64,
+    optimizer_integrate_bins: bool,
 
     roi_groupings: Vec<HashSet<String>>,
     selected_roi: Option<String>,
@@ -670,7 +671,7 @@ impl RoiManager {
             max_iter: self.optimizer_max_iter,
             tolerance: self.optimizer_tolerance,
             sigma_prior: None,
-            integrate_bins: false,
+            integrate_bins: self.optimizer_integrate_bins,
         };
         let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
             let req = RoiFitRequest {
@@ -933,6 +934,7 @@ impl RoiManager {
             spectrum_is_bkg_sub: false,
             optimizer_max_iter: opt.max_iter,
             optimizer_tolerance: opt.tolerance,
+            optimizer_integrate_bins: opt.integrate_bins,
             roi_groupings: Vec::new(),
             selected_roi: None,
             events: VecDeque::new(),
@@ -1115,6 +1117,10 @@ impl RoiManager {
     pub const fn set_optimizer_settings(&mut self, max_iter: usize, tolerance: f64) {
         self.optimizer_max_iter = max_iter;
         self.optimizer_tolerance = tolerance;
+    }
+    /// Toggles Baker–Cousins finite-bin-width Gauss–Legendre quadrature for ROI peak fits.
+    pub const fn set_optimizer_integrate_bins(&mut self, integrate_bins: bool) {
+        self.optimizer_integrate_bins = integrate_bins;
     }
     /// Reassigns `owner_spectrum` for `tag`, returning `true` if `tag` exists.
     pub fn set_owner_spectrum(&mut self, tag: &str, owner: Option<String>) -> bool {

@@ -556,16 +556,18 @@ impl EventDispatcher {
         // INVARIANT: Drop the `settings` read guard before command/event dispatch because
         // downstream handlers (`collect_manager_events`, `ThemeChanged`, `ImportPaths`) acquire
         // `settings.write_settings()`.
-        let (use_chi2, max_iter, tolerance, load_calibration) = {
+        let (mut use_chi2, max_iter, tolerance, integrate_bins, load_calibration) = {
             let s = settings.read_settings();
             (
                 s.optimizer.use_chi2_weight,
                 s.optimizer.max_iter,
                 s.optimizer.tolerance,
+                s.optimizer.integrate_bins,
                 s.importing.load_calibration,
             )
         };
         roi_mgr.set_optimizer_settings(max_iter, tolerance);
+        roi_mgr.set_optimizer_integrate_bins(integrate_bins);
 
         // 1. Execute imperative commands on their target managers.
         self.command_inbox.extend(commands);
@@ -665,6 +667,15 @@ impl EventDispatcher {
                 {
                     tracing::warn!(spectrum = %name, error = %e, "Failed to apply instrument calibration to spectrum");
                 }
+            }
+
+            if let AppEvent::Settings(SettingsEvent::SettingChanged(change)) = ev
+                && change.category == Category::Optimizer
+            {
+                let s = settings.read_settings();
+                use_chi2 = s.optimizer.use_chi2_weight;
+                roi_mgr.set_optimizer_settings(s.optimizer.max_iter, s.optimizer.tolerance);
+                roi_mgr.set_optimizer_integrate_bins(s.optimizer.integrate_bins);
             }
 
             // ROI manager ingests ROI commands and spectrum lifecycle events

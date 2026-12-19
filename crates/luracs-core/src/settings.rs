@@ -119,6 +119,9 @@ pub struct Optimizer {
     pub tolerance: f64,
     /// Whether to weight residuals by Poisson variance (chi-squared weighting).
     pub use_chi2_weight: bool,
+    /// Evaluate finite-bin-width 5-point Gauss–Legendre averages (Baker & Cousins 1984)
+    /// instead of bin-center point values during ROI peak fitting.
+    pub integrate_bins: bool,
 }
 
 /// Optional directory overrides for [`Paths::with_overrides`].
@@ -719,7 +722,7 @@ impl Category {
                 "save_extra_gps_data",
                 "save_extra_measurement_time_data",
             ],
-            Self::Optimizer => &["max_iter", "tolerance", "use_chi2_weight"],
+            Self::Optimizer => &["max_iter", "tolerance", "use_chi2_weight", "integrate_bins"],
             Self::RealTime => &["values_buffer_length"],
             Self::Spectrogram => &["history_length", "roi_display_duration_s"],
             Self::Logging => &[
@@ -828,6 +831,7 @@ impl Default for Optimizer {
             max_iter: 250,
             tolerance: 1e-6,
             use_chi2_weight: true,
+            integrate_bins: false,
         }
     }
 }
@@ -1749,6 +1753,12 @@ mod tests {
         .unwrap();
         s.update(Category::Optimizer, "use_chi2_weight", Value::Bool(true))
             .unwrap();
+        s.update(Category::Optimizer, "integrate_bins", Value::Bool(true))
+            .unwrap();
+        assert_eq!(
+            s.get_field(Category::Optimizer, "integrate_bins"),
+            Some(Value::Bool(true))
+        );
         s.update(Category::Importing, "load_calibration", Value::Bool(false))
             .unwrap();
         assert_eq!(

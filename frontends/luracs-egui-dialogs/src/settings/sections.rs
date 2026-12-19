@@ -231,6 +231,15 @@ impl SettingsDialog {
                 .label("Use χ² weight")
                 .show(ui);
             ui.end_row();
+
+            ui.label("Quadrature");
+            Checkbox::new(Bind::bound(&mut self.draft.optimizer_integrate_bins))
+                .label("Finite-bin integration")
+                .tooltip(
+                    "Integrate peak profiles across bin widths via 5-point Gauss–Legendre quadrature (eliminates Sheppard's dx²/12 width inflation on narrow peaks)",
+                )
+                .show(ui);
+            ui.end_row();
         });
     }
 

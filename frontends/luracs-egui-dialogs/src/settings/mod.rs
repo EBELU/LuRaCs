@@ -463,6 +463,13 @@ impl SettingsDialog {
                     self.draft.optimizer_use_chi2_weight
                 );
             }
+            if s.optimizer.integrate_bins != self.draft.optimizer_integrate_bins {
+                put!(
+                    Category::Optimizer,
+                    "integrate_bins",
+                    self.draft.optimizer_integrate_bins
+                );
+            }
 
             // Real-time
             if s.real_time.values_buffer_length != self.draft.real_time_values_buffer_length {
