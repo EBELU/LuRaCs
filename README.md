@@ -20,6 +20,7 @@ LuRaCs is a free, open-source application designed for the measurement and analy
   - [Documentation](#documentation)
   - [Licence](#licence)
   - [Third-party assets](#third-party-assets)
+  - [Citation](#citation)
   - [Acknowledgements \& Affiliation](#acknowledgements--affiliation)
 
 ## Features
@@ -98,6 +99,12 @@ The LuRaCs documentation and images are licensed under the CC BY-SA 4.0 license.
 
 ## Third-party assets
 Copies of third partly licences and notices are packaged in `/licenses`.
+
+## Citation
+If you find the software or other materials published with LuRaCs useful in your work, please cite:
+```text
+Bernfreed Ewald E, Axner M, Bernhardsson C. Lund University radiation computing suite (LuRaCs): a gamma spectroscopy software. Lund University, 2026. 1 s. (MA RADFYS; 01).
+```
 
 ## Acknowledgements & Affiliation
 ![LU](dev/Lu_logo.png)
