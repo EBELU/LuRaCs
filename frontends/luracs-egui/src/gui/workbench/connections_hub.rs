@@ -59,6 +59,8 @@ pub struct ConnectionsHubContext<'a> {
     pub drivers_dir: &'a Path,
     /// Whether a GPS source is currently connected.
     pub gps_connected: bool,
+    /// Currently connected detector `(name, address)` pairs used for scan filtering and disconnect.
+    pub connected_devices: &'a [(String, luracs_clients::DeviceAddress)],
     /// Recently connected BLE detector names offered as one-click retry buttons.
     pub recent_ble: &'a [String],
     /// Last-used network detector IP address for pre-filling the Network tab.
@@ -72,6 +74,8 @@ pub struct ConnectionsHubContext<'a> {
 pub struct ConnectionsHubOutcome {
     /// Connection or disconnection command to execute, if any.
     pub connection: Option<ConnectionCommand>,
+    /// Connected detector name to disconnect, if clicked.
+    pub disconnect_device: Option<String>,
     /// Recent Bluetooth device name to retry connecting to, if clicked.
     pub retry_bluetooth: Option<String>,
     /// `true` when the user clicked `Import Drivers`.
@@ -125,6 +129,7 @@ impl std::fmt::Debug for ConnectionsHubContext<'_> {
         f.debug_struct("ConnectionsHubContext")
             .field("drivers_dir", &self.drivers_dir)
             .field("gps_connected", &self.gps_connected)
+            .field("connected_devices_len", &self.connected_devices.len())
             .field("recent_ble_len", &self.recent_ble.len())
             .finish_non_exhaustive()
     }
@@ -174,9 +179,11 @@ impl ConnectionsHubState {
             return outcome;
         }
 
-        // Always poll active scans while open.
+        // Always poll active scans while open and hide devices that are already connected.
         ctx_data.usb.poll_scan();
         ctx_data.ble.poll_scan();
+        ctx_data.usb.prune_connected(ctx_data.connected_devices);
+        ctx_data.ble.prune_connected(ctx_data.connected_devices);
         if ctx_data.ble.is_scanning() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
@@ -309,6 +316,12 @@ impl ConnectionsHubState {
                                         outcome.connection = req;
                                     }
                                     close_requested |= close;
+                                    if let Some(dev) = render_connected_devices_section(
+                                        ui,
+                                        ctx_data.connected_devices,
+                                    ) {
+                                        outcome.disconnect_device = Some(dev);
+                                    }
                                 }
                                 ConnectionTab::Ble => {
                                     let (req, close) = ctx_data.ble.render_body(ui);
@@ -317,7 +330,23 @@ impl ConnectionsHubState {
                                     }
                                     close_requested |= close;
 
-                                    if !ctx_data.recent_ble.is_empty() {
+                                    let available_recent: Vec<&String> = ctx_data
+                                        .recent_ble
+                                        .iter()
+                                        .filter(|name| {
+                                            !ctx_data.connected_devices.iter().any(|(n, addr)| {
+                                                n.eq_ignore_ascii_case(name)
+                                                    || matches!(
+                                                        addr,
+                                                        luracs_clients::DeviceAddress::Ble {
+                                                            name: ble_name,
+                                                            ..
+                                                        } if ble_name.eq_ignore_ascii_case(name)
+                                                    )
+                                            })
+                                        })
+                                        .collect();
+                                    if !available_recent.is_empty() {
                                         ui.add_space(8.0);
                                         Divider::horizontal().show(ui);
                                         ui.label(
@@ -326,7 +355,7 @@ impl ConnectionsHubState {
                                                 .weak(),
                                         );
                                         ui.horizontal_wrapped(|ui| {
-                                            for name in ctx_data.recent_ble {
+                                            for name in available_recent {
                                                 if Button::new(name.clone())
                                                     .variant(Variant::SECONDARY)
                                                     .show(ui)
@@ -338,9 +367,21 @@ impl ConnectionsHubState {
                                             }
                                         });
                                     }
+                                    if let Some(dev) = render_connected_devices_section(
+                                        ui,
+                                        ctx_data.connected_devices,
+                                    ) {
+                                        outcome.disconnect_device = Some(dev);
+                                    }
                                 }
                                 ConnectionTab::Network => {
                                     ctx_data.network.render_body(ui);
+                                    if let Some(dev) = render_connected_devices_section(
+                                        ui,
+                                        ctx_data.connected_devices,
+                                    ) {
+                                        outcome.disconnect_device = Some(dev);
+                                    }
                                 }
                                 ConnectionTab::SerialGps => {
                                     let (req, close) = ctx_data.serial_gps.render_body(ui);
@@ -582,6 +623,37 @@ impl ConnectionsHubState {
     }
 }
 
+fn render_connected_devices_section(
+    ui: &mut egui::Ui,
+    connected_devices: &[(String, luracs_clients::DeviceAddress)],
+) -> Option<String> {
+    if connected_devices.is_empty() {
+        return None;
+    }
+    let mut names: Vec<&str> = connected_devices.iter().map(|(n, _)| n.as_str()).collect();
+    names.sort_unstable();
+
+    let mut disconnect_target = None;
+    ui.add_space(8.0);
+    Divider::horizontal().show(ui);
+    ui.label(egui::RichText::new("Connected Devices").small().weak());
+    for name in names {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if Button::new("Disconnect")
+                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .show(ui)
+                    .clicked()
+                {
+                    disconnect_target = Some(name.to_owned());
+                }
+            });
+        });
+    }
+    disconnect_target
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -636,6 +708,7 @@ mod tests {
                             runtime_handle: &st.handle,
                             drivers_dir: &st.drivers_dir,
                             gps_connected: false,
+                            connected_devices: &[],
                             recent_ble: &[],
                             last_network_ip: "",
                             blocked_by_modal: false,
@@ -710,6 +783,7 @@ mod tests {
                             runtime_handle: &st.handle,
                             drivers_dir: &st.drivers_dir,
                             gps_connected: true,
+                            connected_devices: &[],
                             recent_ble: &st.recent_ble,
                             last_network_ip: "192.168.1.50",
                             blocked_by_modal: false,
@@ -784,6 +858,95 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.step();
         assert!(!harness.state().hub.is_open());
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn connections_hub_lists_connected_devices_for_disconnect_and_hides_them_from_recent_ble() {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_connections_hub_disconnect_test_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        struct State {
+            hub: ConnectionsHubState,
+            usb: UsbWindow,
+            ble: BluetoothWindow,
+            net: NetworkWindow,
+            gps: SerialGpsWindow,
+            drivers: DriverLibraryDialog,
+            handle: tokio::runtime::Handle,
+            drivers_dir: PathBuf,
+            connected: Vec<(String, luracs_clients::DeviceAddress)>,
+            recent_ble: Vec<String>,
+            disconnected: Vec<String>,
+        }
+
+        let mut hub = ConnectionsHubState::new();
+        hub.open_tab(ConnectionTab::Ble);
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(960.0, 680.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    let outcome = st.hub.show(
+                        ui,
+                        ConnectionsHubContext {
+                            usb: &mut st.usb,
+                            ble: &mut st.ble,
+                            network: &mut st.net,
+                            serial_gps: &mut st.gps,
+                            drivers: &mut st.drivers,
+                            runtime_handle: &st.handle,
+                            drivers_dir: &st.drivers_dir,
+                            gps_connected: false,
+                            connected_devices: &st.connected,
+                            recent_ble: &st.recent_ble,
+                            last_network_ip: "",
+                            blocked_by_modal: false,
+                        },
+                    );
+                    if let Some(dev) = outcome.disconnect_device {
+                        st.disconnected.push(dev);
+                    }
+                },
+                State {
+                    hub,
+                    usb: UsbWindow::new(),
+                    ble: BluetoothWindow::new(),
+                    net: NetworkWindow::new(),
+                    gps: SerialGpsWindow::new(),
+                    drivers: DriverLibraryDialog::new(),
+                    handle: rt.handle().clone(),
+                    drivers_dir: dir.clone(),
+                    connected: vec![(
+                        "RadiaCode-103".to_owned(),
+                        luracs_clients::DeviceAddress::Ble {
+                            name: "RadiaCode-103".to_owned(),
+                            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
+                        },
+                    )],
+                    recent_ble: vec!["RadiaCode-103".to_owned(), "RaySID-999".to_owned()],
+                    disconnected: Vec::new(),
+                },
+            );
+
+        harness.run();
+        // Connected device must appear under Connected Devices with a Disconnect button,
+        // while still-disconnected recent BLE device remains clickable.
+        assert!(harness.query_by_label("Connected Devices").is_some());
+        assert!(harness.query_by_label("RaySID-999").is_some());
+        harness.get_by_label("Disconnect").click();
+        harness.run();
+        assert_eq!(harness.state().disconnected, vec!["RadiaCode-103".to_owned()]);
 
         drop(std::fs::remove_dir_all(&dir));
     }

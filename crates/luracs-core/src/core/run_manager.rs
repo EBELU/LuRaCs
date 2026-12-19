@@ -35,6 +35,7 @@ struct BleScanGuard {
 
 struct DeviceEntry {
     info: DeviceInfo,
+    address: DeviceAddress,
     addr_key: String,
     handle: DeviceHandle,
     cancel: CancelToken,
@@ -146,7 +147,7 @@ async fn add_device_async(
     let connect_res = tokio::select! {
         biased;
         () = shared.cancel.cancelled() => return,
-        res = connect_device_with_options(kind, conn_type, address, options) => res,
+        res = connect_device_with_options(kind, conn_type, address.clone(), options) => res,
     };
 
     let connected = match connect_res {
@@ -201,6 +202,7 @@ async fn add_device_async(
                 name,
                 DeviceEntry {
                     info,
+                    address,
                     addr_key: addr_key.clone(),
                     handle,
                     cancel: device_cancel,
@@ -801,6 +803,15 @@ impl RunManager {
     /// Returns `true` if a standalone or external GPS source is currently active.
     pub const fn has_gps(&self) -> bool {
         self.has_gps
+    }
+    /// Returns `(name, address)` for every currently active (non-finished) connected device.
+    pub fn connected_device_addresses(&self) -> Vec<(String, DeviceAddress)> {
+        self.shared
+            .lock_devices()
+            .iter()
+            .filter(|(_, e)| !e.handle.is_finished())
+            .map(|(name, e)| (name.clone(), e.address.clone()))
+            .collect()
     }
     /// Returns the keys of all currently connected devices.
     pub fn list_devices(&self) -> Vec<String> {

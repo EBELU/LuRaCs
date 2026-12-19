@@ -795,3 +795,65 @@ fn test_usb_priority_sorting() {
     assert_eq!(sorted[0].product, "RadiaCode");
     assert_eq!(sorted[1].product, "Keyboard");
 }
+
+#[test]
+fn test_usb_and_ble_prune_connected_hides_already_connected_devices() {
+    let mut usb = UsbWindow::new();
+    usb.devices = vec![
+        UsbScannedDevice {
+            vendor_id: 0x0483,
+            product_id: 0xF123,
+            serial: Some("RC-103-A".into()),
+            product: "RadiaCode-103".into(),
+            bus_id: "1".into(),
+            device_address: 1,
+            is_priority: true,
+        },
+        UsbScannedDevice {
+            vendor_id: 0x0483,
+            product_id: 0xF123,
+            serial: Some("RC-103-B".into()),
+            product: "RadiaCode-103".into(),
+            bus_id: "1".into(),
+            device_address: 2,
+            is_priority: true,
+        },
+    ];
+    let connected_usb = vec![(
+        "RC-103-A".to_owned(),
+        luracs_clients::DeviceAddress::Usb {
+            vendor_id: 0x0483,
+            product_id: 0xF123,
+            serial: Some("RC-103-A".into()),
+        },
+    )];
+    usb.prune_connected(&connected_usb);
+    assert_eq!(usb.devices.len(), 1);
+    assert_eq!(usb.devices[0].serial.as_deref(), Some("RC-103-B"));
+
+    let mut ble = BluetoothWindow::new();
+    ble.devices = vec![
+        BleScannedDevice {
+            name: "RadiaCode-110".into(),
+            address: "11:22:33:44:55:66".into(),
+            rssi: Some(-52),
+            is_priority: true,
+        },
+        BleScannedDevice {
+            name: "RaySID-42".into(),
+            address: "AA:BB:CC:DD:EE:FF".into(),
+            rssi: Some(-61),
+            is_priority: true,
+        },
+    ];
+    let connected_ble = vec![(
+        "RadiaCode-110".to_owned(),
+        luracs_clients::DeviceAddress::Ble {
+            name: "RadiaCode-110".into(),
+            address: Some("11:22:33:44:55:66".into()),
+        },
+    )];
+    ble.prune_connected(&connected_ble);
+    assert_eq!(ble.devices.len(), 1);
+    assert_eq!(ble.devices[0].name, "RaySID-42");
+}

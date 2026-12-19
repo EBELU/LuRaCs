@@ -66,6 +66,26 @@ async fn scan_ble_devices(
         .collect())
 }
 
+/// Returns `true` if `dev` matches any currently connected detector address.
+#[must_use]
+pub fn is_ble_device_connected(
+    dev: &BleScannedDevice,
+    connected: &[(String, luracs_clients::DeviceAddress)],
+) -> bool {
+    connected.iter().any(|(dev_name, addr)| {
+        let addr_match = match addr {
+            luracs_clients::DeviceAddress::Ble { name, address } => {
+                address
+                    .as_deref()
+                    .is_some_and(|a| !a.is_empty() && a.eq_ignore_ascii_case(&dev.address))
+                    || (!name.is_empty() && name.eq_ignore_ascii_case(&dev.name))
+            }
+            _ => false,
+        };
+        addr_match || (!dev_name.is_empty() && dev_name.eq_ignore_ascii_case(&dev.name))
+    })
+}
+
 /// Sorts scanned BLE devices with priority detectors first, then by name
 /// case-insensitively.
 pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
@@ -150,6 +170,18 @@ impl BluetoothWindow {
                 }
             }
         }
+    }
+
+    /// Removes any already-connected devices from the scanned list and preserves
+    /// the current selection if it remains available.
+    pub fn prune_connected(&mut self, connected: &[(String, luracs_clients::DeviceAddress)]) {
+        if connected.is_empty() || self.devices.is_empty() {
+            return;
+        }
+        let selected = self.selected_idx.and_then(|i| self.devices.get(i).cloned());
+        self.devices
+            .retain(|dev| !is_ble_device_connected(dev, connected));
+        self.selected_idx = selected.and_then(|sel| self.devices.iter().position(|d| d == &sel));
     }
 
     /// Internal workbench helper exposed across frontend crates.

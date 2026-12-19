@@ -61,6 +61,32 @@ async fn scan_usb_devices() -> Result<Vec<UsbScannedDevice>, String> {
         .collect())
 }
 
+/// Returns `true` if `dev` matches any currently connected detector address.
+#[must_use]
+pub fn is_usb_device_connected(
+    dev: &UsbScannedDevice,
+    connected: &[(String, luracs_clients::DeviceAddress)],
+) -> bool {
+    connected.iter().any(|(dev_name, addr)| match addr {
+        luracs_clients::DeviceAddress::Usb {
+            vendor_id,
+            product_id,
+            serial,
+        } => {
+            dev.vendor_id == *vendor_id
+                && dev.product_id == *product_id
+                && match (dev.serial.as_deref(), serial.as_deref()) {
+                    (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                    _ => true,
+                }
+        }
+        _ => dev
+            .serial
+            .as_deref()
+            .is_some_and(|s| !s.is_empty() && dev_name.eq_ignore_ascii_case(s)),
+    })
+}
+
 /// Sorts scanned USB devices with priority detectors first, then by product
 /// name case-insensitively.
 pub fn sort_usb_devices(mut devices: Vec<UsbScannedDevice>) -> Vec<UsbScannedDevice> {
@@ -129,6 +155,18 @@ impl UsbWindow {
                 }
             }
         }
+    }
+
+    /// Removes any already-connected devices from the scanned list and preserves
+    /// the current selection if it remains available.
+    pub fn prune_connected(&mut self, connected: &[(String, luracs_clients::DeviceAddress)]) {
+        if connected.is_empty() || self.devices.is_empty() {
+            return;
+        }
+        let selected = self.selected_idx.and_then(|i| self.devices.get(i).cloned());
+        self.devices
+            .retain(|dev| !is_usb_device_connected(dev, connected));
+        self.selected_idx = selected.and_then(|sel| self.devices.iter().position(|d| d == &sel));
     }
 
     /// Internal workbench helper exposed across frontend crates.

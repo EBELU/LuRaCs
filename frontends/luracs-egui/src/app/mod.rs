@@ -1308,6 +1308,7 @@ impl Gui {
         };
         let handle = core.run_manager().runtime_handle().clone();
         let gps_connected = core.run_manager().has_gps();
+        let connected_devices = core.run_manager().connected_device_addresses();
         let outcome = self.connections_hub.show(
             ui,
             ConnectionsHubContext {
@@ -1319,6 +1320,7 @@ impl Gui {
                 runtime_handle: &handle,
                 drivers_dir: &drivers_dir,
                 gps_connected,
+                connected_devices: &connected_devices,
                 recent_ble: &recent_ble,
                 last_network_ip: &last_network_ip,
                 blocked_by_modal,
@@ -1326,6 +1328,13 @@ impl Gui {
         );
         if let Some(req) = outcome.connection {
             self.handle_connection_command(core, req);
+        }
+        if let Some(name) = outcome.disconnect_device {
+            self.acquiring_devices.remove(&name);
+            self.pending_commands.push(AppCommand::DisconnectDevice {
+                name,
+                remove_spectrum: false,
+            });
         }
         if let Some(name) = outcome.retry_bluetooth {
             self.pending_commands
