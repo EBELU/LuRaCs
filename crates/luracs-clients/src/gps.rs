@@ -9,7 +9,7 @@
 //! prior values; `valid` is updated only by sentences that report fix status
 //! (GGA/RMC/GSA); `timestamp` advances only when a new latitude arrives.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
@@ -17,6 +17,11 @@ pub use crate::gps_data::GpsData;
 
 const MAX_NMEA_BUFFER_BYTES: usize = 4096;
 const VALID_GNSS_TALKERS: &[&str] = &["$GP", "$GN", "$GL", "$GA", "$GB", "$BD"];
+/// Candidate baud rates probed in order when [`Gps::open`] is called with `baud_rate == 0` (Auto).
+pub const AUTO_BAUD_CANDIDATES: &[u32] = &[9600, 4800, 38400, 115_200, 57600, 19200, 2400, 1200];
+const AUTO_BAUD_DWELL: Duration = Duration::from_millis(1600);
+const AUTO_BAUD_FAST_ADVANCE: Duration = Duration::from_millis(500);
+const AUTO_BAUD_GARBAGE_THRESHOLD: usize = 96;
 
 /// Non-blocking NMEA-0183 GPS handle backed by a serial port or [`MockGps`](crate::MockGps).
 pub struct Gps {
@@ -24,6 +29,14 @@ pub struct Gps {
     mock: Option<super::mock_gps::MockGps>,
     buffer: Vec<u8>,
     state: GpsState,
+    active_baud_rate: Option<u32>,
+    auto_baud: Option<AutoBaudState>,
+}
+
+struct AutoBaudState {
+    candidate_idx: usize,
+    switched_at: Instant,
+    bytes_seen: usize,
 }
 
 /// Errors returned when opening a serial GPS device.
@@ -72,6 +85,12 @@ pub type Result<T> = std::result::Result<T, GpsError>;
 trait SerialByteSource: Send {
     fn bytes_to_read(&self) -> std::io::Result<u32>;
     fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    fn set_baud_rate(&mut self, _baud_rate: u32) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn clear_input(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn fmt_opt(v: Option<f64>, width: usize, decimals: usize) -> String {
@@ -308,9 +327,32 @@ impl SerialByteSource for Box<dyn serialport::SerialPort> {
     fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         std::io::Read::read(self.as_mut(), buf)
     }
+
+    fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
+        serialport::SerialPort::set_baud_rate(self.as_mut(), baud_rate)
+            .map_err(std::io::Error::from)
+    }
+
+    fn clear_input(&mut self) -> std::io::Result<()> {
+        serialport::SerialPort::clear(self.as_mut(), serialport::ClearBuffer::Input)
+            .map_err(std::io::Error::from)
+    }
 }
 
 impl Gps {
+    /// Returns the currently configured (or auto-detected) serial baud rate, if open on serial.
+    #[must_use]
+    pub const fn baud_rate(&self) -> Option<u32> {
+        self.active_baud_rate
+    }
+
+    /// Returns `true` while [`Gps`] is still cycling through [`AUTO_BAUD_CANDIDATES`]
+    /// waiting for the first valid NMEA sentence.
+    #[must_use]
+    pub const fn is_auto_baud_probing(&self) -> bool {
+        self.auto_baud.is_some()
+    }
+
     /// Closes the active serial port or mock GPS and clears the line buffer.
     pub fn close(&mut self) {
         let was_open = self.is_open();
@@ -320,6 +362,8 @@ impl Gps {
         }
         self.mock = None;
         self.buffer.clear();
+        self.active_baud_rate = None;
+        self.auto_baud = None;
         if was_open {
             tracing::debug!("Closed GPS");
         }
@@ -384,6 +428,8 @@ impl Gps {
             mock: None,
             buffer: Vec::new(),
             state: GpsState::default(),
+            active_baud_rate: None,
+            auto_baud: None,
         }
     }
 
@@ -395,6 +441,9 @@ impl Gps {
     }
 
     /// Opens a serial port (or switches to [`MockGps`](crate::MockGps) when `port_name` is `"Mock"`).
+    ///
+    /// Pass `baud_rate == 0` to enable non-blocking automatic baud-rate detection across
+    /// [`AUTO_BAUD_CANDIDATES`] (locks onto the first rate that yields a valid NMEA sentence).
     ///
     /// Preserves the last merged fix across reopens while resetting the update-rate counter.
     ///
@@ -409,11 +458,31 @@ impl Gps {
         }
 
         self.mock = None;
-        self.port.open(port_name, baud_rate)?;
+        self.buffer.clear();
+        let initial_baud = if baud_rate == 0 {
+            AUTO_BAUD_CANDIDATES[0]
+        } else {
+            baud_rate
+        };
+        self.port.open(port_name, initial_baud)?;
+        self.active_baud_rate = Some(initial_baud);
+        self.auto_baud = (baud_rate == 0).then(|| AutoBaudState {
+            candidate_idx: 0,
+            switched_at: Instant::now(),
+            bytes_seen: 0,
+        });
         // NOTE: Preserve last fix across reopen, but reset rate counters so a new session
         // does not inherit a stale elapsed-time denominator.
         self.state.reset_rate();
-        tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
+        if baud_rate == 0 {
+            tracing::info!(
+                port = %port_name,
+                initial_baud,
+                "Opened serial GPS (auto-baud probing)"
+            );
+        } else {
+            tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
+        }
         Ok(())
     }
 
@@ -424,6 +493,8 @@ impl Gps {
         self.mock = Some(mock);
         self.port.close();
         self.buffer.clear();
+        self.active_baud_rate = None;
+        self.auto_baud = None;
         tracing::info!("Opened mock GPS");
     }
 
@@ -468,14 +539,40 @@ impl Gps {
             .port
             .read_available(&mut buf)
             .map_err(|e| format!("GPS serial I/O error: {e}"))?;
-        if n == 0 {
-            return Ok(None);
+        if n > 0 {
+            if let Some(ab) = self.auto_baud.as_mut() {
+                ab.bytes_seen = ab.bytes_seen.saturating_add(n);
+            }
+            if self.feed_nmea_bytes(&buf[..n]) {
+                if self.auto_baud.take().is_some() {
+                    tracing::info!(
+                        baud_rate = self.active_baud_rate.unwrap_or(0),
+                        "Auto-detected serial GPS baud rate"
+                    );
+                }
+                return Ok(Some(self.state.data.clone()));
+            }
         }
-        if self.feed_nmea_bytes(&buf[..n]) {
-            Ok(Some(self.state.data.clone()))
-        } else {
-            Ok(None)
+
+        if let Some(ab) = self.auto_baud.as_mut() {
+            let elapsed = ab.switched_at.elapsed();
+            let should_advance = elapsed >= AUTO_BAUD_DWELL
+                || (ab.bytes_seen >= AUTO_BAUD_GARBAGE_THRESHOLD
+                    && elapsed >= AUTO_BAUD_FAST_ADVANCE);
+            if should_advance {
+                ab.candidate_idx = (ab.candidate_idx + 1) % AUTO_BAUD_CANDIDATES.len();
+                let next_baud = AUTO_BAUD_CANDIDATES[ab.candidate_idx];
+                ab.switched_at = Instant::now();
+                ab.bytes_seen = 0;
+                self.buffer.clear();
+                self.port
+                    .set_baud_rate(next_baud)
+                    .map_err(|e| format!("GPS auto-baud switch error: {e}"))?;
+                self.active_baud_rate = Some(next_baud);
+                tracing::debug!(baud_rate = next_baud, "Auto-baud probing next GPS baud rate");
+            }
         }
+        Ok(None)
     }
 }
 
@@ -534,7 +631,11 @@ impl GpsState {
                 self.data.valid
             },
             update_rate,
-            source: self.data.source.clone(),
+            source: if self.data.source.is_empty() {
+                new.source
+            } else {
+                self.data.source.clone()
+            },
             timestamp: if new.latitude.is_some() {
                 now
             } else {
@@ -601,6 +702,14 @@ impl PlatformSerialPort {
             Err(e) => Err(e),
         }
     }
+    fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
+        let Some(port) = self.port.as_mut() else {
+            return Ok(());
+        };
+        port.set_baud_rate(baud_rate)?;
+        drop(port.clear_input());
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -620,11 +729,87 @@ impl PlatformSerialPort {
     fn read_available(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
         Ok(0)
     }
+
+    fn set_baud_rate(&mut self, _baud_rate: u32) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn gps_auto_baud_switches_from_garbage_and_locks_on_valid_nmea() {
+        use std::sync::{Arc, Mutex};
+
+        struct SimulatedBaudPort {
+            baud: Arc<Mutex<u32>>,
+            target_baud: u32,
+            clears: Arc<Mutex<usize>>,
+        }
+
+        impl SerialByteSource for SimulatedBaudPort {
+            fn bytes_to_read(&self) -> std::io::Result<u32> {
+                Ok(128)
+            }
+
+            fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let cur = *self.baud.lock().unwrap();
+                let payload: &[u8] = if cur == self.target_baud {
+                    b"$GPGGA,195843.502,,,,,0,00,,,M,0.0,M,,0000*53\r\n"
+                } else {
+                    // Simulated garbled bytes at wrong baud rate
+                    &[0xFF; 110]
+                };
+                let n = payload.len().min(buf.len());
+                buf[..n].copy_from_slice(&payload[..n]);
+                Ok(n)
+            }
+
+            fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
+                *self.baud.lock().unwrap() = baud_rate;
+                Ok(())
+            }
+
+            fn clear_input(&mut self) -> std::io::Result<()> {
+                *self.clears.lock().unwrap() += 1;
+                Ok(())
+            }
+        }
+
+        let baud = Arc::new(Mutex::new(AUTO_BAUD_CANDIDATES[0])); // 9600
+        let clears = Arc::new(Mutex::new(0usize));
+        let mut gps = Gps::new();
+        gps.port.port = Some(Box::new(SimulatedBaudPort {
+            baud: Arc::clone(&baud),
+            target_baud: 4800,
+            clears: Arc::clone(&clears),
+        }));
+        gps.active_baud_rate = Some(AUTO_BAUD_CANDIDATES[0]);
+        gps.auto_baud = Some(AutoBaudState {
+            candidate_idx: 0,
+            switched_at: Instant::now() - AUTO_BAUD_FAST_ADVANCE,
+            bytes_seen: 0,
+        });
+
+        // First poll at 9600 receives garbage -> fast-advances to 4800.
+        assert!(gps.poll_checked().unwrap().is_none());
+        assert_eq!(*baud.lock().unwrap(), 4800);
+        assert_eq!(gps.baud_rate(), Some(4800));
+        assert!(gps.is_auto_baud_probing());
+        assert_eq!(*clears.lock().unwrap(), 1);
+
+        // Second poll at 4800 decodes valid NMEA, locks baud rate, and sets source = "USB GPS".
+        let data = gps
+            .poll_checked()
+            .unwrap()
+            .expect("valid NMEA at 4800 should emit GpsData");
+        assert!(!gps.is_auto_baud_probing());
+        assert_eq!(gps.baud_rate(), Some(4800));
+        assert_eq!(data.source, "USB GPS");
+    }
 
     #[test]
     fn gps_multi_gnss_gsa_no_fix_does_not_clobber_valid_gga_fix() {

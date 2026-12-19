@@ -640,7 +640,7 @@ fn test_kittest_network_and_serial_gps_windows() {
         gps_harness.state().req,
         Some(ConnectionCommand::SerialGps {
             port: "/dev/ttyUSB0".into(),
-            baud_rate: 4800,
+            baud_rate: 0,
         })
     );
     gps_harness.get_by_label("Mock GPS").click();

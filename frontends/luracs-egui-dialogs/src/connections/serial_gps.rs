@@ -14,13 +14,14 @@ use luracs_egui_kit::events::ConnectionCommand;
 use luracs_egui_kit::layout::UiMetrics;
 use luracs_egui_kit::widgets::form_grid::form_grid;
 
-const BAUD_RATES: [u32; 8] = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
+/// Supported serial baud rates (`0` = automatic baud-rate detection).
+const BAUD_RATES: [u32; 9] = [0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115_200];
 
 /// Dialog state for connecting to a serial NMEA GPS receiver.
 pub struct SerialGpsWindow {
     /// Selected or manually entered serial device path (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
     pub port: String,
-    /// Serial baud rate in bits/s (defaults to `4800`, standard NMEA 0183).
+    /// Serial baud rate in bits/s (`0` = Auto-detect across standard GNSS baud rates).
     pub baud_rate: u32,
     pub(super) ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
@@ -64,12 +65,12 @@ impl SerialGpsWindow {
         !self.port.trim().is_empty()
     }
 
-    /// Creates a new serial GPS dialog defaulting to 4800 baud.
+    /// Creates a new serial GPS dialog defaulting to automatic baud-rate detection (`0`).
     #[must_use]
     pub const fn new() -> Self {
         Self {
             port: String::new(),
-            baud_rate: 4800,
+            baud_rate: 0,
             ports: Vec::new(),
             error_message: None,
         }
@@ -126,7 +127,14 @@ impl SerialGpsWindow {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "serial_gps_baud",
                 &mut self.baud_rate,
-                BAUD_RATES.iter().map(|&b| (b, b.to_string())),
+                BAUD_RATES.iter().map(|&b| {
+                    let label = if b == 0 {
+                        "Auto".to_owned()
+                    } else {
+                        b.to_string()
+                    };
+                    (b, label)
+                }),
             )
             .a11y_label("Baud Rate")
             .show(ui);
