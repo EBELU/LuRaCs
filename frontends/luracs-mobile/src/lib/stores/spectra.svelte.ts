@@ -188,6 +188,10 @@ class SpectraStore {
     await spectraBridge.setSpectrumBackgroundViaSaf(targetSpectrum);
   }
 
+  async setContinuumBackground(targetSpectrum: string, method: 'snip' | 'arpls'): Promise<void> {
+    await spectraBridge.setSpectrumContinuumBackground(targetSpectrum, method);
+  }
+
   async clearBackground(name: string): Promise<void> {
     await spectraBridge.clearSpectrumBackground(name);
   }

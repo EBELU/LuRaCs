@@ -141,6 +141,7 @@ pub fn run() {
             commands::spectra::set_spectrum_color,
             commands::spectra::set_spectrum_background_from_library,
             commands::spectra::set_spectrum_background_via_saf,
+            commands::spectra::set_spectrum_continuum_background,
             commands::spectra::clear_spectrum_background,
             commands::spectra::remove_spectrum,
             commands::spectra::save_spectrum_to_library,

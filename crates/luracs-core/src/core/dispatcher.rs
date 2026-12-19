@@ -867,6 +867,77 @@ impl EventDispatcher {
                     });
                 }
             },
+            AppCommand::EstimateContinuumBackground {
+                target_spectrum,
+                method,
+                max_half_window,
+            } => {
+                let fg_opt = spectrum_mgr
+                    .get_spectrum(&target_spectrum)
+                    .and_then(|s| s.foreground.clone());
+                let Some(fg) = fg_opt else {
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Continuum Baseline Error".into(),
+                        message: format!("Spectrum {target_spectrum:?} has no foreground data"),
+                    });
+                    return;
+                };
+                let cfg = luracs_numerics::ContinuumBaselineConfig {
+                    max_half_window,
+                    ..Default::default()
+                };
+                let raw_slice = fg.y_axis.as_slice().unwrap_or(&[]);
+                match luracs_numerics::estimate_continuum_baseline(raw_slice, method, &cfg) {
+                    Ok(baseline) => {
+                        let total: f64 = baseline.iter().sum();
+                        let avg_cps = (fg.live_time > 0.0).then(|| total / fg.live_time);
+                        let bg_data = luracs_domain::SpectrumData {
+                            y_axis: ndarray::Array1::from_vec(baseline),
+                            channels: fg.channels,
+                            total_counts: total.max(0.0).round() as u64,
+                            live_time: fg.live_time,
+                            real_time: fg.real_time,
+                            avg_dose_rate: None,
+                            avg_cps,
+                            start_date: fg.start_date.clone(),
+                            end_date: fg.end_date.clone(),
+                            spectrum_name: Some(format!("{target_spectrum} ({method} continuum)")),
+                            instrument: fg.instrument.clone(),
+                        };
+                        match spectrum_mgr.set_background_spectrum(&target_spectrum, bg_data) {
+                            Ok(()) => {
+                                if roi_mgr.spectrum_is_bkg_sub() {
+                                    roi_mgr.update_roi(
+                                        &mut spectrum_mgr.spectrum_registry,
+                                        Some(&target_spectrum),
+                                        None,
+                                        use_chi2,
+                                    );
+                                }
+                                io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                                    "Estimated {method} continuum background for {target_spectrum}"
+                                )));
+                            }
+                            Err(e) => {
+                                io_mgr.emit(IoManagerEvent::Error {
+                                    title: "Continuum Baseline Error".into(),
+                                    message: format!(
+                                        "Failed to attach {method} continuum to {target_spectrum}: {e}"
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        io_mgr.emit(IoManagerEvent::Error {
+                            title: "Continuum Baseline Error".into(),
+                            message: format!(
+                                "Failed to estimate {method} continuum for {target_spectrum}: {e}"
+                            ),
+                        });
+                    }
+                }
+            }
             AppCommand::ExportSpectrogramToSpectrum {
                 db_name,
                 spectrum_name,

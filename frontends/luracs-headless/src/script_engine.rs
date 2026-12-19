@@ -142,6 +142,20 @@ enum ConsoleCmd {
         /// Optional category name (e.g. file, detector, panel) or substring filter
         filter: Option<String>,
     },
+    /// Estimate and attach a non-parametric continuum baseline (`SNIP` or `arPLS`) to a spectrum
+    Baseline {
+        /// Target spectrum name
+        spectrum: String,
+        /// Continuum estimation method (`snip` or `arpls`)
+        #[arg(long, default_value = "snip")]
+        method: String,
+        /// Optional `SNIP` clipping half-window in channels
+        #[arg(long)]
+        window: Option<usize>,
+        /// Clear any attached background instead of estimating a continuum
+        #[arg(long)]
+        clear: bool,
+    },
     /// Execute commands from a script file
     Exec { script_path: String },
 }
@@ -328,6 +342,7 @@ fn dynamic_candidates(
             opts.extend(snapshot.spectra.iter().cloned());
             opts
         }
+        (["baseline"], 0) => snapshot.spectra.clone(),
         _ => Vec::new(),
     }
 }
@@ -1071,6 +1086,36 @@ impl ScriptEngine {
                 cps,
             } => handle_plot(&target, emin, emax, log, cps, core, &mut out),
             ConsoleCmd::Commands { filter } => list_commands(filter.as_deref(), &mut out),
+            ConsoleCmd::Baseline {
+                spectrum,
+                method,
+                window,
+                clear,
+            } => {
+                if clear {
+                    out.commands
+                        .push(AppCommand::ClearSpectrumBackground { name: spectrum.clone() });
+                    out.line(format!("Cleared background for '{spectrum}'."));
+                } else {
+                    match method.parse::<luracs_core::ContinuumMethod>() {
+                        Ok(parsed_method) => {
+                            out.commands.push(AppCommand::EstimateContinuumBackground {
+                                target_spectrum: spectrum.clone(),
+                                method: parsed_method,
+                                max_half_window: window,
+                            });
+                            out.line(format!(
+                                "Queued {parsed_method} continuum baseline for '{spectrum}'."
+                            ));
+                        }
+                        Err(_) => {
+                            out.line(format!(
+                                "Unknown baseline method '{method}' (expected 'snip' or 'arpls')."
+                            ));
+                        }
+                    }
+                }
+            }
             ConsoleCmd::Exec { script_path } => {
                 self.handle_exec(&script_path, core, depth, &mut out);
             }
@@ -1474,6 +1519,12 @@ mod tests {
         assert!(matches!(
             hypermet_out.commands.as_slice(),
             [AppCommand::AddAndFitRoi(spec)] if spec.fit_type == luracs_core::FitType::Hypermet
+        ));
+        let snip_out = engine.eval("baseline SpecA --method arpls", &core);
+        assert!(matches!(
+            snip_out.commands.as_slice(),
+            [AppCommand::EstimateContinuumBackground { target_spectrum, method, .. }]
+                if target_spectrum == "SpecA" && *method == luracs_core::ContinuumMethod::Arpls
         ));
 
         // exec script file

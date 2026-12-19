@@ -93,6 +93,24 @@
     }
   }
 
+  async function setContinuumBackground(target: string, method: 'snip' | 'arpls'): Promise<void> {
+    busyKey = `bg:${target}`;
+    try {
+      await spectraStore.setContinuumBackground(target, method);
+      bgPickerFor = null;
+      const label = method === 'arpls' ? 'arPLS' : 'SNIP';
+      appStore.pushToast(`Estimated ${label} continuum for "${target}"`, 'success', 'Background');
+    } catch (err) {
+      appStore.pushToast(
+        err instanceof Error ? err.message : 'Failed to estimate continuum background',
+        'error',
+        'Background',
+      );
+    } finally {
+      busyKey = null;
+    }
+  }
+
   async function clearBackground(name: string): Promise<void> {
     busyKey = `bg:${name}`;
     try {
@@ -332,6 +350,22 @@
               <FolderOpen class="h-3.5 w-3.5" />
               <span>Pick Background File from Device…</span>
             </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onclick={() => setContinuumBackground(spec.name, 'snip')}
+                class="flex min-h-[36px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-2 text-xs font-semibold text-[var(--text)]"
+              >
+                SNIP Continuum
+              </button>
+              <button
+                type="button"
+                onclick={() => setContinuumBackground(spec.name, 'arpls')}
+                class="flex min-h-[36px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-2 text-xs font-semibold text-[var(--text)]"
+              >
+                arPLS Continuum
+              </button>
+            </div>
             {#if libraryStore.inventory.spectra.length > 0}
               <div class="max-h-36 space-y-1 overflow-y-auto">
                 {#each libraryStore.inventory.spectra as item (item.path)}

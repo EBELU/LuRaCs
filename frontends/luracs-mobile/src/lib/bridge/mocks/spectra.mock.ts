@@ -9,6 +9,8 @@ export const mockSpectraBridge: SpectraBridge = {
     mockEngine.setSpectrumBackground(targetSpectrum),
   setSpectrumBackgroundViaSaf: async (targetSpectrum) =>
     mockEngine.setSpectrumBackground(targetSpectrum),
+  setSpectrumContinuumBackground: async (targetSpectrum) =>
+    mockEngine.setSpectrumBackground(targetSpectrum),
   clearSpectrumBackground: async (name) => mockEngine.clearSpectrumBackground(name),
   removeSpectrum: async (name) => mockEngine.removeSpectrum(name),
   saveSpectrumToLibrary: async (name) => mockEngine.saveSpectrumToLibrary(name),

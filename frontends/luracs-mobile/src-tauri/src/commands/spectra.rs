@@ -184,6 +184,29 @@ pub async fn set_spectrum_background_via_saf(
     }])
 }
 
+/// Estimates a non-parametric `SNIP` or `arPLS` continuum from `target_spectrum`'s foreground
+/// and attaches it as the spectrum's background.
+///
+/// # Errors
+///
+/// Returns an error message if `method` is invalid or command execution fails.
+#[tauri::command]
+pub async fn set_spectrum_continuum_background(
+    state: State<'_, MobileState>,
+    target_spectrum: String,
+    method: String,
+    max_half_window: Option<usize>,
+) -> Result<(), String> {
+    let parsed = method
+        .parse::<luracs_core::ContinuumMethod>()
+        .map_err(|e| e.to_string())?;
+    state.execute_commands_now([AppCommand::EstimateContinuumBackground {
+        target_spectrum,
+        method: parsed,
+        max_half_window,
+    }])
+}
+
 /// Removes the attached background spectrum from `name`.
 ///
 /// # Errors

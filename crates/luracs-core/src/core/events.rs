@@ -21,7 +21,7 @@ use luracs_clients::{
 };
 use luracs_domain::{Emission, Roi, SpectrumData, UniqueInstrument};
 use luracs_io::{InstrumentData, ParsedData};
-use luracs_numerics::{BkgType, FitType};
+use luracs_numerics::{BkgType, ContinuumMethod, FitType};
 
 pub use luracs_clients::link::ble::BleDeviceInfo;
 pub use luracs_clients::usb_scan::UsbDeviceInfo;
@@ -446,6 +446,16 @@ pub enum AppCommand {
         target_spectrum: String,
         /// Background spectrum data to attach.
         background: SpectrumData,
+    },
+    /// Estimates a non-parametric `SNIP` or `arPLS` continuum from `target_spectrum`'s foreground
+    /// and attaches it as the spectrum's background.
+    EstimateContinuumBackground {
+        /// Name of the target spectrum.
+        target_spectrum: String,
+        /// Continuum estimation algorithm (`SNIP` or `arPLS`).
+        method: ContinuumMethod,
+        /// Optional `SNIP` clipping half-window in channels (`None` uses channel-scaled default).
+        max_half_window: Option<usize>,
     },
     /// Sums rows from an open spectrogram into a new or updated spectrum and saves it to the library.
     ExportSpectrogramToSpectrum {

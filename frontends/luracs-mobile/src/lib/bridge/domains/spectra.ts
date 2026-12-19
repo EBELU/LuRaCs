@@ -20,6 +20,11 @@ export interface SpectraBridge {
     libraryPath: string,
   ) => Promise<void>;
   readonly setSpectrumBackgroundViaSaf: (targetSpectrum: string) => Promise<void>;
+  readonly setSpectrumContinuumBackground: (
+    targetSpectrum: string,
+    method: 'snip' | 'arpls',
+    maxHalfWindow?: number | null,
+  ) => Promise<void>;
   readonly clearSpectrumBackground: (name: string) => Promise<void>;
   readonly removeSpectrum: (name: string) => Promise<void>;
   readonly saveSpectrumToLibrary: (name: string) => Promise<void>;
@@ -46,6 +51,16 @@ export const tauriSpectraBridge: SpectraBridge = {
     invoke<void>('set_spectrum_background_from_library', { targetSpectrum, libraryPath }),
   setSpectrumBackgroundViaSaf: (targetSpectrum: string) =>
     invoke<void>('set_spectrum_background_via_saf', { targetSpectrum }),
+  setSpectrumContinuumBackground: (
+    targetSpectrum: string,
+    method: 'snip' | 'arpls',
+    maxHalfWindow?: number | null,
+  ) =>
+    invoke<void>('set_spectrum_continuum_background', {
+      targetSpectrum,
+      method,
+      maxHalfWindow: maxHalfWindow ?? null,
+    }),
   clearSpectrumBackground: (name: string) => invoke<void>('clear_spectrum_background', { name }),
   removeSpectrum: (name: string) => invoke<void>('remove_spectrum', { name }),
   saveSpectrumToLibrary: (name: string) => invoke<void>('save_spectrum_to_library', { name }),
