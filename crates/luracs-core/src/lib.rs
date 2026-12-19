@@ -51,10 +51,11 @@ pub use logging::*;
 pub use luracs_numerics::{
     CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumBaselineConfig,
     ContinuumError, ContinuumMethod, ContinuumShape, FitQuality, FitType, PSplineEfficiencyFit,
-    PeakShape, RoiWeighting, default_arpls_lambda, default_snip_half_window,
-    estimate_continuum_baseline, fit_efficiency_curve, fit_efficiency_curve_with_band,
-    fit_efficiency_pspline, fit_efficiency_pspline_auto, fit_resolution_curve,
-    fit_resolution_curve_with_band, fit_roi_peaks_cancellable, subtract_continuum_baseline,
+    PeakShape, RoiWeighting, SpatialKrigingConfig, SpatialKrigingError, SpatialKrigingGrid,
+    SpatialSample, default_arpls_lambda, default_snip_half_window, estimate_continuum_baseline,
+    fit_efficiency_curve, fit_efficiency_curve_with_band, fit_efficiency_pspline,
+    fit_efficiency_pspline_auto, fit_resolution_curve, fit_resolution_curve_with_band,
+    fit_roi_peaks_cancellable, fit_spatial_kriging, subtract_continuum_baseline,
 };
 pub use settings::*;
 pub use spectrogram::*;

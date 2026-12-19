@@ -9,6 +9,7 @@ import {
   type MapTrackDto,
   type MappingBufferDto,
   type PmtilesHeaderInfoDto,
+  type SpatialKrigingGridDto,
   type TrackPointDto,
 } from '$lib/bridge';
 import { devicesStore } from './devices.svelte';
@@ -160,6 +161,16 @@ class MapStore {
       fileName: options?.fileName ?? null,
       mode: options?.mode ?? 'saf',
     });
+  }
+
+  async computeKriging(
+    points: TrackPointDto[],
+    metric: 'doseRate' | 'cps',
+    rows = 28,
+    cols = 28,
+  ): Promise<SpatialKrigingGridDto | null> {
+    if (points.length < 3) return null;
+    return mapBridge.computeTrackKriging({ points, metric, rows, cols });
   }
 }
 

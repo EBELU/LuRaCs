@@ -6,11 +6,13 @@ import {
   type MappingBufferDto,
   type MapTrackDto,
   type PmtilesHeaderInfoDto,
+  type SpatialKrigingGridDto,
   type TrackPointDto,
 } from '$lib/bridge';
 
 export type LutName = 'inferno' | 'viridis' | 'turbo';
 export type TrackMetric = 'doseRate' | 'cps';
+export type SurfaceLayerMode = 'points' | 'krigingMean' | 'krigingStderr';
 
 export interface OnlineBasemapPreset {
   id: string;
@@ -433,6 +435,53 @@ export function buildTrackGeoJson(
     lines: { type: 'FeatureCollection', features: lineFeatures },
     points: { type: 'FeatureCollection', features: pointFeatures },
   };
+}
+
+export function buildKrigingGeoJson(
+  grid: SpatialKrigingGridDto | null,
+  mode: SurfaceLayerMode,
+  lut: LutName,
+): GeoJsonFeatureCollection<GeoJsonPolygonGeometry> {
+  if (!grid || mode === 'points' || grid.rows < 2 || grid.cols < 2) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  const vals = mode === 'krigingStderr' ? grid.stderr : grid.mean;
+  const [lo, hi] = mode === 'krigingStderr' ? grid.stderrRange : grid.meanRange;
+  const span = Math.max(1e-9, hi - lo);
+  const halfDLat = (0.5 * (grid.latMax - grid.latMin)) / grid.rows;
+  const halfDLon = (0.5 * (grid.lonMax - grid.lonMin)) / grid.cols;
+
+  const features: GeoJsonFeature<GeoJsonPolygonGeometry>[] = [];
+  for (let r = 0; r < grid.rows; r++) {
+    const latC = grid.lats[r];
+    for (let c = 0; c < grid.cols; c++) {
+      const val = vals[r * grid.cols + c];
+      if (!Number.isFinite(val)) continue;
+      const lonC = grid.lons[c];
+      const color = sampleLut(lut, (val - lo) / span);
+      const lat0 = latC - halfDLat;
+      const lat1 = latC + halfDLat;
+      const lon0 = lonC - halfDLon;
+      const lon1 = lonC + halfDLon;
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [lon0, lat0],
+              [lon1, lat0],
+              [lon1, lat1],
+              [lon0, lat1],
+              [lon0, lat0],
+            ],
+          ],
+        },
+        properties: { value: val, color },
+      });
+    }
+  }
+  return { type: 'FeatureCollection', features };
 }
 
 /** Creates a geodesic circle polygon approximating a GPS accuracy ring in meters. */

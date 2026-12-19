@@ -1777,6 +1777,61 @@ pub struct MapTrackDto {
     pub geojson: Value,
 }
 
+/// Evaluated 2D Universal Kriging posterior mean and $1\sigma$ uncertainty grid for mobile maps.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpatialKrigingGridDto {
+    /// Number of latitude rows.
+    pub rows: usize,
+    /// Number of longitude columns.
+    pub cols: usize,
+    /// Southern grid outer edge in decimal degrees.
+    pub lat_min: f64,
+    /// Northern grid outer edge in decimal degrees.
+    pub lat_max: f64,
+    /// Western grid outer edge in decimal degrees.
+    pub lon_min: f64,
+    /// Eastern grid outer edge in decimal degrees.
+    pub lon_max: f64,
+    /// Row cell-center latitudes (`len == rows`).
+    pub lats: Vec<f64>,
+    /// Column cell-center longitudes (`len == cols`).
+    pub lons: Vec<f64>,
+    /// Row-major (`r * cols + c`) Kriging posterior predictive mean values.
+    pub mean: Vec<f64>,
+    /// Row-major (`r * cols + c`) Kriging posterior latent $1\sigma$ uncertainty values.
+    pub stderr: Vec<f64>,
+    /// `(min, max)` finite range of [`Self::mean`].
+    pub mean_range: (f64, f64),
+    /// `(min, max)` finite range of [`Self::stderr`].
+    pub stderr_range: (f64, f64),
+    /// Fitted Matérn-5/2 spatial length scale in meters.
+    pub length_scale_m: f64,
+    /// Number of deduplicated spatial bins used to fit the GP.
+    pub unique_points: usize,
+}
+
+impl From<luracs_core::SpatialKrigingGrid> for SpatialKrigingGridDto {
+    fn from(g: luracs_core::SpatialKrigingGrid) -> Self {
+        Self {
+            rows: g.rows,
+            cols: g.cols,
+            lat_min: g.lat_min,
+            lat_max: g.lat_max,
+            lon_min: g.lon_min,
+            lon_max: g.lon_max,
+            lats: g.lats,
+            lons: g.lons,
+            mean: g.mean,
+            stderr: g.stderr,
+            mean_range: g.mean_range,
+            stderr_range: g.stderr_range,
+            length_scale_m: g.length_scale_m,
+            unique_points: g.unique_points,
+        }
+    }
+}
+
 /// Single measured-vs-reference calibration pair for polynomial energy calibration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

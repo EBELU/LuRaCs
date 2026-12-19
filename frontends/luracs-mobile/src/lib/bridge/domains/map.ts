@@ -6,6 +6,7 @@ import type {
   MapTrackDto,
   PmtilesHeaderInfoDto,
   PmtilesRangeProbeResult,
+  SpatialKrigingGridDto,
   TrackPointDto,
 } from '../types';
 
@@ -26,6 +27,12 @@ export interface MapBridge {
     fileName?: string | null;
     mode?: ExportModeDto | null;
   }) => Promise<ExportResultDto>;
+  readonly computeTrackKriging: (params: {
+    points: TrackPointDto[];
+    metric?: 'doseRate' | 'cps';
+    rows?: number;
+    cols?: number;
+  }) => Promise<SpatialKrigingGridDto | null>;
 }
 
 export const tauriMapBridge: MapBridge = {
@@ -81,5 +88,12 @@ export const tauriMapBridge: MapBridge = {
       points: params.points ?? null,
       fileName: params.fileName ?? null,
       mode: params.mode ?? null,
+    }),
+  computeTrackKriging: ({ points, metric, rows, cols }) =>
+    invoke<SpatialKrigingGridDto | null>('compute_track_kriging', {
+      points,
+      metric: metric ?? null,
+      rows: rows ?? null,
+      cols: cols ?? null,
     }),
 };

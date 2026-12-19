@@ -2,12 +2,14 @@
 //! tile sources, offline `.pmtiles` archives, GPS tracking, and LUT-colored
 //! survey tracks.
 
+mod kriging;
 mod overlay;
 #[cfg(test)]
 mod tests;
 mod tiles;
 mod tracks;
 
+pub use kriging::MapFieldLayer;
 pub use tiles::LoadOnlineMapDialog;
 pub use tracks::MapTrack;
 
@@ -30,6 +32,7 @@ use luracs_clients::{GpsData, format_gps};
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{MappingBuffer, SpectrogramRoi};
 
+use kriging::{KrigingCache, layer_values};
 use overlay::TrackOverlayPlugin;
 use tiles::{CustomUrlSource, offline_vector_style, pmtiles_is_vector};
 
@@ -54,6 +57,8 @@ pub struct MapScreen {
 
     lut_state: HistogramLutState,
     auto_levels: bool,
+    field_layer: MapFieldLayer,
+    kriging_cache: KrigingCache,
 
     gps_connected: bool,
     latest_gps: Option<GpsData>,
@@ -253,6 +258,8 @@ impl MapScreen {
                 s
             },
             auto_levels: true,
+            field_layer: MapFieldLayer::PointsOnly,
+            kriging_cache: KrigingCache::default(),
             gps_connected: false,
             latest_gps: None,
             track_current_location: false,
@@ -388,12 +395,37 @@ impl MapScreen {
             }
         }
     }
+    /// Returns the active geostatistical surface overlay layer.
+    #[must_use]
+    pub const fn field_layer(&self) -> MapFieldLayer {
+        self.field_layer
+    }
+
+    /// Switches the geostatistical surface overlay layer and refreshes LUT auto-levels.
+    pub fn set_field_layer(&mut self, layer: MapFieldLayer) {
+        if self.field_layer != layer {
+            self.field_layer = layer;
+            self.recompute_auto_levels();
+        }
+    }
+
     fn recompute_auto_levels(&mut self) {
         let Some(track) = self.tracks.get(&self.selected_track) else {
             return;
         };
-        let Some(vals) = track.values_for(&self.selected_data_key) else {
-            return;
+        let vals_owned: Vec<f64>;
+        let vals: &[f64] = if self.field_layer != MapFieldLayer::PointsOnly
+            && let Some(grid) =
+                self.kriging_cache
+                    .get_or_fit(&self.selected_track, track, &self.selected_data_key)
+        {
+            vals_owned = layer_values(grid, self.field_layer).to_vec();
+            &vals_owned
+        } else {
+            let Some(v) = track.values_for(&self.selected_data_key) else {
+                return;
+            };
+            v
         };
         self.lut_state.set_data(vals, 48, false);
         if !self.auto_levels {
@@ -541,6 +573,18 @@ impl MapScreen {
                     action_export_geojson = true;
                     ui.close();
                 }
+                craft_ui_widgets::display::Divider::horizontal().show(ui);
+                for layer in MapFieldLayer::ALL {
+                    let variant = if self.field_layer == layer {
+                        Variant::PRIMARY
+                    } else {
+                        Variant::SECONDARY
+                    };
+                    if Button::new(layer.label()).variant(variant).show(ui).clicked() {
+                        self.set_field_layer(layer);
+                        ui.close();
+                    }
+                }
             });
 
             let (lon_str, lat_str) = self.hover_lat_lon.map_or_else(
@@ -617,7 +661,18 @@ impl MapScreen {
                             Map::new(tiles_ref, &mut screen.map_state, my_position)
                                 .zoom_with_ctrl(false);
                         if has_map {
+                            let field_layer = screen.field_layer;
                             let active_track = screen.tracks.get(&screen.selected_track);
+                            let kriging = if field_layer == MapFieldLayer::PointsOnly {
+                                None
+                            } else {
+                                active_track.and_then(|t| {
+                                    screen
+                                        .kriging_cache
+                                        .get_or_fit(&screen.selected_track, t, &screen.selected_data_key)
+                                        .map(|g| (g, field_layer))
+                                })
+                            };
                             let plugin = TrackOverlayPlugin {
                                 track: active_track,
                                 data_key: &screen.selected_data_key,
@@ -625,6 +680,7 @@ impl MapScreen {
                                 alpha: point_alpha,
                                 gps_pos,
                                 hover_out: &mut screen.hover_lat_lon,
+                                kriging,
                             };
                             map_widget = map_widget.with_plugin(plugin);
                         }

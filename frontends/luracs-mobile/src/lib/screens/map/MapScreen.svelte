@@ -22,13 +22,18 @@
     Share2,
     Trash2,
   } from '@lucide/svelte';
-  import { isTauriRuntime, type ExportModeDto } from '$lib/bridge';
+  import {
+    isTauriRuntime,
+    type ExportModeDto,
+    type SpatialKrigingGridDto,
+  } from '$lib/bridge';
   import { appStore, devicesStore, mapStore } from '$lib/stores';
   import { BottomSheet, type SheetSnap } from '$lib/ui';
   import OnlineMapSheet from './OnlineMapSheet.svelte';
   import TrackCallout from './TrackCallout.svelte';
   import {
     buildGpsGeoJson,
+    buildKrigingGeoJson,
     buildMapStyle,
     buildTrackGeoJson,
     collectTracks,
@@ -49,18 +54,21 @@
     type LutName,
     type NamedTrack,
     type NormalizedTrackPoint,
+    type SurfaceLayerMode,
     type TrackMetric,
   } from './mapUtils';
 
   const DEFAULT_CENTER: [number, number] = [12.5683, 55.6761];
   const DEFAULT_ZOOM = 13;
 
+  const SOURCE_KRIGING_GRID = 'luracs-kriging-grid';
   const SOURCE_TRACK_LINES = 'luracs-track-lines';
   const SOURCE_TRACK_POINTS = 'luracs-track-points';
   const SOURCE_SELECTED_POINT = 'luracs-selected-point';
   const SOURCE_GPS_ACCURACY = 'luracs-gps-accuracy';
   const SOURCE_GPS_PUCK = 'luracs-gps-puck';
 
+  const LAYER_KRIGING_FILL = 'luracs-kriging-fill-layer';
   const LAYER_TRACK_LINES = 'luracs-track-lines-layer';
   const LAYER_TRACK_POINTS = 'luracs-track-points-layer';
   const LAYER_SELECTED_POINT = 'luracs-selected-point-layer';
@@ -83,6 +91,8 @@
   let followGps = $state(false);
   let metric = $state<TrackMetric>('doseRate');
   let lut = $state<LutName>('inferno');
+  let surfaceMode = $state<SurfaceLayerMode>('points');
+  let krigingGrid = $state<SpatialKrigingGridDto | null>(null);
   let selectedPoint = $state<NormalizedTrackPoint | null>(null);
   let busyExport = $state(false);
   let busyImport = $state(false);
@@ -144,6 +154,14 @@
   const trackStats = $derived(computeTrackStats(tracks, metric));
 
   const trackGeoJson = $derived(buildTrackGeoJson(tracks, metric, lut, trackStats));
+
+  const krigingGeoJson = $derived(buildKrigingGeoJson(krigingGrid, surfaceMode, lut));
+
+  const activeScaleBounds = $derived.by((): [number, number] => {
+    if (krigingGrid && surfaceMode === 'krigingMean') return krigingGrid.meanRange;
+    if (krigingGrid && surfaceMode === 'krigingStderr') return krigingGrid.stderrRange;
+    return [trackStats.minMetric, trackStats.maxMetric];
+  });
 
   const gpsGeoJson = $derived(buildGpsGeoJson(latestFix, estimatedAccuracyM ?? 10));
 
@@ -226,10 +244,41 @@
         ? project(latestFix.latitude, latestFix.longitude)
         : null;
 
-    return { width, height, svgTracks, gpsPos };
+    const svgCells: { x: number; y: number; w: number; h: number; color: string }[] = [];
+    if (krigingGrid && surfaceMode !== 'points' && krigingGrid.rows >= 2 && krigingGrid.cols >= 2) {
+      const vals = surfaceMode === 'krigingStderr' ? krigingGrid.stderr : krigingGrid.mean;
+      const [lo, hi] =
+        surfaceMode === 'krigingStderr' ? krigingGrid.stderrRange : krigingGrid.meanRange;
+      const gSpan = Math.max(1e-9, hi - lo);
+      const halfDLat = (0.5 * (krigingGrid.latMax - krigingGrid.latMin)) / krigingGrid.rows;
+      const halfDLon = (0.5 * (krigingGrid.lonMax - krigingGrid.lonMin)) / krigingGrid.cols;
+      for (let r = 0; r < krigingGrid.rows; r++) {
+        for (let c = 0; c < krigingGrid.cols; c++) {
+          const v = vals[r * krigingGrid.cols + c];
+          if (!Number.isFinite(v)) continue;
+          const nw = project(krigingGrid.lats[r] + halfDLat, krigingGrid.lons[c] - halfDLon);
+          const se = project(krigingGrid.lats[r] - halfDLat, krigingGrid.lons[c] + halfDLon);
+          svgCells.push({
+            x: Math.min(nw.x, se.x),
+            y: Math.min(nw.y, se.y),
+            w: Math.max(1, Math.abs(se.x - nw.x)),
+            h: Math.max(1, Math.abs(se.y - nw.y)),
+            color: sampleLut(lut, (v - lo) / gSpan),
+          });
+        }
+      }
+    }
+
+    return { width, height, svgTracks, gpsPos, svgCells };
   });
 
   function ensureOverlayLayers(map: maplibregl.Map): void {
+    if (!map.getSource(SOURCE_KRIGING_GRID)) {
+      map.addSource(SOURCE_KRIGING_GRID, {
+        type: 'geojson',
+        data: krigingGeoJson,
+      });
+    }
     if (!map.getSource(SOURCE_TRACK_LINES)) {
       map.addSource(SOURCE_TRACK_LINES, {
         type: 'geojson',
@@ -258,6 +307,18 @@
       map.addSource(SOURCE_GPS_PUCK, {
         type: 'geojson',
         data: gpsGeoJson.point,
+      });
+    }
+
+    if (!map.getLayer(LAYER_KRIGING_FILL)) {
+      map.addLayer({
+        id: LAYER_KRIGING_FILL,
+        type: 'fill',
+        source: SOURCE_KRIGING_GRID,
+        paint: {
+          'fill-color': ['get', 'color'],
+          'fill-opacity': 0.44,
+        },
       });
     }
 
@@ -380,6 +441,7 @@
   function syncOverlaySources(): void {
     const map = mapInstance;
     if (!map || !styleReady) return;
+    (map.getSource(SOURCE_KRIGING_GRID) as GeoJSONSource | undefined)?.setData(krigingGeoJson);
     (map.getSource(SOURCE_TRACK_LINES) as GeoJSONSource | undefined)?.setData(trackGeoJson.lines);
     (map.getSource(SOURCE_TRACK_POINTS) as GeoJSONSource | undefined)?.setData(trackGeoJson.points);
     (map.getSource(SOURCE_SELECTED_POINT) as GeoJSONSource | undefined)?.setData(
@@ -785,9 +847,42 @@
     }
   });
 
+  let krigingReqSeq = 0;
+  $effect(() => {
+    const mode = surfaceMode;
+    const activeMetric = metric;
+    const allPts = tracks.flatMap((t) =>
+      t.points.map((pt) => ({
+        timestamp: pt.timestamp,
+        latitude: pt.latitude,
+        longitude: pt.longitude,
+        countRate: pt.countRate,
+        doseRate: pt.doseRate,
+      })),
+    );
+    if (mode === 'points' || allPts.length < 3) {
+      krigingGrid = null;
+      return;
+    }
+    const seq = ++krigingReqSeq;
+    void mapStore
+      .computeKriging(allPts, activeMetric)
+      .then((res) => {
+        if (seq === krigingReqSeq) {
+          krigingGrid = res;
+        }
+      })
+      .catch(() => {
+        if (seq === krigingReqSeq) {
+          krigingGrid = null;
+        }
+      });
+  });
+
   // Reactively push track, selected point, and GPS GeoJSON updates into MapLibre
   $effect(() => {
     // Establish reactive dependencies explicitly
+    void krigingGeoJson;
     void trackGeoJson;
     void gpsGeoJson;
     void selectedPoint;
@@ -839,6 +934,17 @@
             height={fallbackProjection.height}
             fill="url(#tactical-grid)"
           />
+
+          {#each fallbackProjection.svgCells as cell, idx (idx)}
+            <rect
+              x={cell.x}
+              y={cell.y}
+              width={cell.w}
+              height={cell.h}
+              fill={cell.color}
+              fill-opacity="0.42"
+            />
+          {/each}
 
           {#each fallbackProjection.svgTracks as track (track.id)}
             {#if track.polyline}
@@ -1095,17 +1201,45 @@
       <div class="num-mono mt-1 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
         <span>
           {metric === 'doseRate'
-            ? trackStats.minMetric.toFixed(2)
-            : trackStats.minMetric.toFixed(0)}
+            ? activeScaleBounds[0].toFixed(2)
+            : activeScaleBounds[0].toFixed(0)}
         </span>
         <span class="text-[var(--text)]/80">
-          {metric === 'doseRate' ? 'µSv/h' : 'cps'}
+          {surfaceMode === 'krigingStderr'
+            ? metric === 'doseRate'
+              ? '1σ µSv/h'
+              : '1σ cps'
+            : metric === 'doseRate'
+              ? 'µSv/h'
+              : 'cps'}
         </span>
         <span>
           {metric === 'doseRate'
-            ? trackStats.maxMetric.toFixed(2)
-            : trackStats.maxMetric.toFixed(0)}
+            ? activeScaleBounds[1].toFixed(2)
+            : activeScaleBounds[1].toFixed(0)}
         </span>
+      </div>
+      <div
+        class="mt-1.5 grid grid-cols-3 gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)]/70 p-0.5"
+        role="group"
+        aria-label="Geostatistical surface overlay"
+      >
+        {#each [
+          { value: 'points', label: 'Points' },
+          { value: 'krigingMean', label: 'Kriging' },
+          { value: 'krigingStderr', label: '1σ Uncert' },
+        ] as const as opt (opt.value)}
+          <button
+            type="button"
+            onclick={() => (surfaceMode = opt.value)}
+            class="min-h-[24px] rounded-md px-1 text-[10px] font-semibold transition-colors {surfaceMode ===
+            opt.value
+              ? 'bg-[var(--accent)] text-slate-950'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+          >
+            {opt.label}
+          </button>
+        {/each}
       </div>
     </div>
   </div>

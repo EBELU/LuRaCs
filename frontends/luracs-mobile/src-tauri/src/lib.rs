@@ -192,6 +192,7 @@ pub fn run() {
             commands::storage::probe_pmtiles_header,
             commands::storage::import_track_via_saf,
             commands::storage::export_track_geojson,
+            commands::storage::compute_track_kriging,
             // Tier 3: Energy Calibration, Settings, Logs & Docs
             commands::system::calc_energy_calibration,
             commands::system::apply_energy_calibration,

@@ -854,6 +854,23 @@ export interface MapTrackDto {
   geojson: JsonObject;
 }
 
+export interface SpatialKrigingGridDto {
+  rows: number;
+  cols: number;
+  latMin: number;
+  latMax: number;
+  lonMin: number;
+  lonMax: number;
+  lats: number[];
+  lons: number[];
+  mean: number[];
+  stderr: number[];
+  meanRange: [number, number];
+  stderrRange: [number, number];
+  lengthScaleM: number;
+  uniquePoints: number;
+}
+
 export interface CalibrationPointInputDto {
   measured: number;
   referenceKev: number;

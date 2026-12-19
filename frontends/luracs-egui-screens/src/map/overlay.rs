@@ -5,6 +5,9 @@ use eframe::egui::{self, Color32};
 use egui_histogram_lut::HistogramLutState;
 use walkers::{MapMemory, Plugin, Position, Projector, lat_lon};
 
+use luracs_core::SpatialKrigingGrid;
+
+use super::kriging::{MapFieldLayer, layer_values};
 use super::tracks::MapTrack;
 
 pub(super) struct TrackOverlayPlugin<'a> {
@@ -14,6 +17,7 @@ pub(super) struct TrackOverlayPlugin<'a> {
     pub(super) alpha: u8,
     pub(super) gps_pos: Option<Position>,
     pub(super) hover_out: &'a mut Option<(f64, f64)>,
+    pub(super) kriging: Option<(&'a SpatialKrigingGrid, MapFieldLayer)>,
 }
 
 impl Plugin for TrackOverlayPlugin<'_> {
@@ -27,10 +31,50 @@ impl Plugin for TrackOverlayPlugin<'_> {
         let rect = response.rect;
         let painter = ui.painter_at(rect);
 
-        if let Some(hp) = response.hover_pos() {
+        let hover_geo = response.hover_pos().map(|hp| {
             let pos = projector.unproject(hp.to_vec2());
             // NOTE: `walkers::Position` stores `(x = lon, y = lat)`, so swap to `(lat, lon)`.
-            *self.hover_out = Some((pos.y(), pos.x()));
+            let lat_lon_pair = (pos.y(), pos.x());
+            *self.hover_out = Some(lat_lon_pair);
+            lat_lon_pair
+        });
+
+        if let Some((grid, layer)) = self.kriging
+            && layer != MapFieldLayer::PointsOnly
+            && grid.rows >= 2
+            && grid.cols >= 2
+        {
+            let vals = layer_values(grid, layer);
+            let half_dlat = 0.5 * (grid.lat_max - grid.lat_min) / (grid.rows as f64);
+            let half_dlon = 0.5 * (grid.lon_max - grid.lon_min) / (grid.cols as f64);
+            let cell_alpha = ((u16::from(self.alpha) * 110) / 255).clamp(32, 145) as u8;
+
+            for (r, &lat_c) in grid.lats.iter().enumerate() {
+                for (c, &lon_c) in grid.lons.iter().enumerate() {
+                    let val = vals[r * grid.cols + c];
+                    if !val.is_finite() {
+                        continue;
+                    }
+                    let nw = projector
+                        .project(lat_lon(lat_c + half_dlat, lon_c - half_dlon))
+                        .to_pos2();
+                    let se = projector
+                        .project(lat_lon(lat_c - half_dlat, lon_c + half_dlon))
+                        .to_pos2();
+                    let cell_rect = egui::Rect::from_two_pos(nw, se).intersect(rect);
+                    if !cell_rect.is_positive() {
+                        continue;
+                    }
+                    let base = self.lut_state.map_value(val);
+                    let color = Color32::from_rgba_unmultiplied(
+                        base.r(),
+                        base.g(),
+                        base.b(),
+                        cell_alpha,
+                    );
+                    painter.rect_filled(cell_rect, 0.0, color);
+                }
+            }
         }
 
         let mut hovered_info: Option<(f64, f64)> = None;
@@ -86,6 +130,19 @@ impl Plugin for TrackOverlayPlugin<'_> {
             .show(|ui| {
                 ui.label(format!("TS: {dt_str}, Value: {val:.2}"));
             });
+        } else if let (Some((grid, layer)), Some((h_lat, h_lon))) = (self.kriging, hover_geo)
+            && layer != MapFieldLayer::PointsOnly
+            && let Some((mean, se)) = grid.sample_bilinear(h_lat, h_lon)
+        {
+            egui::Tooltip::always_open(
+                ui.ctx().clone(),
+                ui.layer_id(),
+                ui.make_persistent_id("map_kriging_tooltip"),
+                egui::PopupAnchor::Pointer,
+            )
+            .show(|ui| {
+                ui.label(format!("Kriging: {mean:.3} ± {se:.3} (1σ)"));
+            });
         }
 
         if let Some(gps) = self.gps_pos {
@@ -131,6 +188,7 @@ mod tests {
                 alpha: 200,
                 gps_pos: Some(center),
                 hover_out: &mut hover_out,
+                kriging: None,
             });
             plugin.run(ui, &response, &projector, &mem);
         });

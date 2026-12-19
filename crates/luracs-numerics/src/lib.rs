@@ -53,6 +53,7 @@ pub mod fitting;
 pub mod helpers;
 pub mod peak_detection;
 pub mod quantity;
+pub mod spatial_kriging;
 
 pub use rslmfit as fit;
 
@@ -72,6 +73,7 @@ pub use deconvolution::*;
 #[allow(unused_imports)]
 pub use filters::*;
 pub use fitting::*;
+pub use spatial_kriging::*;
 #[allow(unused_imports)]
 pub use peak_detection::median_filter as peak_median_filter;
 #[allow(unused_imports)]

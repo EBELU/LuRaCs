@@ -1474,6 +1474,68 @@ pub async fn export_track_geojson(
     .await
 }
 
+fn compute_kriging_sync(
+    points: &[TrackPointDto],
+    use_cps: bool,
+    rows: usize,
+    cols: usize,
+) -> Result<Option<crate::dto::SpatialKrigingGridDto>, String> {
+    let samples: Vec<luracs_core::SpatialSample> = points
+        .iter()
+        .filter_map(|pt| {
+            let val = if use_cps {
+                pt.count_rate.or(pt.dose_rate)
+            } else {
+                pt.dose_rate.or(pt.count_rate)
+            }?;
+            (pt.latitude.is_finite() && pt.longitude.is_finite() && val.is_finite()).then_some(
+                luracs_core::SpatialSample {
+                    lat: pt.latitude,
+                    lon: pt.longitude,
+                    value: val,
+                },
+            )
+        })
+        .collect();
+    if samples.len() < 3 {
+        return Ok(None);
+    }
+    let cfg = luracs_core::SpatialKrigingConfig {
+        grid_rows: rows.clamp(6, 96),
+        grid_cols: cols.clamp(6, 96),
+        ..Default::default()
+    };
+    match luracs_core::fit_spatial_kriging(&samples, &cfg) {
+        Ok(grid) => Ok(Some(grid.into())),
+        Err(luracs_core::SpatialKrigingError::NotEnoughPoints(_)) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Fits a 2D Universal Kriging (`rslmfit::gp`) surface and $1\sigma$ uncertainty grid to `points`.
+///
+/// Returns `Ok(None)` when fewer than 3 distinct georeferenced observations exist.
+///
+/// # Errors
+///
+/// Returns an error message if background task execution or GP factorization fails.
+#[tauri::command]
+pub async fn compute_track_kriging(
+    points: Vec<TrackPointDto>,
+    metric: Option<String>,
+    rows: Option<usize>,
+    cols: Option<usize>,
+) -> Result<Option<crate::dto::SpatialKrigingGridDto>, String> {
+    let use_cps = metric
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("cps") || m.eq_ignore_ascii_case("count_rate"));
+    let r = rows.unwrap_or(28);
+    let c = cols.unwrap_or(28);
+    tauri::async_runtime::spawn_blocking(move || compute_kriging_sync(&points, use_cps, r, c))
+        .await
+        .map_err(|e| format!("Kriging task failed: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1518,6 +1580,22 @@ mod tests {
         let rc_track = parse_track_file(&rctrk_path).unwrap();
         assert_eq!(rc_track.points.len(), 1);
         assert!((rc_track.points[0].longitude - 12.57).abs() < 1e-6);
+
+        let krig_pts: Vec<TrackPointDto> = (0..16)
+            .map(|i| TrackPointDto {
+                timestamp: 1_700_000_000.0 + f64::from(i),
+                latitude: (f64::from(i / 4)).mul_add(0.0003, 55.6761),
+                longitude: (f64::from(i % 4)).mul_add(0.0004, 12.5683),
+                count_rate: Some(25.0 + f64::from(i) * 3.0),
+                dose_rate: Some(0.08 + f64::from(i) * 0.015),
+                roi_counts: HashMap::new(),
+            })
+            .collect();
+        let grid = compute_kriging_sync(&krig_pts, false, 16, 16)
+            .unwrap()
+            .expect("Kriging grid");
+        assert_eq!(grid.mean.len(), 16 * 16);
+        assert_eq!(grid.stderr.len(), 16 * 16);
 
         drop(std::fs::remove_dir_all(&dir));
     }

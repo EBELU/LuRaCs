@@ -18,7 +18,7 @@ mod measure;
 pub mod plot;
 mod spectrogram;
 
-pub use map::MapScreen;
+pub use map::{MapFieldLayer, MapScreen};
 pub use measure::MeasureScreen;
 pub use plot::*;
 pub use spectrogram::*;
