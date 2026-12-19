@@ -487,6 +487,10 @@
       description: 'Default peak shape assigned to newly created ROIs.',
       options: [
         { value: 'Gaussian', label: 'Gaussian' },
+        { value: 'SkewedGaussian', label: 'Skewed Gaussian' },
+        { value: 'Voigt', label: 'Voigt' },
+        { value: 'CrystalBall', label: 'Crystal Ball' },
+        { value: 'Hypermet', label: 'Hypermet (HPGe)' },
         { value: 'None', label: 'None (Raw Counts)' },
       ],
       defaultValue: 'Gaussian',

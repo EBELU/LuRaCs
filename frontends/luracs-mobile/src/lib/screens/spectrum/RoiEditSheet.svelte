@@ -20,7 +20,9 @@
   let alias = $state('');
   let xLow = $state(0);
   let xHigh = $state(100);
-  let fitType = $state<'Gaussian' | 'SkewedGaussian' | 'None'>('Gaussian');
+  let fitType = $state<
+    'Gaussian' | 'SkewedGaussian' | 'Voigt' | 'CrystalBall' | 'Hypermet' | 'None'
+  >('Gaussian');
   let bkgType = $state<'Linear' | 'Quadratic' | 'Stepped' | 'None'>('Linear');
   let bkgEstChannels = $state(3);
   let merge = $state(true);
@@ -49,7 +51,13 @@
           ? 'None'
           : ft === 'skewedgaussian' || ft === 'bortel'
             ? 'SkewedGaussian'
-            : 'Gaussian';
+            : ft === 'voigt'
+              ? 'Voigt'
+              : ft === 'crystalball' || ft === 'crystal_ball'
+                ? 'CrystalBall'
+                : ft === 'hypermet' || ft === 'hpge'
+                  ? 'Hypermet'
+                  : 'Gaussian';
       const b = roi.bkgType.toLowerCase();
       bkgType =
         b === 'quadratic' || b === 'quad'
@@ -321,6 +329,9 @@
           {#each [
             { value: 'Gaussian', label: 'Gaussian' },
             { value: 'SkewedGaussian', label: 'Skewed' },
+            { value: 'Voigt', label: 'Voigt' },
+            { value: 'CrystalBall', label: 'Crystal Ball' },
+            { value: 'Hypermet', label: 'Hypermet' },
             { value: 'None', label: 'None' },
           ] as const as model (model.value)}
             <button

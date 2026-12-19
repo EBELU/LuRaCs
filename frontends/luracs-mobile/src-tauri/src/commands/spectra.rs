@@ -456,6 +456,7 @@ fn parse_fit_type(raw: Option<&str>) -> Result<Option<FitType>, String> {
         }
         Some("voigt") => Ok(Some(FitType::Voigt)),
         Some("crystalball") | Some("crystal_ball") | Some("cb") => Ok(Some(FitType::CrystalBall)),
+        Some("hypermet") | Some("hpge") => Ok(Some(FitType::Hypermet)),
         Some("none") => Ok(Some(FitType::None)),
         Some(other) => Err(format!("unknown ROI fitType: {other}")),
     }
@@ -1412,6 +1413,8 @@ mod tests {
 
         let (lo, hi) = snap_peak_bounds(&spec, 665.0).expect("snap near 660 keV peak");
         assert!(lo < 660.0 && hi > 660.0);
+        assert_eq!(parse_fit_type(Some("hypermet")).unwrap(), Some(FitType::Hypermet));
+        assert_eq!(parse_fit_type(Some("hpge")).unwrap(), Some(FitType::Hypermet));
     }
 
     #[test]
