@@ -13,10 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nalgebra::{DMatrix, DVector};
-use rslmfit::models::{Bortel, CrystalBall, ErfcStep, Gaussian, Polynomial, Quadratic, Voigt};
+use rslmfit::models::{
+    Bortel, CrystalBall, ErfcStep, Gaussian, Hypermet, Polynomial, Quadratic, Voigt,
+};
 use rslmfit::{
-    CallbackAction, Component, EvalScratch, FitReport, Model, Objective, Parameters, PoissonFisher,
-    Prior, TerminationReason, Tie, Trf, TrustRegionLm, Weights,
+    CallbackAction, Component, EvalScratch, FitBuilder, FitReport, GaussOrder, Model, Objective,
+    Parameters, PoissonFisher, Prior, TerminationReason, Tie, Trf, TrustRegionLm, Weights,
 };
 use thiserror::Error;
 
@@ -98,6 +100,10 @@ pub struct PeakFitOptions {
     /// Optional Gaussian MAP prior `(mean_sigma, prior_std)` anchoring peak `sigma`
     /// (e.g., from a detector resolution calibration curve) for low-count or blended peaks.
     pub sigma_prior: Option<(f64, f64)>,
+    /// Evaluate finite-bin-width Gauss–Legendre averages `(1 / dx) * int_{e_lo}^{e_hi} f(x) dx`
+    /// (Baker & Cousins 1984) instead of bin-center point values, eliminating Sheppard's
+    /// `dx^2 / 12` width inflation on narrow photopeaks (`sigma <= 1.5 * dx`).
+    pub integrate_bins: bool,
 }
 
 enum PeakHandle {
@@ -105,6 +111,7 @@ enum PeakHandle {
     Bortel(Bortel),
     Voigt(Voigt),
     CrystalBall(CrystalBall),
+    Hypermet(Hypermet),
 }
 
 /// Converged ROI peak-fit results returned by [`fit_roi_peaks`].
@@ -114,7 +121,7 @@ pub struct RoiFitOutcome {
     pub fits: Vec<Fit>,
     /// Indicates whether the nonlinear solver converged to a physically valid solution.
     pub converged: bool,
-    /// Per-iteration objective cost history recorded by `TrustRegionLm` (empty for other solvers).
+    /// Per-iteration objective cost history recorded across `TrustRegionLm`, `Trf`, and `PoissonFisher`.
     pub cost_history: Vec<f64>,
 }
 
@@ -240,6 +247,20 @@ fn evaluate_fitted_peaks(
                 n: peak_slice[4],
                 n_err: errs[4],
             },
+            FitType::Hypermet => PeakShape::Hypermet {
+                area: peak_slice[0],
+                area_err: errs[0],
+                center: peak_slice[1],
+                center_err: errs[1],
+                sigma: peak_slice[2],
+                sigma_err: errs[2],
+                tail_fraction: peak_slice[3],
+                tail_fraction_err: errs[3],
+                tau: peak_slice[4],
+                tau_err: errs[4],
+                step_amplitude: peak_slice[5],
+                step_amplitude_err: errs[5],
+            },
             FitType::Gaussian | FitType::None => PeakShape::Gaussian {
                 amplitude: peak_slice[0],
                 amplitude_err: errs[0],
@@ -250,7 +271,22 @@ fn evaluate_fitted_peaks(
             },
         };
 
-        let g_arr = peak.eval(x_region);
+        // For Hypermet, evaluate net photopeak sum excluding the non-integrable Compton step!
+        let g_arr = if fit_type == FitType::Hypermet {
+            let mut net_buf = vec![0.0; x_region.len()];
+            let net_params = [
+                peak_slice[0],
+                peak_slice[1],
+                peak_slice[2],
+                peak_slice[3],
+                peak_slice[4],
+                0.0,
+            ];
+            Hypermet::new("hm_").eval_into(x_region, &net_params, &mut net_buf);
+            net_buf
+        } else {
+            peak.eval(x_region)
+        };
         let peak_area: f64 = g_arr.iter().sum();
 
         // Gradient of peak_area = sum(g_arr) w.r.t. peak_slice
@@ -297,6 +333,25 @@ fn evaluate_fitted_peaks(
                 for k in 0..5 {
                     grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
                 }
+            }
+            FitType::Hypermet => {
+                let mut vals_buf = vec![0.0; x_region.len()];
+                let mut jac_buf = vec![0.0; x_region.len() * 6];
+                let net_params = [
+                    peak_slice[0],
+                    peak_slice[1],
+                    peak_slice[2],
+                    peak_slice[3],
+                    peak_slice[4],
+                    0.0,
+                ];
+                let hm = Hypermet::new("hm_");
+                hm.eval_and_jacobian_into(x_region, &net_params, &mut vals_buf, &mut jac_buf);
+                let m = x_region.len();
+                for k in 0..5 {
+                    grad[k] = jac_buf[k * m..(k + 1) * m].iter().sum();
+                }
+                grad[5] = 0.0;
             }
         }
 
@@ -569,6 +624,7 @@ pub fn fit_roi_peaks_cancellable(
     let peak_arity = match opts.fit_type {
         FitType::SkewedGaussian | FitType::Voigt => 4,
         FitType::CrystalBall => 5,
+        FitType::Hypermet => 6,
         FitType::Gaussian | FitType::None => 3,
     };
     let continuum_dof = match opts.bkg_type {
@@ -578,6 +634,7 @@ pub fn fit_roi_peaks_cancellable(
     };
     let use_joint_continuum = (opts.continuum_mode == ContinuumMode::Joint
         || opts.bkg_type == BkgType::Stepped
+        || opts.fit_type == FitType::Hypermet
         || opts.weighting == RoiWeighting::PoissonCash)
         && opts.bkg_type != BkgType::None
         && x_region.len() > n_peaks * peak_arity + continuum_dof + 1;
@@ -588,7 +645,9 @@ pub fn fit_roi_peaks_cancellable(
         &y_net_region
     };
 
-    let pg_bg = if opts.weighting == RoiWeighting::PoissonCash
+    // Exact Wachter–Cash (1979) On/Off Poisson profile likelihood (`Objective::PoissonWStat`)
+    // when raw Poisson foreground and background count spectra with positive live times are present.
+    let wstat_bg = if opts.weighting == RoiWeighting::PoissonCash
         && (use_joint_continuum || opts.bkg_type == BkgType::None)
     {
         match (bg_y_axis, bg_live_time) {
@@ -598,13 +657,8 @@ pub fn fit_roi_peaks_cancellable(
                 if fg_reg.iter().all(|&v| v.is_finite() && v >= 0.0)
                     && bg_reg.iter().all(|&v| v.is_finite() && v >= 0.0)
                 {
-                    let scale = fg_live_time / bg_lt;
-                    let bg_scaled: Vec<f64> = bg_reg.iter().map(|&b| scale * b).collect();
-                    let bg_sigma: Vec<f64> = bg_reg
-                        .iter()
-                        .map(|&b| (scale * b.max(1.0).sqrt()).max(1e-6))
-                        .collect();
-                    Some((fg_reg, bg_scaled, bg_sigma))
+                    let exposure_ratio = fg_live_time / bg_lt;
+                    Some((fg_reg, bg_reg.to_vec(), exposure_ratio))
                 } else {
                     None
                 }
@@ -615,7 +669,7 @@ pub fn fit_roi_peaks_cancellable(
         None
     };
 
-    let use_cash = pg_bg.is_none()
+    let use_cash = wstat_bg.is_none()
         && opts.weighting == RoiWeighting::PoissonCash
         && (use_joint_continuum || opts.bkg_type == BkgType::None)
         && y_fit_target.iter().all(|&v| v.is_finite() && v >= 0.0);
@@ -638,15 +692,18 @@ pub fn fit_roi_peaks_cancellable(
         },
         n_peaks,
         x_mid,
+        opts.integrate_bins.then_some(dx_reg),
     );
 
     let seed_pivoted = flank_coeffs
         .as_deref()
         .map(|c| descending_to_pivoted(c, x_mid));
 
-    let require_positive_continuum = use_cash || pg_bg.is_some();
+    let require_positive_continuum = use_cash || wstat_bg.is_some();
 
     let primary_params = fit_spec.make_params(
+        &x_region,
+        &y_gross_region,
         &guesses,
         &active_bounds,
         seed_pivoted.as_deref(),
@@ -682,15 +739,36 @@ pub fn fit_roi_peaks_cancellable(
             .collect()
     };
 
+    fn attach_cancel_and_history<'a>(
+        mut b: FitBuilder<'a, f64>,
+        cancel: &Option<Arc<AtomicBool>>,
+    ) -> FitBuilder<'a, f64> {
+        b = b.record_history(true);
+        if let Some(flag) = cancel {
+            let flag_cb = Arc::clone(flag);
+            b = b.callback(move |_| {
+                if flag_cb.load(Ordering::Relaxed) {
+                    CallbackAction::Stop
+                } else {
+                    CallbackAction::Continue
+                }
+            });
+        }
+        b
+    }
+
     let run_wls =
         |params: &Parameters, use_trf: bool, priors: &[Prior]| -> rslmfit::Result<FitReport<f64>> {
-            let builder = fit_spec
-                .model
-                .fit(params, &x_region, y_fit_target)
-                .weights(weights.clone())
-                .priors(priors.to_vec())
-                .scale_covar(opts.scale_covar_chi2);
-            if use_trf {
+            let builder = attach_cancel_and_history(
+                fit_spec
+                    .model
+                    .fit(params, &x_region, y_fit_target)
+                    .weights(weights.clone())
+                    .priors(priors.to_vec())
+                    .scale_covar(opts.scale_covar_chi2),
+                &cancel,
+            );
+            if use_trf || opts.fit_type == FitType::Hypermet {
                 builder
                     .solver(
                         Trf::default()
@@ -699,48 +777,58 @@ pub fn fit_roi_peaks_cancellable(
                     )
                     .run()
             } else {
-                let mut lm = TrustRegionLm::default()
-                    .with_max_iter(max_iter)
-                    .with_tolerances(tol, tol, tol)
-                    .with_record_history(true);
-                if let Some(ref flag) = cancel {
-                    let flag_cb = Arc::clone(flag);
-                    lm = lm.with_callback(move |_| {
-                        if flag_cb.load(Ordering::Relaxed) {
-                            CallbackAction::Stop
-                        } else {
-                            CallbackAction::Continue
-                        }
-                    });
-                }
-                builder.solver(lm).run()
+                builder
+                    .solver(
+                        TrustRegionLm::default()
+                            .with_max_iter(max_iter)
+                            .with_tolerances(tol, tol, tol),
+                    )
+                    .run()
             }
         };
 
     let run_solver = |params: &Parameters, use_trf: bool| -> rslmfit::Result<FitReport<f64>> {
         let priors = make_priors(use_trf);
-        if let Some((fg_reg, ref bg_scaled, ref bg_sigma)) = pg_bg {
-            fit_spec
-                .model
-                .fit(params, &x_region, fg_reg)
-                .objective(Objective::PoissonGaussianBg {
-                    bg: bg_scaled.clone(),
-                    bg_sigma: bg_sigma.clone(),
-                })
-                .priors(priors.clone())
-                .solver(
-                    Trf::default()
-                        .with_max_iter(max_iter)
-                        .with_tolerances(tol, tol, tol),
-                )
-                .run()
-                .or_else(|_| run_wls(params, use_trf, &priors))
+        if let Some((fg_reg, ref bg_counts, exposure_ratio)) = wstat_bg {
+            let builder = attach_cancel_and_history(
+                fit_spec
+                    .model
+                    .fit(params, &x_region, fg_reg)
+                    .objective(Objective::PoissonWStat {
+                        bg_counts: bg_counts.clone(),
+                        exposure_ratio,
+                    })
+                    .priors(priors.clone()),
+                &cancel,
+            );
+            let res = if use_trf {
+                builder
+                    .solver(
+                        Trf::default()
+                            .with_max_iter(max_iter)
+                            .with_tolerances(tol, tol, tol),
+                    )
+                    .run()
+            } else {
+                builder
+                    .solver(
+                        PoissonFisher::default()
+                            .with_max_iter(max_iter)
+                            .with_tolerances(tol, tol, tol),
+                    )
+                    .run()
+            };
+            res.or_else(|_| run_wls(params, use_trf, &priors))
         } else if use_cash {
-            fit_spec
-                .model
-                .fit(params, &x_region, y_fit_target)
-                .objective(Objective::PoissonCash)
-                .priors(priors.clone())
+            let builder = attach_cancel_and_history(
+                fit_spec
+                    .model
+                    .fit(params, &x_region, y_fit_target)
+                    .objective(Objective::PoissonCash)
+                    .priors(priors.clone()),
+                &cancel,
+            );
+            builder
                 .solver(
                     PoissonFisher::default()
                         .with_max_iter(max_iter)
@@ -776,6 +864,8 @@ pub fn fit_roi_peaks_cancellable(
             // NOTE: Retry with Coleman–Li reflective box bounds (`Trf`) and a shared
             // sigma across multiplet peaks to prevent width collapse or centroid drift.
             let retry_params = fit_spec.make_params(
+                &x_region,
+                &y_gross_region,
                 &guesses,
                 &active_bounds,
                 seed_pivoted.as_deref(),
@@ -816,7 +906,14 @@ pub fn fit_roi_peaks_cancellable(
         .filter(|p| p.is_finite())
         .or(report.p_value);
 
-    let diag = report.diagnostics(&x_region, y_fit_target, &weights).ok();
+    let diag_y: &[f64] = if matches!(report.objective(), Objective::PoissonWStat { .. }) {
+        wstat_bg
+            .as_ref()
+            .map_or(y_fit_target, |(fg_reg, _, _)| *fg_reg)
+    } else {
+        y_fit_target
+    };
+    let diag = report.diagnostics(&x_region, diag_y, &weights).ok();
 
     let quality = FitQuality {
         reduced_chisq: report.reduced_chisq,
@@ -860,7 +957,25 @@ pub fn fit_roi_peaks_cancellable(
                     None,
                 )
             }
-            PeakHandle::Gaussian(_) | PeakHandle::CrystalBall(_) => (None, None, None, None),
+            PeakHandle::CrystalBall(cb) => {
+                let fwhm = report.derived(cb.fwhm()).ok();
+                (
+                    fwhm.map(|d| d.value).filter(|x| x.is_finite() && *x > 0.0),
+                    fwhm.map(|d| d.stderr).filter(|x| x.is_finite() && *x >= 0.0),
+                    None,
+                    None,
+                )
+            }
+            PeakHandle::Hypermet(hm) => {
+                let fwhm = report.derived(hm.fwhm()).ok();
+                (
+                    fwhm.map(|d| d.value).filter(|x| x.is_finite() && *x > 0.0),
+                    fwhm.map(|d| d.stderr).filter(|x| x.is_finite() && *x >= 0.0),
+                    None,
+                    None,
+                )
+            }
+            PeakHandle::Gaussian(_) => (None, None, None, None),
         })
         .collect();
 
@@ -1234,7 +1349,13 @@ fn validate_report(
 }
 
 impl ComposedRoiModel {
-    fn build(fit_type: FitType, bkg_type: BkgType, n_peaks: usize, x_mid: f64) -> Self {
+    fn build(
+        fit_type: FitType,
+        bkg_type: BkgType,
+        n_peaks: usize,
+        x_mid: f64,
+        bin_width: Option<f64>,
+    ) -> Self {
         let mut peaks = Vec::with_capacity(n_peaks);
         let mut model: Option<Model<f64>> = None;
 
@@ -1255,6 +1376,11 @@ impl ComposedRoiModel {
                     let cb = CrystalBall::new(prefix);
                     let m = Model::from(cb.clone());
                     (PeakHandle::CrystalBall(cb), m)
+                }
+                FitType::Hypermet => {
+                    let hm = Hypermet::new(prefix);
+                    let m = Model::from(hm.clone());
+                    (PeakHandle::Hypermet(hm), m)
                 }
                 FitType::Gaussian | FitType::None => {
                     let g = Gaussian::new(prefix);
@@ -1290,6 +1416,17 @@ impl ComposedRoiModel {
                 ContinuumHandle::Stepped(lin, step)
             }
         };
+
+        // Optional Baker & Cousins (1984) finite-bin-width Gauss-Legendre averaging:
+        // (1 / dx) * int_{x_i - dx/2}^{x_i + dx/2} f(x) dx preserves counts-per-bin units while
+        // eliminating Sheppard's dx^2 / 12 width inflation on narrow peaks.
+        if let Some(dx) = bin_width
+            && dx.is_finite()
+            && dx > 0.0
+            && let Ok(integrated) = model.clone().integrate_bins(dx, GaussOrder::Five)
+        {
+            model = integrated;
+        }
 
         Self {
             model,
@@ -1330,8 +1467,11 @@ impl ComposedRoiModel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn make_params(
         &self,
+        x_region: &[f64],
+        y_gross_region: &[f64],
         guesses: &[(f64, f64, f64)],
         active_bounds: &[(f64, f64)],
         seed_pivoted: Option<&[f64]>,
@@ -1360,6 +1500,17 @@ impl ComposedRoiModel {
         };
 
         let first_sigma_name = self.peaks[0].sigma_name();
+        let is_hypermet = matches!(self.peaks.first(), Some(PeakHandle::Hypermet(_)));
+        let region_lo_all = active_bounds
+            .iter()
+            .fold(f64::INFINITY, |acc, &(l, _)| acc.min(l));
+        let region_hi_all = active_bounds
+            .iter()
+            .fold(f64::NEG_INFINITY, |acc, &(_, u)| acc.max(u));
+        let full_span = (region_hi_all - region_lo_all).max(dx_reg);
+        let flank_step_est = seed_pivoted
+            .and_then(|s| s.get(1).copied())
+            .map_or(0.0, |c1| (-c1 * full_span).max(0.0));
 
         for (i, ((handle, &(a0, mu0, s0)), &(lo, hi))) in self
             .peaks
@@ -1556,14 +1707,126 @@ impl ComposedRoiModel {
                             .map_err(|_| FitError::InvalidInitialParams)?;
                     }
                 }
+                PeakHandle::Hypermet(hm) => {
+                    let pk_lo = searchsorted_left(x_region, lo);
+                    let pk_hi = searchsorted_left(x_region, hi);
+                    let tau_hi = (0.5 * span).max(4.0 * dx_reg);
+                    let (mut area0, mut s_init, mut tau0, mut step0) = (
+                        (a0 * (0.35 * s0).max(0.5 * dx_reg) * SQRT_2PI).max(1e-8),
+                        (0.35 * s0).max(0.5 * dx_reg),
+                        (0.25 * s0).max(0.2 * dx_reg),
+                        if i == 0 && flank_step_est > 0.0 {
+                            flank_step_est / (self.peaks.len() as f64)
+                        } else {
+                            (0.02 * a0).max(0.0)
+                        },
+                    );
+                    if pk_hi.saturating_sub(pk_lo) >= 5 {
+                        hm.guess(
+                            &x_region[pk_lo..pk_hi],
+                            &y_gross_region[pk_lo..pk_hi],
+                            &mut params,
+                        );
+                        if let Some(v) = params.get(hm.area()).map(|e| e.value)
+                            && v.is_finite()
+                            && v > 1e-8
+                        {
+                            area0 = v;
+                        }
+                        if let Some(v) = params.get(hm.sigma()).map(|e| e.value)
+                            && v.is_finite()
+                            && v > 0.0
+                        {
+                            s_init = v.clamp(0.25 * dx_reg, sigma_cap);
+                        }
+                        if let Some(v) = params.get(hm.tau()).map(|e| e.value)
+                            && v.is_finite()
+                            && v > 0.0
+                        {
+                            tau0 = v.clamp(0.05 * dx_reg, 0.9 * tau_hi);
+                        }
+                        if let Some(v) = params.get(hm.step_amplitude()).map(|e| e.value)
+                            && v.is_finite()
+                            && v >= 0.0
+                        {
+                            step0 = v / (self.peaks.len() as f64);
+                        }
+                    }
+                    if bounded_shared_sigma {
+                        let mu_lo = 0.08f64.mul_add(span, lo);
+                        let mu_hi = (-0.08f64).mul_add(span, hi);
+                        params
+                            .set(hm.area(), area0)
+                            .and_then(|p| p.min(1e-12))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.center(), mu0.clamp(mu_lo, mu_hi))
+                            .and_then(|p| p.bounds(mu_lo, mu_hi))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        if i == 0 {
+                            params
+                                .set(hm.sigma(), shared_s0)
+                                .and_then(|p| p.bounds(sigma_floor, sigma_cap))
+                                .map_err(|_| FitError::InvalidInitialParams)?;
+                        } else {
+                            params
+                                .tie(hm.sigma(), Tie::alias(first_sigma_name.as_str()))
+                                .map_err(|_| FitError::InvalidInitialParams)?;
+                        }
+                        params
+                            .set(hm.tail_fraction(), 0.15)
+                            .and_then(|p| p.bounds(0.0, 0.85))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.tau(), tau0.min(0.9 * tau_hi))
+                            .and_then(|p| p.bounds(0.05 * dx_reg, tau_hi))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.step_amplitude(), step0)
+                            .and_then(|p| p.bounds(0.0, 2.0 * a0.max(1.0)))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                    } else {
+                        params
+                            .set(hm.area(), area0)
+                            .and_then(|p| p.min(1e-12))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.center(), mu0)
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.sigma(), s_init.max(0.25 * dx_reg))
+                            .and_then(|p| p.min(0.25 * dx_reg))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.tail_fraction(), 0.15)
+                            .and_then(|p| p.bounds(0.0, 0.85))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.tau(), tau0.min(0.9 * tau_hi))
+                            .and_then(|p| p.bounds(0.05 * dx_reg, tau_hi))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                        params
+                            .set(hm.step_amplitude(), step0)
+                            .and_then(|p| p.min(0.0))
+                            .map_err(|_| FitError::InvalidInitialParams)?;
+                    }
+                }
             }
         }
 
         match &self.continuum {
             ContinuumHandle::None => {}
             ContinuumHandle::Linear(lin) => {
-                let c0 = seed_pivoted.and_then(|s| s.first().copied()).unwrap_or(0.0);
-                let c1 = seed_pivoted.and_then(|s| s.get(1).copied()).unwrap_or(0.0);
+                let raw_c0 = seed_pivoted.and_then(|s| s.first().copied()).unwrap_or(0.0);
+                let raw_c1 = seed_pivoted.and_then(|s| s.get(1).copied()).unwrap_or(0.0);
+                // When Hypermet carries its own low-energy Compton step, anchor the initial
+                // linear continuum at the high-energy (right) flank with zero initial slope
+                // so the linear slope does not steal the Compton step height.
+                let (c0, c1) = if is_hypermet && raw_c1 < 0.0 {
+                    ((0.5 * full_span).mul_add(raw_c1, raw_c0), 0.0)
+                } else {
+                    (raw_c0, raw_c1)
+                };
                 if require_positive_continuum {
                     // INVARIANT: Poisson Cash / PG-stat log-likelihood requires strictly
                     // positive model predictions at every ROI bin; clamping `|c1| <= 0.95 * c0 / half_span`
@@ -1651,6 +1914,7 @@ impl Default for PeakFitOptions {
             max_iter: FIT_MAX_ITERATIONS,
             tolerance: DEFAULT_FIT_TOLERANCE,
             sigma_prior: None,
+            integrate_bins: false,
         }
     }
 }
@@ -1662,6 +1926,7 @@ impl PeakHandle {
             Self::Bortel(b) => b.center().as_str().to_owned(),
             Self::Voigt(v) => v.center().as_str().to_owned(),
             Self::CrystalBall(cb) => cb.center().as_str().to_owned(),
+            Self::Hypermet(hm) => hm.center().as_str().to_owned(),
         }
     }
 
@@ -1691,6 +1956,14 @@ impl PeakHandle {
                 cb.alpha().as_str().to_owned(),
                 cb.n().as_str().to_owned(),
             ],
+            Self::Hypermet(hm) => vec![
+                hm.area().as_str().to_owned(),
+                hm.center().as_str().to_owned(),
+                hm.sigma().as_str().to_owned(),
+                hm.tail_fraction().as_str().to_owned(),
+                hm.tau().as_str().to_owned(),
+                hm.step_amplitude().as_str().to_owned(),
+            ],
         }
     }
 
@@ -1700,6 +1973,7 @@ impl PeakHandle {
             Self::Bortel(b) => b.sigma().as_str().to_owned(),
             Self::Voigt(v) => v.sigma().as_str().to_owned(),
             Self::CrystalBall(cb) => cb.sigma().as_str().to_owned(),
+            Self::Hypermet(hm) => hm.sigma().as_str().to_owned(),
         }
     }
 }
@@ -2571,6 +2845,7 @@ mod tests {
             let fit = &out.fits[0];
             assert!((fit.mu() - 662.0).abs() < 0.05);
             assert!((fit.sigma() - 2.5).abs() < 0.05);
+            assert!(fit.quality.derived_fwhm.is_some());
         }
 
         // 4. Cooperative cancellation returns FitError::Cancelled
@@ -2593,6 +2868,136 @@ mod tests {
             )
             .unwrap_err();
             assert!(matches!(err, FitError::Cancelled));
+        }
+    }
+
+    #[test]
+    fn test_rslmfit_04_hypermet_wstat_on_off_and_finite_bin_integration() {
+        let x: Vec<f64> = (0..180).map(|i| (i as f64).mul_add(0.6, 610.0)).collect();
+
+        // 1. Phillips-Marlow Hypermet HPGe photopeak fit (net photopeak area excludes Compton step)
+        {
+            let mut y = vec![0.0; x.len()];
+            let true_area = 2_400.0_f64;
+            Hypermet::new("hm_").eval_into(
+                &x,
+                &[true_area, 661.7, 1.8, 0.18, 2.6, 14.0],
+                &mut y,
+            );
+            for yi in &mut y {
+                *yi += 25.0;
+            }
+            let out = fit_roi_peaks(&req(
+                &x,
+                &y,
+                1.0,
+                None,
+                &[(630.0, 695.0)],
+                PeakFitOptions {
+                    fit_type: FitType::Hypermet,
+                    bkg_type: BkgType::Linear,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+            let fit = &out.fits[0];
+            assert!((fit.mu() - 661.7).abs() < 0.05);
+            assert!((fit.sigma() - 1.8).abs() < 0.05);
+            assert!(
+                (fit.a() - true_area).abs() < 0.03 * true_area,
+                "got peak={:?}, continuum={:?}",
+                fit.peak,
+                fit.continuum
+            );
+            assert!(fit.quality.derived_fwhm.is_some());
+            assert!(!out.cost_history.is_empty());
+        }
+
+        // 2. Wachter-Cash PoissonWStat On/Off low-count background-profiled fit + cost_history
+        {
+            // Foreground exposure 100 s, background exposure 500 s (exposure_ratio = 0.2).
+            // True background rate creates 10 counts per bin in 500 s (2 counts in 100 s, with 0-count bins).
+            let bg_counts: Vec<f64> = (0..x.len())
+                .map(|i| if i % 7 == 0 { 0.0 } else { 10.0 })
+                .collect();
+            let fg_counts: Vec<f64> = x
+                .iter()
+                .zip(bg_counts.iter())
+                .map(|(&xi, &bi)| {
+                    let sig = 35.0 * (-0.5 * ((xi - 661.7) / 2.1).powi(2)).exp();
+                    0.2f64.mul_add(bi, sig + 1.5).round()
+                })
+                .collect();
+            let out = fit_roi_peaks(&req(
+                &x,
+                &fg_counts,
+                100.0,
+                Some((&bg_counts, 500.0)),
+                &[(635.0, 690.0)],
+                PeakFitOptions {
+                    fit_type: FitType::Gaussian,
+                    weighting: RoiWeighting::PoissonCash,
+                    bkg_type: BkgType::Linear,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+            assert!((out.fits[0].mu() - 661.7).abs() < 0.15);
+            assert!(!out.cost_history.is_empty());
+        }
+
+        // 3. Baker-Cousins finite-bin integration eliminates Sheppard's dx^2 / 12 width inflation
+        {
+            // Coarse 1.0 keV bins with narrow true sigma = 0.85 keV
+            let x_coarse: Vec<f64> = (640..=684).map(f64::from).collect();
+            let true_sig = 0.85_f64;
+            let true_amp = 1_000.0_f64;
+            // Generate exact bin-averaged histogram counts via erf difference
+            let y_binned: Vec<f64> = x_coarse
+                .iter()
+                .map(|&xc| {
+                    let z_hi = (xc + 0.5 - 661.7) / (std::f64::consts::SQRT_2 * true_sig);
+                    let z_lo = (xc - 0.5 - 661.7) / (std::f64::consts::SQRT_2 * true_sig);
+                    let bin_avg = true_amp
+                        * 0.5
+                        * std::f64::consts::TAU.sqrt()
+                        * true_sig
+                        * (rslmfit::special::erf(z_hi) - rslmfit::special::erf(z_lo));
+                    bin_avg + 15.0
+                })
+                .collect();
+
+            let point_fit = fit_roi_peaks(&req(
+                &x_coarse,
+                &y_binned,
+                1.0,
+                None,
+                &[(645.0, 678.0)],
+                PeakFitOptions {
+                    integrate_bins: false,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+            let int_fit = fit_roi_peaks(&req(
+                &x_coarse,
+                &y_binned,
+                1.0,
+                None,
+                &[(645.0, 678.0)],
+                PeakFitOptions {
+                    integrate_bins: true,
+                    ..PeakFitOptions::default()
+                },
+            ))
+            .unwrap();
+
+            let err_point = (point_fit.fits[0].sigma() - true_sig).abs();
+            let err_int = (int_fit.fits[0].sigma() - true_sig).abs();
+            assert!(
+                err_int < 1e-4 && err_int < 0.02 * err_point,
+                "integrate_bins should eliminate Sheppard width inflation: int_err={err_int}, point_err={err_point}"
+            );
         }
     }
 }

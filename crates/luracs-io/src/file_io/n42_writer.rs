@@ -105,6 +105,7 @@ fn fit_type_str(t: FitType) -> String {
         FitType::SkewedGaussian => "SkewedGaussian".into(),
         FitType::Voigt => "Voigt".into(),
         FitType::CrystalBall => "CrystalBall".into(),
+        FitType::Hypermet => "Hypermet".into(),
         FitType::None => "None".into(),
     }
 }
@@ -870,6 +871,9 @@ mod tests {
     fn test_n42_writer_enum_helpers() {
         assert_eq!(fit_type_str(FitType::Gaussian), "Gaussian");
         assert_eq!(fit_type_str(FitType::SkewedGaussian), "SkewedGaussian");
+        assert_eq!(fit_type_str(FitType::Voigt), "Voigt");
+        assert_eq!(fit_type_str(FitType::CrystalBall), "CrystalBall");
+        assert_eq!(fit_type_str(FitType::Hypermet), "Hypermet");
         assert_eq!(fit_type_str(FitType::None), "None");
         assert_eq!(bkg_type_str(BkgType::None), "None");
         assert_eq!(bkg_type_str(BkgType::Linear), "Linear");

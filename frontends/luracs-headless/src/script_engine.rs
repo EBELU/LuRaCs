@@ -197,7 +197,7 @@ enum RoiCmd {
         hi: f64,
         #[arg(long)]
         alias: Option<String>,
-        /// Peak fit model (`gaussian`, `skewed`, `voigt`, `crystalball`, `none`).
+        /// Peak fit model (`gaussian`, `skewed`, `voigt`, `crystalball`, `hypermet`, `none`).
         #[arg(long)]
         fit: Option<String>,
     },
@@ -550,6 +550,7 @@ fn handle_roi(action: RoiCmd, out: &mut ScriptOutput) {
                     "crystalball" | "crystal_ball" | "cb" => {
                         Some(luracs_core::FitType::CrystalBall)
                     }
+                    "hypermet" | "hpge" => Some(luracs_core::FitType::Hypermet),
                     "none" => Some(luracs_core::FitType::None),
                     other => {
                         out.line(format!("Unknown ROI fit model '{other}'."));
@@ -1469,6 +1470,11 @@ mod tests {
             engine.complete("roi fit R", &core),
             vec!["roi fit ROI_0".to_string()]
         );
+        let hypermet_out = engine.eval("roi add 640 685 --fit hypermet", &core);
+        assert!(matches!(
+            hypermet_out.commands.as_slice(),
+            [AppCommand::AddAndFitRoi(spec)] if spec.fit_type == luracs_core::FitType::Hypermet
+        ));
 
         // exec script file
         let script_path = dir.join("test.luracs");

@@ -383,7 +383,8 @@ impl XmlParser {
                                     ..
                                 }
                                 | luracs_numerics::PeakShape::Voigt { center, sigma, .. }
-                                | luracs_numerics::PeakShape::CrystalBall { center, sigma, .. } => {
+                                | luracs_numerics::PeakShape::CrystalBall { center, sigma, .. }
+                                | luracs_numerics::PeakShape::Hypermet { center, sigma, .. } => {
                                     (center, sigma)
                                 }
                             };

@@ -52,7 +52,7 @@ flowchart TD
         CRAFT_CORE["craft-libs Core (craft-atomic · craft-naming · craft-zip · craft-csv · craft-xml · craft-settings · craft-keymap · craft-theme · craft-theme-store · craft-platform)"]
         CRAFT_UI["craft-libs UI (craft-behavior · craft-ui-contract/widgets/panels/patterns/shell · craft-dialogs · craft-menu · craft-color-ui · craft-theme-editor · craft-window · craft-quit)"]
         IRIDIUM["iridium (Nuclide & Emission DB)"]
-        RSLMFIT["rslmfit (Levenberg-Marquardt / ODR)"]
+        RSLMFIT["rslmfit 0.4 (LM / TRF / Poisson W-stat / ODR / REML P-splines)"]
         RSPLOT["rsplot + walkers (GPU Plots & Offline PMTiles Maps)"]
     end
 
@@ -183,8 +183,8 @@ flowchart LR
     subgraph MATH["Numerics & Physics (crates/luracs-numerics)"]
         FILT["Filters (Gaussian · Savitzky-Golay · Simple · Edge)"]
         PEAK["Peak Detection (Multiscale · Cash Solver · Doublets · Discriminator)"]
-        FIT["Fitting (Gaussian Fitter · Polyfit · rslmfit)"]
-        CAL["Calibration (Energy ODR · Resolution FWHM · Efficiency Physics Models)"]
+        FIT["Fitting (Gaussian / Bortel / Voigt / CrystalBall / Hypermet · Polyfit · rslmfit)"]
+        CAL["Calibration (Energy ODR · Resolution FWHM · REML P-Spline & Physics Efficiency)"]
         DECONV["Deconvolution (Richardson-Lucy · ML-EM · CSR Process Matrix)"]
     end
 

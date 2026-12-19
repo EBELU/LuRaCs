@@ -22,7 +22,7 @@ flowchart TD
 
     subgraph CAL["Calibration & Physics Models (calibration/)"]
         EN["energy.rs (calibrate_x_axis · CalibrationResult)"]
-        CF["curve_fitting.rs (fit_efficiency_curve · fit_resolution_curve · fit_efficiency_pspline · ConfidenceBand)"]
+        CF["curve_fitting.rs (fit_efficiency_curve · fit_resolution_curve · fit_efficiency_pspline · fit_efficiency_pspline_auto · ConfidenceBand)"]
         PM["physics_models.rs (EfficiencySignature · ResolutionSignature · EvalFn)"]
         EF["efficiency.rs (u_intrinsic_efficiency)"]
     end
@@ -45,7 +45,7 @@ flowchart TD
         HELP["helpers.rs (interp · polyval · median · searchsorted_left)"]
         QTY["quantity.rs (Quantity · Unit · Value · ricemath-uncertain)"]
         COMP["compression.rs (compress_spectrum · decompress_spectrum · base64 · zip_files)"]
-        RSLM["rslmfit (Levenberg-Marquardt & ODR solver)"]
+        RSLM["rslmfit 0.4 (LM / TRF / Poisson W-stat / ODR / REML P-splines)"]
     end
 
     PS --> SU --> MS --> RES

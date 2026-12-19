@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use luracs_core::{
     ConfidenceBand, IoManager, PSplineEfficiencyFit, SpectrumManager,
-    fit_efficiency_curve_with_band, fit_efficiency_pspline,
+    fit_efficiency_curve_with_band, fit_efficiency_pspline, fit_efficiency_pspline_auto,
 };
 use luracs_domain::CountField;
 use luracs_numerics::EfficiencySignature;
@@ -601,30 +601,34 @@ impl EfficiencyWindow {
             self.fit_uncerts.clear();
             self.robust_uncerts.clear();
             self.prediction_band = None;
-            let ps_res = fit_efficiency_pspline(
-                &self.energies,
-                &ydata,
-                self.weighted_fit.then_some(sigmas.as_slice()),
-                &xs,
-                10,
-                2.0,
-                0.95,
-            );
+            let sig_opt = self.weighted_fit.then_some(sigmas.as_slice());
+            let ps_res = fit_efficiency_pspline_auto(&self.energies, &ydata, sig_opt, &xs, 10, 0.95)
+                .or_else(|_| {
+                    fit_efficiency_pspline(&self.energies, &ydata, sig_opt, &xs, 10, 2.0, 0.95)
+                });
             match ps_res {
                 Ok(ps) => {
                     self.fit_band = ps.confidence_band.clone();
                     let edf = ps.effective_dof;
                     let chisq = ps.chisq;
+                    let lam_opt = ps.smoothing_lambda;
                     self.pspline_fit = Some(ps);
-                    self.set_status(
-                        StatusLevel::Info,
-                        format!(
+                    let msg = match lam_opt {
+                        Some(lam) => format!(
+                            "Fitted REML P-spline to {} points (chi2 = {:.4}, EDF = {:.2}, lambda = {:.3e}).",
+                            self.efficiencies.len(),
+                            chisq,
+                            edf,
+                            lam
+                        ),
+                        None => format!(
                             "Fitted P-spline to {} points (chi2 = {:.4}, EDF = {:.2}).",
                             self.efficiencies.len(),
                             chisq,
                             edf
                         ),
-                    );
+                    };
+                    self.set_status(StatusLevel::Info, msg);
                 }
                 Err(e) => {
                     self.pspline_fit = None;
@@ -1212,7 +1216,7 @@ impl EfficiencyWindow {
             Checkbox::new(Bind::bound(&mut self.use_pspline))
                 .label("P-Spline")
                 .tooltip(
-                    "Fit a penalized cubic B-spline in log-log space (captures sharp low-energy knees)",
+                    "Fit an automatically REML-smoothed penalized cubic B-spline in log-log space (captures sharp low-energy knees)",
                 )
                 .show(ui);
         });

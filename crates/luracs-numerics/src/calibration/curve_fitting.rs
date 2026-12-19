@@ -2,7 +2,7 @@
 //! powered by [`rslmfit`].
 
 use rslmfit::models::{BSpline, Exponential, LogPolynomial, PowerLaw};
-use rslmfit::{FitReport, Model, Prior, SandwichKind, TrustRegionLm, Weights};
+use rslmfit::{AutoSmoothConfig, FitReport, Model, Prior, SandwichKind, TrustRegionLm, Weights};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -101,6 +101,9 @@ pub struct PSplineEfficiencyFit {
     /// under smoothness regularization (strictly less than `coeffs.len()` when `smoothing_lambda > 0`).
     #[serde(default)]
     pub effective_dof: f64,
+    /// Active second-difference roughness penalty weight $\lambda \ge 0$ (fixed or REML-selected).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoothing_lambda: Option<f64>,
 }
 
 fn compute_band(
@@ -484,6 +487,146 @@ pub fn fit_efficiency_pspline(
         r_squared: rep.r_squared,
         dof: rep.dof,
         effective_dof: rep.effective_dof,
+        smoothing_lambda: Some(smoothing_lambda),
+    })
+}
+
+/// Fits a penalized cubic B-spline (P-spline) efficiency curve in log-log space with
+/// automatic Wood & Fasiolo (2017) Fellner–Schall Restricted Maximum Likelihood (`REML`)
+/// smoothing-parameter selection (`FitBuilder::fit_auto_smooth`).
+///
+/// Eliminates manual tuning of `smoothing_lambda` across detectors and source counts while
+/// supporting overparameterized (`n_basis >= energies_kev.len()`) knot grids.
+///
+/// # Errors
+///
+/// - Returns [`CalibrationFitError::LengthMismatch`] if `energies_kev`,
+///   `efficiencies`, or `efficiency_sigmas` (when `Some`) differ in length.
+/// - Returns [`CalibrationFitError::TooFewPoints`] if fewer than 4 points are provided.
+/// - Returns [`CalibrationFitError::InvalidData`] if any energy/efficiency is
+///   non-finite or non-positive, or if all energies are identical (`x_min >= x_max`).
+/// - Returns [`CalibrationFitError::Solver`] if B-spline construction, REML fitting,
+///   or evaluation fails.
+pub fn fit_efficiency_pspline_auto(
+    energies_kev: &[f64],
+    efficiencies: &[f64],
+    efficiency_sigmas: Option<&[f64]>,
+    eval_energies: &[f64],
+    n_basis: usize,
+    confidence: f64,
+) -> Result<PSplineEfficiencyFit, CalibrationFitError> {
+    let n = energies_kev.len();
+    if n != efficiencies.len() {
+        return Err(CalibrationFitError::LengthMismatch {
+            xs: n,
+            ys: efficiencies.len(),
+        });
+    }
+    if let Some(s) = efficiency_sigmas
+        && s.len() != n
+    {
+        return Err(CalibrationFitError::LengthMismatch { xs: n, ys: s.len() });
+    }
+    if n < 4 {
+        return Err(CalibrationFitError::TooFewPoints { needed: 4, got: n });
+    }
+    if energies_kev.iter().any(|v| !v.is_finite() || *v <= 0.0)
+        || efficiencies.iter().any(|v| !v.is_finite() || *v <= 0.0)
+        || eval_energies.iter().any(|v| !v.is_finite() || *v <= 0.0)
+    {
+        return Err(CalibrationFitError::InvalidData);
+    }
+
+    let ln_e: Vec<f64> = energies_kev.iter().map(|&e| e.ln()).collect();
+    let ln_eff: Vec<f64> = efficiencies.iter().map(|&y| y.ln()).collect();
+    let x_min = ln_e.iter().copied().fold(f64::INFINITY, f64::min);
+    let x_max = ln_e.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if x_min >= x_max {
+        return Err(CalibrationFitError::InvalidData);
+    }
+
+    let k = n_basis.clamp(4, 16);
+    let spline = BSpline::cubic_uniform("ps_", x_min, x_max, k)?;
+    let model = Model::from(spline.clone());
+    let mut params = model.make_params()?;
+    model.guess(&ln_e, &ln_eff, &mut params);
+
+    let weights = efficiency_sigmas.map_or(Weights::Unweighted, |sigmas| {
+        let rel: Vec<f64> = efficiencies
+            .iter()
+            .zip(sigmas.iter())
+            .map(|(&y, &s)| (s.abs() / y.max(1e-30)).max(1e-12))
+            .collect();
+        Weights::Sigma(rel)
+    });
+
+    let auto_rep = model
+        .fit(&params, &ln_e, &ln_eff)
+        .weights(weights)
+        .prior(Prior::smoothness_l2(spline.coeffs(), 2, 1.0))
+        .solver(TrustRegionLm::default().with_max_iter(200))
+        .fit_auto_smooth(&AutoSmoothConfig::default())?;
+
+    let selected_lambda = auto_rep.lambdas.first().copied().unwrap_or(1.0);
+    let rep = auto_rep.report;
+
+    let coeffs: Vec<f64> = spline
+        .coeffs()
+        .into_iter()
+        .map(|id| rep.value(id).unwrap_or(0.0))
+        .collect();
+
+    let eval_ln_e: Vec<f64> = eval_energies
+        .iter()
+        .map(|&e| e.ln().clamp(x_min, x_max))
+        .collect();
+    let eval_efficiencies: Vec<f64> = if eval_ln_e.is_empty() {
+        Vec::new()
+    } else {
+        rep.eval(&eval_ln_e)?.into_iter().map(f64::exp).collect()
+    };
+
+    let has_band_dof = rep.dof > 0 || (n as f64) > rep.effective_dof + 0.5;
+    let confidence_band = if !eval_ln_e.is_empty() && has_band_dof {
+        let band = if rep.dof > 0 {
+            rep.eval_confidence_band(&eval_ln_e, confidence).ok()
+        } else {
+            let target = confidence.clamp(1e-6, 1.0 - 1e-12);
+            let mut z = 1.959_963_984_540_054_f64;
+            let inv_sqrt_2 = std::f64::consts::FRAC_1_SQRT_2;
+            let two_over_sqrt_pi = std::f64::consts::FRAC_2_SQRT_PI;
+            for _ in 0..8 {
+                let u = z * inv_sqrt_2;
+                let f = rslmfit::special::erf(u) - target;
+                let df = two_over_sqrt_pi * (-u * u).exp() * inv_sqrt_2;
+                if df <= 1e-30 {
+                    break;
+                }
+                z = (z - f / df).max(0.0);
+            }
+            rep.eval_uncertainty_band(&eval_ln_e, z).ok()
+        };
+        band.filter(|(lo, hi)| lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()))
+            .map(|(lo, hi)| ConfidenceBand {
+                x: eval_energies.to_vec(),
+                lower: lo.into_iter().map(f64::exp).collect(),
+                upper: hi.into_iter().map(f64::exp).collect(),
+            })
+    } else {
+        None
+    };
+
+    Ok(PSplineEfficiencyFit {
+        knots_ln_e: spline.knots().to_vec(),
+        coeffs,
+        eval_energies: eval_energies.to_vec(),
+        eval_efficiencies,
+        confidence_band,
+        chisq: rep.chisq,
+        r_squared: rep.r_squared,
+        dof: rep.dof,
+        effective_dof: rep.effective_dof,
+        smoothing_lambda: Some(selected_lambda),
     })
 }
 
@@ -774,5 +917,17 @@ mod tests {
             assert!(pb.upper[i] >= cb.upper[i]);
             assert!(pb.lower[i] <= cb.lower[i]);
         }
+
+        // 3. Wood & Fasiolo (2017) Fellner-Schall REML auto-smoothed P-spline (k = 12 > N = 8)
+        let ps_auto = fit_efficiency_pspline_auto(&energies, &effs, None, &grid, 12, 0.95).unwrap();
+        assert_eq!(ps_auto.coeffs.len(), 12);
+        let lam = ps_auto.smoothing_lambda.unwrap();
+        assert!(lam.is_finite() && lam > 0.0);
+        assert!(
+            ps_auto.effective_dof > 1.5 && ps_auto.effective_dof < (energies.len() as f64),
+            "auto-smoothed REML EDF should lie strictly between 1.5 and N: {}",
+            ps_auto.effective_dof
+        );
+        assert!(ps_auto.confidence_band.is_some());
     }
 }

@@ -6647,9 +6647,9 @@ dependencies = [
 
 [[package]]
 name = "rslmfit"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8797ee89b97531ec42f452f997152fe11dbdb65304be35763408e9cde2abd660"
+checksum = "712d96bccbf3c19f4e6c270f1f3f50ac083795bcead7965578b47f9ce4b57673"
 dependencies = [
  "libm",
  "nalgebra",

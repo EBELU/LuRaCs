@@ -188,7 +188,8 @@ fn build_roi_curve_grid(x_min: f64, x_max: f64, peaks: &[PeakShape]) -> Vec<f64>
             PeakShape::Gaussian { sigma, .. }
             | PeakShape::SkewedGaussian { sigma, .. }
             | PeakShape::Voigt { sigma, .. }
-            | PeakShape::CrystalBall { sigma, .. } => sigma,
+            | PeakShape::CrystalBall { sigma, .. }
+            | PeakShape::Hypermet { sigma, .. } => sigma,
         })
         .filter(|s| s.is_finite() && *s > 0.0)
         .fold(f64::INFINITY, f64::min);
@@ -653,8 +654,10 @@ impl RoiManager {
 
         let bkg_est_channels = first.bkg_est_channels.max(0) as usize;
         let bg = bg_y_axis.as_deref().zip(bg_live);
-        let continuum_mode = match (first.bkg_type, first.weighting) {
-            (BkgType::Stepped, _) | (_, RoiWeighting::PoissonCash) => ContinuumMode::Joint,
+        let continuum_mode = match (first.fit_type, first.bkg_type, first.weighting) {
+            (FitType::Hypermet, _, _)
+            | (_, BkgType::Stepped, _)
+            | (_, _, RoiWeighting::PoissonCash) => ContinuumMode::Joint,
             _ => ContinuumMode::FlankLocked,
         };
         let options = PeakFitOptions {
@@ -667,6 +670,7 @@ impl RoiManager {
             max_iter: self.optimizer_max_iter,
             tolerance: self.optimizer_tolerance,
             sigma_prior: None,
+            integrate_bins: false,
         };
         let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
             let req = RoiFitRequest {

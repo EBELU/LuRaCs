@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use rslmfit::Component;
-use rslmfit::models::{Bortel, CrystalBall, ErfcStep, Gaussian, Voigt};
+use rslmfit::models::{Bortel, CrystalBall, ErfcStep, Gaussian, Hypermet, Voigt};
 use serde::{Deserialize, Serialize};
 
 use crate::helpers::polyval;
@@ -147,6 +147,9 @@ pub enum FitType {
     Voigt,
     /// Crystal Ball profile (Gaussian core + smooth C¹ power-law left tail: `[amplitude, center, sigma, alpha, n]`).
     CrystalBall,
+    /// Phillips–Marlow `HPGe` `HYPERMET` photopeak (Gaussian core + incomplete-charge EMG tail + Compton `erfc` step:
+    /// `[area, center, sigma, tail_fraction, tau, step_amplitude]`).
+    Hypermet,
 }
 
 /// Typed fitted peak parameters and 1σ uncertainties.
@@ -228,6 +231,33 @@ pub enum PeakShape {
         /// 1σ uncertainty on [`n`](Self::CrystalBall::n).
         n_err: f64,
     },
+    /// Phillips–Marlow (1976) `HYPERMET` semiconductor photopeak profile.
+    Hypermet {
+        /// Net photopeak area (Gaussian core + incomplete-charge tail, excluding Compton step).
+        area: f64,
+        /// 1σ uncertainty on [`area`](Self::Hypermet::area).
+        area_err: f64,
+        /// Gaussian photopeak center (`keV` or channel).
+        center: f64,
+        /// 1σ uncertainty on [`center`](Self::Hypermet::center).
+        center_err: f64,
+        /// Gaussian core standard deviation (`keV` or channel).
+        sigma: f64,
+        /// 1σ uncertainty on [`sigma`](Self::Hypermet::sigma).
+        sigma_err: f64,
+        /// Incomplete-charge-collection tail fraction `f_tail` in `[0, 1]`.
+        tail_fraction: f64,
+        /// 1σ uncertainty on [`tail_fraction`](Self::Hypermet::tail_fraction).
+        tail_fraction_err: f64,
+        /// Exponential low-energy tail decay length (`keV` or channel).
+        tau: f64,
+        /// 1σ uncertainty on [`tau`](Self::Hypermet::tau).
+        tau_err: f64,
+        /// Low-energy Compton / escape continuum step height (counts).
+        step_amplitude: f64,
+        /// 1σ uncertainty on [`step_amplitude`](Self::Hypermet::step_amplitude).
+        step_amplitude_err: f64,
+    },
 }
 
 /// Statistical weighting and objective mode for ROI peak fitting.
@@ -238,10 +268,12 @@ pub enum RoiWeighting {
     Unweighted,
     /// Inverse-variance chi-squared weighting (`sigma_i = sqrt(y_i)` or foreground+background propagated `sigma_i`).
     PoissonSigma,
-    /// Exact Poisson Cash deviance (`C`-statistic via `PoissonFisher` with Kaastra 2017 GOF),
-    /// or Arnaud PG-stat (`PoissonGaussianBg` via `Trf`) when a background spectrum is subtracted.
+    /// Exact Poisson Cash deviance (`C`-statistic via `PoissonFisher` with Bonamente–Kaastra GOF),
+    /// or Wachter–Cash joint Poisson source+background profile likelihood (`W`-statistic via
+    /// `Objective::PoissonWStat` and `PoissonFisher`) when a background spectrum is supplied.
     ///
-    /// Unbiased down to 0-count bins; falls back to [`Self::PoissonSigma`] only if model evaluation fails.
+    /// Unbiased down to 0-count source and background bins; falls back to [`Self::PoissonSigma`]
+    /// only if model evaluation fails.
     PoissonCash,
 }
 
@@ -355,13 +387,13 @@ impl ContinuumShape {
 }
 
 impl Fit {
-    /// Returns the peak amplitude (`Gaussian`/`Voigt`/`CrystalBall`) or area (`SkewedGaussian`).
+    /// Returns the peak amplitude (`Gaussian`/`Voigt`/`CrystalBall`) or net area (`SkewedGaussian`/`Hypermet`).
     pub const fn a(&self) -> f64 {
         match self.peak {
             PeakShape::Gaussian { amplitude, .. }
             | PeakShape::Voigt { amplitude, .. }
             | PeakShape::CrystalBall { amplitude, .. } => amplitude,
-            PeakShape::SkewedGaussian { area, .. } => area,
+            PeakShape::SkewedGaussian { area, .. } | PeakShape::Hypermet { area, .. } => area,
         }
     }
 
@@ -371,7 +403,9 @@ impl Fit {
             PeakShape::Gaussian { amplitude_err, .. }
             | PeakShape::Voigt { amplitude_err, .. }
             | PeakShape::CrystalBall { amplitude_err, .. } => amplitude_err,
-            PeakShape::SkewedGaussian { area_err, .. } => area_err,
+            PeakShape::SkewedGaussian { area_err, .. } | PeakShape::Hypermet { area_err, .. } => {
+                area_err
+            }
         }
     }
 
@@ -425,7 +459,8 @@ impl Fit {
             PeakShape::Gaussian { center, .. }
             | PeakShape::SkewedGaussian { center, .. }
             | PeakShape::Voigt { center, .. }
-            | PeakShape::CrystalBall { center, .. } => center,
+            | PeakShape::CrystalBall { center, .. }
+            | PeakShape::Hypermet { center, .. } => center,
         }
     }
 
@@ -435,7 +470,8 @@ impl Fit {
             PeakShape::Gaussian { center_err, .. }
             | PeakShape::SkewedGaussian { center_err, .. }
             | PeakShape::Voigt { center_err, .. }
-            | PeakShape::CrystalBall { center_err, .. } => center_err,
+            | PeakShape::CrystalBall { center_err, .. }
+            | PeakShape::Hypermet { center_err, .. } => center_err,
         }
     }
 
@@ -445,7 +481,8 @@ impl Fit {
             PeakShape::Gaussian { sigma, .. }
             | PeakShape::SkewedGaussian { sigma, .. }
             | PeakShape::Voigt { sigma, .. }
-            | PeakShape::CrystalBall { sigma, .. } => sigma,
+            | PeakShape::CrystalBall { sigma, .. }
+            | PeakShape::Hypermet { sigma, .. } => sigma,
         }
     }
 
@@ -455,24 +492,27 @@ impl Fit {
             PeakShape::Gaussian { sigma_err, .. }
             | PeakShape::SkewedGaussian { sigma_err, .. }
             | PeakShape::Voigt { sigma_err, .. }
-            | PeakShape::CrystalBall { sigma_err, .. } => sigma_err,
+            | PeakShape::CrystalBall { sigma_err, .. }
+            | PeakShape::Hypermet { sigma_err, .. } => sigma_err,
         }
     }
 
-    /// Returns the Bortel low-energy tail parameter `tau`, if this peak is skewed.
+    /// Returns the low-energy exponential tail parameter `tau`, if this peak has an EMG tail.
     pub const fn tau(&self) -> Option<f64> {
         match self.peak {
-            PeakShape::SkewedGaussian { tau, .. } => Some(tau),
+            PeakShape::SkewedGaussian { tau, .. } | PeakShape::Hypermet { tau, .. } => Some(tau),
             PeakShape::Gaussian { .. }
             | PeakShape::Voigt { .. }
             | PeakShape::CrystalBall { .. } => None,
         }
     }
 
-    /// Returns the 1σ uncertainty on [`Self::tau`], if this peak is skewed.
+    /// Returns the 1σ uncertainty on [`Self::tau`], if this peak has an EMG tail.
     pub const fn tau_err(&self) -> Option<f64> {
         match self.peak {
-            PeakShape::SkewedGaussian { tau_err, .. } => Some(tau_err),
+            PeakShape::SkewedGaussian { tau_err, .. } | PeakShape::Hypermet { tau_err, .. } => {
+                Some(tau_err)
+            }
             PeakShape::Gaussian { .. }
             | PeakShape::Voigt { .. }
             | PeakShape::CrystalBall { .. } => None,
@@ -485,7 +525,8 @@ impl Fit {
             PeakShape::Voigt { gamma, .. } => Some(gamma),
             PeakShape::Gaussian { .. }
             | PeakShape::SkewedGaussian { .. }
-            | PeakShape::CrystalBall { .. } => None,
+            | PeakShape::CrystalBall { .. }
+            | PeakShape::Hypermet { .. } => None,
         }
     }
 
@@ -495,7 +536,8 @@ impl Fit {
             PeakShape::Voigt { gamma_err, .. } => Some(gamma_err),
             PeakShape::Gaussian { .. }
             | PeakShape::SkewedGaussian { .. }
-            | PeakShape::CrystalBall { .. } => None,
+            | PeakShape::CrystalBall { .. }
+            | PeakShape::Hypermet { .. } => None,
         }
     }
 }
@@ -510,6 +552,7 @@ impl FromStr for FitType {
             "SkewedGaussian" | "Bortel" => Ok(Self::SkewedGaussian),
             "Voigt" => Ok(Self::Voigt),
             "CrystalBall" | "Crystal_Ball" => Ok(Self::CrystalBall),
+            "Hypermet" | "HYPERMET" => Ok(Self::Hypermet),
             _ => Err(format!("unknown FitType: {s}")),
         }
     }
@@ -568,6 +611,21 @@ impl PeakShape {
             } => {
                 CrystalBall::new("cb_").eval_into(x, &[amplitude, center, sigma, alpha, n], &mut buf);
             }
+            Self::Hypermet {
+                area,
+                center,
+                sigma,
+                tail_fraction,
+                tau,
+                step_amplitude,
+                ..
+            } => {
+                Hypermet::new("hm_").eval_into(
+                    x,
+                    &[area, center, sigma, tail_fraction, tau, step_amplitude],
+                    &mut buf,
+                );
+            }
         }
         for (dst, src) in out.iter_mut().zip(buf.iter()) {
             *dst += *src;
@@ -606,19 +664,38 @@ impl PeakShape {
                         (d.eval)(&[amplitude, center, sigma, gamma])
                     })
             }
-            Self::CrystalBall { sigma, alpha, n, .. } => {
-                // Right half-width is always Gaussian: sqrt(2 ln 2) * sigma.
-                let half_g = 0.5 * FWHM_PER_SIGMA;
-                let left_z = if alpha >= half_g {
-                    half_g
-                } else {
-                    // Solve c * (b - z)^(-n) = 0.5 => b - z = (2 c)^(1/n)
-                    let n_over_a = n / alpha;
-                    let c = n_over_a.powf(n) * (-0.5 * alpha * alpha).exp();
-                    let b = n_over_a - alpha;
-                    ((2.0 * c).powf(1.0 / n) - b).max(half_g)
-                };
-                (half_g + left_z) * sigma
+            Self::CrystalBall {
+                amplitude,
+                center,
+                sigma,
+                alpha,
+                n,
+                ..
+            } => {
+                let comp = CrystalBall::new("cb_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma, |d| {
+                        (d.eval)(&[amplitude, center, sigma, alpha, n])
+                    })
+            }
+            Self::Hypermet {
+                area,
+                center,
+                sigma,
+                tail_fraction,
+                tau,
+                step_amplitude,
+                ..
+            } => {
+                let comp = Hypermet::new("hm_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma, |d| {
+                        (d.eval)(&[area, center, sigma, tail_fraction, tau, step_amplitude])
+                    })
             }
         }
     }
@@ -627,8 +704,56 @@ impl PeakShape {
     /// errors (used when full covariance delta-method `FitQuality::derived_fwhm_err` is absent).
     pub fn fwhm_err(&self) -> f64 {
         match *self {
-            Self::Gaussian { sigma_err, .. } | Self::CrystalBall { sigma_err, .. } => {
-                FWHM_PER_SIGMA * sigma_err
+            Self::Gaussian { sigma_err, .. } => FWHM_PER_SIGMA * sigma_err,
+            Self::CrystalBall {
+                amplitude,
+                center,
+                sigma,
+                sigma_err,
+                alpha,
+                alpha_err,
+                n,
+                n_err,
+                ..
+            } => {
+                let comp = CrystalBall::new("cb_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma_err, |d| {
+                        let mut g = [0.0; 5];
+                        (d.grad)(&[amplitude, center, sigma, alpha, n], &mut g);
+                        (g[2] * sigma_err)
+                            .hypot(g[3] * alpha_err)
+                            .hypot(g[4] * n_err)
+                    })
+            }
+            Self::Hypermet {
+                area,
+                center,
+                sigma,
+                sigma_err,
+                tail_fraction,
+                tail_fraction_err,
+                tau,
+                tau_err,
+                step_amplitude,
+                ..
+            } => {
+                let comp = Hypermet::new("hm_");
+                comp.derived_specs()
+                    .iter()
+                    .find(|d| d.name == "fwhm")
+                    .map_or(FWHM_PER_SIGMA * sigma_err, |d| {
+                        let mut g = [0.0; 6];
+                        (d.grad)(
+                            &[area, center, sigma, tail_fraction, tau, step_amplitude],
+                            &mut g,
+                        );
+                        (g[2] * sigma_err)
+                            .hypot(g[3] * tail_fraction_err)
+                            .hypot(g[4] * tau_err)
+                    })
             }
             Self::SkewedGaussian {
                 area,
@@ -676,7 +801,8 @@ impl PeakShape {
         match *self {
             Self::Gaussian { center, .. }
             | Self::Voigt { center, .. }
-            | Self::CrystalBall { center, .. } => center,
+            | Self::CrystalBall { center, .. }
+            | Self::Hypermet { center, .. } => center,
             Self::SkewedGaussian {
                 area,
                 center,
@@ -700,6 +826,7 @@ impl PeakShape {
             Self::SkewedGaussian { .. } => FitType::SkewedGaussian,
             Self::Voigt { .. } => FitType::Voigt,
             Self::CrystalBall { .. } => FitType::CrystalBall,
+            Self::Hypermet { .. } => FitType::Hypermet,
         }
     }
 
@@ -742,10 +869,25 @@ impl PeakShape {
                     n_err: errs[4],
                 })
             }
+            FitType::Hypermet if params.len() >= 6 && errs.len() >= 6 => Some(Self::Hypermet {
+                area: params[0],
+                area_err: errs[0],
+                center: params[1],
+                center_err: errs[1],
+                sigma: params[2],
+                sigma_err: errs[2],
+                tail_fraction: params[3],
+                tail_fraction_err: errs[3],
+                tau: params[4],
+                tau_err: errs[4],
+                step_amplitude: params[5],
+                step_amplitude_err: errs[5],
+            }),
             FitType::Gaussian
             | FitType::SkewedGaussian
             | FitType::Voigt
             | FitType::CrystalBall
+            | FitType::Hypermet
             | FitType::None
                 if params.len() >= 3 && errs.len() >= 3 =>
             {
@@ -816,6 +958,30 @@ impl PeakShape {
             } => (
                 vec![amplitude, center, sigma, alpha, n],
                 vec![amplitude_err, center_err, sigma_err, alpha_err, n_err],
+            ),
+            Self::Hypermet {
+                area,
+                area_err,
+                center,
+                center_err,
+                sigma,
+                sigma_err,
+                tail_fraction,
+                tail_fraction_err,
+                tau,
+                tau_err,
+                step_amplitude,
+                step_amplitude_err,
+            } => (
+                vec![area, center, sigma, tail_fraction, tau, step_amplitude],
+                vec![
+                    area_err,
+                    center_err,
+                    sigma_err,
+                    tail_fraction_err,
+                    tau_err,
+                    step_amplitude_err,
+                ],
             ),
         }
     }
@@ -935,6 +1101,8 @@ mod tests {
         assert_eq!(FitType::from_str("Gaussian").unwrap(), FitType::Gaussian);
         assert_eq!(FitType::from_str("SkewedGaussian").unwrap(), FitType::SkewedGaussian);
         assert_eq!(FitType::from_str("Bortel").unwrap(), FitType::SkewedGaussian);
+        assert_eq!(FitType::from_str("Hypermet").unwrap(), FitType::Hypermet);
+        assert_eq!(FitType::from_str("HYPERMET").unwrap(), FitType::Hypermet);
         assert!(FitType::from_str("Nope").is_err());
 
         assert_eq!(BkgType::from_str("None").unwrap(), BkgType::None);
@@ -991,6 +1159,29 @@ mod tests {
         assert_eq!(fit.mu_err(), 0.2);
         assert_eq!(fit.sigma_err(), 0.1);
         assert!(!fit.eval_peak(&[661.7]).is_empty());
+
+        let hypermet = PeakShape::Hypermet {
+            area: 1200.0,
+            area_err: 35.0,
+            center: 661.7,
+            center_err: 0.08,
+            sigma: 1.4,
+            sigma_err: 0.03,
+            tail_fraction: 0.16,
+            tail_fraction_err: 0.02,
+            tau: 2.2,
+            tau_err: 0.15,
+            step_amplitude: 9.0,
+            step_amplitude_err: 1.1,
+        };
+        assert_eq!(hypermet.fit_type(), FitType::Hypermet);
+        let (hp, he) = hypermet.to_raw_params();
+        assert_eq!(
+            PeakShape::from_raw_params(FitType::Hypermet, &hp, &he),
+            Some(hypermet)
+        );
+        assert!(hypermet.fwhm() >= FWHM_PER_SIGMA * 1.4);
+        assert!(hypermet.fwhm_err() > 0.0);
 
         assert!(ContinuumShape::None.is_none());
         assert_eq!(ContinuumShape::None.bkg_type(), BkgType::None);
