@@ -5,7 +5,7 @@ Android/mobile frontend built with Svelte 5 (TypeScript), Tauri 2 (Rust), and a 
 ```mermaid
 flowchart TD
     subgraph UI["Svelte 5 UI (src/ · src/lib/)"]
-        SCREENS["Screens (src/lib/screens/): spectrum · spectrogram · measure · map · library"]
+        SCREENS["Screens (src/lib/screens/): spectrum (SNIP/arPLS Continuum) · spectrogram · measure · map (2D GP Kriging & 1σ Uncertainty) · library"]
         ROUTES["Routes (src/lib/routes/): CalibrationView · ConnectionsSheet · DeviceSettingsPanel · DocsView · SettingsView · SystemLogView"]
         PLOTS["Plots (src/lib/plots/): SpectrumCanvasPlot (stepMidPath) · WaterfallCanvas · StripChart · RoiMiniPlot"]
         COMP["Shared UI (src/lib/ui/): AppHeader · BottomNav · BottomSheet · ConfirmSheet · HistogramLutBar · NumericStepper"]

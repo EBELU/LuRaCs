@@ -34,18 +34,23 @@ flowchart TD
         RL["richardson_lucy.rs (richardson_lucy)"]
     end
 
-    subgraph FILT["1D Signal Filters (filters/)"]
+    subgraph FILT["1D Signal Filters (filters/) & Continuum Baselines (baseline.rs)"]
         SIMPLE["simple.rs (mean_filter · median_filter · correlate1d · convolve1d)"]
         GAUSS["gaussian.rs (gaussian_kernel · gaussian_filter_1d)"]
         SG["savgol.rs (savgol_coeffs · savgol_filter)"]
         EDGE["edge.rs (EdgeMode) + error.rs (FilterError)"]
+        BASE["baseline.rs (ContinuumMethod: SNIP & arPLS · estimate_continuum_baseline · subtract_continuum_baseline)"]
+    end
+
+    subgraph KRIG["2D Geostatistical Mapping (spatial_kriging.rs)"]
+        SK["spatial_kriging.rs (fit_spatial_kriging · SpatialKrigingGrid · Matern-5/2 Universal Kriging & FITC)"]
     end
 
     subgraph FOUND["Foundations"]
         HELP["helpers.rs (interp · polyval · median · searchsorted_left)"]
         QTY["quantity.rs (Quantity · Unit · Value · ricemath-uncertain)"]
         COMP["compression.rs (compress_spectrum · decompress_spectrum · base64 · zip_files)"]
-        RSLM["rslmfit 0.4 (LM / TRF / Poisson W-stat / ODR / REML P-splines)"]
+        RSLM["rslmfit 0.4 (LM / TRF / Poisson W-stat / ODR / REML P-splines / SNIP & arPLS / 2D GP Kriging)"]
     end
 
     PS --> SU --> MS --> RES
@@ -72,4 +77,6 @@ flowchart TD
     GAUSS --> SIMPLE
     SIMPLE --> EDGE
     SG --> EDGE
+    BASE --> RSLM
+    SK --> RSLM
 ```

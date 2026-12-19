@@ -45,14 +45,14 @@ flowchart TD
         CLIENTS["crates/luracs-clients (DeviceRunner · 6 Drivers · Links · GPS · usb_scan)"]
         IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP · craft-atomic/xml/zip/csv/naming)"]
         DOMAIN["crates/luracs-domain (Spectrum · ROI · Instrument · Nuclide · Quantity)"]
-        NUM["crates/luracs-numerics (Peak Search · Fitting · Calibration · Deconv · Filters)"]
+        NUM["crates/luracs-numerics (Peak Search · Fitting · Continuum Baselines · Calibration · Spatial Kriging · Deconv · Filters)"]
     end
 
     subgraph EXT["Key External Engines & craft-libs"]
         CRAFT_CORE["craft-libs Core (craft-atomic · craft-naming · craft-zip · craft-csv · craft-xml · craft-settings · craft-keymap · craft-theme · craft-theme-store · craft-platform)"]
         CRAFT_UI["craft-libs UI (craft-behavior · craft-ui-contract/widgets/panels/patterns/shell · craft-dialogs · craft-menu · craft-color-ui · craft-theme-editor · craft-window · craft-quit)"]
         IRIDIUM["iridium (Nuclide & Emission DB)"]
-        RSLMFIT["rslmfit 0.4 (LM / TRF / Poisson W-stat / ODR / REML P-splines)"]
+        RSLMFIT["rslmfit 0.4 (LM / TRF / Poisson W-stat / ODR / REML P-splines / SNIP & arPLS / 2D GP Kriging)"]
         RSPLOT["rsplot + walkers (GPU Plots & Offline PMTiles Maps)"]
     end
 
@@ -181,10 +181,10 @@ flowchart LR
     end
 
     subgraph MATH["Numerics & Physics (crates/luracs-numerics)"]
-        FILT["Filters (Gaussian · Savitzky-Golay · Simple · Edge)"]
+        FILT["Filters (Gaussian · Savitzky-Golay · Simple · Edge) & Baselines (SNIP · arPLS)"]
         PEAK["Peak Detection (Multiscale · Cash Solver · Doublets · Discriminator)"]
-        FIT["Fitting (Gaussian / Bortel / Voigt / CrystalBall / Hypermet · Polyfit · rslmfit)"]
-        CAL["Calibration (Energy ODR · Resolution FWHM · REML P-Spline & Physics Efficiency)"]
+        FIT["Fitting (Gaussian / Bortel / Voigt / CrystalBall / Hypermet · Bin Quadrature · Polyfit · rslmfit)"]
+        CAL["Calibration (Energy ODR · Resolution FWHM · REML P-Spline & Physics Efficiency) & Spatial Kriging (2D GP / FITC)"]
         DECONV["Deconvolution (Richardson-Lucy · ML-EM · CSR Process Matrix)"]
     end
 
