@@ -2,7 +2,7 @@
 //! with color pickers, visibility toggles, and management actions.
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
-use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Variant;
 use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
@@ -108,13 +108,13 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
     ]
 }
 
-use luracs_egui_kit::theme_egui::{color32_to_srgba, srgba_to_color32};
+use luracs_egui_kit::theme_egui::color32_to_srgba;
 
 /// Sortable table of loaded foreground and background spectra with per-row actions.
 pub struct SpectrumInfoTab {
     sort: ColumnSort,
     open_menu: Option<SpectrumRowKey>,
-    open_color: Option<SpectrumRowKey>,
+    open_color: Option<(SpectrumRowKey, PickedColor)>,
     /// Outbound UI actions and core commands queued from row controls.
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
@@ -224,7 +224,7 @@ impl SpectrumInfoTab {
         let mut clear_bkg: Option<String> = None;
         let mut save_spec: Option<String> = None;
         let mut disconnect_dev: Option<String> = None;
-        let mut new_color: Option<(String, &'static str, Color32)> = None;
+        let mut new_color: Option<(String, &'static str, luracs_domain::Color)> = None;
 
         let clicked_menu_key: std::cell::RefCell<Option<SpectrumRowKey>> =
             std::cell::RefCell::new(None);
@@ -318,10 +318,12 @@ impl SpectrumInfoTab {
         }
 
         if let Some(key) = clicked_color_key {
-            self.open_color = if self.open_color.as_ref() == Some(&key) {
+            self.open_color = if self.open_color.as_ref().is_some_and(|(k, _)| k == &key) {
                 None
             } else {
-                Some(key)
+                rows.iter()
+                    .find(|r| r.key == key)
+                    .map(|r| (key, PickedColor::rgb(color32_to_srgba(r.color))))
             };
         }
         if let Some(key) = clicked_menu_key {
@@ -332,13 +334,12 @@ impl SpectrumInfoTab {
             };
         }
 
-        if let Some(active_key) = self.open_color.clone() {
+        if let Some((active_key, mut picked)) = self.open_color.clone() {
             if let (Some(row), Some((_, anchor))) = (
                 rows.iter().find(|r| r.key == active_key),
                 color_anchors.iter().find(|(k, _)| *k == active_key),
             ) {
                 let mut open = true;
-                let mut picked = PickedColor::rgb(color32_to_srgba(row.color));
                 let role = if row.key.is_background {
                     "background"
                 } else {
@@ -346,19 +347,18 @@ impl SpectrumInfoTab {
                 };
                 let label = format!("{} {role} color", row.key.name);
                 let out = ColorPopover::new(label, Bind::bound(&mut picked))
-                    .picker(|p| p.layout(ColorPickerLayout::Full).alpha(true))
+                    .picker(|p| p.alpha(true))
                     .anchor(anchor, Bind::bound(&mut open))
                     .show(ui);
 
                 if !out.events.is_empty() {
-                    let updated = srgba_to_color32(picked.color);
-                    if updated != row.color {
+                    let [r, g, b, a] = picked.color.to_rgba().0;
+                    let updated = luracs_domain::Color::from_rgba_unmultiplied(r, g, b, a);
+                    if updated != row.color.to_domain() {
                         new_color = Some((row.key.name.clone(), role, updated));
                     }
                 }
-                if !open {
-                    self.open_color = None;
-                }
+                self.open_color = open.then_some((active_key, picked));
             } else {
                 self.open_color = None;
             }
@@ -421,7 +421,7 @@ impl SpectrumInfoTab {
                 .push_cmd(luracs_core::AppCommand::SetSpectrumColor {
                     name,
                     role: role.to_string(),
-                    color: color.to_domain(),
+                    color,
                 });
         }
         if let Some(name) = clear_bkg {
@@ -535,6 +535,46 @@ mod tests {
         assert!(harness.query_by_label("Background").is_some());
         assert!(harness.query_by_label("1 234").is_some());
         assert!(harness.query_by_label("01:01:05").is_some());
+
+        // Open foreground color popover, enter a hex color, and verify SetSpectrumColor updates it.
+        harness.get_by_label("SpecA foreground color").click();
+        harness.run();
+        assert!(
+            harness.state().0.open_color.is_some(),
+            "foreground color popover should open on swatch click"
+        );
+        harness.get_by_label("Hex color").click();
+        harness.run();
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        harness.input_mut().events.push(egui::Event::Text("22aa88".into()));
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(
+            harness.state().1.spectrum_registry["SpecA"].color_foreground,
+            luracs_domain::Color::from_rgb(0x22, 0xaa, 0x88),
+            "hex entry should update spectrum foreground color"
+        );
+        // Close popover via same swatch click.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ColorWell, "SpecA foreground color")
+            .click();
+        harness.run();
+        assert!(
+            harness.state().0.open_color.is_none(),
+            "clicking active spectrum swatch should close popover"
+        );
 
         // Toggle Hide -> Show via foreground "..." menu
         harness.query_all_by_label("...").next().unwrap().click();

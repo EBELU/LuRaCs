@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
@@ -73,6 +73,9 @@ pub struct IsotopicsTab {
 
     /// Per-nuclide line color, persisted across frames and deselect/reselect cycles.
     pub nuclide_colors: HashMap<NuclideId, Color32>,
+    /// Active [`PickedColor`] draft while a nuclide's color popover is open, preserving
+    /// exact float channels, model values, and unpremultiplied RGB across frames.
+    active_color_draft: Option<(NuclideId, PickedColor)>,
     /// Per-decay-chain "all members selected" checkbox state.
     pub chain_checked: HashMap<String, bool>,
 
@@ -791,6 +794,7 @@ impl IsotopicsTab {
             cached_info_id: None,
             cached_info_text: String::new(),
             nuclide_colors: HashMap::new(),
+            active_color_draft: None,
             chain_checked: HashMap::new(),
             search_spectrum: None,
             sensitivity_sigma: 4.0,
@@ -1387,15 +1391,29 @@ impl IsotopicsTab {
                     let mut checked = is_selected;
                     let mut color = stored_color;
 
-                    // Color swatch (click opens Craft full color picker popover).
-                    let mut picked = PickedColor::rgb(color32_to_srgba(color));
+                    // Color swatch (click opens Craft compact color picker popover).
+                    let mut picked = self
+                        .active_color_draft
+                        .filter(|(draft_id, _)| *draft_id == id)
+                        .map_or_else(
+                            || PickedColor::rgb(color32_to_srgba(color)),
+                            |(_, draft)| draft,
+                        );
                     let color_out = ui
                         .push_id(("nuclide_color", id), |ui| {
                             ColorPopover::new(format!("{display} color"), Bind::bound(&mut picked))
-                                .picker(|p| p.layout(ColorPickerLayout::Full).alpha(true))
+                                .picker(|p| p.alpha(true))
                                 .show(ui)
                         })
                         .inner;
+                    if color_out.open {
+                        self.active_color_draft = Some((id, picked));
+                    } else if self
+                        .active_color_draft
+                        .is_some_and(|(draft_id, _)| draft_id == id)
+                    {
+                        self.active_color_draft = None;
+                    }
                     let color_changed = if !color_out.events.is_empty() {
                         let updated = srgba_to_color32(picked.color);
                         if updated != color {

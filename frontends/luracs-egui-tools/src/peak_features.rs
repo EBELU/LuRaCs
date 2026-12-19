@@ -3,7 +3,7 @@
 //! reference lines to the active spectrum plot.
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource};
-use craft_color_ui::ui::{ColorPickerLayout, ColorPopover, PickedColor};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
@@ -80,7 +80,7 @@ pub struct PeakFeaturesWindow {
     pub input_energy: f64,
     /// Calculated feature rows: Backscatter, Compton Edge, Photopeak, 1st Escape, 2nd Escape.
     pub rows: [PeakFeatureRow; 5],
-    open_color: Option<usize>,
+    open_color: Option<(usize, PickedColor)>,
 }
 
 impl PeakFeaturesWindow {
@@ -253,29 +253,29 @@ impl PeakFeaturesWindow {
         }
 
         if let Some(idx) = clicked_color_idx.into_inner() {
-            self.open_color = if self.open_color == Some(idx) {
+            self.open_color = if self.open_color.is_some_and(|(i, _)| i == idx) {
                 None
             } else {
-                Some(idx)
+                self.rows
+                    .get(idx)
+                    .map(|row| (idx, PickedColor::rgb(color32_to_srgba(row.color))))
             };
         }
 
         let color_anchors = color_anchors.into_inner();
-        if let Some(active_idx) = self.open_color {
+        if let Some((active_idx, mut picked)) = self.open_color {
             if let Some((_, anchor)) = color_anchors.iter().find(|(i, _)| *i == active_idx) {
                 let row = &mut self.rows[active_idx];
                 let mut open = true;
-                let mut picked = PickedColor::rgb(color32_to_srgba(row.color));
-                let out = ColorPopover::new(format!("{} color", row.label), Bind::bound(&mut picked))
-                    .picker(|p| p.layout(ColorPickerLayout::Full).alpha(true))
-                    .anchor(anchor, Bind::bound(&mut open))
-                    .show(ui);
+                let out =
+                    ColorPopover::new(format!("{} color", row.label), Bind::bound(&mut picked))
+                        .picker(|p| p.alpha(true))
+                        .anchor(anchor, Bind::bound(&mut open))
+                        .show(ui);
                 if !out.events.is_empty() {
                     row.color = srgba_to_color32(picked.color);
                 }
-                if !open {
-                    self.open_color = None;
-                }
+                self.open_color = open.then_some((active_idx, picked));
             } else {
                 self.open_color = None;
             }
@@ -461,5 +461,67 @@ mod tests {
         harness.run();
         assert!(harness.state().calls.is_empty());
         assert!(harness.state().closed);
+    }
+
+    #[test]
+    fn test_peak_features_color_popover_pick_and_close() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(720.0, 560.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, win: &mut PeakFeaturesWindow| {
+                    win.render_contents_with(ui, false, |_, _, _, _| {});
+                },
+                PeakFeaturesWindow::new(),
+            );
+        harness.run();
+
+        // Click Backscatter color swatch -> opens compact ColorPopover.
+        harness.get_by_label("Backscatter color").click();
+        harness.run();
+        assert!(
+            harness.state().open_color.is_some(),
+            "popover should open on swatch click"
+        );
+        // Hex color input should be present and focused in the compact popover.
+        let hex_field = harness.get_by_label("Hex color");
+        hex_field.click();
+        harness.run();
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        harness.input_mut().events.push(egui::Event::Text("ff3366".into()));
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+
+        assert_eq!(
+            harness.state().rows[0].color,
+            Color32::from_rgb(0xff, 0x33, 0x66),
+            "hex entry should update Backscatter row color"
+        );
+
+        // Clicking the same swatch again should close the popover without bouncing back open.
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::ColorWell, "Backscatter color")
+            .click();
+        harness.run();
+        assert!(
+            harness.state().open_color.is_none(),
+            "clicking active swatch should close popover"
+        );
     }
 }
