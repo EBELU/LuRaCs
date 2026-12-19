@@ -281,7 +281,7 @@ impl Keymap {
             .default_bindings(&command_ref(command_id))
             .into_iter()
             .next()
-            .and_then(|binding| KeyChord::from_craft(binding.trigger.chord))
+            .and_then(|binding| binding.trigger.chord().and_then(KeyChord::from_craft))
     }
 
     /// Returns the effective [`KeyChord`] for `command_id` after applying overrides.
@@ -291,7 +291,7 @@ impl Keymap {
             .bindings(&command_ref(command_id))
             .into_iter()
             .next()
-            .and_then(|binding| KeyChord::from_craft(binding.trigger.chord))
+            .and_then(|binding| binding.trigger.chord().and_then(KeyChord::from_craft))
     }
 
     /// Returns the formatted display label for `command_id`'s effective shortcut.

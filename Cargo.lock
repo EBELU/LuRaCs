@@ -87,11 +87,11 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "android-activity"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f2a1bb052857d5dd49572219344a7332b31b76405648eabac5bc68978251bcd"
+checksum = "39293b3bf2f082f97795562c97b34b3b0838d487ca06675fbb6756db721ffbaa"
 dependencies = [
- "android-properties",
+ "android_system_properties",
  "bitflags 2.13.2",
  "cc",
  "jni",
@@ -103,12 +103,6 @@ dependencies = [
  "num_enum",
  "thiserror 2.0.21",
 ]
-
-[[package]]
-name = "android-properties"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
 name = "android_system_properties"
@@ -306,9 +300,9 @@ dependencies = [
 
 [[package]]
 name = "async-io"
-version = "2.6.0"
+version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
+checksum = "a2e652d45e3db18e801f4895dee115f87caeffee0b3b991606756c2c8a950087"
 dependencies = [
  "autocfg",
  "cfg-if",
@@ -319,7 +313,7 @@ dependencies = [
  "polling",
  "rustix 1.1.6",
  "slab",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -799,9 +793,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -985,7 +979,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "117725a109d387c937a1533ce01b450cbde6b88abceea8473c4d7a85853cda3c"
 dependencies = [
  "lazy_static",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1121,7 +1115,7 @@ dependencies = [
 [[package]]
 name = "craft-appkit"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -1133,7 +1127,7 @@ dependencies = [
 [[package]]
 name = "craft-atomic"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "rustix 1.1.6",
  "winapi-util",
@@ -1142,7 +1136,7 @@ dependencies = [
 [[package]]
 name = "craft-behavior"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -1161,7 +1155,7 @@ dependencies = [
 [[package]]
 name = "craft-cloud-ui"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "egui",
 ]
@@ -1169,7 +1163,7 @@ dependencies = [
 [[package]]
 name = "craft-cms"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "md-5",
  "rayon",
@@ -1178,12 +1172,12 @@ dependencies = [
 [[package]]
 name = "craft-codepage"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 
 [[package]]
 name = "craft-color-ui"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-cms",
@@ -1203,7 +1197,7 @@ dependencies = [
 [[package]]
 name = "craft-csv"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "memchr",
  "thiserror 2.0.21",
@@ -1212,7 +1206,7 @@ dependencies = [
 [[package]]
 name = "craft-dialogs"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "block2 0.6.2",
  "craft-appkit",
@@ -1233,7 +1227,7 @@ dependencies = [
 [[package]]
 name = "craft-docpath"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "serde",
 ]
@@ -1241,7 +1235,7 @@ dependencies = [
 [[package]]
 name = "craft-font-catalog"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "encoding_rs",
  "harfrust 0.13.3",
@@ -1256,12 +1250,12 @@ dependencies = [
 [[package]]
 name = "craft-fonts-build"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 
 [[package]]
 name = "craft-geom"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "kurbo",
  "serde",
@@ -1270,7 +1264,7 @@ dependencies = [
 [[package]]
 name = "craft-host"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "bitflags 2.13.2",
  "craft-i18n",
@@ -1283,7 +1277,7 @@ dependencies = [
 [[package]]
 name = "craft-i18n"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "brotli",
  "brotli-decompressor",
@@ -1313,7 +1307,7 @@ dependencies = [
 [[package]]
 name = "craft-keymap"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-host",
  "craft-i18n",
@@ -1328,7 +1322,7 @@ dependencies = [
 [[package]]
 name = "craft-menu"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-host",
@@ -1336,6 +1330,7 @@ dependencies = [
  "craft-keymap",
  "craft-quit",
  "craft-theme",
+ "craft-theme-store",
  "craft-ui",
  "craft-window",
  "egui",
@@ -1346,7 +1341,7 @@ dependencies = [
 [[package]]
 name = "craft-naming"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "serde",
 ]
@@ -1354,7 +1349,7 @@ dependencies = [
 [[package]]
 name = "craft-pathops"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-geom",
  "kurbo",
@@ -1365,7 +1360,7 @@ dependencies = [
 [[package]]
 name = "craft-pdf"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "serde",
 ]
@@ -1373,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "craft-platform"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1384,6 +1379,7 @@ dependencies = [
  "craft-host",
  "craft-i18n",
  "craft-theme",
+ "fmv-macos-events",
  "futures-lite",
  "js-sys",
  "log",
@@ -1409,7 +1405,7 @@ dependencies = [
 [[package]]
 name = "craft-quit"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "dispatch2",
  "egui",
@@ -1422,7 +1418,7 @@ dependencies = [
 [[package]]
 name = "craft-settings"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-atomic",
  "craft-host",
@@ -1432,6 +1428,7 @@ dependencies = [
  "serde_json",
  "toml",
  "toml_edit",
+ "wasm-bindgen",
  "web-sys",
  "web-time",
 ]
@@ -1439,7 +1436,7 @@ dependencies = [
 [[package]]
 name = "craft-svg"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-geom",
  "craft-pathops",
@@ -1456,7 +1453,7 @@ dependencies = [
 [[package]]
 name = "craft-texture"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1464,8 +1461,9 @@ dependencies = [
 [[package]]
 name = "craft-theme"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
+ "base64 0.23.1",
  "bitflags 2.13.2",
  "craft-tracked",
  "craft-ui-macros",
@@ -1477,40 +1475,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft-theme-editor"
-version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
-dependencies = [
- "craft-behavior",
- "craft-theme",
- "craft-ui",
- "egui",
-]
-
-[[package]]
 name = "craft-theme-store"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-atomic",
- "craft-behavior",
+ "craft-settings",
  "craft-theme",
- "craft-ui",
+ "craft-tracked",
+ "craft-ui-macros",
  "dirs",
- "egui",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
 name = "craft-tracked"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 
 [[package]]
 name = "craft-ui"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-cloud-ui",
  "craft-ui-canvas",
@@ -1524,7 +1513,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-canvas"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-i18n",
@@ -1541,7 +1530,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-contract"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "accesskit",
  "craft-behavior",
@@ -1583,7 +1572,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-macros"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1594,7 +1583,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-panels"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-host",
@@ -1612,7 +1601,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-patterns"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-host",
@@ -1621,6 +1610,7 @@ dependencies = [
  "craft-pdf",
  "craft-platform",
  "craft-theme",
+ "craft-theme-store",
  "craft-ui-macros",
  "craft-ui-panels",
  "egui",
@@ -1634,7 +1624,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-shell"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-host",
@@ -1642,6 +1632,7 @@ dependencies = [
  "craft-platform",
  "craft-svg",
  "craft-theme",
+ "craft-theme-store",
  "craft-ui-macros",
  "craft-ui-panels",
  "craft-window",
@@ -1654,7 +1645,7 @@ dependencies = [
 [[package]]
 name = "craft-ui-widgets"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-behavior",
  "craft-host",
@@ -1674,7 +1665,7 @@ dependencies = [
 [[package]]
 name = "craft-win32"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "windows-sys 0.61.2",
  "winsafe",
@@ -1683,7 +1674,7 @@ dependencies = [
 [[package]]
 name = "craft-window"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "craft-appkit",
  "craft-atomic",
@@ -1708,7 +1699,7 @@ dependencies = [
 [[package]]
 name = "craft-xml"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "quick-xml",
  "serde",
@@ -1718,7 +1709,7 @@ dependencies = [
 [[package]]
 name = "craft-zip"
 version = "0.1.0"
-source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#2f082f204fa559dfb0d90df6840f5ffbdb997f18"
+source = "git+https://github.com/elongatedsquid/craft-libs.git?branch=bump%2Fegui-0.38.1#460bd8ea2dd587e18f29d8b4b5c2e57faf5b7280"
 dependencies = [
  "flate2",
  "thiserror 2.0.21",
@@ -2013,7 +2004,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 [[package]]
 name = "ecolor"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "bytemuck",
  "emath",
@@ -2023,7 +2014,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2061,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "accesskit",
  "ahash",
@@ -2082,7 +2073,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2101,7 +2092,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -2152,7 +2143,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "ahash",
  "egui",
@@ -2168,7 +2159,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2190,7 +2181,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "egui",
  "kittest",
@@ -2202,7 +2193,7 @@ dependencies = [
 [[package]]
 name = "egui_system_font_provider"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "epaint",
  "fontique",
@@ -2222,7 +2213,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "emath"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "bytemuck",
  "serde",
@@ -2321,7 +2312,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2348,7 +2339,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.38.1"
-source = "git+https://github.com/elongatedsquid/egui.git?rev=e055e5f89aea925b310fca34fc123fab41cd43c8#e055e5f89aea925b310fca34fc123fab41cd43c8"
+source = "git+https://github.com/elongatedsquid/egui.git?rev=63b6874ecdc95b6bc79f6908b6bd78da24827e40#63b6874ecdc95b6bc79f6908b6bd78da24827e40"
 dependencies = [
  "brotli",
  "brotli-decompressor",
@@ -2523,6 +2514,17 @@ name = "float_next_after"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37007738a80ea34f969af54a3390dd72cacdef654974cfd449c9f6f72dbaac10"
+
+[[package]]
+name = "fmv-macos-events"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90642cf66dde7f205dc8b42dfe57b47d0f3a29f571b832742883ef512e23fe55"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
 
 [[package]]
 name = "fnv"
@@ -3152,9 +3154,9 @@ dependencies = [
 
 [[package]]
 name = "http-cache"
-version = "1.0.0-alpha.10"
+version = "1.0.0-alpha.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f73227598c305455fc0ca3a601e6d842ba4476f3db2c76d24d821005b93f7db"
+checksum = "ec2087cb24439674a83d45cd7d83288682e546ee329d77d7b0be6131e0e62538"
 dependencies = [
  "bytes",
  "cacache",
@@ -3953,9 +3955,9 @@ dependencies = [
 
 [[package]]
 name = "kurbo"
-version = "0.13.1"
+version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2"
+checksum = "d81955189231c3ba88324091588384f55ff31b2b651958892675a852cc0237ed"
 dependencies = [
  "arrayvec",
  "euclid",
@@ -4289,7 +4291,6 @@ dependencies = [
  "async-trait",
  "craft-keymap",
  "craft-theme",
- "craft-theme-editor",
  "craft-theme-store",
  "craft-ui-contract",
  "craft-ui-widgets",
@@ -4898,6 +4899,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4982,7 +4995,7 @@ dependencies = [
 [[package]]
 name = "nuclide"
 version = "0.3.0"
-source = "git+https://github.com/elongatedsquid/Iridium.git#631a3994651c4d0987f2c6bc1618e21db7889a1f"
+source = "git+https://github.com/elongatedsquid/Iridium.git#e775b97fb4c91bd936b9545733ee26d12515442c"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde",
@@ -6714,9 +6727,9 @@ dependencies = [
 
 [[package]]
 name = "rust-hdf5"
-version = "0.8.5"
+version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff274992b6904ce37ecaee6093937806fab8c6b686f833ff8a47953e5bb91595"
+checksum = "378fc293e308396c94f64223ed0dfc58f206f2e8a509e4d87d5263f196e5b40a"
 dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
@@ -6765,7 +6778,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7223,9 +7236,9 @@ dependencies = [
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 dependencies = [
  "serde",
 ]
@@ -7323,9 +7336,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
+checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
  "rsqlite-vfs",
@@ -7775,9 +7788,9 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -8951,6 +8964,15 @@ dependencies = [
 
 [[package]]
 name = "windows-sys"
+version = "0.59.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
+dependencies = [
+ "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
 version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
@@ -9458,9 +9480,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.9.0"
+version = "9.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -9469,10 +9491,10 @@ dependencies = [
  "indexmap",
  "libc",
  "memchr",
- "nix 0.31.4",
+ "nix 0.32.0",
  "rayon",
  "typed-path",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
  "zopfli",
 ]

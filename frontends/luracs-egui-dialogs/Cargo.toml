@@ -6,8 +6,7 @@ edition = "2024"
 [dependencies]
 craft-keymap = { workspace = true, features = ["egui"] }
 craft-theme = { workspace = true }
-craft-theme-editor = { workspace = true }
-craft-theme-store = { workspace = true, features = ["ui"] }
+craft-theme-store = { workspace = true }
 craft-ui-contract = { workspace = true }
 craft-ui-widgets = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }

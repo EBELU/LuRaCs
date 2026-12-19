@@ -16,7 +16,7 @@ use craft_theme::{
     Appearance, ColorToken, Contrast, ContrastIntent, Mode, ModePins, ModeSeeds, Pins, Resolved,
     Rgba, Seeds, Size, Status, TextSize, ThemeDef, ThemeId, Variants,
 };
-use craft_theme_store::{SelectionChange, Store, StoreOptions, SuiteDir};
+use craft_theme_store::{Scope, SelectionChange, Store, StoreOptions, SuiteDir};
 use luracs_domain::Color;
 use thiserror::Error;
 
@@ -179,23 +179,23 @@ fn build_preset_theme(id: &str, name: &str, dark: bool, p: &PresetPalette) -> Th
         (ColorToken::SurfaceControl, p.surface),
         (ColorToken::TextNormal, p.text),
         (ColorToken::TextMuted, p.text_muted),
-        (ColorToken::AccentSolid, p.accent),
-        (ColorToken::AccentHover, p.accent_hover),
+        (ColorToken::AccentFill, p.accent),
+        (ColorToken::AccentFillHover, p.accent_hover),
         (ColorToken::LineBorder, p.border),
-        (ColorToken::StatusBadFg, p.error),
-        (ColorToken::StatusBadBg, status_bg(p.error)),
+        (ColorToken::StatusBadText, p.error),
+        (ColorToken::StatusBadSoft, status_bg(p.error)),
         (ColorToken::StatusBadBorder, status_border(p.error)),
         (ColorToken::StatusBadSolid, p.error),
-        (ColorToken::StatusWarnFg, p.warning),
-        (ColorToken::StatusWarnBg, status_bg(p.warning)),
+        (ColorToken::StatusWarnText, p.warning),
+        (ColorToken::StatusWarnSoft, status_bg(p.warning)),
         (ColorToken::StatusWarnBorder, status_border(p.warning)),
         (ColorToken::StatusWarnSolid, p.warning),
-        (ColorToken::StatusGoodFg, p.success),
-        (ColorToken::StatusGoodBg, status_bg(p.success)),
+        (ColorToken::StatusGoodText, p.success),
+        (ColorToken::StatusGoodSoft, status_bg(p.success)),
         (ColorToken::StatusGoodBorder, status_border(p.success)),
         (ColorToken::StatusGoodSolid, p.success),
-        (ColorToken::StatusInfoFg, p.accent),
-        (ColorToken::StatusInfoBg, status_bg(p.accent)),
+        (ColorToken::StatusInfoText, p.accent),
+        (ColorToken::StatusInfoSoft, status_bg(p.accent)),
         (ColorToken::StatusInfoBorder, status_border(p.accent)),
         (ColorToken::StatusInfoSolid, p.accent),
         (ColorToken::StateHover, p.surface_raised),
@@ -225,6 +225,9 @@ fn build_preset_theme(id: &str, name: &str, dark: bool, p: &PresetPalette) -> Th
         id: theme_id,
         name: name.to_string(),
         version: 1,
+        based_on: None,
+        author: None,
+        description: None,
         seeds: Seeds {
             neutral: p.background,
             accent: p.accent,
@@ -242,6 +245,7 @@ fn build_preset_theme(id: &str, name: &str, dark: bool, p: &PresetPalette) -> Th
         high_contrast: ModePins::default(),
         contrast_intent: ContrastIntent::Standard,
         icon_pack: None,
+        app_icons: None,
         apps: BTreeMap::new(),
     }
 }
@@ -570,7 +574,10 @@ impl ThemeManager {
         // Persist selection into `craft-theme-store` when picking a Craft built-in or library theme.
         if theme.id.is_builtin() || self.store.theme(&theme.id).is_some() {
             let base = self.store.accepted().clone();
-            if let Err(err) = self.store.update(&base, SelectionChange::pick_theme(&theme)) {
+            if let Err(err) =
+                self.store
+                    .update(&base, Scope::Suite, SelectionChange::pick_theme(&theme))
+            {
                 tracing::debug!(theme = %theme.id, "craft theme store update skipped: {err}");
             }
         }

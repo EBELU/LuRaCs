@@ -478,7 +478,7 @@ impl SettingsDialog {
             self.live_preview_dirty = true;
         }
 
-        // Collapsible live Craft Theme Inspector powered by `craft-theme-editor`.
+        // Collapsible live Craft Theme Inspector backed by `craft_theme::explain`.
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         ui.add_space(tokens.size.gap_md);
         ui.horizontal(|ui| {
@@ -529,8 +529,7 @@ impl SettingsDialog {
             let dark_mode =
                 luracs_core::theme::default_mode_for(theme_def) == craft_theme::Mode::Dark;
             let appearance = self.draft.appearance.to_craft_appearance(dark_mode);
-            let subject = craft_theme_editor::ThemeSubject::new(theme_def, appearance);
-            self.theme_workspace.refresh(&subject);
+            let explained = craft_theme::explain(theme_def, appearance, None);
 
             ui.add_space(tokens.size.gap_sm);
             egui::Frame::group(ui.style())
@@ -540,37 +539,109 @@ impl SettingsDialog {
                     ui.set_max_height(320.0);
                     match self.theme_inspector_tab {
                         super::ThemeInspectorTab::Tokens => {
-                            if let Some(explained) = self.theme_workspace.explained().cloned() {
-                                ui.columns(2, |cols| {
-                                    craft_theme_editor::TokenBrowser::new(
-                                        &explained,
-                                        craft_ui_contract::contract::Bind::bound(
-                                            &mut self.theme_workspace.pick,
-                                        ),
-                                    )
-                                    .show(&mut cols[0]);
-                                    let mut detail = craft_theme_editor::TokenDetail::new(&explained);
-                                    if let Some(pick) = self.theme_workspace.pick.as_ref() {
-                                        detail = detail.pick(pick);
-                                    }
-                                    detail.show(&mut cols[1]);
-                                });
-                            }
+                            ui.columns(2, |cols| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("settings_theme_tokens_list")
+                                    .show(&mut cols[0], |ui| {
+                                        for origin in &explained.colors {
+                                            let [r, g, b, a] = origin.value.0;
+                                            let swatch = egui::Color32::from_rgba_unmultiplied(
+                                                r, g, b, a,
+                                            );
+                                            let selected =
+                                                self.selected_theme_token == Some(origin.token);
+                                            ui.horizontal(|ui| {
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    egui::vec2(12.0, 12.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().rect_filled(rect, 2.0, swatch);
+                                                if ui
+                                                    .selectable_label(selected, origin.token.path())
+                                                    .clicked()
+                                                {
+                                                    self.selected_theme_token = Some(origin.token);
+                                                }
+                                            });
+                                        }
+                                    });
+                                egui::ScrollArea::vertical()
+                                    .id_salt("settings_theme_token_detail")
+                                    .show(&mut cols[1], |ui| {
+                                        if let Some(token) = self.selected_theme_token
+                                            && let Some(origin) = explained.color(token)
+                                        {
+                                            let [r, g, b, a] = origin.value.0;
+                                            ui.strong(token.path());
+                                            ui.monospace(format!(
+                                                "#{r:02x}{g:02x}{b:02x} (a={a})"
+                                            ));
+                                            ui.label(origin.source_words());
+                                            if let Some(pin) = origin.pin {
+                                                ui.label(format!("Pinned ({pin:?})"));
+                                            }
+                                            let pairs: Vec<_> =
+                                                explained.pairs_of(token).collect();
+                                            if !pairs.is_empty() {
+                                                ui.add_space(tokens.size.gap_xs);
+                                                ui.strong("Contrast pairs");
+                                                for report in pairs {
+                                                    let status = if report.pair.passes() {
+                                                        "OK"
+                                                    } else {
+                                                        "FAIL"
+                                                    };
+                                                    ui.small(format!(
+                                                        "{status} {:.2}:1 (min {:.1}:1) {} on {}",
+                                                        report.pair.ratio,
+                                                        report.pair.minimum,
+                                                        report.pair.fg.path(),
+                                                        report.pair.bg.path(),
+                                                    ));
+                                                }
+                                            }
+                                        } else {
+                                            ui.weak("Select a token to inspect its derivation.");
+                                        }
+                                    });
+                            });
                         }
                         super::ThemeInspectorTab::Problems => {
-                            if let (Some(report), Some(explained)) = (
-                                self.theme_workspace.report().cloned(),
-                                self.theme_workspace.explained().cloned(),
-                            ) {
-                                let out = craft_theme_editor::Problems::new(
-                                    &report, &explained, &subject,
-                                )
-                                .show(ui);
-                                if let Some(pick) = out.picked {
-                                    self.theme_workspace.pick = Some(pick);
-                                    self.theme_inspector_tab = super::ThemeInspectorTab::Tokens;
-                                }
-                            }
+                            egui::ScrollArea::vertical()
+                                .id_salt("settings_theme_contrast_problems")
+                                .show(ui, |ui| {
+                                    let failing: Vec<_> = explained
+                                        .pairs
+                                        .iter()
+                                        .filter(|report| !report.pair.passes())
+                                        .collect();
+                                    if failing.is_empty() {
+                                        ui.label(format!(
+                                            "All {} measured contrast pairs pass.",
+                                            explained.pairs.len()
+                                        ));
+                                    } else {
+                                        for report in failing {
+                                            if ui
+                                                .selectable_label(
+                                                    false,
+                                                    format!(
+                                                        "{:.2}:1 (min {:.1}:1) — {} on {}",
+                                                        report.pair.ratio,
+                                                        report.pair.minimum,
+                                                        report.pair.fg.path(),
+                                                        report.pair.bg.path(),
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.selected_theme_token = Some(report.pair.fg);
+                                                self.theme_inspector_tab =
+                                                    super::ThemeInspectorTab::Tokens;
+                                            }
+                                        }
+                                    }
+                                });
                         }
                     }
                 });

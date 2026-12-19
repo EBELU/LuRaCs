@@ -11,7 +11,7 @@ craft-keymap = { workspace = true, features = ["egui"] }
 craft-menu = { workspace = true }
 craft-quit = { workspace = true, features = ["ui"] }
 craft-theme = { workspace = true }
-craft-theme-store = { workspace = true, features = ["ui"] }
+craft-theme-store = { workspace = true }
 craft-ui-contract = { workspace = true }
 craft-ui-panels = { workspace = true }
 craft-ui-patterns = { workspace = true }
