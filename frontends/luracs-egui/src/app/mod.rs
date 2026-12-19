@@ -387,6 +387,10 @@ impl eframe::App for EguiApp {
             craft_ui_contract::runtime::frame::FrameInput::new(crate::theme_egui::craft_root_env(
                 ctx,
             ))
+            .commands(
+                craft_ui_contract::runtime::commands::CommandInput::default()
+                    .catalog(luracs_egui_kit::luracs_app_catalog()),
+            )
         });
     }
 

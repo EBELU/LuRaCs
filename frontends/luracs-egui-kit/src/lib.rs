@@ -48,6 +48,63 @@ pub fn egui_event_to_key_chord(
     luracs_core::KeyChord::from_craft(craft_keymap::Chord::new(mods, craft_key))
 }
 
+/// Builds (once) and returns the static [`craft_ui_contract::runtime::commands::AppCatalog`]
+/// containing every [`luracs_core::command_registry::CommandRegistry`] entry plus the parameterized
+/// menu/palette commands (`file.recent.open`, `devices.ble.retry`, `workspace.preset.select_user`).
+///
+/// Every command is marked [`craft_keymap::Dispatch::App`] so `craft-ui-contract` resolves
+/// labels and shortcut hints without intercepting `LuRaCs`'s own keyboard dispatch.
+///
+/// # Panics
+///
+/// Panics if the static command catalog contains duplicate IDs or a non-app scope.
+#[must_use]
+pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog {
+    static CATALOG: std::sync::OnceLock<craft_ui_contract::runtime::commands::AppCatalog> =
+        std::sync::OnceLock::new();
+    CATALOG
+        .get_or_init(|| {
+            use craft_keymap::{Binding, CommandDef, Dispatch, Scope, Trigger};
+            use luracs_core::KeyChord;
+            use luracs_core::command_registry::CommandRegistry;
+
+            let mut defs: Vec<CommandDef> = CommandRegistry::all()
+                .iter()
+                .map(|spec| {
+                    let mut def = CommandDef::new(spec.id, spec.label, Scope::app())
+                        .with_path(vec![spec.category.label().to_owned(), spec.label.to_owned()])
+                        .with_dispatch(Dispatch::App);
+                    if let Some(shortcut) = spec.shortcut
+                        && let Some(chord) = KeyChord::parse(shortcut)
+                    {
+                        def = def.with_default(Binding::new(Trigger::single(chord.as_craft())));
+                    }
+                    def
+                })
+                .collect();
+
+            for (id, label, category) in [
+                ("file.recent.open", "Open Recent File", "File"),
+                ("devices.ble.retry", "Retry Bluetooth Connection", "Devices"),
+                (
+                    "workspace.preset.select_user",
+                    "Select Workspace Preset",
+                    "Workspace",
+                ),
+            ] {
+                defs.push(
+                    CommandDef::new(id, label, Scope::app())
+                        .with_path(vec![category.to_owned(), label.to_owned()])
+                        .with_dispatch(Dispatch::App),
+                );
+            }
+
+            craft_ui_contract::runtime::commands::AppCatalog::new(defs, 1)
+                .expect("LuRaCs static command catalog must have unique app-scoped IDs")
+        })
+        .clone()
+}
+
 /// Installs the `craft-ui-contract` runtime plugin on `ctx` (no-op if already installed).
 ///
 /// Must be called before the first UI pass so `craft-ui-widgets`, `craft-color-ui`,
@@ -58,4 +115,36 @@ pub fn install_craft_runtime(ctx: &egui::Context) {
         Arc::new(craft_window::system::NoWindows),
     );
     drop(craft_ui_contract::install(ctx, spec));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn luracs_app_catalog_registers_all_commands_and_dynamic_ids() {
+        let catalog = luracs_app_catalog();
+        let ids: std::collections::HashSet<&str> = catalog
+            .defs()
+            .iter()
+            .map(|d| d.command.id.as_str())
+            .collect();
+        for spec in luracs_core::command_registry::CommandRegistry::all() {
+            assert!(
+                ids.contains(spec.id),
+                "missing CommandRegistry ID in AppCatalog: {}",
+                spec.id
+            );
+        }
+        for dynamic_id in [
+            "file.recent.open",
+            "devices.ble.retry",
+            "workspace.preset.select_user",
+        ] {
+            assert!(
+                ids.contains(dynamic_id),
+                "missing dynamic command ID in AppCatalog: {dynamic_id}"
+            );
+        }
+    }
 }
