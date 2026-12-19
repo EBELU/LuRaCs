@@ -19,7 +19,7 @@ pub enum SortDir {
 /// # Examples
 ///
 /// ```
-/// use luracs_egui::gui::widgets::table_sort::{SortDir, SortState, cmp_str_ci};
+/// use luracs_egui_kit::widgets::table_sort::{SortDir, SortState, cmp_str_ci};
 ///
 /// #[derive(Clone, Copy, PartialEq, Eq)]
 /// enum Col { Name, Energy }

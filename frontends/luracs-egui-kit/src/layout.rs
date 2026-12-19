@@ -382,7 +382,7 @@ fn shrink_above_floor(
 /// # Examples
 ///
 /// ```
-/// use luracs_egui::gui::layout::{SizeSpec, solve_axis};
+/// use luracs_egui_kit::layout::{SizeSpec, solve_axis};
 ///
 /// let sizes = solve_axis(
 ///     1006.0,

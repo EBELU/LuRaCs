@@ -498,7 +498,7 @@ impl Tokens {
 /// ```
 /// use eframe::egui;
 /// use luracs_core::theme::catppuccin_mocha;
-/// use luracs_egui::theme_egui::{CraftAppearance, Density, Scheme, apply_appearance, tokens_from_ctx};
+/// use luracs_egui_kit::theme_egui::{CraftAppearance, Density, Scheme, apply_appearance, tokens_from_ctx};
 ///
 /// let ctx = egui::Context::default();
 /// let appearance = CraftAppearance {

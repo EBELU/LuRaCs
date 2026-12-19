@@ -44,7 +44,7 @@ pub fn apply_histogram_y_margins(plot: &mut Plot1D) {
 /// # Examples
 ///
 /// ```
-/// use luracs_egui::gui::padded_histogram_y_bounds;
+/// use luracs_egui_kit::widgets::padded_histogram_y_bounds;
 ///
 /// let (lo, hi) = padded_histogram_y_bounds(0.0, 100.0, false).unwrap();
 /// assert_eq!(lo, 0.0);
@@ -105,7 +105,7 @@ pub fn padded_histogram_y_bounds_from_iter(
 /// # Examples
 ///
 /// ```
-/// use luracs_egui::gui::padded_y_bounds;
+/// use luracs_egui_kit::widgets::padded_y_bounds;
 ///
 /// let (lo, hi) = padded_y_bounds(0.0, 100.0, false).unwrap();
 /// assert!((lo - (-15.0)).abs() < 1e-12);

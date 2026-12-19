@@ -14,7 +14,7 @@
 //!
 //! ```
 //! use eframe::egui::ViewportId;
-//! use luracs_egui::gui::modals::{InfoModal, Modal, ModalKind, has_modal_in_stack};
+//! use luracs_egui_kit::widgets::modals::{InfoModal, Modal, ModalKind, has_modal_in_stack};
 //!
 //! let mut stack = Vec::new();
 //! assert!(!has_modal_in_stack(&stack, ViewportId::ROOT));
