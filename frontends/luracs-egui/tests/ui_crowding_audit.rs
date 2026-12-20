@@ -220,7 +220,7 @@ fn collect_shape_findings(
     // bounds: if that rect extends past its own paint clip_rect, the widget's frame
     // is being sliced off by a parent Split/UiBuilder clip_rect.
     for w in widgets {
-        if matches!(w.panel.as_str(), "Spectrum" | "Spectrogram" | "Map" | "Shell") {
+        if matches!(w.panel.as_str(), "Spectrum" | "Shell") {
             continue;
         }
         for &(r, clip) in &bg_rects {
@@ -322,14 +322,26 @@ fn visit_shape(
             }
             let rect = ts.galley.rect.translate(ts.pos.to_vec2());
             text_rects.push(rect);
-            let (panel, _) = panel_for_rect(rect, panel_rects, fallback_panel);
+            let visible_rect = if rect.intersects(clip) {
+                rect.intersect(clip)
+            } else {
+                rect
+            };
+            let (panel, maybe_panel_rect) =
+                panel_for_rect(visible_rect, panel_rects, fallback_panel);
 
             // Check horizontal clipping against clip_rect (vertical clipping at the bottom
-            // of a vertical ScrollArea is expected scrolling, not horizontal crowding).
+            // of a vertical ScrollArea is expected scrolling, not horizontal crowding;
+            // likewise horizontal clipping at the outer viewport edge of a wide multi-column
+            // scrollable Table such as SpectrumRois is expected horizontal table scrolling).
             let over_r = rect.right() - clip.right();
             let over_l = clip.left() - rect.left();
             let max_h_over = over_r.max(over_l);
-            if max_h_over > TEXT_CLIP_TOL_PX && rect.intersects(clip) {
+            let is_hscroll_table_viewport = panel == "SpectrumRois"
+                && over_l <= TEXT_CLIP_TOL_PX
+                && maybe_panel_rect.is_some_and(|pr| (pr.right() - clip.right()).abs() <= 16.0);
+            if max_h_over > TEXT_CLIP_TOL_PX && rect.intersects(clip) && !is_hscroll_table_viewport
+            {
                 let short: String = text.chars().take(32).collect();
                 findings.push(Finding {
                     scene: scene.to_owned(),
@@ -748,4 +760,9 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             "{scene:<30} | {panel:<18} | {metric:<13} | {count:>5} | {worst:>9.1} | {thr:>7.1} | {sample}"
         );
     }
+    assert!(
+        findings.is_empty(),
+        "expected 0 UI crowding/clipping findings, found {}",
+        findings.len()
+    );
 }
