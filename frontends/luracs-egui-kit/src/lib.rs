@@ -109,11 +109,18 @@ pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog 
 ///
 /// Must be called before the first UI pass so `craft-ui-widgets`, `craft-color-ui`,
 /// and `craft-theme-editor` components receive pointer, keyboard, and overlay events.
+/// Configures the detected windowing backend (e.g. Wayland vs. X11) and desktop
+/// double-click preference so Craft's pointer-hold and windowing commands match the
+/// host compositor.
 pub fn install_craft_runtime(ctx: &egui::Context) {
-    let spec = craft_ui_contract::InstallSpec::new(
+    let mut spec = craft_ui_contract::InstallSpec::new(
         Default::default(),
         Arc::new(craft_window::system::NoWindows),
     );
+    spec.shell_info = spec
+        .shell_info
+        .backend(craft_window::desktop::Backend::from_env())
+        .double_click(craft_window::desktop::double_click());
     drop(craft_ui_contract::install(ctx, spec));
 }
 
