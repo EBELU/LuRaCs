@@ -155,13 +155,13 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
             "Deconvolution Fixed dialog must scale up at font_size=24: base={base:?}, scaled={scaled:?}"
         );
         let size = egui::vec2(scaled[0], scaled[1]);
-        let app = make_headless_app(tmp.path(), Some(24));
+        let app = Box::new(make_headless_app(tmp.path(), Some(24)));
         let win = DeconvolutionWindow::new();
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app, closed): &mut (DeconvolutionWindow, EguiApp, bool)| {
+                |ui, (w, app, closed): &mut (DeconvolutionWindow, Box<EguiApp>, bool)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
@@ -193,13 +193,13 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
     // 2. Connections Hub USB tab: Cancel stays visible & clickable at font_size = 24.0.
     {
         let size = egui::vec2(1280.0, 800.0);
-        let mut app = make_headless_app(tmp.path(), Some(24));
+        let mut app = Box::new(make_headless_app(tmp.path(), Some(24)));
         app.gui.connections_hub.open_tab(ConnectionTab::Usb);
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, app: &mut EguiApp| {
+                |ui, app: &mut Box<EguiApp>| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
@@ -222,14 +222,14 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
     // 3. Resizable dialog: Settings keeps Close clickable at font_size = 24.0.
     {
         let size = egui::vec2(900.0, 680.0);
-        let app = make_headless_app(tmp.path(), Some(24));
+        let app = Box::new(make_headless_app(tmp.path(), Some(24)));
         let mut dlg = SettingsDialog::new();
         dlg.open_with(&app.core.settings.read_settings());
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (d, app, modals): &mut (SettingsDialog, EguiApp, Vec<Modal>)| {
+                |ui, (d, app, modals): &mut (SettingsDialog, Box<EguiApp>, Vec<Modal>)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
@@ -257,13 +257,13 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
     // 4. Resizable dialogs: Resolution, Efficiency, Calibration keep Close clickable at font_size = 24.0.
     {
         let size = egui::vec2(1024.0, 720.0);
-        let app = make_headless_app(tmp.path(), Some(24));
+        let app = Box::new(make_headless_app(tmp.path(), Some(24)));
         let win = ResolutionWindow::new(None);
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app, closed): &mut (ResolutionWindow, EguiApp, bool)| {
+                |ui, (w, app, closed): &mut (ResolutionWindow, Box<EguiApp>, bool)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
@@ -289,14 +289,14 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
 
     {
         let size = egui::vec2(1120.0, 760.0);
-        let app = make_headless_app(tmp.path(), Some(24));
+        let app = Box::new(make_headless_app(tmp.path(), Some(24)));
         let mut win = EfficiencyWindow::new(None);
         win.open();
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app, closed): &mut (EfficiencyWindow, EguiApp, bool)| {
+                |ui, (w, app, closed): &mut (EfficiencyWindow, Box<EguiApp>, bool)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
@@ -341,13 +341,13 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
 
     {
         let size = egui::vec2(960.0, 680.0);
-        let app = make_headless_app(tmp.path(), Some(24));
+        let app = Box::new(make_headless_app(tmp.path(), Some(24)));
         let win = CalibrationWindow::new(None);
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app, closed): &mut (CalibrationWindow, EguiApp, bool)| {
+                |ui, (w, app, closed): &mut (CalibrationWindow, Box<EguiApp>, bool)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     apply_font_size(ui.ctx(), 24.0);
@@ -864,13 +864,13 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
 
     // 1. Resolution (Resizable: min 720×480, tested at 800×600 and 1280×800)
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
+        let app = Box::new(make_headless_app(tmp.path(), None));
         let win = ResolutionWindow::new(None);
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app): &mut (ResolutionWindow, EguiApp)| {
+                |ui, (w, app): &mut (ResolutionWindow, Box<EguiApp>)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     let _ = w.render_contents(
@@ -894,14 +894,14 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
 
     // 2. Efficiency (Resizable: min 860×580, tested at 860×580 and 1280×800)
     for size in [egui::vec2(860.0, 580.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
+        let app = Box::new(make_headless_app(tmp.path(), None));
         let mut win = EfficiencyWindow::new(None);
         win.open();
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app): &mut (EfficiencyWindow, EguiApp)| {
+                |ui, (w, app): &mut (EfficiencyWindow, Box<EguiApp>)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     let _ = w.render_contents(
@@ -941,13 +941,13 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
 
     // 3. Calibration (Resizable: min 720×480, tested at 800×600 and 1280×800)
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
+        let app = Box::new(make_headless_app(tmp.path(), None));
         let win = CalibrationWindow::new(None);
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app): &mut (CalibrationWindow, EguiApp)| {
+                |ui, (w, app): &mut (CalibrationWindow, Box<EguiApp>)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     let _ = w.render_contents(
@@ -967,14 +967,14 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
 
     // 4. Settings (Resizable: min 600×460, tested at 800×600 and 1280×800)
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1280.0, 800.0)] {
-        let app = make_headless_app(tmp.path(), None);
+        let app = Box::new(make_headless_app(tmp.path(), None));
         let mut dlg = SettingsDialog::new();
         dlg.open_with(&app.core.settings.read_settings());
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (d, app, modals): &mut (SettingsDialog, EguiApp, Vec<Modal>)| {
+                |ui, (d, app, modals): &mut (SettingsDialog, Box<EguiApp>, Vec<Modal>)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     d.render(
@@ -996,13 +996,13 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
     // 5. Deconvolution (Fixed: DeconvolutionWindow::BASE_SIZE)
     {
         let size = egui::Vec2::from(DeconvolutionWindow::BASE_SIZE);
-        let app = make_headless_app(tmp.path(), None);
+        let app = Box::new(make_headless_app(tmp.path(), None));
         let win = DeconvolutionWindow::new();
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, (w, app): &mut (DeconvolutionWindow, EguiApp)| {
+                |ui, (w, app): &mut (DeconvolutionWindow, Box<EguiApp>)| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     let _ = w.render_contents(
@@ -1024,13 +1024,13 @@ fn secondary_windows_footer_visibility_at_minimum_and_standard_sizes() {
     // 6. Connections Hub USB tab (rendered inside main app overlay)
     {
         let size = egui::vec2(800.0, 600.0);
-        let mut app = make_headless_app(tmp.path(), None);
+        let mut app = Box::new(make_headless_app(tmp.path(), None));
         app.gui.connections_hub.open_tab(ConnectionTab::Usb);
         let mut harness = Harness::builder().with_context_setup(luracs_egui::app::install_craft_runtime)
             .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, app: &mut EguiApp| {
+                |ui, app: &mut Box<EguiApp>| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     app.render_ui(ui);

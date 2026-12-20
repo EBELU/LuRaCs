@@ -1369,6 +1369,7 @@ impl Gui {
         }
     }
 
+    #[inline(never)]
     fn render_top_chrome(&mut self, ui: &mut egui::Ui, core: &AppCore, enabled: bool) {
         self.poll_menu_file_dialog();
         let mut connected_devices = core.run_manager().list_devices();
