@@ -119,7 +119,7 @@ pub enum DeviceEvent {
     /// Emitted when a [`DeviceCommand`] fails to execute on the driver.
     CommandFailed {
         /// Detector instance name.
-        device: String,
+        name: String,
         /// Stable command label from [`DeviceCommand::label`].
         command: String,
         /// Human-readable error message.
@@ -184,5 +184,15 @@ mod tests {
         for (cmd, expected) in cases {
             assert_eq!(cmd.label(), *expected);
         }
+    }
+
+    #[test]
+    fn test_command_failed_event_uses_consistent_name_field() {
+        let ev = DeviceEvent::CommandFailed {
+            name: "Det-1".into(),
+            command: "set_hv".into(),
+            message: "out of range".into(),
+        };
+        assert!(matches!(ev, DeviceEvent::CommandFailed { name, .. } if name == "Det-1"));
     }
 }

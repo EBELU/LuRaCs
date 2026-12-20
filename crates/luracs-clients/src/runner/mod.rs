@@ -248,7 +248,7 @@ impl DeviceRunner {
         if let Err(e) = res {
             tracing::warn!(device = %name, command = cmd_name, "Device command failed: {e}");
             drop(self.events_tx.send(DeviceEvent::CommandFailed {
-                device: name.to_string(),
+                name: name.to_string(),
                 command: cmd_name.to_string(),
                 message: e.to_string(),
             }));
@@ -1221,11 +1221,11 @@ mod tests {
             while let Some(ev) = rx.recv().await {
                 match ev {
                     DeviceEvent::CommandFailed {
-                        device,
+                        name,
                         command,
                         message,
                     } => {
-                        assert_eq!(device, "CmdFailDetector");
+                        assert_eq!(name, "CmdFailDetector");
                         assert_eq!(command, "set_calibration");
                         assert!(!message.is_empty());
                         saw_cmd_failed = true;

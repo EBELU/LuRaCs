@@ -158,6 +158,19 @@ fn sample_sparse_spectrum(rng: &mut SimpleRng, count: usize) -> Array1<f64> {
     spectrum
 }
 
+fn seed_from_name(name: &str) -> u64 {
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+    for &b in name.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01B3);
+    }
+    if hash == 0 {
+        0x1234_5678_9ABC_DEF0
+    } else {
+        hash
+    }
+}
+
 impl MockDevice {
     fn lock_state(&self) -> MutexGuard<'_, MockState> {
         self.mock.lock().unwrap_or_else(|poisoned| {
@@ -166,14 +179,26 @@ impl MockDevice {
         })
     }
 
-    /// Creates a new 1024-channel mock detector deriving its display name from `address`.
+    /// Creates a new 1024-channel mock detector deriving its display name and deterministic RNG seed from `address`.
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
+        let name = derive_mock_name(&address);
+        let seed = seed_from_name(&name);
+        Self::with_name_and_seed(name, connection, seed)
+    }
+
+    /// Creates a new 1024-channel mock detector with an explicit PRNG `seed` for deterministic simulation tests.
+    pub fn with_seed(address: DeviceAddress, connection: ConnectionType, seed: u64) -> Self {
+        let name = derive_mock_name(&address);
+        Self::with_name_and_seed(name, connection, seed)
+    }
+
+    fn with_name_and_seed(name: String, connection: ConnectionType, seed: u64) -> Self {
         let channels = 1024;
         Self {
-            name: derive_mock_name(&address),
+            name,
             connection,
             channels,
-            mock: Mutex::new(MockState::new(channels)),
+            mock: Mutex::new(MockState::new(channels, seed)),
         }
     }
 
@@ -260,7 +285,7 @@ impl DeviceDriver for MockDevice {
             MOCK_MAX_HV_VOLTS,
             MOCK_MIN_FINE_GAIN,
             MOCK_MAX_FINE_GAIN,
-            self.channels,
+            self.channels.saturating_sub(1),
         );
         schema.push(crate::driver::calibration_poly_schema(2));
         DeviceInfo {
@@ -400,7 +425,7 @@ impl HvControl for MockDevice {
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {
-        let max_ch = self.channels as f64;
+        let max_ch = self.channels.saturating_sub(1) as f64;
         if !lld.is_finite() || !(0.0..=max_ch).contains(&lld) {
             return Err(DeviceError::Protocol(format!(
                 "MockDevice LLD {lld} out of range [0, {max_ch}]"
@@ -413,7 +438,7 @@ impl HvControl for MockDevice {
     }
 
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError> {
-        let max_ch = self.channels as f64;
+        let max_ch = self.channels.saturating_sub(1) as f64;
         if !uld.is_finite() || !(0.0..=max_ch).contains(&uld) {
             return Err(DeviceError::Protocol(format!(
                 "MockDevice ULD {uld} out of range [0, {max_ch}]"
@@ -434,7 +459,7 @@ impl MockState {
         self.accumulated_live_time + active
     }
 
-    fn new(channels: usize) -> Self {
+    fn new(channels: usize, seed: u64) -> Self {
         let now = Instant::now();
         Self {
             running: true,
@@ -444,12 +469,12 @@ impl MockState {
             segment_start: Some(now),
             last_sample_at: Some(now),
             pending_counts: 0.0,
-            rng: SimpleRng::new(0x1234_5678_9ABC_DEF0),
+            rng: SimpleRng::new(seed),
             hv_enabled: false,
             hv_volts: 0.0,
             fine_gain: 1.0,
             lld: 0.0,
-            uld: channels as f64,
+            uld: channels.saturating_sub(1) as f64,
             calib_coeff: DEFAULT_CALIB_COEFF.to_vec(),
         }
     }
@@ -704,5 +729,59 @@ mod tests {
             after_wait_sum > rapid_sum,
             "expected counts to grow after 250ms wait ({rapid_sum} -> {after_wait_sum})"
         );
+    }
+
+    #[tokio::test]
+    async fn test_mock_device_with_seed_determinism_and_channel_bounds() {
+        use crate::device_wrapper_base::SettingKind;
+
+        let a1 = MockDevice::with_seed(
+            DeviceAddress::Other("Mock-Seed-A".into()),
+            ConnectionType::Usb,
+            0xCAFE_BABE_1234_5678,
+        );
+        let a2 = MockDevice::with_seed(
+            DeviceAddress::Other("Mock-Seed-B".into()),
+            ConnectionType::Usb,
+            0xCAFE_BABE_1234_5678,
+        );
+        let b = MockDevice::with_seed(
+            DeviceAddress::Other("Mock-Seed-C".into()),
+            ConnectionType::Usb,
+            0xDEAD_BEEF_8765_4321,
+        );
+
+        let rt_a1 = a1.read_realtime().await.unwrap();
+        let rt_a2 = a2.read_realtime().await.unwrap();
+        let rt_b = b.read_realtime().await.unwrap();
+        assert!((rt_a1.cps - rt_a2.cps).abs() < 1e-12);
+        assert!((rt_a1.dr - rt_a2.dr).abs() < 1e-12);
+        assert!((rt_a1.cps - rt_b.cps).abs() > 1e-6);
+
+        // Two distinct MockDevice::new instances with different names must not share identical lockstep seeds.
+        let m1 = MockDevice::new(DeviceAddress::Other("Mock-1".into()), ConnectionType::Usb);
+        let m2 = MockDevice::new(DeviceAddress::Other("Mock-2".into()), ConnectionType::Usb);
+        assert!(
+            (m1.read_realtime().await.unwrap().cps - m2.read_realtime().await.unwrap().cps).abs()
+                > 1e-6
+        );
+
+        // LLD/ULD max channel index for 1024 channels is 1023, not 1024.
+        let uld_desc = a1
+            .info()
+            .settings_schema
+            .into_iter()
+            .find(|d| d.id == "uld")
+            .unwrap();
+        assert!(matches!(
+            uld_desc.kind,
+            SettingKind::Int {
+                min: 0,
+                max: 1023,
+                ..
+            }
+        ));
+        assert!(a1.hv_control().unwrap().set_uld(1024.0).await.is_err());
+        assert!(a1.hv_control().unwrap().set_uld(1023.0).await.is_ok());
     }
 }

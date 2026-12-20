@@ -769,17 +769,17 @@ impl RunManager {
                 }
             }
             DeviceEvent::CommandFailed {
-                device,
+                name,
                 command,
                 message,
             } => {
                 tracing::warn!(
-                    device = %device,
+                    device = %name,
                     command = %command,
                     "Device command failed: {message}"
                 );
                 drop(self.shared.event_tx.send(RunManagerEvent::DeviceError {
-                    name: device,
+                    name,
                     error: format!("{command}: {message}"),
                 }));
             }

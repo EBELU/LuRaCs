@@ -860,6 +860,12 @@ impl BtleplugBackend {
             .find(|c| c.uuid == write_uuid)
             .cloned()
             .ok_or_else(|| {
+                let discovered: Vec<Uuid> = chars.iter().map(|c| c.uuid).collect();
+                tracing::warn!(
+                    expected_write = %write_uuid,
+                    discovered_characteristics = ?discovered,
+                    "BLE peripheral missing expected GATT write characteristic"
+                );
                 LinkError::Fatal(format!("write characteristic {write_uuid} not found"))
             })?;
 
@@ -868,6 +874,12 @@ impl BtleplugBackend {
             .find(|c| c.uuid == notify_uuid)
             .cloned()
             .ok_or_else(|| {
+                let discovered: Vec<Uuid> = chars.iter().map(|c| c.uuid).collect();
+                tracing::warn!(
+                    expected_notify = %notify_uuid,
+                    discovered_characteristics = ?discovered,
+                    "BLE peripheral missing expected GATT notify characteristic"
+                );
                 LinkError::Fatal(format!("notify characteristic {notify_uuid} not found"))
             })?;
 

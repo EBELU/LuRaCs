@@ -56,6 +56,8 @@ pub enum GpsError {
 struct GpsState {
     data: GpsData,
     packets_received: u64,
+    fix_epochs_received: u64,
+    last_epoch_utc: Option<String>,
     connection_time: Option<Instant>,
 }
 
@@ -65,6 +67,8 @@ struct ParsedNmea {
     /// True when `valid` came from an overall fix sentence (`GGA`/`RMC`) rather than
     /// a per-constellation `GSA` sentence.
     valid_authoritative: bool,
+    /// UTC fix timestamp (`HHMMSS.ss`) from `GGA`/`RMC`, used to deduplicate multi-sentence epochs.
+    epoch_utc: Option<String>,
     matched: bool,
 }
 
@@ -201,6 +205,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
     let mut fix_type: u32 = 0;
     let mut valid: Option<bool> = None;
     let mut valid_authoritative = false;
+    let mut epoch_utc: Option<String> = None;
     let mut gga_satellites = false;
     let mut matched = false;
 
@@ -238,6 +243,9 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                 if let Some(a) = parse_finite_f64(fields[9]) {
                     alt = Some(a);
                 }
+                if !fields[1].is_empty() {
+                    epoch_utc = Some(fields[1].to_string());
+                }
                 valid = Some(fix > 0 && coords.is_some());
                 valid_authoritative = true;
                 matched = true;
@@ -245,6 +253,9 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
             "RMC" => {
                 if fields.len() < 9 {
                     continue;
+                }
+                if epoch_utc.is_none() && !fields[1].is_empty() {
+                    epoch_utc = Some(fields[1].to_string());
                 }
                 let coords = nmea_lat(fields[3], fields[4]).zip(nmea_lon(fields[5], fields[6]));
                 if lat.is_none()
@@ -325,6 +336,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
         },
         valid,
         valid_authoritative,
+        epoch_utc,
         matched,
     }
 }
@@ -640,13 +652,31 @@ impl GpsState {
     fn merge(&mut self, parsed: ParsedNmea) {
         let new = parsed.data;
         self.packets_received += 1;
+        if parsed.valid_authoritative {
+            let is_new_epoch = parsed
+                .epoch_utc
+                .as_deref()
+                .is_none_or(|utc| self.last_epoch_utc.as_deref() != Some(utc));
+            if is_new_epoch {
+                self.fix_epochs_received += 1;
+                if let Some(utc) = parsed.epoch_utc {
+                    self.last_epoch_utc = Some(utc);
+                }
+            }
+        }
 
         let elapsed_secs = self
             .connection_time
             .map(|t| t.elapsed().as_secs_f64())
             .unwrap_or(0.0)
             .max(1.0);
-        let update_rate = (self.packets_received as f64 / elapsed_secs).round_ties_even();
+        let rate_num = if self.fix_epochs_received > 0 {
+            self.fix_epochs_received
+        } else {
+            // Before any GGA/RMC fix sentence arrives, avoid inflating rate with GSA/GSV bursts.
+            0
+        };
+        let update_rate = (rate_num as f64 / elapsed_secs).round_ties_even();
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -707,6 +737,8 @@ impl GpsState {
 
     fn reset_rate(&mut self) {
         self.packets_received = 0;
+        self.fix_epochs_received = 0;
+        self.last_epoch_utc = None;
         self.connection_time = Some(Instant::now());
     }
 }
@@ -1196,5 +1228,56 @@ mod tests {
         assert!(burst_data.valid);
         assert_eq!(burst_data.satellites, 10);
         assert_eq!(burst_data.hdop, Some(0.9));
+    }
+
+    #[test]
+    fn test_gps_update_rate_counts_position_fix_epochs_not_auxiliary_sentences() {
+        let with_cs = |body: &str| {
+            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            format!("${body}*{cs:02X}\r\n")
+        };
+
+        let mut gps = Gps::new();
+        gps.state.reset_rate();
+
+        // Feed a single 1 Hz multi-sentence GNSS epoch (1 GGA + 1 RMC + 3 GSA + 4 GSV = 9 sentences)
+        // sharing the same UTC fix timestamp `123519.00`.
+        let epoch1 = [
+            with_cs("GNGGA,123519.00,4807.038,N,01131.000,E,1,10,0.9,545.4,M,46.9,M,,"),
+            with_cs("GNRMC,123519.00,A,4807.038,N,01131.000,E,000.0,000.0,230394,003.1,W"),
+            with_cs("GNGSA,A,3,04,05,,09,12,,,24,,,,,2.5,1.3,2.1"),
+            with_cs("GLGSA,A,3,65,66,67,,,,,,,,,,2.5,1.3,2.1"),
+            with_cs("GAGSA,A,1,,,,,,,,,,,,,,,4"),
+            with_cs("GPGSV,2,1,08,01,40,083,46,02,17,308,41,12,07,344,39,14,22,228,45"),
+            with_cs("GPGSV,2,2,08,15,20,120,40,18,35,200,42,21,50,100,44,24,60,050,48"),
+            with_cs("GLGSV,1,1,03,65,30,100,40,66,45,200,42,67,60,300,44"),
+            with_cs("GAGSV,1,1,00"),
+        ]
+        .concat();
+
+        assert!(gps.feed_nmea_bytes(epoch1.as_bytes()));
+        assert_eq!(
+            gps.packets_received(),
+            9,
+            "packets_received() must still count all 9 matched NMEA sentences"
+        );
+        assert!(
+            (gps.data().update_rate - 1.0).abs() < 1e-6,
+            "1 Hz multi-sentence GNSS epoch must report update_rate == 1.0 Hz, got {} Hz",
+            gps.data().update_rate
+        );
+
+        // Advance to second UTC epoch `123520.00` within the first 1.0s clamping window -> 2.0 Hz
+        let epoch2 = [
+            with_cs("GNGGA,123520.00,4807.039,N,01131.001,E,1,10,0.9,545.4,M,46.9,M,,"),
+            with_cs("GNRMC,123520.00,A,4807.039,N,01131.001,E,000.0,000.0,230394,003.1,W"),
+        ]
+        .concat();
+        assert!(gps.feed_nmea_bytes(epoch2.as_bytes()));
+        assert!(
+            (gps.data().update_rate - 2.0).abs() < 1e-6,
+            "second UTC epoch within 1s floor must report 2.0 Hz, got {} Hz",
+            gps.data().update_rate
+        );
     }
 }
