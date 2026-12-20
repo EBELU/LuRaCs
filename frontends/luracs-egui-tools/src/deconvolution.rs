@@ -831,8 +831,9 @@ impl DeconvolutionWindow {
                 });
             });
 
+        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
                 egui::ScrollArea::both()
                     .id_salt("deconvolution_dock_scroll")

@@ -748,10 +748,11 @@ fn draw_live_drag_readout(
     let max_text_w = (pad.x + margin.x)
         .mul_add(-2.0, plot_area.width())
         .max(40.0);
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let galley = painter.layout(
         text,
-        egui::FontId::monospace(11.5),
-        ui.visuals().text_color(),
+        egui::FontId::monospace(tokens.typography.small),
+        tokens.colors.text.primary,
         max_text_w,
     );
     let bg_size = galley.size() + pad * 2.0;

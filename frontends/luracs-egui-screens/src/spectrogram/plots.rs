@@ -419,7 +419,8 @@ impl SpectrogramScreen {
         let painter = ui.painter();
         let text_color = ui.visuals().text_color();
         let tick_stroke = egui::Stroke::new(1.0, text_color.gamma_multiply(0.5));
-        let font = egui::FontId::proportional(10.5);
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        let font = egui::FontId::proportional((tokens.typography.small - 0.5).max(9.0));
         let metrics = UiMetrics::from_ui(ui);
         let n_ticks = waterfall_y_tick_count(area.height(), metrics.em);
         let y_lo_vis = y_vis_min.min(y_vis_max);

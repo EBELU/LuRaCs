@@ -15,7 +15,7 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
@@ -749,71 +749,94 @@ impl SpectrogramScreen {
                 });
             }
 
-            ui.menu_button("…", |ui| {
-                Checkbox::new(Bind::bound(&mut self.pause_visual))
-                    .label("Pause Visual Updates")
-                    .show(ui);
-                if Checkbox::new(Bind::bound(&mut self.time_selector_enabled))
-                    .label("Time Selector")
-                    .show(ui)
-                    .value()
-                    .is_some()
-                    && !self.time_selector_enabled
-                {
-                    // reset selector info text; derived on next frame
+            let menu_id = ui.scope_id().with("spectrogram_options_menu_open");
+            let mut menu_open = ui.data_mut(|d| d.get_temp::<bool>(menu_id).unwrap_or(false));
+            let anchor = Button::new("…").variant(Variant::SECONDARY).show(ui);
+            if anchor.clicked() {
+                menu_open = !menu_open;
+            }
+            if menu_open {
+                let mut ran = false;
+                craft_ui_widgets::popover::Popover::new(
+                    "Spectrogram Options",
+                    Bind::bound(&mut menu_open),
+                )
+                .opened_by(&anchor.response)
+                .show(ui, |ui, _| {
+                    craft_ui_widgets::menu::Menu::inline("Spectrogram Options").show(
+                        ui,
+                        |ui, _| {
+                            Checkbox::new(Bind::bound(&mut self.pause_visual))
+                                .label("Pause Visual Updates")
+                                .show(ui);
+                            if Checkbox::new(Bind::bound(&mut self.time_selector_enabled))
+                                .label("Time Selector")
+                                .show(ui)
+                                .value()
+                                .is_some()
+                                && !self.time_selector_enabled
+                            {
+                                // reset selector info text; derived on next frame
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("Selection to Spectrum")
+                                .show(ui)
+                                .ran
+                            {
+                                self.begin_export(true);
+                                ran = true;
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("Accumulated to Spectrum")
+                                .show(ui)
+                                .ran
+                            {
+                                self.begin_export(false);
+                                ran = true;
+                            }
+                            craft_ui_widgets::display::Divider::horizontal().show(ui);
+                            Checkbox::new(Bind::bound(&mut self.show_break_lines))
+                                .label("Show Break Lines")
+                                .show(ui);
+                            Checkbox::new(Bind::bound(&mut self.show_date_on_y))
+                                .label("Show Date on Y")
+                                .show(ui);
+                            craft_ui_widgets::display::Divider::horizontal().show(ui);
+                            if craft_ui_widgets::menu::MenuItem::new("Add ROI")
+                                .show(ui)
+                                .ran
+                            {
+                                self.add_roi_dialog = Some(AddRoiDialogState::default());
+                                ran = true;
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("Load ROIs")
+                                .show(ui)
+                                .ran
+                            {
+                                self.gui_actions
+                                    .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi)));
+                                ran = true;
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("Import ROIs")
+                                .show(ui)
+                                .ran
+                            {
+                                commands.push(SpectrogramCommand::ImportRois);
+                                ran = true;
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("Clear ROIs")
+                                .show(ui)
+                                .ran
+                            {
+                                self.pending_clear_rois_confirm = true;
+                                ran = true;
+                            }
+                        },
+                    );
+                });
+                if ran {
+                    menu_open = false;
                 }
-                if Button::new("Selection to Spectrum")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    self.begin_export(true);
-                }
-                if Button::new("Accumulated to Spectrum")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    self.begin_export(false);
-                }
-                craft_ui_widgets::display::Divider::horizontal().show(ui);
-                Checkbox::new(Bind::bound(&mut self.show_break_lines))
-                    .label("Show Break Lines")
-                    .show(ui);
-                Checkbox::new(Bind::bound(&mut self.show_date_on_y))
-                    .label("Show Date on Y")
-                    .show(ui);
-                craft_ui_widgets::display::Divider::horizontal().show(ui);
-                if Button::new("Add ROI")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    self.add_roi_dialog = Some(AddRoiDialogState::default());
-                }
-                if Button::new("Load ROIs")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    self.gui_actions
-                        .push(GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi)));
-                }
-                if Button::new("Import ROIs")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    commands.push(SpectrogramCommand::ImportRois);
-                }
-                if Button::new("Clear ROIs")
-                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                    .show(ui)
-                    .clicked()
-                {
-                    self.pending_clear_rois_confirm = true;
-                }
-            });
+            }
+            ui.data_mut(|d| d.insert_temp(menu_id, menu_open));
         });
     }
     fn render_info_pane(

@@ -887,7 +887,7 @@ impl EfficiencyWindow {
 
         for (&x, &y) in self.energies.iter().zip(ys.iter()) {
             let mut m = Marker::point(x, y);
-            m.color = Color32::from_rgb(80, 200, 255);
+            m.color = Color32::from_rgb(43, 158, 224);
             plot.add_marker_data(&m);
         }
 
@@ -895,10 +895,10 @@ impl EfficiencyWindow {
             plot.add_curve(
                 &ps.eval_energies,
                 &ps.eval_efficiencies,
-                Color32::from_rgb(255, 200, 60),
+                Color32::from_rgb(230, 159, 0),
             );
             if let Some(band) = &self.fit_band {
-                let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
                 plot.add_curve(&band.x, &band.lower, band_color);
                 plot.add_curve(&band.x, &band.upper, band_color);
             }
@@ -913,9 +913,9 @@ impl EfficiencyWindow {
                 .iter()
                 .map(|&e| eval_fn(e, &self.fit_params).unwrap_or(0.0))
                 .collect();
-            plot.add_curve(&xs, &fy, Color32::from_rgb(255, 200, 60));
+            plot.add_curve(&xs, &fy, Color32::from_rgb(230, 159, 0));
             if let Some(band) = &self.fit_band {
-                let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
                 plot.add_curve(&band.x, &band.lower, band_color);
                 plot.add_curve(&band.x, &band.upper, band_color);
             }
@@ -1121,8 +1121,9 @@ impl EfficiencyWindow {
                 );
             });
 
+        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
                 self.render_body(ui, spectrum_manager, io_manager);
             });

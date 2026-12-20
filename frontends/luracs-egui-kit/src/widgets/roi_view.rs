@@ -426,7 +426,7 @@ fn render_roi_bands(
 
     // Paint ROI labels in a second pass on top of all bands so adjacent fills/edges never
     // obscure text, truncating with ellipsis when narrow and staggering overlapping labels.
-    let label_font = egui::FontId::proportional(11.0);
+    let label_font = egui::FontId::proportional(tokens.typography.small);
     let badge_fill = tokens.colors.surface.panel.gamma_multiply(0.84);
     let h_pad = 4.0_f32;
     let v_pad = 2.0_f32;
@@ -444,7 +444,7 @@ fn render_roi_bands(
         let raw_label = roi_label_text(roi);
         let measure = |s: &str| {
             painter
-                .layout_no_wrap(s.to_owned(), label_font.clone(), Color32::WHITE)
+                .layout_no_wrap(s.to_owned(), label_font.clone(), tokens.colors.text.primary)
                 .size()
                 .x
         };

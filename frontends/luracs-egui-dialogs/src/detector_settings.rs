@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use luracs_egui_kit::GuiActionQueue;
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
@@ -183,16 +183,16 @@ pub fn render_detector_settings_pane(
                 .filter(|d| d.group == group)
                 .collect();
 
-            ui.add_space(4.0);
-            ui.strong(group);
-            egui::Grid::new(("det_settings_group", &dev.name, group))
-                .num_columns(3)
-                .spacing([10.0, 6.0])
-                .show(ui, |ui| {
-                    for desc in group_descs {
-                        render_setting_row(ui, &dev.name, desc, draft, gui_actions);
-                    }
-                });
+            craft_ui_panels::sections::Section::new(group).show(ui, |ui, _| {
+                egui::Grid::new(("det_settings_group", &dev.name, group))
+                    .num_columns(3)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        for &desc in &group_descs {
+                            render_setting_row(ui, &dev.name, desc, draft, gui_actions);
+                        }
+                    });
+            });
         }
     }
 
@@ -202,12 +202,17 @@ pub fn render_detector_settings_pane(
         craft_ui_widgets::display::Divider::horizontal().show(ui);
         match res {
             Ok(()) => {
-                ui.weak(format!("Applied '{id}' successfully."));
+                let msg = format!("Applied '{id}' successfully.");
+                luracs_egui_kit::chrome::render_status_strip(
+                    ui,
+                    luracs_egui_kit::chrome::StatusMessage::info(&msg),
+                );
             }
             Err(err) => {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    format!("Setting '{id}' failed: {err}"),
+                let msg = format!("Setting '{id}' failed: {err}");
+                luracs_egui_kit::chrome::render_status_strip(
+                    ui,
+                    luracs_egui_kit::chrome::StatusMessage::error(&msg),
                 );
             }
         }

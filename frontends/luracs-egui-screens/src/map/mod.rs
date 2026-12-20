@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use craft_theme::Variant;
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
@@ -560,57 +560,73 @@ impl MapScreen {
         let mut action_import_track = false;
         let mut action_export_geojson = false;
 
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let metrics = UiMetrics::from_ui(ui);
-        ui.add_space(4.0);
+        ui.add_space(tokens.size.gap_xs);
         toolbar(ui, |ui| {
-            ui.add_space(4.0);
-            ui.menu_button("Map Options", |ui| {
-                if Button::new("Load Offline Map (.pmtiles)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    action_load_offline = true;
-                    ui.close();
+            ui.add_space(tokens.size.gap_xs);
+            let menu_id = ui.scope_id().with("map_options_menu_open");
+            let mut menu_open = ui.data_mut(|d| d.get_temp::<bool>(menu_id).unwrap_or(false));
+            let anchor = Button::new("Map Options")
+                .variant(Variant::SECONDARY)
+                .show(ui);
+            if anchor.clicked() {
+                menu_open = !menu_open;
+            }
+            if menu_open {
+                let mut ran = false;
+                craft_ui_widgets::popover::Popover::new("Map Options", Bind::bound(&mut menu_open))
+                    .opened_by(&anchor.response)
+                    .show(ui, |ui, _| {
+                        craft_ui_widgets::menu::Menu::inline("Map Options").show(ui, |ui, _| {
+                            if craft_ui_widgets::menu::MenuItem::new("Load Offline Map (.pmtiles)")
+                                .show(ui)
+                                .ran
+                            {
+                                action_load_offline = true;
+                                ran = true;
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("Load Online Map")
+                                .show(ui)
+                                .ran
+                            {
+                                action_load_online = true;
+                                ran = true;
+                            }
+                            craft_ui_widgets::display::Divider::horizontal().show(ui);
+                            if craft_ui_widgets::menu::MenuItem::new("Import Simple Track")
+                                .show(ui)
+                                .ran
+                            {
+                                action_import_track = true;
+                                ran = true;
+                            }
+                            if craft_ui_widgets::menu::MenuItem::new("To .geojson")
+                                .show(ui)
+                                .ran
+                            {
+                                action_export_geojson = true;
+                                ran = true;
+                            }
+                            craft_ui_widgets::display::Divider::horizontal().show(ui);
+                            for layer in MapFieldLayer::ALL {
+                                let label = if self.field_layer == layer {
+                                    format!("✓ {}", layer.label())
+                                } else {
+                                    layer.label().to_owned()
+                                };
+                                if craft_ui_widgets::menu::MenuItem::new(label).show(ui).ran {
+                                    self.set_field_layer(layer);
+                                    ran = true;
+                                }
+                            }
+                        });
+                    });
+                if ran {
+                    menu_open = false;
                 }
-                if Button::new("Load Online Map")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    action_load_online = true;
-                    ui.close();
-                }
-                craft_ui_widgets::display::Divider::horizontal().show(ui);
-                if Button::new("Import Simple Track")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    action_import_track = true;
-                    ui.close();
-                }
-                if Button::new("To .geojson")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    action_export_geojson = true;
-                    ui.close();
-                }
-                craft_ui_widgets::display::Divider::horizontal().show(ui);
-                for layer in MapFieldLayer::ALL {
-                    let variant = if self.field_layer == layer {
-                        Variant::PRIMARY
-                    } else {
-                        Variant::SECONDARY
-                    };
-                    if Button::new(layer.label()).variant(variant).show(ui).clicked() {
-                        self.set_field_layer(layer);
-                        ui.close();
-                    }
-                }
-            });
+            }
+            ui.data_mut(|d| d.insert_temp(menu_id, menu_open));
 
             let (lon_str, lat_str) = self.hover_lat_lon.map_or_else(
                 || ("---".to_string(), "---".to_string()),

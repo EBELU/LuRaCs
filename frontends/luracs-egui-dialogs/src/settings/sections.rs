@@ -565,8 +565,13 @@ impl SettingsDialog {
                                                     egui::Sense::hover(),
                                                 );
                                                 ui.painter().rect_filled(rect, 2.0, swatch);
-                                                if ui
-                                                    .selectable_label(selected, origin.token.path())
+                                                if Button::new(origin.token.path())
+                                                    .variant(if selected {
+                                                        Variant::look(Emphasis::Soft, Tone::Accent)
+                                                    } else {
+                                                        Variant::GHOST
+                                                    })
+                                                    .show(ui)
                                                     .clicked()
                                                 {
                                                     self.selected_theme_token = Some(origin.token);
@@ -631,18 +636,16 @@ impl SettingsDialog {
                                         ));
                                     } else {
                                         for report in failing {
-                                            if ui
-                                                .selectable_label(
-                                                    false,
-                                                    format!(
-                                                        "{:.2}:1 (min {:.1}:1) — {} on {}",
-                                                        report.pair.ratio,
-                                                        report.pair.minimum,
-                                                        report.pair.fg.path(),
-                                                        report.pair.bg.path(),
-                                                    ),
-                                                )
-                                                .clicked()
+                                            if Button::new(format!(
+                                                "{:.2}:1 (min {:.1}:1) — {} on {}",
+                                                report.pair.ratio,
+                                                report.pair.minimum,
+                                                report.pair.fg.path(),
+                                                report.pair.bg.path(),
+                                            ))
+                                            .variant(Variant::GHOST)
+                                            .show(ui)
+                                            .clicked()
                                             {
                                                 self.selected_theme_token = Some(report.pair.fg);
                                                 self.theme_inspector_tab =

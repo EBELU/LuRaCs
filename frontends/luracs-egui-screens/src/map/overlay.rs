@@ -173,33 +173,31 @@ impl Plugin for TrackOverlayPlugin<'_> {
         }
 
         if !self.has_tiles {
+            let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
             let hint_pos = rect.left_top() + egui::vec2(12.0, 12.0);
             let galley = painter.layout_no_wrap(
                 "No basemap loaded — open Map Options -> Load Online Map or Load Offline Map"
                     .to_owned(),
-                egui::FontId::proportional(12.0),
-                Color32::from_rgb(220, 224, 232),
+                egui::FontId::proportional(tokens.typography.small),
+                tokens.colors.text.primary,
             );
             let bg_rect = egui::Rect::from_min_size(
                 hint_pos,
                 galley.size() + egui::vec2(16.0, 8.0),
             );
             if rect.contains(bg_rect.left_top()) {
-                painter.rect_filled(
-                    bg_rect,
-                    6.0,
-                    Color32::from_rgba_unmultiplied(24, 26, 34, 210),
-                );
+                let cr = tokens.shape.control_radius;
+                painter.rect_filled(bg_rect, cr, tokens.colors.surface.panel.gamma_multiply(0.92));
                 painter.rect_stroke(
                     bg_rect,
-                    6.0,
-                    egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120, 130, 150, 90)),
+                    cr,
+                    egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.border),
                     egui::StrokeKind::Inside,
                 );
                 painter.galley(
                     hint_pos + egui::vec2(8.0, 4.0),
                     galley,
-                    Color32::from_rgb(220, 224, 232),
+                    tokens.colors.text.primary,
                 );
             }
         }

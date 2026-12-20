@@ -415,7 +415,7 @@ impl SpectrogramScreen {
                     egui::pos2(x_min.max(area.left()) + 4.0, area.top() + 4.0),
                     egui::Align2::LEFT_TOP,
                     label,
-                    egui::FontId::proportional(11.0),
+                    egui::FontId::proportional(tokens.typography.small),
                     tokens.colors.text.primary,
                 );
             }
@@ -457,7 +457,7 @@ impl SpectrogramScreen {
         {
             let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
             let text = format!("{lo:.1} – {hi:.1} keV");
-            let font = egui::FontId::monospace(11.5);
+            let font = egui::FontId::monospace(tokens.typography.small);
             let galley = painter.layout_no_wrap(text, font, tokens.colors.text.primary);
             let pad = egui::vec2(6.0, 3.0);
             let box_size = galley.size() + pad * 2.0;

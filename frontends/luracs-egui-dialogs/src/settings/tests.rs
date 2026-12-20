@@ -1041,6 +1041,8 @@ fn test_settings_dialog_two_pane_connected_detectors_isolation_and_disconnect() 
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, (dlg, reg, rm): &mut (SettingsDialog, ThemeRegistry, RunManager)| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 dlg.render_two_pane_content(ui, reg, rm, Path::new("layouts.json"), false);
             },
             (dlg, reg, rm),
@@ -1050,7 +1052,7 @@ fn test_settings_dialog_two_pane_connected_detectors_isolation_and_disconnect() 
     // Both connected detectors appear as separate sidebar entries, and DigiA's HV controls render.
     assert!(harness.query_by_label("DigiA (digiBase)").is_some());
     assert!(harness.query_by_label("DigiB (digiBase)").is_some());
-    assert!(harness.query_by_label("High Voltage").is_some());
+    assert!(harness.query_all_by_label("High Voltage").next().is_some());
 
     // Initial render of DigiA's settings pane queues RefreshSettings via AppCommand.
     let initial_cmds = harness.state_mut().0.gui_actions.drain();

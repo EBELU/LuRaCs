@@ -223,15 +223,15 @@ impl CalibrationWindow {
                     plot.clear();
                     let ch_x: Vec<f64> = (0..res.x_axis.len()).map(|i| i as f64).collect();
                     let y_axis: Vec<f64> = res.x_axis.iter().copied().collect();
-                    plot.add_curve(&ch_x, &y_axis, Color32::from_rgb(255, 200, 60));
+                    plot.add_curve(&ch_x, &y_axis, Color32::from_rgb(230, 159, 0));
                     if let Some(band) = &res.confidence_band {
-                        let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                        let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
                         plot.add_curve(&band.x, &band.lower, band_color);
                         plot.add_curve(&band.x, &band.upper, band_color);
                     }
                     for (&cx, &ey) in self.ref_channels.iter().zip(self.ref_energies.iter()) {
                         let mut m = Marker::point(cx, ey);
-                        m.color = Color32::from_rgb(80, 200, 255);
+                        m.color = Color32::from_rgb(43, 158, 224);
                         plot.add_marker_data(&m);
                     }
                     plot.set_auto_reset_zoom(true);
@@ -469,8 +469,9 @@ impl CalibrationWindow {
                 );
             });
 
+        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("calibration_dock_scroll")

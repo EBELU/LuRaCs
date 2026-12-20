@@ -3,8 +3,12 @@
 
 use std::collections::HashMap;
 
+use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection};
+use craft_ui_contract::contract::{Bind, ColumnSpec, ShowCollection as _};
+use craft_ui_widgets::list::ListRow;
+use craft_ui_widgets::table::Table;
 use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split};
-use luracs_egui_kit::widgets::form_grid::{MISSING_VALUE, data_table};
+use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
 use luracs_egui_kit::widgets::{
     LegendEntry, apply_default_y_margins, draw_plot_legend, padded_y_bounds,
     padded_y_bounds_from_iter,
@@ -108,37 +112,73 @@ fn draw_strip_plot(
     draw_plot_legend(ui, response.transform.area, &legend_entries);
 }
 
+const COL_DEVICE: ColumnKey = ColumnKey::new("device");
+const COL_CPS: ColumnKey = ColumnKey::new("cps");
+const COL_DR: ColumnKey = ColumnKey::new("dr");
+
+struct RealTimeSource<'a>(&'a [String]);
+
+impl DisplayOrder<String> for RealTimeSource<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> String {
+        self.0[at].clone()
+    }
+
+    fn index_of(&self, key: &String) -> Option<usize> {
+        self.0.iter().position(|name| name == key)
+    }
+
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        self.0
+            .get(at)
+            .map(|name| std::borrow::Cow::Borrowed(name.as_str()))
+    }
+}
+
+impl ItemSource<String> for RealTimeSource<'_> {}
+
 fn draw_table(
     cps_buffers: &HashMap<String, Vec<f64>>,
     dr_buffers: &HashMap<String, Vec<f64>>,
     ui: &mut egui::Ui,
 ) {
-    data_table(ui, "realtime_values_table", None, |ui| {
-        ui.strong("Device");
-        ui.strong("Count Rate\n[s⁻¹]");
-        ui.strong("Dose Rate\n[μSv/h]");
-        ui.end_row();
+    let mut names: Vec<String> = cps_buffers.keys().cloned().collect();
+    names.sort();
 
-        let mut names: Vec<&String> = cps_buffers.keys().collect();
-        names.sort();
-        for name in names {
-            let cps = cps_buffers
-                .get(name)
-                .and_then(|v| v.last())
-                .copied()
-                .unwrap_or(f64::NAN);
-            let dr = dr_buffers
-                .get(name)
-                .and_then(|v| v.last())
-                .copied()
-                .unwrap_or(f64::NAN);
+    let columns = vec![
+        ColumnSpec::new(COL_DEVICE, "Device", ColumnWidth::fill(1.0)).at_least(80.0),
+        ColumnSpec::new(COL_CPS, "Count Rate [s⁻¹]", ColumnWidth::Controls(5.0)).numeric(),
+        ColumnSpec::new(COL_DR, "Dose Rate [μSv/h]", ColumnWidth::Controls(5.0)).numeric(),
+    ];
+    let mut selection = Selection::<String>::default();
+    let source = RealTimeSource(&names);
+    drop(
+        Table::<String>::new("Real-Time Values", columns)
+            .striped(true)
+            .empty("No detectors connected.")
+            .selection(Bind::bound(&mut selection))
+            .show_items(ui, &source, &mut |name, icx| {
+                let cps = cps_buffers
+                    .get(name)
+                    .and_then(|v| v.last())
+                    .copied()
+                    .unwrap_or(f64::NAN);
+                let dr = dr_buffers
+                    .get(name)
+                    .and_then(|v| v.last())
+                    .copied()
+                    .unwrap_or(f64::NAN);
 
-            ui.label(name);
-            ui.monospace(format_cell(cps, 2));
-            ui.monospace(format_cell(dr, 3));
-            ui.end_row();
-        }
-    });
+                ListRow::new(name.clone())
+                    .cells(icx.cells())
+                    .state(icx.row.clone())
+                    .cell(COL_CPS, format_cell(cps, 2))
+                    .cell(COL_DR, format_cell(dr, 3))
+            }),
+    );
 }
 
 fn format_cell(v: f64, decimals: usize) -> String {
@@ -395,10 +435,10 @@ mod tests {
                 (cps, dr),
             );
         harness.run();
-        assert!(harness.query_by_label("DetA").is_some());
+        assert!(harness.query_all_by_label("DetA").next().is_some());
         assert!(harness.query_by_label("25.50").is_some());
         assert!(harness.query_by_label("0.250").is_some());
-        assert!(harness.query_by_label("DetEmpty").is_some());
+        assert!(harness.query_all_by_label("DetEmpty").next().is_some());
         assert!(harness.query_all_by_label("—").next().is_some());
     }
 }

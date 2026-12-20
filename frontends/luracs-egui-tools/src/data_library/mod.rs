@@ -18,7 +18,7 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
@@ -280,76 +280,102 @@ fn render_footer_right_ui(
         *action = Some(FooterEvent::Edit);
     }
 
-    ui.add_enabled_ui(sel_count > 0, |ui| {
-        ui.menu_button("Export", |ui| match active_tab {
-            DataLibraryTab::Spectrum => {
-                if Button::new("LuRaCs XML (*.xml)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportSpectrumXml);
-                }
-                if Button::new("CSV (*.csv)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportSpectrumCsv);
-                }
-                if Button::new("Excel Workbook (*.xlsx)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportSpectrumXlsx);
-                }
-            }
-            DataLibraryTab::Spectrogram => {
-                if Button::new("LuRaCs SQLite Database (*.db)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportSpectrogramDb);
-                }
-                if Button::new("Excel Workbook (*.xlsx)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportSpectrogramXlsx);
-                }
-            }
-            DataLibraryTab::Roi => {
-                if Button::new("LuRaCs ROI File (*.xml)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportRoiXml);
-                }
-            }
-            DataLibraryTab::UniqueInstruments => {
-                if Button::new("LuRaCs Instrument File (*.xml)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportInstrumentXml(true));
-                }
-            }
-            DataLibraryTab::GenericInstruments => {
-                if Button::new("LuRaCs Instrument File (*.xml)")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    *action = Some(FooterEvent::ExportInstrumentXml(false));
-                }
-            }
-        });
-    });
+    let export_menu_id = ui.scope_id().with("data_library_export_menu_open");
+    let mut export_open = if sel_count == 0 {
+        false
+    } else {
+        ui.data_mut(|d| d.get_temp::<bool>(export_menu_id).unwrap_or(false))
+    };
+    let export_anchor = Button::new("Export")
+        .variant(Variant::SECONDARY)
+        .enabled(sel_count > 0)
+        .show(ui);
+    if export_anchor.clicked() {
+        export_open = !export_open;
+    }
+    if export_open {
+        let mut ran = false;
+        craft_ui_widgets::popover::Popover::new("Export", Bind::bound(&mut export_open))
+            .opened_by(&export_anchor.response)
+            .show(ui, |ui, _| {
+                craft_ui_widgets::menu::Menu::inline("Export").show(ui, |ui, _| match active_tab {
+                    DataLibraryTab::Spectrum => {
+                        if craft_ui_widgets::menu::MenuItem::new("LuRaCs XML (*.xml)")
+                            .show(ui)
+                            .ran
+                        {
+                            *action = Some(FooterEvent::ExportSpectrumXml);
+                            ran = true;
+                        }
+                        if craft_ui_widgets::menu::MenuItem::new("CSV (*.csv)")
+                            .show(ui)
+                            .ran
+                        {
+                            *action = Some(FooterEvent::ExportSpectrumCsv);
+                            ran = true;
+                        }
+                        if craft_ui_widgets::menu::MenuItem::new("Excel Workbook (*.xlsx)")
+                            .show(ui)
+                            .ran
+                        {
+                            *action = Some(FooterEvent::ExportSpectrumXlsx);
+                            ran = true;
+                        }
+                    }
+                    DataLibraryTab::Spectrogram => {
+                        if craft_ui_widgets::menu::MenuItem::new("LuRaCs SQLite Database (*.db)")
+                            .show(ui)
+                            .ran
+                        {
+                            *action = Some(FooterEvent::ExportSpectrogramDb);
+                            ran = true;
+                        }
+                        if craft_ui_widgets::menu::MenuItem::new("Excel Workbook (*.xlsx)")
+                            .show(ui)
+                            .ran
+                        {
+                            *action = Some(FooterEvent::ExportSpectrogramXlsx);
+                            ran = true;
+                        }
+                    }
+                    DataLibraryTab::Roi => {
+                        if craft_ui_widgets::menu::MenuItem::new("LuRaCs ROI File (*.xml)")
+                            .show(ui)
+                            .ran
+                        {
+                            *action = Some(FooterEvent::ExportRoiXml);
+                            ran = true;
+                        }
+                    }
+                    DataLibraryTab::UniqueInstruments => {
+                        if craft_ui_widgets::menu::MenuItem::new(
+                            "LuRaCs Instrument File (*.xml)",
+                        )
+                        .show(ui)
+                        .ran
+                        {
+                            *action = Some(FooterEvent::ExportInstrumentXml(true));
+                            ran = true;
+                        }
+                    }
+                    DataLibraryTab::GenericInstruments => {
+                        if craft_ui_widgets::menu::MenuItem::new(
+                            "LuRaCs Instrument File (*.xml)",
+                        )
+                        .show(ui)
+                        .ran
+                        {
+                            *action = Some(FooterEvent::ExportInstrumentXml(false));
+                            ran = true;
+                        }
+                    }
+                });
+            });
+        if ran {
+            export_open = false;
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(export_menu_id, export_open));
 
     match active_tab {
         DataLibraryTab::Spectrum => {
@@ -947,8 +973,9 @@ impl DataLibraryWindow {
                 });
             });
 
+        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
                 ui.add_enabled_ui(!modal_open, |ui| {
                     self.render_content(ui, io_manager, settings);

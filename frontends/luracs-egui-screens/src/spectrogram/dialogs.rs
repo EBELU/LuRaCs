@@ -156,7 +156,10 @@ impl SpectrogramScreen {
                     });
 
                     if let Some(err) = &dialog.error {
-                        ui.colored_label(ui.visuals().error_fg_color, err);
+                        luracs_egui_kit::chrome::render_status_strip(
+                            ui,
+                            luracs_egui_kit::chrome::StatusMessage::error(err),
+                        );
                     }
                 },
                 |ui| {

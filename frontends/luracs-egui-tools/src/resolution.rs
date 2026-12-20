@@ -363,7 +363,7 @@ impl ResolutionWindow {
                 plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
                 for (&e, &(fwhm, _)) in self.energy_points.iter().zip(self.fwhm_points.iter()) {
                     let mut m = Marker::point(e, fwhm);
-                    m.color = Color32::from_rgb(80, 200, 255);
+                    m.color = Color32::from_rgb(43, 158, 224);
                     plot.add_marker_data(&m);
                 }
                 let y_curve: Vec<f64> = r_curve
@@ -371,9 +371,9 @@ impl ResolutionWindow {
                     .zip(x_curve.iter())
                     .map(|(r, e)| r * e)
                     .collect();
-                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
+                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(230, 159, 0));
                 if let Some(band) = &self.fit_band {
-                    let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                    let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
                     let lo: Vec<f64> = band
                         .lower
                         .iter()
@@ -412,13 +412,13 @@ impl ResolutionWindow {
                 plot.set_graph_y_label("Resolution [%]", YAxis::Left);
                 for (&e, &r) in self.energy_points.iter().zip(self.resolution_points.iter()) {
                     let mut m = Marker::point(e, r * 100.0);
-                    m.color = Color32::from_rgb(80, 200, 255);
+                    m.color = Color32::from_rgb(43, 158, 224);
                     plot.add_marker_data(&m);
                 }
                 let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
-                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(255, 200, 60));
+                plot.add_curve(&x_curve, &y_curve, Color32::from_rgb(230, 159, 0));
                 if let Some(band) = &self.fit_band {
-                    let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                    let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
                     let lo: Vec<f64> = band.lower.iter().map(|r| r * 100.0).collect();
                     let hi: Vec<f64> = band.upper.iter().map(|r| r * 100.0).collect();
                     plot.add_curve(&band.x, &lo, band_color);
@@ -437,14 +437,14 @@ impl ResolutionWindow {
                 plot.set_graph_y_label("Resolution [%]", YAxis::Left);
                 for (&e, &r) in self.energy_points.iter().zip(self.resolution_points.iter()) {
                     let mut m = Marker::point(1.0 / e.sqrt(), r * 100.0);
-                    m.color = Color32::from_rgb(80, 200, 255);
+                    m.color = Color32::from_rgb(43, 158, 224);
                     plot.add_marker_data(&m);
                 }
                 let inv_x: Vec<f64> = x_curve.iter().map(|e| 1.0 / e.sqrt()).collect();
                 let y_curve: Vec<f64> = r_curve.iter().map(|r| r * 100.0).collect();
-                plot.add_curve(&inv_x, &y_curve, Color32::from_rgb(255, 200, 60));
+                plot.add_curve(&inv_x, &y_curve, Color32::from_rgb(230, 159, 0));
                 if let Some(band) = &self.fit_band {
-                    let band_color = Color32::from_rgba_unmultiplied(255, 200, 60, 90);
+                    let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
                     let bx: Vec<f64> = band.x.iter().map(|e| 1.0 / e.sqrt()).collect();
                     let lo: Vec<f64> = band.lower.iter().map(|r| r * 100.0).collect();
                     let hi: Vec<f64> = band.upper.iter().map(|r| r * 100.0).collect();
@@ -566,8 +566,9 @@ impl ResolutionWindow {
                 );
             });
 
+        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(6)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("resolution_dock_scroll")

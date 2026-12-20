@@ -185,22 +185,32 @@ fn paint_mini_curve_plot(
             Stroke::new(1.0, axis_color),
         );
 
+        let (curve_color, point_color) = if ui.visuals().dark_mode {
+            (
+                Color32::from_rgb(255, 200, 60),
+                Color32::from_rgb(80, 200, 255),
+            )
+        } else {
+            (
+                Color32::from_rgb(196, 120, 0),
+                Color32::from_rgb(0, 114, 178),
+            )
+        };
+
         // Curve
         if data.curve.len() >= 2 {
             let pts: Vec<Pos2> = data.curve.iter().map(|&(x, y)| to_px(x, y)).collect();
-            painter.add(egui::Shape::line(
-                pts,
-                Stroke::new(1.5, Color32::from_rgb(255, 200, 60)),
-            ));
+            painter.add(egui::Shape::line(pts, Stroke::new(1.5, curve_color)));
         }
 
         // Measured points
         for &(x, y) in &data.points {
-            painter.circle_filled(to_px(x, y), 2.5, Color32::from_rgb(80, 200, 255));
+            painter.circle_filled(to_px(x, y), 2.5, point_color);
         }
 
         // Compact axis labels
-        let font = FontId::proportional(9.5);
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        let font = FontId::proportional((tokens.typography.small - 1.0).max(9.0));
         let label_color = ui.visuals().weak_text_color();
         painter.text(
             Pos2::new(plot.left() - 3.0, plot.top()),
