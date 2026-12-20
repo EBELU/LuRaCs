@@ -206,30 +206,30 @@ flowchart LR
 ```mermaid
 flowchart TD
     subgraph DISCOVERY["Discovery & Links"]
-        USBS["usb_scan.rs (scan_usb_devices · VID/PID/BLE heuristics)"]
+        USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE)"]
         POL["ReconnectPolicy & BackoffStrategy (Linear · Exponential)"]
-        BLE["BleLink (BtleplugBackend / KotlinBleBackend · addr->name->substr)"]
-        USB["UsbLink (nusb bulk_in / bulk_out + timeouts)"]
-        TCP["TcpLink (policy backoff + write timeout)"]
-        HTTP["Arc(HttpLink) (network_default + health probe)"]
+        BLE["BleLink (BtleplugBackend / KotlinBleBackend · pre-reconnect teardown · serialized GATT writes)"]
+        USB["UsbLink (persistent nusb bulk_in/out endpoints · URB cancel on timeout)"]
+        TCP["TcpLink (pre-reconnect close · policy backoff + write timeout)"]
+        HTTP["Arc(HttpLink) (no_proxy LAN client · network_default + health probe)"]
         MOCKL["MockLink"]
     end
 
     subgraph DRIVERS["DeviceDriver (+ HvControl) & Shared Helpers"]
-        HELP["driver/helpers.rs + CpsEstimator (HvRampingGuard · dead_time · SI dose)"]
-        RC["RadiaCode (USB/BLE · io_lock · coalesced rx_buf)"]
-        RS["RaySID (BLE · rx/ping workers + StreamHealth)"]
-        DB["digiBASE (USB · 640-bit status reg · HV/Amp)"]
-        DD["digiDART (USB · strict send_recv · HV/Amp)"]
-        DX["Detective X (HTTP · SI units · ISO-8601 · GPS)"]
-        IF["identiFINDER R400 (HTTP + SSE · idle timeout · batched SignalR)"]
+        HELP["driver/helpers.rs + CpsEstimator (HvRampingGuard · dead_time · Sv/h & rem/h dose)"]
+        RC["RadiaCode (USB/BLE · io_lock · 4B NACK & seq resync · RC-410 dosimeter mode)"]
+        RS["RaySID (BLE · pause-safe rx/ping workers · overload floor + StreamHealth)"]
+        DB["digiBASE (USB · exact 80B/4096B framing + drain · 640-bit status reg · HV/Amp)"]
+        DD["digiDART (USB · strict send_recv + drain · locked conv_gain · HV/Amp)"]
+        DX["Detective X (HTTP · locked channels · Sv/h units · ISO-8601 · GPS)"]
+        IF["identiFINDER R400 (HTTP + Latin-1/UTF-8 SSE · separate dose/count units · SignalR)"]
         MK["MockDevice (in-memory HV/Calib/Settings · time-scaled counts)"]
-        GPS["Gps / MockGps (4 KiB NMEA + XOR · poll_checked)"]
+        GPS["Gps / MockGps (multi-chunk 4 KiB NMEA + XOR · pre-open close · multi-GNSS)"]
     end
 
     subgraph RUN["Async Execution"]
-        CAN["CancelToken (zero-dep watch(bool) tree)"]
-        RUNNER["DeviceRunner (poll loop · 3-strike transient · reconnect · cleanup)"]
+        CAN["CancelToken (zero-alloc stack fast-path watch(bool) tree)"]
+        RUNNER["DeviceRunner (poll loop · dosimeter channels==0 support · per-op 3-strike & resync cap · cleanup)"]
         HANDLE["DeviceHandle (command_tx · cancel · JoinHandle)"]
     end
 

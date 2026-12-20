@@ -22,20 +22,20 @@ sequenceDiagram
     RM->>CD: spawn async connect (select! with root CancelToken)
     CD->>DRV: Open transport (BLE addr/name/substr, USB, TCP, Arc of HttpLink)
     CD-->>RM: (Box dyn DeviceDriver, Box dyn DeviceLink)
-    RM->>UI: Emit DeviceWrapped, DeviceConnected, DeviceSpectrumRequested
+    RM->>UI: Emit DeviceWrapped, DeviceConnected (+ DeviceSpectrumRequested if channels > 0)
     RM->>DR: DeviceRunner::spawn_with_cancel(driver, link, poll_cfg, tx, child_cancel)
     RM->>RM: Insert DeviceEntry (latest_state = Connected), release pending_adds
 
     Note over UI,DRV: 2. Steady-State Polling & Coalescing
-    loop Every update_loop_delay (and spectrum_update_delay)
-        DR->>DRV: read_realtime() / read_status() / read_spectrum() / read_gps()
+    loop Every update_loop_delay (and spectrum_update_delay when channels > 0)
+        DR->>DRV: read_realtime() / read_status() / read_spectrum() (skipped if channels == 0 or NotSupported) / read_gps()
         DRV-->>DR: Telemetry (or Err(LinkError) if RaySID/identiFINDER stream died)
         DR-->>RM: DeviceEvent (RealTimeUpdated / StatusUpdated / SpectrumUpdated)
     end
     UI->>RM: RunManager::poll(&mut self)
     RM->>RM: Coalesce queued SpectrumUpdated & StatusUpdated per device
     RM->>RM: Drop non-terminal events for removed devices · poll_checked() GPS
-    RM-->>UI: RunManagerEvent -> SpectrumManager / SpectrogramManager / UI
+    RM-->>UI: RunManagerEvent -> SpectrumManager (channel-mismatch guarded) / SpectrogramManager / UI (ribbon & error toasts)
 
     Note over UI,DRV: 3. Device Commands & Settings
     UI->>ED: AppCommand::SendDeviceCommand (SetSetting / SetHv / Reset / ...)
@@ -73,39 +73,38 @@ stateDiagram-v2
 
     state Connected {
         [*] --> PollTick
-        PollTick --> SleepOrCommand: Ok (reset transient_errors = 0)
-        SleepOrCommand --> PollTick: timer elapsed
-        SleepOrCommand --> HandleCommand: DeviceCommand received
+        PollTick --> SleepOrCommand: Ok (reset op strikes & unrecovered_reconnects)
+        SleepOrCommand --> PollTick: timer loop elapsed
+        SleepOrCommand --> HandleCommand: DeviceCommand received (cancel-aware)
         HandleCommand --> SleepOrCommand: Ok or CommandFailed emitted
     }
 
     Connected --> TransientCheck: Poll returns Err(Timeout or Protocol)
-    TransientCheck --> Connected: consecutive_errors < 3 (warn & retry next tick)
-    TransientCheck --> Reconnecting: consecutive_errors >= 3 AND policy.is_reconnectable()
-    TransientCheck --> FatalExit: consecutive_errors >= 3 AND !policy.is_reconnectable()
+    TransientCheck --> Connected: op_strikes <= 3 (warn & retry next tick for that op)
+    TransientCheck --> Reconnecting: op_strikes > 3 AND policy.is_reconnectable() AND resync_budget_ok
+    TransientCheck --> FatalExit: op_strikes > 3 AND (!policy.is_reconnectable() OR persistent Protocol after resync)
 
-    Connected --> Reconnecting: Err(Recoverable LinkError) AND policy.is_reconnectable()
-    Connected --> FatalExit: Err(Fatal LinkError / Hardware / NotSupported)
+    Connected --> Reconnecting: Err(Recoverable LinkError) AND policy.is_reconnectable() AND within ReconnectPolicy
+    Connected --> FatalExit: Err(Non-reconnectable Disconnected -> ConnectionLost / Fatal -> Error)
 
     state Reconnecting {
         [*] --> LinkReconnect
-        LinkReconnect --> DriverOnReconnect: link.reconnect(&cancel) Ok
-        LinkReconnect --> ReconnectExhausted: Policy exhausted or Fatal
-        DriverOnReconnect --> BackoffWait: on_reconnect() Err & attempts remain
-        BackoffWait --> LinkReconnect: backoff elapsed
-        DriverOnReconnect --> ReconnectExhausted: on_reconnect() Err & exhausted
+        LinkReconnect --> DriverOnReconnect: Tear down stale BLE/TCP handle then link.reconnect(&cancel) Ok
+        LinkReconnect --> ReconnectExhausted: Policy exhausted (ConnectionLost) or Fatal (Error)
+        DriverOnReconnect --> LinkReconnect: on_reconnect() Err & policy attempts remain (link.reconnect owns backoff)
+        DriverOnReconnect --> ReconnectExhausted: on_reconnect() Err & policy exhausted
     }
 
     Reconnecting --> Connected: link.reconnect + driver.on_reconnect Ok (emit Reconnected + Connected)
-    Reconnecting --> FatalExit: ReconnectExhausted (emit PollFailed as ConnectionLost)
+    Reconnecting --> FatalExit: ReconnectExhausted (emit PollFailed as ConnectionLost or Error)
 
     Connected --> Cleanup: Shutdown cmd / CancelToken / handle dropped / events_tx closed
-    Reconnecting --> Cleanup: CancelToken tripped (BleLink runs stop_scan)
+    Reconnecting --> Cleanup: CancelToken tripped (BleLink runs StopScanOnDrop)
     FatalExit --> Cleanup: Emit PollFailed (Error or ConnectionLost)
 
     state Cleanup {
-        [*] --> StopAcq: driver.stop_acquisition() (2s timeout)
-        StopAcq --> CloseLink: link.close().await
+        [*] --> StopAcq: driver.stop_acquisition() (2s cap, skipped if link already Disconnected/Failed)
+        StopAcq --> CloseLink: link.close().await (also called inside panic catch_unwind)
         CloseLink --> [*]
     }
 
