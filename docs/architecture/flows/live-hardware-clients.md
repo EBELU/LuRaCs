@@ -37,14 +37,14 @@ sequenceDiagram
     RM->>RM: Drop non-terminal events for removed devices · poll_checked() GPS
     RM-->>UI: RunManagerEvent -> SpectrumManager (channel-mismatch guarded) / SpectrogramManager / UI (ribbon & error toasts)
 
-    Note over UI,DRV: 3. Device Commands & Settings
-    UI->>ED: AppCommand::SendDeviceCommand (SetSetting / SetHv / Reset / ...)
+    Note over UI,DRV: 3. Device Commands, Action Triggers & Dynamic Channel Sync
+    UI->>ED: AppCommand::SendDeviceCommand (SetSetting incl. Action / SetHv / Reset / ...)
     ED->>RM: send_device_command(&mut self, name, cmd)
     RM->>DR: DeviceHandle::try_send_command(cmd)
     DR->>DRV: apply_setting / hv_control / reset_spectrum
     alt Command succeeds
-        DR-->>RM: SettingApplyResult + SettingsSnapshot
-        RM-->>UI: DeviceSettingApplied + DeviceSettingsUpdated
+        DR-->>RM: SettingApplyResult (+ SettingsSnapshot unless power_off Action, + DeviceInfoUpdated if info changed)
+        RM-->>UI: DeviceSettingApplied + DeviceSettingsUpdated (+ DeviceSpectrumRequested if channels changed)
     else Command fails
         DR-->>RM: DeviceEvent::CommandFailed
         RM-->>UI: RunManagerEvent::DeviceError

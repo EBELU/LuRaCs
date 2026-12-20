@@ -217,10 +217,10 @@ flowchart TD
 
     subgraph DRIVERS["DeviceDriver (+ HvControl) & Shared Helpers"]
         HELP["driver/helpers.rs + CpsEstimator (HvRampingGuard · dead_time · Sv/h & rem/h dose)"]
-        RC["RadiaCode (USB/BLE · io_lock · 4B NACK & seq resync · RC-410 dosimeter mode)"]
+        RC["RadiaCode (USB/BLE · io_lock · 4B NACK & seq resync · 6B/10B DATA_BUF disambiguation · 21-VSFR batch controls & actions · RC-410 dosimeter mode)"]
         RS["RaySID (BLE · pause-safe rx/ping workers · overload floor + StreamHealth)"]
-        DB["digiBASE (USB · exact 80B/4096B framing + drain · 640-bit status reg · HV/Amp)"]
-        DD["digiDART (USB · strict send_recv + drain · locked conv_gain · HV/Amp)"]
+        DB["digiBASE (USB · exact 80B/4096B framing + drain · 640-bit status reg · ExtGateMode · HV/Amp)"]
+        DD["digiDART (USB · strict send_recv + drain · coarse & conversion gain controls · HV/Amp)"]
         DX["Detective X (HTTP · locked channels · Sv/h units · ISO-8601 · GPS)"]
         IF["identiFINDER R400 (HTTP + Latin-1/UTF-8 SSE · separate dose/count units · SignalR)"]
         MK["MockDevice (in-memory HV/Calib/Settings · time-scaled counts)"]
@@ -229,7 +229,7 @@ flowchart TD
 
     subgraph RUN["Async Execution"]
         CAN["CancelToken (zero-alloc stack fast-path watch(bool) tree)"]
-        RUNNER["DeviceRunner (poll loop · dosimeter channels==0 support · per-op 3-strike & resync cap · cleanup)"]
+        RUNNER["DeviceRunner (poll loop · dosimeter channels==0 support · DeviceInfoUpdated sync · per-op 3-strike & resync cap · cleanup)"]
         HANDLE["DeviceHandle (command_tx · cancel · JoinHandle)"]
     end
 

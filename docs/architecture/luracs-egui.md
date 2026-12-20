@@ -17,7 +17,7 @@ flowchart TD
     subgraph KIT["frontends/luracs-egui-kit (Foundation)"]
         THM["theme_egui.rs (CraftAppearance · apply_appearance / apply_startup_theme · font_size 8..=48)"]
         LAY["layout.rs (UiMetrics · SizeSpec · Split H/V · grid_2x2 · toolbar) & chrome.rs (ViewportShell · ModalShell · FooterBar · StatusStrip)"]
-        WID["widgets/ (menu_bar · modals · spectrum_plot · spectrum_bkg_options · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · craft.rs adapters)"]
+        WID["widgets/ (menu_bar persistent Tracked MenuBar · modals · spectrum_plot · spectrum_bkg_options · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · craft.rs adapters)"]
         EVL["events.rs (GuiAction · SelectionContext) & layouts.rs (20 PanelId · LayoutStore · 5 built-in + user presets · layouts.json v3) & install_craft_runtime"]
     end
 
@@ -25,13 +25,13 @@ flowchart TD
         SCR["frontends/luracs-egui-screens\n4 Main Screens: Spectrum · Spectrogram · Map (+2D GP Kriging & 1σ Uncertainty) · Measure\n(+walkers, egui_histogram_lut)"]
         TAB["frontends/luracs-egui-tabs\n8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors · Isotopics · Console · SystemLog\n(+luracs-headless, nucleo-matcher)"]
         TLS["frontends/luracs-egui-tools\n6 Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures\n(+ndarray-npy)"]
-        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings · DetectorSettings · Connections (usb/ble/network/serial_gps/driver_library) · Documentation · Bibliography\n(+craft-theme-editor, serialport, egui_commonmark, walkdir)"]
+        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings · DetectorSettings (incl. Action & 2-step power_off) · Connections (usb/ble/network/serial_gps/driver_library) · Documentation · Bibliography\n(+craft-theme-editor, serialport, egui_commonmark, walkdir)"]
     end
 
     subgraph SHELL["frontends/luracs-egui (Top-Level Shell & Integration Tests)"]
         RUN["lib.rs (run_gui · wgpu + map renderer init · public re-exports)"]
         APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 64-Command Dispatch · Dynamic Keymap · Craft Toasts)"]
-        WB["gui/workbench/ (viewer.rs · ribbon.rs · command_palette.rs · connections_hub.rs · inspector.rs)"]
+        WB["gui/workbench/ (viewer.rs · ribbon.rs · command_palette.rs palette.exec decoupling · connections_hub.rs · inspector.rs)"]
     end
 
     KIT --> CRAFT

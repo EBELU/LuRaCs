@@ -6,7 +6,7 @@ Hardware discovery, transport links, backoff/cancellation, all 6 detector driver
 flowchart TD
     subgraph DISC["Discovery & Addressing"]
         USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE)"]
-        ADDR["device_wrapper_base.rs (DeviceKind · DeviceAddress · DeviceState · PollConfig · Telemetry)"]
+        ADDR["device_wrapper_base.rs (DeviceKind · DeviceAddress · DeviceState · SettingKind/SettingValue + Action · PollConfig · Telemetry)"]
         REG["devices/mod.rs (connect_device_with_options · digiBASE STD/RH fallback · Custom Driver Registry)"]
     end
 
@@ -21,13 +21,13 @@ flowchart TD
     end
 
     subgraph DRV_SUB["Driver Layer (driver/ & devices/)"]
-        DT["driver/mod.rs (DeviceDriver · HvControl · descending CalibrationPoly schema)"]
+        DT["driver/mod.rs (DeviceDriver · apply_standard_setting · HvControl · descending CalibrationPoly schema)"]
         DH["driver/helpers.rs (HvRampingGuard · compute_dead_time_pct · Sv/h & rem/h dose scaling)"]
         RATE["driver/rate_estimator.rs (CpsEstimator · NaN/negative & external-reset safe)"]
-        RC["devices/radiacode/ (USB/BLE · io_lock · 4B NACK & stale-seq resync · RC-410 dosimeter mode)"]
+        RC["devices/radiacode/ (USB/BLE · io_lock · 4B NACK & stale-seq resync · 6B/10B DATA_BUF disambiguation · 21-VSFR batch controls & actions · RC-410 dosimeter mode)"]
         RS["devices/raysid/ (BLE · pause-safe rx/ping workers · overload floor · worker_gen StreamHealth)"]
-        DB["devices/digibase/ (USB · exact 80B/4096B framing + drain · 640-bit StatusRegister · HV/Amp)"]
-        DD["devices/digidart/ (USB · strict send_recv + drain · locked conv_gain · CachedSpectrum · HV/Amp)"]
+        DB["devices/digibase/ (USB · exact 80B/4096B framing + drain · 640-bit StatusRegister · ExtGateMode · HV/Amp)"]
+        DD["devices/digidart/ (USB · strict send_recv + drain · coarse & conversion gain controls · CachedSpectrum · HV/Amp)"]
         DX["devices/detective_x/ (HTTP · locked channels · Sv/h units · ISO-8601 P..W..D · GPS)"]
         IF["devices/identifinder/ (HTTP + Latin-1/UTF-8 SSE · separate dose/count units · 15s idle / 1 MiB cap)"]
         MOCKD["mock_client.rs (MockDevice · in-memory HvControl/Calib/Settings)"]
@@ -36,7 +36,7 @@ flowchart TD
 
     subgraph RUN_SUB["Async Runner Layer (runner/)"]
         CAN["runner/cancel.rs (CancelToken · zero-alloc stack fast-path watch(bool) tree)"]
-        EV["runner/events.rs (DeviceCommand · DeviceEvent · CommandFailed)"]
+        EV["runner/events.rs (DeviceCommand · DeviceEvent · DeviceInfoUpdated · CommandFailed)"]
         RUN["runner/mod.rs (DeviceRunner · dosimeter channels==0 support · per-op 3-strike & resync cap · panic-safe cleanup)"]
     end
 

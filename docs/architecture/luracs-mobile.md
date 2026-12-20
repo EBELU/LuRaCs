@@ -6,7 +6,7 @@ Android/mobile frontend built with Svelte 5 (TypeScript), Tauri 2 (Rust), and a 
 flowchart TD
     subgraph UI["Svelte 5 UI (src/ · src/lib/)"]
         SCREENS["Screens (src/lib/screens/): spectrum (SNIP/arPLS Continuum) · spectrogram · measure · map (2D GP Kriging & 1σ Uncertainty) · library"]
-        ROUTES["Routes (src/lib/routes/): CalibrationView · ConnectionsSheet · DeviceSettingsPanel · DocsView · SettingsView · SystemLogView"]
+        ROUTES["Routes (src/lib/routes/): CalibrationView · ConnectionsSheet · DeviceSettingsPanel (incl. Action & 2-step power_off) · DocsView · SettingsView · SystemLogView"]
         PLOTS["Plots (src/lib/plots/): SpectrumCanvasPlot (stepMidPath) · WaterfallCanvas · StripChart · RoiMiniPlot"]
         COMP["Shared UI (src/lib/ui/): AppHeader · BottomNav · BottomSheet · ConfirmSheet · HistogramLutBar · NumericStepper"]
     end
@@ -19,7 +19,7 @@ flowchart TD
     subgraph TAURI["Tauri 2 Rust Backend (src-tauri/src/)"]
         LIB["lib.rs (setup · rustls · pmtiles-local:// URI scheme · MobileState mount · RunEvent::Exit shutdown)"]
         STATE["state.rs (MobileState: Mutex(AppCore) · 20 Hz ticker · Tier-1 binary frames · Tier-2 coalesced CoreEventBatchDto · FGS throttle)"]
-        DTO["dto.rs + frames.rs (JSON DTOs · binary LE spectrum/waterfall frames)"]
+        DTO["dto.rs + frames.rs (JSON DTOs incl. Action setting wire contract · binary LE spectrum/waterfall frames)"]
         PMT["pmtiles.rs + resources.rs (offline map tiles · bundled resources)"]
         CMDS["IPC Commands (commands/): system · devices · service · stream · spectra · spectrogram · storage"]
     end

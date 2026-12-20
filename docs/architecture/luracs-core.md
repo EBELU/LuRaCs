@@ -16,7 +16,7 @@ flowchart TD
     end
 
     subgraph EXEC["Live Hardware & Telemetry"]
-        RM["RunManager (Tokio runtime · DeviceEntry map · root CancelToken · coalescing poll · GPS · scans)"]
+        RM["RunManager (Tokio runtime · DeviceEntry map · DeviceInfoUpdated channel sync · root CancelToken · coalescing poll · GPS · scans)"]
         CONN["connections.rs (ConnectionCommand -> resolve_connection_command · use_gps · BLE MAC)"]
     end
 
