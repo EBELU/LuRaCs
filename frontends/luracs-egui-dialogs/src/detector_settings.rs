@@ -8,7 +8,10 @@
 use std::collections::HashMap;
 
 use luracs_egui_kit::GuiActionQueue;
-use craft_theme::Variant;
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
 use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
@@ -30,6 +33,8 @@ pub struct DeviceSettingsDraft {
     pub requested_initial_refresh: bool,
     /// Local status note displayed until superseded by hardware command feedback.
     pub local_note: Option<String>,
+    /// Armed destructive action ID awaiting a second confirmation click (e.g. `"power_off"`).
+    pub pending_confirm_action: Option<String>,
 }
 
 fn device_kind_label(kind: &DeviceKind) -> String {
@@ -404,6 +409,73 @@ fn render_setting_row(
             }
             ui.end_row();
         }
+        (SettingKind::Action, _) => {
+            ui.label(format!("{}:", desc.label));
+            let is_destructive = desc.id == "power_off";
+            if is_destructive {
+                let is_confirming =
+                    draft.pending_confirm_action.as_deref() == Some(desc.id);
+                if is_confirming {
+                    if Button::new("Confirm Power Off")
+                        .id_salt(("det_setting_action_confirm", device_name, desc.id))
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
+                        .clicked()
+                    {
+                        draft.pending_confirm_action = None;
+                        gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                            name: device_name.to_string(),
+                            command: DeviceCommand::SetSetting {
+                                id: desc.id.to_string(),
+                                value: SettingValue::Action,
+                            },
+                        });
+                        draft.local_note = Some(format!("Sent {}.", desc.label));
+                    }
+                    if Button::new("Cancel")
+                        .id_salt(("det_setting_action_cancel", device_name, desc.id))
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
+                        draft.pending_confirm_action = None;
+                        draft.local_note = None;
+                    }
+                } else {
+                    if Button::new("Power Off")
+                        .id_salt(("det_setting_action", device_name, desc.id))
+                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .show(ui)
+                        .clicked()
+                    {
+                        draft.pending_confirm_action = Some(desc.id.to_string());
+                        draft.local_note = Some(
+                            "Click 'Confirm Power Off' to power down the detector.".to_string(),
+                        );
+                    }
+                    ui.label("");
+                }
+            } else {
+                if Button::new("Trigger")
+                    .id_salt(("det_setting_action", device_name, desc.id))
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+                {
+                    draft.pending_confirm_action = None;
+                    gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                        name: device_name.to_string(),
+                        command: DeviceCommand::SetSetting {
+                            id: desc.id.to_string(),
+                            value: SettingValue::Action,
+                        },
+                    });
+                    draft.local_note = Some(format!("Triggered {}.", desc.label));
+                }
+                ui.label("");
+            }
+            ui.end_row();
+        }
         _ => {}
     }
 }
@@ -536,5 +608,106 @@ mod tests {
             (bottom_num - 0.002).abs() < 1e-6,
             "a2 (bottom input) must edit quadratic term 0.002 (coeffs[0]), got {bottom_num}"
         );
+    }
+
+    #[test]
+    fn action_setting_triggers_immediately_while_power_off_requires_two_step_confirmation() {
+        struct State {
+            beep_desc: SettingDescriptor,
+            power_desc: SettingDescriptor,
+            draft: DeviceSettingsDraft,
+            actions: GuiActionQueue,
+        }
+
+        let beep_desc = SettingDescriptor {
+            id: "locate_beep",
+            group: "Device Actions",
+            label: "Find Device (Beep / Vibrate)",
+            kind: SettingKind::Action,
+            default_value: SettingValue::Action,
+        };
+        let power_desc = SettingDescriptor {
+            id: "power_off",
+            group: "Device Actions",
+            label: "Power Off Detector",
+            kind: SettingKind::Action,
+            default_value: SettingValue::Action,
+        };
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(520.0, 240.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Grid::new("action_test_grid")
+                        .num_columns(3)
+                        .show(ui, |ui| {
+                            render_setting_row(
+                                ui,
+                                "RadiaCode-110",
+                                &st.beep_desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                            render_setting_row(
+                                ui,
+                                "RadiaCode-110",
+                                &st.power_desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                        });
+                },
+                State {
+                    beep_desc,
+                    power_desc,
+                    draft: DeviceSettingsDraft::default(),
+                    actions: GuiActionQueue::default(),
+                },
+            );
+
+        harness.run();
+
+        // 1. Clicking non-destructive action ("Trigger") sends SetSetting(locate_beep, Action) immediately
+        harness.get_by_label("Trigger").click();
+        harness.run_steps(2);
+        let cmds = harness.state_mut().actions.drain();
+        assert_eq!(cmds.len(), 1);
+        assert!(matches!(
+            &cmds[0],
+            luracs_egui_kit::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::SendDeviceCommand {
+                        name,
+                        command: DeviceCommand::SetSetting { id, value: SettingValue::Action },
+                    } if name == "RadiaCode-110" && id == "locate_beep"
+                )
+        ));
+
+        // 2. Clicking "Power Off" once arms confirmation instead of immediately powering off
+        harness.get_by_label("Power Off").click();
+        harness.run_steps(2);
+        assert!(
+            harness.state_mut().actions.drain().is_empty(),
+            "first click on Power Off must arm confirmation without dispatching"
+        );
+
+        // 3. Clicking "Confirm Power Off" dispatches SetSetting(power_off, Action)
+        harness.get_by_label("Confirm Power Off").click();
+        harness.run_steps(2);
+        let cmds = harness.state_mut().actions.drain();
+        assert_eq!(cmds.len(), 1);
+        assert!(matches!(
+            &cmds[0],
+            luracs_egui_kit::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::SendDeviceCommand {
+                        name,
+                        command: DeviceCommand::SetSetting { id, value: SettingValue::Action },
+                    } if name == "RadiaCode-110" && id == "power_off"
+                )
+        ));
     }
 }

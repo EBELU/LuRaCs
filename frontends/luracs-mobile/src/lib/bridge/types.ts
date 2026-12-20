@@ -528,14 +528,16 @@ export type DeviceSettingKindDto =
   | { kind: 'float'; min: number; max: number; step: number; unit: string }
   | { kind: 'int'; min: number; max: number; unit: string }
   | { kind: 'choice'; options: string[] }
-  | { kind: 'calibrationPoly'; degree: number };
+  | { kind: 'calibrationPoly'; degree: number }
+  | { kind: 'action' };
 
 export type DeviceSettingValueDto =
   | { type: 'bool'; value: boolean }
   | { type: 'float'; value: number }
   | { type: 'int'; value: number }
   | { type: 'choice'; value: string }
-  | { type: 'calibrationPoly'; value: number[] };
+  | { type: 'calibrationPoly'; value: number[] }
+  | { type: 'action' };
 
 export interface DeviceSettingDescriptorDto {
   id: string;

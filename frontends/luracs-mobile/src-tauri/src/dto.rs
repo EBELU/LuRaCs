@@ -1088,6 +1088,8 @@ pub enum DeviceSettingKindDto {
         /// Polynomial degree (e.g. `2` for quadratic).
         degree: usize,
     },
+    /// One-shot hardware trigger action (e.g. locator beep, reset accumulated dose, power off).
+    Action,
 }
 
 /// Tagged runtime value for a dynamic device setting.
@@ -1104,6 +1106,8 @@ pub enum DeviceSettingValueDto {
     Choice(String),
     /// Polynomial calibration coefficients.
     CalibrationPoly(Vec<f64>),
+    /// Trigger payload for [`DeviceSettingKindDto::Action`].
+    Action,
 }
 
 /// Descriptor for a single device-exposed setting in [`DeviceSettingsSnapshotDto`].
@@ -1959,4 +1963,22 @@ pub struct ThemeSummaryDto {
     pub variant: String,
     /// Whether this theme is currently active.
     pub active: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_device_setting_dto_matches_typescript_wire_contract() {
+        let kind_json = serde_json::to_string(&DeviceSettingKindDto::Action).unwrap();
+        assert_eq!(kind_json, r#"{"kind":"action"}"#);
+        let parsed_kind: DeviceSettingKindDto = serde_json::from_str(&kind_json).unwrap();
+        assert!(matches!(parsed_kind, DeviceSettingKindDto::Action));
+
+        let val_json = serde_json::to_string(&DeviceSettingValueDto::Action).unwrap();
+        assert_eq!(val_json, r#"{"type":"action"}"#);
+        let parsed_val: DeviceSettingValueDto = serde_json::from_str(&val_json).unwrap();
+        assert!(matches!(parsed_val, DeviceSettingValueDto::Action));
+    }
 }

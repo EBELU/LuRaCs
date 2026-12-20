@@ -19,6 +19,7 @@
   let draftValues = $state<Record<string, DeviceSettingValueDto>>({});
   let loading = $state(false);
   let applyingId = $state<string | null>(null);
+  let confirmingActionId = $state<string | null>(null);
   let loadError = $state<string | null>(null);
 
   async function loadSnapshot(refresh: boolean): Promise<void> {
@@ -56,16 +57,19 @@
     return Array.from(groups.entries());
   });
 
-  async function applySetting(id: string): Promise<void> {
-    const val = draftValues[id];
+  async function applySetting(id: string, explicitVal?: DeviceSettingValueDto): Promise<void> {
+    const val = explicitVal ?? draftValues[id];
     if (!val || applyingId) return;
     applyingId = id;
+    confirmingActionId = null;
     try {
       await devicesBridge.setDeviceSetting(deviceName, id, val);
       appStore.pushToast(`Sent ${id} to ${deviceName}`, 'success', 'Detector');
-      setTimeout(() => {
-        void loadSnapshot(false);
-      }, 250);
+      if (id !== 'power_off') {
+        setTimeout(() => {
+          void loadSnapshot(false);
+        }, 250);
+      }
     } catch (err) {
       appStore.pushToast(
         typeof err === 'string' ? err : err instanceof Error ? err.message : `Failed to apply ${id}`,
@@ -135,15 +139,63 @@
             <div class="space-y-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-medium text-[var(--text)]">{desc.label}</span>
-                <button
-                  type="button"
-                  disabled={applyingId === desc.id}
-                  onclick={() => applySetting(desc.id)}
-                  class="flex min-h-[30px] items-center gap-1 rounded-lg bg-[var(--accent)]/15 px-2.5 text-[11px] font-semibold text-[var(--accent)] disabled:opacity-40"
-                >
-                  <Check class="h-3 w-3" />
-                  <span>{applyingId === desc.id ? 'Sending…' : 'Apply'}</span>
-                </button>
+                {#if desc.kind.kind === 'action'}
+                  {#if desc.id === 'power_off'}
+                    {#if confirmingActionId === desc.id}
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={applyingId === desc.id}
+                          onclick={() => applySetting(desc.id, { type: 'action' })}
+                          class="flex min-h-[30px] items-center gap-1 rounded-lg bg-[var(--error)]/15 px-2.5 text-[11px] font-semibold text-[var(--error)] disabled:opacity-40"
+                        >
+                          <span>{applyingId === desc.id ? 'Sending…' : 'Confirm Power Off'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onclick={() => {
+                            confirmingActionId = null;
+                          }}
+                          class="flex min-h-[30px] items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-medium text-[var(--text-muted)]"
+                        >
+                          <span>Cancel</span>
+                        </button>
+                      </div>
+                    {:else}
+                      <button
+                        type="button"
+                        disabled={applyingId === desc.id}
+                        onclick={() => {
+                          confirmingActionId = desc.id;
+                        }}
+                        class="flex min-h-[30px] items-center gap-1 rounded-lg bg-[var(--error)]/15 px-2.5 text-[11px] font-semibold text-[var(--error)] disabled:opacity-40"
+                      >
+                        <span>Power Off</span>
+                      </button>
+                    {/if}
+                  {:else}
+                    <button
+                      type="button"
+                      disabled={applyingId === desc.id}
+                      aria-label={applyingId === desc.id ? `Sending ${desc.label}` : `Trigger ${desc.label}`}
+                      onclick={() => applySetting(desc.id, { type: 'action' })}
+                      class="flex min-h-[30px] items-center gap-1 rounded-lg bg-[var(--accent)]/15 px-2.5 text-[11px] font-semibold text-[var(--accent)] disabled:opacity-40"
+                    >
+                      <span>{applyingId === desc.id ? 'Sending…' : 'Trigger'}</span>
+                    </button>
+                  {/if}
+                {:else}
+                  <button
+                    type="button"
+                    disabled={applyingId === desc.id}
+                    aria-label={applyingId === desc.id ? `Sending ${desc.label}` : `Apply ${desc.label}`}
+                    onclick={() => applySetting(desc.id)}
+                    class="flex min-h-[30px] items-center gap-1 rounded-lg bg-[var(--accent)]/15 px-2.5 text-[11px] font-semibold text-[var(--accent)] disabled:opacity-40"
+                  >
+                    <Check class="h-3 w-3" aria-hidden="true" />
+                    <span>{applyingId === desc.id ? 'Sending…' : 'Apply'}</span>
+                  </button>
+                {/if}
               </div>
 
               {#if desc.kind.kind === 'bool' && current.type === 'bool'}

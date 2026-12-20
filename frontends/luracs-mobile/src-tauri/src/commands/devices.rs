@@ -432,6 +432,7 @@ fn map_setting_value_to_dto(v: &SettingValue) -> DeviceSettingValueDto {
         SettingValue::CalibrationPoly(c) => DeviceSettingValueDto::CalibrationPoly(
             c.iter().map(|&x| if x.is_finite() { x } else { 0.0 }).collect(),
         ),
+        SettingValue::Action => DeviceSettingValueDto::Action,
     }
 }
 
@@ -452,6 +453,7 @@ fn map_setting_value_from_dto(v: DeviceSettingValueDto) -> Result<SettingValue, 
             }
             Ok(SettingValue::CalibrationPoly(c))
         }
+        DeviceSettingValueDto::Action => Ok(SettingValue::Action),
     }
 }
 
@@ -509,6 +511,7 @@ pub fn get_device_settings(
                     SettingKind::CalibrationPoly { degree } => {
                         DeviceSettingKindDto::CalibrationPoly { degree: *degree }
                     }
+                    SettingKind::Action => DeviceSettingKindDto::Action,
                 },
                 default_value: map_setting_value_to_dto(&d.default_value),
             })
