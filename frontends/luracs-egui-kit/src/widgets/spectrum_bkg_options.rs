@@ -426,39 +426,49 @@ pub fn render_bkg_options_controls(
     let mut create_net_clicked = false;
     let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
 
-    // 1. Visual Envelopes & Subtraction Modifiers
-    ui.label(egui::RichText::new("Overlay & Envelopes").small().weak());
-    Checkbox::new(Bind::bound(&mut opts.signed_subtract))
-        .label("Signed Subtract (unclamped)")
-        .show(ui);
+    // 1. Visual Envelopes & Subtraction Modifiers (strictly contextual to the active mode)
+    if mode == BkgDisplayMode::None {
+        ui.weak("Select a background or continuum mode to configure overlays and subtraction.");
+        return false;
+    }
 
-    let mut show_1s = opts.uncertainty_sigma == Some(1.0);
-    let mut show_2s = opts.uncertainty_sigma == Some(2.0);
-    ui.horizontal(|ui| {
-        if Checkbox::new(Bind::bound(&mut show_1s))
-            .label("±1σ Band")
-            .show(ui)
-            .value()
-            .is_some()
-        {
-            opts.uncertainty_sigma = show_1s.then_some(1.0);
-        }
-        if Checkbox::new(Bind::bound(&mut show_2s))
-            .label("±2σ Band")
-            .show(ui)
-            .value()
-            .is_some()
-        {
-            opts.uncertainty_sigma = show_2s.then_some(2.0);
-        }
-    });
+    if mode.is_subtract() {
+        ui.label(egui::RichText::new("Subtraction").small().weak());
+        Checkbox::new(Bind::bound(&mut opts.signed_subtract))
+            .label("Signed Subtract (unclamped)")
+            .show(ui);
+    }
 
-    Checkbox::new(Bind::bound(&mut opts.show_currie_lc))
-        .label("Currie Critical Limit (L_C, 95%)")
-        .show(ui);
-    Checkbox::new(Bind::bound(&mut opts.highlight_net_excess))
-        .label("Highlight Net Excess (FG > BG)")
-        .show(ui);
+    if mode.is_overlay() {
+        ui.label(egui::RichText::new("Overlay & Envelopes").small().weak());
+        let mut show_1s = opts.uncertainty_sigma == Some(1.0);
+        let mut show_2s = opts.uncertainty_sigma == Some(2.0);
+        ui.horizontal(|ui| {
+            if Checkbox::new(Bind::bound(&mut show_1s))
+                .label("±1σ Band")
+                .show(ui)
+                .value()
+                .is_some()
+            {
+                opts.uncertainty_sigma = show_1s.then_some(1.0);
+            }
+            if Checkbox::new(Bind::bound(&mut show_2s))
+                .label("±2σ Band")
+                .show(ui)
+                .value()
+                .is_some()
+            {
+                opts.uncertainty_sigma = show_2s.then_some(2.0);
+            }
+        });
+
+        Checkbox::new(Bind::bound(&mut opts.show_currie_lc))
+            .label("Currie Critical Limit (L_C, 95%)")
+            .show(ui);
+        Checkbox::new(Bind::bound(&mut opts.highlight_net_excess))
+            .label("Highlight Net Excess (FG > BG)")
+            .show(ui);
+    }
 
     // 2. Measured Background Alignment & Scaling
     if mode.uses_measured_background() {

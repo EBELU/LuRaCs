@@ -1327,6 +1327,7 @@ fn render_toolbar(
                 .and_then(|n| state.last_bkg_eval(n));
             let can_create_net = target_name.is_some() && state.bkg_mode != BkgDisplayMode::None;
             let mut create_net = false;
+            let prev_signed = state.bkg_options.signed_subtract;
             craft_ui_widgets::popover::Popover::new(
                 "Background Options",
                 Bind::bound(&mut opts_open),
@@ -1342,6 +1343,9 @@ fn render_toolbar(
                     can_create_net,
                 );
             });
+            if state.bkg_options.signed_subtract != prev_signed {
+                state.reset_pending = true;
+            }
             if create_net && let Some(name) = target_name {
                 emit_hard_background_subtraction(state, spectrum_manager, &name, commands);
                 opts_open = false;
@@ -1444,7 +1448,8 @@ pub fn emit_hard_background_subtraction(
     });
 }
 
-fn set_bkg_mode(
+/// Updates `state.bkg_mode`, keeping `CPS` normalization, ROI subtraction state, and Y bounds synced.
+pub fn set_bkg_mode(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
     mode: BkgDisplayMode,
