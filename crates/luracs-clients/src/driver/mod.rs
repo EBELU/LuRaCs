@@ -44,8 +44,16 @@ pub trait DeviceDriver: Send + Sync {
                 Some(hv) => hv.set_hv(v).await,
                 None => Err(DeviceError::NotSupported("hv_control")),
             },
+            ("hv_volts", SettingValue::Int(v)) => match self.hv_control() {
+                Some(hv) => hv.set_hv(v as f64).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
             ("fine_gain", SettingValue::Float(g)) => match self.hv_control() {
                 Some(hv) => hv.set_fine_gain(g).await,
+                None => Err(DeviceError::NotSupported("hv_control")),
+            },
+            ("fine_gain", SettingValue::Int(g)) => match self.hv_control() {
+                Some(hv) => hv.set_fine_gain(g as f64).await,
                 None => Err(DeviceError::NotSupported("hv_control")),
             },
             ("lld", SettingValue::Float(v)) => match self.hv_control() {
@@ -255,12 +263,13 @@ pub trait HvControl: Send + Sync {
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError>;
 }
 
-/// Builds a polynomial energy calibration [`SettingDescriptor`] of the given degree.
+/// Builds a polynomial energy calibration [`SettingDescriptor`] of the given degree
+/// in descending coefficient order `[a_degree, ..., a_1, a_0]`.
 #[must_use]
 pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
-    let mut default_coeffs = vec![0.0; degree + 1];
-    if default_coeffs.len() > 1 {
-        default_coeffs[1] = 1.0;
+    let mut default_coeffs = vec![0.0; degree.saturating_add(1)];
+    if degree >= 1 {
+        default_coeffs[degree - 1] = 1.0;
     }
     SettingDescriptor {
         id: "calibration",
@@ -436,6 +445,33 @@ mod tests {
         assert!(dev.read_status().await.is_ok());
         assert!(dev.read_spectrum().await.is_ok());
         assert!(dev.set_calibration(&[0.0, 1.0]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn calibration_poly_schema_uses_descending_order_and_apply_setting_accepts_int_hv_gain() {
+        assert_eq!(
+            calibration_poly_schema(1).default_value,
+            SettingValue::CalibrationPoly(vec![1.0, 0.0])
+        );
+        assert_eq!(
+            calibration_poly_schema(2).default_value,
+            SettingValue::CalibrationPoly(vec![0.0, 1.0, 0.0])
+        );
+        assert_eq!(
+            calibration_poly_schema(3).default_value,
+            SettingValue::CalibrationPoly(vec![0.0, 0.0, 1.0, 0.0])
+        );
+
+        let mock = crate::MockDevice::new(
+            DeviceAddress::Other("SchemaHv".into()),
+            ConnectionType::Usb,
+        );
+        mock.apply_setting("hv_volts", SettingValue::Int(650))
+            .await
+            .expect("hv_volts should accept integer JSON numbers");
+        mock.apply_setting("fine_gain", SettingValue::Int(1))
+            .await
+            .expect("fine_gain should accept integer JSON numbers");
     }
 
     #[async_trait]

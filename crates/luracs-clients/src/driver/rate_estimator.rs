@@ -44,7 +44,11 @@ impl CpsEstimator {
     /// which re-anchor the baseline), or when `delta_live < 1e-3 s` (leaving the previous
     /// baseline intact).
     pub fn update(&mut self, total_counts: f64, livetime_secs: f64) -> Option<f64> {
-        if !total_counts.is_finite() || !livetime_secs.is_finite() {
+        if !total_counts.is_finite()
+            || !livetime_secs.is_finite()
+            || total_counts < 0.0
+            || livetime_secs < 0.0
+        {
             return None;
         }
 
@@ -100,6 +104,8 @@ mod tests {
         assert_eq!(est.update(100.0, f64::NAN), None);
         assert_eq!(est.update(f64::INFINITY, 1.0), None);
         assert_eq!(est.update(100.0, f64::NEG_INFINITY), None);
+        assert_eq!(est.update(-1.0, 1.0), None);
+        assert_eq!(est.update(10.0, -1.0), None);
 
         // Establish valid baseline.
         assert_eq!(est.update(100.0, 10.0), None);

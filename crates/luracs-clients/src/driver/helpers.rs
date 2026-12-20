@@ -26,11 +26,12 @@ pub fn compute_dead_time_pct(live_secs: f64, real_secs: f64) -> f64 {
     }
 }
 
-/// Converts a dose-rate value in SI `Sv/h` units (`nSv/h`, `µSv/h`, `mSv/h`, `Sv/h`) to `µSv/h`.
+/// Converts a non-negative dose-equivalent rate (`Sv/h` or `rem/h` unit families) to `µSv/h`.
 ///
-/// Tolerates UTF-8/Latin-1 mojibake (`"ÂµSv/h"`) as well as ASCII `'u'`, Greek `'μ'`,
-/// and micro `'µ'` prefixes. Returns `None` if `unit` is unrecognized or the scaled
-/// result is non-finite.
+/// Tolerates UTF-8/Latin-1 mojibake (`"ÂµSv/h"`), case variations, and ASCII `'u'`, Greek `'μ'`,
+/// or micro `'µ'` prefixes. Returns `None` if `value` is negative/non-finite, `unit` is not a
+/// recognized dose-equivalent rate unit (e.g. exposure `R/h` or count rate `cps`), or the scaled
+/// result overflows to infinity.
 ///
 /// # Examples
 ///
@@ -43,15 +44,23 @@ pub fn compute_dead_time_pct(live_secs: f64, real_secs: f64) -> f64 {
 /// ```
 #[must_use]
 pub fn scale_dose_rate_to_micro_sv_per_hour(value: f64, unit: &str) -> Option<f64> {
-    if !value.is_finite() {
+    if !value.is_finite() || value < 0.0 {
         return None;
     }
-    let cleaned = unit.trim().replace('Â', "");
-    let factor = match cleaned.as_str() {
-        "nSv/h" | "nsv/h" => 1e-3,
-        "µSv/h" | "μSv/h" | "uSv/h" | "µsv/h" | "μsv/h" | "usv/h" => 1.0,
-        "mSv/h" | "msv/h" => 1e3,
-        "Sv/h" | "sv/h" => 1e6,
+    let normalized = unit
+        .trim()
+        .replace('Â', "")
+        .replace(['µ', 'μ'], "u")
+        .to_ascii_lowercase();
+    let factor = match normalized.as_str() {
+        "nsv/h" => 1e-3,
+        "usv/h" => 1.0,
+        "msv/h" => 1e3,
+        "csv/h" => 1e4,
+        "sv/h" => 1e6,
+        "urem/h" => 1e-2,
+        "mrem/h" => 10.0,
+        "rem/h" => 1e4,
         _ => return None,
     };
     let scaled = value * factor;
@@ -115,5 +124,17 @@ mod tests {
         assert!(scale_dose_rate_to_micro_sv_per_hour(1.0, "cps").is_none());
         assert!(scale_dose_rate_to_micro_sv_per_hour(f64::NAN, "uSv/h").is_none());
         assert!(scale_dose_rate_to_micro_sv_per_hour(f64::MAX, "Sv/h").is_none());
+        assert!(scale_dose_rate_to_micro_sv_per_hour(-0.5, "uSv/h").is_none());
+        assert!((scale_dose_rate_to_micro_sv_per_hour(2.5, "USV/H").unwrap() - 2.5).abs() < 1e-9);
+        assert!(
+            (scale_dose_rate_to_micro_sv_per_hour(1.5, "rem/h").unwrap() - 15_000.0).abs() < 1e-6
+        );
+        assert!(
+            (scale_dose_rate_to_micro_sv_per_hour(12.0, "µrem/h").unwrap() - 0.12).abs() < 1e-9
+        );
+        assert!(
+            (scale_dose_rate_to_micro_sv_per_hour(2.0, "mrem/h").unwrap() - 20.0).abs() < 1e-9
+        );
+        assert!(scale_dose_rate_to_micro_sv_per_hour(1.0, "R/h").is_none());
     }
 }

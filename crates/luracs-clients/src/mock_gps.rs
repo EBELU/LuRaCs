@@ -234,15 +234,16 @@ impl MockGps {
         let east = self.radius * self.angle.cos();
         let north = self.radius * self.angle.sin();
 
-        // Convert meters to geographic coordinates
-        let latitude = self.center_lat + north / METERS_PER_DEGREE_LAT;
+        // Convert meters to geographic coordinates, clamped/wrapped to valid WGS-84 bounds
+        let latitude = (self.center_lat + north / METERS_PER_DEGREE_LAT).clamp(-90.0, 90.0);
         let lat_rad = self.center_lat.to_radians();
         let meters_per_deg_lon = METERS_PER_DEGREE_LAT * lat_rad.cos();
-        let longitude = if meters_per_deg_lon.abs() > 1e-9 {
+        let raw_lon = if meters_per_deg_lon.abs() > 1e-9 {
             self.center_lon + east / meters_per_deg_lon
         } else {
             self.center_lon
         };
+        let longitude = (raw_lon + 180.0).rem_euclid(360.0) - 180.0;
 
         // Calculate direction of movement (degrees from north)
         let course = (-self.angle.sin())

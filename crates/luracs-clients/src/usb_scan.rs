@@ -37,7 +37,11 @@ pub struct UsbDeviceInfo {
 #[must_use]
 pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
     let lower = device_name.to_ascii_lowercase();
-    if lower.contains("radiacode") {
+    if lower.contains("radiacode")
+        || lower.starts_with("rc-10")
+        || lower.starts_with("rc-11")
+        || lower.starts_with("rc-41")
+    {
         Some(DeviceKind::Radiacode)
     } else if lower.contains("raysid") {
         Some(DeviceKind::Raysid)
@@ -63,25 +67,27 @@ pub fn identify_usb_device(
     product_id: u16,
     product_name: &str,
 ) -> Option<DeviceKind> {
-    // INVARIANT: ORTEC VID 0x0A2D is shared by digiBase (0x001F and legacy PIDs)
-    // and digiDART (0x0005); exact PID arms must precede the `(digibase::VENDOR_ID, _)` fallback.
+    // INVARIANT: ORTEC VID 0x0A2D is shared across ORTEC product lines. Match exact known
+    // VID/PIDs first, then inspect `product_name` substrings (so non-digiBase ORTEC PIDs
+    // reporting e.g. `"digiDART"` are not hijacked), and finally fall back to legacy ORTEC VID.
     match (vendor_id, product_id) {
-        (radiacode::VENDOR_ID, radiacode::PRODUCT_ID) => Some(DeviceKind::Radiacode),
-        (digibase::VENDOR_ID, digibase::PRODUCT_ID_RH) => Some(DeviceKind::DigiBase),
-        (digidart::VENDOR_ID, digidart::PRODUCT_ID) => Some(DeviceKind::DigiDart),
-        (digibase::VENDOR_ID, _) => Some(DeviceKind::DigiBase),
-        _ => {
-            let lower = product_name.to_ascii_lowercase();
-            if lower.contains("radiacode") {
-                Some(DeviceKind::Radiacode)
-            } else if lower.contains("digibase") {
-                Some(DeviceKind::DigiBase)
-            } else if lower.contains("digidart") {
-                Some(DeviceKind::DigiDart)
-            } else {
-                None
-            }
+        (radiacode::VENDOR_ID, radiacode::PRODUCT_ID) => return Some(DeviceKind::Radiacode),
+        (digibase::VENDOR_ID, digibase::PRODUCT_ID_STD | digibase::PRODUCT_ID_RH) => {
+            return Some(DeviceKind::DigiBase);
         }
+        (digidart::VENDOR_ID, digidart::PRODUCT_ID) => return Some(DeviceKind::DigiDart),
+        _ => {}
+    }
+
+    let lower = product_name.to_ascii_lowercase();
+    if lower.contains("radiacode") {
+        Some(DeviceKind::Radiacode)
+    } else if lower.contains("digidart") {
+        Some(DeviceKind::DigiDart)
+    } else if lower.contains("digibase") || vendor_id == digibase::VENDOR_ID {
+        Some(DeviceKind::DigiBase)
+    } else {
+        None
     }
 }
 
@@ -179,6 +185,10 @@ mod tests {
         assert_eq!(
             identify_usb_device(0x0A2D, 0x9999, ""),
             Some(DeviceKind::DigiBase)
+        );
+        assert_eq!(
+            identify_usb_device(0x0A2D, 0x9999, "ORTEC digiDART-2"),
+            Some(DeviceKind::DigiDart)
         );
         assert_eq!(
             identify_usb_device(0x1234, 0x5678, "RadiaCode-103"),

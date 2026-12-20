@@ -201,6 +201,7 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
     let mut fix_type: u32 = 0;
     let mut valid: Option<bool> = None;
     let mut valid_authoritative = false;
+    let mut gga_satellites = false;
     let mut matched = false;
 
     for line in nmea.lines() {
@@ -221,13 +222,23 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                 if fields.len() < 10 {
                     continue;
                 }
-                lat = nmea_lat(fields[2], fields[3]);
-                lon = nmea_lon(fields[4], fields[5]);
+                let coords = nmea_lat(fields[2], fields[3]).zip(nmea_lon(fields[4], fields[5]));
+                if let Some((la, lo)) = coords {
+                    lat = Some(la);
+                    lon = Some(lo);
+                }
                 let fix: i32 = fields[6].parse().unwrap_or(0);
-                satellites = fields[7].parse().unwrap_or(0);
-                hdop = parse_finite_f64(fields[8]);
-                alt = parse_finite_f64(fields[9]);
-                valid = Some(fix > 0);
+                if let Ok(sats) = fields[7].parse::<u32>() {
+                    satellites = sats;
+                    gga_satellites = true;
+                }
+                if let Some(h) = parse_finite_f64(fields[8]) {
+                    hdop = Some(h);
+                }
+                if let Some(a) = parse_finite_f64(fields[9]) {
+                    alt = Some(a);
+                }
+                valid = Some(fix > 0 && coords.is_some());
                 valid_authoritative = true;
                 matched = true;
             }
@@ -235,29 +246,44 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                 if fields.len() < 9 {
                     continue;
                 }
-                valid = Some(fields[2] == "A");
-                valid_authoritative = true;
-                let rmc_lat = nmea_lat(fields[3], fields[4]);
-                let rmc_lon = nmea_lon(fields[5], fields[6]);
-                if lat.is_none() {
-                    lat = rmc_lat;
-                    lon = rmc_lon;
+                let coords = nmea_lat(fields[3], fields[4]).zip(nmea_lon(fields[5], fields[6]));
+                if lat.is_none()
+                    && let Some((la, lo)) = coords
+                {
+                    lat = Some(la);
+                    lon = Some(lo);
                 }
+                valid = Some(fields[2] == "A" && (coords.is_some() || lat.is_some()));
+                valid_authoritative = true;
                 // RMC speed is in knots; convert to m/s.
-                speed = parse_finite_f64(fields[7]).map(|v| v * 0.514_444);
-                course = parse_finite_f64(fields[8]);
+                if let Some(spd) = parse_finite_f64(fields[7]).map(|v| v * 0.514_444) {
+                    speed = Some(spd);
+                }
+                if let Some(crs) = parse_finite_f64(fields[8]) {
+                    course = Some(crs);
+                }
                 matched = true;
             }
             "GSA" => {
                 if fields.len() < 18 {
                     continue;
                 }
-                fix_type = fields[2].parse().unwrap_or(0);
-                satellites = fields[3..15].iter().filter(|s| !s.is_empty()).count() as u32;
-                pdop = parse_finite_f64(fields[15]);
-                hdop = parse_finite_f64(fields[16]);
-                vdop = parse_finite_f64(fields[17]);
-                let gsa_valid = matches!(fix_type, 2 | 3);
+                let parsed_fix: u32 = fields[2].parse().unwrap_or(0);
+                fix_type = fix_type.max(parsed_fix);
+                let gsa_sats = fields[3..15].iter().filter(|s| !s.is_empty()).count() as u32;
+                if !gga_satellites && gsa_sats > 0 {
+                    satellites = satellites.max(gsa_sats);
+                }
+                if let Some(p) = parse_finite_f64(fields[15]) {
+                    pdop = Some(p);
+                }
+                if let Some(h) = parse_finite_f64(fields[16]) {
+                    hdop = Some(h);
+                }
+                if let Some(v) = parse_finite_f64(fields[17]) {
+                    vdop = Some(v);
+                }
+                let gsa_valid = matches!(parsed_fix, 2 | 3);
                 if !valid_authoritative && (gsa_valid || valid.is_none()) {
                     valid = Some(gsa_valid);
                 }
@@ -267,7 +293,12 @@ fn parse_nmea(nmea: &str) -> ParsedNmea {
                 if fields.len() < 4 {
                     continue;
                 }
-                satellites_in_view = fields[3].parse().unwrap_or(0);
+                let Ok(in_view) = fields[3].parse::<u32>() else {
+                    continue;
+                };
+                if in_view > 0 || satellites_in_view == 0 {
+                    satellites_in_view = satellites_in_view.max(in_view);
+                }
                 matched = true;
             }
             _ => {}
@@ -385,17 +416,23 @@ impl Gps {
             self.buffer.drain(..excess);
         }
 
+        let require_checksum = self.auto_baud.is_some();
         let mut updated = false;
         while let Some(pos) = self.buffer.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = self.buffer.drain(..=pos).collect();
             let raw = line_bytes[..pos]
                 .strip_suffix(b"\r")
                 .unwrap_or(&line_bytes[..pos]);
-            let Ok(sentence) = std::str::from_utf8(raw) else {
+            // Locate the last `$` start-of-sentence marker so leading UART startup, baud-switch,
+            // or 4 KiB-truncation bytes on the same line do not discard a valid NMEA sentence.
+            let Some(dollar_idx) = raw.iter().rposition(|&b| b == b'$') else {
+                continue;
+            };
+            let Ok(sentence) = std::str::from_utf8(&raw[dollar_idx..]) else {
                 continue;
             };
             let sentence = sentence.trim();
-            if sentence.is_empty() || !sentence.starts_with('$') {
+            if sentence.is_empty() || (require_checksum && !sentence.contains('*')) {
                 continue;
             }
             let parsed = parse_nmea(sentence);
@@ -457,8 +494,13 @@ impl Gps {
             return Ok(());
         }
 
+        // Close any previously open port first so reopening the same TTY/COM port (e.g. when
+        // changing baud rate) never fails with exclusive-lock `EBUSY` / `ERROR_ACCESS_DENIED`.
+        self.port.close();
         self.mock = None;
         self.buffer.clear();
+        self.active_baud_rate = None;
+        self.auto_baud = None;
         let initial_baud = if baud_rate == 0 {
             AUTO_BAUD_CANDIDATES[0]
         } else {
@@ -535,23 +577,35 @@ impl Gps {
         }
 
         let mut buf = [0u8; 512];
-        let n = self
-            .port
-            .read_available(&mut buf)
-            .map_err(|e| format!("GPS serial I/O error: {e}"))?;
-        if n > 0 {
+        let mut any_updated = false;
+        // Drain up to 16 chunks (8 KiB) per poll so multi-constellation 5–10 Hz GNSS bursts
+        // do not fall behind at 1 Hz UI poll rates while still bounding work on noisy lines.
+        for _ in 0..16 {
+            let n = self
+                .port
+                .read_available(&mut buf)
+                .map_err(|e| format!("GPS serial I/O error: {e}"))?;
+            if n == 0 {
+                break;
+            }
             if let Some(ab) = self.auto_baud.as_mut() {
                 ab.bytes_seen = ab.bytes_seen.saturating_add(n);
             }
             if self.feed_nmea_bytes(&buf[..n]) {
+                any_updated = true;
                 if self.auto_baud.take().is_some() {
                     tracing::info!(
                         baud_rate = self.active_baud_rate.unwrap_or(0),
                         "Auto-detected serial GPS baud rate"
                     );
                 }
-                return Ok(Some(self.state.data.clone()));
             }
+            if n < buf.len() {
+                break;
+            }
+        }
+        if any_updated {
+            return Ok(Some(self.state.data.clone()));
         }
 
         if let Some(ab) = self.auto_baud.as_mut() {
@@ -599,9 +653,16 @@ impl GpsState {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
+        let (latitude, longitude, has_new_coords) =
+            if let (Some(la), Some(lo)) = (new.latitude, new.longitude) {
+                (Some(la), Some(lo), true)
+            } else {
+                (self.data.latitude, self.data.longitude, false)
+            };
+
         self.data = GpsData {
-            latitude: new.latitude.or(self.data.latitude),
-            longitude: new.longitude.or(self.data.longitude),
+            latitude,
+            longitude,
             altitude: new.altitude.or(self.data.altitude),
             speed: new.speed.or(self.data.speed),
             course: new.course.or(self.data.course),
@@ -636,7 +697,7 @@ impl GpsState {
             } else {
                 self.data.source.clone()
             },
-            timestamp: if new.latitude.is_some() {
+            timestamp: if has_new_coords {
                 now
             } else {
                 self.data.timestamp
@@ -1083,5 +1144,57 @@ mod tests {
         ));
         assert_eq!(state.data.satellites_in_view, 8);
         assert!(state.data.valid);
+    }
+
+    #[test]
+    fn gps_recovers_after_line_noise_preserves_multignss_burst_and_rejects_coordless_valid() {
+        // 1. Leading UART/baud-switch noise before '$' on the same line must not drop the sentence.
+        let mut gps = Gps::new();
+        assert!(gps.feed_nmea_bytes(
+            b"\xff\xfegarbage$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n"
+        ));
+        assert!(gps.data().valid);
+        assert!(gps.data().latitude.is_some());
+        assert!(gps.data().longitude.is_some());
+
+        // 2. GGA with fix=1 or RMC with 'A' but empty/invalid coordinates must NOT set valid=true.
+        let no_coords_gga = {
+            let body = "GPGGA,123519,,,,,1,08,0.9,545.4,M,46.9,M,,";
+            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            format!("${body}*{cs:02X}")
+        };
+        let parsed_no_coords = parse_gps(&no_coords_gga);
+        assert!(!parsed_no_coords.valid);
+        assert!(parsed_no_coords.latitude.is_none());
+
+        // 3. Torn coordinate (valid lat, invalid lon) must not update latitude alone onto stale longitude.
+        let mut torn_gps = Gps::new();
+        assert!(torn_gps.feed_nmea_bytes(
+            b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n"
+        ));
+        let orig_lat = torn_gps.data().latitude;
+        let orig_lon = torn_gps.data().longitude;
+        let torn_body = "GPGGA,123520,5500.000,N,99999.000,E,1,08,0.9,545.4,M,46.9,M,,";
+        let torn_cs = torn_body.bytes().fold(0u8, |acc, b| acc ^ b);
+        let torn_line = format!("${torn_body}*{torn_cs:02X}\r\n");
+        let _ = torn_gps.feed_nmea_bytes(torn_line.as_bytes());
+        assert_eq!(torn_gps.data().latitude, orig_lat);
+        assert_eq!(torn_gps.data().longitude, orig_lon);
+
+        // 4. Multi-GNSS burst passed to parse_gps must not let empty secondary GSA/GSV zero out GGA sats/HDOP.
+        let with_cs = |body: &str| {
+            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            format!("${body}*{cs:02X}")
+        };
+        let burst = format!(
+            "{}\n{}\n{}",
+            with_cs("GNGGA,123519,4807.038,N,01131.000,E,1,10,0.9,545.4,M,46.9,M,,"),
+            with_cs("GAGSA,A,1,,,,,,,,,,,,,,,4"),
+            with_cs("GAGSV,1,1,00")
+        );
+        let burst_data = parse_gps(&burst);
+        assert!(burst_data.valid);
+        assert_eq!(burst_data.satellites, 10);
+        assert_eq!(burst_data.hdop, Some(0.9));
     }
 }

@@ -149,7 +149,8 @@ pub enum SettingKind {
         /// Allowed option strings.
         options: Vec<String>,
     },
-    /// Energy calibration polynomial `E(ch) = c0 + c1*ch + c2*ch^2 + ...`.
+    /// Energy calibration polynomial `E(ch) = a_d*ch^d + ... + a_1*ch + a_0`
+    /// stored in descending degree order `[a_d, ..., a_1, a_0]`.
     CalibrationPoly {
         /// Polynomial degree (number of coefficients is `degree + 1`).
         degree: usize,
@@ -167,7 +168,7 @@ pub enum SettingValue {
     Int(i64),
     /// Selected option string.
     Choice(String),
-    /// Energy calibration polynomial coefficients in keV.
+    /// Energy calibration polynomial coefficients in keV in descending order `[a_d, ..., a_1, a_0]`.
     CalibrationPoly(Vec<f64>),
 }
 
@@ -271,35 +272,41 @@ impl DeviceAddress {
         }
     }
 
-    /// Parses an IPv4/IPv6, `host:port`, `[ipv6]:port`, or `http(s)://host:port/path` string into
-    /// [`DeviceAddress::Network`], defaulting to port `80` when omitted.
+    /// Parses an IPv4/IPv6, `NET:host:port`, `host:port`, `[ipv6]:port`, or `http(s)://host:port/path`
+    /// string into [`DeviceAddress::Network`], defaulting to port `443` for `https://` and `80` otherwise.
     pub fn from_network_str(address: &str) -> Self {
-        let trimmed = address.trim();
-        let stripped = trimmed
-            .strip_prefix("http://")
-            .or_else(|| trimmed.strip_prefix("https://"))
-            .unwrap_or(trimmed);
-        let authority = stripped.split('/').next().unwrap_or(stripped);
+        let mut s = address.trim();
+        if s.len() >= 4 && s[..4].eq_ignore_ascii_case("net:") {
+            s = &s[4..];
+        }
+        let mut default_port = 80u16;
+        if s.len() >= 8 && s[..8].eq_ignore_ascii_case("https://") {
+            s = &s[8..];
+            default_port = 443;
+        } else if s.len() >= 7 && s[..7].eq_ignore_ascii_case("http://") {
+            s = &s[7..];
+        }
+        let authority = s.split(['/', '?', '#']).next().unwrap_or(s);
         let (host, port) = authority.strip_prefix('[').map_or_else(
             || {
                 if authority.matches(':').count() > 1 {
-                    (authority.to_string(), 80)
+                    (authority.to_string(), default_port)
                 } else if let Some((h, p)) = authority.rsplit_once(':')
                     && let Ok(parsed) = p.parse::<u16>()
                 {
                     (h.to_string(), parsed)
                 } else {
-                    (authority.to_string(), 80)
+                    (authority.to_string(), default_port)
                 }
             },
             |rest| {
                 rest.split_once(']').map_or_else(
-                    || (authority.to_string(), 80),
+                    || (rest.trim_end_matches(']').to_string(), default_port),
                     |(h, after_bracket)| {
                         let port = after_bracket
                             .strip_prefix(':')
                             .and_then(|p| p.parse::<u16>().ok())
-                            .unwrap_or(80);
+                            .unwrap_or(default_port);
                         (h.to_string(), port)
                     },
                 )
@@ -473,6 +480,18 @@ mod tests {
         assert_eq!(
             DeviceAddress::from_network_str("http://[2001:db8::1]:8443/remote").display_name(),
             "NET:[2001:db8::1]:8443"
+        );
+        assert_eq!(
+            DeviceAddress::from_network_str("NET:192.168.1.50:8080").display_name(),
+            "NET:192.168.1.50:8080"
+        );
+        assert_eq!(
+            DeviceAddress::from_network_str("HTTPS://10.0.0.5/api?x=1").display_name(),
+            "NET:10.0.0.5:443"
+        );
+        assert_eq!(
+            DeviceAddress::from_network_str("192.168.1.50:8080?token=abc").display_name(),
+            "NET:192.168.1.50:8080"
         );
     }
 

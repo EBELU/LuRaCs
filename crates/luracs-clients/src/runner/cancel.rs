@@ -51,6 +51,13 @@ impl CancelToken {
             wait_for_true(self.rx.clone()).await;
             return;
         }
+        if let [parent] = self.parents.as_slice() {
+            tokio::select! {
+                () = wait_for_true(self.rx.clone()) => {}
+                () = wait_for_true(parent.clone()) => {}
+            }
+            return;
+        }
         let mut watchers = Vec::with_capacity(1 + self.parents.len());
         watchers.push(self.rx.clone());
         watchers.extend(self.parents.iter().cloned());
