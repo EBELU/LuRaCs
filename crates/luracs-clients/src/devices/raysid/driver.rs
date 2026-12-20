@@ -1,7 +1,7 @@
 //! [`DeviceDriver`] implementation for the `RaySID` BLE gamma spectrometer.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +27,7 @@ pub struct RaysidDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
     active_tab: Arc<AtomicU8>,
+    acquiring: Arc<AtomicBool>,
     energy_range: Mutex<EnergyRange>,
     latest_realtime: Arc<Mutex<WrappedRealTimePackage>>,
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
@@ -40,6 +41,16 @@ pub struct RaysidDriver {
 /// Extracts and dispatches all complete `[len][type][...]` packets currently buffered in `buf`.
 pub fn process_rx_buffer(
     buf: &mut Vec<u8>,
+    rt_cache: &Mutex<WrappedRealTimePackage>,
+    status_cache: &Mutex<WrappedStatusPackage>,
+    spec_acc: &Mutex<SpectrumAccumulator>,
+) {
+    process_rx_buffer_filtered(buf, true, rt_cache, status_cache, spec_acc);
+}
+
+fn process_rx_buffer_filtered(
+    buf: &mut Vec<u8>,
+    acquiring: bool,
     rt_cache: &Mutex<WrappedRealTimePackage>,
     status_cache: &Mutex<WrappedStatusPackage>,
     spec_acc: &Mutex<SpectrumAccumulator>,
@@ -69,7 +80,7 @@ pub fn process_rx_buffer(
 
         match pkt_type {
             0x01 => {
-                if let Some(meta) = protocol::decode_meta_packet(&packet) {
+                if acquiring && let Some(meta) = protocol::decode_meta_packet(&packet) {
                     spec_acc
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -77,9 +88,13 @@ pub fn process_rx_buffer(
                 }
             }
             0x02 => {
-                if let Some(st) = protocol::decode_status_packet(&packet)
-                    && st.uart_errors == 0
-                {
+                if let Some(st) = protocol::decode_status_packet(&packet) {
+                    if st.uart_errors > 0 {
+                        tracing::debug!(
+                            uart_errors = st.uart_errors,
+                            "RaySID reported non-zero internal UART error counter"
+                        );
+                    }
                     *status_cache.lock().unwrap_or_else(PoisonError::into_inner) =
                         WrappedStatusPackage {
                             battery: Some(st.battery.min(100)),
@@ -92,24 +107,34 @@ pub fn process_rx_buffer(
                 }
             }
             0x17 => {
-                if protocol::verify_cps_checksum(&packet)
+                if acquiring
+                    && protocol::verify_cps_checksum(&packet)
                     && let Some(cps) = protocol::decode_cps_packet(&packet)
                     && cps.cps.is_finite()
                     && cps.dose_rate.is_finite()
                     && cps.cps >= 0.0
                     && cps.dose_rate >= 0.0
                 {
+                    if cps.overloaded {
+                        tracing::warn!(
+                            cps = cps.cps,
+                            dose_rate_usv_h = cps.dose_rate,
+                            "RaySID radiation detector overload / saturation active"
+                        );
+                    }
                     *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) =
                         WrappedRealTimePackage {
                             cps: cps.cps,
                             dr: cps.dose_rate,
+                            dead_time: if cps.overloaded { 100.0 } else { f64::NAN },
                             timestamp: now,
                             ..Default::default()
                         };
                 }
             }
             0x30..=0x32 => {
-                if protocol::verify_spectrum_checksum(&packet)
+                if acquiring
+                    && protocol::verify_spectrum_checksum(&packet)
                     && let Some(chunk) = protocol::decode_spectrum_packet(&packet)
                 {
                     spec_acc
@@ -169,6 +194,7 @@ impl RaysidDriver {
             link,
             device_name: device_name.into(),
             active_tab: Arc::new(AtomicU8::new(1)),
+            acquiring: Arc::new(AtomicBool::new(true)),
             energy_range: Mutex::new(EnergyRange::Mid),
             latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
                 cps: 0.0,
@@ -240,6 +266,7 @@ impl RaysidDriver {
             .unwrap_or_else(PoisonError::into_inner) = None;
 
         let link_rx = self.link.clone();
+        let acquiring_rx = self.acquiring.clone();
         let rt_cache = self.latest_realtime.clone();
         let status_cache = self.latest_status.clone();
         let spec_acc = self.spectrum_acc.clone();
@@ -255,7 +282,13 @@ impl RaysidDriver {
                             continue;
                         }
                         buf.extend_from_slice(&chunk);
-                        process_rx_buffer(&mut buf, &rt_cache, &status_cache, &spec_acc);
+                        process_rx_buffer_filtered(
+                            &mut buf,
+                            acquiring_rx.load(Ordering::Acquire),
+                            &rt_cache,
+                            &status_cache,
+                            &spec_acc,
+                        );
                     }
                     Err(LinkError::Timeout(_)) => {
                         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -376,6 +409,7 @@ impl DeviceDriver for RaysidDriver {
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
         self.stop_workers();
+        self.acquiring.store(true, Ordering::Release);
         *self
             .latest_realtime
             .lock()
@@ -395,6 +429,14 @@ impl DeviceDriver for RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .reset();
+        let configured_range = *self
+            .energy_range
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if configured_range != EnergyRange::Mid {
+            let cmd = protocol::build_reset_packet(configured_range);
+            self.send_command(&cmd).await?;
+        }
         self.start_workers();
         Ok(())
     }
@@ -456,12 +498,37 @@ impl DeviceDriver for RaysidDriver {
     }
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        self.start_workers();
+        self.acquiring.store(true, Ordering::Release);
+        let workers_running = {
+            let rx_ok = self
+                .rx_task
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|h| !h.is_finished());
+            let ping_ok = self
+                .ping_task
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|h| !h.is_finished());
+            let has_err = self
+                .stream_error
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some();
+            rx_ok && ping_ok && !has_err
+        };
+        if !workers_running {
+            self.start_workers();
+        }
         Ok(())
     }
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        self.stop_workers();
+        // Keep `rx_task` and `ping_task` running while paused so the RaySID 10 s BLE
+        // keepalive watchdog does not drop the connection during a paused run.
+        self.acquiring.store(false, Ordering::Release);
         Ok(())
     }
 }

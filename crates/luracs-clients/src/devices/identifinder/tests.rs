@@ -475,6 +475,95 @@ fn test_parse_stream_line() {
     assert!(parse_stream_line(": keepalive").is_empty());
 }
 
+#[tokio::test]
+async fn test_identifinder_unit_safety_latin1_micro_and_partial_misc_preservation() {
+    use super::protocol::{parse_count_rate_cps, parse_dose_rate_usv_h};
+
+    // 1. Dose-rate vs count-rate disambiguation and unknown-unit rejection
+    assert_eq!(parse_dose_rate_usv_h(Some(&json!("1.5 mrem/h"))), Some(15.0));
+    assert_eq!(parse_dose_rate_usv_h(Some(&json!("2.0 uGy/h"))), Some(2.0));
+    let unknown = parse_dose_rate_usv_h(Some(&json!("500 bogus_unit"))).unwrap();
+    assert!(
+        unknown.is_nan(),
+        "unknown dose-rate unit must yield NaN instead of 1.0x multiplier"
+    );
+
+    assert_eq!(parse_count_rate_cps(Some(&json!("2.0 Mcps"))), Some(2_000_000.0));
+    assert_eq!(parse_count_rate_cps(Some(&json!("500 mcps"))), Some(0.5));
+    assert_eq!(parse_count_rate_cps(Some(&json!("120 cpm"))), Some(2.0));
+
+    // 2. Raw Latin-1 0xB5 ('µ') SSE line + partial Misc update preserving existing fields + empty spectrum ignored
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = socket.read(&mut buf).await
+                    && n > 0
+                {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    if first_line.contains("/virtualPha/signalR") {
+                        let mut sse_bytes = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n".to_vec();
+                        // Frame 1: contains raw Latin-1 0xB5 ('µ') in "0.85 \xB5Sv/h" + 4-bin spectrum
+                        sse_bytes.extend_from_slice(
+                            b"data: {\"M\":[{\"success\":true,\"running\":true,\"Misc\":{\"LiveTime\":\"9.0 s\",\"RealTime\":\"10.0 s\",\"DoseRate\":\"0.85 \xB5Sv/h\",\"GammaRate\":\"40 cps\"},\"Spectrum\":[1,2,3,4]}]}\n\n",
+                        );
+                        // Frame 2: partial Misc (only GammaRate updated, DoseRate/LiveTime omitted) + empty Spectrum []
+                        sse_bytes.extend_from_slice(
+                            b"data: {\"M\":[{\"success\":true,\"running\":true,\"Misc\":{\"GammaRate\":\"55 cps\"},\"Spectrum\":[]}]}\n\n",
+                        );
+                        if socket.write_all(&sse_bytes).await.is_ok() {
+                            let mut sink = [0u8; 64];
+                            drop(socket.read(&mut sink).await);
+                        }
+                    } else {
+                        let body = r#"{"success":true}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        drop(socket.write_all(resp.as_bytes()).await);
+                    }
+                }
+            });
+        }
+    });
+
+    let drv = IdentifinderDriver::new(format!("http://{addr}"), "R400_latin1").unwrap();
+    drv.on_reconnect().await.unwrap();
+
+    let mut saw_updated = false;
+    for _ in 0..30 {
+        let rt = drv.read_realtime().await.unwrap();
+        if (rt.cps - 55.0).abs() < 1e-6 {
+            assert!(
+                (rt.dr - 0.85).abs() < 1e-6,
+                "partial Misc frame must preserve previous 0.85 uSv/h parsed from Latin-1 0xB5, got {}",
+                rt.dr
+            );
+            assert!(
+                (rt.dead_time - 10.0).abs() < 1e-4,
+                "partial Misc frame must preserve dead_time 10%, got {}",
+                rt.dead_time
+            );
+            saw_updated = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(saw_updated, "expected Latin-1 and partial Misc SSE frames to be applied");
+
+    let spec = drv.read_spectrum().await.unwrap();
+    assert_eq!(
+        spec.y_axis.as_slice().unwrap(),
+        &[1.0, 2.0, 3.0, 4.0],
+        "empty Spectrum: [] must be ignored rather than overwriting valid 4-bin spectrum"
+    );
+}
+
 mod prop_tests {
     use super::super::protocol::{parse_seconds, parse_stream_line};
     use proptest::prelude::*;

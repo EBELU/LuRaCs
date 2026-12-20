@@ -17,11 +17,12 @@ use crate::driver::{
     CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
     compute_dead_time_pct, hv_and_amp_schema,
 };
-use crate::link::DeviceLink;
+use crate::link::{DeviceLink, LinkError};
 use std::collections::HashMap;
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_millis(500);
+const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
 const MAX_CHANNEL: f64 = (NUM_CHANNELS - 1) as f64;
+const MAX_DRAIN_CHUNKS: usize = 16;
 
 /// ORTEC/AMETEK digiBase protocol driver.
 pub struct DigiBaseDriver {
@@ -31,6 +32,7 @@ pub struct DigiBaseDriver {
     status_reg: Mutex<Option<StatusRegister>>,
     cps_estimator: Mutex<CpsEstimator>,
     hv_ramping: AtomicBool,
+    needs_drain: AtomicBool,
 }
 
 impl DigiBaseDriver {
@@ -78,7 +80,51 @@ impl DigiBaseDriver {
             status_reg: Mutex::new(None),
             cps_estimator: Mutex::new(CpsEstimator::new()),
             hv_ramping: AtomicBool::new(false),
+            needs_drain: AtomicBool::new(false),
         }
+    }
+
+    fn mark_desynced(&self) {
+        self.needs_drain.store(true, Ordering::Release);
+        *self
+            .status_reg
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    async fn drain_if_needed(&self) -> Result<(), DeviceError> {
+        if !self.needs_drain.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        for _ in 0..MAX_DRAIN_CHUNKS {
+            match self.link.recv(protocol::ACK_TIMEOUT).await {
+                Ok(_) => {}
+                Err(LinkError::Timeout(_)) => return Ok(()),
+                Err(err) => {
+                    self.needs_drain.store(true, Ordering::Release);
+                    return Err(DeviceError::Link(err));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn read_spectrum_locked(&self) -> Result<Vec<f64>, DeviceError> {
+        self.drain_if_needed().await?;
+        let res = protocol::read_spectrum_counts(&*self.link, DEFAULT_TIMEOUT).await;
+        if res.is_err() {
+            self.mark_desynced();
+        }
+        res
+    }
+
+    async fn clear_spectrum_locked(&self) -> Result<(), DeviceError> {
+        self.drain_if_needed().await?;
+        let res = protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await;
+        if res.is_err() {
+            self.mark_desynced();
+        }
+        res
     }
 
     // NOTE: Hardware quirk — `digiBase` only refreshes the HV ADC readback bits after a
@@ -95,7 +141,7 @@ impl DigiBaseDriver {
 
     async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
         self.clear_counters_locked().await?;
-        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
+        self.clear_spectrum_locked().await?;
         self.cps_estimator
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -104,7 +150,14 @@ impl DigiBaseDriver {
     }
 
     async fn sync_read_status(&self) -> Result<StatusRegister, DeviceError> {
-        let reg = protocol::read_status_register(&*self.link, DEFAULT_TIMEOUT).await?;
+        self.drain_if_needed().await?;
+        let reg = match protocol::read_status_register(&*self.link, DEFAULT_TIMEOUT).await {
+            Ok(r) => r,
+            Err(err) => {
+                self.mark_desynced();
+                return Err(err);
+            }
+        };
         *self
             .status_reg
             .lock()
@@ -113,11 +166,20 @@ impl DigiBaseDriver {
     }
 
     async fn sync_write_status(&self, reg: &StatusRegister) -> Result<(), DeviceError> {
-        protocol::write_status_register(&*self.link, reg, protocol::ACK_TIMEOUT).await?;
+        self.drain_if_needed().await?;
+        if let Err(err) =
+            protocol::write_status_register(&*self.link, reg, protocol::ACK_TIMEOUT).await
+        {
+            self.mark_desynced();
+            return Err(err);
+        }
+        let mut cached = reg.clone();
+        // Clear one-shot fine-gain latch bit 151 in local cache after writing.
+        cached.set_bit(151, false);
         *self
             .status_reg
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reg.clone());
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cached);
         Ok(())
     }
 }
@@ -155,7 +217,7 @@ impl DeviceDriver for DigiBaseDriver {
 
         let _ = self.sync_read_status().await?;
         self.clear_counters_locked().await?;
-        protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await?;
+        self.clear_spectrum_locked().await?;
 
         let mut reg = self.ensure_status_locked().await?;
         reg.set_acq_running(true);
@@ -195,7 +257,7 @@ impl DeviceDriver for DigiBaseDriver {
             });
         }
 
-        let counts = protocol::read_spectrum_counts(&*self.link, DEFAULT_TIMEOUT).await?;
+        let counts = self.read_spectrum_locked().await?;
         let reg = self.sync_read_status().await?;
         drop(_io);
 
@@ -240,7 +302,7 @@ impl DeviceDriver for DigiBaseDriver {
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
         let _io = self.io_lock.lock().await;
-        let counts = protocol::read_spectrum_counts(&*self.link, DEFAULT_TIMEOUT).await?;
+        let counts = self.read_spectrum_locked().await?;
         let reg = self.sync_read_status().await?;
         drop(_io);
 
@@ -318,12 +380,17 @@ impl HvControl for DigiBaseDriver {
         let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
         let mut reg = self.sync_read_status().await?;
-        if !enabled {
-            reg.set_hv_target(0.0)?;
-        }
         reg.set_hv_enabled(enabled);
         self.sync_write_status(&reg).await?;
-        self.reset_spectrum_locked().await
+        if enabled {
+            self.reset_spectrum_locked().await
+        } else {
+            self.cps_estimator
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .reset();
+            Ok(())
+        }
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {

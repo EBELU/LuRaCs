@@ -108,32 +108,103 @@ fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
     Some((val, unit))
 }
 
+/// Parses an optional dose-rate field into `µSv/h`, supporting `Sv/h`, `rem/h`, `Gy/h`, and `R/h`.
+///
+/// Returns `None` when `val` is `None` or `Null`, or `Some(f64::NAN)` if the string cannot be parsed
+/// or carries an unrecognized non-empty unit (preventing silent `1.0x` unit misinterpretation).
+#[must_use]
+pub fn parse_dose_rate_usv_h(val: Option<&serde_json::Value>) -> Option<f64> {
+    match val {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Number(n)) => Some(
+            n.as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(f64::NAN),
+        ),
+        Some(serde_json::Value::String(s)) => {
+            let Some((num, unit)) = extract_float_and_unit(s) else {
+                return Some(f64::NAN);
+            };
+            if num < 0.0 {
+                return Some(f64::NAN);
+            }
+            if unit.is_empty() {
+                return Some(num);
+            }
+            if let Some(scaled) = crate::driver::scale_dose_rate_to_micro_sv_per_hour(num, unit) {
+                return Some(scaled);
+            }
+            let normalized = unit
+                .trim()
+                .replace('Â', "")
+                .replace(['\u{00B5}', '\u{03BC}'], "u")
+                .to_ascii_lowercase()
+                .replace(' ', "");
+            let factor = match normalized.as_str() {
+                "ngy/h" | "ngy/hr" => 1e-3,
+                "ugy/h" | "ugy/hr" => 1.0,
+                "mgy/h" | "mgy/hr" => 1e3,
+                "gy/h" | "gy/hr" => 1e6,
+                "ur/h" | "ur/hr" => 0.01,
+                "mr/h" | "mr/hr" => 10.0,
+                "r/h" | "r/hr" => 10_000.0,
+                _ => return Some(f64::NAN),
+            };
+            let result = num * factor;
+            Some(if result.is_finite() { result } else { f64::NAN })
+        }
+        Some(_) => Some(f64::NAN),
+    }
+}
+
+/// Parses an optional gamma count-rate field into `cps`, distinguishing `Mcps` (`10^6`) from `mcps` (`10^-3`).
+///
+/// Returns `None` when `val` is `None` or `Null`, or `Some(0.0)` / `None` on malformed values.
+#[must_use]
+pub fn parse_count_rate_cps(val: Option<&serde_json::Value>) -> Option<f64> {
+    match val {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Number(n)) => {
+            n.as_f64().filter(|v| v.is_finite() && *v >= 0.0)
+        }
+        Some(serde_json::Value::String(s)) => {
+            let (num, unit) = extract_float_and_unit(s)?;
+            if num < 0.0 {
+                return None;
+            }
+            let cleaned = unit.trim().replace(['Â', ' '], "");
+            let factor = if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("cps") {
+                1.0
+            } else if cleaned == "Mcps" || cleaned == "MCPS" {
+                1e6
+            } else if cleaned == "mcps" {
+                1e-3
+            } else if cleaned.eq_ignore_ascii_case("kcps") {
+                1e3
+            } else if cleaned.eq_ignore_ascii_case("cpm") {
+                1.0 / 60.0
+            } else if cleaned.eq_ignore_ascii_case("kcpm") {
+                1000.0 / 60.0
+            } else {
+                return None;
+            };
+            let result = num * factor;
+            result.is_finite().then_some(result)
+        }
+        Some(_) => None,
+    }
+}
+
 /// Extracts a leading floating-point value and normalizes SI dose-rate units (`nSv/h`,
 /// `µSv/h`, `mSv/h`, `Sv/h`) to `µSv/h` and count-rate units (`cps`, `kcps`, `Mcps`, `cpm`) to `cps`.
 #[must_use]
 pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
-    match val {
-        None | Some(serde_json::Value::Null) => 0.0,
-        Some(serde_json::Value::Number(n)) => n.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0),
-        Some(serde_json::Value::String(s)) => {
-            let Some((num, unit)) = extract_float_and_unit(s) else {
-                return 0.0;
-            };
-            if let Some(scaled) = crate::driver::scale_dose_rate_to_micro_sv_per_hour(num, unit) {
-                return scaled;
-            }
-            let cleaned = unit.replace('Â', "");
-            let factor = match cleaned.to_ascii_lowercase().as_str() {
-                "kcps" => 1e3,
-                "mcps" => 1e6,
-                "cpm" => 1.0 / 60.0,
-                _ => 1.0,
-            };
-            let result = num * factor;
-            if result.is_finite() { result } else { 0.0 }
-        }
-        Some(_) => 0.0,
+    if let Some(cps) = parse_count_rate_cps(val) {
+        return cps;
     }
+    parse_dose_rate_usv_h(val)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
 }
 
 /// Parses a duration in seconds from `"54.0 s"`, `"1.5 min"`, `"500 ms"`, `"0.5 h"`, or a JSON number.

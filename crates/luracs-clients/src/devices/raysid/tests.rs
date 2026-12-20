@@ -523,3 +523,73 @@ fn test_tx2_encoding() {
 
     assert_eq!(build_reset_packet(EnergyRange::Mid), [0x10, 4]);
 }
+
+#[tokio::test]
+async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range() {
+    // 1. Radiation overload packet (data[14] > 1) MUST surface overloaded high reading instead of returning None!
+    let mut overload_pkt = vec![0u8; 15];
+    overload_pkt[1] = 0x17;
+    overload_pkt[2] = 0; // CPS
+    overload_pkt[3..5].copy_from_slice(&0u16.to_le_bytes()); // firmware zeroed mantissa during overload
+    overload_pkt[5] = 1; // Dose
+    overload_pkt[6..8].copy_from_slice(&0u16.to_le_bytes());
+    overload_pkt[14] = 2; // OVERLOAD FLAG
+    append_cps_checksum(&mut overload_pkt);
+
+    let decoded_ov = decode_cps_packet(&overload_pkt).expect("overload packet must NOT be dropped");
+    assert!(decoded_ov.overloaded);
+    assert!(decoded_ov.cps >= 100_000.0);
+    assert!(decoded_ov.dose_rate >= 10_000.0);
+
+    // 2. Short spectrum packet (< 10 bytes) must be rejected by verify_spectrum_checksum
+    assert!(!verify_spectrum_checksum(&[5, 0x30, 0, 0, 0, 0]));
+    assert!(!verify_spectrum_checksum(&[8, 0x30, 0, 0, 0, 0, 0, 0, 0]));
+
+    // 3. Non-zero uart_errors in status packet must NOT freeze battery/temperature updates,
+    //    and non-default EnergyRange must be re-sent on on_reconnect()
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-harden"));
+    let drv = from_link(mock.clone(), "RaySID-harden");
+
+    drv.set_energy_range(EnergyRange::High).await.unwrap();
+
+    let mut status_with_uart_err = vec![13, 0x02];
+    status_with_uart_err.extend_from_slice(&1260u16.to_le_bytes()); // 26.0 C
+    status_with_uart_err.extend_from_slice(&64u16.to_le_bytes()); // 64% battery
+    status_with_uart_err.push(0x01); // charging
+    status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
+    status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
+    status_with_uart_err.push(0x01);
+    status_with_uart_err.extend_from_slice(&3u16.to_le_bytes()); // uart_errors = 3 (> 0!)
+
+    mock.push_incoming(status_with_uart_err);
+    mock.push_incoming(overload_pkt);
+
+    let sent_before_reconnect = mock.sent_packets().len();
+    drv.on_reconnect().await.unwrap();
+
+    let expected_high_reset = build_tx2_packet(&build_reset_packet(EnergyRange::High)).unwrap();
+    assert!(
+        mock.sent_packets()[sent_before_reconnect..]
+            .iter()
+            .any(|p| p == &expected_high_reset),
+        "on_reconnect must restore non-default High energy range"
+    );
+
+    let mut saw_updates = false;
+    for _ in 0..30 {
+        let st = drv.read_status().await.unwrap();
+        let rt = drv.read_realtime().await.unwrap();
+        if st.battery == Some(64) && rt.cps >= 100_000.0 {
+            assert!((st.temperature - 26.0).abs() < 1e-4);
+            assert!((rt.dead_time - 100.0).abs() < 1e-4);
+            saw_updates = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    drv.stop_workers();
+    assert!(
+        saw_updates,
+        "status with uart_errors > 0 and radiation overload packet must both update driver telemetry"
+    );
+}

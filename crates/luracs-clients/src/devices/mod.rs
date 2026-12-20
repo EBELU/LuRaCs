@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::device_wrapper_base::{ConnectionType, DeviceAddress};
 use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, MockLink};
+use crate::link::{DeviceLink, LinkError, MockLink, ReconnectPolicy};
 use crate::mock_client::MockDevice;
 
 /// Optional connection parameters for [`connect_device_with_options`].
@@ -78,11 +78,19 @@ fn address_string(address: &DeviceAddress) -> String {
     }
 }
 
-fn ble_target(address: &DeviceAddress) -> (String, Option<String>) {
-    match address {
+fn ble_target(address: &DeviceAddress) -> Result<(String, Option<String>), DeviceError> {
+    let (name, addr) = match address {
         DeviceAddress::Ble { name, address } => (name.clone(), address.clone()),
         other => (address_string(other), None),
+    };
+    let name_empty = name.trim().is_empty();
+    let addr_empty = addr.as_deref().is_none_or(|a| a.trim().is_empty());
+    if name_empty && addr_empty {
+        return Err(DeviceError::Protocol(
+            "BLE target name and address are both empty".into(),
+        ));
     }
+    Ok((name, addr))
 }
 
 /// Connects to a detector using default [`ConnectOptions`] and returns a [`ConnectedDriver`].
@@ -124,7 +132,13 @@ pub async fn connect_device_with_options(
     );
     match kind {
         DeviceKind::Mock => {
-            let link = MockLink::usb_mock("MOCK");
+            let link = match conn_type {
+                ConnectionType::Usb => MockLink::usb_mock("USB:MOCK"),
+                ConnectionType::Ble => MockLink::ble_mock("BLE:MOCK"),
+                ConnectionType::Network => {
+                    MockLink::new("NET:MOCK", ReconnectPolicy::network_default())
+                }
+            };
             let driver = MockDevice::new(address, conn_type);
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
@@ -163,7 +177,7 @@ pub async fn connect_device_with_options(
             if conn_type != ConnectionType::Ble {
                 return Err(DeviceError::NotSupported("RaySID requires BLE connection"));
             }
-            let (target_name, target_address) = ble_target(&address);
+            let (target_name, target_address) = ble_target(&address)?;
             let driver = raysid::connect_ble_with_address(target_name, target_address).await?;
             let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
@@ -178,13 +192,19 @@ pub async fn connect_device_with_options(
                     "digiBASE requires USB connection",
                 ));
             }
-            let (product_id, serial) = match &address {
-                DeviceAddress::Usb {
-                    product_id, serial, ..
-                } => (*product_id, serial.as_deref()),
-                _ => (digibase::PRODUCT_ID_STD, None),
+            let driver = if let DeviceAddress::Usb {
+                product_id, serial, ..
+            } = &address
+            {
+                digibase::open_usb(*product_id, serial.as_deref()).await?
+            } else {
+                match digibase::open_usb(digibase::PRODUCT_ID_STD, None).await {
+                    Err(DeviceError::Link(LinkError::NotFound(_))) => {
+                        digibase::open_usb(digibase::PRODUCT_ID_RH, None).await?
+                    }
+                    other => other?,
+                }
             };
-            let driver = digibase::open_usb(product_id, serial).await?;
             let link = Arc::clone(driver.link());
             Ok(ConnectedDriver {
                 driver: Box::new(driver),
@@ -224,7 +244,7 @@ async fn connect_radiacode(
 ) -> Result<ConnectedDriver, DeviceError> {
     match conn_type {
         ConnectionType::Ble => {
-            let (target_name, target_address) = ble_target(&address);
+            let (target_name, target_address) = ble_target(&address)?;
             let driver =
                 radiacode::driver::connect_ble_with_address(target_name, target_address).await?;
             let link = Arc::clone(driver.link());
@@ -307,7 +327,11 @@ impl DeviceKind {
             Self::Identifinder400
         } else if lower.contains("raysid") {
             Self::Raysid
-        } else if lower.contains("radiacode") {
+        } else if lower.contains("radiacode")
+            || lower.starts_with("rc-10")
+            || lower.starts_with("rc-11")
+            || lower.starts_with("rc-41")
+        {
             Self::Radiacode
         } else if lower.contains("digibase") {
             Self::DigiBase
@@ -468,5 +492,43 @@ mod tests {
                 "failed for input {input:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_device_kind_rc_short_names_mock_link_policy_and_empty_ble_target_rejected() {
+        assert_eq!(DeviceKind::from_name("RC-103-001234"), DeviceKind::Radiacode);
+        assert_eq!(DeviceKind::from_name("RC-110-000042"), DeviceKind::Radiacode);
+        assert_eq!(DeviceKind::from_name("RC-410-000400"), DeviceKind::Radiacode);
+
+        let ble_mock = connect_device(
+            DeviceAddress::Ble {
+                name: "Mock-BLE".into(),
+                address: None,
+            },
+            DeviceKind::Mock,
+            ConnectionType::Ble,
+        )
+        .await
+        .unwrap();
+        assert!(
+            ble_mock.link.reconnect_policy().is_reconnectable(),
+            "BLE MockLink must use a reconnectable BLE policy"
+        );
+
+        let empty_ble = DeviceAddress::Ble {
+            name: "   ".into(),
+            address: Some(String::new()),
+        };
+        let rc_err = connect_device(empty_ble.clone(), DeviceKind::Radiacode, ConnectionType::Ble)
+            .await
+            .err()
+            .expect("empty BLE target must be rejected before scanning");
+        assert!(matches!(rc_err, DeviceError::Protocol(_)));
+
+        let raysid_err = connect_device(empty_ble, DeviceKind::Raysid, ConnectionType::Ble)
+            .await
+            .err()
+            .expect("empty BLE target must be rejected for RaySID");
+        assert!(matches!(raysid_err, DeviceError::Protocol(_)));
     }
 }

@@ -3,7 +3,7 @@
 //! Sends `/virtualPha/api/` commands via [`HttpLink`] and consumes live telemetry
 //! and spectra from a background `/virtualPha/signalR` SSE stream task.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -31,6 +31,8 @@ pub struct IdentifinderDriver {
     stream_client: reqwest::Client,
     device_name: String,
     sse_idle_timeout: Duration,
+    locked_channels: Arc<AtomicUsize>,
+    latest_times: Arc<Mutex<(f64, f64)>>,
     latest_realtime: Arc<Mutex<WrappedRealTimePackage>>,
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
     latest_spectrum: Arc<Mutex<Option<WrappedSpectrumPackage>>>,
@@ -39,8 +41,18 @@ pub struct IdentifinderDriver {
     stream_task: Mutex<Option<JoinHandle<()>>>,
 }
 
+fn decode_sse_line_lossy_latin1(raw_line: &[u8]) -> std::borrow::Cow<'_, str> {
+    // Embedded SignalR firmware may emit raw ISO-8859-1 `0xB5` (`µ`) inside JSON strings.
+    std::str::from_utf8(raw_line).map_or_else(
+        |_| std::borrow::Cow::Owned(raw_line.iter().map(|&b| char::from(b)).collect()),
+        std::borrow::Cow::Borrowed,
+    )
+}
+
 fn apply_payload(
     payload: &SignalRPayload,
+    locked_channels: &AtomicUsize,
+    times_cache: &Mutex<(f64, f64)>,
     rt_cache: &Mutex<WrappedRealTimePackage>,
     status_cache: &Mutex<WrappedStatusPackage>,
     spec_cache: &Mutex<Option<WrappedSpectrumPackage>>,
@@ -56,31 +68,56 @@ fn apply_payload(
 
     let misc = payload.misc.as_ref();
     if let Some(m) = misc {
-        let live_time = protocol::parse_seconds(m.live_time.as_ref());
-        let real_time = protocol::parse_seconds(m.real_time.as_ref());
-        let dr = protocol::parse_leading_number(m.dose_rate.as_ref());
-        let cps = protocol::parse_leading_number(m.gamma_rate.as_ref());
-        let dead_time = compute_dead_time_pct(live_time, real_time);
+        let mut times_guard = times_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let has_time_update = m.live_time.is_some() || m.real_time.is_some();
+        if m.live_time.is_some() {
+            times_guard.0 = protocol::parse_seconds(m.live_time.as_ref());
+        }
+        if m.real_time.is_some() {
+            times_guard.1 = protocol::parse_seconds(m.real_time.as_ref());
+        }
+        let (live_time, real_time) = *times_guard;
+        drop(times_guard);
 
-        *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage {
-            cps,
-            dr,
-            dead_time,
-            timestamp: now,
-            ..Default::default()
-        };
+        let mut rt_guard = rt_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cps) = protocol::parse_count_rate_cps(m.gamma_rate.as_ref()) {
+            rt_guard.cps = cps;
+        }
+        if let Some(dr) = protocol::parse_dose_rate_usv_h(m.dose_rate.as_ref()) {
+            rt_guard.dr = dr;
+        }
+        if has_time_update {
+            rt_guard.dead_time = compute_dead_time_pct(live_time, real_time);
+        }
+        rt_guard.timestamp = now;
+        drop(rt_guard);
     }
 
-    if let Some(counts) = payload.spectrum.as_ref() {
-        let live_time = protocol::parse_seconds(misc.and_then(|m| m.live_time.as_ref()));
-        let real_time = protocol::parse_seconds(misc.and_then(|m| m.real_time.as_ref()));
-        *spec_cache.lock().unwrap_or_else(PoisonError::into_inner) = Some(WrappedSpectrumPackage {
-            y_axis: Array1::from_vec(counts.clone()),
-            live_time,
-            real_time: Some(real_time),
-            calib_coeff: None,
-            timestamp: now,
-        });
+    if let Some(counts) = payload.spectrum.as_ref()
+        && !counts.is_empty()
+        && counts.iter().all(|v| v.is_finite() && *v >= 0.0)
+    {
+        let len = counts.len();
+        let channel_ok = match locked_channels.compare_exchange(
+            0,
+            len,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => true,
+            Err(prev) => prev == len,
+        };
+        if channel_ok {
+            let (live_time, real_time) = *times_cache.lock().unwrap_or_else(PoisonError::into_inner);
+            *spec_cache.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(WrappedSpectrumPackage {
+                    y_axis: Array1::from_vec(counts.clone()),
+                    live_time,
+                    real_time: Some(real_time),
+                    calib_coeff: None,
+                    timestamp: now,
+                });
+        }
     }
 }
 
@@ -111,6 +148,11 @@ impl IdentifinderDriver {
     /// [`DeviceError::Hardware`] if the instrument returns `"success": false` or a non-5xx HTTP error,
     /// or [`DeviceError::Link`] on network/timeout errors.
     pub async fn command(&self, action: &str) -> Result<serde_json::Value, DeviceError> {
+        if self.link.close_token().is_cancelled() {
+            return Err(DeviceError::Link(LinkError::Disconnected(
+                "HTTP link closed".into(),
+            )));
+        }
         let mut url = reqwest::Url::parse(&format!("{}{}", self.link.base_url(), endpoints::API))
             .map_err(|err| DeviceError::Protocol(format!("Invalid API URL: {err}")))?;
         url.query_pairs_mut().append_pair("action", action);
@@ -164,7 +206,7 @@ impl IdentifinderDriver {
         } else if err.is_connect() {
             DeviceError::Link(LinkError::Disconnected(err.to_string()))
         } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 502..=504) {
+            if matches!(status.as_u16(), 429 | 502..=504) {
                 DeviceError::Link(LinkError::Transient(format!("HTTP {status}: {err}")))
             } else {
                 DeviceError::Hardware(format!("HTTP {status}: {err}"))
@@ -237,6 +279,8 @@ impl IdentifinderDriver {
         let url = format!("{}{}", self.link.base_url(), endpoints::SIGNALR);
         let idle_timeout = self.sse_idle_timeout;
         let close_token = self.link.close_token().clone();
+        let locked_channels = self.locked_channels.clone();
+        let times_cache = self.latest_times.clone();
         let rt_cache = self.latest_realtime.clone();
         let status_cache = self.latest_status.clone();
         let spec_cache = self.latest_spectrum.clone();
@@ -299,19 +343,31 @@ impl IdentifinderDriver {
                         line_buf.extend_from_slice(&chunk);
                         while let Some(newline_pos) = line_buf.iter().position(|&b| b == b'\n') {
                             let raw_line: Vec<u8> = line_buf.drain(..=newline_pos).collect();
-                            if let Ok(line) = std::str::from_utf8(&raw_line) {
-                                for payload in protocol::parse_stream_line(line) {
-                                    apply_payload(&payload, &rt_cache, &status_cache, &spec_cache);
-                                }
+                            let line = decode_sse_line_lossy_latin1(&raw_line);
+                            for payload in protocol::parse_stream_line(&line) {
+                                apply_payload(
+                                    &payload,
+                                    &locked_channels,
+                                    &times_cache,
+                                    &rt_cache,
+                                    &status_cache,
+                                    &spec_cache,
+                                );
                             }
                         }
                     }
                     Ok(Ok(None)) => {
-                        if !line_buf.is_empty()
-                            && let Ok(line) = std::str::from_utf8(&line_buf)
-                        {
-                            for payload in protocol::parse_stream_line(line) {
-                                apply_payload(&payload, &rt_cache, &status_cache, &spec_cache);
+                        if !line_buf.is_empty() {
+                            let line = decode_sse_line_lossy_latin1(&line_buf);
+                            for payload in protocol::parse_stream_line(&line) {
+                                apply_payload(
+                                    &payload,
+                                    &locked_channels,
+                                    &times_cache,
+                                    &rt_cache,
+                                    &status_cache,
+                                    &spec_cache,
+                                );
                             }
                         }
                         record_error(LinkError::Disconnected(
@@ -362,6 +418,7 @@ impl IdentifinderDriver {
     ) -> Result<Self, DeviceError> {
         drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
         let stream_client = reqwest::Client::builder()
+            .no_proxy()
             .connect_timeout(COMMAND_TIMEOUT)
             .build()
             .map_err(|e| {
@@ -375,6 +432,8 @@ impl IdentifinderDriver {
             stream_client,
             device_name: device_name.into(),
             sse_idle_timeout: SSE_IDLE_TIMEOUT,
+            locked_channels: Arc::new(AtomicUsize::new(0)),
+            latest_times: Arc::new(Mutex::new((0.0, 0.0))),
             latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: 0.0,
@@ -403,11 +462,17 @@ impl IdentifinderDriver {
 #[async_trait]
 impl DeviceDriver for IdentifinderDriver {
     fn info(&self) -> DeviceInfo {
+        let locked = self.locked_channels.load(Ordering::Relaxed);
+        let channels = if locked == 0 {
+            DEFAULT_CHANNELS
+        } else {
+            locked
+        };
         DeviceInfo {
             name: self.device_name.clone(),
             model: "IdentiFINDER R400".into(),
             kind: crate::devices::DeviceKind::Identifinder400,
-            channels: DEFAULT_CHANNELS,
+            channels,
             connection_type: ConnectionType::Network,
             supported_settings: Vec::new(),
             settings_schema: Vec::new(),
@@ -416,6 +481,10 @@ impl DeviceDriver for IdentifinderDriver {
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
         self.stop_stream();
+        *self
+            .latest_times
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = (0.0, 0.0);
         *self
             .latest_realtime
             .lock()
@@ -440,13 +509,21 @@ impl DeviceDriver for IdentifinderDriver {
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
         self.check_stream_health()?;
+        let fallback_channels = {
+            let locked = self.locked_channels.load(Ordering::Relaxed);
+            if locked == 0 {
+                DEFAULT_CHANNELS
+            } else {
+                locked
+            }
+        };
         Ok(self
             .latest_spectrum
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .unwrap_or_else(|| WrappedSpectrumPackage {
-                y_axis: Array1::zeros(DEFAULT_CHANNELS),
+                y_axis: Array1::zeros(fallback_channels),
                 live_time: 0.0,
                 real_time: Some(0.0),
                 calib_coeff: None,
@@ -465,6 +542,10 @@ impl DeviceDriver for IdentifinderDriver {
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
         drop(self.command("Clear").await?);
+        *self
+            .latest_times
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = (0.0, 0.0);
         *self
             .latest_spectrum
             .lock()

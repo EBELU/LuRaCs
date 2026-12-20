@@ -7,7 +7,7 @@ use crate::link::{DeviceLink, LinkError};
 
 /// Short timeout used when reading optional USB acknowledgment bytes.
 pub const ACK_TIMEOUT: Duration = Duration::from_millis(50);
-/// Exclusive upper bound on fine gain supported by `digiBase` hardware.
+/// Inclusive upper bound on fine gain supported by `digiBase` hardware (`[0.25, 2.0]`).
 pub const FINE_GAIN_MAX: f64 = 2.0;
 /// Minimum fine gain supported by `digiBase` hardware.
 pub const FINE_GAIN_MIN: f64 = 0.25;
@@ -79,9 +79,9 @@ pub async fn read_spectrum_counts(
     timeout: Duration,
 ) -> Result<Vec<f64>, DeviceError> {
     let data = send_and_read(link, &[0x80], SPECTRUM_BYTES, timeout).await?;
-    if data.len() < SPECTRUM_BYTES {
+    if data.len() != SPECTRUM_BYTES {
         return Err(DeviceError::Protocol(format!(
-            "digiBase spectrum too short: expected {SPECTRUM_BYTES} bytes, got {}",
+            "digiBase spectrum size mismatch: expected {SPECTRUM_BYTES} bytes, got {}",
             data.len()
         )));
     }
@@ -182,20 +182,20 @@ impl StatusRegister {
         f64::from(self.get_bits(96, 128)) / f64::from(0x0040_0000u32)
     }
 
-    /// Constructs a [`StatusRegister`] from an 80-byte little-endian slice.
+    /// Constructs a [`StatusRegister`] from an exact 80-byte little-endian slice.
     ///
     /// # Errors
     ///
-    /// Returns [`DeviceError::Protocol`] if `data.len() < STATUS_REG_BYTES`.
+    /// Returns [`DeviceError::Protocol`] if `data.len() != STATUS_REG_BYTES`.
     pub fn from_slice(data: &[u8]) -> Result<Self, DeviceError> {
-        if data.len() < STATUS_REG_BYTES {
+        if data.len() != STATUS_REG_BYTES {
             return Err(DeviceError::Protocol(format!(
-                "digiBase status register too short: expected {STATUS_REG_BYTES} bytes, got {}",
+                "digiBase status register size mismatch: expected {STATUS_REG_BYTES} bytes, got {}",
                 data.len()
             )));
         }
         let mut bytes = [0u8; STATUS_REG_BYTES];
-        bytes.copy_from_slice(&data[..STATUS_REG_BYTES]);
+        bytes.copy_from_slice(data);
         Ok(Self { bytes })
     }
 
@@ -305,15 +305,15 @@ impl StatusRegister {
     ///
     /// # Errors
     ///
-    /// Returns [`DeviceError::Protocol`] if `val` is non-finite or outside `[FINE_GAIN_MIN, FINE_GAIN_MAX)`.
+    /// Returns [`DeviceError::Protocol`] if `val` is non-finite or outside `[FINE_GAIN_MIN, FINE_GAIN_MAX]`.
     pub fn set_fine_gain(&mut self, val: f64) -> Result<(), DeviceError> {
-        if !val.is_finite() || !(FINE_GAIN_MIN..FINE_GAIN_MAX).contains(&val) {
+        if !val.is_finite() || !(FINE_GAIN_MIN..=FINE_GAIN_MAX).contains(&val) {
             return Err(DeviceError::Protocol(format!(
-                "digiBase fine gain {val} out of range [{FINE_GAIN_MIN}, {FINE_GAIN_MAX})"
+                "digiBase fine gain {val} out of range [{FINE_GAIN_MIN}, {FINE_GAIN_MAX}]"
             )));
         }
-        let raw = (val * f64::from(0x0040_0000u32)) as u32;
-        // NOTE: Bit 23 (`0x0080_0000`) latches the new gain word on the digiBase FPGA.
+        let raw = ((val * f64::from(0x0040_0000u32)).round() as u32).min(0x007F_FFFF);
+        // NOTE: Bit 23 (`0x0080_0000`, register bit 151) latches the new gain word on the digiBase FPGA.
         self.set_bits(128, 152, raw | 0x0080_0000);
         Ok(())
     }

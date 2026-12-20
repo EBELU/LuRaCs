@@ -15,6 +15,11 @@ pub const SERVICE_UUID: Uuid = uuid!("49535343-fe7d-4ae5-8fa9-9fafd205e455");
 /// BLE GATT write characteristic UUID (`TX` to peripheral).
 pub const TX_UUID: Uuid = uuid!("49535343-8841-43f4-a8d4-ecbe34729bb3");
 
+/// Minimum count-rate floor (`counts/s`) surfaced when `RaySID` asserts its radiation overload flag.
+pub const OVERLOAD_MIN_CPS: f64 = 1_000_000.0;
+/// Minimum ambient dose-rate floor (`µSv/h`) surfaced when `RaySID` asserts its radiation overload flag.
+pub const OVERLOAD_MIN_DOSE_USV_H: f64 = 100_000.0;
+
 /// Decoded count-rate and dose-rate telemetry from a `0x17` packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedCps {
@@ -22,6 +27,8 @@ pub struct DecodedCps {
     pub cps: f64,
     /// Ambient dose rate in `uSv/h`.
     pub dose_rate: f64,
+    /// Whether the hardware radiation overload / saturation flag (`data[14] > 1`) is active.
+    pub overloaded: bool,
 }
 
 /// Decoded spectrum metadata from a `0x01` packet.
@@ -186,13 +193,10 @@ fn crc2(data: &[u8]) -> u8 {
     data.iter().fold(0u8, |acc, &b| acc ^ b)
 }
 
-/// Decodes a `0x17` CPS and dose-rate packet, returning `None` if overloaded or incomplete.
+/// Decodes a `0x17` CPS and dose-rate packet, surfacing high saturation values when overloaded (`data[14] > 1`).
 #[must_use]
 pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
-    if data.len() >= 15 && data[14] > 1 {
-        // Overload flag
-        return None;
-    }
+    let overloaded = data.len() >= 15 && data[14] > 1;
 
     let mut cps = None;
     let mut dose = None;
@@ -213,9 +217,20 @@ pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
         }
     }
 
+    if overloaded {
+        let sat_cps = cps.unwrap_or(0.0).max(OVERLOAD_MIN_CPS);
+        let sat_dose = dose.unwrap_or(0.0).max(OVERLOAD_MIN_DOSE_USV_H);
+        return Some(DecodedCps {
+            cps: sat_cps,
+            dose_rate: sat_dose,
+            overloaded: true,
+        });
+    }
+
     Some(DecodedCps {
         cps: cps?,
         dose_rate: dose?,
+        overloaded: false,
     })
 }
 
@@ -357,9 +372,11 @@ pub fn verify_cps_checksum(packet: &[u8]) -> bool {
 }
 
 /// Verifies a 24-bit spectrum packet checksum stored in the last 3 bytes (little-endian).
+///
+/// Requires at least 10 bytes (7-byte spectrum header + 3-byte checksum).
 #[must_use]
 pub fn verify_spectrum_checksum(packet: &[u8]) -> bool {
-    if packet.len() < 6 {
+    if packet.len() < 10 {
         return false;
     }
     let payload = &packet[..packet.len() - 3];

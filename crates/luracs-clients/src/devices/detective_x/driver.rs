@@ -1,6 +1,6 @@
 //! [`DeviceDriver`] and [`HttpLink`] implementation for the ORTEC Detective X REST API (`/remote/v1/...`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +27,7 @@ pub struct DetectiveXDriver {
     link: Arc<HttpLink>,
     device_name: String,
     use_gps: bool,
+    locked_channels: AtomicUsize,
     calib_coeff: Mutex<Option<Vec<f64>>>,
     latest_gps: Mutex<Option<GpsData>>,
     latest_dead_time: Mutex<f64>,
@@ -64,14 +65,19 @@ impl DetectiveXDriver {
     /// or malformed JSON, or [`DeviceError::Link`]/[`DeviceError::Hardware`] on HTTP failure.
     pub async fn fetch_calibration(&self) -> Result<Vec<f64>, DeviceError> {
         let resp: CalibrationResponse = self.get_json(endpoints::CALIBRATION).await?;
-        let model = &resp.calibration_type.equation_model.model;
-        if model != "Polynomial" {
+        let model = resp.calibration_type.equation_model.model.trim();
+        if !model.eq_ignore_ascii_case("polynomial") {
             return Err(DeviceError::Protocol(format!(
                 "unsupported calibration model: {model:?}"
             )));
         }
 
         let mut coeffs = resp.calibration_type.equation_model.coefficients;
+        if coeffs.is_empty() || !coeffs.iter().all(|c| c.is_finite()) {
+            return Err(DeviceError::Protocol(
+                "Detective X calibration coefficients empty or non-finite".into(),
+            ));
+        }
         // NOTE: Detective X returns ascending `[a0, a1, ..., a_n]`; reverse to descending
         // `[a_n, ..., a1, a0]` expected by LuRaCs spectrum consumers.
         coeffs.reverse();
@@ -84,6 +90,11 @@ impl DetectiveXDriver {
         Ok(coeffs)
     }
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, DeviceError> {
+        if self.link.close_token().is_cancelled() {
+            return Err(DeviceError::Link(LinkError::Disconnected(
+                "HTTP link closed".into(),
+            )));
+        }
         let url = format!("{}{}", self.link.base_url(), path);
         let resp = self
             .link
@@ -109,7 +120,7 @@ impl DetectiveXDriver {
         } else if err.is_connect() {
             DeviceError::Link(LinkError::Disconnected(err.to_string()))
         } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 502..=504) {
+            if matches!(status.as_u16(), 429 | 502..=504) {
                 DeviceError::Link(LinkError::Transient(format!("HTTP {status}: {err}")))
             } else {
                 DeviceError::Hardware(format!("HTTP {status}: {err}"))
@@ -140,6 +151,11 @@ impl DetectiveXDriver {
         Ok(Self::with_link(link, device_name, use_gps))
     }
     async fn put(&self, path: &str) -> Result<(), DeviceError> {
+        if self.link.close_token().is_cancelled() {
+            return Err(DeviceError::Link(LinkError::Disconnected(
+                "HTTP link closed".into(),
+            )));
+        }
         let url = format!("{}{}", self.link.base_url(), path);
         let _resp = self
             .link
@@ -160,6 +176,7 @@ impl DetectiveXDriver {
             link,
             device_name: device_name.into(),
             use_gps,
+            locked_channels: AtomicUsize::new(0),
             calib_coeff: Mutex::new(None),
             latest_gps: Mutex::new(None),
             latest_dead_time: Mutex::new(f64::NAN),
@@ -170,11 +187,17 @@ impl DetectiveXDriver {
 #[async_trait]
 impl DeviceDriver for DetectiveXDriver {
     fn info(&self) -> DeviceInfo {
+        let locked = self.locked_channels.load(Ordering::Relaxed);
+        let channels = if locked == 0 {
+            DETECTIVE_X_CHANNELS
+        } else {
+            locked
+        };
         DeviceInfo {
             name: self.device_name.clone(),
             model: "DetectiveX".into(),
             kind: crate::devices::DeviceKind::DetectiveX,
-            channels: DETECTIVE_X_CHANNELS,
+            channels,
             connection_type: ConnectionType::Network,
             supported_settings: Vec::new(),
             settings_schema: Vec::new(),
@@ -189,8 +212,18 @@ impl DeviceDriver for DetectiveXDriver {
         // Verify connectivity, fetch calibration, and start acquisition
         let _ = self.read_status().await?;
         drop(self.fetch_calibration().await?);
-        self.start_acquisition().await?;
-        Ok(())
+        match self.start_acquisition().await {
+            Ok(()) => Ok(()),
+            Err(DeviceError::Hardware(msg)) if msg.contains("409") || msg.contains("423") => {
+                tracing::debug!(
+                    device = %self.device_name,
+                    error = %msg,
+                    "Detective X already acquiring during reconnect"
+                );
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
     }
 
     async fn read_gps(&self) -> Option<GpsData> {
@@ -223,6 +256,26 @@ impl DeviceDriver for DetectiveXDriver {
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
         let resp: SpectrumResponse = self.get_json(endpoints::SPECTRUM).await?;
         let spec = resp.measurement.spectrum;
+        let len = spec.channel_data.len();
+        if len == 0 || !spec.channel_data.iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(DeviceError::Protocol(
+                "Detective X spectrum ChannelData empty, non-finite, or negative".into(),
+            ));
+        }
+        match self.locked_channels.compare_exchange(
+            0,
+            len,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {}
+            Err(prev) if prev == len => {}
+            Err(prev) => {
+                return Err(DeviceError::Protocol(format!(
+                    "Detective X spectrum channel count changed mid-session: expected {prev}, got {len}"
+                )));
+            }
+        }
 
         let live_time = protocol::parse_iso_duration(&spec.live_time)?;
         let real_time = protocol::parse_iso_duration(&spec.real_time)?;
@@ -270,8 +323,8 @@ impl DeviceDriver for DetectiveXDriver {
             } else {
                 GpsData {
                     source: "DetectiveX".into(),
-                    latitude: Some(0.0),
-                    longitude: Some(0.0),
+                    latitude: None,
+                    longitude: None,
                     valid: false,
                     timestamp: now as u64,
                     ..Default::default()
@@ -284,12 +337,17 @@ impl DeviceDriver for DetectiveXDriver {
                 .unwrap_or_else(PoisonError::into_inner) = Some(gps);
         }
 
-        let battery_pct = status.battery.round().clamp(0.0, 100.0) as u8;
+        let battery = (status.battery.is_finite() && status.battery >= 0.0)
+            .then(|| status.battery.round().clamp(0.0, 100.0) as u8);
         // NOTE: Detective X reports HPGe crystal temperature in Kelvin; convert to Celsius.
-        let temp_c = status.crystal_temperature - 273.15;
+        let temp_c = if status.crystal_temperature.is_finite() && status.crystal_temperature > 0.0 {
+            status.crystal_temperature - 273.15
+        } else {
+            f64::NAN
+        };
 
         Ok(WrappedStatusPackage {
-            battery: Some(battery_pct),
+            battery,
             temperature: temp_c,
             connection_type: Some(ConnectionType::Network),
             timestamp: now,
@@ -340,7 +398,7 @@ impl HttpLink {
         } else if err.is_connect() {
             LinkError::Disconnected(format!("HTTP probe to {url} failed: {err}"))
         } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 502..=504) {
+            if matches!(status.as_u16(), 429 | 500..=504) {
                 LinkError::Transient(format!("HTTP probe to {url} returned {status}"))
             } else {
                 LinkError::Fatal(format!("HTTP probe to {url} returned {status}"))
@@ -380,6 +438,7 @@ impl HttpLink {
         };
         let probe_url = format!("{trimmed}{normalized_probe}");
         let client = reqwest::Client::builder()
+            .no_proxy()
             .timeout(DEFAULT_TIMEOUT)
             .build()
             .map_err(|e| {

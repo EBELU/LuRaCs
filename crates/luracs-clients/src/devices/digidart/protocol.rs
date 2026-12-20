@@ -300,12 +300,10 @@ pub async fn send_recv(
     }
 
     if buf.len() > reply_len {
-        tracing::warn!(
-            expected = reply_len,
-            actual = buf.len(),
-            "digiDART USB reply contained unexpected trailing bytes"
-        );
-        buf.truncate(reply_len);
+        return Err(DeviceError::Protocol(format!(
+            "digiDART oversized USB reply: expected {reply_len} bytes, got {}",
+            buf.len()
+        )));
     }
 
     Ok(buf)

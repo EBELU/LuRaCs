@@ -18,10 +18,12 @@ use crate::driver::{
     CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
     compute_dead_time_pct, hv_and_amp_schema,
 };
-use crate::link::DeviceLink;
+use crate::link::{DeviceLink, LinkError};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+const DRAIN_TIMEOUT: Duration = Duration::from_millis(50);
 const HV_ENABLED_FLAG_BIT: u32 = 0b100;
+const MAX_DRAIN_CHUNKS: usize = 16;
 const MAX_HV_VOLTS: f64 = 5000.0;
 const SPECTRUM_CACHE_TTL: Duration = Duration::from_millis(500);
 
@@ -37,6 +39,8 @@ pub struct DigiDartDriver {
     link: Arc<dyn DeviceLink>,
     device_name: String,
     channels: AtomicUsize,
+    channels_locked: AtomicBool,
+    needs_drain: AtomicBool,
     io_lock: tokio::sync::Mutex<()>,
     cps_estimator: Mutex<CpsEstimator>,
     cached_spectrum: Mutex<Option<CachedSpectrum>>,
@@ -76,6 +80,8 @@ impl DigiDartDriver {
             link,
             device_name: device_name.into(),
             channels: AtomicUsize::new(DEFAULT_CHANNELS),
+            channels_locked: AtomicBool::new(false),
+            needs_drain: AtomicBool::new(false),
             io_lock: tokio::sync::Mutex::new(()),
             cps_estimator: Mutex::new(CpsEstimator::new()),
             cached_spectrum: Mutex::new(None),
@@ -84,15 +90,56 @@ impl DigiDartDriver {
         }
     }
 
+    async fn drain_if_needed(&self) -> Result<(), DeviceError> {
+        if !self.needs_drain.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        for _ in 0..MAX_DRAIN_CHUNKS {
+            match self.link.recv(DRAIN_TIMEOUT).await {
+                Ok(_) => {}
+                Err(LinkError::Timeout(_)) => return Ok(()),
+                Err(err) => {
+                    self.needs_drain.store(true, Ordering::Release);
+                    return Err(DeviceError::Link(err));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_io<T, F>(&self, fut: F) -> Result<T, DeviceError>
+    where
+        F: std::future::Future<Output = Result<T, DeviceError>>,
+    {
+        self.drain_if_needed().await?;
+        let res = fut.await;
+        if matches!(res, Err(DeviceError::Link(_) | DeviceError::Protocol(_))) {
+            self.needs_drain.store(true, Ordering::Release);
+        }
+        res
+    }
+
     async fn read_spectrum_and_times_locked(&self) -> Result<(Vec<f64>, f64, f64), DeviceError> {
         let count = self.channels.load(Ordering::Relaxed);
-        let counts = protocol::read_spectrum(&*self.link, 0, count, DEFAULT_TIMEOUT).await?;
-        let live_ticks =
-            protocol::query_u32_1(&*self.link, "SHOW_LIVE", Opcode::ShowLive, DEFAULT_TIMEOUT)
-                .await?;
-        let true_ticks =
-            protocol::query_u32_1(&*self.link, "SHOW_TRUE", Opcode::ShowTrue, DEFAULT_TIMEOUT)
-                .await?;
+        let counts = self
+            .run_io(protocol::read_spectrum(&*self.link, 0, count, DEFAULT_TIMEOUT))
+            .await?;
+        let live_ticks = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_LIVE",
+                Opcode::ShowLive,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
+        let true_ticks = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_TRUE",
+                Opcode::ShowTrue,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
 
         // NOTE: digiDART live/true time registers tick at 50 Hz (20 ms per tick).
         let live_time = f64::from(live_ticks) * 0.020;
@@ -101,13 +148,13 @@ impl DigiDartDriver {
     }
 
     async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
-        protocol::cmd_checked(
+        self.run_io(protocol::cmd_checked(
             &*self.link,
             "CLEAR",
             Opcode::Clear,
             &[0, 0x8000],
             DEFAULT_TIMEOUT,
-        )
+        ))
         .await?;
         self.clear_cached_spectrum();
         self.cps_estimator
@@ -137,7 +184,7 @@ impl DeviceDriver for DigiDartDriver {
                 MAX_HV_VOLTS,
                 protocol::FINE_GAIN_MIN,
                 protocol::FINE_GAIN_MAX,
-                channels,
+                channels.saturating_sub(1),
             ),
         }
     }
@@ -146,14 +193,19 @@ impl DeviceDriver for DigiDartDriver {
         let _io = self.io_lock.lock().await;
         self.hv_ramping.store(false, Ordering::Release);
         self.clear_cached_spectrum();
+        *self
+            .last_uld
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 
-        let conv_gain = protocol::query_u32_1(
-            &*self.link,
-            "SHOW_GAIN_CONVERSION",
-            Opcode::ShowGainConversion,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
+        let conv_gain = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_GAIN_CONVERSION",
+                Opcode::ShowGainConversion,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
         if !protocol::is_valid_conv_gain(conv_gain) {
             return Err(DeviceError::Protocol(format!(
                 "digiDART invalid conversion gain {conv_gain}: expected power of two in {}..={}",
@@ -161,20 +213,32 @@ impl DeviceDriver for DigiDartDriver {
                 protocol::MAX_CONV_GAIN
             )));
         }
-        self.channels.store(conv_gain as usize, Ordering::Relaxed);
+        let next_channels = conv_gain as usize;
+        if self.channels_locked.load(Ordering::Acquire) {
+            let prev = self.channels.load(Ordering::Relaxed);
+            if next_channels != prev {
+                return Err(DeviceError::Protocol(format!(
+                    "digiDART conversion gain changed mid-session: expected {prev}, got {next_channels}"
+                )));
+            }
+        } else {
+            self.channels.store(next_channels, Ordering::Relaxed);
+            self.channels_locked.store(true, Ordering::Release);
+        }
 
-        protocol::cmd_checked(
+        self.run_io(protocol::cmd_checked(
             &*self.link,
             "CLEAR",
             Opcode::Clear,
             &[0, 0x8000],
             DEFAULT_TIMEOUT,
-        )
+        ))
         .await?;
         // NOTE: Firmware quirk — `START` returns non-zero micro warning bits (0x08/0x10/0x20)
         // under normal conditions (e.g. preset not reached); only `macro_err != 0` is fatal.
-        let (macro_err, _) =
-            protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT).await?;
+        let (macro_err, _) = self
+            .run_io(protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT))
+            .await?;
         if macro_err != 0 {
             return Err(DeviceError::Hardware(format!(
                 "digiDART START error macro=0x{macro_err:02x}"
@@ -201,13 +265,14 @@ impl DeviceDriver for DigiDartDriver {
         }
 
         let _io = self.io_lock.lock().await;
-        let (hv_actual, _) = protocol::query_u32_2(
-            &*self.link,
-            "SHOW_HV_ACTUAL",
-            Opcode::ShowHvActual,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
+        let (hv_actual, _) = self
+            .run_io(protocol::query_u32_2(
+                &*self.link,
+                "SHOW_HV_ACTUAL",
+                Opcode::ShowHvActual,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
 
         if hv_actual < 10 {
             self.clear_cached_spectrum();
@@ -259,29 +324,40 @@ impl DeviceDriver for DigiDartDriver {
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
         let _io = self.io_lock.lock().await;
-        let (hv_target, hv_flags) = protocol::query_u32_2(
-            &*self.link,
-            "SHOW_HV_TARGET",
-            Opcode::ShowHvTarget,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
-        let lld = protocol::query_u32_1(&*self.link, "SHOW_LLD", Opcode::ShowLld, DEFAULT_TIMEOUT)
+        let (hv_target, hv_flags) = self
+            .run_io(protocol::query_u32_2(
+                &*self.link,
+                "SHOW_HV_TARGET",
+                Opcode::ShowHvTarget,
+                DEFAULT_TIMEOUT,
+            ))
             .await?;
-        let fine_raw = protocol::query_u32_1(
-            &*self.link,
-            "SHOW_GAIN_FINE",
-            Opcode::ShowGainFine,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
+        let lld = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_LLD",
+                Opcode::ShowLld,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
+        let fine_raw = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_GAIN_FINE",
+                Opcode::ShowGainFine,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
         drop(_io);
 
         let uld = self
             .last_uld
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .map_or_else(|| self.channels.load(Ordering::Relaxed) as i64, i64::from);
+            .map_or_else(
+                || self.channels.load(Ordering::Relaxed).saturating_sub(1) as i64,
+                i64::from,
+            );
 
         let mut out = HashMap::new();
         out.insert(
@@ -330,13 +406,14 @@ impl DeviceDriver for DigiDartDriver {
         }
 
         let _io = self.io_lock.lock().await;
-        let (hv_actual, _) = protocol::query_u32_2(
-            &*self.link,
-            "SHOW_HV_ACTUAL",
-            Opcode::ShowHvActual,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
+        let (hv_actual, _) = self
+            .run_io(protocol::query_u32_2(
+                &*self.link,
+                "SHOW_HV_ACTUAL",
+                Opcode::ShowHvActual,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
         if hv_actual < 10 || self.hv_ramping.load(Ordering::Acquire) {
             return Ok(WrappedSpectrumPackage {
                 y_axis: Array1::zeros(self.channels.load(Ordering::Relaxed)),
@@ -361,36 +438,51 @@ impl DeviceDriver for DigiDartDriver {
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
         let _io = self.io_lock.lock().await;
-        let (hv_target, _) = protocol::query_u32_2(
-            &*self.link,
-            "SHOW_HV_TARGET",
-            Opcode::ShowHvTarget,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
-        let (hv_actual, _) = protocol::query_u32_2(
-            &*self.link,
-            "SHOW_HV_ACTUAL",
-            Opcode::ShowHvActual,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
-        let lld = protocol::query_u32_1(&*self.link, "SHOW_LLD", Opcode::ShowLld, DEFAULT_TIMEOUT)
+        let (hv_target, _) = self
+            .run_io(protocol::query_u32_2(
+                &*self.link,
+                "SHOW_HV_TARGET",
+                Opcode::ShowHvTarget,
+                DEFAULT_TIMEOUT,
+            ))
             .await?;
-        let fine_raw = protocol::query_u32_1(
-            &*self.link,
-            "SHOW_GAIN_FINE",
-            Opcode::ShowGainFine,
-            DEFAULT_TIMEOUT,
-        )
-        .await?;
+        let (hv_actual, _) = self
+            .run_io(protocol::query_u32_2(
+                &*self.link,
+                "SHOW_HV_ACTUAL",
+                Opcode::ShowHvActual,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
+        let lld = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_LLD",
+                Opcode::ShowLld,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
+        let fine_raw = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_GAIN_FINE",
+                Opcode::ShowGainFine,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
         drop(_io);
+
+        let uld = self
+            .last_uld
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .map_or(f64::NAN, f64::from);
 
         Ok(WrappedStatusPackage {
             voltage: f64::from(hv_actual),
             desired_voltage: f64::from(hv_target),
             lower_level_discriminator: f64::from(lld),
-            upper_level_discriminator: f64::NAN,
+            upper_level_discriminator: uld,
             fine_gain: protocol::decode_fine_gain(fine_raw),
             connection_type: Some(ConnectionType::Usb),
             timestamp: Self::current_timestamp(),
@@ -405,8 +497,9 @@ impl DeviceDriver for DigiDartDriver {
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
         let _io = self.io_lock.lock().await;
-        let (macro_err, _) =
-            protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT).await?;
+        let (macro_err, _) = self
+            .run_io(protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT))
+            .await?;
         if macro_err != 0 {
             return Err(DeviceError::Hardware(format!(
                 "digiDART START error macro=0x{macro_err:02x}"
@@ -417,7 +510,15 @@ impl DeviceDriver for DigiDartDriver {
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
         let _io = self.io_lock.lock().await;
-        protocol::cmd_checked(&*self.link, "STOP", Opcode::Stop, &[], DEFAULT_TIMEOUT).await
+        let (macro_err, _) = self
+            .run_io(protocol::cmd(&*self.link, Opcode::Stop, &[], DEFAULT_TIMEOUT))
+            .await?;
+        if macro_err != 0 {
+            return Err(DeviceError::Hardware(format!(
+                "digiDART STOP error macro=0x{macro_err:02x}"
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -426,13 +527,13 @@ impl HvControl for DigiDartDriver {
     async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
         let raw = protocol::encode_fine_gain(gain)?;
         let _io = self.io_lock.lock().await;
-        protocol::cmd_checked(
+        self.run_io(protocol::cmd_checked(
             &*self.link,
             "SET_GAIN_FINE",
             Opcode::SetGainFine,
             &[raw],
             DEFAULT_TIMEOUT,
-        )
+        ))
         .await
     }
 
@@ -445,13 +546,13 @@ impl HvControl for DigiDartDriver {
         let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
         self.clear_cached_spectrum();
-        protocol::cmd_checked(
+        self.run_io(protocol::cmd_checked(
             &*self.link,
             "SET_HV",
             Opcode::SetHv,
             &[volts.round() as u32],
             DEFAULT_TIMEOUT,
-        )
+        ))
         .await?;
         self.reset_spectrum_locked().await
     }
@@ -461,47 +562,52 @@ impl HvControl for DigiDartDriver {
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
         self.clear_cached_spectrum();
         if enabled {
-            protocol::cmd_checked(
+            self.run_io(protocol::cmd_checked(
                 &*self.link,
                 "ENABLE_HV",
                 Opcode::EnableHv,
                 &[],
                 DEFAULT_TIMEOUT,
-            )
+            ))
             .await?;
+            self.reset_spectrum_locked().await
         } else {
-            protocol::cmd_checked(
+            self.run_io(protocol::cmd_checked(
                 &*self.link,
                 "DISABLE_HV",
                 Opcode::DisableHv,
                 &[],
                 DEFAULT_TIMEOUT,
-            )
+            ))
             .await?;
+            self.cps_estimator
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .reset();
+            Ok(())
         }
-        self.reset_spectrum_locked().await
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {
-        let max_ch = self.channels.load(Ordering::Relaxed) as f64;
+        let max_ch = self.channels.load(Ordering::Relaxed).saturating_sub(1) as f64;
         if !lld.is_finite() || !(0.0..=max_ch).contains(&lld) {
             return Err(DeviceError::Protocol(format!(
                 "digiDART LLD {lld} out of range [0, {max_ch}]"
             )));
         }
         let _io = self.io_lock.lock().await;
-        protocol::cmd_checked(
+        self.run_io(protocol::cmd_checked(
             &*self.link,
             "SET_LLD",
             Opcode::SetLld,
             &[lld.round() as u32],
             DEFAULT_TIMEOUT,
-        )
+        ))
         .await
     }
 
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError> {
-        let max_ch = self.channels.load(Ordering::Relaxed) as f64;
+        let max_ch = self.channels.load(Ordering::Relaxed).saturating_sub(1) as f64;
         if !uld.is_finite() || !(0.0..=max_ch).contains(&uld) {
             return Err(DeviceError::Protocol(format!(
                 "digiDART ULD {uld} out of range [0, {max_ch}]"
@@ -509,13 +615,13 @@ impl HvControl for DigiDartDriver {
         }
         let val = uld.round() as u32;
         let _io = self.io_lock.lock().await;
-        protocol::cmd_checked(
+        self.run_io(protocol::cmd_checked(
             &*self.link,
             "SET_ULD",
             Opcode::SetUld,
             &[val],
             DEFAULT_TIMEOUT,
-        )
+        ))
         .await?;
         *self
             .last_uld

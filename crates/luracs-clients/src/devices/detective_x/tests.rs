@@ -432,6 +432,72 @@ fn test_parse_iso_duration_days_and_rejects_invalid() {
     );
 }
 
+#[tokio::test]
+async fn test_detective_x_hardening_channel_lock_status_bounds_and_iso_comma() {
+    use crate::link::DeviceLink;
+
+    // 1. ISO-8601 comma decimals, weeks, and zero Y/M prefixes
+    assert!((parse_iso_duration("PT12,5S").unwrap() - 12.5).abs() < 1e-6);
+    assert!((parse_iso_duration("P1W").unwrap() - 604_800.0).abs() < 1e-6);
+    assert!((parse_iso_duration("P0Y0M1DT1H").unwrap() - 90_000.0).abs() < 1e-6);
+    assert!(parse_iso_duration("P1Y").is_err(), "ambiguous non-zero year must fail");
+
+    // 2. Negative count rate rejected
+    let neg_cps = r#"{"Measurement":{"CountDoseData":[{"DetectorType":"Gamma","Remark":"Current","DoseRate":[{"unit":"uSv/h","value":0.5}],"CountRate":{"unit":"cps","value":-1.0}}]}}"#;
+    let resp_neg: super::protocol::DoseCountRateResponse = serde_json::from_str(neg_cps).unwrap();
+    assert!(super::protocol::extract_gamma_current(&resp_neg).is_err());
+
+    // 3. Case-insensitive "polynomial", empty coefficients rejected, mid-session channel count change rejected,
+    //    negative battery -> None, zero Kelvin -> NAN, invalid GPS -> None coordinates, and 409 tolerated on reconnect
+    let status_bad_sensors = r#"{"InstrumentStatus":{"Battery":-1.0,"CrystalTemperature":0.0,"Coordinates":[0.0,0.0]}}"#.to_string();
+    let cal_lower = r#"{"CalibrationType":{"EquationModel":{"Model":"polynomial","Coefficients":[0.0,1.5]}}}"#.to_string();
+    let spec_4 = r#"{"Measurement":{"Spectrum":{"ChannelData":[1.0,2.0,3.0,4.0],"LiveTime":"PT1S","RealTime":"PT1S"}}}"#.to_string();
+    let spec_8 = r#"{"Measurement":{"Spectrum":{"ChannelData":[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0],"LiveTime":"PT2S","RealTime":"PT2S"}}}"#.to_string();
+    let cal_empty = r#"{"CalibrationType":{"EquationModel":{"Model":"Polynomial","Coefficients":[]}}}"#.to_string();
+
+    let server = MockHttpServer::start(vec![
+        ("200 OK", status_bad_sensors),
+        ("200 OK", cal_lower),
+        ("409 Conflict", "already acquiring".into()),
+        ("200 OK", spec_4),
+        ("200 OK", spec_8),
+        ("200 OK", cal_empty),
+    ])
+    .await;
+
+    let drv = DetectiveXDriver::new(&server.base_url, "DX_harden", true).unwrap();
+    drv.on_reconnect()
+        .await
+        .expect("on_reconnect must accept lowercase polynomial and tolerate 409 on ACQ_START");
+
+    let gps = drv.read_gps().await.unwrap();
+    assert!(!gps.valid);
+    assert_eq!(gps.latitude, None);
+    assert_eq!(gps.longitude, None);
+
+    let first_spec = drv.read_spectrum().await.unwrap();
+    assert_eq!(first_spec.y_axis.len(), 4);
+    assert_eq!(drv.info().channels, 4);
+
+    let mismatch_err = drv
+        .read_spectrum()
+        .await
+        .expect_err("mid-session channel count change must return Protocol error");
+    assert!(matches!(mismatch_err, DeviceError::Protocol(_)));
+
+    assert!(
+        drv.fetch_calibration().await.is_err(),
+        "empty calibration coefficients must be rejected"
+    );
+
+    // Closed link fails fast without issuing network requests
+    drv.link().close().await.unwrap();
+    assert!(matches!(
+        drv.read_status().await,
+        Err(DeviceError::Link(_))
+    ));
+}
+
 impl MockHttpServer {
     async fn start(responses: Vec<(&'static str, String)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

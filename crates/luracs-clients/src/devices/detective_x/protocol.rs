@@ -160,9 +160,9 @@ pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64),
     }
 
     let cps = gamma_current.count_rate.value;
-    if !cps.is_finite() {
+    if !cps.is_finite() || cps < 0.0 {
         return Err(DeviceError::Protocol(format!(
-            "non-finite count rate value: {cps}"
+            "invalid count rate value: {cps}"
         )));
     }
 
@@ -198,7 +198,8 @@ pub fn extract_gamma_current(resp: &DoseCountRateResponse) -> Result<(f64, f64),
 /// ```
 pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
     let invalid = || DeviceError::Protocol(format!("invalid ISO duration {raw:?}"));
-    let s = raw.trim();
+    let normalized = raw.trim().replace(',', ".");
+    let s = normalized.as_str();
     if s.starts_with('-') {
         return Err(invalid());
     }
@@ -225,29 +226,31 @@ pub fn parse_iso_duration(raw: &str) -> Result<f64, DeviceError> {
 
     if !date_part.is_empty() {
         let mut num_start = 0usize;
-        let mut saw_days = false;
+        let mut last_date_rank: Option<u8> = None;
         for (idx, ch) in date_part.char_indices() {
-            match ch {
-                'D' | 'd' => {
-                    if saw_days || num_start == idx {
-                        return Err(invalid());
-                    }
-                    let val: f64 = date_part[num_start..idx].parse().map_err(|_| invalid())?;
-                    if !val.is_finite() || val < 0.0 {
-                        return Err(invalid());
-                    }
-                    total_secs = val.mul_add(86_400.0, total_secs);
-                    if !total_secs.is_finite() {
-                        return Err(invalid());
-                    }
-                    saw_days = true;
-                    num_start = idx + ch.len_utf8();
-                }
-                '0'..='9' | '.' => {}
+            let (rank, factor, allow_nonzero) = match ch {
+                'Y' | 'y' => (0u8, 0.0, false),
+                'M' | 'm' => (1u8, 0.0, false),
+                'W' | 'w' => (2u8, 604_800.0, true),
+                'D' | 'd' => (3u8, 86_400.0, true),
+                '0'..='9' | '.' => continue,
                 _ => return Err(invalid()),
+            };
+            if num_start == idx || last_date_rank.is_some_and(|prev| rank <= prev) {
+                return Err(invalid());
             }
+            let val: f64 = date_part[num_start..idx].parse().map_err(|_| invalid())?;
+            if !val.is_finite() || val < 0.0 || (!allow_nonzero && val != 0.0) {
+                return Err(invalid());
+            }
+            total_secs = val.mul_add(factor, total_secs);
+            if !total_secs.is_finite() {
+                return Err(invalid());
+            }
+            last_date_rank = Some(rank);
+            num_start = idx + ch.len_utf8();
         }
-        if num_start != date_part.len() || !saw_days {
+        if num_start != date_part.len() || last_date_rank.is_none() {
             return Err(invalid());
         }
     }

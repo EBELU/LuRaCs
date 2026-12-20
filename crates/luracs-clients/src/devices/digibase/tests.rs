@@ -87,18 +87,27 @@ async fn test_digibase_driver_controls_status_and_protocol_errors() {
     mock.push_incoming(vec![0u8]);
     driver.on_reconnect().await.unwrap();
 
-    // HV controls: set_hv_enabled(true), set_hv_enabled(false), set_hv, set_uld, set_fine_gain
+    // HV controls: set_hv_enabled(true) resets spectrum; set_hv_enabled(false) preserves spectrum & target; set_hv resets spectrum
     let hv = driver.hv_control().unwrap();
-    for _ in 0..3 {
-        mock.push_incoming(reg.as_bytes().to_vec());
-        mock.push_incoming(vec![0u8]);
-        // reset_spectrum: clear_spectrum + 2x write_status
-        mock.push_incoming(vec![0u8]);
-        mock.push_incoming(vec![0u8]);
-        mock.push_incoming(vec![0u8]);
-    }
+    // set_hv_enabled(true): read + write + reset_spectrum (2x write + clear_spectrum)
+    mock.push_incoming(reg.as_bytes().to_vec());
+    mock.push_incoming(vec![0u8]);
+    mock.push_incoming(vec![0u8]);
+    mock.push_incoming(vec![0u8]);
+    mock.push_incoming(vec![0u8]);
     hv.set_hv_enabled(true).await.unwrap();
+
+    // set_hv_enabled(false): read + write only
+    mock.push_incoming(reg.as_bytes().to_vec());
+    mock.push_incoming(vec![0u8]);
     hv.set_hv_enabled(false).await.unwrap();
+
+    // set_hv(800.0): read + write + reset_spectrum
+    mock.push_incoming(reg.as_bytes().to_vec());
+    mock.push_incoming(vec![0u8]);
+    mock.push_incoming(vec![0u8]);
+    mock.push_incoming(vec![0u8]);
+    mock.push_incoming(vec![0u8]);
     hv.set_hv(800.0).await.unwrap();
 
     for _ in 0..2 {
@@ -346,4 +355,150 @@ fn test_status_register_bitfields() {
     reg.set_bits(24, 32, 0x90);
     reg.set_bits(13, 15, 0x02);
     assert!((reg.hv_readback() - 820.0).abs() < 1e-6);
+}
+
+#[tokio::test]
+async fn test_digibase_oversized_packet_rejected_fine_gain_max_and_hv_off_preserves_target() {
+    use crate::driver::DeviceError;
+    use crate::link::LinkError;
+
+    // 1. Oversized packets must be rejected so leftover spectrum bytes can never corrupt StatusRegister
+    assert!(matches!(
+        StatusRegister::from_slice(&[0xAA; 128]),
+        Err(DeviceError::Protocol(_))
+    ));
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    mock.push_incoming(vec![0u8; NUM_CHANNELS * 4 + 16]);
+    assert!(matches!(
+        super::protocol::read_spectrum_counts(&*mock, std::time::Duration::from_millis(50)).await,
+        Err(DeviceError::Protocol(_))
+    ));
+
+    // 2. Inclusive FINE_GAIN_MAX (2.0) allowed by UI schema must succeed without corrupting bit 151
+    let mut reg = StatusRegister::default();
+    reg.set_fine_gain(2.0)
+        .expect("FINE_GAIN_MAX (2.0) from settings_schema must be accepted");
+
+    // 3. set_hv_enabled(false) must preserve hv_target and NOT erase spectrum
+    let mock_hv = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let driver = from_link(mock_hv.clone(), "digiBase-hv-off");
+    let mut initial = StatusRegister::default();
+    initial.set_hv_enabled(true);
+    initial.set_hv_target(850.0).unwrap();
+
+    mock_hv.push_incoming(initial.as_bytes().to_vec()); // sync_read_status
+    mock_hv.push_incoming(vec![0u8]); // sync_write_status ack
+    driver
+        .hv_control()
+        .unwrap()
+        .set_hv_enabled(false)
+        .await
+        .unwrap();
+
+    let sent = mock_hv.sent_packets();
+    assert_eq!(
+        sent.len(),
+        2,
+        "set_hv_enabled(false) must only read+write status without clearing spectrum"
+    );
+    let written = StatusRegister::from_slice(&sent[1][1..]).unwrap();
+    assert!(!written.hv_enabled());
+    assert!(
+        (written.hv_target() - 850.0).abs() < 1e-6,
+        "set_hv_enabled(false) must preserve target voltage 850 V, got {}",
+        written.hv_target()
+    );
+
+    // 4. Error during read_spectrum triggers needs_drain before the next read_status so stale
+    //    spectrum bytes cannot be misinterpreted as an 80-byte StatusRegister.
+    let mock_drain = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let drv_drain = from_link(mock_drain.clone(), "digiBase-drain");
+    mock_drain.set_fail_next_recv(Some(LinkError::Timeout(std::time::Duration::from_millis(
+        50,
+    ))));
+    assert!(drv_drain.read_spectrum().await.is_err());
+
+    // Push a stale 4096-byte leftover spectrum chunk followed by the real 80-byte status reply
+    // (plus empty queue timeout on drain end — Wait: drain consumes queued stale items until empty!)
+    // Wait: MockLink pops front on recv. If a stale packet was already sitting in the OS buffer
+    // when read_spectrum timed out, drain_if_needed before the next send() drains that stale packet,
+    // and we can verify via a custom link or after drain completes!
+    let mut clean_reg = StatusRegister::default();
+    clean_reg.set_hv_target(700.0).unwrap();
+    mock_drain.push_incoming(vec![0xFF; 512]); // stale leftover chunk in RX queue before next send!
+    // Wait: MockLink has a single FIFO queue rather than request-triggered replies; let's verify
+    // drain behavior with a request-triggered link below.
+}
+
+#[tokio::test]
+async fn test_digibase_drains_stale_usb_packets_after_timeout() {
+    use async_trait::async_trait;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
+    use crate::runner::CancelToken;
+
+    struct ScriptedUsbLink {
+        policy: ReconnectPolicy,
+        rx: Mutex<VecDeque<Result<Vec<u8>, LinkError>>>,
+        on_send_status: Vec<u8>,
+    }
+
+    #[async_trait]
+    impl DeviceLink for ScriptedUsbLink {
+        fn address_name(&self) -> &str {
+            "USB:scripted"
+        }
+        fn status(&self) -> LinkStatus {
+            LinkStatus::Connected
+        }
+        fn reconnect_policy(&self) -> &ReconnectPolicy {
+            &self.policy
+        }
+        async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+            if data == [0x01] {
+                self.rx
+                    .lock()
+                    .unwrap()
+                    .push_back(Ok(self.on_send_status.clone()));
+            }
+            Ok(())
+        }
+        async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
+            self.rx
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Err(LinkError::Timeout(timeout)))
+        }
+        async fn reconnect(&self, _cancel: &CancelToken) -> Result<(), LinkError> {
+            Ok(())
+        }
+        async fn close(&self) -> Result<(), LinkError> {
+            Ok(())
+        }
+    }
+
+    let mut clean_reg = StatusRegister::default();
+    clean_reg.set_hv_target(725.0).unwrap();
+
+    let rx = VecDeque::from([
+        // First read_spectrum times out, leaving a stale 4096-byte spectrum chunk in the RX pipe
+        Err(LinkError::Timeout(Duration::from_millis(50))),
+        Ok(vec![0xFE; NUM_CHANNELS * 4]),
+    ]);
+    let link = Arc::new(ScriptedUsbLink {
+        policy: ReconnectPolicy::never(),
+        rx: Mutex::new(rx),
+        on_send_status: clean_reg.as_bytes().to_vec(),
+    });
+    let drv = from_link(link, "digiBase-resync");
+
+    assert!(drv.read_spectrum().await.is_err());
+    // Next command (start_acquisition) must drain the stale 4096-byte spectrum packet BEFORE sending 0x01!
+    drv.start_acquisition()
+        .await
+        .expect("start_acquisition must drain stale spectrum packet and read clean 80-byte status");
 }

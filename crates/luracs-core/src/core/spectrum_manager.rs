@@ -651,10 +651,22 @@ impl SpectrumManager {
             ForegroundInput::Raw(sd) => (sd, None),
         };
 
-        let needs_calibration = {
+        let (expected_channels, needs_calibration) = {
             let spec = self.spectrum_registry.get(name).unwrap();
-            !spec.calibrated && calib_coeff.is_some()
+            (spec.channels, !spec.calibrated && calib_coeff.is_some())
         };
+        let axis_len = new_spectrum.y_axis.len();
+        if new_spectrum.channels != expected_channels || axis_len != expected_channels {
+            return Err(SpectrumManagerError::ChannelMismatch {
+                spectrum: name.to_string(),
+                expected: expected_channels,
+                got: if new_spectrum.channels != expected_channels {
+                    new_spectrum.channels
+                } else {
+                    axis_len
+                },
+            });
+        }
 
         if let Some(spec) = self.spectrum_registry.get_mut(name) {
             spec.set_foreground(new_spectrum, None);
@@ -948,6 +960,54 @@ mod tests {
         );
 
         assert!(!mgr.drain_events().is_empty());
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_set_foreground_spectrum_channel_mismatch_returns_err_instead_of_panicking() {
+        let dir = std::env::temp_dir().join("luracs_test_spec_mgr_mismatch");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+
+        assert!(mgr.create_spectrum("det1", 1024, Some("NET:det1"), false).unwrap());
+        let mismatched = WrappedSpectrumPackage {
+            y_axis: vec![1.0, 2.0, 3.0, 4.0].into(),
+            live_time: 1.0,
+            real_time: Some(1.0),
+            calib_coeff: None,
+            timestamp: 1.0,
+        };
+        let err = mgr
+            .set_foreground_spectrum("det1", ForegroundInput::Wrapped(mismatched.clone()))
+            .expect_err("channel count mismatch must return Err, not panic");
+        assert!(matches!(
+            err,
+            SpectrumManagerError::ChannelMismatch {
+                expected: 1024,
+                got: 4,
+                ..
+            }
+        ));
+
+        // Event handler must also absorb the error without panicking
+        mgr.handle_event(
+            &AppEvent::Run(RunManagerEvent::SpectrumUpdated {
+                name: "det1".into(),
+                data: mismatched,
+            }),
+            false,
+        );
 
         drop(std::fs::remove_dir_all(&dir));
     }

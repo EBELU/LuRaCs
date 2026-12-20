@@ -57,12 +57,11 @@ async fn test_digidart_controls_and_error_replies() {
     mock.push_incoming(vec![0, 0]);
     driver.stop_acquisition().await.unwrap();
 
-    // HV controls: set_hv_enabled(true/false) each send Enable/Disable + Clear, then set_uld, set_fine_gain
+    // HV controls: set_hv_enabled(true) sends Enable + Clear; set_hv_enabled(false) sends Disable only; then set_uld, set_fine_gain
     let hv = driver.hv_control().unwrap();
     mock.push_incoming(vec![0, 0]);
     mock.push_incoming(vec![0, 0]);
     hv.set_hv_enabled(true).await.unwrap();
-    mock.push_incoming(vec![0, 0]);
     mock.push_incoming(vec![0, 0]);
     hv.set_hv_enabled(false).await.unwrap();
     mock.push_incoming(vec![0, 0]);
@@ -350,4 +349,74 @@ async fn test_digidart_send_recv_rejects_short_and_empty_replies() {
         .await
         .expect_err("truncated USB reply must fail, not zero-pad");
     assert!(matches!(err, crate::driver::DeviceError::Protocol(_)));
+}
+
+#[tokio::test]
+async fn test_digidart_oversized_reply_conv_gain_lock_bounds_and_hv_off() {
+    use crate::device_wrapper_base::SettingKind;
+    use crate::driver::DeviceError;
+
+    // 1. Oversized USB reply must fail with Protocol error instead of silently truncating
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+    let pkt = encode_command(Opcode::ShowLive as u16, 6, &[]);
+    mock.push_incoming(vec![0u8; 10]);
+    let err = super::protocol::send_recv(&*mock, &pkt, 6, std::time::Duration::from_millis(50))
+        .await
+        .expect_err("oversized USB reply must be rejected");
+    assert!(matches!(err, DeviceError::Protocol(_)));
+
+    // 2. Conversion gain locked to 512 on first on_reconnect; changing to 1024 mid-session rejected,
+    //    and LLD/ULD upper bound is channels - 1 (511, not 512)
+    let mock2 = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+    let drv = from_link(mock2.clone(), "digiDART-lock");
+    mock2.push_incoming(reply_u32_1(512));
+    mock2.push_incoming(vec![0, 0]);
+    mock2.push_incoming(vec![0, 0]);
+    drv.on_reconnect().await.unwrap();
+
+    let lld_desc = drv
+        .info()
+        .settings_schema
+        .into_iter()
+        .find(|d| d.id == "lld")
+        .unwrap();
+    assert!(matches!(lld_desc.kind, SettingKind::Int { min: 0, max: 511, .. }));
+
+    let hv = drv.hv_control().unwrap();
+    assert!(hv.set_lld(512.0).await.is_err(), "LLD == channels must be rejected");
+    assert!(hv.set_uld(512.0).await.is_err(), "ULD == channels must be rejected");
+
+    mock2.push_incoming(vec![0, 0]);
+    hv.set_uld(500.0).await.unwrap();
+
+    mock2.push_incoming(reply_u32_2(1000, 0b100));
+    mock2.push_incoming(reply_u32_2(998, 0b100));
+    mock2.push_incoming(reply_u32_1(15));
+    mock2.push_incoming(reply_u32_1(encode_fine_gain(0.8).unwrap()));
+    let st = drv.read_status().await.unwrap();
+    assert!((st.upper_level_discriminator - 500.0).abs() < 1e-6);
+
+    // stop_acquisition tolerates non-zero micro warning bits when macro_err == 0
+    mock2.push_incoming(vec![0, 0x08]);
+    drv.stop_acquisition()
+        .await
+        .expect("STOP with micro warning bit 0x08 must succeed");
+
+    // set_hv_enabled(false) sends only DISABLE_HV without erasing spectrum
+    let sent_before = mock2.sent_packets().len();
+    mock2.push_incoming(vec![0, 0]);
+    hv.set_hv_enabled(false).await.unwrap();
+    assert_eq!(
+        mock2.sent_packets().len() - sent_before,
+        1,
+        "set_hv_enabled(false) must not send CLEAR"
+    );
+
+    // Mid-session conversion gain change (512 -> 1024) on reconnect must return Protocol error
+    mock2.push_incoming(reply_u32_1(1024));
+    let cg_err = drv
+        .on_reconnect()
+        .await
+        .expect_err("mid-session conversion gain change must fail");
+    assert!(matches!(cg_err, DeviceError::Protocol(_)));
 }
