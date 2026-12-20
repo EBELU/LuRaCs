@@ -17,7 +17,7 @@ flowchart TD
     subgraph KIT["frontends/luracs-egui-kit (Foundation)"]
         THM["theme_egui.rs (CraftAppearance · apply_appearance / apply_startup_theme · font_size 8..=48)"]
         LAY["layout.rs (UiMetrics · SizeSpec · Split H/V · grid_2x2 · toolbar) & chrome.rs (ViewportShell · ModalShell · FooterBar · StatusStrip)"]
-        WID["widgets/ (menu_bar · modals · spectrum_plot · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · craft.rs adapters)"]
+        WID["widgets/ (menu_bar · modals · spectrum_plot · spectrum_bkg_options · roi_view · table_sort · form_grid/data_table · file_dialog · plot_lines · plot_bounds · plot_legend · craft.rs adapters)"]
         EVL["events.rs (GuiAction · SelectionContext) & layouts.rs (20 PanelId · LayoutStore · 5 built-in + user presets · layouts.json v3) & install_craft_runtime"]
     end
 

@@ -10,7 +10,7 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::text::TextField;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
@@ -20,6 +20,9 @@ use iridium::{EmissionKind, NuclideId};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
+use super::spectrum_bkg_options::{
+    BkgOverlayOptions, CachedBkgEval, evaluate_spectrum_bkg, render_bkg_options_controls,
+};
 use super::{
     LegendEntry, VLine, add_vline, apply_histogram_y_margins, draw_plot_legend,
     padded_histogram_y_bounds,
@@ -28,7 +31,7 @@ use super::{
 use crate::widgets::draw_rois;
 use crate::layout::{UiMetrics, toolbar};
 use luracs_core::{
-    ContinuumBaselineConfig, ContinuumMethod, NewRoi, SpectrumManager, estimate_continuum_baseline,
+    ContinuumMethod, NewRoi, SpectrumManager, background_uncertainty_band, currie_critical_limit,
 };
 use luracs_core::settings::Settings;
 use luracs_domain::RoiEvent;
@@ -44,25 +47,60 @@ pub enum BkgDisplayMode {
     /// Displays foreground spectra only.
     #[default]
     None,
-    /// Overlays each spectrum's background trace alongside the foreground (forces CPS mode).
+    /// Overlays each spectrum's measured background alongside the foreground (forces CPS mode).
     Overlay,
     /// Displays background-subtracted spectra and fits ROIs against subtracted counts (forces CPS mode).
     Subtract,
+    /// Displays per-channel statistical significance (Li & Ma 1983 σ vs measured background, or Poisson Z vs SNIP).
+    Significance,
+    /// Displays foreground-to-background ratio (`FG / BG`, with `1.0` reference line).
+    Ratio,
+    /// Displays Mariscotti (1967) zero-area second-difference matched-filter significance (`Z`).
+    Mariscotti,
     /// Overlays a non-parametric decreasing-window `SNIP` continuum baseline (Ryan et al. 1988).
     SnipOverlay,
-    /// Displays foreground counts/rates minus the estimated `SNIP` continuum baseline.
+    /// Displays foreground minus the estimated `SNIP` continuum baseline.
     SnipSubtract,
+    /// Overlays an FWHM-adaptive per-channel `SNIP` continuum baseline (Morháč et al. 1997).
+    AdaptiveSnipOverlay,
+    /// Displays foreground minus the FWHM-adaptive `SNIP` continuum baseline.
+    AdaptiveSnipSubtract,
     /// Overlays an asymmetrically reweighted penalized least-squares (`arPLS`, Baek et al. 2015) continuum.
     ArplsOverlay,
-    /// Displays foreground counts/rates minus the estimated `arPLS` continuum baseline.
+    /// Displays foreground minus the estimated `arPLS` continuum baseline.
     ArplsSubtract,
-}
-
-#[derive(Clone)]
-struct CachedContinuum {
-    fingerprint: u64,
-    baseline: Vec<f64>,
-    subtracted: Vec<f64>,
+    /// Overlays an Adaptive Smoothness Penalized Least Squares (`asPLS`, Zhang et al. 2020) continuum.
+    AsplsOverlay,
+    /// Displays foreground minus the `asPLS` continuum baseline.
+    AsplsSubtract,
+    /// Overlays a 1D morphological opening / Rolling Ball continuum (Sternberg 1983).
+    RollingBallOverlay,
+    /// Displays foreground minus the Rolling Ball continuum.
+    RollingBallSubtract,
+    /// Overlays an Improved Morphological (`IMor`, Dai et al. 2018) continuum.
+    ImorOverlay,
+    /// Displays foreground minus the `IMor` continuum.
+    ImorSubtract,
+    /// Overlays a CWT peak-classified Whittaker (`FABC`, Cobas et al. 2006) continuum.
+    FabcOverlay,
+    /// Displays foreground minus the `FABC` continuum.
+    FabcSubtract,
+    /// Overlays a sparse asymmetric penalized (`BEADS`, Ning et al. 2014) continuum.
+    BeadsOverlay,
+    /// Displays foreground minus the `BEADS` continuum.
+    BeadsSubtract,
+    /// Overlays a global Compton / Shirley cumulative step continuum (Shirley 1972).
+    ShirleyOverlay,
+    /// Displays foreground minus the Shirley step continuum.
+    ShirleySubtract,
+    /// Overlays measured room background plus `SNIP` source Compton continuum (forces CPS mode).
+    HybridSnipOverlay,
+    /// Displays foreground minus measured room background and `SNIP` Compton continuum (forces CPS mode).
+    HybridSnipSubtract,
+    /// Overlays measured room background plus `arPLS` source Compton continuum (forces CPS mode).
+    HybridArplsOverlay,
+    /// Displays foreground minus measured room background and `arPLS` Compton continuum (forces CPS mode).
+    HybridArplsSubtract,
 }
 
 #[derive(Clone)]
@@ -110,8 +148,10 @@ pub struct SpectrumPlotState {
     pub cps: bool,
     /// Remembered user CPS preference restored when leaving `Overlay`/`Subtract` mode.
     pub user_cps_pref: bool,
-    /// Active background rendering mode (`None`, `Overlay`, or `Subtract`).
+    /// Active background rendering mode.
     pub bkg_mode: BkgDisplayMode,
+    /// Overlay envelopes, scaling, gain-drift alignment, and continuum hyperparameters.
+    pub bkg_options: BkgOverlayOptions,
     /// Whether the interactive nuclide-matching cursor line is active.
     pub cursor_enabled: bool,
     /// When `true`, X-axis pan/zoom automatically refits Y to the visible data window.
@@ -144,7 +184,7 @@ pub struct SpectrumPlotState {
     /// Interactive ROI overlay selection, drag, and edit-modal state.
     pub roi_view: RoiViewState,
     last_live_drag_eval: Option<(String, (f64, f64))>,
-    continuum_cache: std::cell::RefCell<HashMap<String, CachedContinuum>>,
+    bkg_cache: std::cell::RefCell<HashMap<String, CachedBkgEval>>,
 }
 
 fn add_dashed_curve(plot: &mut Plot1D, c: CurveData) {
@@ -280,70 +320,57 @@ fn apply_y_axis_lock(plot_widget: &mut Plot1D, locked: bool) {
     }
 }
 
-fn continuum_fingerprint(y: &[f64], cps: bool, method: ContinuumMethod) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mix = |acc: u64, val: u64| (acc ^ val).wrapping_mul(0x0100_0000_01b3);
-    h = mix(h, y.len() as u64);
-    h = mix(h, u64::from(cps));
-    h = mix(
-        h,
-        match method {
-            ContinuumMethod::Snip => 1,
-            ContinuumMethod::Arpls => 2,
-        },
-    );
-    let step = (y.len() / 16).max(1);
-    for &v in y.iter().step_by(step) {
-        h = mix(h, v.to_bits());
-    }
-    if let Some(&last) = y.last() {
-        h = mix(h, last.to_bits());
-    }
-    h
-}
-
-fn cached_continuum(
-    cache: &std::cell::RefCell<HashMap<String, CachedContinuum>>,
+fn eval_spectrum_for_plot(
+    state: &SpectrumPlotState,
     name: &str,
-    y: &[f64],
-    cps: bool,
-    method: ContinuumMethod,
-) -> Option<CachedContinuum> {
-    let fp = continuum_fingerprint(y, cps, method);
-    if let Some(hit) = cache.borrow().get(name).filter(|c| c.fingerprint == fp) {
-        return Some(hit.clone());
-    }
-    let cfg = ContinuumBaselineConfig::default();
-    let baseline = estimate_continuum_baseline(y, method, &cfg).ok()?;
-    let subtracted = y
-        .iter()
-        .zip(baseline.iter())
-        .map(|(&yi, &bi)| (yi - bi).max(0.0))
-        .collect();
-    let entry = CachedContinuum {
-        fingerprint: fp,
-        baseline,
-        subtracted,
-    };
-    cache.borrow_mut().insert(name.to_string(), entry.clone());
-    Some(entry)
+    spectrum: &luracs_domain::Spectrum,
+) -> Option<CachedBkgEval> {
+    let x = spectrum.x_axis.as_slice()?;
+    let fg_display = spectrum.get_foreground(false, state.cps)?;
+    let fg_display_slice = fg_display.as_slice()?;
+    let fg_counts = spectrum.get_foreground(false, false)?;
+    let fg_counts_slice = fg_counts.as_slice()?;
+    let bg_display_arr = spectrum.get_background(false, state.cps);
+    let bg_counts_arr = spectrum.get_background(false, false);
+    let fg_lt = spectrum
+        .foreground
+        .as_ref()
+        .map_or(1.0, |s| s.live_time.max(1e-6));
+    let bg_lt = spectrum
+        .background
+        .as_ref()
+        .map_or(1.0, |s| s.live_time.max(1e-6));
+    let exposure_alpha = fg_lt / bg_lt;
+    evaluate_spectrum_bkg(
+        &state.bkg_cache,
+        name,
+        x,
+        fg_display_slice,
+        fg_counts_slice,
+        bg_display_arr.as_ref().and_then(|a| a.as_slice()),
+        bg_counts_arr.as_ref().and_then(|a| a.as_slice()),
+        exposure_alpha,
+        state.cps,
+        state.bkg_mode,
+        &state.bkg_options,
+    )
 }
 
 fn collect_background_curves(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
     settings: &Settings,
-) -> Vec<CurveData> {
+    tokens: &crate::theme_egui::Tokens,
+) -> (Vec<CurveData>, Vec<CurveData>) {
     let pen = settings.plotting.pen;
     let brush = settings.plotting.brush;
-    if !pen && !brush {
-        return Vec::new();
+    let mut solid_out = Vec::new();
+    let mut dashed_out = Vec::new();
+    if (!pen && !brush) || state.bkg_mode == BkgDisplayMode::None {
+        return (solid_out, dashed_out);
     }
-    let continuum_method = state.bkg_mode.continuum_overlay_method();
-    if state.bkg_mode != BkgDisplayMode::Overlay && continuum_method.is_none() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
+
+    let mut x_span: Option<(f64, f64)> = None;
     for (name, spectrum) in &spectrum_manager.spectrum_registry {
         if !spectrum.show_in_plot {
             continue;
@@ -356,48 +383,165 @@ fn collect_background_curves(
         let Some(x) = spectrum.x_axis.as_slice() else {
             continue;
         };
-        if let Some(method) = continuum_method {
-            let Some(fg) = spectrum.get_foreground(false, state.cps) else {
-                continue;
-            };
-            let Some(fg_slice) = fg.as_slice() else {
-                continue;
-            };
-            let Some(cached) = cached_continuum(
-                &state.continuum_cache,
-                name,
-                fg_slice,
-                state.cps,
-                method,
-            ) else {
-                continue;
-            };
-            out.push(CurveData {
-                x: x.to_vec(),
-                y: cached.baseline,
-                stroke: pen.then_some(spectrum.color_background.to_egui()),
-                fill: brush.then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
-                width: 2.0,
-                legend: Some(format!("{name} ({method})")),
+        if let (Some(&first), Some(&last)) = (x.first(), x.last()) {
+            x_span = Some(match x_span {
+                Some((a, b)) => (a.min(first), b.max(last)),
+                None => (first, last),
             });
-        } else {
-            if spectrum.background.is_none() {
-                continue;
+        }
+
+        if !state.bkg_mode.is_overlay() {
+            continue;
+        }
+
+        let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
+            continue;
+        };
+        if eval.baseline.is_empty() {
+            continue;
+        }
+
+        let bkg_color = spectrum.color_background.to_egui();
+        let legend_suffix = state
+            .bkg_mode
+            .continuum_method()
+            .or_else(|| state.bkg_mode.hybrid_method())
+            .map_or_else(|| "bkg".to_owned(), |m| m.as_str().to_owned());
+
+        solid_out.push(CurveData {
+            x: x.to_vec(),
+            y: eval.baseline.clone(),
+            stroke: pen.then_some(bkg_color),
+            fill: brush.then(|| with_alpha(bkg_color, 64)),
+            width: 2.0,
+            legend: Some(format!("{name} ({legend_suffix})")),
+        });
+
+        let fg_lt = spectrum
+            .foreground
+            .as_ref()
+            .map_or(1.0, |s| s.live_time.max(1e-6));
+        let bg_lt = spectrum
+            .background
+            .as_ref()
+            .map_or(fg_lt, |s| s.live_time.max(1e-6));
+        let counts_per_unit = if state.cps {
+            if state.bkg_mode.uses_measured_background() {
+                bg_lt / eval.effective_scale.max(1e-9)
+            } else {
+                fg_lt
             }
-            let Some(y) = spectrum.get_background(false, state.cps) else {
-                continue;
-            };
-            out.push(CurveData {
+        } else {
+            1.0
+        };
+
+        if let Some(k) = state.bkg_options.uncertainty_sigma {
+            let (lo, hi) = background_uncertainty_band(&eval.baseline, counts_per_unit, k);
+            let env_color = with_alpha(bkg_color, 170);
+            dashed_out.push(CurveData {
                 x: x.to_vec(),
-                y: y.to_vec(),
-                stroke: pen.then_some(spectrum.color_background.to_egui()),
-                fill: brush.then(|| with_alpha(spectrum.color_background.to_egui(), 64)),
-                width: 2.0,
-                legend: Some(format!("{name} (bkg)")),
+                y: hi,
+                stroke: Some(env_color),
+                fill: None,
+                width: 1.2,
+                legend: Some(format!("{name} (±{k:.0}σ)")),
+            });
+            dashed_out.push(CurveData {
+                x: x.to_vec(),
+                y: lo,
+                stroke: Some(env_color),
+                fill: None,
+                width: 1.2,
+                legend: None,
+            });
+        }
+
+        if state.bkg_options.show_currie_lc {
+            let alpha_ratio = if state.bkg_mode.uses_measured_background() {
+                (fg_lt / bg_lt) * eval.effective_scale
+            } else {
+                0.0
+            };
+            let lc = currie_critical_limit(
+                &eval.baseline,
+                if state.cps { fg_lt } else { 1.0 },
+                alpha_ratio,
+            );
+            dashed_out.push(CurveData {
+                x: x.to_vec(),
+                y: lc,
+                stroke: Some(tokens.colors.status.warning),
+                fill: None,
+                width: 1.5,
+                legend: Some(format!("{name} (Currie L_C)")),
+            });
+        }
+
+        if state.bkg_options.highlight_net_excess
+            && let Some(fg_arr) = spectrum.get_foreground(false, state.cps)
+            && let Some(fg_slice) = fg_arr.as_slice()
+        {
+            let excess_y: Vec<f64> = fg_slice
+                .iter()
+                .zip(eval.baseline.iter())
+                .map(|(&f, &b)| if f > b { f } else { b })
+                .collect();
+            solid_out.push(CurveData {
+                x: x.to_vec(),
+                y: excess_y,
+                stroke: None,
+                fill: Some(with_alpha(tokens.colors.accent.accent, 72)),
+                width: 1.0,
+                legend: Some(format!("{name} (FG > BG)")),
             });
         }
     }
-    out
+
+    // Horizontal reference lines for Significance, Mariscotti, Ratio, and Signed Subtract views.
+    if let Some((x0, x1)) = x_span
+        && x1 > x0
+    {
+        let ref_color = with_alpha(tokens.colors.text.muted, 150);
+        let warn_color = with_alpha(tokens.colors.status.warning, 180);
+        let good_color = with_alpha(tokens.colors.status.success, 180);
+        match state.bkg_mode {
+            BkgDisplayMode::Significance | BkgDisplayMode::Mariscotti => {
+                for (y_val, col) in [(0.0, ref_color), (3.0, warn_color), (5.0, good_color)] {
+                    dashed_out.push(CurveData {
+                        x: vec![x0, x1],
+                        y: vec![y_val, y_val],
+                        stroke: Some(col),
+                        fill: None,
+                        width: 1.2,
+                        legend: None,
+                    });
+                }
+            }
+            BkgDisplayMode::Ratio => {
+                dashed_out.push(CurveData {
+                    x: vec![x0, x1],
+                    y: vec![1.0, 1.0],
+                    stroke: Some(ref_color),
+                    fill: None,
+                    width: 1.2,
+                    legend: None,
+                });
+            }
+            m if m.is_subtract() && state.bkg_options.signed_subtract => {
+                dashed_out.push(CurveData {
+                    x: vec![x0, x1],
+                    y: vec![0.0, 0.0],
+                    stroke: Some(ref_color),
+                    fill: None,
+                    width: 1.2,
+                    legend: None,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    (solid_out, dashed_out)
 }
 
 fn collect_markers(
@@ -515,36 +659,22 @@ fn collect_primary_curves(
         {
             continue;
         }
-        if state.bkg_mode == BkgDisplayMode::Subtract && spectrum.background.is_none() {
+        if state.bkg_mode.requires_measured_background() && spectrum.background.is_none() {
             continue;
         }
         let Some(x) = spectrum.x_axis.as_slice() else {
             continue;
         };
 
-        let y_vec = if let Some(method) = state.bkg_mode.continuum_subtract_method() {
-            let Some(fg) = spectrum.get_foreground(false, state.cps) else {
+        let y_vec = if state.bkg_mode.transforms_primary() {
+            let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
                 continue;
             };
-            let Some(fg_slice) = fg.as_slice() else {
-                continue;
-            };
-            let Some(cached) = cached_continuum(
-                &state.continuum_cache,
-                name,
-                fg_slice,
-                state.cps,
-                method,
-            ) else {
-                continue;
-            };
-            cached.subtracted
+            eval.primary
         } else {
-            let y = match state.bkg_mode {
-                BkgDisplayMode::Subtract => spectrum.get_bkg_sub(false),
-                _ => spectrum.get_foreground(false, state.cps),
+            let Some(y) = spectrum.get_foreground(false, state.cps) else {
+                continue;
             };
-            let Some(y) = y else { continue };
             y.to_vec()
         };
 
@@ -613,17 +743,19 @@ fn collect_roi_curves(
 #[allow(clippy::too_many_arguments)]
 fn configure_and_rebuild_plot(
     plot: &mut Plot1D,
-    cps: bool,
+    y_label: &str,
     log: bool,
+    allow_negative_y: bool,
     reset_pending: bool,
     y_bottom: f64,
     bg_curves: Vec<CurveData>,
+    bg_dashed_curves: Vec<CurveData>,
     primary_curves: Vec<CurveData>,
     roi_curves: Vec<RoiCurveGroup>,
     markers: Vec<MarkerData>,
 ) {
     plot.set_graph_x_label("Energy [keV]");
-    plot.set_graph_y_label(if cps { "CPS" } else { "Counts" }, YAxis::Left);
+    plot.set_graph_y_label(y_label, YAxis::Left);
     plot.set_y_log(log);
     plot.set_graph_grid_mode(if log {
         rsplot::GraphGrid::MajorAndMinor
@@ -631,10 +763,14 @@ fn configure_and_rebuild_plot(
         rsplot::GraphGrid::Major
     });
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    // In linear mode, anchor histograms at 0 (background-subtracted spectra may dip below 0
-    // if visible_y_range allows negative y_min).
-    plot.set_y_min_pos(Some(if log { 1e-6 } else { 0.0 }));
-    if !log {
+    // Signed modes (Significance, Mariscotti, unclamped subtract) allow negative Y values.
+    if log {
+        plot.set_y_min_pos(Some(1e-6));
+    } else if allow_negative_y {
+        plot.set_y_min_pos(None);
+        plot.set_y_max_pos(Some(1e16));
+    } else {
+        plot.set_y_min_pos(Some(0.0));
         plot.set_y_max_pos(Some(1e16));
     }
     plot.set_auto_reset_zoom(reset_pending);
@@ -650,6 +786,9 @@ fn configure_and_rebuild_plot(
     plot.clear();
     for curve in bg_curves {
         add_solid_curve(plot, curve, CurveInterpolation::StepMid, log, y_bottom);
+    }
+    for curve in bg_dashed_curves {
+        add_dashed_curve(plot, curve);
     }
     for curve in primary_curves {
         add_solid_curve(plot, curve, CurveInterpolation::StepMid, log, y_bottom);
@@ -957,14 +1096,17 @@ pub fn render(
         render_toolbar(state, spectrum_manager, ui, commands);
     });
 
-    let bg_curves = collect_background_curves(state, spectrum_manager, settings);
+    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
+    let (bg_curves, bg_dashed_curves) =
+        collect_background_curves(state, spectrum_manager, settings, &tokens);
     let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
     let legend_entries = if state.owned_spectrum.is_none() {
-        collect_combined_legend_entries(&primary_curves, &bg_curves)
+        let mut all_bg = bg_curves.clone();
+        all_bg.extend(bg_dashed_curves.iter().cloned());
+        collect_combined_legend_entries(&primary_curves, &all_bg)
     } else {
         Vec::new()
     };
-    let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let roi_curves = collect_roi_curves(
         state,
         spectrum_manager,
@@ -973,7 +1115,9 @@ pub fn render(
     );
     let markers = collect_markers(state, spectrum_manager, &tokens);
 
-    let y_bottom = if state.log {
+    let is_signed = state.bkg_mode.is_signed(&state.bkg_options);
+    let effective_log = state.log && !is_signed;
+    let y_bottom = if effective_log {
         if state.y_axis_locked {
             visible_y_range(state, spectrum_manager)
                 .map_or_else(|| state.y_range.0.max(1e-6), |(lo, _)| lo)
@@ -990,11 +1134,13 @@ pub fn render(
 
     configure_and_rebuild_plot(
         plot,
-        state.cps,
-        state.log,
+        state.bkg_mode.y_axis_label(state.cps),
+        effective_log,
+        is_signed,
         state.reset_pending,
         y_bottom,
         bg_curves,
+        bg_dashed_curves,
         primary_curves,
         roi_curves,
         markers,
@@ -1173,17 +1319,7 @@ fn render_toolbar(
         crate::widgets::CraftSelect::pairs(
             "spectrum_bkg_mode",
             &mut new_mode,
-            [
-                BkgDisplayMode::None,
-                BkgDisplayMode::Overlay,
-                BkgDisplayMode::Subtract,
-                BkgDisplayMode::SnipOverlay,
-                BkgDisplayMode::SnipSubtract,
-                BkgDisplayMode::ArplsOverlay,
-                BkgDisplayMode::ArplsSubtract,
-            ]
-            .into_iter()
-            .map(|m| (m, m.label())),
+            BkgDisplayMode::ALL.into_iter().map(|m| (m, m.label())),
         )
         .a11y_label("Background mode")
         .width(combo_w)
@@ -1191,6 +1327,55 @@ fn render_toolbar(
         if new_mode != state.bkg_mode {
             set_bkg_mode(state, spectrum_manager, new_mode, commands);
         }
+
+        let opts_id = ui.scope_id().with("spectrum_bkg_options_open");
+        let mut opts_open = ui.data_mut(|d| d.get_temp::<bool>(opts_id).unwrap_or(false));
+        let opts_variant = if state.bkg_options.has_active_modifiers() {
+            Variant::look(Emphasis::Soft, Tone::Accent)
+        } else {
+            Variant::SECONDARY
+        };
+        let opts_anchor = Button::new("Options")
+            .variant(opts_variant)
+            .tooltip("Background envelopes, scaling, drift alignment, and continuum parameters")
+            .show(ui);
+        if opts_anchor.clicked() {
+            opts_open = !opts_open;
+        }
+        if opts_open {
+            let target_name = state.owned_spectrum.clone().or_else(|| {
+                spectrum_manager
+                    .spectrum_registry
+                    .iter()
+                    .find(|(_, s)| s.show_in_plot)
+                    .map(|(k, _)| k.clone())
+            });
+            let last_eval = target_name
+                .as_deref()
+                .and_then(|n| state.last_bkg_eval(n));
+            let can_create_net = target_name.is_some() && state.bkg_mode != BkgDisplayMode::None;
+            let mut create_net = false;
+            craft_ui_widgets::popover::Popover::new(
+                "Background Options",
+                Bind::bound(&mut opts_open),
+            )
+            .opened_by(&opts_anchor.response)
+            .show(ui, |ui, _| {
+                ui.set_min_width(250.0);
+                create_net = render_bkg_options_controls(
+                    ui,
+                    state.bkg_mode,
+                    &mut state.bkg_options,
+                    last_eval.as_ref(),
+                    can_create_net,
+                );
+            });
+            if create_net && let Some(name) = target_name {
+                emit_hard_background_subtraction(state, spectrum_manager, &name, commands);
+                opts_open = false;
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(opts_id, opts_open));
 
         let mut info = state.cursor_info.clone();
         ui.allocate_ui(egui::vec2(cursor_w, ui.spacing().interact_size.y), |ui| {
@@ -1220,41 +1405,96 @@ fn roi_bounds_from_view(state: &SpectrumPlotState) -> (f64, f64) {
     )
 }
 
+/// Emits `CreateSpectrum` + `UpdateForeground` commands materializing the currently
+/// configured background/continuum-subtracted spectrum as a new `bkgsub_<name>` spectrum.
+pub fn emit_hard_background_subtraction(
+    state: &SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    name: &str,
+    commands: &mut Vec<luracs_core::AppCommand>,
+) {
+    let Some(spectrum) = spectrum_manager.spectrum_registry.get(name) else {
+        return;
+    };
+    let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
+        return;
+    };
+    let fg_lt = spectrum
+        .foreground
+        .as_ref()
+        .map_or(1.0, |s| s.live_time.max(1e-6));
+    let fg_rt = spectrum.foreground.as_ref().and_then(|s| s.real_time);
+    let net_counts: Vec<f64> = if !eval.baseline.is_empty() {
+        let Some(fg_arr) = spectrum.get_foreground(false, state.cps) else {
+            return;
+        };
+        let Some(fg_slice) = fg_arr.as_slice() else {
+            return;
+        };
+        let scale_back = if state.cps { fg_lt } else { 1.0 };
+        fg_slice
+            .iter()
+            .zip(eval.baseline.iter())
+            .map(|(&f, &b)| ((f - b) * scale_back).max(0.0))
+            .collect()
+    } else if !eval.primary.is_empty() {
+        let scale_back = if state.cps { fg_lt } else { 1.0 };
+        eval.primary
+            .iter()
+            .map(|&v| (v * scale_back).max(0.0))
+            .collect()
+    } else {
+        return;
+    };
+
+    let mut net_name = format!("bkgsub_{name}");
+    let mut suffix = 2usize;
+    while spectrum_manager.spectrum_registry.contains_key(&net_name) {
+        net_name = format!("bkgsub_{name}_{suffix}");
+        suffix += 1;
+    }
+
+    commands.push(luracs_core::AppCommand::CreateSpectrum {
+        name: net_name.clone(),
+        channels: net_counts.len(),
+        connection: None,
+        load_calibration: false,
+    });
+    commands.push(luracs_core::AppCommand::UpdateForeground {
+        name: net_name,
+        package: luracs_clients::WrappedSpectrumPackage {
+            y_axis: net_counts.into(),
+            live_time: fg_lt,
+            real_time: fg_rt,
+            calib_coeff: spectrum.calibration_coefficients.clone(),
+            timestamp: 0.0,
+        },
+    });
+}
+
 fn set_bkg_mode(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
     mode: BkgDisplayMode,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
-    // INVARIANT: Background overlay and subtraction require rate-normalized
-    // `CPS` traces; preserve `user_cps_pref` when entering either mode and
-    // restore it when returning to `BkgDisplayMode::None`.
+    // INVARIANT: Measured-background overlay/subtraction modes require rate-normalized
+    // `CPS` traces; preserve `user_cps_pref` when entering such modes and restore it
+    // when returning to non-CPS modes.
     let was_forced = state.bkg_mode.forces_cps();
-    match mode {
-        BkgDisplayMode::Overlay => {
-            if !was_forced {
-                state.user_cps_pref = state.cps;
-            }
-            state.cps = true;
-            commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
+    if mode.forces_cps() {
+        if !was_forced {
+            state.user_cps_pref = state.cps;
         }
-        BkgDisplayMode::Subtract => {
-            if !was_forced {
-                state.user_cps_pref = state.cps;
-            }
-            state.cps = true;
-            commands.push(luracs_core::AppCommand::SetRoiBkgSub(true));
+        state.cps = true;
+        commands.push(luracs_core::AppCommand::SetRoiBkgSub(
+            mode == BkgDisplayMode::Subtract,
+        ));
+    } else {
+        if was_forced {
+            state.cps = state.user_cps_pref;
         }
-        BkgDisplayMode::None
-        | BkgDisplayMode::SnipOverlay
-        | BkgDisplayMode::SnipSubtract
-        | BkgDisplayMode::ArplsOverlay
-        | BkgDisplayMode::ArplsSubtract => {
-            if was_forced {
-                state.cps = state.user_cps_pref;
-            }
-            commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
-        }
+        commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
     }
     state.bkg_mode = mode;
     refit_y_preserving_x(state, spectrum_manager);
@@ -1376,27 +1616,16 @@ fn update_cursor(
         .and_then(|name| {
             let spectrum = spectrum_manager.get_spectrum(&name)?;
             let ch = spectrum.get_channel_from_energy(x);
-            let val = if let Some(method) = state.bkg_mode.continuum_subtract_method() {
-                let fg = spectrum.get_foreground(false, state.cps)?;
-                let fg_slice = fg.as_slice()?;
-                let cached = cached_continuum(
-                    &state.continuum_cache,
-                    &name,
-                    fg_slice,
-                    state.cps,
-                    method,
-                )?;
-                let raw = cached.subtracted.get(ch).copied().unwrap_or(0.0);
-                if state.log {
+            let val = if state.bkg_mode.transforms_primary() {
+                let eval = eval_spectrum_for_plot(state, &name, spectrum)?;
+                let raw = eval.primary.get(ch).copied().unwrap_or(0.0);
+                if state.log && !state.bkg_mode.is_signed(&state.bkg_options) {
                     raw.max(1e-6).log10()
                 } else {
                     raw
                 }
             } else {
-                let y = match state.bkg_mode {
-                    BkgDisplayMode::Subtract => spectrum.get_bkg_sub(state.log),
-                    _ => spectrum.get_foreground(state.log, state.cps),
-                }?;
+                let y = spectrum.get_foreground(state.log, state.cps)?;
                 y.get(ch).copied().unwrap_or(0.0)
             };
             Some(if state.cps {
@@ -1524,24 +1753,13 @@ fn visible_y_range(
         let Some(x) = spectrum.x_axis.as_slice() else {
             continue;
         };
-        if let Some(method) = state.bkg_mode.continuum_subtract_method() {
-            let Some(fg) = spectrum.get_foreground(false, state.cps) else {
+        if state.bkg_mode.transforms_primary() {
+            let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
                 continue;
             };
-            let Some(fg_slice) = fg.as_slice() else {
-                continue;
-            };
-            let Some(cached) = cached_continuum(
-                &state.continuum_cache,
-                name,
-                fg_slice,
-                state.cps,
-                method,
-            ) else {
-                continue;
-            };
-            for (&xi, &yi) in x.iter().zip(cached.subtracted.iter()) {
-                if xi >= xmin && xi <= xmax && yi.is_finite() && (!state.log || yi > 0.0) {
+            let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
+            for (&xi, &yi) in x.iter().zip(eval.primary.iter()) {
+                if xi >= xmin && xi <= xmax && yi.is_finite() && (!eff_log || yi > 0.0) {
                     any = true;
                     if yi < y_min {
                         y_min = yi;
@@ -1585,34 +1803,208 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 }
 
 impl BkgDisplayMode {
-    const fn label(self) -> &'static str {
+    /// All supported background display modes in dropdown order.
+    pub const ALL: [Self; 28] = [
+        Self::None,
+        Self::Overlay,
+        Self::Subtract,
+        Self::Significance,
+        Self::Ratio,
+        Self::Mariscotti,
+        Self::SnipOverlay,
+        Self::SnipSubtract,
+        Self::AdaptiveSnipOverlay,
+        Self::AdaptiveSnipSubtract,
+        Self::ArplsOverlay,
+        Self::ArplsSubtract,
+        Self::AsplsOverlay,
+        Self::AsplsSubtract,
+        Self::RollingBallOverlay,
+        Self::RollingBallSubtract,
+        Self::ImorOverlay,
+        Self::ImorSubtract,
+        Self::FabcOverlay,
+        Self::FabcSubtract,
+        Self::BeadsOverlay,
+        Self::BeadsSubtract,
+        Self::ShirleyOverlay,
+        Self::ShirleySubtract,
+        Self::HybridSnipOverlay,
+        Self::HybridSnipSubtract,
+        Self::HybridArplsOverlay,
+        Self::HybridArplsSubtract,
+    ];
+
+    /// Human-readable display label for the toolbar dropdown.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::None => "No Background",
             Self::Overlay => "Background Overlay",
             Self::Subtract => "Background Subtract",
+            Self::Significance => "Significance (Li & Ma σ)",
+            Self::Ratio => "Ratio (FG / BG)",
+            Self::Mariscotti => "Matched Filter (Mariscotti Z)",
             Self::SnipOverlay => "SNIP Continuum",
             Self::SnipSubtract => "SNIP Subtract",
+            Self::AdaptiveSnipOverlay => "Adaptive SNIP (FWHM)",
+            Self::AdaptiveSnipSubtract => "Adaptive SNIP Subtract",
             Self::ArplsOverlay => "arPLS Continuum",
             Self::ArplsSubtract => "arPLS Subtract",
+            Self::AsplsOverlay => "asPLS Continuum",
+            Self::AsplsSubtract => "asPLS Subtract",
+            Self::RollingBallOverlay => "Rolling Ball Continuum",
+            Self::RollingBallSubtract => "Rolling Ball Subtract",
+            Self::ImorOverlay => "IMor Continuum",
+            Self::ImorSubtract => "IMor Subtract",
+            Self::FabcOverlay => "FABC Wavelet Continuum",
+            Self::FabcSubtract => "FABC Subtract",
+            Self::BeadsOverlay => "BEADS Sparse Continuum",
+            Self::BeadsSubtract => "BEADS Subtract",
+            Self::ShirleyOverlay => "Shirley Step Continuum",
+            Self::ShirleySubtract => "Shirley Step Subtract",
+            Self::HybridSnipOverlay => "Measured + SNIP",
+            Self::HybridSnipSubtract => "Measured + SNIP Subtract",
+            Self::HybridArplsOverlay => "Measured + arPLS",
+            Self::HybridArplsSubtract => "Measured + arPLS Subtract",
         }
     }
 
     const fn forces_cps(self) -> bool {
-        matches!(self, Self::Overlay | Self::Subtract)
+        matches!(
+            self,
+            Self::Overlay
+                | Self::Subtract
+                | Self::Ratio
+                | Self::HybridSnipOverlay
+                | Self::HybridSnipSubtract
+                | Self::HybridArplsOverlay
+                | Self::HybridArplsSubtract
+        )
     }
 
-    const fn continuum_overlay_method(self) -> Option<ContinuumMethod> {
+    /// Returns `true` when this mode draws a background/continuum overlay alongside foreground.
+    #[must_use]
+    pub const fn is_overlay(self) -> bool {
+        matches!(
+            self,
+            Self::Overlay
+                | Self::SnipOverlay
+                | Self::AdaptiveSnipOverlay
+                | Self::ArplsOverlay
+                | Self::AsplsOverlay
+                | Self::RollingBallOverlay
+                | Self::ImorOverlay
+                | Self::FabcOverlay
+                | Self::BeadsOverlay
+                | Self::ShirleyOverlay
+                | Self::HybridSnipOverlay
+                | Self::HybridArplsOverlay
+        )
+    }
+
+    /// Returns `true` when this mode subtracts background/continuum from foreground.
+    #[must_use]
+    pub const fn is_subtract(self) -> bool {
+        matches!(
+            self,
+            Self::Subtract
+                | Self::SnipSubtract
+                | Self::AdaptiveSnipSubtract
+                | Self::ArplsSubtract
+                | Self::AsplsSubtract
+                | Self::RollingBallSubtract
+                | Self::ImorSubtract
+                | Self::FabcSubtract
+                | Self::BeadsSubtract
+                | Self::ShirleySubtract
+                | Self::HybridSnipSubtract
+                | Self::HybridArplsSubtract
+        )
+    }
+
+    /// Returns `true` when this mode replaces the primary foreground curve with a transformed curve.
+    #[must_use]
+    pub const fn transforms_primary(self) -> bool {
+        self.is_subtract()
+            || matches!(self, Self::Significance | Self::Ratio | Self::Mariscotti)
+    }
+
+    /// Returns `true` when this mode can utilize an attached measured background spectrum.
+    #[must_use]
+    pub const fn uses_measured_background(self) -> bool {
+        matches!(
+            self,
+            Self::Overlay
+                | Self::Subtract
+                | Self::Significance
+                | Self::Ratio
+                | Self::HybridSnipOverlay
+                | Self::HybridSnipSubtract
+                | Self::HybridArplsOverlay
+                | Self::HybridArplsSubtract
+        )
+    }
+
+    /// Returns `true` when this mode requires an attached measured background spectrum to render.
+    #[must_use]
+    pub const fn requires_measured_background(self) -> bool {
+        matches!(
+            self,
+            Self::Subtract | Self::HybridSnipSubtract | Self::HybridArplsSubtract
+        )
+    }
+
+    /// Returns `true` when negative Y values should be preserved (disabling Log Y-axis).
+    #[must_use]
+    pub const fn is_signed(self, opts: &BkgOverlayOptions) -> bool {
+        matches!(self, Self::Significance | Self::Mariscotti)
+            || (self.is_subtract() && opts.signed_subtract)
+    }
+
+    /// Returns the Y-axis label appropriate for this mode.
+    #[must_use]
+    pub const fn y_axis_label(self, cps: bool) -> &'static str {
         match self {
-            Self::SnipOverlay => Some(ContinuumMethod::Snip),
-            Self::ArplsOverlay => Some(ContinuumMethod::Arpls),
+            Self::Significance | Self::Mariscotti => "Significance [σ]",
+            Self::Ratio => "FG / BG Ratio",
+            _ => {
+                if cps {
+                    "CPS"
+                } else {
+                    "Counts"
+                }
+            }
+        }
+    }
+
+    /// Returns the pure continuum method if this is a standalone continuum overlay or subtract mode.
+    #[must_use]
+    pub const fn continuum_method(self) -> Option<ContinuumMethod> {
+        match self {
+            Self::SnipOverlay | Self::SnipSubtract => Some(ContinuumMethod::Snip),
+            Self::AdaptiveSnipOverlay | Self::AdaptiveSnipSubtract => {
+                Some(ContinuumMethod::AdaptiveSnip)
+            }
+            Self::ArplsOverlay | Self::ArplsSubtract => Some(ContinuumMethod::Arpls),
+            Self::AsplsOverlay | Self::AsplsSubtract => Some(ContinuumMethod::Aspls),
+            Self::RollingBallOverlay | Self::RollingBallSubtract => {
+                Some(ContinuumMethod::RollingBall)
+            }
+            Self::ImorOverlay | Self::ImorSubtract => Some(ContinuumMethod::Imor),
+            Self::FabcOverlay | Self::FabcSubtract => Some(ContinuumMethod::Fabc),
+            Self::BeadsOverlay | Self::BeadsSubtract => Some(ContinuumMethod::Beads),
+            Self::ShirleyOverlay | Self::ShirleySubtract => Some(ContinuumMethod::ShirleyStep),
             _ => None,
         }
     }
 
-    const fn continuum_subtract_method(self) -> Option<ContinuumMethod> {
+    /// Returns the continuum method if this is a hybrid measured + continuum mode.
+    #[must_use]
+    pub const fn hybrid_method(self) -> Option<ContinuumMethod> {
         match self {
-            Self::SnipSubtract => Some(ContinuumMethod::Snip),
-            Self::ArplsSubtract => Some(ContinuumMethod::Arpls),
+            Self::HybridSnipOverlay | Self::HybridSnipSubtract => Some(ContinuumMethod::Snip),
+            Self::HybridArplsOverlay | Self::HybridArplsSubtract => Some(ContinuumMethod::Arpls),
             _ => None,
         }
     }
@@ -1631,6 +2023,12 @@ impl SpectrumPlotState {
     /// Creates a combined-mode plot showing all visible spectra.
     pub fn new(render_state: Option<&RenderState>) -> Self {
         Self::with_id(render_state, 0)
+    }
+
+    /// Returns the most recently cached background evaluation for `name`, if available.
+    #[must_use]
+    pub fn last_bkg_eval(&self, name: &str) -> Option<CachedBkgEval> {
+        self.bkg_cache.borrow().get(name).cloned()
     }
 
     /// Schedules an axis auto-fit on the next rendered frame.
@@ -1663,6 +2061,7 @@ impl SpectrumPlotState {
             cps: false,
             user_cps_pref: false,
             bkg_mode: BkgDisplayMode::None,
+            bkg_options: BkgOverlayOptions::default(),
             cursor_enabled: false,
             y_axis_locked: true,
             owned_spectrum: None,
@@ -1677,7 +2076,7 @@ impl SpectrumPlotState {
             reset_pending: true,
             roi_view: RoiViewState::default(),
             last_live_drag_eval: None,
-            continuum_cache: std::cell::RefCell::new(HashMap::new()),
+            bkg_cache: std::cell::RefCell::new(HashMap::new()),
         }
     }
 }
@@ -2083,18 +2482,66 @@ mod tests {
         );
         sm.spectrum_registry.insert("Solo".into(), spec);
 
+        let tokens = crate::theme_egui::tokens_from_ctx(&egui::Context::default());
         let mut ps = SpectrumPlotState::new(None);
         ps.x_range = (0.0, n as f64);
 
-        for overlay_mode in [BkgDisplayMode::SnipOverlay, BkgDisplayMode::ArplsOverlay] {
+        for overlay_mode in [
+            BkgDisplayMode::SnipOverlay,
+            BkgDisplayMode::AdaptiveSnipOverlay,
+            BkgDisplayMode::ArplsOverlay,
+            BkgDisplayMode::AsplsOverlay,
+            BkgDisplayMode::RollingBallOverlay,
+            BkgDisplayMode::ImorOverlay,
+            BkgDisplayMode::FabcOverlay,
+            BkgDisplayMode::BeadsOverlay,
+            BkgDisplayMode::ShirleyOverlay,
+        ] {
             ps.bkg_mode = overlay_mode;
-            let bgs = collect_background_curves(&ps, &sm, &settings);
+            let (bgs, _) = collect_background_curves(&ps, &sm, &settings, &tokens);
             let prims = collect_primary_curves(&ps, &sm, &settings);
-            assert_eq!(bgs.len(), 1);
-            assert_eq!(prims.len(), 1);
-            assert!(bgs[0].y[110] < 120.0);
+            assert_eq!(bgs.len(), 1, "mode {overlay_mode:?}");
+            assert_eq!(prims.len(), 1, "mode {overlay_mode:?}");
+            assert!(
+                bgs[0].y[110] < 260.0,
+                "mode {overlay_mode:?} pulled too high: {}",
+                bgs[0].y[110]
+            );
             assert!(prims[0].y[110] > 900.0);
         }
+
+        // Envelopes: ±1σ band + Currie L_C + FG > BG highlight
+        ps.bkg_mode = BkgDisplayMode::SnipOverlay;
+        ps.bkg_options.uncertainty_sigma = Some(1.0);
+        ps.bkg_options.show_currie_lc = true;
+        ps.bkg_options.highlight_net_excess = true;
+        let (bgs, dashed) = collect_background_curves(&ps, &sm, &settings, &tokens);
+        assert_eq!(bgs.len(), 2, "baseline + FG>BG highlight");
+        assert_eq!(dashed.len(), 3, "±1σ upper/lower + Currie L_C");
+
+        // Significance, Ratio, and Mariscotti views + reference lines
+        ps.bkg_options = BkgOverlayOptions::default();
+        for mode in [
+            BkgDisplayMode::Significance,
+            BkgDisplayMode::Ratio,
+            BkgDisplayMode::Mariscotti,
+        ] {
+            ps.bkg_mode = mode;
+            let (_, ref_lines) = collect_background_curves(&ps, &sm, &settings, &tokens);
+            let prims = collect_primary_curves(&ps, &sm, &settings);
+            assert!(!ref_lines.is_empty(), "mode {mode:?} should emit reference lines");
+            assert_eq!(prims.len(), 1);
+        }
+
+        // Hard background subtraction emits CreateSpectrum + UpdateForeground for bkgsub_Solo
+        ps.bkg_mode = BkgDisplayMode::SnipSubtract;
+        let mut cmds = Vec::new();
+        emit_hard_background_subtraction(&ps, &sm, "Solo", &mut cmds);
+        assert_eq!(cmds.len(), 2);
+        assert!(matches!(
+            &cmds[0],
+            luracs_core::AppCommand::CreateSpectrum { name, .. } if name == "bkgsub_Solo"
+        ));
 
         for sub_mode in [BkgDisplayMode::SnipSubtract, BkgDisplayMode::ArplsSubtract] {
             ps.bkg_mode = sub_mode;

@@ -856,6 +856,37 @@ fn render_spectrum_inspector(
                 });
         });
 
+        Section::new("Background & Continuum").show(ui, |ui, _| {
+            let plot_state = ctx
+                .spectrum_screen
+                .tabs
+                .get_mut(name)
+                .unwrap_or(&mut ctx.spectrum_screen.combined);
+            let mode = plot_state.bkg_mode;
+            let last_eval = plot_state.last_bkg_eval(name);
+            let can_create_net = mode != luracs_egui_kit::spectrum_plot::BkgDisplayMode::None;
+            let create_net =
+                luracs_egui_kit::widgets::spectrum_bkg_options::render_bkg_options_controls(
+                    ui,
+                    mode,
+                    &mut plot_state.bkg_options,
+                    last_eval.as_ref(),
+                    can_create_net,
+                );
+            if create_net {
+                let mut cmds = Vec::new();
+                luracs_egui_kit::spectrum_plot::emit_hard_background_subtraction(
+                    plot_state,
+                    ctx.core.spectrum_manager(),
+                    name,
+                    &mut cmds,
+                );
+                for cmd in cmds {
+                    actions.push(GuiAction::Command(Box::new(cmd)));
+                }
+            }
+        });
+
         Section::new("Tools").show(ui, |ui, _| {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {

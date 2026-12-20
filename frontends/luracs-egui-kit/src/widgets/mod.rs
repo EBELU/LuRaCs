@@ -10,6 +10,7 @@ mod plot_bounds;
 mod plot_legend;
 mod plot_lines;
 pub mod roi_view;
+pub mod spectrum_bkg_options;
 pub mod spectrum_plot;
 pub mod table_sort;
 
@@ -33,5 +34,6 @@ pub use plot_bounds::{
 pub use plot_legend::{LegendEntry, draw_plot_legend};
 pub use plot_lines::{VLine, add_vline};
 pub use roi_view::draw_rois;
+pub use spectrum_bkg_options::{BkgOverlayOptions, BkgScaleMode, CachedBkgEval};
 #[allow(unused_imports)]
 pub use spectrum_plot::*;
