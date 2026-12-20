@@ -14,7 +14,7 @@ use craft_ui_contract::contract::{Bind, Entry, Props as _, Show as _, ShowContai
 use craft_ui_panels::sections::Section;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Segmented, SegmentedLayout};
-use craft_ui_widgets::display::{Badge, Divider};
+use craft_ui_widgets::display::{Badge, Divider, Shade, Text};
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
@@ -115,8 +115,8 @@ fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
 }
 
 fn kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.label(egui::RichText::new(label).weak());
-    ui.label(value);
+    Text::new(label.to_owned()).shade(Shade::Muted).show(ui);
+    Text::new(value.to_owned()).show(ui);
     ui.end_row();
 }
 
@@ -620,7 +620,9 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
                         kv_row(ui, "Est. Dose", &format!("{:.3} uSv", data.estimated_dose));
                     });
             } else {
-                ui.label(egui::RichText::new("Waiting for spectrogram data...").weak());
+                Text::new("Waiting for spectrogram data...")
+                    .shade(Shade::Muted)
+                    .show(ui);
             }
         });
     });
@@ -632,57 +634,59 @@ fn render_spectrum_display_section(
     actions: &mut Vec<GuiAction>,
 ) {
     Section::new("Display").show(ui, |ui, _| {
-        ui.add_space(4.0);
-        let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
-            let s = ctx.core.settings.read_settings();
-            (
-                s.temp.spectrum_view_emission_lines_to_cursor,
-                s.temp.spectrum_view_show_roi_labels,
-                s.plotting.tabbed_spectrum_view,
-            )
-        };
-        let cursor_changed = Checkbox::new(Bind::bound(&mut show_cursor_emissions))
-            .label("Show Cursor Emissions")
-            .show(ui)
-            .value()
-            .is_some();
-        let labels_changed = Checkbox::new(Bind::bound(&mut show_roi_labels))
-            .label("Show ROI Labels")
-            .show(ui)
-            .value()
-            .is_some();
-        if cursor_changed || labels_changed {
-            let mut s = ctx.core.settings.write_settings();
-            s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
-            s.temp.spectrum_view_show_roi_labels = show_roi_labels;
-        }
+        ui.push_id("inspector_sec_display", |ui| {
+            ui.add_space(4.0);
+            let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
+                let s = ctx.core.settings.read_settings();
+                (
+                    s.temp.spectrum_view_emission_lines_to_cursor,
+                    s.temp.spectrum_view_show_roi_labels,
+                    s.plotting.tabbed_spectrum_view,
+                )
+            };
+            let cursor_changed = Checkbox::new(Bind::bound(&mut show_cursor_emissions))
+                .label("Show Cursor Emissions")
+                .show(ui)
+                .value()
+                .is_some();
+            let labels_changed = Checkbox::new(Bind::bound(&mut show_roi_labels))
+                .label("Show ROI Labels")
+                .show(ui)
+                .value()
+                .is_some();
+            if cursor_changed || labels_changed {
+                let mut s = ctx.core.settings.write_settings();
+                s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
+                s.temp.spectrum_view_show_roi_labels = show_roi_labels;
+            }
 
-        ui.add_space(4.0);
-        let prev_tabbed = tabbed;
-        ui.horizontal(|ui| {
-            ui.label("View Mode:");
-            ui.push_id("inspector_spectrum_mode", |ui| {
-                let entries = [Entry::new(false, "Combined"), Entry::new(true, "Tabbed")];
-                Segmented::new("View Mode", Bind::bound(&mut tabbed), &entries)
-                    .layout(SegmentedLayout::Row)
-                    .show(ui);
+            ui.add_space(4.0);
+            let prev_tabbed = tabbed;
+            ui.horizontal(|ui| {
+                Text::new("View Mode:").show(ui);
+                ui.push_id("inspector_spectrum_mode", |ui| {
+                    let entries = [Entry::new(false, "Combined"), Entry::new(true, "Tabbed")];
+                    Segmented::new("View Mode", Bind::bound(&mut tabbed), &entries)
+                        .layout(SegmentedLayout::Row)
+                        .show(ui);
+                });
             });
+            if tabbed != prev_tabbed {
+                ctx.core
+                    .settings
+                    .write_settings()
+                    .plotting
+                    .tabbed_spectrum_view = tabbed;
+                actions.push(GuiAction::Command(Box::new(
+                    AppCommand::SetTabbedSpectrumView(tabbed),
+                )));
+                ctx.spectrum_screen.set_mode(if tabbed {
+                    PlotMode::Tabbed
+                } else {
+                    PlotMode::Combined
+                });
+            }
         });
-        if tabbed != prev_tabbed {
-            ctx.core
-                .settings
-                .write_settings()
-                .plotting
-                .tabbed_spectrum_view = tabbed;
-            actions.push(GuiAction::Command(Box::new(
-                AppCommand::SetTabbedSpectrumView(tabbed),
-            )));
-            ctx.spectrum_screen.set_mode(if tabbed {
-                PlotMode::Tabbed
-            } else {
-                PlotMode::Combined
-            });
-        }
     });
 }
 
@@ -857,67 +861,69 @@ fn render_spectrum_inspector(
         });
 
         Section::new("Background & Continuum").show(ui, |ui, _| {
-            let plot_state = match ctx.spectrum_screen.mode {
-                PlotMode::Combined => &mut ctx.spectrum_screen.combined,
-                PlotMode::Tabbed => ctx
-                    .spectrum_screen
-                    .tabs
-                    .get_mut(name)
-                    .unwrap_or(&mut ctx.spectrum_screen.combined),
-            };
-            let mut new_mode = plot_state.bkg_mode;
-            ui.horizontal(|ui| {
-                ui.label("Mode:");
-                luracs_egui_kit::widgets::CraftSelect::pairs(
-                    "inspector_bkg_mode",
-                    &mut new_mode,
-                    luracs_egui_kit::spectrum_plot::BkgDisplayMode::ALL
-                        .into_iter()
-                        .map(|m| (m, m.label())),
-                )
-                .a11y_label("Background mode")
-                .show(ui);
-            });
-            if new_mode != plot_state.bkg_mode {
-                let mut cmds = Vec::new();
-                luracs_egui_kit::spectrum_plot::set_bkg_mode(
-                    plot_state,
-                    ctx.core.spectrum_manager(),
-                    new_mode,
-                    &mut cmds,
-                );
-                for cmd in cmds {
-                    actions.push(GuiAction::Command(Box::new(cmd)));
+            ui.push_id("inspector_sec_bkg_continuum", |ui| {
+                let plot_state = match ctx.spectrum_screen.mode {
+                    PlotMode::Combined => &mut ctx.spectrum_screen.combined,
+                    PlotMode::Tabbed => ctx
+                        .spectrum_screen
+                        .tabs
+                        .get_mut(name)
+                        .unwrap_or(&mut ctx.spectrum_screen.combined),
+                };
+                let mut new_mode = plot_state.bkg_mode;
+                ui.horizontal(|ui| {
+                    Text::new("Mode:").show(ui);
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
+                        "inspector_bkg_mode",
+                        &mut new_mode,
+                        luracs_egui_kit::spectrum_plot::BkgDisplayMode::ALL
+                            .into_iter()
+                            .map(|m| (m, m.label())),
+                    )
+                    .a11y_label("Background mode")
+                    .show(ui);
+                });
+                if new_mode != plot_state.bkg_mode {
+                    let mut cmds = Vec::new();
+                    luracs_egui_kit::spectrum_plot::set_bkg_mode(
+                        plot_state,
+                        ctx.core.spectrum_manager(),
+                        new_mode,
+                        &mut cmds,
+                    );
+                    for cmd in cmds {
+                        actions.push(GuiAction::Command(Box::new(cmd)));
+                    }
                 }
-            }
 
-            let mode = plot_state.bkg_mode;
-            let last_eval = plot_state.last_bkg_eval(name);
-            let can_create_net = mode != luracs_egui_kit::spectrum_plot::BkgDisplayMode::None;
-            let prev_signed = plot_state.bkg_options.signed_subtract;
-            let create_net =
-                luracs_egui_kit::widgets::spectrum_bkg_options::render_bkg_options_controls(
-                    ui,
-                    mode,
-                    &mut plot_state.bkg_options,
-                    last_eval.as_ref(),
-                    can_create_net,
-                );
-            if plot_state.bkg_options.signed_subtract != prev_signed {
-                plot_state.request_reset();
-            }
-            if create_net {
-                let mut cmds = Vec::new();
-                luracs_egui_kit::spectrum_plot::emit_hard_background_subtraction(
-                    plot_state,
-                    ctx.core.spectrum_manager(),
-                    name,
-                    &mut cmds,
-                );
-                for cmd in cmds {
-                    actions.push(GuiAction::Command(Box::new(cmd)));
+                let mode = plot_state.bkg_mode;
+                let last_eval = plot_state.last_bkg_eval(name);
+                let can_create_net = mode != luracs_egui_kit::spectrum_plot::BkgDisplayMode::None;
+                let prev_signed = plot_state.bkg_options.signed_subtract;
+                let create_net =
+                    luracs_egui_kit::widgets::spectrum_bkg_options::render_bkg_options_controls(
+                        ui,
+                        mode,
+                        &mut plot_state.bkg_options,
+                        last_eval.as_ref(),
+                        can_create_net,
+                    );
+                if plot_state.bkg_options.signed_subtract != prev_signed {
+                    plot_state.request_reset();
                 }
-            }
+                if create_net {
+                    let mut cmds = Vec::new();
+                    luracs_egui_kit::spectrum_plot::emit_hard_background_subtraction(
+                        plot_state,
+                        ctx.core.spectrum_manager(),
+                        name,
+                        &mut cmds,
+                    );
+                    for cmd in cmds {
+                        actions.push(GuiAction::Command(Box::new(cmd)));
+                    }
+                }
+            });
         });
 
         Section::new("Tools").show(ui, |ui, _| {

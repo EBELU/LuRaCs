@@ -99,16 +99,22 @@ fn assert_button_visible_in_viewport<T>(
     viewport_size: egui::Vec2,
     context: &str,
 ) {
-    let node = harness.get_by_label(label);
-    let rect = node.rect();
-    assert_positive_rect(rect, &format!("{context} button '{label}'"));
+    let nodes: Vec<_> = harness.query_all_by_label(label).collect();
     assert!(
-        rect.min.x >= -1.0
-            && rect.min.y >= -1.0
-            && rect.max.x <= viewport_size.x + 1.0
-            && rect.max.y <= viewport_size.y + 1.0,
-        "{context} button '{label}' ({rect:?}) clipped outside viewport {viewport_size:?}"
+        !nodes.is_empty(),
+        "{context}: expected at least one node with label '{label}'"
     );
+    for node in nodes {
+        let rect = node.rect();
+        assert_positive_rect(rect, &format!("{context} button '{label}'"));
+        assert!(
+            rect.min.x >= -1.0
+                && rect.min.y >= -1.0
+                && rect.max.x <= viewport_size.x + 1.0
+                && rect.max.y <= viewport_size.y + 1.0,
+            "{context} button '{label}' ({rect:?}) clipped outside viewport {viewport_size:?}"
+        );
+    }
 }
 
 fn assert_no_overlap(a: egui::Rect, b: egui::Rect, name_a: &str, name_b: &str) {

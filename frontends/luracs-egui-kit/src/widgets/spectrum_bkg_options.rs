@@ -5,13 +5,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use craft_theme::{
-    Variant,
+    TypeRole, Variant,
     variant::{Emphasis, Tone},
 };
 use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::display::Divider;
+use craft_ui_widgets::display::{Divider, Shade, Text};
 use eframe::egui;
 use luracs_core::{
     ContinuumBaselineConfig, ContinuumMethod, align_background_gain, compute_anchor_scale,
@@ -428,19 +428,27 @@ pub fn render_bkg_options_controls(
 
     // 1. Visual Envelopes & Subtraction Modifiers (strictly contextual to the active mode)
     if mode == BkgDisplayMode::None {
-        ui.weak("Select a background or continuum mode to configure overlays and subtraction.");
+        Text::new("Select a background or continuum mode to configure overlays and subtraction.")
+            .shade(Shade::Muted)
+            .show(ui);
         return false;
     }
 
     if mode.is_subtract() {
-        ui.label(egui::RichText::new("Subtraction").small().weak());
+        Text::new("Subtraction")
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
         Checkbox::new(Bind::bound(&mut opts.signed_subtract))
             .label("Signed Subtract (unclamped)")
             .show(ui);
     }
 
     if mode.is_overlay() {
-        ui.label(egui::RichText::new("Overlay & Envelopes").small().weak());
+        Text::new("Overlay & Envelopes")
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
         let mut show_1s = opts.uncertainty_sigma == Some(1.0);
         let mut show_2s = opts.uncertainty_sigma == Some(2.0);
         ui.horizontal(|ui| {
@@ -474,7 +482,10 @@ pub fn render_bkg_options_controls(
     if mode.uses_measured_background() {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);
-        ui.label(egui::RichText::new("Measured Background").small().weak());
+        Text::new("Measured Background")
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
 
         Checkbox::new(Bind::bound(&mut opts.auto_gain_align))
             .label("Auto Gain-Drift Align")
@@ -482,7 +493,7 @@ pub fn render_bkg_options_controls(
 
         let mut kind = ScaleModeKind::from_mode(opts.scale_mode);
         ui.horizontal(|ui| {
-            ui.label("Scale:");
+            Text::new("Scale:").show(ui);
             CraftSelect::pairs(
                 "bkg_scale_mode_select",
                 &mut kind,
@@ -510,7 +521,7 @@ pub fn render_bkg_options_controls(
             BkgScaleMode::LiveTime => {}
             BkgScaleMode::Manual(alpha) => {
                 ui.horizontal(|ui| {
-                    ui.label("α:");
+                    Text::new("α:").show(ui);
                     NumberField::new(alpha)
                         .id_salt("bkg_manual_alpha")
                         .range(0.0..=1000.0)
@@ -522,7 +533,7 @@ pub fn render_bkg_options_controls(
             }
             BkgScaleMode::AnchorWindow { lo_kev, hi_kev } => {
                 ui.horizontal(|ui| {
-                    ui.label("keV:");
+                    Text::new("keV:").show(ui);
                     NumberField::new(lo_kev)
                         .id_salt("bkg_anchor_lo")
                         .range(0.0..=10_000.0)
@@ -530,7 +541,7 @@ pub fn render_bkg_options_controls(
                         .decimals(1)
                         .width(72.0)
                         .show(ui);
-                    ui.label("–");
+                    Text::new("–").show(ui);
                     NumberField::new(hi_kev)
                         .id_salt("bkg_anchor_hi")
                         .range(0.0..=10_000.0)
@@ -545,7 +556,7 @@ pub fn render_bkg_options_controls(
                 half_width_kev,
             } => {
                 ui.horizontal(|ui| {
-                    ui.label("E:");
+                    Text::new("E:").show(ui);
                     NumberField::new(energy_kev)
                         .id_salt("bkg_peak_e")
                         .range(10.0..=10_000.0)
@@ -553,7 +564,7 @@ pub fn render_bkg_options_controls(
                         .decimals(1)
                         .width(72.0)
                         .show(ui);
-                    ui.label("±");
+                    Text::new("±").show(ui);
                     NumberField::new(half_width_kev)
                         .id_salt("bkg_peak_hw")
                         .range(2.0..=500.0)
@@ -561,22 +572,26 @@ pub fn render_bkg_options_controls(
                         .decimals(1)
                         .width(60.0)
                         .show(ui);
-                    ui.label("keV");
+                    Text::new("keV").show(ui);
                 });
             }
         }
 
         if let Some(ev) = last_eval {
             if (ev.effective_scale - 1.0).abs() > 1e-3 {
-                ui.weak(format!("Effective α: {:.4}×", ev.effective_scale));
+                Text::new(format!("Effective α: {:.4}×", ev.effective_scale))
+                    .shade(Shade::Muted)
+                    .show(ui);
             }
             if let Some((g, off, corr)) = ev.gain_alignment {
-                ui.weak(format!(
+                Text::new(format!(
                     "Drift: {:+.2}% gain, {:+.1} keV (r={:.2})",
                     (g - 1.0) * 100.0,
                     off,
                     corr
-                ));
+                ))
+                .shade(Shade::Muted)
+                .show(ui);
             }
         }
     }
@@ -585,9 +600,12 @@ pub fn render_bkg_options_controls(
     if mode == BkgDisplayMode::ZScore {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);
-        ui.label(egui::RichText::new("Z-Score").small().weak());
+        Text::new("Z-Score")
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
         ui.horizontal(|ui| {
-            ui.label("Type:");
+            Text::new("Type:").show(ui);
             CraftSelect::pairs(
                 "bkg_z_score_kind_select",
                 &mut opts.z_score_kind,
@@ -599,9 +617,12 @@ pub fn render_bkg_options_controls(
     } else if mode.uses_continuum() {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);
-        ui.label(egui::RichText::new("Continuum Estimator").small().weak());
+        Text::new("Continuum Estimator")
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
         ui.horizontal(|ui| {
-            ui.label("Method:");
+            Text::new("Method:").show(ui);
             CraftSelect::pairs(
                 "bkg_continuum_method_select",
                 &mut opts.continuum_method,
@@ -615,7 +636,7 @@ pub fn render_bkg_options_controls(
             ContinuumMethod::Snip | ContinuumMethod::AdaptiveSnip => {
                 let mut hw = opts.continuum.max_half_window.unwrap_or(24);
                 ui.horizontal(|ui| {
-                    ui.label("Half-window:");
+                    Text::new("Half-window:").show(ui);
                     if NumberField::new(&mut hw)
                         .id_salt("bkg_snip_hw")
                         .range(2..=256)
@@ -631,7 +652,7 @@ pub fn render_bkg_options_controls(
                     .show(ui);
                 if method == ContinuumMethod::AdaptiveSnip {
                     ui.horizontal(|ui| {
-                        ui.label("FWHM ×:");
+                        Text::new("FWHM ×:").show(ui);
                         NumberField::new(&mut opts.continuum.adaptive_snip_fwhm_mult)
                             .id_salt("bkg_adaptive_mult")
                             .range(0.5..=5.0)
@@ -648,7 +669,7 @@ pub fn render_bkg_options_controls(
             | ContinuumMethod::Beads => {
                 let mut log_lam = opts.continuum.arpls_lambda.unwrap_or(1e4).log10();
                 ui.horizontal(|ui| {
-                    ui.label("log₁₀(λ):");
+                    Text::new("log₁₀(λ):").show(ui);
                     if NumberField::new(&mut log_lam)
                         .id_salt("bkg_log_lambda")
                         .range(1.0..=9.0)
@@ -663,7 +684,7 @@ pub fn render_bkg_options_controls(
                 });
                 if method == ContinuumMethod::Beads {
                     ui.horizontal(|ui| {
-                        ui.label("Asymmetry r:");
+                        Text::new("Asymmetry r:").show(ui);
                         NumberField::new(&mut opts.continuum.beads_asymmetry)
                             .id_salt("bkg_beads_r")
                             .range(1.0..=20.0)
@@ -677,7 +698,7 @@ pub fn render_bkg_options_controls(
             ContinuumMethod::RollingBall | ContinuumMethod::Imor => {
                 let mut r = opts.continuum.rolling_ball_radius.unwrap_or(24);
                 ui.horizontal(|ui| {
-                    ui.label("Radius (ch):");
+                    Text::new("Radius (ch):").show(ui);
                     if NumberField::new(&mut r)
                         .id_salt("bkg_rb_radius")
                         .range(2..=256)
@@ -690,21 +711,26 @@ pub fn render_bkg_options_controls(
                 });
             }
             ContinuumMethod::ShirleyStep => {
-                ui.weak("Cumulative Compton/ICC step continuum (auto endpoints).");
+                Text::new("Cumulative Compton/ICC step continuum (auto endpoints).")
+                    .shade(Shade::Muted)
+                    .show(ui);
             }
         }
     } else if mode == BkgDisplayMode::Mariscotti {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);
-        ui.label(egui::RichText::new("Mariscotti Filter").small().weak());
+        Text::new("Mariscotti Filter")
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .show(ui);
         ui.horizontal(|ui| {
-            ui.label("Width (ch):");
+            Text::new("Width (ch):").show(ui);
             NumberField::new(&mut opts.mariscotti_width)
                 .id_salt("bkg_mariscotti_w")
                 .range(1..=32)
                 .width(64.0)
                 .show(ui);
-            ui.label("Passes:");
+            Text::new("Passes:").show(ui);
             NumberField::new(&mut opts.mariscotti_iterations)
                 .id_salt("bkg_mariscotti_it")
                 .range(1..=5)
