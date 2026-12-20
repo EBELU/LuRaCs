@@ -91,6 +91,7 @@ pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog 
                     "Select Workspace Preset",
                     "Workspace",
                 ),
+                ("palette.exec", "Execute Palette Command", "Options"),
             ] {
                 defs.push(
                     CommandDef::new(id, label, Scope::app())
@@ -147,6 +148,7 @@ mod tests {
             "file.recent.open",
             "devices.ble.retry",
             "workspace.preset.select_user",
+            "palette.exec",
         ] {
             assert!(
                 ids.contains(dynamic_id),

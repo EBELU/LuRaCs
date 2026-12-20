@@ -14,9 +14,7 @@ use luracs_core::command_registry::{AvailabilityContext, CommandCategory, Comman
 
 use super::WorkspacePreset;
 
-const USER_PRESET_CMD: &str = "workspace.preset.select_user";
-const RECENT_FILE_CMD: &str = "file.recent.open";
-const RETRY_BLE_CMD: &str = "devices.ble.retry";
+const PALETTE_EXEC_CMD: &str = "palette.exec";
 
 /// Runtime state for the centered `Ctrl+K` / `Cmd+K` Command Palette overlay.
 #[derive(Debug, Default)]
@@ -106,7 +104,11 @@ fn build_catalog(
                 (text, "Menu", 2)
             }
         };
-        let mut entry = HelpEntry::new(CommandRef::new(spec.id), label)
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "command", "id": spec.id }),
+        );
+        let mut entry = HelpEntry::new(cmd, label)
             .with_path([badge])
             .with_tie_order(tie_order);
         if let Some(shortcut) = keymap.effective_label(spec.id, is_mac) {
@@ -118,8 +120,10 @@ fn build_catalog(
     // 2. Dynamic user-created workspace presets (omitted in locked SI Mode).
     if !si_mode {
         for preset in presets.iter().filter(|p| !p.locked && !p.built_in) {
-            let cmd =
-                CommandRef::with_params(USER_PRESET_CMD, serde_json::json!({ "id": preset.id }));
+            let cmd = CommandRef::with_params(
+                PALETTE_EXEC_CMD,
+                serde_json::json!({ "kind": "preset", "id": preset.id }),
+            );
             entries.push(
                 HelpEntry::new(cmd, format!("Preset: {}", preset.name))
                     .with_path(["Preset"])
@@ -134,7 +138,10 @@ fn build_catalog(
             .file_name()
             .and_then(|n| n.to_str())
             .map_or_else(|| path.display().to_string(), str::to_owned);
-        let cmd = CommandRef::with_params(RECENT_FILE_CMD, serde_json::json!({ "index": idx }));
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "recent_file", "index": idx }),
+        );
         entries.push(
             HelpEntry::new(cmd, format!("File: Open Recent - {name}"))
                 .with_path(["Menu"])
@@ -142,7 +149,10 @@ fn build_catalog(
         );
     }
     for name in recent_connections {
-        let cmd = CommandRef::with_params(RETRY_BLE_CMD, serde_json::json!({ "name": name }));
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "retry_ble", "name": name }),
+        );
         entries.push(
             HelpEntry::new(cmd, format!("Devices: Retry Bluetooth - {name}"))
                 .with_path(["Menu"])
@@ -157,23 +167,30 @@ fn palette_command_for_ref(
     command: &CommandRef,
     recent_files: &[PathBuf],
 ) -> Option<PaletteCommand> {
-    match command.id.as_str() {
-        USER_PRESET_CMD => {
+    if command.id != PALETTE_EXEC_CMD {
+        return CommandRegistry::find(&command.id).map(|spec| PaletteCommand::Command(spec.id));
+    }
+    match command.params.get("kind")?.as_str()? {
+        "command" => {
+            let id = command.params.get("id")?.as_str()?;
+            CommandRegistry::find(id).map(|spec| PaletteCommand::Command(spec.id))
+        }
+        "preset" => {
             let id = command.params.get("id")?.as_str()?.to_owned();
             Some(PaletteCommand::SelectUserPreset(id))
         }
-        RECENT_FILE_CMD => {
+        "recent_file" => {
             let idx = command.params.get("index")?.as_u64()? as usize;
             recent_files
                 .get(idx)
                 .cloned()
                 .map(PaletteCommand::OpenRecentFile)
         }
-        RETRY_BLE_CMD => {
+        "retry_ble" => {
             let name = command.params.get("name")?.as_str()?.to_owned();
             Some(PaletteCommand::RetryBluetooth(name))
         }
-        id => CommandRegistry::find(id).map(|spec| PaletteCommand::Command(spec.id)),
+        _ => None,
     }
 }
 
@@ -532,6 +549,89 @@ mod tests {
                 .iter()
                 .any(|l| l == "Detector: Start Acquisition"),
             "Start Acquisition must be available when a detector is connected"
+        );
+    }
+
+    #[test]
+    fn typing_in_command_palette_does_not_spawn_menu_bar_callout_or_trigger_alt_menus() {
+        let store = LayoutStore::default();
+        let presets = store.presets().to_vec();
+
+        struct State {
+            palette: CommandPaletteState,
+            presets: Vec<WorkspacePreset>,
+            menu_state: crate::gui::MenuBarViewState,
+        }
+
+        let mut palette = CommandPaletteState::new();
+        palette.open();
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(egui::vec2(1000.0, 700.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    egui::Panel::top("menu_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            ui.add_enabled_ui(!st.palette.is_open(), |ui| {
+                                drop(crate::gui::workbench::render_menu_bar(ui, &st.menu_state));
+                            });
+                        });
+                    drop(st.palette.show(
+                        ui,
+                        PaletteContext {
+                            presets: &st.presets,
+                            recent_files: &[],
+                            recent_connections: &[],
+                            availability: AvailabilityContext {
+                                has_spectrum: true,
+                                has_detector: true,
+                                si_mode: false,
+                            },
+                            keymap: &luracs_core::Keymap::new(),
+                            active_is_builtin: true,
+                            blocked_by_modal: false,
+                        },
+                    ));
+                },
+                State {
+                    palette,
+                    presets,
+                    menu_state: crate::gui::MenuBarViewState {
+                        availability: AvailabilityContext {
+                            has_spectrum: true,
+                            has_detector: true,
+                            si_mode: false,
+                        },
+                        ..Default::default()
+                    },
+                },
+            );
+
+        harness.run();
+        harness.state_mut().palette.set_query_for_test("de");
+        harness.run_steps(2);
+
+        // Only the single menu-bar "Devices" item should exist—no floating "[Devices]" callout popover over the bar!
+        let devices_nodes: Vec<_> = harness.query_all_by_label("Devices").collect();
+        assert_eq!(
+            devices_nodes.len(),
+            1,
+            "typing 'de' in CommandPalette must not spawn a floating 'Devices' callout popover over the menu bar (found {} nodes)",
+            devices_nodes.len()
+        );
+
+        // Pressing Alt+D while CommandPalette is open must NOT open the disabled menu bar's Devices menu.
+        harness.key_press_modifiers(egui::Modifiers::ALT, egui::Key::D);
+        harness.run_steps(2);
+        assert!(
+            harness.query_by_label("Connect USB").is_none(),
+            "Alt+D while CommandPalette is open must not open the Devices dropdown menu"
         );
     }
 }

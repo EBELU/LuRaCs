@@ -376,16 +376,23 @@ fn action_for_command(command: &CommandRef, state: &MenuBarViewState) -> Option<
     }
 }
 
-fn cached_tracked_menu_bar(ui: &egui::Ui, state: &MenuBarViewState) -> Tracked<MenuBar> {
+fn cached_tracked_menu_bar(
+    ui: &egui::Ui,
+    state: &MenuBarViewState,
+) -> std::sync::Arc<std::sync::Mutex<Tracked<MenuBar>>> {
     let next = build_craft_menu_bar(state);
     let cache_id = ui.scope_id().with("luracs_craft_menu_bar_cache");
-    ui.data_mut(|d| {
-        let tracked = d.get_temp_mut_or_insert_with(cache_id, || Tracked::new(next.clone()));
-        if **tracked != next {
-            tracked.edit(|inner| *inner = next);
-        }
-        tracked.clone()
-    })
+    let shared = ui.data_mut(|d| {
+        std::sync::Arc::clone(d.get_temp_mut_or_insert_with(cache_id, || {
+            std::sync::Arc::new(std::sync::Mutex::new(Tracked::new(next.clone())))
+        }))
+    });
+    if let Ok(mut tracked) = shared.lock()
+        && **tracked != next
+    {
+        tracked.edit(|inner| *inner = next);
+    }
+    shared
 }
 
 /// Draws all 8 `LuRaCs` menu groups (`File`, `View`, `Detector`, `Devices`,
@@ -393,9 +400,16 @@ fn cached_tracked_menu_bar(ui: &egui::Ui, state: &MenuBarViewState) -> Tracked<M
 /// [`craft_menu::MenuBarUi`], folding overflowing titles into `…` automatically.
 pub fn draw_menu_items(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuAction> {
     let bar = cached_tracked_menu_bar(ui, state);
-    Stack::new().fill_width().show(ui, |ui, _| {
-        MenuBarUi::new(&bar).icons(false).compact(true).show(ui);
-    });
+    let keyboard_enabled = ui.is_enabled();
+    if let Ok(bar_guard) = bar.lock() {
+        Stack::new().fill_width().show(ui, |ui, _| {
+            MenuBarUi::new(&bar_guard)
+                .keyboard(keyboard_enabled)
+                .icons(false)
+                .compact(true)
+                .show(ui);
+        });
+    }
     frame::take_output(ui.ctx())
         .fired
         .into_iter()
@@ -572,6 +586,119 @@ mod tests {
         assert_eq!(
             harness.state().cmds.last(),
             Some(&MenuAction::Command("help.about.show"))
+        );
+    }
+
+    fn fills_in(shapes: &[egui::epaint::ClippedShape], row: egui::Rect) -> Vec<egui::Color32> {
+        let mut out = Vec::new();
+        fn collect(shape: &egui::Shape, row: egui::Rect, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill.a() > 0
+                        && row.expand(1.0).contains_rect(rect.rect)
+                        && rect.rect.height() > row.height() * 0.5
+                        && rect.rect.width() > row.width() * 0.5 =>
+                {
+                    out.push(rect.fill);
+                }
+                egui::Shape::Vec(inner) => {
+                    for s in inner {
+                        collect(s, row, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in shapes {
+            collect(&clipped.shape, row, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn test_recent_ble_submenu_paints_hover_highlight() {
+        struct State {
+            ui_state: MenuBarViewState,
+            cmds: Vec<MenuAction>,
+        }
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::install_craft_runtime(ctx);
+                let tm = luracs_core::theme::ThemeManager::in_memory(None);
+                crate::theme_egui::apply_appearance(
+                    ctx,
+                    tm.current(),
+                    crate::theme_egui::CraftAppearance::default(),
+                    14.0,
+                );
+            })
+            .with_size(egui::vec2(900.0, 400.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let actions = draw_menus(ui, &st.ui_state);
+                    st.cmds.extend(actions);
+                },
+                State {
+                    ui_state: MenuBarViewState {
+                        recent_connections: vec![
+                            "RadiaCode-103#RC-103-011143".into(),
+                            "RadiaCode-110#RC-110-005340".into(),
+                        ],
+                        availability: AvailabilityContext {
+                            has_spectrum: true,
+                            has_detector: true,
+                            si_mode: false,
+                        },
+                        ..Default::default()
+                    },
+                    cmds: Vec::new(),
+                },
+            );
+        harness.run();
+
+        harness.get_by_label("Devices").click();
+        harness.run_steps(2);
+
+        let usb_rect = harness.get_by_label("Connect USB").rect();
+        harness.hover_at(usb_rect.center());
+        harness.step();
+        let usb_fills = fills_in(&harness.output().shapes, usb_rect);
+
+        let retry_rect = harness.get_by_label("Retry Last Connection").rect();
+        harness.hover_at(retry_rect.center());
+        harness.run_steps(5);
+
+        let rc103_rect = harness.get_by_label("RadiaCode-103#RC-103-011143").rect();
+        let rc110_rect = harness.get_by_label("RadiaCode-110#RC-110-005340").rect();
+
+        harness.hover_at(rc103_rect.center());
+        harness.step();
+        let sub_shapes = harness.output().shapes.clone();
+        let rc103_fills = fills_in(&sub_shapes, rc103_rect);
+        let rc110_fills = fills_in(&sub_shapes, rc110_rect);
+
+        assert!(
+            !usb_fills.is_empty(),
+            "top-level menu item 'Connect USB' must paint a hover highlight"
+        );
+        assert!(
+            !rc103_fills.is_empty(),
+            "hovered recent BT item must paint a hover highlight (usb={usb_fills:?}, rc103={rc103_fills:?})"
+        );
+        assert!(
+            rc110_fills.is_empty(),
+            "unhovered sibling recent BT item must not paint a hover highlight, got fills={rc110_fills:?}"
+        );
+
+        harness
+            .get_by_label("RadiaCode-103#RC-103-011143")
+            .click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().cmds.last(),
+            Some(&MenuAction::RetryBluetooth(
+                "RadiaCode-103#RC-103-011143".into()
+            ))
         );
     }
 }
