@@ -365,7 +365,7 @@ impl CalibrationWindow {
                 *do_get_instr = true;
             }
             if Button::new("Calculate")
-                .variant(Variant::PRIMARY)
+                .variant(Variant::look(Emphasis::Soft, Tone::Accent))
                 .show(ui)
                 .clicked()
             {

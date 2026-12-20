@@ -476,7 +476,10 @@ impl ResolutionWindow {
             .a11y_label("Instrument")
             .show(ui);
             if Button::new("Calculate")
-                .variant(Variant::PRIMARY)
+                .variant(Variant::look(
+                    craft_theme::variant::Emphasis::Soft,
+                    craft_theme::variant::Tone::Accent,
+                ))
                 .show(ui)
                 .clicked()
             {

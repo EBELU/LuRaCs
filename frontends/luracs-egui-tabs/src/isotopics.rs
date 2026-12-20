@@ -1114,26 +1114,35 @@ impl IsotopicsTab {
 
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         egui::Frame::new()
-            .fill(tokens.colors.surface.field)
-            .stroke(egui::Stroke::new(1.0, tokens.colors.line.border))
+            .fill(tokens.colors.surface.panel)
+            .stroke(egui::Stroke::new(
+                tokens.shape.stroke_width,
+                tokens.colors.line.border,
+            ))
             .corner_radius(egui::CornerRadius::same(
                 tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
             ))
             .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                egui::ScrollArea::vertical()
-                    .id_salt("isotopics_info_pane")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&self.cached_info_text).monospace(),
-                            )
-                            .wrap()
-                            .selectable(true),
-                        );
+                if self.selected_info.is_none() {
+                    ui.centered_and_justified(|ui| {
+                        ui.weak("Select a nuclide to inspect its emissions.");
                     });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("isotopics_info_pane")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&self.cached_info_text).monospace(),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
+                }
             });
     }
 
@@ -1233,7 +1242,10 @@ impl IsotopicsTab {
             );
         }
 
-        ui.add_space(6.0);
+        let gap_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .size
+            .gap_sm;
+        ui.add_space(gap_sm);
         egui::ScrollArea::vertical()
             .id_salt("isotopics_nuclide_list")
             .auto_shrink([false, false])
@@ -1254,8 +1266,9 @@ impl IsotopicsTab {
         active_tab_spectrum: Option<&str>,
         ui: &mut egui::Ui,
     ) {
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         if Button::new("Auto Set Emissions")
-            .variant(Variant::PRIMARY)
+            .variant(Variant::SECONDARY)
             .show(ui)
             .clicked()
         {
@@ -1263,8 +1276,8 @@ impl IsotopicsTab {
                 .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
         }
 
-        ui.add_space(6.0);
-        if Button::new("Search peaks")
+        ui.add_space(tokens.size.gap_sm);
+        if Button::new("Search Peaks")
             .variant(Variant::PRIMARY)
             .show(ui)
             .clicked()
@@ -1272,7 +1285,7 @@ impl IsotopicsTab {
             self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
         }
 
-        ui.add_space(10.0);
+        ui.add_space(tokens.size.gap_md);
         ui.label("Spectrum");
         let names: Vec<(String, String)> = spectrum_manager
             .spectrum_registry
@@ -2047,7 +2060,7 @@ mod tests {
         assert!(harness.query_by_label("Sensitivity (σ)").is_some());
 
         // Search peaks: auto multi-scale by default, one batched add-and-fit.
-        harness.get_by_label("Search peaks").click();
+        harness.get_by_label("Search Peaks").click();
         harness.run();
         assert!(harness.state().0.debug.peaks.is_some());
         assert!(
@@ -2083,7 +2096,7 @@ mod tests {
         // Manual window override switches the debug view back to derivatives.
         harness.state_mut().0.manual_window_enabled = true;
         harness.state_mut().0.search_window_length = 11;
-        harness.get_by_label("Search peaks").click();
+        harness.get_by_label("Search Peaks").click();
         harness.run();
         assert!(
             harness

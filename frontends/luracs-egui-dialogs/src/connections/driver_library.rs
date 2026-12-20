@@ -93,7 +93,7 @@ impl DriverLibraryDialog {
         let modal_open = self.has_open_modal();
         ui.add_enabled_ui(!modal_open, |ui| {
             if self.drivers.is_empty() {
-                ui.label("No third-party drivers installed.");
+                ui.weak("No third-party drivers installed.");
             } else {
                 for (idx, path) in self.drivers.iter().enumerate() {
                     let name = path

@@ -215,7 +215,7 @@ impl BluetoothWindow {
                 ui.label("Finishing scan...");
             }
         } else if self.devices.is_empty() {
-            ui.label("No Bluetooth devices found.");
+            ui.weak("No Bluetooth devices found.");
         } else {
             for (idx, dev) in self.devices.iter().enumerate() {
                 let prefix = if dev.is_priority { "☢ " } else { "" };

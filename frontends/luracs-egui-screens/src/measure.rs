@@ -901,26 +901,37 @@ impl MeasureScreen {
                 pending_detector_change = Some(chosen);
             }
 
-            let mut snap = self
+            let snap = self
                 .statuses
                 .get(&self.selected_detector)
                 .cloned()
                 .unwrap_or_default();
 
-            ui.label("Battery:");
-            TextField::new("Battery", Bind::bound(&mut snap.battery))
-                .read_only(true)
-                .width_chars(8)
+            let state_tone = match snap.state.as_str() {
+                "Connected" => Tone::Good,
+                "Connecting" | "Stopping" => Tone::Warn,
+                "ConnectionFailed" | "ConnectionLost" | "Error" => Tone::Bad,
+                _ => Tone::Neutral,
+            };
+            fn display_val(v: &str) -> String {
+                if v.is_empty() {
+                    "—".to_owned()
+                } else {
+                    v.to_owned()
+                }
+            }
+
+            ui.weak("Battery");
+            craft_ui_widgets::display::Badge::new(display_val(&snap.battery))
+                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
                 .show(ui);
-            ui.label("Status:");
-            TextField::new("Status", Bind::bound(&mut snap.state))
-                .read_only(true)
-                .width_chars(12)
+            ui.weak("Status");
+            craft_ui_widgets::display::Badge::new(display_val(&snap.state))
+                .variant(Variant::look(Emphasis::Soft, state_tone))
                 .show(ui);
-            ui.label("Connection:");
-            TextField::new("Connection", Bind::bound(&mut snap.connection))
-                .read_only(true)
-                .width_chars(10)
+            ui.weak("Connection");
+            craft_ui_widgets::display::Badge::new(display_val(&snap.connection))
+                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
                 .show(ui);
         });
         pending_detector_change
@@ -974,7 +985,7 @@ impl MeasureScreen {
                 .show(ui);
 
             if Button::new("Confirm Time")
-                .variant(Variant::PRIMARY)
+                .variant(Variant::SECONDARY)
                 .show(ui)
                 .clicked()
             {
@@ -1200,8 +1211,9 @@ impl ReportFormDialog {
         submitted
     }
     fn render_body(&mut self, ui: &mut egui::Ui) {
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         ui.heading("Enter additional report information");
-        ui.add_space(6.0);
+        ui.add_space(tokens.size.gap_sm);
 
         form_grid(ui, "report_form_grid", 2, |ui| {
             ui.label("Name:");
@@ -1284,9 +1296,10 @@ impl ReportFormDialog {
 
         self.render_body(ui);
 
-        ui.add_space(10.0);
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        ui.add_space(tokens.size.gap_md);
         craft_ui_widgets::display::Divider::horizontal().show(ui);
-        ui.add_space(6.0);
+        ui.add_space(tokens.size.gap_sm);
 
         ui.horizontal(|ui| {
             if Button::new("Cancel")

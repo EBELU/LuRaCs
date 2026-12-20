@@ -541,8 +541,17 @@ impl SettingsDialog {
             let explained = craft_theme::explain(theme_def, appearance, None);
 
             ui.add_space(tokens.size.gap_sm);
-            egui::Frame::group(ui.style())
-                .fill(tokens.colors.surface.darker)
+            let control_cr = egui::CornerRadius::same(
+                tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
+            );
+            egui::Frame::NONE
+                .fill(tokens.colors.surface.panel)
+                .stroke(egui::Stroke::new(
+                    tokens.shape.stroke_width,
+                    tokens.colors.line.border,
+                ))
+                .corner_radius(control_cr)
+                .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                 .show(ui, |ui| {
                     ui.set_min_height(260.0);
                     ui.set_max_height(320.0);

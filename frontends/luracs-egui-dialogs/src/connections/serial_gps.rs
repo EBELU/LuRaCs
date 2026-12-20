@@ -145,7 +145,7 @@ impl SerialGpsWindow {
         ui.label("Detected Ports:");
 
         if self.ports.is_empty() {
-            ui.label("No serial ports detected.");
+            ui.weak("No serial ports detected.");
         } else {
             for entry in &self.ports {
                 let label = format!("{} ({})", entry.port_name, entry.description);

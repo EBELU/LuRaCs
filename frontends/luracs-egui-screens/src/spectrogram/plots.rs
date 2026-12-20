@@ -39,14 +39,24 @@ impl SpectrogramScreen {
         }
 
         let Some(name) = &self.selected_spectrogram else {
+            let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
             ui.centered_and_justified(|ui| {
-                ui.label("No spectrogram selected — use Start New or Load");
+                ui.vertical_centered(|ui| {
+                    ui.add_space((ui.available_height() * 0.35).max(8.0));
+                    ui.label(
+                        egui::RichText::new("No spectrogram selected")
+                            .strong()
+                            .color(tokens.colors.text.primary),
+                    );
+                    ui.add_space(tokens.size.gap_xs);
+                    ui.weak("Use Start New or Load in the sidebar to begin.");
+                });
             });
             return;
         };
         let Some(p) = spectrogram_data.get(name) else {
             ui.centered_and_justified(|ui| {
-                ui.label("Waiting for data…");
+                ui.weak("Waiting for spectrogram data…");
             });
             return;
         };

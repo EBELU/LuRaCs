@@ -1202,7 +1202,7 @@ impl EfficiencyWindow {
         let mut do_calc = false;
         ui.horizontal(|ui| {
             if Button::new("Calculate")
-                .variant(Variant::PRIMARY)
+                .variant(Variant::look(Emphasis::Soft, Tone::Accent))
                 .show(ui)
                 .clicked()
             {

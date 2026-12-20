@@ -190,7 +190,7 @@ impl UsbWindow {
         if self.scanning {
             ui.label("Scanning USB bus...");
         } else if self.devices.is_empty() {
-            ui.label("No USB devices found.");
+            ui.weak("No USB devices found.");
         } else {
             for (idx, dev) in self.devices.iter().enumerate() {
                 let prefix = if dev.is_priority { "☢ " } else { "" };
