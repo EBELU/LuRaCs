@@ -1965,6 +1965,141 @@ fn workbench_user_preset_persistence_corrupt_recovery_and_factory_reset() {
     }
 }
 
+#[test]
+fn survey_preset_under_capsule_theme_does_not_clip_map_status_or_spectrogram_sidebar() {
+    use craft_theme::{RadiusSeed, ShapeSeed};
+    use eframe::App as _;
+
+    fn visit_shapes(
+        shape: &egui::Shape,
+        clip: egui::Rect,
+        texts: &mut Vec<(String, egui::Rect, egui::Rect)>,
+        rects: &mut Vec<(egui::Rect, egui::Rect)>,
+    ) {
+        match shape {
+            egui::Shape::Vec(children) => {
+                for c in children {
+                    visit_shapes(c, clip, texts, rects);
+                }
+            }
+            egui::Shape::Rect(rs) => {
+                rects.push((rs.rect, clip));
+            }
+            egui::Shape::Text(ts) => {
+                texts.push((
+                    ts.galley.text().to_owned(),
+                    ts.galley.rect.translate(ts.pos.to_vec2()),
+                    clip,
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    let tmp = TempDirGuard::new("survey_capsule_clip");
+    let mut capsule_mocha = luracs_core::theme::catppuccin_mocha();
+    capsule_mocha.shape = Some(ShapeSeed {
+        radius: Some(RadiusSeed {
+            button: Some(999.0),
+            pill: Some(999.0),
+            ..Default::default()
+        }),
+        radius_offset: None,
+        edge: None,
+        knob: None,
+        wells: None,
+    });
+
+    for size in [egui::vec2(1024.0, 575.0), egui::vec2(1280.0, 800.0)] {
+        let mut app = make_headless_app(tmp.path(), None);
+        assert!(app.gui.workbench.select_preset("survey"));
+
+        let ctx = egui::Context::default();
+        luracs_egui::app::install_craft_runtime(&ctx);
+        ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+        apply_appearance(
+            &ctx,
+            &capsule_mocha,
+            CraftAppearance {
+                scheme: Scheme::Quiet,
+                brightness: None,
+                density: Density::Comfortable,
+            },
+            14.0,
+        );
+
+        let mut shapes = Vec::new();
+        for frame_idx in 0..3 {
+            let mut raw_input = egui::RawInput {
+                time: Some(f64::from(frame_idx) * 0.016),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            app.raw_input_hook(&ctx, &mut raw_input);
+            let mut out = ctx.run_ui(raw_input, |ui| {
+                app.render_ui(ui);
+            });
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+
+        let map_rect = *app
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Map)
+            .expect("Map panel rendered in survey preset");
+        let sg_rect = *app
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Spectrogram)
+            .expect("Spectrogram panel rendered in survey preset");
+
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        for clipped in &shapes {
+            visit_shapes(&clipped.shape, clipped.clip_rect, &mut texts, &mut rects);
+        }
+
+        // 1. Map "GPS: Disconnected" must be inset from the Map panel's left border and unclipped.
+        let (_, gps_rect, gps_clip) = texts
+            .iter()
+            .find(|(t, _, _)| t == "GPS: Disconnected")
+            .unwrap_or_else(|| panic!("missing 'GPS: Disconnected' at {size:?}"));
+        assert!(
+            gps_rect.left() >= map_rect.left() + 4.0,
+            "at {size:?}, 'GPS: Disconnected' ({gps_rect:?}) touches/clips left edge of Map panel ({map_rect:?})"
+        );
+        assert!(
+            gps_rect.left() >= gps_clip.left() - 0.5 && gps_rect.right() <= gps_clip.right() + 0.5,
+            "at {size:?}, 'GPS: Disconnected' ({gps_rect:?}) clipped by {gps_clip:?}"
+        );
+
+        // 2. Spectrogram sidebar controls must render without horizontal clipping or elision.
+        let sg_sidebar_right = app.gui.spectrogram_screen.last_waterfall_rect.left();
+        assert!(
+            texts
+                .iter()
+                .any(|(t, r, _)| t.trim() == "Load" && r.center().x > sg_rect.left()),
+            "at {size:?}, Spectrogram 'Load' button must not be elided"
+        );
+        for (r, clip) in &rects {
+            if r.left() >= sg_rect.left()
+                && r.left() < sg_sidebar_right - 4.0
+                && r.width() < (sg_sidebar_right - sg_rect.left())
+                && r.width() >= 20.0
+                && r.height() <= 200.0
+            {
+                let over_r = r.right() - clip.right();
+                let over_l = clip.left() - r.left();
+                assert!(
+                    over_r <= 0.5 && over_l <= 0.5,
+                    "at {size:?}, Spectrogram sidebar control rect ({r:?}) sliced horizontally by clip_rect ({clip:?}) (over_l={over_l:.1}, over_r={over_r:.1})"
+                );
+            }
+        }
+    }
+}
+
 impl TempDirGuard {
     fn new(name: &str) -> Self {
         let dir =

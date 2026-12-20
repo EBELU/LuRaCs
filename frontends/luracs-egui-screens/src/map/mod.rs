@@ -562,110 +562,126 @@ impl MapScreen {
 
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let metrics = UiMetrics::from_ui(ui);
-        ui.add_space(tokens.size.gap_xs);
-        toolbar(ui, |ui| {
-            ui.add_space(tokens.size.gap_xs);
-            let menu_id = ui.scope_id().with("map_options_menu_open");
-            let mut menu_open = ui.data_mut(|d| d.get_temp::<bool>(menu_id).unwrap_or(false));
-            let anchor = Button::new("Map Options")
-                .variant(Variant::SECONDARY)
-                .show(ui);
-            if anchor.clicked() {
-                menu_open = !menu_open;
-            }
-            if menu_open {
-                let mut ran = false;
-                craft_ui_widgets::popover::Popover::new("Map Options", Bind::bound(&mut menu_open))
-                    .opened_by(&anchor.response)
-                    .show(ui, |ui, _| {
-                        craft_ui_widgets::menu::Menu::inline("Map Options").show(ui, |ui, _| {
-                            if craft_ui_widgets::menu::MenuItem::new("Load Offline Map (.pmtiles)")
-                                .show(ui)
-                                .ran
-                            {
-                                action_load_offline = true;
-                                ran = true;
-                            }
-                            if craft_ui_widgets::menu::MenuItem::new("Load Online Map")
-                                .show(ui)
-                                .ran
-                            {
-                                action_load_online = true;
-                                ran = true;
-                            }
-                            craft_ui_widgets::display::Divider::horizontal().show(ui);
-                            if craft_ui_widgets::menu::MenuItem::new("Import Simple Track")
-                                .show(ui)
-                                .ran
-                            {
-                                action_import_track = true;
-                                ran = true;
-                            }
-                            if craft_ui_widgets::menu::MenuItem::new("To .geojson")
-                                .show(ui)
-                                .ran
-                            {
-                                action_export_geojson = true;
-                                ran = true;
-                            }
-                            craft_ui_widgets::display::Divider::horizontal().show(ui);
-                            for layer in MapFieldLayer::ALL {
-                                let label = if self.field_layer == layer {
-                                    format!("✓ {}", layer.label())
-                                } else {
-                                    layer.label().to_owned()
-                                };
-                                if craft_ui_widgets::menu::MenuItem::new(label).show(ui).ran {
-                                    self.set_field_layer(layer);
-                                    ran = true;
-                                }
-                            }
+        let pad_x = tokens.size.pad_sm as i8;
+        let pad_y = tokens.size.gap_xs as i8;
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(pad_x, pad_y))
+            .show(ui, |ui| {
+                toolbar(ui, |ui| {
+                    let menu_id = ui.scope_id().with("map_options_menu_open");
+                    let mut menu_open =
+                        ui.data_mut(|d| d.get_temp::<bool>(menu_id).unwrap_or(false));
+                    let anchor = Button::new("Map Options")
+                        .variant(Variant::SECONDARY)
+                        .show(ui);
+                    if anchor.clicked() {
+                        menu_open = !menu_open;
+                    }
+                    if menu_open {
+                        let mut ran = false;
+                        craft_ui_widgets::popover::Popover::new(
+                            "Map Options",
+                            Bind::bound(&mut menu_open),
+                        )
+                        .opened_by(&anchor.response)
+                        .show(ui, |ui, _| {
+                            craft_ui_widgets::menu::Menu::inline("Map Options").show(
+                                ui,
+                                |ui, _| {
+                                    if craft_ui_widgets::menu::MenuItem::new(
+                                        "Load Offline Map (.pmtiles)",
+                                    )
+                                    .show(ui)
+                                    .ran
+                                    {
+                                        action_load_offline = true;
+                                        ran = true;
+                                    }
+                                    if craft_ui_widgets::menu::MenuItem::new("Load Online Map")
+                                        .show(ui)
+                                        .ran
+                                    {
+                                        action_load_online = true;
+                                        ran = true;
+                                    }
+                                    craft_ui_widgets::display::Divider::horizontal().show(ui);
+                                    if craft_ui_widgets::menu::MenuItem::new("Import Simple Track")
+                                        .show(ui)
+                                        .ran
+                                    {
+                                        action_import_track = true;
+                                        ran = true;
+                                    }
+                                    if craft_ui_widgets::menu::MenuItem::new("To .geojson")
+                                        .show(ui)
+                                        .ran
+                                    {
+                                        action_export_geojson = true;
+                                        ran = true;
+                                    }
+                                    craft_ui_widgets::display::Divider::horizontal().show(ui);
+                                    for layer in MapFieldLayer::ALL {
+                                        let label = if self.field_layer == layer {
+                                            format!("✓ {}", layer.label())
+                                        } else {
+                                            layer.label().to_owned()
+                                        };
+                                        if craft_ui_widgets::menu::MenuItem::new(label)
+                                            .show(ui)
+                                            .ran
+                                        {
+                                            self.set_field_layer(layer);
+                                            ran = true;
+                                        }
+                                    }
+                                },
+                            );
                         });
-                    });
-                if ran {
-                    menu_open = false;
-                }
-            }
-            ui.data_mut(|d| d.insert_temp(menu_id, menu_open));
+                        if ran {
+                            menu_open = false;
+                        }
+                    }
+                    ui.data_mut(|d| d.insert_temp(menu_id, menu_open));
 
-            let (lon_str, lat_str) = self.hover_lat_lon.map_or_else(
-                || ("---".to_string(), "---".to_string()),
-                |(lat, lon)| (format!("{lon:.6}"), format!("{lat:.6}")),
-            );
-            ui.label(format!(
-                "Longitude: {lon_str}   Latitude: {lat_str}   Loaded Map: {}",
-                self.loaded_map_name
-            ));
+                    let (lon_str, lat_str) = self.hover_lat_lon.map_or_else(
+                        || ("---".to_string(), "---".to_string()),
+                        |(lat, lon)| (format!("{lon:.6}"), format!("{lat:.6}")),
+                    );
+                    ui.label(format!(
+                        "Longitude: {lon_str}   Latitude: {lat_str}   Loaded Map: {}",
+                        self.loaded_map_name
+                    ));
 
-            let prev_track = self.selected_track.clone();
-            luracs_egui_kit::widgets::CraftSelect::pairs(
-                "map_track_combo",
-                &mut self.selected_track,
-                self.track_names.iter().map(|name| (name.clone(), name.as_str())),
-            )
-            .a11y_label("Track")
-            .unlisted_label("(no track)")
-            .width(metrics.clamp_em(11.0, 130.0, 180.0))
-            .show(ui);
-            if self.selected_track != prev_track {
-                self.recompute_auto_levels();
-            }
+                    let prev_track = self.selected_track.clone();
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
+                        "map_track_combo",
+                        &mut self.selected_track,
+                        self.track_names.iter().map(|name| (name.clone(), name.as_str())),
+                    )
+                    .a11y_label("Track")
+                    .unlisted_label("(no track)")
+                    .width(metrics.clamp_em(11.0, 130.0, 180.0))
+                    .show(ui);
+                    if self.selected_track != prev_track {
+                        self.recompute_auto_levels();
+                    }
 
-            let prev_key = self.selected_data_key.clone();
-            luracs_egui_kit::widgets::CraftSelect::pairs(
-                "map_data_kind_combo",
-                &mut self.selected_data_key,
-                self.data_kinds
-                    .iter()
-                    .map(|(label, key)| (key.clone(), label.as_str())),
-            )
-            .a11y_label("Data Kind")
-            .unlisted_label("Count Rate [/s]")
-            .show(ui);
-            if self.selected_data_key != prev_key {
-                self.recompute_auto_levels();
-            }
-        });
+                    let prev_key = self.selected_data_key.clone();
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
+                        "map_data_kind_combo",
+                        &mut self.selected_data_key,
+                        self.data_kinds
+                            .iter()
+                            .map(|(label, key)| (key.clone(), label.as_str())),
+                    )
+                    .a11y_label("Data Kind")
+                    .unlisted_label("Count Rate [/s]")
+                    .show(ui);
+                    if self.selected_data_key != prev_key {
+                        self.recompute_auto_levels();
+                    }
+                });
+            });
 
         craft_ui_widgets::display::Divider::horizontal().show(ui);
 
@@ -742,45 +758,59 @@ impl MapScreen {
                     .show(ui);
             })
             .pane(SizeSpec::Fixed(status_h), ScrollMode::None, |ui| {
-                if let Some(attr) = tile_attribution
-                    && !attr.text.is_empty()
-                {
-                    Split::horizontal("map_status_bar")
-                        .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
-                            ui.add(egui::Label::new(&gps_text).truncate());
-                        })
-                        .pane(
-                            SizeSpec::Fraction {
-                                ratio: 0.4,
-                                min: 100.0,
-                                max: Some(360.0),
-                            },
-                            ScrollMode::None,
-                            |ui| {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if attr.url.is_empty() {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(attr.text).small(),
-                                                )
-                                                .truncate(),
-                                            );
-                                        } else {
-                                            ui.hyperlink_to(
-                                                egui::RichText::new(attr.text).small(),
-                                                attr.url,
-                                            );
-                                        }
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(pad_x, 0))
+                    .show(ui, |ui| {
+                        if let Some(attr) = tile_attribution
+                            && !attr.text.is_empty()
+                        {
+                            Split::horizontal("map_status_bar")
+                                .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(egui::Label::new(&gps_text).truncate());
+                                        },
+                                    );
+                                })
+                                .pane(
+                                    SizeSpec::Fraction {
+                                        ratio: 0.4,
+                                        min: 100.0,
+                                        max: Some(360.0),
                                     },
-                                );
-                            },
-                        )
-                        .show(ui);
-                } else {
-                    ui.add(egui::Label::new(&gps_text).truncate());
-                }
+                                    ScrollMode::None,
+                                    |ui| {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if attr.url.is_empty() {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(attr.text).small(),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                } else {
+                                                    ui.hyperlink_to(
+                                                        egui::RichText::new(attr.text).small(),
+                                                        attr.url,
+                                                    );
+                                                }
+                                            },
+                                        );
+                                    },
+                                )
+                                .show(ui);
+                        } else {
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(egui::Label::new(&gps_text).truncate());
+                                },
+                            );
+                        }
+                    });
             })
             .show(ui);
 

@@ -360,3 +360,90 @@ fn test_map_screen_gps_overlay_works_without_tiles_and_status_states() {
     harness.state_mut().on_gps_connection(false);
     assert!(harness.state().live_gps_trail.is_empty());
 }
+
+#[test]
+fn test_map_screen_toolbar_and_gps_status_have_horizontal_inset_in_zero_margin_panel() {
+    use craft_ui_contract::runtime::frame::{FrameInput, set_input, take_output};
+    use luracs_egui_kit::theme_egui::{
+        CraftAppearance, Density, Scheme, apply_appearance, craft_root_env,
+    };
+
+    let size = egui::vec2(620.0, 500.0);
+    let ctx = egui::Context::default();
+    luracs_egui_kit::install_craft_runtime(&ctx);
+    ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+    apply_appearance(
+        &ctx,
+        &luracs_core::theme::catppuccin_mocha(),
+        CraftAppearance {
+            scheme: Scheme::Quiet,
+            brightness: None,
+            density: Density::Comfortable,
+        },
+        14.0,
+    );
+
+    let mut ms = MapScreen::new();
+    let mut shapes = Vec::new();
+    for frame_idx in 0..2 {
+        drop(take_output(&ctx));
+        set_input(&ctx, FrameInput::new(craft_root_env(&ctx)));
+        let raw_input = egui::RawInput {
+            time: Some(f64::from(frame_idx) * 0.016),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            // Match `WorkbenchTabViewer::body` which gives `PanelId::Map` `egui::Margin::ZERO`.
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let _ = ms.render_screen(ui, 200);
+                });
+        });
+        out.textures_delta.clear();
+        shapes = out.shapes;
+    }
+
+    let mut text_rects: Vec<(String, egui::Rect)> = Vec::new();
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Vec(children) => {
+                for c in children {
+                    collect_texts(c, out);
+                }
+            }
+            egui::Shape::Text(ts) => {
+                out.push((
+                    ts.galley.text().to_owned(),
+                    ts.galley.rect.translate(ts.pos.to_vec2()),
+                ));
+            }
+            _ => {}
+        }
+    }
+    for clipped in &shapes {
+        collect_texts(&clipped.shape, &mut text_rects);
+    }
+
+    let (_, gps_rect) = text_rects
+        .iter()
+        .find(|(t, _)| t == "GPS: Disconnected")
+        .expect("painted 'GPS: Disconnected' text galley");
+    assert!(
+        gps_rect.left() >= 4.0,
+        "'GPS: Disconnected' status label must be inset from the left panel border (>= 4px), got left={:.1}",
+        gps_rect.left()
+    );
+
+    let (_, map_opts_text_rect) = text_rects
+        .iter()
+        .find(|(t, _)| t == "Map Options")
+        .expect("painted 'Map Options' button label");
+    // Button text includes button padding; the outer button frame must still be >= 4px from x=0.
+    assert!(
+        map_opts_text_rect.left() >= 14.0,
+        "'Map Options' button must be inset from the left panel border, got text left={:.1}",
+        map_opts_text_rect.left()
+    );
+}

@@ -591,3 +591,165 @@ fn test_square_pixel_waterfall_padding_and_y_limits() {
     // Preserves Y center (300.0) when not pinned to top.
     assert!(f64::mul_add(z_lo + z_hi, 0.5, -300.0).abs() < 1e-9);
 }
+
+#[test]
+fn test_spectrogram_sidebar_controls_never_elide_or_clip_under_pill_themes_and_narrow_pane() {
+    use craft_theme::{RadiusSeed, ShapeSeed};
+    use craft_ui_contract::runtime::frame::{FrameInput, set_input, take_output};
+    use luracs_egui_kit::theme_egui::{
+        CraftAppearance, Density, Scheme, apply_appearance, craft_root_env,
+    };
+
+    fn collect_sidebar_painted_shapes(
+        shapes: &[egui::epaint::ClippedShape],
+        sidebar_right_bound: f32,
+        texts: &mut Vec<(String, egui::Rect, egui::Rect)>,
+        rects: &mut Vec<(egui::Rect, egui::Rect)>,
+    ) {
+        fn visit(
+            shape: &egui::Shape,
+            clip: egui::Rect,
+            sidebar_right_bound: f32,
+            texts: &mut Vec<(String, egui::Rect, egui::Rect)>,
+            rects: &mut Vec<(egui::Rect, egui::Rect)>,
+        ) {
+            match shape {
+                egui::Shape::Vec(children) => {
+                    for c in children {
+                        visit(c, clip, sidebar_right_bound, texts, rects);
+                    }
+                }
+                egui::Shape::Rect(rs) => {
+                    if rs.rect.left() < sidebar_right_bound && rs.rect.width() < sidebar_right_bound
+                    {
+                        rects.push((rs.rect, clip));
+                    }
+                }
+                egui::Shape::Text(ts) => {
+                    let r = ts.galley.rect.translate(ts.pos.to_vec2());
+                    if r.left() < sidebar_right_bound {
+                        texts.push((ts.galley.text().to_owned(), r, clip));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in shapes {
+            visit(
+                &clipped.shape,
+                clipped.clip_rect,
+                sidebar_right_bound,
+                texts,
+                rects,
+            );
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_sg_clip_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::create_dir_all(&dir));
+    let settings = make_test_settings(&dir);
+    let mgr = SpectrogramManager::new();
+    let data_map: HashMap<String, Arc<WrappedSpectrogramData>> = HashMap::new();
+    let devices: Vec<String> = vec!["Det1".into()];
+
+    let mut themes: Vec<craft_theme::ThemeDef> = craft_theme::builtins().to_vec();
+    let mut capsule_mocha = luracs_core::theme::catppuccin_mocha();
+    capsule_mocha.shape = Some(ShapeSeed {
+        radius: Some(RadiusSeed {
+            button: Some(999.0),
+            pill: Some(999.0),
+            ..Default::default()
+        }),
+        radius_offset: None,
+        edge: None,
+        knob: None,
+        wells: None,
+    });
+    themes.push(capsule_mocha);
+
+    for theme_def in &themes {
+        for &(label, size, require_unelided_load) in &[
+            ("survey_half", egui::vec2(620.0, 500.0), true),
+            ("narrow_pane", egui::vec2(480.0, 420.0), false),
+        ] {
+            let ctx = egui::Context::default();
+            luracs_egui_kit::install_craft_runtime(&ctx);
+            ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+            apply_appearance(
+                &ctx,
+                theme_def,
+                CraftAppearance {
+                    scheme: Scheme::Quiet,
+                    brightness: None,
+                    density: Density::Comfortable,
+                },
+                14.0,
+            );
+
+            let mut screen = SpectrogramScreen::new(None);
+            let mut last_shapes = Vec::new();
+            // Run 3 frames with active Craft FrameInput so capsule/pill theme + ScrollArea state apply.
+            for frame_idx in 0..3 {
+                drop(take_output(&ctx));
+                set_input(&ctx, FrameInput::new(craft_root_env(&ctx)));
+                let raw_input = egui::RawInput {
+                    time: Some(f64::from(frame_idx) * 0.016),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw_input, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            screen.render(ui, &mgr, &data_map, &settings, &devices);
+                        });
+                });
+                out.textures_delta.clear();
+                last_shapes = out.shapes;
+            }
+
+            let sidebar_limit = screen.last_waterfall_rect.left().max(260.0);
+            let mut texts = Vec::new();
+            let mut rects = Vec::new();
+            collect_sidebar_painted_shapes(&last_shapes, sidebar_limit, &mut texts, &mut rects);
+
+            if require_unelided_load {
+                assert!(
+                    texts.iter().any(|(t, _, _)| t.trim() == "Load"),
+                    "theme '{}' ({label}): 'Load' button text was elided instead of rendering 'Load'; painted texts: {:?}",
+                    theme_def.id,
+                    texts.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                );
+            }
+
+            for (text, r, clip) in &texts {
+                let over_r = r.right() - clip.right();
+                let over_l = clip.left() - r.left();
+                assert!(
+                    over_r <= 0.5 && over_l <= 0.5,
+                    "theme '{}' ({label}): sidebar text {:?} ({r:?}) clipped horizontally by clip_rect ({clip:?}) (over_l={over_l:.1}, over_r={over_r:.1})",
+                    theme_def.id,
+                    text
+                );
+            }
+
+            for (r, clip) in &rects {
+                // Skip full-pane background fills if any; check control frames (height <= 200).
+                if r.height() <= 200.0 && r.width() >= 20.0 {
+                    let over_r = r.right() - clip.right();
+                    let over_l = clip.left() - r.left();
+                    assert!(
+                        over_r <= 0.5 && over_l <= 0.5,
+                        "theme '{}' ({label}): sidebar control rect ({r:?}) sliced horizontally by clip_rect ({clip:?}) (over_l={over_l:.1}, over_r={over_r:.1})",
+                        theme_def.id,
+                    );
+                }
+            }
+        }
+    }
+
+    drop(std::fs::remove_dir_all(&dir));
+}

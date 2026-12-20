@@ -20,7 +20,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::text::TextField;
 use luracs_egui_kit::events::{DataLibraryTab, GuiAction, GuiActionQueue, SpectrogramCommand};
-use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
+use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics, toolbar};
 use luracs_egui_kit::widgets::apply_histogram_y_margins;
 use luracs_egui_kit::theme_egui::ResolvedPlotColorsExt;
 use eframe::egui;
@@ -502,7 +502,7 @@ impl SpectrogramScreen {
         }
 
         let metrics = UiMetrics::from_ui(ui);
-        let sidebar_w = metrics.clamp_em(16.5, 200.0, 280.0);
+        let sidebar_w = metrics.clamp_em(19.0, 248.0, 320.0);
         let lut_h = metrics.clamp_em(7.0, 96.0, 130.0);
         let auto_w = metrics.clamp_em(4.5, 58.0, 96.0);
         let time_sel_h = metrics.gap.y.mul_add(2.0, metrics.row_h);
@@ -513,9 +513,13 @@ impl SpectrogramScreen {
                 .resizable(true)
                 .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
                     let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+                    let pane_w = ui.max_rect().width();
+                    let pad = tokens.size.pad_sm as i8;
                     egui::Frame::NONE
-                        .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                        .inner_margin(egui::Margin::same(pad))
                         .show(ui, |ui| {
+                            let inner_w = f32::from(pad).mul_add(-2.0, pane_w).max(1.0);
+                            ui.set_max_width(inner_w);
                             let (screen, cmds) = &mut *state_cell.borrow_mut();
                             screen.render_controls(spectrogram_manager, cmds, devices, ui);
                             ui.add_space(tokens.size.gap_xs);
@@ -670,7 +674,7 @@ impl SpectrogramScreen {
         devices: &[String],
         ui: &mut egui::Ui,
     ) {
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             if Button::new("Start New")
                 .variant(Variant::PRIMARY)
                 .show(ui)
@@ -714,13 +718,13 @@ impl SpectrogramScreen {
         )
         .a11y_label("Spectrogram")
         .unlisted_label("(none)")
-        .width(ui.available_width().max(120.0))
+        .width(ui.max_rect().width().max(1.0))
         .show(ui);
 
         craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         // Stop / Resume / menu
-        ui.horizontal(|ui| {
+        toolbar(ui, |ui| {
             let is_paused = spectrogram_manager
                 .spectrogram_registry
                 .contains(&self.selected_spectrogram.clone().unwrap_or_default())
