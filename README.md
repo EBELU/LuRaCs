@@ -1,9 +1,14 @@
+![banner](docs/imgs/banner.png)
 # LuRaCs - *Lund University radiation computing suite*
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg) [![Docs: CC BY-SA 4.0](https://img.shields.io/badge/docs-CC_BY_SA_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-sa/4.0/) ![Rust](https://img.shields.io/badge/rust-edition_2024-orange.svg) ![egui](https://img.shields.io/badge/GUI-egui-green.svg) ![Tauri](https://img.shields.io/badge/Mobile-Tauri_v2_%2B_Svelte_5-blue.svg) ![MapLibre](https://img.shields.io/badge/MapLibre-GL_JS-blue.svg)
 
 Copyright (c) 2026 Erik Ewald
 
-LuRaCs is a free, open-source application designed for the measurement and analysis of nuclear radiation. While its functionality ranges from basic to advanced radiation analysis, its primary focus is on gamma spectrometry. Written in Rust with a shared core architecture, LuRaCs provides a native desktop GUI (`egui`), a headless CLI for remote operation, and a mobile Android application (`Tauri v2` + `Svelte 5`), designed with extensibility in mind to support a variety of detector systems.
+LuRaCs is a free, open-source application designed for the measurement and analysis of nuclear radiation with primary focus gamma spectroscopy. It provides tools for mobile gamma spectroscopy, post measurement analysis and detector characterisation. 
+
+As of version 2.0 and forward the code is written in Rust with a shared core architecture. The desktop features a native desktop GUI (`egui`), a headless CLI for remote operation. An experimental mobile Android application (`Tauri v2` + `Svelte 5`) is also being developed.
+
+More resources and compiled binaries can be downloaded from the Lund University website: https://lu.box.com/v/LuRaCs-Distribution
 
 - [LuRaCs - *Lund University radiation computing suite*](#luracs---lund-university-radiation-computing-suite)
   - [Features](#features)
@@ -15,13 +20,13 @@ LuRaCs is a free, open-source application designed for the measurement and analy
     - [Mobile App](#mobile-app)
     - [CLI](#cli)
     - [Implemented Detectors](#implemented-detectors)
-  - [Workspace Layout](#workspace-layout)
   - [Installation](#installation)
-    - [Desktop & CLI](#desktop--cli)
-    - [Mobile (Android)](#mobile-android)
+    - [Desktop \& CLI](#desktop--cli)
   - [Documentation](#documentation)
   - [Licence](#licence)
   - [Acknowledgements \& Affiliation](#acknowledgements--affiliation)
+    - [Citation](#citation)
+    - [Third-Party Libraries \& Data Attributions](#third-party-libraries--data-attributions)
 
 ## Features
 - Simultaneous measurements with multiple instruments
@@ -33,7 +38,6 @@ LuRaCs is a free, open-source application designed for the measurement and analy
 - Command line interface for remote control and automation
 - Time-series and spectrogram-based measurements
 - Area mapping using a USB-connected GPS device or phone GPS, with offline `.pmtiles` and online basemaps
-- Native Android mobile frontend with USB-OTG, BLE, and background foreground-service acquisition
 
 ### Spectrum View
 The spectrum view shows a count histogram retrieved from an instrument or loaded from a file. *Regions Of Interest* (ROI) can be defined in which a Gaussian peak can be fitted and the result from the fit used in analysis tools. Multiple spectra can be inspected in tabbed or combined overlay views, with background subtraction and linear/logarithmic scaling.
@@ -72,16 +76,6 @@ The software authors and integration contributors accept no responsibility for e
 - Ortec Detective X (NETWORK)
 - FLIR identiFINDER R400 (NETWORK)
 
-## Workspace Layout
-- `crates/luracs-domain` — Domain types (spectra, ROIs, nuclides, instruments, settings)
-- `crates/luracs-numerics` — Peak search, Gaussian/polynomial fitting, calibration, and ML-EM deconvolution
-- `crates/luracs-io` — File parsers/writers (`.n42`, `.spe`, `.xml`, `.csv`, `.xlsx`, `.geojson`, SQLite spectrograms)
-- `crates/luracs-clients` — Detector drivers, BLE/USB/TCP links, GPS, and mock devices
-- `crates/luracs-core` — Shared `AppCore` runtime, event dispatcher, managers, and file indexer
-- `frontends/luracs-egui` — Native desktop GUI (`egui` / `eframe`)
-- `frontends/luracs-headless` — Headless CLI / REPL frontend
-- `frontends/luracs-mobile` — Android / mobile frontend (`Tauri v2` + `Svelte 5` + Kotlin plugin)
-
 ## Installation
 
 ### Desktop & CLI
@@ -106,9 +100,6 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-### Mobile (Android)
-See [frontends/luracs-mobile/README.md](frontends/luracs-mobile/README.md) for Android SDK/NDK, JDK, and Node.js prerequisites and build commands (`./build-android.sh`, `./build-android.sh install`).
-
 ## Documentation
 LuRaCs user documentation can be found [here](resources/docs/documentation/Welcome.md) or under the *Help* / *Documentation* view in the open program.
 
@@ -120,12 +111,21 @@ The LuRaCs source code is licensed under the GPL-3.0 license (see [LICENSE](LICE
 The LuRaCs documentation and images are licensed under the CC BY-SA 4.0 license.
 
 ## Acknowledgements & Affiliation
+![logo](docs/imgs/Lu_logo.png)
 LuRaCs is developed and maintained by the Department of Medical Radiation Physics at Lund University, Sweden.
+
+### Citation
+If you use the software or resources from LuRaCs-Xe in your research or other shared work, please cite the published report:
+```text
+Bernfreed Ewald E, Axner M, Bernhardsson C. 
+Lund University radiation computing suite (LuRaCs): a gamma spectroscopy software. 
+Lund University, 2026. 1 s. (MA RADFYS; 01).
+```
 
 We thank the people who have worked on and contributed to this project.
   - Erik Ewald, M.Sc. - Software Lead
   - Christian Bernhardsson, Ph.D. - Project Supervisor
-  - Malte Axner - Contributor
+  - Malte Axner - Developer
   - Sigurður Emil Pálsson, Ph.D. - Software Tester
 
 ### Third-Party Libraries & Data Attributions

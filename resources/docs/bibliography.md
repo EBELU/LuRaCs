@@ -12,23 +12,13 @@
 - Jandel, M. et al. Decomposition of continuum γ-ray spectra using synthesized response matrix. Nuclear Instruments and Methods in Physics Research Section A: Accelerators, Spectrometers, Detectors and Associated Equipment 516, 172–183 (2004).
 
 ## Isotope data
-The isotope data used in this work are primarily sourced from publications by the *Laboratoire National Henri Becquerel (LNHB)*. The specific references consulted are listed below. Recommended decay and nuclear data are available through the LNHB Nuclear Data Table.
+The isotope data used in this work were acquired from the following sources:
+1. Decay Data Evaluation Project (DDEP). Table de Radionucléides. Laboratoire National Henri Becquerel (LNHB), CEA/LNE. Available at: https://www.lnhb.fr/Laraweb/ (accessed 30 November 2026).
 
-[Nuclear Data Table (LNHB)](http://www.lnhb.fr/home/nuclear-data/nuclear-data-table/)
+2. International Atomic Energy Agency (IAEA). Evaluated Nuclear Structure Data File (ENSDF). IAEA Nuclear Data Services, LiveChart of Nuclides. Available at: https://nds.iaea.org/relnsd/v1/data (accessed 30 November 2026).
 
-- Mougeot, X. et al. Evaluations of the decay data of ⁴⁰K, ⁴⁵Ti, ⁵⁶Co, ⁹⁹Tc, ¹⁷⁷Lu, ²¹²Pb and ²⁴²Am from the Decay Data Evaluation Project (DDEP)—2025. Metrologia 63, 019001 (2026).
-- Mougeot, X. et al. Evaluations of the decay data of ⁵⁷Co, ⁷⁶Br, ¹³³ᵐXe and ¹⁴²Pr from the Decay Data Evaluation Project (DDEP)—2017. Metrologia 62, 069001 (2025).
-- Mougeot, X. et al. Evaluations of the decay data of ¹³⁷ᵐBa, ¹³⁷Cs, ¹⁵¹Sm and ²²⁵Ac from the Decay Data Evaluation Project (DDEP)—2023. Metrologia 62, 029002 (2025).
-- Table de Radionucléides. (Commissariat à l’énergie atomique, Gif-sur-Yvette, 1999).
-- Table of radionuclides. Vol. 1: A=1 to 150. in (ed. Bé, M.-M.) (BIPM, Sèvres, 2004).
-- Table of radionuclides. Vol. 2: A=151 to 242. in (ed. Bé, M.-M.) (BIPM, Sèvres, 2004).
-- Table of radionuclides. Vol. 3: A=3 to 244. in (ed. Bé, M.-M.) (BIPM, Sèvres, 2006).
-- Table of radionuclides. Vol. 5: A=22 to 244. in (ed. Bé, M.-M.) (BIPM, Sèvres, 2010).
-- Table of radionuclides. Vol. 6: A=22 to 242. in (ed. Bé, M.-M.) (BIPM, Sèvres, 2011).
-- Table of radionuclides. Vol. 7: A=14 to 245. in (ed. Bé, M.-M.) (BIPM, Sèvres, 2013).
+3. Eckerman, K. F. & Endo, A. Nuclear Decay Data for Dosimetric Calculations. ICRP Publication 107, Ann. ICRP 38, 7–96 (2008). https://doi.org/10.1016/j.icrp.2008.10.004. Data files ICRP-07.* (build dated 16 June 2008).
 
-The following isotopes could not be sourced from LNHB and data was sourced from other sites.
+When data for the same nuclide were available from multiple sources, the sources were prioritised in the following order: DDEP, followed by ENSDF, and finally ICRP Publication 107.
 
-- Th-230: *Thorium-230 - isotopic data and properties. https://chemlin.org/isotope/thorium-230* and *Isotopes of thorium. Wikipedia (2026).*
-- Lu-176: *Lutetium-176 - isotopic data and properties. https://chemlin.org/isotope/lutetium-176*
-
+The data was collected from the `radionuclide-data` repository maintained by the OpenGATE collaboration (https://github.com/OpenGATE/radionuclide-data).
