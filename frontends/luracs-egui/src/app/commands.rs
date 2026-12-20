@@ -1,7 +1,7 @@
 //! Exhaustive `CommandRegistry` dispatch and UI action/ribbon/rail handlers for [`Gui`].
 
 use eframe::egui;
-use luracs_clients::DeviceCommand;
+use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::{AppCommand, AppCore};
 
@@ -143,9 +143,18 @@ fn dispatch_command_id(
         // Detector
         "detector.acquisition.start" => {
             if let Some((gui, _, core)) = target {
-                gui.acquiring_devices
-                    .extend(core.run_manager().list_devices());
-                gui.pending_commands.push(AppCommand::StartAcquisitionAll);
+                let active: Vec<String> = core
+                    .run_manager()
+                    .list_devices()
+                    .into_iter()
+                    .filter(|name| {
+                        core.run_manager().device_state(name) == Some(DeviceState::Connected)
+                    })
+                    .collect();
+                if !active.is_empty() {
+                    gui.acquiring_devices.extend(active);
+                    gui.pending_commands.push(AppCommand::StartAcquisitionAll);
+                }
             }
         }
         "detector.acquisition.stop" => {
@@ -826,15 +835,22 @@ impl Gui {
                 }
             }
             RibbonAction::ToggleAcquisition => {
-                let connected = core.run_manager().list_devices();
-                if connected.is_empty() {
-                    self.acquiring_devices.clear();
-                } else if !self.acquiring_devices.is_empty() {
+                let active: Vec<String> = core
+                    .run_manager()
+                    .list_devices()
+                    .into_iter()
+                    .filter(|name| {
+                        core.run_manager().device_state(name) == Some(DeviceState::Connected)
+                    })
+                    .collect();
+                if !self.acquiring_devices.is_empty() {
                     self.acquiring_devices.clear();
                     self.pending_commands.push(AppCommand::StopAcquisitionAll);
-                } else {
-                    self.acquiring_devices.extend(connected);
+                } else if !active.is_empty() {
+                    self.acquiring_devices.extend(active);
                     self.pending_commands.push(AppCommand::StartAcquisitionAll);
+                } else {
+                    self.acquiring_devices.clear();
                 }
             }
             RibbonAction::GpsStatusClicked => {

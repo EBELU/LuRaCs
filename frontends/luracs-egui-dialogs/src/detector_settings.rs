@@ -371,11 +371,15 @@ fn render_setting_row(
             ui.vertical(|ui| {
                 let em =
                     (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-                for (i, c) in coeffs.iter_mut().take(needed).enumerate() {
+                // NOTE: `SettingValue::CalibrationPoly` stores coefficients in canonical
+                // descending degree order `[a_degree, ..., a_1, a_0]`, while the UI displays
+                // `a0:` .. `a{degree}:` in ascending power order.
+                for power in 0..needed {
+                    let coeff_idx = degree - power;
                     ui.horizontal(|ui| {
-                        ui.label(format!("a{i}:"));
-                        luracs_egui_kit::widgets::NumberField::new(c)
-                            .id_salt(("det_setting_cal_poly", device_name, desc.id, i))
+                        ui.label(format!("a{power}:"));
+                        luracs_egui_kit::widgets::NumberField::new(&mut coeffs[coeff_idx])
+                            .id_salt(("det_setting_cal_poly", device_name, desc.id, power))
                             .speed(0.01)
                             .decimals(6)
                             .width(120.0 * em)
@@ -445,5 +449,92 @@ impl DeviceSettingsDraft {
                 *enabled = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    #[test]
+    fn calibration_poly_maps_a0_to_constant_offset_and_a2_to_quadratic_term() {
+        struct State {
+            desc: SettingDescriptor,
+            draft: DeviceSettingsDraft,
+            actions: GuiActionQueue,
+        }
+
+        let desc = SettingDescriptor {
+            id: "calibration_poly",
+            group: "Calibration",
+            label: "Energy Calibration",
+            kind: SettingKind::CalibrationPoly { degree: 2 },
+            // Canonical descending order: [a2, a1, a0] = [0.002, 3.1, -5.5]
+            default_value: SettingValue::CalibrationPoly(vec![0.002, 3.1, -5.5]),
+        };
+        let mut draft = DeviceSettingsDraft::default();
+        draft.values.insert(
+            "calibration_poly".into(),
+            SettingValue::CalibrationPoly(vec![0.002, 3.1, -5.5]),
+        );
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(500.0, 300.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Grid::new("cal_test_grid")
+                        .num_columns(3)
+                        .show(ui, |ui| {
+                            render_setting_row(
+                                ui,
+                                "RadiaCode-102",
+                                &st.desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                        });
+                },
+                State {
+                    desc,
+                    draft,
+                    actions: GuiActionQueue::default(),
+                },
+            );
+
+        harness.run();
+
+        // Check vertical Y order: `a0:` is top, `a1:` middle, `a2:` bottom.
+        // The input next to `a0:` (top row) must hold `-5.5` (`coeffs[2]`), and the input next
+        // to `a2:` (bottom row) must hold `0.002` (`coeffs[0]`).
+        let a0_y = harness.get_by_label("a0:").rect().center().y;
+        let a2_y = harness.get_by_label("a2:").rect().center().y;
+        assert!(a0_y < a2_y);
+
+        let inputs: Vec<_> = harness
+            .query_all_by_role(egui::accesskit::Role::SpinButton)
+            .collect();
+        assert_eq!(inputs.len(), 3, "expected 3 coefficient fields");
+        let top_input = inputs
+            .iter()
+            .min_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+            .unwrap();
+        let bottom_input = inputs
+            .iter()
+            .max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+            .unwrap();
+
+        let top_num = top_input.accesskit_node().numeric_value().unwrap();
+        let bottom_num = bottom_input.accesskit_node().numeric_value().unwrap();
+        assert!(
+            (top_num - (-5.5)).abs() < 1e-6,
+            "a0 (top input) must edit constant offset -5.5 (coeffs[2]), got {top_num}"
+        );
+        assert!(
+            (bottom_num - 0.002).abs() < 1e-6,
+            "a2 (bottom input) must edit quadratic term 0.002 (coeffs[0]), got {bottom_num}"
+        );
     }
 }

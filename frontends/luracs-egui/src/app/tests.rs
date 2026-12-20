@@ -1557,3 +1557,44 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn device_error_and_connection_lost_events_surface_error_toasts() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_app_device_error_toast_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+
+    app.gui.apply_core_events(
+        &app.core,
+        &[
+            AppEvent::Run(RunManagerEvent::DeviceError {
+                name: "RC-410".into(),
+                error: "BLE link lost".into(),
+            }),
+            AppEvent::Run(RunManagerEvent::DeviceStateUpdated {
+                name: "RC-410".into(),
+                state: DeviceState::ConnectionLost,
+            }),
+        ],
+    );
+
+    assert!(
+        app.gui.toasts.iter().any(|t| {
+            t.tone == ToastTone::Error && t.text.contains("RC-410") && t.text.contains("BLE link lost")
+        }),
+        "DeviceError event must push an Error toast visible to the user, got: {:?}",
+        app.gui.toasts
+    );
+    assert!(
+        app.gui.toasts.iter().any(|t| {
+            t.tone == ToastTone::Error && t.text.contains("RC-410") && t.text.contains("Connection lost")
+        }),
+        "DeviceState::ConnectionLost must push an Error toast, got: {:?}",
+        app.gui.toasts
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}

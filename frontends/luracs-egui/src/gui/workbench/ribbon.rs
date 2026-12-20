@@ -68,8 +68,12 @@ pub struct RibbonState {
 /// Live instrument telemetry displayed on the left side of the options bar.
 #[derive(Debug, Clone, Default)]
 pub struct RibbonTelemetry {
-    /// Sorted names of currently connected detectors.
+    /// Sorted names of currently tracked detectors.
     pub connected_devices: Vec<String>,
+    /// Optional explicit lifecycle state for each tracked detector (`(name, state)`).
+    ///
+    /// When empty, every entry in `connected_devices` is treated as [`luracs_clients::DeviceState::Connected`].
+    pub device_states: Vec<(String, luracs_clients::DeviceState)>,
     /// Latest finite count rate (`counts/s`) from the primary connected detector.
     pub cps: Option<f64>,
     /// Latest finite ambient dose equivalent rate (`uSv/h`) from the primary connected detector.
@@ -281,6 +285,82 @@ fn draw_workspace_switcher_button(
     };
     response = response.on_hover_text(tooltip);
     response
+}
+
+fn has_active_connected_device(telemetry: &RibbonTelemetry) -> bool {
+    if telemetry.device_states.is_empty() {
+        !telemetry.connected_devices.is_empty()
+    } else {
+        telemetry
+            .device_states
+            .iter()
+            .any(|(_, st)| *st == luracs_clients::DeviceState::Connected)
+    }
+}
+
+fn device_badge_tone(telemetry: &RibbonTelemetry) -> Option<Tone> {
+    use luracs_clients::DeviceState;
+
+    if telemetry.device_states.is_empty() {
+        return (!telemetry.connected_devices.is_empty()).then_some(Tone::Good);
+    }
+
+    let mut any_connected = false;
+    let mut any_bad = false;
+    let mut any_transitional = false;
+
+    for (_, state) in &telemetry.device_states {
+        match state {
+            DeviceState::Connected => any_connected = true,
+            DeviceState::ConnectionLost | DeviceState::ConnectionFailed | DeviceState::Error => {
+                any_bad = true;
+            }
+            DeviceState::Connecting | DeviceState::Stopping | DeviceState::Uninitialized => {
+                any_transitional = true;
+            }
+            DeviceState::Stopped => {}
+        }
+    }
+
+    if any_connected && any_bad {
+        Some(Tone::Warn)
+    } else if any_connected {
+        Some(Tone::Good)
+    } else if any_bad {
+        Some(Tone::Bad)
+    } else if any_transitional {
+        Some(Tone::Warn)
+    } else {
+        None
+    }
+}
+
+fn format_device_badge_with_states(
+    telemetry: &RibbonTelemetry,
+    compact: bool,
+) -> (String, String) {
+    if telemetry.device_states.is_empty() {
+        return format_device_badge(&telemetry.connected_devices, compact);
+    }
+    let names: Vec<String> = telemetry
+        .device_states
+        .iter()
+        .map(|(n, _)| n.clone())
+        .collect();
+    let (label, _) = format_device_badge(&names, compact);
+    if telemetry.device_states.is_empty() {
+        return (
+            label,
+            "No detectors connected — click to open Connections".to_owned(),
+        );
+    }
+    let summary = telemetry
+        .device_states
+        .iter()
+        .map(|(n, st)| format!("{n} ({st:?})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (label, format!("{summary} — click to open Connections"))
 }
 
 fn format_device_badge(devices: &[String], compact: bool) -> (String, String) {
@@ -600,10 +680,11 @@ pub fn render_options_bar(
         }
 
         // --- Left cluster: Live Instrument Telemetry & Acquisition controls ---
-        let has_devices = !telemetry.connected_devices.is_empty();
-        let (dev_label, dev_tip) = format_device_badge(&telemetry.connected_devices, compact);
-        let dev_resp = if has_devices {
-            render_status_pill(ui, &dev_label, None, Some(Tone::Good), true)
+        let has_active_device = has_active_connected_device(telemetry);
+        let badge_tone = device_badge_tone(telemetry);
+        let (dev_label, dev_tip) = format_device_badge_with_states(telemetry, compact);
+        let dev_resp = if let Some(tone) = badge_tone {
+            render_status_pill(ui, &dev_label, None, Some(tone), true)
         } else {
             render_status_pill(ui, &dev_label, Some(tokens.colors.text.disabled), None, true)
         };
@@ -611,8 +692,10 @@ pub fn render_options_bar(
             actions.push(RibbonAction::ToggleConnectionsHub);
         }
 
-        // Live CPS / μSv/h readout (when available)
-        if let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact) {
+        // Live CPS / μSv/h readout (only when at least one detector is actively Connected)
+        if has_active_device
+            && let Some((display_text, full_text)) = format_telemetry_readout(telemetry, compact)
+        {
             vertical_divider(ui, ctrl_h - 6.0);
             render_status_readout(ui, "", &display_text).on_hover_text(full_text);
         }
@@ -634,26 +717,29 @@ pub fn render_options_bar(
             actions.push(RibbonAction::GpsStatusClicked);
         }
 
-        // Start / Stop acquisition toggle (disabled with tooltip when no connected devices)
+        // Start / Stop acquisition toggle (disabled when no detector is actively Connected)
         vertical_divider(ui, ctrl_h - 6.0);
+        let can_toggle_acq = has_active_device || telemetry.acquiring;
         let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
         let acq_icon = if telemetry.acquiring {
             IconId::Stop
         } else {
             IconId::Play
         };
-        let acq_tooltip = if !has_devices {
-            "Connect a detector to start acquisition"
-        } else if telemetry.acquiring {
+        let acq_tooltip = if telemetry.acquiring {
             "Stop acquisition on all connected detectors"
-        } else {
+        } else if has_active_device {
             "Start acquisition on all connected detectors"
+        } else if badge_tone == Some(Tone::Bad) {
+            "Detector connection lost — reconnect to start acquisition"
+        } else {
+            "Connect a detector to start acquisition"
         };
         if IconButton::new(acq_icon)
             .label(acq_label)
-            .accent(has_devices && !telemetry.acquiring)
+            .accent(has_active_device && !telemetry.acquiring)
             .danger(telemetry.acquiring)
-            .enabled(has_devices)
+            .enabled(can_toggle_acq)
             .size(ctrl_h)
             .tooltip(acq_tooltip)
             .show(ui)
@@ -1186,6 +1272,7 @@ mod tests {
                         gps_connected: true,
                         latest_gps: None,
                         acquiring: false,
+                        ..Default::default()
                     },
                     actions: Vec::new(),
                 },
@@ -1355,6 +1442,7 @@ mod tests {
                             gps_connected: true,
                             latest_gps: None,
                             acquiring: false,
+                            ..Default::default()
                         },
                         actions: Vec::new(),
                         last_ribbon_rect: egui::Rect::NOTHING,
@@ -1507,6 +1595,7 @@ mod tests {
                         gps_connected: false,
                         latest_gps: None,
                         acquiring: false,
+                        ..Default::default()
                     },
                     actions: Vec::new(),
                     last_ribbon_rect: egui::Rect::NOTHING,
@@ -1730,6 +1819,74 @@ mod tests {
                 .actions
                 .contains(&RibbonAction::GpsStatusClicked),
             "clicking live GPS pill must emit RibbonAction::GpsStatusClicked"
+        );
+    }
+
+    #[test]
+    fn ribbon_connection_lost_disables_start_hides_stale_rates_and_uses_bad_tone() {
+        struct State {
+            store: LayoutStore,
+            ribbon_state: RibbonState,
+            telemetry: RibbonTelemetry,
+            actions: Vec<RibbonAction>,
+        }
+
+        let telemetry = RibbonTelemetry {
+            connected_devices: vec!["RadiaCode Zero#RC-410-000400".into()],
+            device_states: vec![(
+                "RadiaCode Zero#RC-410-000400".into(),
+                luracs_clients::DeviceState::ConnectionLost,
+            )],
+            cps: Some(1.0),
+            dose_rate_usv_h: Some(0.0),
+            gps_connected: false,
+            latest_gps: None,
+            acquiring: false,
+        };
+        assert_eq!(
+            device_badge_tone(&telemetry),
+            Some(Tone::Bad),
+            "ConnectionLost detector must render Tone::Bad (red dot) instead of Tone::Good (green dot)"
+        );
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(1280.0, 200.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let active_id = st.store.active_preset_id().to_owned();
+                    let active_locked = st.store.active_preset().locked;
+                    egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            st.actions.extend(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                active_locked,
+                                &st.telemetry,
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store: LayoutStore::default(),
+                    ribbon_state: RibbonState::default(),
+                    telemetry,
+                    actions: Vec::new(),
+                },
+            );
+
+        harness.run();
+        assert!(
+            harness.get_by_label("Start").accesskit_node().is_disabled(),
+            "Start button must be disabled when the only detector is ConnectionLost"
+        );
+        assert!(
+            harness.query_by_label("1.0 CPS · 0.00 μSv/h").is_none(),
+            "top ribbon must not display stale live rates when no detector is Connected"
         );
     }
 }

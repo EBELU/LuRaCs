@@ -202,18 +202,21 @@
                 </div>
               {:else if desc.kind.kind === 'calibrationPoly' && current.type === 'calibrationPoly'}
                 <div class="grid grid-cols-2 gap-2">
-                  {#each Array.from({ length: desc.kind.degree + 1 }, (_, idx) => idx) as idx (idx)}
+                  <!-- Rust CalibrationPoly stores descending [a_degree, ..., a_1, a_0]; render a_0..a_degree -->
+                  {#each Array.from({ length: desc.kind.degree + 1 }, (_, power) => power) as power (power)}
+                    {@const coeffIdx = desc.kind.degree - power}
                     <label class="space-y-1 text-[11px] text-[var(--text-muted)]">
-                      <span>a<sub>{idx}</sub></span>
+                      <span>a<sub>{power}</sub></span>
                       <input
                         type="number"
                         step="any"
-                        value={current.value[idx] ?? 0}
+                        value={current.value[coeffIdx] ?? 0}
                         oninput={(e) => {
                           const v = Number((e.currentTarget as HTMLInputElement).value);
+                          const needed = desc.kind.kind === 'calibrationPoly' ? desc.kind.degree + 1 : coeffIdx + 1;
                           const next = [...current.value];
-                          while (next.length <= idx) next.push(0);
-                          next[idx] = Number.isFinite(v) ? v : 0;
+                          while (next.length < needed) next.push(0);
+                          next[coeffIdx] = Number.isFinite(v) ? v : 0;
                           draftValues = {
                             ...draftValues,
                             [desc.id]: { type: 'calibrationPoly', value: next },

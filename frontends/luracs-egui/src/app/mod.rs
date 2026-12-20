@@ -574,6 +574,30 @@ impl Gui {
                     ) {
                         self.acquiring_devices.remove(name);
                     }
+                    match state {
+                        DeviceState::ConnectionLost => {
+                            self.toast_with_tone(
+                                ToastTone::Error,
+                                format!("Connection lost for detector {name}"),
+                            );
+                        }
+                        DeviceState::ConnectionFailed => {
+                            self.toast_with_tone(
+                                ToastTone::Error,
+                                format!("Connection failed for detector {name}"),
+                            );
+                        }
+                        DeviceState::Error => {
+                            self.toast_with_tone(
+                                ToastTone::Error,
+                                format!("Detector {name} entered error state"),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                AppEvent::Run(RunManagerEvent::DeviceError { name, error }) => {
+                    self.toast_with_tone(ToastTone::Error, format!("{name}: {error}"));
                 }
                 AppEvent::Run(RunManagerEvent::DeviceConnected { name }) => {
                     self.real_time_values_tab.device_connected(name);
@@ -1385,13 +1409,27 @@ impl Gui {
                     )
                 )
         });
-        let cps = connected_devices.first().and_then(|name| {
+        let device_states: Vec<(String, DeviceState)> = connected_devices
+            .iter()
+            .map(|name| {
+                let st = core
+                    .run_manager()
+                    .device_state(name)
+                    .unwrap_or(DeviceState::Connected);
+                (name.clone(), st)
+            })
+            .collect();
+        let primary_active = device_states
+            .iter()
+            .find(|(_, st)| *st == DeviceState::Connected)
+            .map(|(name, _)| name);
+        let cps = primary_active.and_then(|name| {
             self.real_time_values_tab
                 .cps_buffers
                 .get(name)
                 .and_then(|buf| buf.iter().rev().copied().find(|v| v.is_finite()))
         });
-        let dose_rate_usv_h = connected_devices.first().and_then(|name| {
+        let dose_rate_usv_h = primary_active.and_then(|name| {
             self.real_time_values_tab
                 .dr_buffers
                 .get(name)
@@ -1402,6 +1440,7 @@ impl Gui {
             gps_connected: core.run_manager().has_gps() || self.map_screen.gps_connected(),
             latest_gps: self.map_screen.latest_gps().cloned(),
             connected_devices,
+            device_states,
             cps,
             dose_rate_usv_h,
         };
