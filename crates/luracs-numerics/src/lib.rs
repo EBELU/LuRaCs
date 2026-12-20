@@ -45,6 +45,7 @@
 #![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
 
 pub mod baseline;
+pub mod bkg_compare;
 pub mod calibration;
 pub mod compression;
 pub mod deconvolution;
@@ -67,6 +68,7 @@ pub use quantity::{Quantity, Unit};
 
 // Top-level re-exports for convenience and backward compatibility
 pub use baseline::*;
+pub use bkg_compare::*;
 pub use calibration::*;
 pub use compression::*;
 pub use deconvolution::*;

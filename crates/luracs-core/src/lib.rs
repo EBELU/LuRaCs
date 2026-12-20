@@ -50,12 +50,15 @@ pub use keymap::{KeyChord, Keymap};
 pub use logging::*;
 pub use luracs_numerics::{
     CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumBaselineConfig,
-    ContinuumError, ContinuumMethod, ContinuumShape, FitQuality, FitType, PSplineEfficiencyFit,
-    PeakShape, RoiWeighting, SpatialKrigingConfig, SpatialKrigingError, SpatialKrigingGrid,
-    SpatialSample, default_arpls_lambda, default_snip_half_window, estimate_continuum_baseline,
-    fit_efficiency_curve, fit_efficiency_curve_with_band, fit_efficiency_pspline,
+    ContinuumError, ContinuumMethod, ContinuumShape, FitQuality, FitType, GainDriftAlignment,
+    PSplineEfficiencyFit, PeakShape, RoiWeighting, SpatialKrigingConfig, SpatialKrigingError,
+    SpatialKrigingGrid, SpatialSample, align_background_gain, background_uncertainty_band,
+    compute_anchor_scale, currie_critical_limit, default_arpls_lambda, default_snip_half_window,
+    estimate_adaptive_snip_with_fwhm, estimate_continuum_baseline, estimate_hybrid_baseline,
+    fg_bg_ratio, fit_efficiency_curve, fit_efficiency_curve_with_band, fit_efficiency_pspline,
     fit_efficiency_pspline_auto, fit_resolution_curve, fit_resolution_curve_with_band,
-    fit_roi_peaks_cancellable, fit_spatial_kriging, subtract_continuum_baseline,
+    fit_roi_peaks_cancellable, fit_spatial_kriging, li_ma_significance, mariscotti_significance,
+    poisson_z_score, resample_affine_spectrum, subtract_continuum_baseline,
 };
 pub use settings::*;
 pub use spectrogram::*;
