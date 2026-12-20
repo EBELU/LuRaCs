@@ -95,6 +95,80 @@ pub fn poisson_z_score(fg_counts: &[f64], baseline: &[f64]) -> Vec<f64> {
     out
 }
 
+/// Standardizes a spectrum to zero mean and unit standard deviation: `z_i = (y_i - mean) / std`.
+///
+/// Non-finite channels or constant spectra (`std <= 1e-12`) yield `0.0`.
+#[must_use]
+pub fn standard_z_score(y: &[f64]) -> Vec<f64> {
+    let mut sum = 0.0;
+    let mut count = 0usize;
+    for &v in y {
+        if v.is_finite() {
+            sum += v;
+            count += 1;
+        }
+    }
+    if count < 2 {
+        return vec![0.0; y.len()];
+    }
+    let mean = sum / (count as f64);
+    let mut var_sum = 0.0;
+    for &v in y {
+        if v.is_finite() {
+            let d = v - mean;
+            var_sum = d.mul_add(d, var_sum);
+        }
+    }
+    let std = (var_sum / (count as f64)).sqrt();
+    if std <= 1e-12 {
+        return vec![0.0; y.len()];
+    }
+    let inv_std = 1.0 / std;
+    y.iter()
+        .map(|&v| if v.is_finite() { (v - mean) * inv_std } else { 0.0 })
+        .collect()
+}
+
+/// Computes the modified robust Z-score `0.6745 * (y_i - median) / MAD` (Iglewicz & Hoaglin 1993).
+///
+/// Resistant to strong photopeaks inflating the mean and standard deviation; falls back
+/// to [`standard_z_score`] if `MAD == 0` (e.g. sparse spectra with >50% identical bins).
+#[must_use]
+pub fn robust_z_score(y: &[f64]) -> Vec<f64> {
+    const MAD_SCALE: f64 = 0.674_489_750_196_081_7;
+    let mut finite: Vec<f64> = y.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.len() < 2 {
+        return vec![0.0; y.len()];
+    }
+    finite.sort_by(f64::total_cmp);
+    let mid = finite.len() / 2;
+    let median = if finite.len().is_multiple_of(2) {
+        0.5 * (finite[mid - 1] + finite[mid])
+    } else {
+        finite[mid]
+    };
+    let mut abs_devs: Vec<f64> = finite.iter().map(|&v| (v - median).abs()).collect();
+    abs_devs.sort_by(f64::total_cmp);
+    let mad = if abs_devs.len().is_multiple_of(2) {
+        0.5 * (abs_devs[mid - 1] + abs_devs[mid])
+    } else {
+        abs_devs[mid]
+    };
+    if mad <= 1e-12 {
+        return standard_z_score(y);
+    }
+    let inv = MAD_SCALE / mad;
+    y.iter()
+        .map(|&v| {
+            if v.is_finite() {
+                (v - median) * inv
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
 /// Computes channel-by-channel foreground-to-background ratio `fg / max(bg, min_bg_floor)`.
 ///
 /// Channels where `bg < min_bg_floor` return `1.0` when `fg < min_bg_floor`, preventing
@@ -537,5 +611,24 @@ mod tests {
 
         let scale = compute_anchor_scale(&x, &fg, &aligned.aligned_bg, 1380.0, 1540.0).unwrap();
         assert!((scale - 1.0).abs() < 0.1, "scale = {scale}");
+    }
+
+    #[test]
+    fn standard_and_robust_z_scores_normalize_and_highlight_peaks() {
+        let mut spec = vec![10.0, 11.0, 9.0, 10.0, 12.0, 8.0, 10.0, 11.0, 9.0, 10.0];
+        spec[5] = 200.0; // strong photopeak
+
+        let zs = standard_z_score(&spec);
+        let mean: f64 = zs.iter().sum::<f64>() / (zs.len() as f64);
+        assert!(mean.abs() < 1e-10);
+        assert!(zs[5] > 2.5);
+
+        let zr = robust_z_score(&spec);
+        assert!(zr[5] > 50.0, "robust Z-score should strongly highlight peak: {}", zr[5]);
+        assert!(zr[0].abs() < 1.0);
+
+        // Constant spectrum yields all zeros cleanly
+        assert_eq!(standard_z_score(&[5.0; 6]), vec![0.0; 6]);
+        assert_eq!(robust_z_score(&[5.0; 6]), vec![0.0; 6]);
     }
 }

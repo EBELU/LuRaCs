@@ -53,6 +53,12 @@ pub enum BkgDisplayMode {
     Subtract,
     /// Displays per-channel statistical significance (Li & Ma 1983 σ vs measured background, or Poisson Z vs SNIP).
     Significance,
+    /// Displays per-channel Poisson Z-score `(fg - bkg) / sqrt(max(bkg, 1))`.
+    PoissonZScore,
+    /// Displays standardized Z-score `(y - mean) / std` for scale-free spectrum comparison.
+    StandardZScore,
+    /// Displays modified robust Z-score `0.6745 * (y - median) / MAD`.
+    RobustZScore,
     /// Displays foreground-to-background ratio (`FG / BG`, with `1.0` reference line).
     Ratio,
     /// Displays Mariscotti (1967) zero-area second-difference matched-filter significance (`Z`).
@@ -505,7 +511,11 @@ fn collect_background_curves(
         let warn_color = with_alpha(tokens.colors.status.warning, 180);
         let good_color = with_alpha(tokens.colors.status.success, 180);
         match state.bkg_mode {
-            BkgDisplayMode::Significance | BkgDisplayMode::Mariscotti => {
+            BkgDisplayMode::Significance
+            | BkgDisplayMode::PoissonZScore
+            | BkgDisplayMode::StandardZScore
+            | BkgDisplayMode::RobustZScore
+            | BkgDisplayMode::Mariscotti => {
                 for (y_val, col) in [(0.0, ref_color), (3.0, warn_color), (5.0, good_color)] {
                     dashed_out.push(CurveData {
                         x: vec![x0, x1],
@@ -1804,11 +1814,14 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 
 impl BkgDisplayMode {
     /// All supported background display modes in dropdown order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 31] = [
         Self::None,
         Self::Overlay,
         Self::Subtract,
         Self::Significance,
+        Self::PoissonZScore,
+        Self::StandardZScore,
+        Self::RobustZScore,
         Self::Ratio,
         Self::Mariscotti,
         Self::SnipOverlay,
@@ -1843,6 +1856,9 @@ impl BkgDisplayMode {
             Self::Overlay => "Background Overlay",
             Self::Subtract => "Background Subtract",
             Self::Significance => "Significance (Li & Ma σ)",
+            Self::PoissonZScore => "Z-Score (Poisson vs Bkg)",
+            Self::StandardZScore => "Z-Score ((y − μ) / σ)",
+            Self::RobustZScore => "Z-Score (Robust MAD)",
             Self::Ratio => "Ratio (FG / BG)",
             Self::Mariscotti => "Matched Filter (Mariscotti Z)",
             Self::SnipOverlay => "SNIP Continuum",
@@ -1927,7 +1943,15 @@ impl BkgDisplayMode {
     #[must_use]
     pub const fn transforms_primary(self) -> bool {
         self.is_subtract()
-            || matches!(self, Self::Significance | Self::Ratio | Self::Mariscotti)
+            || matches!(
+                self,
+                Self::Significance
+                    | Self::PoissonZScore
+                    | Self::StandardZScore
+                    | Self::RobustZScore
+                    | Self::Ratio
+                    | Self::Mariscotti
+            )
     }
 
     /// Returns `true` when this mode can utilize an attached measured background spectrum.
@@ -1938,6 +1962,7 @@ impl BkgDisplayMode {
             Self::Overlay
                 | Self::Subtract
                 | Self::Significance
+                | Self::PoissonZScore
                 | Self::Ratio
                 | Self::HybridSnipOverlay
                 | Self::HybridSnipSubtract
@@ -1958,8 +1983,14 @@ impl BkgDisplayMode {
     /// Returns `true` when negative Y values should be preserved (disabling Log Y-axis).
     #[must_use]
     pub const fn is_signed(self, opts: &BkgOverlayOptions) -> bool {
-        matches!(self, Self::Significance | Self::Mariscotti)
-            || (self.is_subtract() && opts.signed_subtract)
+        matches!(
+            self,
+            Self::Significance
+                | Self::PoissonZScore
+                | Self::StandardZScore
+                | Self::RobustZScore
+                | Self::Mariscotti
+        ) || (self.is_subtract() && opts.signed_subtract)
     }
 
     /// Returns the Y-axis label appropriate for this mode.
@@ -1967,6 +1998,7 @@ impl BkgDisplayMode {
     pub const fn y_axis_label(self, cps: bool) -> &'static str {
         match self {
             Self::Significance | Self::Mariscotti => "Significance [σ]",
+            Self::PoissonZScore | Self::StandardZScore | Self::RobustZScore => "Z-Score [σ]",
             Self::Ratio => "FG / BG Ratio",
             _ => {
                 if cps {
@@ -2519,10 +2551,13 @@ mod tests {
         assert_eq!(bgs.len(), 2, "baseline + FG>BG highlight");
         assert_eq!(dashed.len(), 3, "±1σ upper/lower + Currie L_C");
 
-        // Significance, Ratio, and Mariscotti views + reference lines
+        // Significance, Z-Score, Ratio, and Mariscotti views + reference lines
         ps.bkg_options = BkgOverlayOptions::default();
         for mode in [
             BkgDisplayMode::Significance,
+            BkgDisplayMode::PoissonZScore,
+            BkgDisplayMode::StandardZScore,
+            BkgDisplayMode::RobustZScore,
             BkgDisplayMode::Ratio,
             BkgDisplayMode::Mariscotti,
         ] {

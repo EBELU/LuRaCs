@@ -58,7 +58,8 @@ pub use luracs_numerics::{
     fg_bg_ratio, fit_efficiency_curve, fit_efficiency_curve_with_band, fit_efficiency_pspline,
     fit_efficiency_pspline_auto, fit_resolution_curve, fit_resolution_curve_with_band,
     fit_roi_peaks_cancellable, fit_spatial_kriging, li_ma_significance, mariscotti_significance,
-    poisson_z_score, resample_affine_spectrum, subtract_continuum_baseline,
+    poisson_z_score, resample_affine_spectrum, robust_z_score, standard_z_score,
+    subtract_continuum_baseline,
 };
 pub use settings::*;
 pub use spectrogram::*;

@@ -16,7 +16,7 @@ use eframe::egui;
 use luracs_core::{
     ContinuumBaselineConfig, ContinuumMethod, align_background_gain, compute_anchor_scale,
     estimate_continuum_baseline, estimate_hybrid_baseline, fg_bg_ratio, li_ma_significance,
-    mariscotti_significance, poisson_z_score,
+    mariscotti_significance, poisson_z_score, robust_z_score, standard_z_score,
 };
 
 use super::spectrum_plot::BkgDisplayMode;
@@ -318,6 +318,25 @@ pub fn evaluate_spectrum_bkg(
                     let sig = poisson_z_score(fg_counts, &base);
                     (Vec::new(), sig)
                 }
+            }
+            BkgDisplayMode::PoissonZScore => {
+                let base_counts = if let Some(bg_c) = bg_counts {
+                    let scale = exposure_alpha * effective_scale;
+                    bg_c.iter().map(|&v| v * scale).collect()
+                } else {
+                    estimate_continuum_baseline(fg_counts, ContinuumMethod::Snip, &opts.continuum)
+                        .ok()?
+                };
+                let z = poisson_z_score(fg_counts, &base_counts);
+                (Vec::new(), z)
+            }
+            BkgDisplayMode::StandardZScore => {
+                let z = standard_z_score(fg_display);
+                (Vec::new(), z)
+            }
+            BkgDisplayMode::RobustZScore => {
+                let z = robust_z_score(fg_display);
+                (Vec::new(), z)
             }
             BkgDisplayMode::Ratio => {
                 let bg = if let Some(m) = measured_bg {
