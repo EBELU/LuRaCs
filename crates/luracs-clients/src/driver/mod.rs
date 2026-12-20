@@ -22,6 +22,62 @@ use crate::link::LinkError;
 pub use helpers::{HvRampingGuard, compute_dead_time_pct, scale_dose_rate_to_micro_sv_per_hour};
 pub use rate_estimator::CpsEstimator;
 
+/// Routes standard HV/amplifier (`hv_enabled`, `hv_volts`, `fine_gain`, `lld`, `uld`) and
+/// `calibration` settings to [`DeviceDriver::hv_control`] and [`DeviceDriver::set_calibration`].
+///
+/// # Errors
+///
+/// Returns [`DeviceError::NotSupported`] if `id`/`value` is unrecognized or unsupported by `driver`,
+/// or propagates any hardware/transport error.
+pub async fn apply_standard_setting<D: DeviceDriver + ?Sized>(
+    driver: &D,
+    id: &str,
+    value: SettingValue,
+) -> Result<(), DeviceError> {
+    match (id, value) {
+        ("hv_enabled", SettingValue::Bool(enabled)) => match driver.hv_control() {
+            Some(hv) => hv.set_hv_enabled(enabled).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("hv_volts", SettingValue::Float(v)) => match driver.hv_control() {
+            Some(hv) => hv.set_hv(v).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("hv_volts", SettingValue::Int(v)) => match driver.hv_control() {
+            Some(hv) => hv.set_hv(v as f64).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("fine_gain", SettingValue::Float(g)) => match driver.hv_control() {
+            Some(hv) => hv.set_fine_gain(g).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("fine_gain", SettingValue::Int(g)) => match driver.hv_control() {
+            Some(hv) => hv.set_fine_gain(g as f64).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("lld", SettingValue::Float(v)) => match driver.hv_control() {
+            Some(hv) => hv.set_lld(v).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("lld", SettingValue::Int(v)) => match driver.hv_control() {
+            Some(hv) => hv.set_lld(v as f64).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("uld", SettingValue::Float(v)) => match driver.hv_control() {
+            Some(hv) => hv.set_uld(v).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("uld", SettingValue::Int(v)) => match driver.hv_control() {
+            Some(hv) => hv.set_uld(v as f64).await,
+            None => Err(DeviceError::NotSupported("hv_control")),
+        },
+        ("calibration", SettingValue::CalibrationPoly(coeffs)) => {
+            driver.set_calibration(&coeffs).await
+        }
+        _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
+    }
+}
+
 /// Asynchronous protocol interface implemented by every supported detector driver.
 #[async_trait]
 pub trait DeviceDriver: Send + Sync {
@@ -35,48 +91,7 @@ pub trait DeviceDriver: Send + Sync {
     /// Returns [`DeviceError::NotSupported`] if the setting ID or value type is
     /// unsupported by this driver, or propagates any underlying transport/hardware error.
     async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
-        match (id, value) {
-            ("hv_enabled", SettingValue::Bool(enabled)) => match self.hv_control() {
-                Some(hv) => hv.set_hv_enabled(enabled).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("hv_volts", SettingValue::Float(v)) => match self.hv_control() {
-                Some(hv) => hv.set_hv(v).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("hv_volts", SettingValue::Int(v)) => match self.hv_control() {
-                Some(hv) => hv.set_hv(v as f64).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("fine_gain", SettingValue::Float(g)) => match self.hv_control() {
-                Some(hv) => hv.set_fine_gain(g).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("fine_gain", SettingValue::Int(g)) => match self.hv_control() {
-                Some(hv) => hv.set_fine_gain(g as f64).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("lld", SettingValue::Float(v)) => match self.hv_control() {
-                Some(hv) => hv.set_lld(v).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("lld", SettingValue::Int(v)) => match self.hv_control() {
-                Some(hv) => hv.set_lld(v as f64).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("uld", SettingValue::Float(v)) => match self.hv_control() {
-                Some(hv) => hv.set_uld(v).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("uld", SettingValue::Int(v)) => match self.hv_control() {
-                Some(hv) => hv.set_uld(v as f64).await,
-                None => Err(DeviceError::NotSupported("hv_control")),
-            },
-            ("calibration", SettingValue::CalibrationPoly(coeffs)) => {
-                self.set_calibration(&coeffs).await
-            }
-            _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
-        }
+        apply_standard_setting(self, id, value).await
     }
 
     /// Returns the optional [`HvControl`] interface if this instrument exposes HV/amplifier controls.
@@ -198,7 +213,7 @@ pub enum DeviceError {
 }
 
 /// Static metadata and setting schema describing a connected detector.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DeviceInfo {
     /// User-facing instance name (often derived from serial number or address).
     pub name: String,

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::device_wrapper_base::{
     DeviceState, SettingValue, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
+use crate::driver::DeviceInfo;
 use crate::gps::GpsData;
 
 /// Commands sent from the application or UI to a supervised [`DeviceRunner`](super::DeviceRunner).
@@ -99,6 +100,13 @@ pub enum DeviceEvent {
         state: DeviceState,
         /// Human-readable failure description.
         reason: String,
+    },
+    /// Emitted when dynamic driver metadata (channel count or probed `settings_schema`) changes.
+    DeviceInfoUpdated {
+        /// Detector instance name.
+        name: String,
+        /// Refreshed [`DeviceInfo`] snapshot.
+        info: DeviceInfo,
     },
     /// Snapshot of current hardware setting values read back from the driver.
     SettingsSnapshot {

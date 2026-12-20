@@ -737,6 +737,35 @@ impl RunManager {
                     error: reason,
                 }));
             }
+            DeviceEvent::DeviceInfoUpdated { name, info } => {
+                let channel_change = {
+                    let mut devices = self.shared.lock_devices();
+                    if let Some(entry) = devices.get_mut(&name) {
+                        let prev_channels = entry.info.channels;
+                        let next_channels = info.channels;
+                        entry.info = info;
+                        (prev_channels != next_channels).then_some((prev_channels, next_channels))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((prev_channels, next_channels)) = channel_change {
+                    if prev_channels > 0 {
+                        self.shared
+                            .emit(RunManagerEvent::DeviceSpectrumRemovalRequested {
+                                name: name.clone(),
+                            });
+                    }
+                    if next_channels > 0 {
+                        self.shared
+                            .emit(RunManagerEvent::DeviceSpectrumRequested {
+                                device_name: name.clone(),
+                                channels: next_channels,
+                                connection: name,
+                            });
+                    }
+                }
+            }
             DeviceEvent::SettingsSnapshot { name, values } => {
                 let present = {
                     let mut devices = self.shared.lock_devices();

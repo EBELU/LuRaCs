@@ -46,6 +46,37 @@ pub enum ExtGateMode {
     Enabled = 3,
 }
 
+impl ExtGateMode {
+    /// All canonical setting labels in UI display order.
+    pub const ALL_LABELS: [&'static str; 3] = ["Off", "Coincidence", "Enabled"];
+
+    /// Returns the canonical UI setting label matching `settings_schema`.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Coincidence => "Coincidence",
+            Self::Enabled => "Enabled",
+        }
+    }
+
+    /// Parses a UI setting string into an [`ExtGateMode`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Protocol`] if `s` is not a recognized gate mode label.
+    pub fn from_setting_str(s: &str) -> Result<Self, DeviceError> {
+        match s {
+            "Off" => Ok(Self::Off),
+            "Coincidence" => Ok(Self::Coincidence),
+            "Enabled" => Ok(Self::Enabled),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid digiBase external gate mode {other:?} (expected Off, Coincidence, or Enabled)"
+            ))),
+        }
+    }
+}
+
 /// 640-bit (80-byte, little-endian) `digiBase` hardware control and status register.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusRegister {
@@ -176,6 +207,16 @@ impl StatusRegister {
         &self.bytes
     }
 
+    /// Returns the external gate mode decoded from bits `56..64`.
+    #[must_use]
+    pub fn ext_gate_mode(&self) -> ExtGateMode {
+        match self.get_bits(56, 64) {
+            1 => ExtGateMode::Coincidence,
+            3 => ExtGateMode::Enabled,
+            _ => ExtGateMode::Off,
+        }
+    }
+
     /// Returns the current amplifier fine-gain multiplier decoded from bits `96..128`.
     #[must_use]
     pub fn fine_gain(&self) -> f64 {
@@ -299,6 +340,11 @@ impl StatusRegister {
         for (offset, idx) in (start..stop).enumerate() {
             self.set_bit(idx, ((val >> offset) & 1) != 0);
         }
+    }
+
+    /// Sets the external gate mode in bits `56..64`.
+    pub fn set_ext_gate_mode(&mut self, mode: ExtGateMode) {
+        self.set_bits(56, 64, mode as u32);
     }
 
     /// Encodes the amplifier fine-gain multiplier into bits `128..152`.

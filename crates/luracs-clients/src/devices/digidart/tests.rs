@@ -253,12 +253,22 @@ async fn test_digidart_read_settings_and_schema_and_validation() {
     mock.push_incoming(reply_u32_2(1200, 0b100)); // SHOW_HV_TARGET: 1200 V, enabled bit set
     mock.push_incoming(reply_u32_1(25)); // SHOW_LLD
     mock.push_incoming(reply_u32_1(encode_fine_gain(0.75).unwrap())); // SHOW_GAIN_FINE
+    mock.push_incoming(reply_u32_1(4)); // SHOW_GAIN_COARSE
+    mock.push_incoming(reply_u32_1(8192)); // SHOW_GAIN_CONVERSION
 
     let settings = driver.read_settings().await.unwrap();
     assert_eq!(settings.get("hv_enabled"), Some(&SettingValue::Bool(true)));
     assert_eq!(settings.get("hv_volts"), Some(&SettingValue::Float(1200.0)));
     assert_eq!(settings.get("lld"), Some(&SettingValue::Int(25)));
     assert_eq!(settings.get("uld"), Some(&SettingValue::Int(4096)));
+    assert_eq!(
+        settings.get("coarse_gain"),
+        Some(&SettingValue::Choice("4".to_string()))
+    );
+    assert_eq!(
+        settings.get("conversion_gain"),
+        Some(&SettingValue::Choice("8192".to_string()))
+    );
     match settings.get("fine_gain") {
         Some(SettingValue::Float(g)) => assert!((g - 0.75).abs() < 1e-5),
         other => panic!("expected fine_gain Float, got {other:?}"),
@@ -419,4 +429,93 @@ async fn test_digidart_oversized_reply_conv_gain_lock_bounds_and_hv_off() {
         .await
         .expect_err("mid-session conversion gain change must fail");
     assert!(matches!(cg_err, DeviceError::Protocol(_)));
+}
+
+#[tokio::test]
+async fn test_digidart_coarse_gain_and_conversion_gain_controls() {
+    use crate::device_wrapper_base::{SettingKind, SettingValue};
+    use crate::driver::DeviceError;
+
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0005"));
+    let driver = from_link(mock.clone(), "digiDART-gains");
+
+    // 1. Schema exposes coarse_gain and conversion_gain choices
+    let info = driver.info();
+    let coarse_desc = info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "coarse_gain")
+        .expect("digiDART schema must expose coarse_gain");
+    assert!(matches!(coarse_desc.kind, SettingKind::Choice { .. }));
+    let conv_desc = info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "conversion_gain")
+        .expect("digiDART schema must expose conversion_gain");
+    assert!(matches!(conv_desc.kind, SettingKind::Choice { .. }));
+
+    // 2. Reject invalid coarse_gain and conversion_gain before sending USB packets
+    assert!(matches!(
+        driver
+            .apply_setting("coarse_gain", SettingValue::Choice("3".into()))
+            .await,
+        Err(DeviceError::Protocol(_))
+    ));
+    assert!(matches!(
+        driver
+            .apply_setting("conversion_gain", SettingValue::Choice("1000".into()))
+            .await,
+        Err(DeviceError::Protocol(_))
+    ));
+    assert!(mock.sent_packets().is_empty());
+
+    // 3. Initial on_reconnect locks 512 channels
+    mock.push_incoming(reply_u32_1(512));
+    mock.push_incoming(vec![0, 0]);
+    mock.push_incoming(vec![0, 0]);
+    driver.on_reconnect().await.unwrap();
+    assert_eq!(driver.info().channels, 512);
+
+    // 4. apply_setting("coarse_gain", "8") sends SET_GAIN_COARSE (8)
+    let before = mock.sent_packets().len();
+    mock.push_incoming(vec![0, 0]);
+    driver
+        .apply_setting("coarse_gain", SettingValue::Choice("8".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        mock.sent_packets()[before],
+        encode_command(Opcode::SetGainCoarse as u16, 2, &[8])
+    );
+
+    // 5. apply_setting("conversion_gain", "1024") sends SET_GAIN_CONVERSION (1024) + CLEAR,
+    //    and updates driver.info().channels to 1024
+    let before_conv = mock.sent_packets().len();
+    mock.push_incoming(vec![0, 0]); // SET_GAIN_CONVERSION
+    mock.push_incoming(vec![0, 0]); // CLEAR
+    driver
+        .apply_setting("conversion_gain", SettingValue::Choice("1024".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        mock.sent_packets()[before_conv],
+        encode_command(Opcode::SetGainConversion as u16, 2, &[1024])
+    );
+    assert_eq!(driver.info().channels, 1024);
+
+    // 6. read_settings returns coarse_gain="8" and conversion_gain="1024"
+    mock.push_incoming(reply_u32_2(1000, 0b100)); // SHOW_HV_TARGET
+    mock.push_incoming(reply_u32_1(10)); // SHOW_LLD
+    mock.push_incoming(reply_u32_1(encode_fine_gain(0.75).unwrap())); // SHOW_GAIN_FINE
+    mock.push_incoming(reply_u32_1(8)); // SHOW_GAIN_COARSE
+    mock.push_incoming(reply_u32_1(1024)); // SHOW_GAIN_CONVERSION
+    let settings = driver.read_settings().await.unwrap();
+    assert_eq!(
+        settings.get("coarse_gain"),
+        Some(&SettingValue::Choice("8".into()))
+    );
+    assert_eq!(
+        settings.get("conversion_gain"),
+        Some(&SettingValue::Choice("1024".into()))
+    );
 }

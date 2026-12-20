@@ -8,15 +8,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use ndarray::Array1;
 
-use super::protocol::{self, DEFAULT_CHANNELS, Opcode};
+use super::protocol::{self, COARSE_GAIN_OPTIONS, CONV_GAIN_OPTIONS, DEFAULT_CHANNELS, Opcode};
 use crate::device_wrapper_base::{
-    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage,
+    ConnectionType, SettingDescriptor, SettingKind, SettingValue, SupportedSetting,
+    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
 use crate::driver::{
     CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
-    compute_dead_time_pct, hv_and_amp_schema,
+    apply_standard_setting, compute_dead_time_pct, hv_and_amp_schema,
 };
 use crate::link::{DeviceLink, LinkError};
 
@@ -167,12 +167,95 @@ impl DigiDartDriver {
 
 #[async_trait]
 impl DeviceDriver for DigiDartDriver {
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("coarse_gain", SettingValue::Choice(s)) => {
+                let coarse = s.trim().parse::<u32>().map_err(|_| {
+                    DeviceError::Protocol(format!("invalid digiDART coarse gain {s:?}"))
+                })?;
+                if !protocol::is_valid_coarse_gain(coarse) {
+                    return Err(DeviceError::Protocol(format!(
+                        "digiDART coarse gain {coarse} not in {:?}",
+                        COARSE_GAIN_OPTIONS
+                    )));
+                }
+                let _io = self.io_lock.lock().await;
+                self.run_io(protocol::cmd_checked(
+                    &*self.link,
+                    "SET_GAIN_COARSE",
+                    Opcode::SetGainCoarse,
+                    &[coarse],
+                    DEFAULT_TIMEOUT,
+                ))
+                .await
+            }
+            ("conversion_gain", SettingValue::Choice(s)) => {
+                let conv = s.trim().parse::<u32>().map_err(|_| {
+                    DeviceError::Protocol(format!("invalid digiDART conversion gain {s:?}"))
+                })?;
+                if !protocol::is_valid_conv_gain(conv) {
+                    return Err(DeviceError::Protocol(format!(
+                        "digiDART conversion gain {conv} must be a power of two in {}..={}",
+                        protocol::MIN_CONV_GAIN,
+                        protocol::MAX_CONV_GAIN
+                    )));
+                }
+                let _io = self.io_lock.lock().await;
+                self.run_io(protocol::cmd_checked(
+                    &*self.link,
+                    "SET_GAIN_CONVERSION",
+                    Opcode::SetGainConversion,
+                    &[conv],
+                    DEFAULT_TIMEOUT,
+                ))
+                .await?;
+                self.channels.store(conv as usize, Ordering::Relaxed);
+                self.channels_locked.store(true, Ordering::Release);
+                {
+                    let mut uld = self
+                        .last_uld
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if uld.is_some_and(|u| u >= conv) {
+                        *uld = None;
+                    }
+                }
+                self.reset_spectrum_locked().await
+            }
+            (other_id, other_val) => apply_standard_setting(self, other_id, other_val).await,
+        }
+    }
+
     fn hv_control(&self) -> Option<&dyn HvControl> {
         Some(self)
     }
 
     fn info(&self) -> DeviceInfo {
         let channels = self.channels.load(Ordering::Relaxed);
+        let mut settings_schema = hv_and_amp_schema(
+            MAX_HV_VOLTS,
+            protocol::FINE_GAIN_MIN,
+            protocol::FINE_GAIN_MAX,
+            channels.saturating_sub(1),
+        );
+        settings_schema.push(SettingDescriptor {
+            id: "coarse_gain",
+            group: "Amplifier",
+            label: "Coarse Gain",
+            kind: SettingKind::Choice {
+                options: COARSE_GAIN_OPTIONS.iter().map(u32::to_string).collect(),
+            },
+            default_value: SettingValue::Choice("1".to_string()),
+        });
+        settings_schema.push(SettingDescriptor {
+            id: "conversion_gain",
+            group: "Amplifier",
+            label: "Conversion Gain (Channels)",
+            kind: SettingKind::Choice {
+                options: CONV_GAIN_OPTIONS.iter().map(u32::to_string).collect(),
+            },
+            default_value: SettingValue::Choice(channels.to_string()),
+        });
         DeviceInfo {
             name: self.device_name.clone(),
             model: "digiDART".into(),
@@ -180,12 +263,7 @@ impl DeviceDriver for DigiDartDriver {
             channels,
             connection_type: ConnectionType::Usb,
             supported_settings: vec![SupportedSetting::HvAndAmp],
-            settings_schema: hv_and_amp_schema(
-                MAX_HV_VOLTS,
-                protocol::FINE_GAIN_MIN,
-                protocol::FINE_GAIN_MAX,
-                channels.saturating_sub(1),
-            ),
+            settings_schema,
         }
     }
 
@@ -348,6 +426,22 @@ impl DeviceDriver for DigiDartDriver {
                 DEFAULT_TIMEOUT,
             ))
             .await?;
+        let coarse_gain = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_GAIN_COARSE",
+                Opcode::ShowGainCoarse,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
+        let conv_gain = self
+            .run_io(protocol::query_u32_1(
+                &*self.link,
+                "SHOW_GAIN_CONVERSION",
+                Opcode::ShowGainConversion,
+                DEFAULT_TIMEOUT,
+            ))
+            .await?;
         drop(_io);
 
         let uld = self
@@ -371,6 +465,14 @@ impl DeviceDriver for DigiDartDriver {
         out.insert(
             "fine_gain".to_string(),
             SettingValue::Float(protocol::decode_fine_gain(fine_raw)),
+        );
+        out.insert(
+            "coarse_gain".to_string(),
+            SettingValue::Choice(coarse_gain.to_string()),
+        );
+        out.insert(
+            "conversion_gain".to_string(),
+            SettingValue::Choice(conv_gain.to_string()),
         );
         out.insert("lld".to_string(), SettingValue::Int(i64::from(lld)));
         out.insert("uld".to_string(), SettingValue::Int(uld));

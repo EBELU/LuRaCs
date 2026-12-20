@@ -502,3 +502,71 @@ async fn test_digibase_drains_stale_usb_packets_after_timeout() {
         .await
         .expect("start_acquisition must drain stale spectrum packet and read clean 80-byte status");
 }
+
+#[tokio::test]
+async fn test_digibase_ext_gate_mode_schema_read_and_apply() {
+    use crate::device_wrapper_base::{SettingKind, SettingValue};
+    use crate::driver::DeviceError;
+
+    let mock = Arc::new(MockLink::usb_mock("USB:0a2d:0013"));
+    let driver = from_link(mock.clone(), "digiBase-gate");
+
+    let info = driver.info();
+    let gate_desc = info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "ext_gate_mode")
+        .expect("digiBase schema must expose ext_gate_mode");
+    assert_eq!(
+        gate_desc.kind,
+        SettingKind::Choice {
+            options: vec![
+                "Off".to_string(),
+                "Coincidence".to_string(),
+                "Enabled".to_string(),
+            ],
+        }
+    );
+
+    // Invalid option rejected before sending any USB packet
+    assert!(matches!(
+        driver
+            .apply_setting("ext_gate_mode", SettingValue::Choice("InvalidMode".into()))
+            .await,
+        Err(DeviceError::Protocol(_))
+    ));
+    assert!(mock.sent_packets().is_empty());
+
+    // Apply "Coincidence" (bits 56..64 = 1), preserving existing HV/gain state
+    let mut hw_reg = StatusRegister::default();
+    hw_reg.set_hv_enabled(true);
+    hw_reg.set_hv_target(800.0).unwrap();
+    mock.push_incoming(hw_reg.as_bytes().to_vec()); // sync_read_status
+    mock.push_incoming(vec![0u8]); // write ack
+
+    driver
+        .apply_setting(
+            "ext_gate_mode",
+            SettingValue::Choice("Coincidence".to_string()),
+        )
+        .await
+        .unwrap();
+
+    let sent = mock.sent_packets();
+    assert_eq!(sent[0], vec![0x01]);
+    assert_eq!(sent[1][0], 0x00);
+    let written = StatusRegister::from_slice(&sent[1][1..]).unwrap();
+    assert_eq!(written.get_bits(56, 64), 1);
+    assert!(written.hv_enabled());
+    assert!((written.hv_target() - 800.0).abs() < 1e-6);
+
+    // Read settings back with bits 56..64 = 3 ("Enabled")
+    let mut enabled_reg = written;
+    enabled_reg.set_bits(56, 64, 3);
+    mock.push_incoming(enabled_reg.as_bytes().to_vec());
+    let settings = driver.read_settings().await.unwrap();
+    assert_eq!(
+        settings.get("ext_gate_mode"),
+        Some(&SettingValue::Choice("Enabled".to_string()))
+    );
+}

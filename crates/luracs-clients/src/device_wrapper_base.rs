@@ -155,6 +155,8 @@ pub enum SettingKind {
         /// Polynomial degree (number of coefficients is `degree + 1`).
         degree: usize,
     },
+    /// One-shot hardware action trigger (e.g. locator beep, reset accumulated dose, power off).
+    Action,
 }
 
 /// Concrete runtime value for a hardware setting.
@@ -170,6 +172,8 @@ pub enum SettingValue {
     Choice(String),
     /// Energy calibration polynomial coefficients in keV in descending order `[a_d, ..., a_1, a_0]`.
     CalibrationPoly(Vec<f64>),
+    /// Trigger payload for [`SettingKind::Action`].
+    Action,
 }
 
 /// High-level hardware setting capability advertised by a detector driver.

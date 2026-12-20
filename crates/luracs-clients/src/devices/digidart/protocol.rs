@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 use crate::driver::DeviceError;
 use crate::link::{DeviceLink, LinkError};
 
+/// Supported discrete amplifier coarse-gain multipliers on ORTEC `digiDART`.
+pub const COARSE_GAIN_OPTIONS: [u32; 6] = [1, 2, 4, 8, 16, 32];
+/// Supported discrete MCA conversion-gain channel counts on ORTEC `digiDART`.
+pub const CONV_GAIN_OPTIONS: [u32; 7] = [256, 512, 1024, 2048, 4096, 8192, 16_384];
 /// Default conversion-gain channel count assumed before querying the instrument.
 pub const DEFAULT_CHANNELS: usize = 8192;
 /// USB bulk IN endpoint for `digiDART`.
@@ -160,6 +164,12 @@ pub fn encode_fine_gain(val: f64) -> Result<u32, DeviceError> {
     }
     let raw = (val / FINE_GAIN_STEP + 0.5) as u32;
     Ok(raw.clamp(FINE_GAIN_RAW_MIN, FINE_GAIN_RAW_MAX))
+}
+
+/// Returns `true` if `val` is a supported discrete amplifier coarse-gain multiplier.
+#[must_use]
+pub fn is_valid_coarse_gain(val: u32) -> bool {
+    COARSE_GAIN_OPTIONS.contains(&val)
 }
 
 /// Returns `true` if `val` is a valid hardware conversion-gain channel count (power of two in `256..=16384`).

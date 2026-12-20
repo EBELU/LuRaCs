@@ -61,12 +61,68 @@ pub enum Command {
     SetTime = 0x0A04,
 }
 
+/// Bitmask flags for [`Vsfr::SoundCtrl`] (`0x0520`) and [`Vsfr::VibroCtrl`] (`0x0530`).
+pub mod ctrl_flags {
+    /// Sound/vibration feedback on physical button presses (`1 << 0`).
+    pub const BUTTONS: u32 = 1 << 0;
+    /// Particle click ticks (`1 << 1`; valid for [`super::Vsfr::SoundCtrl`] ONLY — rejected by [`super::Vsfr::VibroCtrl`]).
+    pub const CLICKS: u32 = 1 << 1;
+    /// Dose-rate, accumulated-dose, and out-of-scale alarm bits (`bits 2..=7`).
+    pub const ALARMS: u32 = 0xFC;
+}
+
 /// `RadiaCode` Virtual Special-Function Register (`VSFR`) identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Vsfr {
+    /// Device UI language (`0` = Russian, `1` = English).
+    DeviceLang = 0x0502,
+    /// Device power state (`1` = on, `0` = power off).
+    DeviceOn = 0x0503,
     /// Device session time reset register (`DEVICE_TIME`, written with `0` on connect).
     DeviceTime = 0x0504,
+    /// Display brightness level (`0..=9`).
+    DispBrt = 0x0511,
+    /// Display auto-off timeout (`0` = 5 s, `1` = 10 s, `2` = 15 s, `3` = 30 s).
+    DispOffTime = 0x0513,
+    /// Display orientation (`0` = Auto, `1` = Right, `2` = Left).
+    DispDir = 0x0515,
+    /// Display backlight toggle (`bool`).
+    DispBackltOn = 0x0516,
+    /// Sound event bitmask (`u16`, see [`ctrl_flags`]).
+    SoundCtrl = 0x0520,
+    /// Sound volume level (`0..=3`, newer firmware / `RC-410`).
+    SoundVol = 0x0521,
+    /// Master sound enable (`bool`).
+    SoundOn = 0x0522,
+    /// Vibration event bitmask (`u8`, see [`ctrl_flags`]; `CLICKS` unsupported).
+    VibroCtrl = 0x0530,
+    /// Master vibration enable (`bool`).
+    VibroOn = 0x0531,
+    /// Status LEDs master enable (`bool`).
+    LedsOn = 0x0545,
+    /// One-shot locator beep/vibration trigger (`write 1`).
+    PlaySignal = 0x05E1,
+    /// Level-1 dose-rate alarm threshold in `uR/h` (`1 uSv/h = 100 uR/h`).
+    DrLev1UrH = 0x8000,
+    /// Level-2 dose-rate alarm threshold in `uR/h` (`1 uSv/h = 100 uR/h`).
+    DrLev2UrH = 0x8001,
+    /// On-device dose display unit (`true` = `Sv`, `false` = `R`).
+    DsUnits = 0x8004,
+    /// One-shot accumulated-dose reset trigger (`empty payload`).
+    DoseReset = 0x8007,
+    /// Level-1 count-rate alarm threshold in `counts / 10 s` (`1 CPS = 10 cp10s`).
+    CrLev1Cp10s = 0x8008,
+    /// Level-2 count-rate alarm threshold in `counts / 10 s` (`1 CPS = 10 cp10s`).
+    CrLev2Cp10s = 0x8009,
+    /// Display dose rate in `nSv/h` instead of `uSv/h` (`bool`).
+    UseNsvH = 0x800C,
+    /// On-device count-rate display unit (`false` = `CPS`, `true` = `CPM`).
+    CrUnits = 0x8013,
+    /// Level-1 accumulated-dose alarm threshold in `uR` (`1 uSv = 100 uR`).
+    DsLev1Ur = 0x8014,
+    /// Level-2 accumulated-dose alarm threshold in `uR` (`1 uSv = 100 uR`).
+    DsLev2Ur = 0x8015,
     /// Live internal temperature in degrees Celsius (`TEMP_degC`, IEEE-754 `f32`).
     TempDegC = 0x8024,
 }

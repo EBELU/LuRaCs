@@ -210,7 +210,11 @@ impl DeviceRunner {
                     id: id.clone(),
                     result: event_res,
                 }));
-                if apply_res.is_ok() {
+                if apply_res.is_ok() && id != "power_off" {
+                    drop(self.events_tx.send(DeviceEvent::DeviceInfoUpdated {
+                        name: name.to_string(),
+                        info: self.driver.info(),
+                    }));
                     match self.driver.read_settings().await {
                         Ok(values) if !values.is_empty() => {
                             drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
@@ -232,6 +236,10 @@ impl DeviceRunner {
             }
             DeviceCommand::RefreshSettings => match self.driver.read_settings().await {
                 Ok(values) => {
+                    drop(self.events_tx.send(DeviceEvent::DeviceInfoUpdated {
+                        name: name.to_string(),
+                        info: self.driver.info(),
+                    }));
                     drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {
                         name: name.to_string(),
                         values,
@@ -349,6 +357,10 @@ impl DeviceRunner {
                             Ok(()) => {
                                 *unrecovered_reconnects =
                                     on_reconnect_attempts.saturating_add(1);
+                                drop(self.events_tx.send(DeviceEvent::DeviceInfoUpdated {
+                                    name: name.to_string(),
+                                    info: self.driver.info(),
+                                }));
                                 drop(self.events_tx.send(DeviceEvent::Reconnected {
                                     name: name.to_string(),
                                 }));

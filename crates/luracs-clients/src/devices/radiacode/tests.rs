@@ -1170,6 +1170,262 @@ async fn test_radiacode_on_reconnect_sends_device_time_and_seeds_initial_tempera
     );
 }
 
+#[tokio::test]
+async fn test_radiacode_vsfr_hardware_controls_spectrometer_and_rc410_zero() {
+    use crate::device_wrapper_base::{SettingKind, SettingValue};
+
+    let make_cmd_ok = |cmd: Command, seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes());
+        r.extend_from_slice(&(cmd as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r
+    };
+    let make_vs_ok = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut r = Vec::new();
+        r.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r.extend_from_slice(&flen.to_le_bytes());
+        r.extend_from_slice(payload);
+        r
+    };
+    let make_batch_reply = |seq: u8, mask: u32, words: &[u32]| -> Vec<u8> {
+        let body_len = 4 + 4 + (words.len() as u32) * 4;
+        let mut r = Vec::new();
+        r.extend_from_slice(&body_len.to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtSfrBatch as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&mask.to_le_bytes());
+        for &w in words {
+            r.extend_from_slice(&w.to_le_bytes());
+        }
+        r
+    };
+
+    // 1. Full RadiaCode-110 spectrometer: all 21 probed VSFRs valid ((1 << 21) - 1)
+    let all_21_mask: u32 = (1u32 << 21) - 1;
+    let rc110_words: [u32; 21] = [
+        23.5f32.to_bits(), // 0: TempDegC (0x8024)
+        1,                 // 1: SoundOn (0x0522)
+        0b0000_0101,       // 2: SoundCtrl (0x0520): buttons=1, clicks=0, alarms=1 (bit 2)
+        2,                 // 3: SoundVol (0x0521)
+        1,                 // 4: VibroOn (0x0531)
+        0b0000_0001,       // 5: VibroCtrl (0x0530): buttons=1, alarms=0
+        1,                 // 6: LedsOn (0x0545)
+        7,                 // 7: DispBrt (0x0511)
+        2,                 // 8: DispOffTime (0x0513) -> "15 s"
+        1,                 // 9: DispDir (0x0515) -> "Right"
+        1,                 // 10: DispBackltOn (0x0516)
+        1,                 // 11: DeviceLang (0x0502) -> "English"
+        1,                 // 12: DsUnits (0x8004) -> "Sv"
+        0,                 // 13: CrUnits (0x8013) -> "CPS"
+        0,                 // 14: UseNsvH (0x800C) -> false
+        150,               // 15: DrLev1UrH (0x8000) -> 1.5 uSv/h
+        500,               // 16: DrLev2UrH (0x8001) -> 5.0 uSv/h
+        10_000,            // 17: DsLev1Ur (0x8014) -> 100.0 uSv
+        50_000,            // 18: DsLev2Ur (0x8015) -> 500.0 uSv
+        250,               // 19: CrLev1Cp10s (0x8008) -> 25.0 CPS
+        1000,              // 20: CrLev2Cp10s (0x8009) -> 100.0 CPS
+    ];
+
+    let rc110_link = Arc::new(MockLink::ble_mock("BLE:RadiaCode-110#RC-110-005340"));
+    let rc110 = from_link(rc110_link.clone(), "RadiaCode-110#RC-110-005340");
+    rc110_link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
+    rc110_link.push_incoming(make_cmd_ok(Command::SetTime, 1));
+    rc110_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 2));
+    rc110_link.push_incoming(make_vs_ok(3, b"SpecFormatVersion=1\nSpecSize=1024\n"));
+    rc110_link.push_incoming(make_batch_reply(4, all_21_mask, &rc110_words));
+    rc110.on_reconnect().await.unwrap();
+
+    let rc110_info = rc110.info();
+    let schema_ids: Vec<&str> = rc110_info.settings_schema.iter().map(|d| d.id).collect();
+    for expected in [
+        "sound_on",
+        "sound_clicks",
+        "sound_buttons",
+        "sound_alarms",
+        "sound_volume",
+        "vibro_on",
+        "vibro_buttons",
+        "vibro_alarms",
+        "leds_on",
+        "display_brightness",
+        "display_off_time",
+        "display_direction",
+        "display_backlight",
+        "device_language",
+        "dose_units",
+        "count_rate_units",
+        "use_nsv_h",
+        "alarm_dr_l1_usv_h",
+        "alarm_dr_l2_usv_h",
+        "alarm_dose_l1_usv",
+        "alarm_dose_l2_usv",
+        "alarm_cr_l1_cps",
+        "alarm_cr_l2_cps",
+        "locate_beep",
+        "reset_dose",
+        "power_off",
+        "calibration",
+    ] {
+        assert!(
+            schema_ids.contains(&expected),
+            "RC-110 schema missing '{expected}': got {schema_ids:?}"
+        );
+    }
+    let beep_desc = rc110_info
+        .settings_schema
+        .iter()
+        .find(|d| d.id == "locate_beep")
+        .unwrap();
+    assert_eq!(beep_desc.kind, SettingKind::Action);
+
+    // read_settings refreshes batch VSFRs and returns decoded values
+    rc110_link.push_incoming(make_batch_reply(5, all_21_mask, &rc110_words));
+    let vals = rc110.read_settings().await.unwrap();
+    assert_eq!(vals.get("sound_on"), Some(&SettingValue::Bool(true)));
+    assert_eq!(vals.get("sound_clicks"), Some(&SettingValue::Bool(false)));
+    assert_eq!(vals.get("sound_buttons"), Some(&SettingValue::Bool(true)));
+    assert_eq!(vals.get("sound_alarms"), Some(&SettingValue::Bool(true)));
+    assert_eq!(vals.get("sound_volume"), Some(&SettingValue::Int(2)));
+    assert_eq!(vals.get("display_brightness"), Some(&SettingValue::Int(7)));
+    assert_eq!(
+        vals.get("display_off_time"),
+        Some(&SettingValue::Choice("15 s".into()))
+    );
+    assert_eq!(
+        vals.get("display_direction"),
+        Some(&SettingValue::Choice("Right".into()))
+    );
+    assert_eq!(
+        vals.get("device_language"),
+        Some(&SettingValue::Choice("English".into()))
+    );
+    assert_eq!(
+        vals.get("dose_units"),
+        Some(&SettingValue::Choice("Sv".into()))
+    );
+    assert_eq!(
+        vals.get("count_rate_units"),
+        Some(&SettingValue::Choice("CPS".into()))
+    );
+    assert_eq!(vals.get("alarm_dr_l1_usv_h"), Some(&SettingValue::Float(1.5)));
+    assert_eq!(
+        vals.get("alarm_dose_l1_usv"),
+        Some(&SettingValue::Float(100.0))
+    );
+    assert_eq!(vals.get("alarm_cr_l1_cps"), Some(&SettingValue::Float(25.0)));
+
+    // apply_setting: enabling sound_clicks preserves sound_buttons (bit 0) and sound_alarms (bit 2) -> 0b0111
+    let before = rc110_link.sent_packets().len();
+    rc110_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 6));
+    rc110
+        .apply_setting("sound_clicks", SettingValue::Bool(true))
+        .await
+        .unwrap();
+    let pkt_sc = &rc110_link.sent_packets()[before];
+    assert_eq!(u32::from_le_bytes(pkt_sc[8..12].try_into().unwrap()), 0x0520);
+    assert_eq!(u32::from_le_bytes(pkt_sc[12..16].try_into().unwrap()), 0b0111);
+
+    // apply_setting: enabling vibro_alarms sets 0xFC without touching bit 1 (CTRL_CLICKS) -> 0xFD
+    let before = rc110_link.sent_packets().len();
+    rc110_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 7));
+    rc110
+        .apply_setting("vibro_alarms", SettingValue::Bool(true))
+        .await
+        .unwrap();
+    let pkt_vc = &rc110_link.sent_packets()[before];
+    assert_eq!(u32::from_le_bytes(pkt_vc[8..12].try_into().unwrap()), 0x0530);
+    assert_eq!(u32::from_le_bytes(pkt_vc[12..16].try_into().unwrap()), 0xFD);
+
+    // apply_setting: locate_beep (PLAY_SIGNAL = 1), reset_dose (DOSE_RESET empty), power_off (DEVICE_ON = 0)
+    let before = rc110_link.sent_packets().len();
+    rc110_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 8));
+    rc110_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 9));
+    rc110_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 10));
+    rc110
+        .apply_setting("locate_beep", SettingValue::Action)
+        .await
+        .unwrap();
+    rc110
+        .apply_setting("reset_dose", SettingValue::Action)
+        .await
+        .unwrap();
+    rc110
+        .apply_setting("power_off", SettingValue::Action)
+        .await
+        .unwrap();
+    let sent = rc110_link.sent_packets();
+    assert_eq!(u32::from_le_bytes(sent[before][8..12].try_into().unwrap()), 0x05E1);
+    assert_eq!(u32::from_le_bytes(sent[before][12..16].try_into().unwrap()), 1);
+    assert_eq!(u32::from_le_bytes(sent[before + 1][8..12].try_into().unwrap()), 0x8007);
+    assert_eq!(sent[before + 1].len(), 12, "DOSE_RESET sends 4-byte VSFR ID with no value payload");
+    assert_eq!(u32::from_le_bytes(sent[before + 2][8..12].try_into().unwrap()), 0x0503);
+    assert_eq!(u32::from_le_bytes(sent[before + 2][12..16].try_into().unwrap()), 0);
+
+    // 2. RadiaCode Zero (RC-410): screenless dosimeter rejects Display bits 7..=11 (mask omits 0x0F80)
+    let rc410_mask = all_21_mask & !0b1111_1000_0000;
+    let mut rc410_words = Vec::new();
+    for (idx, &w) in rc110_words.iter().enumerate() {
+        if ((rc410_mask >> idx) & 1) != 0 {
+            rc410_words.push(w);
+        }
+    }
+    assert_eq!(rc410_words.len(), 16);
+
+    let rc410_link = Arc::new(MockLink::ble_mock("BLE:RadiaCode Zero#RC-410-000400"));
+    let rc410 = from_link(rc410_link.clone(), "RadiaCode Zero#RC-410-000400");
+    rc410_link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
+    rc410_link.push_incoming(make_cmd_ok(Command::SetTime, 1));
+    rc410_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 2));
+    rc410_link.push_incoming(make_vs_ok(3, b"DevType=RC-410\nSpecSize=0\n"));
+    rc410_link.push_incoming(make_batch_reply(4, rc410_mask, &rc410_words));
+    rc410.on_reconnect().await.unwrap();
+
+    let rc410_ids: Vec<&str> = rc410
+        .info()
+        .settings_schema
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    for supported_on_zero in [
+        "sound_on",
+        "sound_volume",
+        "vibro_on",
+        "leds_on",
+        "dose_units",
+        "alarm_dr_l1_usv_h",
+        "locate_beep",
+        "reset_dose",
+        "power_off",
+    ] {
+        assert!(
+            rc410_ids.contains(&supported_on_zero),
+            "RC-410 must expose '{supported_on_zero}', got {rc410_ids:?}"
+        );
+    }
+    for omitted_on_zero in [
+        "display_brightness",
+        "display_off_time",
+        "display_direction",
+        "display_backlight",
+        "device_language",
+        "calibration",
+    ] {
+        assert!(
+            !rc410_ids.contains(&omitted_on_zero),
+            "screenless RC-410 must omit '{omitted_on_zero}', got {rc410_ids:?}"
+        );
+    }
+}
+
 mod prop_tests {
     use super::super::protocol::{decode_data_buf, decode_spectrum, encode_request};
     use proptest::prelude::*;

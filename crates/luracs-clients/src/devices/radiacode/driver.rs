@@ -10,17 +10,69 @@ use ndarray::Array1;
 
 use super::protocol::{
     self, BLE_NOTIFY_UUID, BLE_WRITE_UUID, Command, DecodedSpectrum, VirtualString, Vsfr,
+    ctrl_flags,
 };
 use crate::device_wrapper_base::{
-    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage,
+    ConnectionType, SettingDescriptor, SettingKind, SettingValue, SupportedSetting,
+    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
-use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, calibration_poly_schema};
+use crate::driver::{
+    DeviceDriver, DeviceError, DeviceInfo, apply_standard_setting, calibration_poly_schema,
+};
 use crate::link::{BleLink, DeviceLink};
 
 const DEFAULT_CHANNELS: usize = 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2500);
+
+/// Ordered list of readable `VSFR` registers probed in a single `RD_VIRT_SFR_BATCH` (`0x082A`) transaction.
+///
+/// Bit `i` in `vsfr_valid_mask` corresponds to `PROBED_VSFRS[i]`.
+const PROBED_VSFRS: [u32; 21] = [
+    Vsfr::TempDegC as u32,     // 0
+    Vsfr::SoundOn as u32,      // 1
+    Vsfr::SoundCtrl as u32,    // 2
+    Vsfr::SoundVol as u32,     // 3
+    Vsfr::VibroOn as u32,      // 4
+    Vsfr::VibroCtrl as u32,    // 5
+    Vsfr::LedsOn as u32,       // 6
+    Vsfr::DispBrt as u32,      // 7
+    Vsfr::DispOffTime as u32,  // 8
+    Vsfr::DispDir as u32,      // 9
+    Vsfr::DispBackltOn as u32, // 10
+    Vsfr::DeviceLang as u32,   // 11
+    Vsfr::DsUnits as u32,      // 12
+    Vsfr::CrUnits as u32,      // 13
+    Vsfr::UseNsvH as u32,      // 14
+    Vsfr::DrLev1UrH as u32,    // 15
+    Vsfr::DrLev2UrH as u32,    // 16
+    Vsfr::DsLev1Ur as u32,     // 17
+    Vsfr::DsLev2Ur as u32,     // 18
+    Vsfr::CrLev1Cp10s as u32,  // 19
+    Vsfr::CrLev2Cp10s as u32,  // 20
+];
+
+const IDX_TEMP_DEGC: usize = 0;
+const IDX_SOUND_ON: usize = 1;
+const IDX_SOUND_CTRL: usize = 2;
+const IDX_SOUND_VOL: usize = 3;
+const IDX_VIBRO_ON: usize = 4;
+const IDX_VIBRO_CTRL: usize = 5;
+const IDX_LEDS_ON: usize = 6;
+const IDX_DISP_BRT: usize = 7;
+const IDX_DISP_OFF_TIME: usize = 8;
+const IDX_DISP_DIR: usize = 9;
+const IDX_DISP_BACKLT_ON: usize = 10;
+const IDX_DEVICE_LANG: usize = 11;
+const IDX_DS_UNITS: usize = 12;
+const IDX_CR_UNITS: usize = 13;
+const IDX_USE_NSV_H: usize = 14;
+const IDX_DR_LEV1: usize = 15;
+const IDX_DR_LEV2: usize = 16;
+const IDX_DS_LEV1: usize = 17;
+const IDX_DS_LEV2: usize = 18;
+const IDX_CR_LEV1: usize = 19;
+const IDX_CR_LEV2: usize = 20;
 
 /// `RadiaCode` device protocol driver.
 pub struct RadiacodeDriver {
@@ -31,6 +83,8 @@ pub struct RadiacodeDriver {
     spec_format_version: AtomicU32,
     spec_format_known: AtomicBool,
     has_spectrum: AtomicBool,
+    vsfr_valid_mask: AtomicU32,
+    vsfr_cache: Mutex<[Option<u32>; PROBED_VSFRS.len()]>,
     device_name: String,
     channels: AtomicUsize,
     latest_realtime: Mutex<WrappedRealTimePackage>,
@@ -84,6 +138,8 @@ impl RadiacodeDriver {
             spec_format_version: AtomicU32::new(0),
             spec_format_known: AtomicBool::new(false),
             has_spectrum: AtomicBool::new(!dosimeter_only),
+            vsfr_valid_mask: AtomicU32::new(0),
+            vsfr_cache: Mutex::new([None; PROBED_VSFRS.len()]),
             device_name,
             channels: AtomicUsize::new(initial_channels),
             latest_realtime: Mutex::new(WrappedRealTimePackage {
@@ -158,10 +214,662 @@ impl RadiacodeDriver {
             .trim_end_matches('\0')
             .to_string())
     }
+
+    const fn decode_disp_off_time(raw: u32) -> &'static str {
+        match raw {
+            0 => "5 s",
+            1 => "10 s",
+            2 => "15 s",
+            _ => "30 s",
+        }
+    }
+
+    fn encode_disp_off_time(label: &str) -> Result<u32, DeviceError> {
+        match label {
+            "5 s" => Ok(0),
+            "10 s" => Ok(1),
+            "15 s" => Ok(2),
+            "30 s" => Ok(3),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid RadiaCode display auto-off timeout {other:?}"
+            ))),
+        }
+    }
+
+    const fn decode_disp_dir(raw: u32) -> &'static str {
+        match raw & 0xFF {
+            1 => "Right",
+            2 => "Left",
+            _ => "Auto",
+        }
+    }
+
+    fn encode_disp_dir(label: &str) -> Result<u32, DeviceError> {
+        match label {
+            "Auto" => Ok(0),
+            "Right" => Ok(1),
+            "Left" => Ok(2),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid RadiaCode display orientation {other:?}"
+            ))),
+        }
+    }
+
+    const fn decode_device_lang(raw: u32) -> &'static str {
+        if (raw & 0xFF) == 0 {
+            "Russian"
+        } else {
+            "English"
+        }
+    }
+
+    fn encode_device_lang(label: &str) -> Result<u32, DeviceError> {
+        match label {
+            "Russian" => Ok(0),
+            "English" => Ok(1),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid RadiaCode device language {other:?}"
+            ))),
+        }
+    }
+
+    fn store_probed_vsfrs(&self, vals: &[Option<u32>]) {
+        let mut mask = 0u32;
+        let mut cache = self
+            .vsfr_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (idx, opt) in vals.iter().copied().enumerate().take(PROBED_VSFRS.len()) {
+            cache[idx] = opt;
+            if opt.is_some() {
+                mask |= 1u32 << idx;
+            }
+        }
+        drop(cache);
+        self.vsfr_valid_mask.store(mask, Ordering::Relaxed);
+
+        if let Some(Some(raw_bits)) = vals.get(IDX_TEMP_DEGC) {
+            let temp_c = f64::from(f32::from_bits(*raw_bits));
+            if temp_c.is_finite() && (-60.0..=120.0).contains(&temp_c) {
+                self.latest_status
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .temperature = temp_c;
+            }
+        }
+    }
+
+    async fn refresh_probed_vsfrs_locked(
+        &self,
+        rx_buf: &mut Vec<u8>,
+    ) -> Result<bool, DeviceError> {
+        let seq = self.next_seq();
+        match protocol::read_vsfr_batch_buffered(
+            &*self.link,
+            rx_buf,
+            seq,
+            &PROBED_VSFRS,
+            DEFAULT_TIMEOUT,
+        )
+        .await
+        {
+            Ok(vals) => {
+                self.store_probed_vsfrs(&vals);
+                Ok(true)
+            }
+            Err(DeviceError::Link(e)) => Err(DeviceError::Link(e)),
+            Err(e) => {
+                tracing::debug!(
+                    device = %self.device_name,
+                    error = %e,
+                    "RadiaCode VSFR batch read unavailable"
+                );
+                Ok(false)
+            }
+        }
+    }
+
+    fn build_settings_schema(&self, has_spec: bool, mask: u32) -> Vec<SettingDescriptor> {
+        let has = |idx: usize| ((mask >> idx) & 1) != 0;
+        let mut schema = Vec::new();
+
+        // Audio & Haptics
+        if has(IDX_SOUND_ON) {
+            schema.push(SettingDescriptor {
+                id: "sound_on",
+                group: "Audio & Haptics",
+                label: "Sound Master",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+        if has(IDX_SOUND_CTRL) {
+            schema.push(SettingDescriptor {
+                id: "sound_clicks",
+                group: "Audio & Haptics",
+                label: "Particle Clicks",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            });
+            schema.push(SettingDescriptor {
+                id: "sound_buttons",
+                group: "Audio & Haptics",
+                label: "Button Beeps",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+            schema.push(SettingDescriptor {
+                id: "sound_alarms",
+                group: "Audio & Haptics",
+                label: "Alarm Sounds",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+        if has(IDX_SOUND_VOL) {
+            schema.push(SettingDescriptor {
+                id: "sound_volume",
+                group: "Audio & Haptics",
+                label: "Sound Volume",
+                kind: SettingKind::Int {
+                    min: 0,
+                    max: 3,
+                    unit: "",
+                },
+                default_value: SettingValue::Int(2),
+            });
+        }
+        if has(IDX_VIBRO_ON) {
+            schema.push(SettingDescriptor {
+                id: "vibro_on",
+                group: "Audio & Haptics",
+                label: "Vibration Master",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+        if has(IDX_VIBRO_CTRL) {
+            schema.push(SettingDescriptor {
+                id: "vibro_buttons",
+                group: "Audio & Haptics",
+                label: "Vibration on Buttons",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            });
+            schema.push(SettingDescriptor {
+                id: "vibro_alarms",
+                group: "Audio & Haptics",
+                label: "Vibration on Alarms",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+        if has(IDX_LEDS_ON) {
+            schema.push(SettingDescriptor {
+                id: "leds_on",
+                group: "Audio & Haptics",
+                label: "Status LEDs",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+
+        // Display (automatically omitted on screenless RadiaCode Zero / RC-410)
+        if has(IDX_DISP_BRT) {
+            schema.push(SettingDescriptor {
+                id: "display_brightness",
+                group: "Display",
+                label: "Brightness",
+                kind: SettingKind::Int {
+                    min: 0,
+                    max: 9,
+                    unit: "",
+                },
+                default_value: SettingValue::Int(5),
+            });
+        }
+        if has(IDX_DISP_OFF_TIME) {
+            schema.push(SettingDescriptor {
+                id: "display_off_time",
+                group: "Display",
+                label: "Auto-Off Timeout",
+                kind: SettingKind::Choice {
+                    options: vec![
+                        "5 s".to_string(),
+                        "10 s".to_string(),
+                        "15 s".to_string(),
+                        "30 s".to_string(),
+                    ],
+                },
+                default_value: SettingValue::Choice("15 s".to_string()),
+            });
+        }
+        if has(IDX_DISP_DIR) {
+            schema.push(SettingDescriptor {
+                id: "display_direction",
+                group: "Display",
+                label: "Orientation",
+                kind: SettingKind::Choice {
+                    options: vec![
+                        "Auto".to_string(),
+                        "Right".to_string(),
+                        "Left".to_string(),
+                    ],
+                },
+                default_value: SettingValue::Choice("Auto".to_string()),
+            });
+        }
+        if has(IDX_DISP_BACKLT_ON) {
+            schema.push(SettingDescriptor {
+                id: "display_backlight",
+                group: "Display",
+                label: "Backlight",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+        if has(IDX_DEVICE_LANG) {
+            schema.push(SettingDescriptor {
+                id: "device_language",
+                group: "Display",
+                label: "Device Language",
+                kind: SettingKind::Choice {
+                    options: vec!["English".to_string(), "Russian".to_string()],
+                },
+                default_value: SettingValue::Choice("English".to_string()),
+            });
+        }
+
+        // Alarms & Units
+        if has(IDX_DS_UNITS) {
+            schema.push(SettingDescriptor {
+                id: "dose_units",
+                group: "Alarms & Units",
+                label: "Dose Units",
+                kind: SettingKind::Choice {
+                    options: vec!["Sv".to_string(), "R".to_string()],
+                },
+                default_value: SettingValue::Choice("Sv".to_string()),
+            });
+        }
+        if has(IDX_CR_UNITS) {
+            schema.push(SettingDescriptor {
+                id: "count_rate_units",
+                group: "Alarms & Units",
+                label: "Count Rate Units",
+                kind: SettingKind::Choice {
+                    options: vec!["CPS".to_string(), "CPM".to_string()],
+                },
+                default_value: SettingValue::Choice("CPS".to_string()),
+            });
+        }
+        if has(IDX_USE_NSV_H) {
+            schema.push(SettingDescriptor {
+                id: "use_nsv_h",
+                group: "Alarms & Units",
+                label: "Display Dose Rate in nSv/h",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            });
+        }
+        if has(IDX_DR_LEV1) {
+            schema.push(SettingDescriptor {
+                id: "alarm_dr_l1_usv_h",
+                group: "Alarms & Units",
+                label: "Dose Rate Alarm L1",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 100_000.0,
+                    step: 0.05,
+                    unit: "µSv/h",
+                },
+                default_value: SettingValue::Float(0.6),
+            });
+        }
+        if has(IDX_DR_LEV2) {
+            schema.push(SettingDescriptor {
+                id: "alarm_dr_l2_usv_h",
+                group: "Alarms & Units",
+                label: "Dose Rate Alarm L2",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 100_000.0,
+                    step: 0.1,
+                    unit: "µSv/h",
+                },
+                default_value: SettingValue::Float(1.0),
+            });
+        }
+        if has(IDX_DS_LEV1) {
+            schema.push(SettingDescriptor {
+                id: "alarm_dose_l1_usv",
+                group: "Alarms & Units",
+                label: "Accumulated Dose Alarm L1",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 10_000_000.0,
+                    step: 1.0,
+                    unit: "µSv",
+                },
+                default_value: SettingValue::Float(100.0),
+            });
+        }
+        if has(IDX_DS_LEV2) {
+            schema.push(SettingDescriptor {
+                id: "alarm_dose_l2_usv",
+                group: "Alarms & Units",
+                label: "Accumulated Dose Alarm L2",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 10_000_000.0,
+                    step: 10.0,
+                    unit: "µSv",
+                },
+                default_value: SettingValue::Float(1000.0),
+            });
+        }
+        if has(IDX_CR_LEV1) {
+            schema.push(SettingDescriptor {
+                id: "alarm_cr_l1_cps",
+                group: "Alarms & Units",
+                label: "Count Rate Alarm L1",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 1_000_000.0,
+                    step: 1.0,
+                    unit: "CPS",
+                },
+                default_value: SettingValue::Float(25.0),
+            });
+        }
+        if has(IDX_CR_LEV2) {
+            schema.push(SettingDescriptor {
+                id: "alarm_cr_l2_cps",
+                group: "Alarms & Units",
+                label: "Count Rate Alarm L2",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: 1_000_000.0,
+                    step: 5.0,
+                    unit: "CPS",
+                },
+                default_value: SettingValue::Float(100.0),
+            });
+        }
+
+        // One-shot hardware actions (exposed whenever control VSFRs are active on the device)
+        if (mask & !1) != 0 {
+            schema.push(SettingDescriptor {
+                id: "locate_beep",
+                group: "Device Actions",
+                label: "Find Device (Beep / Vibrate)",
+                kind: SettingKind::Action,
+                default_value: SettingValue::Action,
+            });
+            schema.push(SettingDescriptor {
+                id: "reset_dose",
+                group: "Device Actions",
+                label: "Reset Accumulated Dose",
+                kind: SettingKind::Action,
+                default_value: SettingValue::Action,
+            });
+            schema.push(SettingDescriptor {
+                id: "power_off",
+                group: "Device Actions",
+                label: "Power Off Detector",
+                kind: SettingKind::Action,
+                default_value: SettingValue::Action,
+            });
+        }
+
+        if has_spec {
+            schema.push(calibration_poly_schema(2));
+        }
+
+        schema
+    }
+
+    async fn write_vsfr_u32(&self, vsfr: Vsfr, val: u32, cache_idx: Option<usize>) -> Result<(), DeviceError> {
+        let mut rx_buf = self.io_lock.lock().await;
+        let seq = self.next_seq();
+        protocol::write_vsfr_u32_buffered(&*self.link, &mut rx_buf, seq, vsfr as u32, val, DEFAULT_TIMEOUT).await?;
+        drop(rx_buf);
+        if let Some(idx) = cache_idx {
+            self.vsfr_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)[idx] = Some(val);
+        }
+        Ok(())
+    }
+
+    async fn update_ctrl_bits(
+        &self,
+        vsfr: Vsfr,
+        cache_idx: usize,
+        bits: u32,
+        enable: bool,
+        forbid_mask: u32,
+    ) -> Result<(), DeviceError> {
+        let mut rx_buf = self.io_lock.lock().await;
+        let cached = self
+            .vsfr_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)[cache_idx];
+        let current = match cached {
+            Some(v) => v,
+            None => {
+                let seq = self.next_seq();
+                let vals = protocol::read_vsfr_batch_buffered(
+                    &*self.link,
+                    &mut rx_buf,
+                    seq,
+                    &[vsfr as u32],
+                    DEFAULT_TIMEOUT,
+                )
+                .await?;
+                vals.first().copied().flatten().unwrap_or(0)
+            }
+        };
+        let next = (if enable {
+            current | bits
+        } else {
+            current & !bits
+        }) & !forbid_mask;
+        let seq = self.next_seq();
+        protocol::write_vsfr_u32_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            vsfr as u32,
+            next,
+            DEFAULT_TIMEOUT,
+        )
+        .await?;
+        drop(rx_buf);
+        self.vsfr_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)[cache_idx] = Some(next);
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl DeviceDriver for RadiacodeDriver {
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        let encode_scaled = |val: f64, scale: f64, label: &str| -> Result<u32, DeviceError> {
+            if !val.is_finite() || val < 0.0 || (val * scale) > f64::from(u32::MAX) {
+                return Err(DeviceError::Protocol(format!(
+                    "RadiaCode {label} {val} out of valid range"
+                )));
+            }
+            Ok((val * scale).round() as u32)
+        };
+
+        match (id, value) {
+            ("sound_on", SettingValue::Bool(on)) => {
+                self.write_vsfr_u32(Vsfr::SoundOn, u32::from(on), Some(IDX_SOUND_ON))
+                    .await
+            }
+            ("sound_clicks", SettingValue::Bool(on)) => {
+                self.update_ctrl_bits(Vsfr::SoundCtrl, IDX_SOUND_CTRL, ctrl_flags::CLICKS, on, 0)
+                    .await
+            }
+            ("sound_buttons", SettingValue::Bool(on)) => {
+                self.update_ctrl_bits(Vsfr::SoundCtrl, IDX_SOUND_CTRL, ctrl_flags::BUTTONS, on, 0)
+                    .await
+            }
+            ("sound_alarms", SettingValue::Bool(on)) => {
+                self.update_ctrl_bits(Vsfr::SoundCtrl, IDX_SOUND_CTRL, ctrl_flags::ALARMS, on, 0)
+                    .await
+            }
+            ("sound_volume", SettingValue::Int(vol)) => {
+                if !(0..=3).contains(&vol) {
+                    return Err(DeviceError::Protocol(format!(
+                        "RadiaCode sound_volume {vol} out of range 0..=3"
+                    )));
+                }
+                self.write_vsfr_u32(Vsfr::SoundVol, vol as u32, Some(IDX_SOUND_VOL))
+                    .await
+            }
+            ("vibro_on", SettingValue::Bool(on)) => {
+                self.write_vsfr_u32(Vsfr::VibroOn, u32::from(on), Some(IDX_VIBRO_ON))
+                    .await
+            }
+            ("vibro_buttons", SettingValue::Bool(on)) => {
+                self.update_ctrl_bits(
+                    Vsfr::VibroCtrl,
+                    IDX_VIBRO_CTRL,
+                    ctrl_flags::BUTTONS,
+                    on,
+                    ctrl_flags::CLICKS,
+                )
+                .await
+            }
+            ("vibro_alarms", SettingValue::Bool(on)) => {
+                self.update_ctrl_bits(
+                    Vsfr::VibroCtrl,
+                    IDX_VIBRO_CTRL,
+                    ctrl_flags::ALARMS,
+                    on,
+                    ctrl_flags::CLICKS,
+                )
+                .await
+            }
+            ("leds_on", SettingValue::Bool(on)) => {
+                self.write_vsfr_u32(Vsfr::LedsOn, u32::from(on), Some(IDX_LEDS_ON))
+                    .await
+            }
+            ("display_brightness", SettingValue::Int(brt)) => {
+                if !(0..=9).contains(&brt) {
+                    return Err(DeviceError::Protocol(format!(
+                        "RadiaCode display_brightness {brt} out of range 0..=9"
+                    )));
+                }
+                self.write_vsfr_u32(Vsfr::DispBrt, brt as u32, Some(IDX_DISP_BRT))
+                    .await
+            }
+            ("display_off_time", SettingValue::Choice(s)) => {
+                let raw = Self::encode_disp_off_time(&s)?;
+                self.write_vsfr_u32(Vsfr::DispOffTime, raw, Some(IDX_DISP_OFF_TIME))
+                    .await
+            }
+            ("display_direction", SettingValue::Choice(s)) => {
+                let raw = Self::encode_disp_dir(&s)?;
+                self.write_vsfr_u32(Vsfr::DispDir, raw, Some(IDX_DISP_DIR))
+                    .await
+            }
+            ("display_backlight", SettingValue::Bool(on)) => {
+                self.write_vsfr_u32(Vsfr::DispBackltOn, u32::from(on), Some(IDX_DISP_BACKLT_ON))
+                    .await
+            }
+            ("device_language", SettingValue::Choice(s)) => {
+                let raw = Self::encode_device_lang(&s)?;
+                self.write_vsfr_u32(Vsfr::DeviceLang, raw, Some(IDX_DEVICE_LANG))
+                    .await
+            }
+            ("dose_units", SettingValue::Choice(s)) => {
+                let sv = match s.as_str() {
+                    "Sv" => 1u32,
+                    "R" => 0u32,
+                    other => {
+                        return Err(DeviceError::Protocol(format!(
+                            "invalid RadiaCode dose_units {other:?}"
+                        )));
+                    }
+                };
+                self.write_vsfr_u32(Vsfr::DsUnits, sv, Some(IDX_DS_UNITS))
+                    .await
+            }
+            ("count_rate_units", SettingValue::Choice(s)) => {
+                let cpm = match s.as_str() {
+                    "CPS" => 0u32,
+                    "CPM" => 1u32,
+                    other => {
+                        return Err(DeviceError::Protocol(format!(
+                            "invalid RadiaCode count_rate_units {other:?}"
+                        )));
+                    }
+                };
+                self.write_vsfr_u32(Vsfr::CrUnits, cpm, Some(IDX_CR_UNITS))
+                    .await
+            }
+            ("use_nsv_h", SettingValue::Bool(on)) => {
+                self.write_vsfr_u32(Vsfr::UseNsvH, u32::from(on), Some(IDX_USE_NSV_H))
+                    .await
+            }
+            ("alarm_dr_l1_usv_h", SettingValue::Float(v)) => {
+                let raw = encode_scaled(v, 100.0, "alarm_dr_l1_usv_h")?;
+                self.write_vsfr_u32(Vsfr::DrLev1UrH, raw, Some(IDX_DR_LEV1))
+                    .await
+            }
+            ("alarm_dr_l2_usv_h", SettingValue::Float(v)) => {
+                let raw = encode_scaled(v, 100.0, "alarm_dr_l2_usv_h")?;
+                self.write_vsfr_u32(Vsfr::DrLev2UrH, raw, Some(IDX_DR_LEV2))
+                    .await
+            }
+            ("alarm_dose_l1_usv", SettingValue::Float(v)) => {
+                let raw = encode_scaled(v, 100.0, "alarm_dose_l1_usv")?;
+                self.write_vsfr_u32(Vsfr::DsLev1Ur, raw, Some(IDX_DS_LEV1))
+                    .await
+            }
+            ("alarm_dose_l2_usv", SettingValue::Float(v)) => {
+                let raw = encode_scaled(v, 100.0, "alarm_dose_l2_usv")?;
+                self.write_vsfr_u32(Vsfr::DsLev2Ur, raw, Some(IDX_DS_LEV2))
+                    .await
+            }
+            ("alarm_cr_l1_cps", SettingValue::Float(v)) => {
+                let raw = encode_scaled(v, 10.0, "alarm_cr_l1_cps")?;
+                self.write_vsfr_u32(Vsfr::CrLev1Cp10s, raw, Some(IDX_CR_LEV1))
+                    .await
+            }
+            ("alarm_cr_l2_cps", SettingValue::Float(v)) => {
+                let raw = encode_scaled(v, 10.0, "alarm_cr_l2_cps")?;
+                self.write_vsfr_u32(Vsfr::CrLev2Cp10s, raw, Some(IDX_CR_LEV2))
+                    .await
+            }
+            ("locate_beep", SettingValue::Action) => {
+                self.write_vsfr_u32(Vsfr::PlaySignal, 1, None).await
+            }
+            ("reset_dose", SettingValue::Action) => {
+                let mut rx_buf = self.io_lock.lock().await;
+                let seq = self.next_seq();
+                protocol::write_vsfr_raw_buffered(
+                    &*self.link,
+                    &mut rx_buf,
+                    seq,
+                    Vsfr::DoseReset as u32,
+                    &[],
+                    DEFAULT_TIMEOUT,
+                )
+                .await
+            }
+            ("power_off", SettingValue::Action) => {
+                self.write_vsfr_u32(Vsfr::DeviceOn, 0, None).await
+            }
+            (other_id, other_val) => apply_standard_setting(self, other_id, other_val).await,
+        }
+    }
+
     fn info(&self) -> DeviceInfo {
         let conn_type = if self.link.address_name().starts_with("USB") {
             ConnectionType::Usb
@@ -177,14 +885,13 @@ impl DeviceDriver for RadiacodeDriver {
         } else {
             0
         };
-        let (supported_settings, settings_schema) = if has_spec {
-            (
-                vec![SupportedSetting::Calibration],
-                vec![calibration_poly_schema(2)],
-            )
+        let mask = self.vsfr_valid_mask.load(Ordering::Relaxed);
+        let supported_settings = if has_spec {
+            vec![SupportedSetting::Calibration]
         } else {
-            (Vec::new(), Vec::new())
+            Vec::new()
         };
+        let settings_schema = self.build_settings_schema(has_spec, mask);
 
         DeviceInfo {
             name: self.device_name.clone(),
@@ -203,6 +910,11 @@ impl DeviceDriver for RadiacodeDriver {
         self.seq.store(0, Ordering::Relaxed);
         self.spec_format_version.store(0, Ordering::Relaxed);
         self.spec_format_known.store(false, Ordering::Relaxed);
+        self.vsfr_valid_mask.store(0, Ordering::Relaxed);
+        *self
+            .vsfr_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = [None; PROBED_VSFRS.len()];
         let dosimeter_by_name = Self::is_dosimeter_only_id(&self.device_name);
         if dosimeter_by_name {
             self.has_spectrum.store(false, Ordering::Relaxed);
@@ -326,38 +1038,10 @@ impl DeviceDriver for RadiacodeDriver {
             }
         }
 
-        // Seed initial detector temperature via `RD_VIRT_SFR_BATCH` (`VSFR::TEMP_degC = 0x8024`)
-        // so `read_status()` reports live temperature immediately before the first `RareData` packet.
-        let seq = self.next_seq();
-        match protocol::read_vsfr_batch_buffered(
-            &*self.link,
-            &mut rx_buf,
-            seq,
-            &[Vsfr::TempDegC as u32],
-            DEFAULT_TIMEOUT,
-        )
-        .await
-        {
-            Ok(vals) => {
-                if let Some(Some(raw_bits)) = vals.first() {
-                    let temp_c = f64::from(f32::from_bits(*raw_bits));
-                    if temp_c.is_finite() && (-60.0..=120.0).contains(&temp_c) {
-                        self.latest_status
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .temperature = temp_c;
-                    }
-                }
-            }
-            Err(DeviceError::Link(e)) => return Err(DeviceError::Link(e)),
-            Err(e) => {
-                tracing::debug!(
-                    device = %self.device_name,
-                    error = %e,
-                    "RadiaCode initial VSFR::TEMP_degC read unavailable; awaiting RareData"
-                );
-            }
-        }
+        // Probe supported control VSFRs and seed initial detector temperature (`VSFR::TEMP_degC = 0x8024`)
+        // in one `RD_VIRT_SFR_BATCH` (`0x082A`) transaction so `read_status()` and `info().settings_schema`
+        // reflect exact hardware capabilities immediately upon connect.
+        let _ = self.refresh_probed_vsfrs_locked(&mut rx_buf).await?;
         drop(rx_buf);
 
         Ok(())
@@ -406,18 +1090,149 @@ impl DeviceDriver for RadiacodeDriver {
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        if !self.has_spectrum.load(Ordering::Relaxed) {
-            return Ok(HashMap::new());
+        // Refresh probed VSFR registers whenever at least one VSFR responded during handshake,
+        // or if the device is a dosimeter-only model (whose only settings live in VSFRs).
+        let should_probe = self.vsfr_valid_mask.load(Ordering::Relaxed) != 0
+            || !self.has_spectrum.load(Ordering::Relaxed);
+        if should_probe {
+            let mut rx_buf = self.io_lock.lock().await;
+            let _ = self.refresh_probed_vsfrs_locked(&mut rx_buf).await?;
         }
-        let coeffs = *self
-            .calib_coeff
+
+        let cache = *self
+            .vsfr_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut out = HashMap::new();
-        out.insert(
-            "calibration".to_string(),
-            SettingValue::CalibrationPoly(coeffs.to_vec()),
-        );
+
+        if let Some(v) = cache[IDX_SOUND_ON] {
+            out.insert("sound_on".to_string(), SettingValue::Bool(v != 0));
+        }
+        if let Some(ctrl) = cache[IDX_SOUND_CTRL] {
+            out.insert(
+                "sound_clicks".to_string(),
+                SettingValue::Bool((ctrl & ctrl_flags::CLICKS) != 0),
+            );
+            out.insert(
+                "sound_buttons".to_string(),
+                SettingValue::Bool((ctrl & ctrl_flags::BUTTONS) != 0),
+            );
+            out.insert(
+                "sound_alarms".to_string(),
+                SettingValue::Bool((ctrl & ctrl_flags::ALARMS) != 0),
+            );
+        }
+        if let Some(v) = cache[IDX_SOUND_VOL] {
+            out.insert(
+                "sound_volume".to_string(),
+                SettingValue::Int(i64::from(v & 0xFF)),
+            );
+        }
+        if let Some(v) = cache[IDX_VIBRO_ON] {
+            out.insert("vibro_on".to_string(), SettingValue::Bool(v != 0));
+        }
+        if let Some(ctrl) = cache[IDX_VIBRO_CTRL] {
+            out.insert(
+                "vibro_buttons".to_string(),
+                SettingValue::Bool((ctrl & ctrl_flags::BUTTONS) != 0),
+            );
+            out.insert(
+                "vibro_alarms".to_string(),
+                SettingValue::Bool((ctrl & ctrl_flags::ALARMS) != 0),
+            );
+        }
+        if let Some(v) = cache[IDX_LEDS_ON] {
+            out.insert("leds_on".to_string(), SettingValue::Bool(v != 0));
+        }
+        if let Some(v) = cache[IDX_DISP_BRT] {
+            out.insert(
+                "display_brightness".to_string(),
+                SettingValue::Int(i64::from(v & 0xFF)),
+            );
+        }
+        if let Some(v) = cache[IDX_DISP_OFF_TIME] {
+            out.insert(
+                "display_off_time".to_string(),
+                SettingValue::Choice(Self::decode_disp_off_time(v).to_string()),
+            );
+        }
+        if let Some(v) = cache[IDX_DISP_DIR] {
+            out.insert(
+                "display_direction".to_string(),
+                SettingValue::Choice(Self::decode_disp_dir(v).to_string()),
+            );
+        }
+        if let Some(v) = cache[IDX_DISP_BACKLT_ON] {
+            out.insert("display_backlight".to_string(), SettingValue::Bool(v != 0));
+        }
+        if let Some(v) = cache[IDX_DEVICE_LANG] {
+            out.insert(
+                "device_language".to_string(),
+                SettingValue::Choice(Self::decode_device_lang(v).to_string()),
+            );
+        }
+        if let Some(v) = cache[IDX_DS_UNITS] {
+            out.insert(
+                "dose_units".to_string(),
+                SettingValue::Choice(if v != 0 { "Sv" } else { "R" }.to_string()),
+            );
+        }
+        if let Some(v) = cache[IDX_CR_UNITS] {
+            out.insert(
+                "count_rate_units".to_string(),
+                SettingValue::Choice(if v != 0 { "CPM" } else { "CPS" }.to_string()),
+            );
+        }
+        if let Some(v) = cache[IDX_USE_NSV_H] {
+            out.insert("use_nsv_h".to_string(), SettingValue::Bool(v != 0));
+        }
+        if let Some(v) = cache[IDX_DR_LEV1] {
+            out.insert(
+                "alarm_dr_l1_usv_h".to_string(),
+                SettingValue::Float(f64::from(v) / 100.0),
+            );
+        }
+        if let Some(v) = cache[IDX_DR_LEV2] {
+            out.insert(
+                "alarm_dr_l2_usv_h".to_string(),
+                SettingValue::Float(f64::from(v) / 100.0),
+            );
+        }
+        if let Some(v) = cache[IDX_DS_LEV1] {
+            out.insert(
+                "alarm_dose_l1_usv".to_string(),
+                SettingValue::Float(f64::from(v) / 100.0),
+            );
+        }
+        if let Some(v) = cache[IDX_DS_LEV2] {
+            out.insert(
+                "alarm_dose_l2_usv".to_string(),
+                SettingValue::Float(f64::from(v) / 100.0),
+            );
+        }
+        if let Some(v) = cache[IDX_CR_LEV1] {
+            out.insert(
+                "alarm_cr_l1_cps".to_string(),
+                SettingValue::Float(f64::from(v) / 10.0),
+            );
+        }
+        if let Some(v) = cache[IDX_CR_LEV2] {
+            out.insert(
+                "alarm_cr_l2_cps".to_string(),
+                SettingValue::Float(f64::from(v) / 10.0),
+            );
+        }
+
+        if self.has_spectrum.load(Ordering::Relaxed) {
+            let coeffs = *self
+                .calib_coeff
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            out.insert(
+                "calibration".to_string(),
+                SettingValue::CalibrationPoly(coeffs.to_vec()),
+            );
+        }
         Ok(out)
     }
 

@@ -7,15 +7,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use ndarray::Array1;
 
-use super::protocol::{self, NUM_CHANNELS, StatusRegister};
+use super::protocol::{self, ExtGateMode, NUM_CHANNELS, StatusRegister};
 use crate::device_wrapper_base::{
-    ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
-    WrappedStatusPackage,
+    ConnectionType, SettingDescriptor, SettingKind, SettingValue, SupportedSetting,
+    WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
 use crate::driver::{
     CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
-    compute_dead_time_pct, hv_and_amp_schema,
+    apply_standard_setting, compute_dead_time_pct, hv_and_amp_schema,
 };
 use crate::link::{DeviceLink, LinkError};
 use std::collections::HashMap;
@@ -186,11 +186,45 @@ impl DigiBaseDriver {
 
 #[async_trait]
 impl DeviceDriver for DigiBaseDriver {
+    async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        if id == "ext_gate_mode" {
+            let SettingValue::Choice(mode_str) = value else {
+                return Err(DeviceError::Protocol(
+                    "digiBase ext_gate_mode expects SettingValue::Choice".into(),
+                ));
+            };
+            let mode = ExtGateMode::from_setting_str(&mode_str)?;
+            let _io = self.io_lock.lock().await;
+            let mut reg = self.sync_read_status().await?;
+            reg.set_ext_gate_mode(mode);
+            return self.sync_write_status(&reg).await;
+        }
+        apply_standard_setting(self, id, value).await
+    }
+
     fn hv_control(&self) -> Option<&dyn HvControl> {
         Some(self)
     }
 
     fn info(&self) -> DeviceInfo {
+        let mut settings_schema = hv_and_amp_schema(
+            protocol::MAX_HV_VOLTS,
+            protocol::FINE_GAIN_MIN,
+            protocol::FINE_GAIN_MAX,
+            NUM_CHANNELS - 1,
+        );
+        settings_schema.push(SettingDescriptor {
+            id: "ext_gate_mode",
+            group: "Gating",
+            label: "External Gate Mode",
+            kind: SettingKind::Choice {
+                options: ExtGateMode::ALL_LABELS
+                    .iter()
+                    .map(|&s| s.to_string())
+                    .collect(),
+            },
+            default_value: SettingValue::Choice(ExtGateMode::Off.as_setting_str().to_string()),
+        });
         DeviceInfo {
             name: self.device_name.clone(),
             model: "digiBase".into(),
@@ -198,12 +232,7 @@ impl DeviceDriver for DigiBaseDriver {
             channels: NUM_CHANNELS,
             connection_type: ConnectionType::Usb,
             supported_settings: vec![SupportedSetting::HvAndAmp],
-            settings_schema: hv_and_amp_schema(
-                protocol::MAX_HV_VOLTS,
-                protocol::FINE_GAIN_MIN,
-                protocol::FINE_GAIN_MAX,
-                NUM_CHANNELS - 1,
-            ),
+            settings_schema,
         }
     }
 
@@ -297,6 +326,10 @@ impl DeviceDriver for DigiBaseDriver {
         );
         out.insert("lld".to_string(), SettingValue::Int(i64::from(reg.lld())));
         out.insert("uld".to_string(), SettingValue::Int(i64::from(reg.uld())));
+        out.insert(
+            "ext_gate_mode".to_string(),
+            SettingValue::Choice(reg.ext_gate_mode().as_setting_str().to_string()),
+        );
         Ok(out)
     }
 
