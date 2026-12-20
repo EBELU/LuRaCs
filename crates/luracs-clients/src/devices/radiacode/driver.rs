@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use ndarray::Array1;
 
 use super::protocol::{
-    self, BLE_NOTIFY_UUID, BLE_WRITE_UUID, Command, DecodedSpectrum, VirtualString,
+    self, BLE_NOTIFY_UUID, BLE_WRITE_UUID, Command, DecodedSpectrum, VirtualString, Vsfr,
 };
 use crate::device_wrapper_base::{
     ConnectionType, SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
@@ -258,8 +258,31 @@ impl DeviceDriver for RadiacodeDriver {
         )
         .await?;
 
+        // Match upstream RadiaCode initialization (`device_time(0)`): reset device session timer
+        // so `DATA_BUF` timestamp offsets and periodic `RareData` frames synchronize immediately.
+        let seq = self.next_seq();
+        match protocol::write_vsfr_u32_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            Vsfr::DeviceTime as u32,
+            0,
+            DEFAULT_TIMEOUT,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(DeviceError::Link(e)) => return Err(DeviceError::Link(e)),
+            Err(e) => {
+                tracing::debug!(
+                    device = %self.device_name,
+                    error = %e,
+                    "RadiaCode firmware rejected VSFR::DEVICE_TIME reset; continuing"
+                );
+            }
+        }
+
         let cfg_res = self.read_configuration_locked(&mut rx_buf).await;
-        drop(rx_buf);
         match cfg_res {
             Ok(cfg) => {
                 if Self::is_dosimeter_only_id(&cfg) {
@@ -302,6 +325,40 @@ impl DeviceDriver for RadiacodeDriver {
                 );
             }
         }
+
+        // Seed initial detector temperature via `RD_VIRT_SFR_BATCH` (`VSFR::TEMP_degC = 0x8024`)
+        // so `read_status()` reports live temperature immediately before the first `RareData` packet.
+        let seq = self.next_seq();
+        match protocol::read_vsfr_batch_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            &[Vsfr::TempDegC as u32],
+            DEFAULT_TIMEOUT,
+        )
+        .await
+        {
+            Ok(vals) => {
+                if let Some(Some(raw_bits)) = vals.first() {
+                    let temp_c = f64::from(f32::from_bits(*raw_bits));
+                    if temp_c.is_finite() && (-60.0..=120.0).contains(&temp_c) {
+                        self.latest_status
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .temperature = temp_c;
+                    }
+                }
+            }
+            Err(DeviceError::Link(e)) => return Err(DeviceError::Link(e)),
+            Err(e) => {
+                tracing::debug!(
+                    device = %self.device_name,
+                    error = %e,
+                    "RadiaCode initial VSFR::TEMP_degC read unavailable; awaiting RareData"
+                );
+            }
+        }
+        drop(rx_buf);
 
         Ok(())
     }

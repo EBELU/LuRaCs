@@ -51,10 +51,24 @@ pub enum Command {
     RdVirtString = 0x0826,
     /// Writes a Virtual String blob (`WR_VIRT_STRING`).
     WrVirtString = 0x0827,
+    /// Reads multiple virtual SFR registers in a single transaction (`RD_VIRT_SFR_BATCH`).
+    RdVirtSfrBatch = 0x082A,
+    /// Writes multiple virtual SFR registers in a single transaction (`WR_VIRT_SFR_BATCH`).
+    WrVirtSfrBatch = 0x082B,
     /// Reads raw flash memory (`RD_FLASH`).
     RdFlash = 0x081C,
     /// Synchronizes the device real-time clock (`SET_TIME`).
     SetTime = 0x0A04,
+}
+
+/// `RadiaCode` Virtual Special-Function Register (`VSFR`) identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Vsfr {
+    /// Device session time reset register (`DEVICE_TIME`, written with `0` on connect).
+    DeviceTime = 0x0504,
+    /// Live internal temperature in degrees Celsius (`TEMP_degC`, IEEE-754 `f32`).
+    TempDegC = 0x8024,
 }
 
 /// Decoded `VirtualString::Spectrum` header and per-channel counts.
@@ -218,6 +232,28 @@ fn decode_counts_v1(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
     Ok(counts)
 }
 
+const fn min_data_buf_payload_len(eid: u8, gid: u8) -> Option<usize> {
+    match (eid, gid) {
+        (0, 0) => Some(15),
+        (0, 1) => Some(8),
+        (0, 2 | 5) => Some(16),
+        (0, 3) => Some(14),
+        (0, 4 | 6 | 8 | 9) | (1, 1..=3) => Some(6),
+        (0, 7) => Some(4),
+        _ => None,
+    }
+}
+
+fn looks_like_next_data_buf_record(rem: &[u8], next_seq: u8) -> bool {
+    if rem.is_empty() {
+        return true;
+    }
+    if rem.len() < 7 || rem[0] != next_seq {
+        return false;
+    }
+    min_data_buf_payload_len(rem[1], rem[2]).is_some_and(|min_len| rem.len() >= 7 + min_len)
+}
+
 /// Decodes a [`VirtualString::DataBuf`] payload, returning the latest real-time and status records.
 ///
 /// # Panics
@@ -230,9 +266,18 @@ pub fn decode_data_buf(
 ) -> (Option<WrappedRealTimePackage>, Option<WrappedStatusPackage>) {
     let mut latest_rt: Option<WrappedRealTimePackage> = None;
     let mut latest_status: Option<WrappedStatusPackage> = None;
+    let mut expected_seq: Option<u8> = None;
 
     while data.len() >= 7 {
-        let _seq = data[0];
+        let seq = data[0];
+        if let Some(exp) = expected_seq
+            && seq != exp
+        {
+            break;
+        }
+        let next_seq = seq.wrapping_add(1);
+        expected_seq = Some(next_seq);
+
         let eid = data[1];
         let gid = data[2];
         let ts_offset_10ms = i32::from_le_bytes(data[3..7].try_into().unwrap());
@@ -294,12 +339,34 @@ pub fn decode_data_buf(
                 break;
             }
             data = &data[8..];
-        } else if eid == 0 && (gid == 2 || gid == 4 || gid == 5) {
-            // DoseRateDB / UserData / ScheduleData: 16 bytes
+        } else if eid == 0 && (gid == 2 || gid == 5) {
+            // DoseRateDB / ScheduleData: 16 bytes
             if data.len() < 16 {
                 break;
             }
             data = &data[16..];
+        } else if eid == 0 && gid == 4 {
+            // Newer firmware (`RC-110`, `RC-410`) emits 6-byte `DoseCounter` (`<IH`);
+            // older firmware emitted 16-byte `GRP_UserData` (`<IffHH`).
+            // Since minimum record length is 11 bytes (`7 + 4`), `16 - 6 == 10 < 11` makes
+            // next-record `seq` + header disambiguation exact both mid-buffer and at EOF.
+            if data.len() < 6 {
+                break;
+            }
+            let valid_6 = looks_like_next_data_buf_record(&data[6..], next_seq);
+            let valid_16 =
+                data.len() >= 16 && looks_like_next_data_buf_record(&data[16..], next_seq);
+            let skip = if valid_16 && !valid_6 {
+                16
+            } else if valid_6 || data.len() < 16 {
+                6
+            } else {
+                16
+            };
+            if data.len() < skip {
+                break;
+            }
+            data = &data[skip..];
         } else if eid == 0 && gid == 6 {
             // AccelData: 6 bytes
             if data.len() < 6 {
@@ -307,11 +374,25 @@ pub fn decode_data_buf(
             }
             data = &data[6..];
         } else if eid == 0 && gid == 7 {
-            // Event: 4 bytes
+            // Plain `GRP_Event` is 4 bytes (`<BBH`: event, param1, flags); alarm/off-scale
+            // events (`EventId` 9..=14, 20..=22) on newer firmware carry 6 extra bytes (`<fH` rate + err = 10B).
             if data.len() < 4 {
                 break;
             }
-            data = &data[4..];
+            let is_rate_alarm = matches!(data[0], 9..=14 | 20..=22);
+            let valid_4 = looks_like_next_data_buf_record(&data[4..], next_seq);
+            let valid_10 =
+                data.len() >= 10 && looks_like_next_data_buf_record(&data[10..], next_seq);
+            let skip = if valid_10 && (!valid_4 || is_rate_alarm) {
+                10
+            } else if valid_4 {
+                4
+            } else if is_rate_alarm && data.len() >= 10 {
+                10
+            } else {
+                4
+            };
+            data = &data[skip..];
         } else if eid == 0 && (gid == 8 || gid == 9) {
             // RawCountRate / RawDoseRate: 6 bytes
             if data.len() < 6 {
@@ -686,4 +767,157 @@ pub async fn write_virtual_string_buffered(
     }
 
     Ok(())
+}
+
+/// Encodes the request payload for [`Command::RdVirtSfrBatch`] (`0x082A`): `<u32 count><count * u32 ids>`.
+#[must_use]
+pub fn encode_vsfr_batch_read(ids: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + ids.len() * 4);
+    out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+    for &id in ids {
+        out.extend_from_slice(&id.to_le_bytes());
+    }
+    out
+}
+
+/// Decodes a [`Command::RdVirtSfrBatch`] (`0x082A`) response body (`<u32 valid_mask><k * u32 values>`).
+///
+/// Firmware only transmits `u32` words for bits that are `1` in `valid_mask` (`k = popcount(valid_mask)`).
+/// Unsupported registers have bit `0` in `valid_mask` and decode as `None` at their corresponding index.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Protocol`] if `count > 32` or `payload` is shorter than `4 + 4 * k` bytes.
+///
+/// # Panics
+///
+/// Cannot panic in practice because `payload.len()` is checked before every 4-byte conversion.
+pub fn decode_vsfr_batch_read(
+    payload: &[u8],
+    count: usize,
+) -> Result<Vec<Option<u32>>, DeviceError> {
+    if count > 32 {
+        return Err(DeviceError::Protocol(format!(
+            "RD_VIRT_SFR_BATCH count {count} exceeds 32-bit validity mask"
+        )));
+    }
+    if payload.len() < 4 {
+        return Err(DeviceError::Protocol(format!(
+            "RD_VIRT_SFR_BATCH response too short for validity mask: got {} bytes",
+            payload.len()
+        )));
+    }
+    let valid_mask = u32::from_le_bytes(payload[0..4].try_into().unwrap());
+    let mut n_valid = 0usize;
+    for i in 0..count {
+        if ((valid_mask >> i) & 1) != 0 {
+            n_valid += 1;
+        }
+    }
+    let expected_len = 4 + n_valid * 4;
+    if payload.len() < expected_len {
+        return Err(DeviceError::Protocol(format!(
+            "RD_VIRT_SFR_BATCH response too short: got {} bytes, need {expected_len} for mask 0x{valid_mask:08x}",
+            payload.len()
+        )));
+    }
+
+    let mut out = vec![None; count];
+    let mut word_idx = 0usize;
+    for (i, slot) in out.iter_mut().enumerate() {
+        if ((valid_mask >> i) & 1) != 0 {
+            let off = 4 + word_idx * 4;
+            *slot = Some(u32::from_le_bytes(payload[off..off + 4].try_into().unwrap()));
+            word_idx += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Reads up to 32 `VSFR` registers in a single [`Command::RdVirtSfrBatch`] (`0x082A`) transaction.
+///
+/// # Errors
+///
+/// Propagates transport errors from [`execute_transaction_buffered`] and framing errors from [`decode_vsfr_batch_read`].
+pub async fn read_vsfr_batch_buffered(
+    link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
+    seq: u8,
+    ids: &[u32],
+    timeout: Duration,
+) -> Result<Vec<Option<u32>>, DeviceError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = encode_vsfr_batch_read(ids);
+    let resp = execute_transaction_buffered(
+        link,
+        rx_buf,
+        Command::RdVirtSfrBatch as u16,
+        seq,
+        &args,
+        timeout,
+    )
+    .await?;
+    decode_vsfr_batch_read(&resp, ids.len())
+}
+
+/// Writes raw bytes to a `VSFR` register via [`Command::WrVirtSfr`] (`0x0825`) using a persistent RX buffer.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on transport failure, [`DeviceError::Protocol`] if the 4-byte
+/// `retcode` is missing, or [`DeviceError::Hardware`] if `retcode != 1`.
+///
+/// # Panics
+///
+/// Cannot panic in practice because `resp.len() >= 4` is checked before indexing.
+pub async fn write_vsfr_raw_buffered(
+    link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
+    seq: u8,
+    vsfr_id: u32,
+    value_bytes: &[u8],
+    timeout: Duration,
+) -> Result<(), DeviceError> {
+    let mut args = Vec::with_capacity(4 + value_bytes.len());
+    args.extend_from_slice(&vsfr_id.to_le_bytes());
+    args.extend_from_slice(value_bytes);
+    let resp = execute_transaction_buffered(
+        link,
+        rx_buf,
+        Command::WrVirtSfr as u16,
+        seq,
+        &args,
+        timeout,
+    )
+    .await?;
+    if resp.len() < 4 {
+        return Err(DeviceError::Protocol(
+            "WR_VIRT_SFR response missing retcode".into(),
+        ));
+    }
+    let retcode = u32::from_le_bytes(resp[0..4].try_into().unwrap());
+    if retcode != 1 {
+        return Err(DeviceError::Hardware(format!(
+            "WR_VIRT_SFR for 0x{vsfr_id:04x} returned error code {retcode}"
+        )));
+    }
+    Ok(())
+}
+
+/// Writes a 32-bit unsigned value to a `VSFR` register via [`Command::WrVirtSfr`] (`0x0825`).
+///
+/// # Errors
+///
+/// Propagates any transport, protocol, or hardware error from [`write_vsfr_raw_buffered`].
+pub async fn write_vsfr_u32_buffered(
+    link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
+    seq: u8,
+    vsfr_id: u32,
+    value: u32,
+    timeout: Duration,
+) -> Result<(), DeviceError> {
+    write_vsfr_raw_buffered(link, rx_buf, seq, vsfr_id, &value.to_le_bytes(), timeout).await
 }

@@ -697,6 +697,7 @@ fn test_radiacode_v1_eof_errors_and_data_buf_records() {
     // decode_data_buf record types: gid=1 (8B), gid=2 (16B), gid=6 (6B), gid=7 (4B), gid=8 (6B),
     // eid=1 gid=1 (samples=1 -> 6+8B), and unknown record
     let mut buf = Vec::new();
+    let mut rec_seq = 0u8;
     for (eid, gid, len) in [
         (0u8, 1u8, 8usize),
         (0, 2, 16),
@@ -704,14 +705,16 @@ fn test_radiacode_v1_eof_errors_and_data_buf_records() {
         (0, 7, 4),
         (0, 8, 6),
     ] {
-        buf.extend_from_slice(&[0, eid, gid, 0, 0, 0, 0]);
+        buf.extend_from_slice(&[rec_seq, eid, gid, 0, 0, 0, 0]);
         buf.extend(std::iter::repeat_n(0u8, len));
+        rec_seq = rec_seq.wrapping_add(1);
     }
-    buf.extend_from_slice(&[0, 1, 1, 0, 0, 0, 0]);
+    buf.extend_from_slice(&[rec_seq, 1, 1, 0, 0, 0, 0]);
+    rec_seq = rec_seq.wrapping_add(1);
     buf.extend_from_slice(&1u16.to_le_bytes()); // 1 sample
     buf.extend_from_slice(&100u32.to_le_bytes());
     buf.extend(std::iter::repeat_n(0u8, 8));
-    buf.extend_from_slice(&[0, 99, 99, 0, 0, 0, 0]); // unknown -> break
+    buf.extend_from_slice(&[rec_seq, 99, 99, 0, 0, 0, 0]); // unknown -> break
     let (rt, st) = decode_data_buf(&buf, 100.0);
     assert!(rt.is_none());
     assert!(st.is_none());
@@ -850,11 +853,22 @@ async fn test_radiacode_four_byte_nack_and_zero_rc410_dosimeter_mode() {
     // SetExchange (seq 0), SetTime (seq 1), Configuration without SpecSize / or SpecSize=0 (seq 2),
     // and/or 4-byte NACK on VirtualString::Spectrum -> channels == 0, calibration omitted,
     // runner streams realtime telemetry continuously with 0 reconnects and 0 errors!
+    let make_batch_empty = |seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes()); // 4 header + 4 valid_mask=0
+        r.extend_from_slice(&(Command::RdVirtSfrBatch as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&0u32.to_le_bytes());
+        r
+    };
     let rc_zero_link = Arc::new(MockLink::ble_mock("BLE:RadiaCode Zero#RC-410-000400"));
     let rc_zero = from_link(rc_zero_link.clone(), "RadiaCode Zero#RC-410-000400");
     rc_zero_link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
     rc_zero_link.push_incoming(make_cmd_ok(Command::SetTime, 1));
-    rc_zero_link.push_incoming(make_vs_ok(2, b"DevType=RC-410\n"));
+    rc_zero_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 2));
+    rc_zero_link.push_incoming(make_vs_ok(3, b"DevType=RC-410\n"));
+    rc_zero_link.push_incoming(make_batch_empty(4));
     rc_zero.on_reconnect().await.unwrap();
 
     let info = rc_zero.info();
@@ -866,7 +880,7 @@ async fn test_radiacode_four_byte_nack_and_zero_rc410_dosimeter_mode() {
         Err(DeviceError::NotSupported(_))
     ));
 
-    // Queue 5 RealTimeData polls (seq 3, 4, 5, 6, 7) and run DeviceRunner past 3-strike threshold!
+    // Queue 5 RealTimeData polls (seq 5..10) and run DeviceRunner past 3-strike threshold!
     let mut rt_buf = Vec::new();
     rt_buf.extend_from_slice(&[1, 0, 0]);
     rt_buf.extend_from_slice(&0i32.to_le_bytes());
@@ -876,7 +890,7 @@ async fn test_radiacode_four_byte_nack_and_zero_rc410_dosimeter_mode() {
     rt_buf.extend_from_slice(&10u16.to_le_bytes());
     rt_buf.extend_from_slice(&0u16.to_le_bytes());
     rt_buf.push(0);
-    for seq in 3..8u8 {
+    for seq in 5..10u8 {
         rc_zero_link.push_incoming(make_vs_ok(seq, &rt_buf));
     }
 
@@ -967,12 +981,23 @@ async fn test_radiacode_stale_sequence_resync_and_specsize_and_v1_fallback() {
         r
     };
 
+    let make_batch_empty = |seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtSfrBatch as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&0u32.to_le_bytes());
+        r
+    };
     let rc512_link = Arc::new(MockLink::usb_mock("USB:RC-512"));
     let rc512 = from_link(rc512_link.clone(), "RadiaCode-102");
     rc512_link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
     rc512_link.push_incoming(make_cmd_ok(Command::SetTime, 1));
+    rc512_link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 2));
     // Note: SpecSize=512 present, SpecFormatVersion omitted (defaults to 0, must auto-detect v1!)
-    rc512_link.push_incoming(make_vs_ok(2, b"SpecSize=512\n"));
+    rc512_link.push_incoming(make_vs_ok(3, b"SpecSize=512\n"));
+    rc512_link.push_incoming(make_batch_empty(4));
     rc512.on_reconnect().await.unwrap();
     assert_eq!(rc512.info().channels, 512);
 
@@ -983,7 +1008,7 @@ async fn test_radiacode_stale_sequence_resync_and_specsize_and_v1_fallback() {
     v1_512.extend_from_slice(&2.5f32.to_le_bytes());
     v1_512.extend_from_slice(&0.0f32.to_le_bytes());
     v1_512.extend_from_slice(&(512u16 << 4).to_le_bytes());
-    rc512_link.push_incoming(make_vs_ok(3, &v1_512));
+    rc512_link.push_incoming(make_vs_ok(5, &v1_512));
 
     let spec = rc512
         .read_spectrum()
@@ -991,6 +1016,158 @@ async fn test_radiacode_stale_sequence_resync_and_specsize_and_v1_fallback() {
         .expect("v1 RLE fallback should decode 512-channel spectrum");
     assert_eq!(spec.y_axis.len(), 512);
     assert!((spec.live_time - 42.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_decode_data_buf_rc110_and_rc410_dose_counter_6byte_and_alarm_event_10byte_preserve_rare_data() {
+    let append_rare = |buf: &mut Vec<u8>, seq: u8, temp_raw: u16, charge_raw: u16| {
+        buf.extend_from_slice(&[seq, 0, 3]);
+        buf.extend_from_slice(&0i32.to_le_bytes());
+        buf.extend_from_slice(&1800u32.to_le_bytes()); // duration
+        buf.extend_from_slice(&0.25f32.to_le_bytes()); // dose
+        buf.extend_from_slice(&temp_raw.to_le_bytes());
+        buf.extend_from_slice(&charge_raw.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+    };
+
+    // 1. RC-110 / RC-410 stream: RealTimeData (seq=10) -> 6-byte DoseCounter gid=4 (seq=11) -> RareData (seq=12)
+    let mut rc410_buf = Vec::new();
+    rc410_buf.extend_from_slice(&[10, 0, 0]);
+    rc410_buf.extend_from_slice(&0i32.to_le_bytes());
+    rc410_buf.extend_from_slice(&1.05f32.to_le_bytes());
+    rc410_buf.extend_from_slice(&0.000_008f32.to_le_bytes());
+    rc410_buf.extend_from_slice(&120u16.to_le_bytes());
+    rc410_buf.extend_from_slice(&150u16.to_le_bytes());
+    rc410_buf.extend_from_slice(&0u16.to_le_bytes());
+    rc410_buf.push(0);
+
+    rc410_buf.extend_from_slice(&[11, 0, 4]);
+    rc410_buf.extend_from_slice(&0i32.to_le_bytes());
+    rc410_buf.extend_from_slice(&[0x50, 0x24, 0x02, 0x00, 0x00, 0x90]); // 6-byte DoseCounter (<IH)
+
+    append_rare(&mut rc410_buf, 12, 4340, 7800); // 23.4 C, 78%
+
+    let (rt, st) = decode_data_buf(&rc410_buf, 1000.0);
+    assert!(rt.is_some(), "expected RealTimeData before 6-byte gid=4");
+    let st = st.expect("6-byte DoseCounter (gid=4) must not swallow following RareData");
+    assert!((st.temperature - 23.4).abs() < 1e-4);
+    assert_eq!(st.battery, Some(78));
+
+    // 2. Legacy 16-byte GRP_UserData (gid=4) followed by RareData must still decode
+    let mut legacy_buf = Vec::new();
+    legacy_buf.extend_from_slice(&[20, 0, 4]);
+    legacy_buf.extend_from_slice(&0i32.to_le_bytes());
+    legacy_buf.extend_from_slice(&[0x01; 16]);
+    append_rare(&mut legacy_buf, 21, 4150, 6400); // 21.5 C, 64%
+    let (_rt2, st2) = decode_data_buf(&legacy_buf, 1000.0);
+    let st2 = st2.expect("legacy 16-byte gid=4 must preserve following RareData");
+    assert!((st2.temperature - 21.5).abs() < 1e-4);
+    assert_eq!(st2.battery, Some(64));
+
+    // 3. 10-byte alarm GRP_Event (gid=7, EventId::DOSE_RATE_ALARM1 = 9 + <fH rate/err) followed by RareData
+    let mut alarm_buf = Vec::new();
+    alarm_buf.extend_from_slice(&[30, 0, 7]);
+    alarm_buf.extend_from_slice(&0i32.to_le_bytes());
+    alarm_buf.extend_from_slice(&[9, 0, 0, 0]); // event=9, param1=0, flags=0
+    alarm_buf.extend_from_slice(&0.05f32.to_le_bytes()); // extra rate
+    alarm_buf.extend_from_slice(&12u16.to_le_bytes()); // extra err
+    append_rare(&mut alarm_buf, 31, 4400, 5100); // 24.0 C, 51%
+    let (_rt3, st3) = decode_data_buf(&alarm_buf, 1000.0);
+    let st3 = st3.expect("10-byte alarm event (gid=7) must preserve following RareData");
+    assert!((st3.temperature - 24.0).abs() < 1e-4);
+    assert_eq!(st3.battery, Some(51));
+
+    // 4. Plain 4-byte GRP_Event (gid=7, EventId::POWER_ON = 1) followed by RareData
+    let mut plain_ev_buf = Vec::new();
+    plain_ev_buf.extend_from_slice(&[0xFF, 0, 7]); // also exercises 255 -> 0 wraparound
+    plain_ev_buf.extend_from_slice(&0i32.to_le_bytes());
+    plain_ev_buf.extend_from_slice(&[1, 0, 0, 0]);
+    append_rare(&mut plain_ev_buf, 0x00, 4200, 9000); // 22.0 C, 90%
+    let (_rt4, st4) = decode_data_buf(&plain_ev_buf, 1000.0);
+    let st4 = st4.expect("4-byte plain event across u8 seq wrap must preserve RareData");
+    assert!((st4.temperature - 22.0).abs() < 1e-4);
+    assert_eq!(st4.battery, Some(90));
+
+    // 5. Broken seq jump stops cleanly instead of decoding desynchronized garbage
+    let mut broken_seq_buf = Vec::new();
+    broken_seq_buf.extend_from_slice(&[40, 0, 7]);
+    broken_seq_buf.extend_from_slice(&0i32.to_le_bytes());
+    broken_seq_buf.extend_from_slice(&[1, 0, 0, 0]);
+    append_rare(&mut broken_seq_buf, 99, 4500, 8800); // expected seq=41, got 99!
+    let (_rt5, st5) = decode_data_buf(&broken_seq_buf, 1000.0);
+    assert!(
+        st5.is_none(),
+        "broken seq continuity must halt DATA_BUF parsing"
+    );
+}
+
+#[tokio::test]
+async fn test_radiacode_on_reconnect_sends_device_time_and_seeds_initial_temperature() {
+    let make_cmd_ok = |cmd: u16, seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes());
+        r.extend_from_slice(&cmd.to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r
+    };
+    let make_vs_ok = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut r = Vec::new();
+        r.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r.extend_from_slice(&flen.to_le_bytes());
+        r.extend_from_slice(payload);
+        r
+    };
+    let make_batch_temp_ok = |seq: u8, temp_c: f32| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&12u32.to_le_bytes()); // 4 header + 4 valid_mask + 4 f32 bits
+        r.extend_from_slice(&0x082Au16.to_le_bytes()); // RD_VIRT_SFR_BATCH
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes()); // bit 0 valid
+        r.extend_from_slice(&temp_c.to_bits().to_le_bytes());
+        r
+    };
+
+    let link = Arc::new(MockLink::ble_mock("BLE:RadiaCode-110#RC-110-005340"));
+    let driver = from_link(link.clone(), "RadiaCode-110#RC-110-005340");
+    link.push_incoming(make_cmd_ok(Command::SetExchange as u16, 0));
+    link.push_incoming(make_cmd_ok(Command::SetTime as u16, 1));
+    link.push_incoming(make_cmd_ok(Command::WrVirtSfr as u16, 2)); // DEVICE_TIME = 0
+    link.push_incoming(make_vs_ok(3, b"SpecFormatVersion=1\nSpecSize=1024\n"));
+    link.push_incoming(make_batch_temp_ok(4, 23.6));
+
+    driver.on_reconnect().await.unwrap();
+
+    let sent = link.sent_packets();
+    assert!(
+        sent.len() >= 5,
+        "on_reconnect must send SetExchange, SetTime, WrVirtSfr(DEVICE_TIME), RdVirtString(Config), and RdVirtSfrBatch, got {} packets",
+        sent.len()
+    );
+    // Packet 2 must be WR_VIRT_SFR (0x0825) for VSFR::DEVICE_TIME (0x0504) = 0
+    assert_eq!(u16::from_le_bytes([sent[2][4], sent[2][5]]), Command::WrVirtSfr as u16);
+    assert_eq!(
+        u32::from_le_bytes([sent[2][8], sent[2][9], sent[2][10], sent[2][11]]),
+        0x0504
+    );
+    assert_eq!(
+        u32::from_le_bytes([sent[2][12], sent[2][13], sent[2][14], sent[2][15]]),
+        0
+    );
+
+    let status = driver.read_status().await.unwrap();
+    assert!(
+        (status.temperature - 23.6).abs() < 1e-3,
+        "initial temperature from VSFR::TEMP_degC must be seeded on connect, got {}",
+        status.temperature
+    );
 }
 
 mod prop_tests {
