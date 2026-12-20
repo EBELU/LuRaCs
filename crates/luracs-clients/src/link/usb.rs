@@ -7,6 +7,7 @@
 use std::os::fd::OwnedFd;
 #[cfg(unix)]
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,12 +15,14 @@ use async_trait::async_trait;
 #[cfg(not(target_os = "android"))]
 use nusb::DeviceInfo;
 use nusb::transfer::{Bulk, In, Out};
-use nusb::{Device, Interface};
+use nusb::{Device, Endpoint, Interface};
+use tokio::sync::Mutex as AsyncMutex;
 
 use super::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
 
 const DEFAULT_USB_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const USB_CANCEL_REAP_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[cfg(unix)]
 static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
@@ -27,9 +30,12 @@ static USB_FD_OPENER: OnceLock<UsbFdOpener> = OnceLock::new();
 struct NusbBackend;
 
 struct NusbInterfaceHandle {
-    // INVARIANT: Rust drops struct fields in declaration order. `interface` must be released
-    // before `_device` closes the underlying `OwnedFd`, and `_close_guard` must run last so
-    // any platform host (e.g. Android `UsbDeviceConnection`) closes only after `nusb` is done.
+    // INVARIANT: Rust drops struct fields in declaration order. `in_ep` and `out_ep` must
+    // drop before `interface`, `interface` must be released before `_device` closes the
+    // underlying `OwnedFd`, and `_close_guard` must run last so any platform host (e.g.
+    // Android `UsbDeviceConnection`) closes only after `nusb` is done.
+    in_ep: AsyncMutex<Option<(u8, Endpoint<Bulk, In>)>>,
+    out_ep: AsyncMutex<Option<(u8, Endpoint<Bulk, Out>)>>,
     interface: Interface,
     _device: Device,
     _close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
@@ -80,6 +86,7 @@ pub struct UsbLink {
     in_endpoint: u8,
     out_endpoint: u8,
     policy: ReconnectPolicy,
+    disconnected: AtomicBool,
     inner: Arc<Mutex<Option<Arc<dyn UsbInterfaceHandle>>>>,
 }
 
@@ -97,7 +104,6 @@ fn check_usb_write_len(actual_len: usize, expected_len: usize) -> Result<(), Lin
     Ok(())
 }
 
-#[cfg(not(target_os = "android"))]
 fn map_usb_open_error_kind(kind: nusb::ErrorKind, name: &str, detail: &str) -> LinkError {
     match kind {
         nusb::ErrorKind::PermissionDenied => LinkError::PermissionDenied(format!(
@@ -105,6 +111,12 @@ fn map_usb_open_error_kind(kind: nusb::ErrorKind, name: &str, detail: &str) -> L
         )),
         nusb::ErrorKind::NotFound => {
             LinkError::NotFound(format!("USB device {name} not found: {detail}"))
+        }
+        nusb::ErrorKind::Disconnected => {
+            LinkError::Disconnected(format!("USB device {name} disconnected: {detail}"))
+        }
+        nusb::ErrorKind::Busy => {
+            LinkError::Transient(format!("USB device {name} busy / already claimed: {detail}"))
         }
         _ => LinkError::Fatal(format!("failed to open USB device {name}: {detail}")),
     }
@@ -159,12 +171,16 @@ impl UsbBackend for NusbBackend {
                 .detach_and_claim_interface(interface_number)
                 .await
                 .map_err(|e| {
-                    LinkError::PermissionDenied(format!(
-                        "failed to claim interface {interface_number}: {e}"
-                    ))
+                    map_usb_open_error_kind(
+                        e.kind(),
+                        name,
+                        &format!("failed to claim interface {interface_number}: {e}"),
+                    )
                 })?;
 
             return Ok(Arc::new(NusbInterfaceHandle {
+                in_ep: AsyncMutex::new(None),
+                out_ep: AsyncMutex::new(None),
                 interface,
                 _device: device,
                 _close_guard: handle.close_guard,
@@ -183,12 +199,16 @@ impl UsbBackend for NusbBackend {
                 .detach_and_claim_interface(interface_number)
                 .await
                 .map_err(|e| {
-                    LinkError::PermissionDenied(format!(
-                        "failed to claim interface {interface_number}: {e}"
-                    ))
+                    map_usb_open_error_kind(
+                        e.kind(),
+                        name,
+                        &format!("failed to claim interface {interface_number}: {e}"),
+                    )
                 })?;
 
             Ok(Arc::new(NusbInterfaceHandle {
+                in_ep: AsyncMutex::new(None),
+                out_ep: AsyncMutex::new(None),
                 interface,
                 _device: device,
                 _close_guard: None,
@@ -214,17 +234,35 @@ impl UsbInterfaceHandle for NusbInterfaceHandle {
         max_len: usize,
         timeout: Duration,
     ) -> Result<Vec<u8>, LinkError> {
-        let mut ep = self
-            .interface
-            .endpoint::<Bulk, In>(endpoint)
-            .map_err(|e| LinkError::Fatal(format!("failed to open bulk IN endpoint: {e}")))?;
+        let mut guard = self.in_ep.lock().await;
+        if guard.as_ref().is_none_or(|(addr, _)| *addr != endpoint) {
+            *guard = None;
+            let ep = self
+                .interface
+                .endpoint::<Bulk, In>(endpoint)
+                .map_err(|e| LinkError::Fatal(format!("failed to open bulk IN endpoint: {e}")))?;
+            *guard = Some((endpoint, ep));
+        }
+        let (_, ep) = guard
+            .as_mut()
+            .expect("invariant: bulk IN endpoint initialized above");
 
         let buf = ep.allocate(max_len);
         ep.submit(buf);
 
-        let completion = tokio::time::timeout(timeout, ep.next_complete())
-            .await
-            .map_err(|_| LinkError::Timeout(timeout))?;
+        let Ok(completion) = tokio::time::timeout(timeout, ep.next_complete()).await else {
+            // Cancel and reap the timed-out URB while holding the endpoint lock so
+            // subsequent reads never hit `ErrorKind::Busy ("endpoint already in use")`.
+            ep.cancel_all();
+            if tokio::time::timeout(USB_CANCEL_REAP_TIMEOUT, ep.next_complete())
+                .await
+                .is_err()
+            {
+                *guard = None;
+            }
+            return Err(LinkError::Timeout(timeout));
+        };
+        drop(guard);
 
         completion
             .status
@@ -234,25 +272,42 @@ impl UsbInterfaceHandle for NusbInterfaceHandle {
     }
 
     async fn bulk_out(&self, endpoint: u8, data: &[u8]) -> Result<(), LinkError> {
-        let mut ep = self
-            .interface
-            .endpoint::<Bulk, Out>(endpoint)
-            .map_err(|e| LinkError::Fatal(format!("failed to open bulk OUT endpoint: {e}")))?;
+        let mut guard = self.out_ep.lock().await;
+        if guard.as_ref().is_none_or(|(addr, _)| *addr != endpoint) {
+            *guard = None;
+            let ep = self
+                .interface
+                .endpoint::<Bulk, Out>(endpoint)
+                .map_err(|e| LinkError::Fatal(format!("failed to open bulk OUT endpoint: {e}")))?;
+            *guard = Some((endpoint, ep));
+        }
+        let (_, ep) = guard
+            .as_mut()
+            .expect("invariant: bulk OUT endpoint initialized above");
 
         let mut buf = ep.allocate(data.len());
         buf.extend_from_slice(data);
         ep.submit(buf);
 
-        let completion = tokio::time::timeout(DEFAULT_USB_WRITE_TIMEOUT, ep.next_complete())
-            .await
-            .map_err(|_| {
-                tracing::warn!(
-                    endpoint = format_args!("{endpoint:#04x}"),
-                    timeout_ms = DEFAULT_USB_WRITE_TIMEOUT.as_millis() as u64,
-                    "USB bulk OUT write timed out"
-                );
-                LinkError::Timeout(DEFAULT_USB_WRITE_TIMEOUT)
-            })?;
+        let Ok(completion) =
+            tokio::time::timeout(DEFAULT_USB_WRITE_TIMEOUT, ep.next_complete()).await
+        else {
+            tracing::warn!(
+                endpoint = format_args!("{endpoint:#04x}"),
+                timeout_ms = DEFAULT_USB_WRITE_TIMEOUT.as_millis() as u64,
+                "USB bulk OUT write timed out"
+            );
+            ep.cancel_all();
+            if tokio::time::timeout(USB_CANCEL_REAP_TIMEOUT, ep.next_complete())
+                .await
+                .is_err()
+            {
+                *guard = None;
+            }
+            return Err(LinkError::Timeout(DEFAULT_USB_WRITE_TIMEOUT));
+        };
+        drop(guard);
+
         completion
             .status
             .map_err(|e| LinkError::Disconnected(format!("USB write transfer failed: {e}")))?;
@@ -366,6 +421,7 @@ impl UsbLink {
             in_endpoint,
             out_endpoint,
             policy: ReconnectPolicy::never(),
+            disconnected: AtomicBool::new(false),
             inner: Arc::new(Mutex::new(Some(interface))),
         })
     }
@@ -378,6 +434,7 @@ impl DeviceLink for UsbLink {
     }
 
     async fn close(&self) -> Result<(), LinkError> {
+        self.disconnected.store(true, Ordering::Release);
         *self.lock_inner() = None;
         tracing::debug!(device = %self.name, "Closed USB link");
         Ok(())
@@ -402,7 +459,11 @@ impl DeviceLink for UsbLink {
             .map(Arc::clone)
             .ok_or_else(|| LinkError::Disconnected("USB device not connected".into()))?;
 
-        interface.bulk_in(self.in_endpoint, 4096, timeout).await
+        let res = interface.bulk_in(self.in_endpoint, 4096, timeout).await;
+        if matches!(res, Err(LinkError::Disconnected(_))) {
+            self.disconnected.store(true, Ordering::Release);
+        }
+        res
     }
 
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
@@ -412,11 +473,15 @@ impl DeviceLink for UsbLink {
             .map(Arc::clone)
             .ok_or_else(|| LinkError::Disconnected("USB device not connected".into()))?;
 
-        interface.bulk_out(self.out_endpoint, data).await
+        let res = interface.bulk_out(self.out_endpoint, data).await;
+        if matches!(res, Err(LinkError::Disconnected(_))) {
+            self.disconnected.store(true, Ordering::Release);
+        }
+        res
     }
 
     fn status(&self) -> LinkStatus {
-        if self.lock_inner().is_some() {
+        if !self.disconnected.load(Ordering::Acquire) && self.lock_inner().is_some() {
             LinkStatus::Connected
         } else {
             LinkStatus::Disconnected
@@ -605,7 +670,43 @@ mod tests {
 
             let fatal = map_usb_open_error_kind(nusb::ErrorKind::Other, "USB:0483:f123", "EIO");
             assert!(matches!(fatal, LinkError::Fatal(_)));
+
+            let disc =
+                map_usb_open_error_kind(nusb::ErrorKind::Disconnected, "USB:0483:f123", "ENODEV");
+            assert!(matches!(disc, LinkError::Disconnected(_)));
+
+            let busy = map_usb_open_error_kind(nusb::ErrorKind::Busy, "USB:0483:f123", "EBUSY");
+            assert!(matches!(busy, LinkError::Transient(_)));
         }
+    }
+
+    #[tokio::test]
+    async fn usb_link_updates_status_to_disconnected_on_transfer_disconnect() {
+        let iface = Arc::new(MockUsbInterface::default());
+        iface
+            .rx_queue
+            .lock()
+            .unwrap()
+            .push_back(Err(LinkError::Disconnected("unplugged".into())));
+        let backend = MockUsbBackend {
+            devices: vec![(0x0483, 0xf123, None)],
+            interface: Arc::clone(&iface),
+            open_error: None,
+        };
+        let link = UsbLink::open_with_backend(&backend, 0x0483, 0xf123, None, 0, 0x81, 0x01)
+            .await
+            .unwrap();
+        assert_eq!(link.status(), LinkStatus::Connected);
+
+        assert!(matches!(
+            link.recv(Duration::from_millis(20)).await,
+            Err(LinkError::Disconnected(_))
+        ));
+        assert_eq!(
+            link.status(),
+            LinkStatus::Disconnected,
+            "UsbLink::status() must reflect Disconnected after a disconnect transfer error"
+        );
     }
 
     #[async_trait]

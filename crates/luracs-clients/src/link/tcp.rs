@@ -129,16 +129,35 @@ impl DeviceLink for TcpLink {
     async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
         let addr = format_socket_addr(&self.host, self.port);
         let start_time = Instant::now();
-        let start_gen = self.generation.load(Ordering::Acquire);
+        // Close any previous socket halves up front (in canonical `reader` -> `writer` lock order)
+        // so single-client embedded TCP servers receive FIN before we dial a replacement socket.
+        let start_gen = {
+            let mut reader_guard = self.reader.lock().await;
+            let mut writer_guard = self.writer.lock().await;
+            if self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled() {
+                drop(writer_guard);
+                drop(reader_guard);
+                self.set_status(LinkStatus::Disconnected);
+                return Err(LinkError::Disconnected("TCP link closed".into()));
+            }
+            *reader_guard = None;
+            *writer_guard = None;
+            let cur_gen = self.generation.load(Ordering::Acquire);
+            drop(writer_guard);
+            drop(reader_guard);
+            cur_gen
+        };
         let mut attempt = 0;
 
         loop {
-            if self.closed.load(Ordering::Acquire)
-                || self.close_token.is_cancelled()
-                || self.generation.load(Ordering::Acquire) != start_gen
-            {
+            if self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled() {
                 self.set_status(LinkStatus::Disconnected);
                 return Err(LinkError::Disconnected("TCP link closed".into()));
+            }
+            if self.generation.load(Ordering::Acquire) != start_gen {
+                return Err(LinkError::Disconnected(
+                    "TCP reconnect superseded by concurrent state change".into(),
+                ));
             }
             if cancel.is_cancelled() {
                 self.set_status(LinkStatus::Disconnected);
@@ -197,14 +216,18 @@ impl DeviceLink for TcpLink {
                     // halves are swapped atomically and never split across sockets.
                     let mut reader_guard = self.reader.lock().await;
                     let mut writer_guard = self.writer.lock().await;
-                    if self.closed.load(Ordering::Acquire)
-                        || self.close_token.is_cancelled()
-                        || self.generation.load(Ordering::Acquire) != start_gen
-                    {
+                    if self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled() {
                         drop(writer_guard);
                         drop(reader_guard);
                         self.set_status(LinkStatus::Disconnected);
                         return Err(LinkError::Disconnected("TCP link closed".into()));
+                    }
+                    if self.generation.load(Ordering::Acquire) != start_gen {
+                        drop(writer_guard);
+                        drop(reader_guard);
+                        return Err(LinkError::Disconnected(
+                            "TCP reconnect superseded by concurrent state change".into(),
+                        ));
                     }
                     *reader_guard = Some(rx);
                     *writer_guard = Some(tx);
@@ -262,11 +285,13 @@ impl DeviceLink for TcpLink {
     }
 
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
+        let gen_before = self.generation.load(Ordering::Acquire);
         let mut guard = self.writer.lock().await;
         let stream = guard
             .as_mut()
             .ok_or_else(|| LinkError::Disconnected("TCP socket not open".into()))?;
 
+        let mut timed_out = false;
         let res = match tokio::time::timeout(self.write_timeout, stream.write_all(data)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) => {
@@ -274,14 +299,27 @@ impl DeviceLink for TcpLink {
                 Err(LinkError::Disconnected(format!("TCP write failed: {e}")))
             }
             Err(_) => {
-                // INVARIANT: Drop the writer half on write timeout because `write_all` may have
-                // transmitted a partial frame; reusing it would corrupt framing on the wire.
+                // INVARIANT: Drop both socket halves on write timeout because `write_all` may have
+                // transmitted a partial frame; keeping the reader open would hold the underlying
+                // OS socket open and allow reads from a half-torn connection.
                 *guard = None;
+                timed_out = true;
                 self.set_status(LinkStatus::Disconnected);
                 Err(LinkError::Timeout(self.write_timeout))
             }
         };
         drop(guard);
+        if timed_out {
+            // Lock in canonical `reader` -> `writer` order to close the paired reader half safely.
+            let mut reader_guard = self.reader.lock().await;
+            let mut writer_guard = self.writer.lock().await;
+            if self.generation.load(Ordering::Acquire) == gen_before {
+                *reader_guard = None;
+                *writer_guard = None;
+            }
+            drop(writer_guard);
+            drop(reader_guard);
+        }
         res
     }
 
@@ -376,8 +414,48 @@ mod tests {
             "expected Timeout on stalled TCP write, got {write_err:?}"
         );
         assert_eq!(timeout_link.status(), LinkStatus::Disconnected);
+        assert!(
+            matches!(
+                timeout_link.recv(Duration::from_millis(20)).await,
+                Err(LinkError::Disconnected(_))
+            ),
+            "recv() after write_timeout must immediately report Disconnected instead of reading from half-closed socket"
+        );
 
         stall_server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tcp_link_reconnect_closes_previous_socket_before_dialing() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let first_closed_before_second = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&first_closed_before_second);
+
+        let server = tokio::spawn(async move {
+            let (mut sock1, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 8];
+            // Single-client embedded server: refuses to accept sock2 until sock1 closes (EOF).
+            let n = tokio::time::timeout(Duration::from_millis(300), sock1.read(&mut buf))
+                .await
+                .expect("old TCP socket was kept open during reconnect()")
+                .unwrap();
+            assert_eq!(n, 0);
+            flag.store(true, Ordering::SeqCst);
+            let (_sock2, _) = listener.accept().await.unwrap();
+        });
+
+        let link = TcpLink::connect_with_policy(
+            "127.0.0.1",
+            port,
+            ReconnectPolicy::constant(Duration::from_millis(20)).with_max_attempts(3),
+        )
+        .await
+        .unwrap();
+
+        link.reconnect(&CancelToken::new()).await.unwrap();
+        assert!(first_closed_before_second.load(Ordering::SeqCst));
+        server.await.unwrap();
     }
 
     #[tokio::test]

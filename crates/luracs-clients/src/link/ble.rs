@@ -27,8 +27,33 @@ static CUSTOM_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
 // NOTE: Default BLE 4.0 ATT MTU is 23 bytes (20-byte payload after 3-byte ATT header);
 // 18 bytes leaves a 2-byte margin for legacy detector GATT stacks (RadiaCode / RaySID).
 const DEFAULT_BLE_CHUNK_SIZE: usize = 18;
+#[cfg(not(target_os = "android"))]
+const BLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+#[cfg(not(target_os = "android"))]
+struct StopScanOnDrop(Option<Adapter>);
+
+#[cfg(not(target_os = "android"))]
+impl StopScanOnDrop {
+    const fn disarm(&mut self) -> Option<Adapter> {
+        self.0.take()
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl Drop for StopScanOnDrop {
+    fn drop(&mut self) {
+        if let Some(adapter) = self.0.take()
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            handle.spawn(async move {
+                drop(adapter.stop_scan().await);
+            });
+        }
+    }
+}
 
 /// Platform BLE backend responsible for scanning, connecting, and subscribing to GATT notifications.
 #[async_trait]
@@ -83,11 +108,9 @@ pub trait BleBackend: Send + Sync {
         notify_uuid: Uuid,
         cancel: &CancelToken,
     ) -> Result<BleConnected, LinkError> {
-        let target = if target_name.is_empty() {
-            target_address.unwrap_or(target_name)
-        } else {
-            target_name
-        };
+        let target = target_address
+            .filter(|a| !a.is_empty())
+            .unwrap_or(target_name);
         self.connect_cancellable(target, write_uuid, notify_uuid, cancel)
             .await
     }
@@ -107,11 +130,9 @@ pub trait BleBackend: Send + Sync {
         write_uuid: Uuid,
         notify_uuid: Uuid,
     ) -> Result<BleConnected, LinkError> {
-        let target = if target_name.is_empty() {
-            target_address.unwrap_or(target_name)
-        } else {
-            target_name
-        };
+        let target = target_address
+            .filter(|a| !a.is_empty())
+            .unwrap_or(target_name);
         self.connect(target, write_uuid, notify_uuid).await
     }
 
@@ -167,6 +188,7 @@ pub struct BleLink {
 struct BleLinkInner {
     peripheral: Arc<dyn BlePeripheralHandle>,
     notify_rx: Arc<Mutex<mpsc::Receiver<Vec<u8>>>>,
+    write_lock: Arc<Mutex<()>>,
 }
 
 /// Handle to an active BLE peripheral connection.
@@ -294,17 +316,24 @@ impl BleLink {
     /// or if [`DeviceLink::close`] is called concurrently during setup.
     pub async fn connect(&self) -> Result<(), LinkError> {
         self.closed.store(false, Ordering::Release);
-        {
+        let close_tok = {
             let mut guard = self
                 .close_token
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard = CancelToken::new();
-        }
+            let tok = CancelToken::new();
+            *guard = tok.clone();
+            tok
+        };
         self.set_status(LinkStatus::Connecting);
         tracing::info!(device = %self.name, "Connecting BLE link");
 
-        let new_inner = match self.connect_internal(None).await {
+        // INVARIANT: Disconnect any existing OS peripheral handle BEFORE opening a new connection.
+        // On BlueZ / CoreBluetooth / WinRT, old and new handles wrap the same OS peripheral object,
+        // so disconnecting the old handle after `connect_internal` would kill the new session.
+        self.disconnect_existing().await;
+
+        let new_inner = match self.connect_internal(Some(&close_tok)).await {
             Ok(inner) => inner,
             Err(err) => {
                 self.set_status(LinkStatus::Disconnected);
@@ -314,7 +343,7 @@ impl BleLink {
 
         let old = {
             let mut guard = self.inner.lock().await;
-            if self.closed.load(Ordering::Acquire) {
+            if self.closed.load(Ordering::Acquire) || close_tok.is_cancelled() {
                 drop(guard);
                 new_inner.peripheral.disconnect().await;
                 self.set_status(LinkStatus::Disconnected);
@@ -323,11 +352,18 @@ impl BleLink {
             self.set_status(LinkStatus::Connected);
             guard.replace(new_inner)
         };
-        if let Some(old_inner) = old {
-            old_inner.peripheral.disconnect().await;
+        if let Some(raced_old) = old {
+            raced_old.peripheral.disconnect().await;
         }
         tracing::info!(device = %self.name, "Connected BLE link");
         Ok(())
+    }
+
+    async fn disconnect_existing(&self) {
+        let old = self.inner.lock().await.take();
+        if let Some(old_inner) = old {
+            old_inner.peripheral.disconnect().await;
+        }
     }
 
     async fn connect_internal(
@@ -358,6 +394,7 @@ impl BleLink {
         Ok(BleLinkInner {
             peripheral: connected.peripheral,
             notify_rx: Arc::new(Mutex::new(connected.notify_rx)),
+            write_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -476,6 +513,11 @@ impl DeviceLink for BleLink {
         let close_tok = self.current_close_token();
         let start_time = Instant::now();
         let mut attempt = 0;
+
+        // INVARIANT: Tear down the stale peripheral handle BEFORE scanning/reconnecting so
+        // (a) GATT-connected peripherals resume BLE advertising, and (b) disconnecting the
+        // old OS/BlueZ D-Bus proxy never tears down the newly established connection.
+        self.disconnect_existing().await;
 
         loop {
             if self.closed.load(Ordering::Acquire) || close_tok.is_cancelled() {
@@ -606,20 +648,34 @@ impl DeviceLink for BleLink {
         drop(rx_guard);
 
         let opt_pkt = opt_pkt.map_err(|_| LinkError::Timeout(timeout))?;
-        opt_pkt.ok_or_else(|| LinkError::Disconnected("BLE notification stream closed".into()))
+        opt_pkt.map_or_else(
+            || {
+                self.set_status(LinkStatus::Disconnected);
+                Err(LinkError::Disconnected(
+                    "BLE notification stream closed".into(),
+                ))
+            },
+            Ok,
+        )
     }
 
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-        let peripheral = self
+        let (peripheral, write_lock) = self
             .inner
             .lock()
             .await
             .as_ref()
-            .map(|inner| Arc::clone(&inner.peripheral))
+            .map(|inner| (Arc::clone(&inner.peripheral), Arc::clone(&inner.write_lock)))
             .ok_or_else(|| LinkError::Disconnected("BLE peripheral not connected".into()))?;
 
+        let _write_guard = write_lock.lock().await;
         for chunk in data.chunks(self.chunk_size) {
-            peripheral.write_without_response(chunk).await?;
+            if let Err(err) = peripheral.write_without_response(chunk).await {
+                if matches!(err, LinkError::Disconnected(_)) {
+                    self.set_status(LinkStatus::Disconnected);
+                }
+                return Err(err);
+            }
         }
 
         Ok(())
@@ -668,23 +724,44 @@ impl BtleplugBackend {
             .start_scan(ScanFilter::default())
             .await
             .map_err(|e| LinkError::Transient(format!("BLE scan start failed: {e}")))?;
+        let mut scan_guard = StopScanOnDrop(Some(adapter));
+        let adapter_ref = scan_guard.0.as_ref().expect("invariant: adapter just wrapped");
 
         let scan_result =
-            Self::discover_peripheral(&adapter, target_name, target_address, cancel).await;
+            Self::discover_peripheral(adapter_ref, target_name, target_address, cancel).await;
+        let adapter = scan_guard.disarm().expect("invariant: adapter still held");
         // Always stop scanning regardless of success, timeout, error, or cancellation.
         if let Err(e) = adapter.stop_scan().await {
             tracing::debug!(target = %target_name, error = %e, "BLE stop_scan returned error");
         }
         let peripheral = scan_result?;
 
-        peripheral
-            .connect()
-            .await
-            .map_err(|e| LinkError::Disconnected(format!("BLE connect failed: {e}")))?;
+        let cancel_wait = async {
+            match cancel {
+                Some(tok) => tok.cancelled().await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let connect_and_setup = async {
+            peripheral
+                .connect()
+                .await
+                .map_err(|e| LinkError::Disconnected(format!("BLE connect failed: {e}")))?;
+            Self::setup_characteristics(adapter, &peripheral, write_uuid, notify_uuid).await
+        };
 
-        match Self::setup_characteristics(adapter, &peripheral, write_uuid, notify_uuid).await {
-            Ok(connected) => Ok(connected),
-            Err(err) => {
+        let setup_res = tokio::select! {
+            biased;
+            () = cancel_wait => {
+                drop(peripheral.disconnect().await);
+                return Err(LinkError::Disconnected("BLE connect cancelled".into()));
+            }
+            res = tokio::time::timeout(BLE_CONNECT_TIMEOUT, connect_and_setup) => res,
+        };
+
+        match setup_res {
+            Ok(Ok(connected)) => Ok(connected),
+            Ok(Err(err)) => {
                 tracing::warn!(
                     target = %target_name,
                     error = %err,
@@ -692,6 +769,15 @@ impl BtleplugBackend {
                 );
                 drop(peripheral.disconnect().await);
                 Err(err)
+            }
+            Err(_) => {
+                tracing::warn!(
+                    target = %target_name,
+                    timeout_ms = BLE_CONNECT_TIMEOUT.as_millis() as u64,
+                    "BLE connect/setup timed out; disconnecting peripheral"
+                );
+                drop(peripheral.disconnect().await);
+                Err(LinkError::Timeout(BLE_CONNECT_TIMEOUT))
             }
         }
     }
@@ -766,7 +852,7 @@ impl BtleplugBackend {
         peripheral
             .discover_services()
             .await
-            .map_err(|e| LinkError::Fatal(format!("BLE service discovery failed: {e}")))?;
+            .map_err(|e| LinkError::Disconnected(format!("BLE service discovery failed: {e}")))?;
 
         let chars = peripheral.characteristics();
         let write_char = chars
@@ -774,7 +860,7 @@ impl BtleplugBackend {
             .find(|c| c.uuid == write_uuid)
             .cloned()
             .ok_or_else(|| {
-                LinkError::NotFound(format!("write characteristic {write_uuid} not found"))
+                LinkError::Fatal(format!("write characteristic {write_uuid} not found"))
             })?;
 
         let notify_char = chars
@@ -782,18 +868,22 @@ impl BtleplugBackend {
             .find(|c| c.uuid == notify_uuid)
             .cloned()
             .ok_or_else(|| {
-                LinkError::NotFound(format!("notify characteristic {notify_uuid} not found"))
+                LinkError::Fatal(format!("notify characteristic {notify_uuid} not found"))
             })?;
 
         peripheral
             .subscribe(&notify_char)
             .await
-            .map_err(|e| LinkError::Fatal(format!("failed to subscribe to notification: {e}")))?;
+            .map_err(|e| {
+                LinkError::Disconnected(format!("failed to subscribe to notification: {e}"))
+            })?;
 
         let mut stream = peripheral
             .notifications()
             .await
-            .map_err(|e| LinkError::Fatal(format!("failed to get notification stream: {e}")))?;
+            .map_err(|e| {
+                LinkError::Disconnected(format!("failed to get notification stream: {e}"))
+            })?;
 
         let (tx, rx) = mpsc::channel(128);
 
@@ -893,6 +983,7 @@ impl BleBackend for BtleplugBackend {
             .start_scan(ScanFilter::default())
             .await
             .map_err(|e| format!("BLE scan start failed: {e}"))?;
+        let mut scan_guard = StopScanOnDrop(Some(adapter));
 
         let wait_cancel = async {
             if cancel.wait_for(|&v| v).await.is_err() {
@@ -905,6 +996,7 @@ impl BleBackend for BtleplugBackend {
             () = tokio::time::sleep(duration) => false,
         };
 
+        let adapter = scan_guard.disarm().expect("invariant: adapter still held");
         drop(adapter.stop_scan().await);
         if cancelled {
             return Ok(Vec::new());
@@ -1378,6 +1470,244 @@ mod tests {
             select_matching_peripheral_index(&candidates, "Missing", None),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn ble_reconnect_disconnects_previous_session_before_opening_new_one() {
+        struct SharedOsDeviceBackend {
+            os_connected: Arc<AtomicBool>,
+            was_disconnected_before_connect: Arc<StdMutex<Vec<bool>>>,
+        }
+
+        struct SharedOsPeripheral {
+            os_connected: Arc<AtomicBool>,
+        }
+
+        #[async_trait]
+        impl BlePeripheralHandle for SharedOsPeripheral {
+            async fn disconnect(&self) {
+                self.os_connected.store(false, Ordering::SeqCst);
+            }
+
+            async fn write_without_response(&self, _chunk: &[u8]) -> Result<(), LinkError> {
+                if !self.os_connected.load(Ordering::SeqCst) {
+                    return Err(LinkError::Disconnected(
+                        "BlueZ GattCharacteristic1 disconnected".into(),
+                    ));
+                }
+                Ok(())
+            }
+        }
+
+        #[async_trait]
+        impl BleBackend for SharedOsDeviceBackend {
+            async fn connect(
+                &self,
+                _target_name: &str,
+                _write_uuid: Uuid,
+                _notify_uuid: Uuid,
+            ) -> Result<BleConnected, LinkError> {
+                let was_disc = !self.os_connected.load(Ordering::SeqCst);
+                self.was_disconnected_before_connect
+                    .lock()
+                    .unwrap()
+                    .push(was_disc);
+                self.os_connected.store(true, Ordering::SeqCst);
+                let (_tx, rx) = mpsc::channel(4);
+                Ok(BleConnected {
+                    peripheral: Arc::new(SharedOsPeripheral {
+                        os_connected: Arc::clone(&self.os_connected),
+                    }),
+                    notify_rx: rx,
+                })
+            }
+        }
+
+        let os_connected = Arc::new(AtomicBool::new(false));
+        let history = Arc::new(StdMutex::new(Vec::new()));
+        let backend = Arc::new(SharedOsDeviceBackend {
+            os_connected: Arc::clone(&os_connected),
+            was_disconnected_before_connect: Arc::clone(&history),
+        });
+        let link = BleLink::with_backend(
+            "RadiaCode Zero#RC-410-000400",
+            Uuid::nil(),
+            Uuid::nil(),
+            fast_policy(3),
+            backend,
+        );
+
+        link.connect().await.unwrap();
+        assert!(os_connected.load(Ordering::SeqCst));
+        link.send(b"hello").await.unwrap();
+
+        // Reconnect must tear down old handle BEFORE opening new handle on the same OS device,
+        // so old.disconnect() never kills the newly connected BlueZ session.
+        link.reconnect(&CancelToken::new()).await.unwrap();
+        assert!(
+            os_connected.load(Ordering::SeqCst),
+            "OS BLE session must remain connected after reconnect()"
+        );
+        link.send(b"set_exchange")
+            .await
+            .expect("write immediately after reconnect must succeed");
+
+        // Re-calling connect() must also disconnect first.
+        link.connect().await.unwrap();
+        assert!(os_connected.load(Ordering::SeqCst));
+        assert_eq!(*history.lock().unwrap(), vec![true, true, true]);
+    }
+
+    #[tokio::test]
+    async fn ble_send_serializes_multichunk_frames_and_updates_status_on_disconnect() {
+        struct YieldingPeripheral {
+            chunks: Arc<StdMutex<Vec<Vec<u8>>>>,
+            fail_writes: AtomicBool,
+        }
+
+        #[async_trait]
+        impl BlePeripheralHandle for YieldingPeripheral {
+            async fn disconnect(&self) {}
+
+            async fn write_without_response(&self, chunk: &[u8]) -> Result<(), LinkError> {
+                if self.fail_writes.load(Ordering::SeqCst) {
+                    return Err(LinkError::Disconnected("gatt write dropped".into()));
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                self.chunks.lock().unwrap().push(chunk.to_vec());
+                Ok(())
+            }
+        }
+
+        struct SinglePeripheralBackend(Arc<YieldingPeripheral>, StdMutex<Option<mpsc::Receiver<Vec<u8>>>>);
+
+        #[async_trait]
+        impl BleBackend for SinglePeripheralBackend {
+            async fn connect(
+                &self,
+                _target_name: &str,
+                _write_uuid: Uuid,
+                _notify_uuid: Uuid,
+            ) -> Result<BleConnected, LinkError> {
+                let cloned = Arc::clone(&self.0);
+                let peripheral: Arc<dyn BlePeripheralHandle> = cloned;
+                Ok(BleConnected {
+                    peripheral,
+                    notify_rx: self.1.lock().unwrap().take().unwrap(),
+                })
+            }
+        }
+
+        let chunks = Arc::new(StdMutex::new(Vec::new()));
+        let periph = Arc::new(YieldingPeripheral {
+            chunks: Arc::clone(&chunks),
+            fail_writes: AtomicBool::new(false),
+        });
+        let (tx, rx) = mpsc::channel(4);
+        let link = Arc::new(
+            BleLink::with_backend(
+                "RaySID",
+                Uuid::nil(),
+                Uuid::nil(),
+                fast_policy(2),
+                Arc::new(SinglePeripheralBackend(Arc::clone(&periph), StdMutex::new(Some(rx)))),
+            )
+            .with_chunk_size(4),
+        );
+        link.connect().await.unwrap();
+
+        let l1 = Arc::clone(&link);
+        let l2 = Arc::clone(&link);
+        let (r1, r2) = tokio::join!(l1.send(&[1; 12]), l2.send(&[2; 12]));
+        r1.unwrap();
+        r2.unwrap();
+
+        let recorded = chunks.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 6);
+        let first_val = recorded[0][0];
+        let second_val = if first_val == 1 { 2 } else { 1 };
+        assert!(
+            recorded[0..3].iter().all(|c| c.iter().all(|&b| b == first_val))
+                && recorded[3..6].iter().all(|c| c.iter().all(|&b| b == second_val)),
+            "multi-chunk GATT frames interleaved: {recorded:?}"
+        );
+
+        // Notification stream closure transitions status to Disconnected.
+        drop(tx);
+        assert!(matches!(
+            link.recv(Duration::from_millis(20)).await,
+            Err(LinkError::Disconnected(_))
+        ));
+        assert_eq!(link.status(), LinkStatus::Disconnected);
+    }
+
+    #[tokio::test]
+    async fn ble_connect_observes_close_and_default_address_trait_prefers_address() {
+        // 1. Default BleBackend::connect_with_address forwards non-empty target_address to connect().
+        struct DefaultTraitBackend {
+            seen_targets: StdMutex<Vec<String>>,
+        }
+
+        #[async_trait]
+        impl BleBackend for DefaultTraitBackend {
+            async fn connect(
+                &self,
+                target_name: &str,
+                _write_uuid: Uuid,
+                _notify_uuid: Uuid,
+            ) -> Result<BleConnected, LinkError> {
+                self.seen_targets.lock().unwrap().push(target_name.to_string());
+                let (_tx, rx) = mpsc::channel(2);
+                Ok(BleConnected {
+                    peripheral: Arc::new(MockBlePeripheral::default()),
+                    notify_rx: rx,
+                })
+            }
+        }
+
+        let default_backend = Arc::new(DefaultTraitBackend {
+            seen_targets: StdMutex::new(Vec::new()),
+        });
+        let cloned_backend = Arc::clone(&default_backend);
+        let backend_dyn: Arc<dyn BleBackend> = cloned_backend;
+        let link = BleLink::with_backend(
+            "RadiaCode-103",
+            Uuid::nil(),
+            Uuid::nil(),
+            fast_policy(1),
+            backend_dyn,
+        )
+        .with_target_address(Some("52:43:19:A0:01:90".into()));
+        link.connect().await.unwrap();
+        assert_eq!(
+            *default_backend.seen_targets.lock().unwrap(),
+            vec!["52:43:19:A0:01:90".to_string()]
+        );
+
+        // 2. Calling close() during an in-flight connect() cancels the scan promptly.
+        let scan_started = Arc::new(tokio::sync::Notify::new());
+        let scan_stopped = Arc::new(AtomicBool::new(false));
+        let cancel_backend = Arc::new(CancellableScanBackend {
+            scan_started: Arc::clone(&scan_started),
+            scan_stopped: Arc::clone(&scan_stopped),
+        });
+        let closing_link = Arc::new(BleLink::with_backend(
+            "RadiaCode-103",
+            Uuid::nil(),
+            Uuid::nil(),
+            fast_policy(1),
+            cancel_backend,
+        ));
+        let link_for_close = Arc::clone(&closing_link);
+        tokio::spawn(async move {
+            scan_started.notified().await;
+            link_for_close.close().await.unwrap();
+        });
+        let res = tokio::time::timeout(Duration::from_millis(250), closing_link.connect())
+            .await
+            .expect("connect() must observe close() cancellation");
+        assert!(matches!(res, Err(LinkError::Disconnected(_))));
+        assert!(scan_stopped.load(Ordering::SeqCst));
     }
 
     #[async_trait]

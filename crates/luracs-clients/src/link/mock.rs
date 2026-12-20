@@ -168,7 +168,9 @@ impl DeviceLink for MockLink {
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
         let mut st = self.state.lock().unwrap();
         if let Some(err) = st.fail_next_recv.take() {
-            st.status = LinkStatus::Disconnected;
+            if !matches!(err, LinkError::Timeout(_) | LinkError::Transient(_)) {
+                st.status = LinkStatus::Disconnected;
+            }
             drop(st);
             return Err(err);
         }
@@ -187,7 +189,9 @@ impl DeviceLink for MockLink {
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
         let mut st = self.state.lock().unwrap();
         if let Some(err) = st.fail_next_send.take() {
-            st.status = LinkStatus::Disconnected;
+            if !matches!(err, LinkError::Timeout(_) | LinkError::Transient(_)) {
+                st.status = LinkStatus::Disconnected;
+            }
             drop(st);
             return Err(err);
         }
@@ -277,5 +281,26 @@ mod tests {
         assert_eq!(link.status(), LinkStatus::Connected);
         link.close().await.unwrap();
         assert_eq!(link.status(), LinkStatus::Disconnected);
+    }
+
+    #[tokio::test]
+    async fn test_mock_link_transient_and_timeout_keep_connected_status() {
+        let link = MockLink::usb_mock("USB:Transient");
+        link.set_fail_next_recv(Some(LinkError::Transient("glitch".into())));
+        assert!(matches!(
+            link.recv(Duration::from_millis(5)).await,
+            Err(LinkError::Transient(_))
+        ));
+        assert_eq!(link.status(), LinkStatus::Connected);
+
+        link.set_fail_next_send(Some(LinkError::Timeout(Duration::from_millis(5))));
+        assert!(matches!(
+            link.send(b"retry").await,
+            Err(LinkError::Timeout(_))
+        ));
+        assert_eq!(link.status(), LinkStatus::Connected);
+
+        link.send(b"ok").await.unwrap();
+        assert_eq!(link.sent_packets(), vec![b"ok".to_vec()]);
     }
 }

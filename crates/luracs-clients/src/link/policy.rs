@@ -79,6 +79,11 @@ impl BackoffStrategy {
                 multiplier,
                 max,
             } => {
+                // INVARIANT: Guard non-finite or non-positive `multiplier` BEFORE `powf`
+                // because IEEE-754 defines `NaN.powf(0.0) == 1.0` and `(-x).powf(0.0) == 1.0`.
+                if !multiplier.is_finite() || *multiplier <= 0.0 {
+                    return Duration::ZERO;
+                }
                 let factor = multiplier.powf(f64::from(attempt));
                 let secs = initial.as_secs_f64() * factor;
                 // INVARIANT: Guard NaN, negative, and infinite values before `Duration::from_secs_f64`,
@@ -86,11 +91,7 @@ impl BackoffStrategy {
                 if secs.is_nan() || secs < 0.0 {
                     return Duration::ZERO;
                 }
-                let max_secs = max.as_secs_f64();
-                if !secs.is_finite() || secs >= max_secs {
-                    return *max;
-                }
-                Duration::from_secs_f64(secs)
+                Duration::try_from_secs_f64(secs).map_or(*max, |d| d.min(*max))
             }
         }
     }
@@ -249,7 +250,16 @@ mod tests {
             multiplier: f64::NAN,
             max: Duration::from_secs(5),
         };
+        assert_eq!(exp_nan.delay_for_attempt(0), Duration::ZERO);
         assert_eq!(exp_nan.delay_for_attempt(1), Duration::ZERO);
+
+        let exp_neg = BackoffStrategy::Exponential {
+            initial: Duration::from_millis(100),
+            multiplier: -2.0,
+            max: Duration::from_secs(5),
+        };
+        assert_eq!(exp_neg.delay_for_attempt(0), Duration::ZERO);
+        assert_eq!(exp_neg.delay_for_attempt(2), Duration::ZERO);
 
         let lin = BackoffStrategy::Linear {
             initial: Duration::MAX - Duration::from_secs(1),
