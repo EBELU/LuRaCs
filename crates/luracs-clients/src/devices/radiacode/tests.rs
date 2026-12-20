@@ -35,12 +35,12 @@ fn test_decode_data_buf() {
     buf.push(3); // gid
     buf.extend_from_slice(&(100i32).to_le_bytes());
 
-    // RareData payload: duration=3600, dose=12.34, temp=4250 ((4250-2000)/100 = 22.5 C), charge=8500 (85%), flags=0
+    // RareData payload: duration=3600, dose=12.34 cSv (123400 uSv), temp=4250 ((4250-2000)/100 = 22.5 C), charge=8500 (85%), flags=0x2000 (charging)
     buf.extend_from_slice(&(3600u32).to_le_bytes());
     buf.extend_from_slice(&(12.34f32).to_le_bytes());
     buf.extend_from_slice(&(4250u16).to_le_bytes());
     buf.extend_from_slice(&(8500u16).to_le_bytes());
-    buf.extend_from_slice(&(0u16).to_le_bytes());
+    buf.extend_from_slice(&(0x2000u16).to_le_bytes());
 
     let (rt, status) = decode_data_buf(&buf, 1000.0);
 
@@ -53,8 +53,9 @@ fn test_decode_data_buf() {
 
     let status = status.expect("expected RareData");
     assert_eq!(status.battery, Some(85));
+    assert!(status.charging);
     assert!((status.temperature - 22.5).abs() < 1e-4);
-    assert!((status.total_dose - 12.34).abs() < 1e-4);
+    assert!((status.total_dose - 123_400.0).abs() < 1e-1);
     assert_eq!(status.total_uptime, 3600.0);
 }
 
@@ -779,6 +780,217 @@ async fn test_write_virtual_string() {
     .await;
 
     assert!(res.is_ok());
+}
+
+#[tokio::test]
+async fn test_radiacode_four_byte_nack_and_zero_rc410_dosimeter_mode() {
+    use crate::driver::DeviceError;
+
+    let make_cmd_ok = |cmd: Command, seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes());
+        r.extend_from_slice(&(cmd as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r
+    };
+    let make_vs_nack_4byte = |seq: u8, retcode: u32| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes()); // 4-byte header + 4-byte retcode (no flen!)
+        r.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&retcode.to_le_bytes());
+        r
+    };
+    let make_vs_ok = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut r = Vec::new();
+        r.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r.extend_from_slice(&flen.to_le_bytes());
+        r.extend_from_slice(payload);
+        r
+    };
+
+    // 1. 4-byte RD_VIRT_STRING NACK (retcode = 0, no flen) returns DeviceError::Hardware, NOT Protocol!
+    let nack_link = MockLink::ble_mock("BLE:RC-410");
+    nack_link.push_incoming(make_vs_nack_4byte(1, 0));
+    let nack_err = read_virtual_string(
+        &nack_link,
+        1,
+        VirtualString::Spectrum as u32,
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(nack_err, DeviceError::Hardware(_)),
+        "4-byte retcode=0 reply must map to DeviceError::Hardware, got {nack_err:?}"
+    );
+
+    // Conversely, 4-byte retcode == 1 (missing flen!) MUST still fail as DeviceError::Protocol.
+    nack_link.push_incoming(make_vs_nack_4byte(2, 1));
+    assert!(matches!(
+        read_virtual_string(
+            &nack_link,
+            2,
+            VirtualString::Spectrum as u32,
+            Duration::from_millis(50),
+        )
+        .await,
+        Err(DeviceError::Protocol(_))
+    ));
+
+    // 2. RadiaCode Zero (RC-410) handshake & runner supervision:
+    // SetExchange (seq 0), SetTime (seq 1), Configuration without SpecSize / or SpecSize=0 (seq 2),
+    // and/or 4-byte NACK on VirtualString::Spectrum -> channels == 0, calibration omitted,
+    // runner streams realtime telemetry continuously with 0 reconnects and 0 errors!
+    let rc_zero_link = Arc::new(MockLink::ble_mock("BLE:RadiaCode Zero#RC-410-000400"));
+    let rc_zero = from_link(rc_zero_link.clone(), "RadiaCode Zero#RC-410-000400");
+    rc_zero_link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
+    rc_zero_link.push_incoming(make_cmd_ok(Command::SetTime, 1));
+    rc_zero_link.push_incoming(make_vs_ok(2, b"DevType=RC-410\n"));
+    rc_zero.on_reconnect().await.unwrap();
+
+    let info = rc_zero.info();
+    assert_eq!(info.channels, 0, "RadiaCode Zero (RC-410) has 0 spectrum channels");
+    assert!(info.supported_settings.is_empty());
+    assert!(info.settings_schema.is_empty());
+    assert!(matches!(
+        rc_zero.read_spectrum().await,
+        Err(DeviceError::NotSupported(_))
+    ));
+
+    // Queue 5 RealTimeData polls (seq 3, 4, 5, 6, 7) and run DeviceRunner past 3-strike threshold!
+    let mut rt_buf = Vec::new();
+    rt_buf.extend_from_slice(&[1, 0, 0]);
+    rt_buf.extend_from_slice(&0i32.to_le_bytes());
+    rt_buf.extend_from_slice(&0.95f32.to_le_bytes());
+    rt_buf.extend_from_slice(&0.0f32.to_le_bytes());
+    rt_buf.extend_from_slice(&10u16.to_le_bytes());
+    rt_buf.extend_from_slice(&10u16.to_le_bytes());
+    rt_buf.extend_from_slice(&0u16.to_le_bytes());
+    rt_buf.push(0);
+    for seq in 3..8u8 {
+        rc_zero_link.push_incoming(make_vs_ok(seq, &rt_buf));
+    }
+
+    let (events_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let cfg = Arc::new(std::sync::RwLock::new(crate::PollConfig {
+        update_loop_delay: 0.05,
+        spectrum_update_delay: 0.05,
+    }));
+    let handle = DeviceRunner::spawn(
+        Box::new(rc_zero),
+        Box::new((*rc_zero_link).clone()),
+        events_tx,
+        cfg,
+    );
+
+    let mut seen_rt = 0;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = rx.recv().await {
+            assert!(
+                !matches!(ev, DeviceEvent::PollFailed { .. }),
+                "RadiaCode Zero runner must not fail: {ev:?}"
+            );
+            if matches!(ev, DeviceEvent::RealTimeUpdated { .. }) {
+                seen_rt += 1;
+                if seen_rt >= 5 {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("RadiaCode Zero must stream >= 5 RealTimeUpdated frames cleanly");
+    handle.shutdown().await;
+    assert_eq!(rc_zero_link.reconnect_count(), 0);
+}
+
+#[tokio::test]
+async fn test_radiacode_stale_sequence_resync_and_specsize_and_v1_fallback() {
+    use super::protocol::execute_transaction_buffered;
+
+    // 1. Stale late response frame (seq 0) ahead of current seq 1 is skipped cleanly.
+    let link = Arc::new(MockLink::ble_mock("BLE:RC-resync"));
+    let mut rx_buf = Vec::new();
+    let make_status = |seq: u8, val: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&5u32.to_le_bytes());
+        r.extend_from_slice(&(Command::GetStatus as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.push(val);
+        r
+    };
+    link.push_incoming(make_status(0, 0x11)); // stale frame from timed-out seq 0
+    link.push_incoming(make_status(1, 0x22)); // actual reply for seq 1
+    let body = execute_transaction_buffered(
+        link.as_ref(),
+        &mut rx_buf,
+        Command::GetStatus as u16,
+        1,
+        &[],
+        Duration::from_millis(100),
+    )
+    .await
+    .expect("must skip stale seq 0 frame and return seq 1 frame");
+    assert_eq!(body, vec![0x22]);
+
+    // 2. SpecSize=512 in Configuration updates driver channels, and v1 RLE auto-fallback works
+    // even if SpecFormatVersion was omitted/unreadable.
+    let make_cmd_ok = |cmd: Command, seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes());
+        r.extend_from_slice(&(cmd as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r
+    };
+    let make_vs_ok = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut r = Vec::new();
+        r.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r.extend_from_slice(&flen.to_le_bytes());
+        r.extend_from_slice(payload);
+        r
+    };
+
+    let rc512_link = Arc::new(MockLink::usb_mock("USB:RC-512"));
+    let rc512 = from_link(rc512_link.clone(), "RadiaCode-102");
+    rc512_link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
+    rc512_link.push_incoming(make_cmd_ok(Command::SetTime, 1));
+    // Note: SpecSize=512 present, SpecFormatVersion omitted (defaults to 0, must auto-detect v1!)
+    rc512_link.push_incoming(make_vs_ok(2, b"SpecSize=512\n"));
+    rc512.on_reconnect().await.unwrap();
+    assert_eq!(rc512.info().channels, 512);
+
+    // Send a 512-channel v1 RLE spectrum (1 chunk of 512 zeros: (512 << 4) | 0 = 0x2000)
+    let mut v1_512 = Vec::new();
+    v1_512.extend_from_slice(&42u32.to_le_bytes());
+    v1_512.extend_from_slice(&1.0f32.to_le_bytes());
+    v1_512.extend_from_slice(&2.5f32.to_le_bytes());
+    v1_512.extend_from_slice(&0.0f32.to_le_bytes());
+    v1_512.extend_from_slice(&(512u16 << 4).to_le_bytes());
+    rc512_link.push_incoming(make_vs_ok(3, &v1_512));
+
+    let spec = rc512
+        .read_spectrum()
+        .await
+        .expect("v1 RLE fallback should decode 512-channel spectrum");
+    assert_eq!(spec.y_axis.len(), 512);
+    assert!((spec.live_time - 42.0).abs() < 1e-6);
 }
 
 mod prop_tests {

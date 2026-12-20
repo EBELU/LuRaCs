@@ -12,7 +12,8 @@ pub const BLE_NOTIFY_UUID: uuid::Uuid = uuid::uuid!("e63215e7-7003-49d8-96b0-b02
 pub const BLE_WRITE_UUID: uuid::Uuid = uuid::uuid!("e63215e6-7003-49d8-96b0-b024798fb901");
 /// Maximum allowed `RadiaCode` response payload length (`64 KiB`).
 pub const MAX_PACKET_LEN: usize = 65_536;
-const MAX_SPECTRUM_CHANNELS: usize = 4096;
+/// Maximum supported `RadiaCode` spectrum channel count.
+pub const MAX_SPECTRUM_CHANNELS: usize = 4096;
 /// USB Product ID for `RadiaCode`.
 pub const PRODUCT_ID: u16 = 0xF123;
 /// USB bulk IN endpoint for `RadiaCode`.
@@ -102,7 +103,19 @@ pub enum VirtualString {
 }
 
 fn decode_counts_v0(mut data: &[u8]) -> Result<Vec<u32>, DeviceError> {
-    let mut counts = Vec::with_capacity(data.len() / 4);
+    if !data.len().is_multiple_of(4) {
+        return Err(DeviceError::Protocol(format!(
+            "v0 spectrum byte length {} is not a multiple of 4",
+            data.len()
+        )));
+    }
+    let num_channels = data.len() / 4;
+    if num_channels > MAX_SPECTRUM_CHANNELS {
+        return Err(DeviceError::Protocol(format!(
+            "v0 spectrum channel count {num_channels} exceeds maximum ({MAX_SPECTRUM_CHANNELS})"
+        )));
+    }
+    let mut counts = Vec::with_capacity(num_channels);
     while data.len() >= 4 {
         counts.push(u32::from_le_bytes(data[0..4].try_into().unwrap()));
         data = &data[4..];
@@ -258,17 +271,19 @@ pub fn decode_data_buf(
             let dose = f32::from_le_bytes(data[4..8].try_into().unwrap());
             let temperature = u16::from_le_bytes(data[8..10].try_into().unwrap());
             let charge_level = u16::from_le_bytes(data[10..12].try_into().unwrap());
-            let _flags = u16::from_le_bytes(data[12..14].try_into().unwrap());
+            let flags = u16::from_le_bytes(data[12..14].try_into().unwrap());
             data = &data[14..];
 
             let temp_c = (f64::from(temperature) - 2000.0) / 100.0;
             let battery_pct = (charge_level / 100).min(100) as u8;
+            let charging = (flags & 0x2000) != 0;
 
+            // NOTE: RadiaCode reports `RareData.dose` in `cSv` (10^4 uSv), matching `dose_rate` in `cSv/h`.
             latest_status = Some(WrappedStatusPackage {
                 battery: Some(battery_pct),
                 temperature: temp_c,
-                charging: false,
-                total_dose: f64::from(dose),
+                charging,
+                total_dose: f64::from(dose) * 1e4,
                 total_uptime: f64::from(duration),
                 timestamp: ts,
                 ..Default::default()
@@ -426,84 +441,103 @@ pub async fn execute_transaction_buffered(
     let expected_seq = 0x80 | (seq % 32);
     let start = Instant::now();
 
-    // Read until we have the 4-byte length prefix
-    let resp_len = loop {
-        if rx_buf.len() >= 4 {
-            let len = u32::from_le_bytes(rx_buf[0..4].try_into().unwrap()) as usize;
-            break len;
-        }
-        let elapsed = start.elapsed();
-        if elapsed >= timeout {
-            rx_buf.clear();
-            return Err(DeviceError::Link(LinkError::Timeout(timeout)));
-        }
-        let chunk = match link.recv(timeout.saturating_sub(elapsed)).await {
-            Ok(chunk) => chunk,
-            Err(err) => {
-                rx_buf.clear();
-                return Err(DeviceError::Link(err));
+    loop {
+        // Read until we have the 4-byte length prefix
+        let resp_len = loop {
+            if rx_buf.len() >= 4 {
+                let len = u32::from_le_bytes(rx_buf[0..4].try_into().unwrap()) as usize;
+                break len;
             }
+            let elapsed = start.elapsed();
+            if elapsed >= timeout {
+                rx_buf.clear();
+                return Err(DeviceError::Link(LinkError::Timeout(timeout)));
+            }
+            let chunk = match link.recv(timeout.saturating_sub(elapsed)).await {
+                Ok(chunk) => chunk,
+                Err(err) => {
+                    rx_buf.clear();
+                    return Err(DeviceError::Link(err));
+                }
+            };
+            if chunk.is_empty() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                continue;
+            }
+            rx_buf.extend_from_slice(&chunk);
         };
-        if chunk.is_empty() {
-            tokio::time::sleep(Duration::from_millis(2)).await;
+
+        if resp_len > MAX_PACKET_LEN {
+            rx_buf.clear();
+            return Err(DeviceError::Protocol(format!(
+                "response length {resp_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
+            )));
+        }
+        let Some(total_len) = 4usize.checked_add(resp_len) else {
+            rx_buf.clear();
+            return Err(DeviceError::Protocol(format!(
+                "response length {resp_len} overflowed framing length"
+            )));
+        };
+
+        // Read remaining bytes of the packet
+        while rx_buf.len() < total_len {
+            let elapsed = start.elapsed();
+            if elapsed >= timeout {
+                rx_buf.clear();
+                return Err(DeviceError::Link(LinkError::Timeout(timeout)));
+            }
+            let chunk = match link.recv(timeout.saturating_sub(elapsed)).await {
+                Ok(chunk) => chunk,
+                Err(err) => {
+                    rx_buf.clear();
+                    return Err(DeviceError::Link(err));
+                }
+            };
+            if chunk.is_empty() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                continue;
+            }
+            rx_buf.extend_from_slice(&chunk);
+        }
+
+        let frame: Vec<u8> = rx_buf.drain(..total_len).collect();
+        let payload = &frame[4..];
+        if payload.len() < 4 {
+            rx_buf.clear();
+            return Err(DeviceError::Protocol(format!(
+                "response too short: expected >= 4 header bytes, got {}",
+                payload.len()
+            )));
+        }
+
+        let resp_cmd = u16::from_le_bytes(payload[0..2].try_into().unwrap());
+        let resp_reserved = payload[2];
+        let resp_seq = payload[3];
+
+        if resp_cmd == cmd && resp_seq == expected_seq {
+            return Ok(payload[4..].to_vec());
+        }
+
+        // Valid late response frame from a previously timed-out transaction (`0x80..=0x9F`
+        // sequence byte with reserved byte `0x00`): discard it and continue reading our reply
+        // so one slow BLE notification burst does not cause permanent off-by-one desync.
+        if (resp_seq & 0xE0) == 0x80 && resp_reserved == 0x00 {
+            tracing::warn!(
+                expected_cmd = format_args!("0x{cmd:04x}"),
+                expected_seq = format_args!("0x{expected_seq:02x}"),
+                got_cmd = format_args!("0x{resp_cmd:04x}"),
+                got_seq = format_args!("0x{resp_seq:02x}"),
+                "Skipping stale RadiaCode response frame from earlier timed-out request"
+            );
             continue;
         }
-        rx_buf.extend_from_slice(&chunk);
-    };
 
-    if resp_len > MAX_PACKET_LEN {
         rx_buf.clear();
-        return Err(DeviceError::Protocol(format!(
-            "response length {resp_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
-        )));
-    }
-    let Some(total_len) = 4usize.checked_add(resp_len) else {
-        rx_buf.clear();
-        return Err(DeviceError::Protocol(format!(
-            "response length {resp_len} overflowed framing length"
-        )));
-    };
-
-    // Read remaining bytes of the packet
-    while rx_buf.len() < total_len {
-        let elapsed = start.elapsed();
-        if elapsed >= timeout {
-            rx_buf.clear();
-            return Err(DeviceError::Link(LinkError::Timeout(timeout)));
-        }
-        let chunk = match link.recv(timeout.saturating_sub(elapsed)).await {
-            Ok(chunk) => chunk,
-            Err(err) => {
-                rx_buf.clear();
-                return Err(DeviceError::Link(err));
-            }
-        };
-        if chunk.is_empty() {
-            tokio::time::sleep(Duration::from_millis(2)).await;
-            continue;
-        }
-        rx_buf.extend_from_slice(&chunk);
-    }
-
-    let frame: Vec<u8> = rx_buf.drain(..total_len).collect();
-    let payload = &frame[4..];
-    if payload.len() < 4 {
-        return Err(DeviceError::Protocol(format!(
-            "response too short: expected >= 4 header bytes, got {}",
-            payload.len()
-        )));
-    }
-
-    let resp_cmd = u16::from_le_bytes(payload[0..2].try_into().unwrap());
-    let resp_seq = payload[3];
-
-    if resp_cmd != cmd || resp_seq != expected_seq {
         return Err(DeviceError::Protocol(format!(
             "header mismatch: sent cmd=0x{cmd:04x} seq=0x{expected_seq:02x}, got cmd=0x{resp_cmd:04x} seq=0x{resp_seq:02x}"
         )));
     }
-
-    Ok(payload[4..].to_vec())
 }
 
 /// Reads a Virtual String (`RD_VIRT_STRING`) from the device using a temporary RX buffer.
@@ -549,21 +583,30 @@ pub async fn read_virtual_string_buffered(
         timeout,
     )
     .await?;
-    if resp.len() < 8 {
+    if resp.len() < 4 {
         return Err(DeviceError::Protocol(format!(
             "RD_VIRT_STRING response too short: got {} bytes",
             resp.len()
         )));
     }
 
+    // NOTE: When RadiaCode firmware rejects an unsupported Virtual String (e.g. `Spectrum` 0x0200
+    // on a dosimeter-only RadiaCode Zero / RC-410), it returns ONLY the 4-byte non-1 `retcode`
+    // without the 4-byte `flen` field. Check `retcode != 1` BEFORE requiring 8 bytes!
     let retcode = u32::from_le_bytes(resp[0..4].try_into().unwrap());
-    let flen = u32::from_le_bytes(resp[4..8].try_into().unwrap()) as usize;
-
     if retcode != 1 {
         return Err(DeviceError::Hardware(format!(
             "RD_VIRT_STRING for 0x{vs_id:04x} returned error code {retcode}"
         )));
     }
+
+    if resp.len() < 8 {
+        return Err(DeviceError::Protocol(format!(
+            "RD_VIRT_STRING success response missing length field: got {} bytes",
+            resp.len()
+        )));
+    }
+    let flen = u32::from_le_bytes(resp[4..8].try_into().unwrap()) as usize;
 
     let mut data = resp[8..].to_vec();
     // NOTE: Firmware quirk — some Virtual Strings include an extra trailing NUL byte beyond `flen`.

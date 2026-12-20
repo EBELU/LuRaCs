@@ -24,16 +24,7 @@ use crate::link::{BleLink, DeviceLink, UsbLink};
 /// Returns [`DeviceError`] if BLE connection or the `SetExchange`/`SetTime` handshake fails.
 #[cfg_attr(coverage_nightly, coverage(off))]
 pub async fn connect_ble(target_name: impl Into<String>) -> Result<RadiacodeDriver, DeviceError> {
-    let name_str = target_name.into();
-    let link = Arc::new(BleLink::with_default_policy(
-        &name_str,
-        BLE_WRITE_UUID,
-        BLE_NOTIFY_UUID,
-    ));
-    link.connect().await?;
-    let driver = RadiacodeDriver::new(link, name_str);
-    driver.on_reconnect().await?;
-    Ok(driver)
+    driver::connect_ble_with_address(target_name, None).await
 }
 
 /// Constructs a [`RadiacodeDriver`] backed by an existing [`DeviceLink`] (such as [`MockLink`](crate::link::MockLink)).

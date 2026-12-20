@@ -183,11 +183,13 @@ async fn add_device_async(
             tracing::info!(device = %name, channels, ?conn_type, "Device connected");
             shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
             shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
-            shared.emit(RunManagerEvent::DeviceSpectrumRequested {
-                device_name: name.clone(),
-                channels,
-                connection: name.clone(),
-            });
+            if channels > 0 {
+                shared.emit(RunManagerEvent::DeviceSpectrumRequested {
+                    device_name: name.clone(),
+                    channels,
+                    connection: name.clone(),
+                });
+            }
 
             let device_cancel = shared.cancel.child();
             let handle = DeviceRunner::spawn_with_cancel(
@@ -245,6 +247,7 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
         return;
     };
 
+    let has_spectrum = entry.info.channels > 0;
     tracing::info!(device = %name, remove_spectrum, "Disconnecting device");
     shared.emit(RunManagerEvent::DeviceStateUpdated {
         name: name.clone(),
@@ -261,7 +264,7 @@ async fn remove_device_async(shared: Arc<RunManagerShared>, name: String, remove
 
     shared.emit(RunManagerEvent::DeviceRemoved { name: name.clone() });
 
-    if remove_spectrum {
+    if remove_spectrum && has_spectrum {
         shared.emit(RunManagerEvent::DeviceSpectrumRemovalRequested { name });
     }
 }
@@ -1856,6 +1859,101 @@ mod tests {
 
         // remove_device with delete = false
         rm.remove_device("u_extra".into(), false);
+        rm.shutdown();
+    }
+
+    #[test]
+    fn run_manager_skips_spectrum_events_for_zero_channel_dosimeter() {
+        register_driver("ZeroChannelDosimeter", |_addr, conn| {
+            struct ZeroChDriver(ConnectionType);
+            #[async_trait::async_trait]
+            impl DeviceDriver for ZeroChDriver {
+                fn info(&self) -> DeviceInfo {
+                    DeviceInfo {
+                        name: "RadiaCode Zero#RC-410-000400".into(),
+                        model: "RadiaCode Zero".into(),
+                        kind: DeviceKind::Radiacode,
+                        channels: 0,
+                        connection_type: self.0,
+                        supported_settings: Vec::new(),
+                        settings_schema: Vec::new(),
+                    }
+                }
+                async fn read_realtime(
+                    &self,
+                ) -> std::result::Result<WrappedRealTimePackage, DeviceError> {
+                    Ok(WrappedRealTimePackage {
+                        cps: 0.95,
+                        dr: 0.05,
+                        ..Default::default()
+                    })
+                }
+                async fn read_spectrum(
+                    &self,
+                ) -> std::result::Result<WrappedSpectrumPackage, DeviceError> {
+                    Err(DeviceError::NotSupported("spectrum"))
+                }
+                async fn read_status(
+                    &self,
+                ) -> std::result::Result<WrappedStatusPackage, DeviceError> {
+                    Ok(WrappedStatusPackage::default())
+                }
+            }
+            Ok(ConnectedDriver {
+                driver: Box::new(ZeroChDriver(conn)),
+                link: Box::new(luracs_clients::link::MockLink::ble_mock("BLE:RC-410")),
+            })
+        });
+
+        let mut rm = RunManager::new(
+            8,
+            PollConfig {
+                update_loop_delay: 0.05,
+                spectrum_update_delay: 0.05,
+            },
+        )
+        .unwrap();
+        let h = rm.add_device(
+            DeviceAddress::Ble {
+                name: "RadiaCode Zero#RC-410-000400".into(),
+                address: None,
+            },
+            DeviceKind::Custom("ZeroChannelDosimeter".into()),
+            ConnectionType::Ble,
+        );
+        rm.runtime_handle().block_on(h).unwrap();
+
+        std::thread::sleep(Duration::from_millis(80));
+        let mut evs = rm.poll();
+        assert!(
+            evs.iter().any(|e| matches!(
+                e,
+                RunManagerEvent::DeviceConnected { name } if name == "RadiaCode Zero#RC-410-000400"
+            ))
+        );
+        assert!(
+            !evs.iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceSpectrumRequested { .. })),
+            "zero-channel dosimeter must not request a 0-bin spectrum: {evs:?}"
+        );
+
+        rm.remove_device("RadiaCode Zero#RC-410-000400".into(), true);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            evs.extend(rm.poll());
+            if evs
+                .iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceRemoved { .. }))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !evs.iter()
+                .any(|e| matches!(e, RunManagerEvent::DeviceSpectrumRemovalRequested { .. })),
+            "zero-channel dosimeter must not emit DeviceSpectrumRemovalRequested: {evs:?}"
+        );
         rm.shutdown();
     }
 
