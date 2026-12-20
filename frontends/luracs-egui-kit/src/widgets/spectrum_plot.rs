@@ -31,7 +31,7 @@ use super::{
 use crate::widgets::draw_rois;
 use crate::layout::{UiMetrics, toolbar};
 use luracs_core::{
-    ContinuumMethod, NewRoi, SpectrumManager, background_uncertainty_band, currie_critical_limit,
+    NewRoi, SpectrumManager, background_uncertainty_band, currie_critical_limit,
 };
 use luracs_core::settings::Settings;
 use luracs_domain::RoiEvent;
@@ -42,6 +42,10 @@ use luracs_domain::RoiViewState;
 const MIN_MARKER_INTENSITY_PERCENT: f64 = 0.5;
 
 /// Background spectrum rendering mode for [`SpectrumPlotState`].
+/// How background, continuum baselines, and statistical comparison curves are displayed on the spectrum plot.
+///
+/// The specific continuum estimator (`SNIP`, `Adaptive SNIP`, `arPLS`, etc.) and Z-score variant
+/// are selected in [`BkgOverlayOptions`] so the toolbar dropdown stays concise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BkgDisplayMode {
     /// Displays foreground spectra only.
@@ -51,62 +55,22 @@ pub enum BkgDisplayMode {
     Overlay,
     /// Displays background-subtracted spectra and fits ROIs against subtracted counts (forces CPS mode).
     Subtract,
-    /// Displays per-channel statistical significance (Li & Ma 1983 σ vs measured background, or Poisson Z vs SNIP).
+    /// Overlays the selected non-parametric continuum baseline (configured in `BkgOverlayOptions`).
+    ContinuumOverlay,
+    /// Displays foreground minus the selected continuum baseline.
+    ContinuumSubtract,
+    /// Overlays measured room background plus the selected source Compton continuum (forces CPS mode).
+    HybridOverlay,
+    /// Displays foreground minus measured room background and the selected Compton continuum (forces CPS mode).
+    HybridSubtract,
+    /// Displays per-channel statistical significance (Li & Ma 1983 σ vs measured background, or Poisson Z vs continuum).
     Significance,
-    /// Displays per-channel Poisson Z-score `(fg - bkg) / sqrt(max(bkg, 1))`.
-    PoissonZScore,
-    /// Displays standardized Z-score `(y - mean) / std` for scale-free spectrum comparison.
-    StandardZScore,
-    /// Displays modified robust Z-score `0.6745 * (y - median) / MAD`.
-    RobustZScore,
+    /// Displays per-channel Z-score (Poisson vs background, standard, or robust MAD; configured in `BkgOverlayOptions`).
+    ZScore,
     /// Displays foreground-to-background ratio (`FG / BG`, with `1.0` reference line).
     Ratio,
     /// Displays Mariscotti (1967) zero-area second-difference matched-filter significance (`Z`).
     Mariscotti,
-    /// Overlays a non-parametric decreasing-window `SNIP` continuum baseline (Ryan et al. 1988).
-    SnipOverlay,
-    /// Displays foreground minus the estimated `SNIP` continuum baseline.
-    SnipSubtract,
-    /// Overlays an FWHM-adaptive per-channel `SNIP` continuum baseline (Morháč et al. 1997).
-    AdaptiveSnipOverlay,
-    /// Displays foreground minus the FWHM-adaptive `SNIP` continuum baseline.
-    AdaptiveSnipSubtract,
-    /// Overlays an asymmetrically reweighted penalized least-squares (`arPLS`, Baek et al. 2015) continuum.
-    ArplsOverlay,
-    /// Displays foreground minus the estimated `arPLS` continuum baseline.
-    ArplsSubtract,
-    /// Overlays an Adaptive Smoothness Penalized Least Squares (`asPLS`, Zhang et al. 2020) continuum.
-    AsplsOverlay,
-    /// Displays foreground minus the `asPLS` continuum baseline.
-    AsplsSubtract,
-    /// Overlays a 1D morphological opening / Rolling Ball continuum (Sternberg 1983).
-    RollingBallOverlay,
-    /// Displays foreground minus the Rolling Ball continuum.
-    RollingBallSubtract,
-    /// Overlays an Improved Morphological (`IMor`, Dai et al. 2018) continuum.
-    ImorOverlay,
-    /// Displays foreground minus the `IMor` continuum.
-    ImorSubtract,
-    /// Overlays a CWT peak-classified Whittaker (`FABC`, Cobas et al. 2006) continuum.
-    FabcOverlay,
-    /// Displays foreground minus the `FABC` continuum.
-    FabcSubtract,
-    /// Overlays a sparse asymmetric penalized (`BEADS`, Ning et al. 2014) continuum.
-    BeadsOverlay,
-    /// Displays foreground minus the `BEADS` continuum.
-    BeadsSubtract,
-    /// Overlays a global Compton / Shirley cumulative step continuum (Shirley 1972).
-    ShirleyOverlay,
-    /// Displays foreground minus the Shirley step continuum.
-    ShirleySubtract,
-    /// Overlays measured room background plus `SNIP` source Compton continuum (forces CPS mode).
-    HybridSnipOverlay,
-    /// Displays foreground minus measured room background and `SNIP` Compton continuum (forces CPS mode).
-    HybridSnipSubtract,
-    /// Overlays measured room background plus `arPLS` source Compton continuum (forces CPS mode).
-    HybridArplsOverlay,
-    /// Displays foreground minus measured room background and `arPLS` Compton continuum (forces CPS mode).
-    HybridArplsSubtract,
 }
 
 #[derive(Clone)]
@@ -408,11 +372,11 @@ fn collect_background_curves(
         }
 
         let bkg_color = spectrum.color_background.to_egui();
-        let legend_suffix = state
-            .bkg_mode
-            .continuum_method()
-            .or_else(|| state.bkg_mode.hybrid_method())
-            .map_or_else(|| "bkg".to_owned(), |m| m.as_str().to_owned());
+        let legend_suffix = if state.bkg_mode.uses_continuum() {
+            state.bkg_options.continuum_method.as_str().to_owned()
+        } else {
+            "bkg".to_owned()
+        };
 
         solid_out.push(CurveData {
             x: x.to_vec(),
@@ -512,9 +476,7 @@ fn collect_background_curves(
         let good_color = with_alpha(tokens.colors.status.success, 180);
         match state.bkg_mode {
             BkgDisplayMode::Significance
-            | BkgDisplayMode::PoissonZScore
-            | BkgDisplayMode::StandardZScore
-            | BkgDisplayMode::RobustZScore
+            | BkgDisplayMode::ZScore
             | BkgDisplayMode::Mariscotti => {
                 for (y_val, col) in [(0.0, ref_color), (3.0, warn_color), (5.0, good_color)] {
                     dashed_out.push(CurveData {
@@ -1814,38 +1776,18 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 
 impl BkgDisplayMode {
     /// All supported background display modes in dropdown order.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 11] = [
         Self::None,
         Self::Overlay,
         Self::Subtract,
+        Self::ContinuumOverlay,
+        Self::ContinuumSubtract,
+        Self::HybridOverlay,
+        Self::HybridSubtract,
         Self::Significance,
-        Self::PoissonZScore,
-        Self::StandardZScore,
-        Self::RobustZScore,
+        Self::ZScore,
         Self::Ratio,
         Self::Mariscotti,
-        Self::SnipOverlay,
-        Self::SnipSubtract,
-        Self::AdaptiveSnipOverlay,
-        Self::AdaptiveSnipSubtract,
-        Self::ArplsOverlay,
-        Self::ArplsSubtract,
-        Self::AsplsOverlay,
-        Self::AsplsSubtract,
-        Self::RollingBallOverlay,
-        Self::RollingBallSubtract,
-        Self::ImorOverlay,
-        Self::ImorSubtract,
-        Self::FabcOverlay,
-        Self::FabcSubtract,
-        Self::BeadsOverlay,
-        Self::BeadsSubtract,
-        Self::ShirleyOverlay,
-        Self::ShirleySubtract,
-        Self::HybridSnipOverlay,
-        Self::HybridSnipSubtract,
-        Self::HybridArplsOverlay,
-        Self::HybridArplsSubtract,
     ];
 
     /// Human-readable display label for the toolbar dropdown.
@@ -1853,36 +1795,16 @@ impl BkgDisplayMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::None => "No Background",
-            Self::Overlay => "Background Overlay",
-            Self::Subtract => "Background Subtract",
+            Self::Overlay => "Measured Overlay",
+            Self::Subtract => "Measured Subtract",
+            Self::ContinuumOverlay => "Continuum Overlay",
+            Self::ContinuumSubtract => "Continuum Subtract",
+            Self::HybridOverlay => "Hybrid (BG + Continuum)",
+            Self::HybridSubtract => "Hybrid Subtract",
             Self::Significance => "Significance (Li & Ma σ)",
-            Self::PoissonZScore => "Z-Score (Poisson vs Bkg)",
-            Self::StandardZScore => "Z-Score ((y − μ) / σ)",
-            Self::RobustZScore => "Z-Score (Robust MAD)",
+            Self::ZScore => "Z-Score [σ]",
             Self::Ratio => "Ratio (FG / BG)",
             Self::Mariscotti => "Matched Filter (Mariscotti Z)",
-            Self::SnipOverlay => "SNIP Continuum",
-            Self::SnipSubtract => "SNIP Subtract",
-            Self::AdaptiveSnipOverlay => "Adaptive SNIP (FWHM)",
-            Self::AdaptiveSnipSubtract => "Adaptive SNIP Subtract",
-            Self::ArplsOverlay => "arPLS Continuum",
-            Self::ArplsSubtract => "arPLS Subtract",
-            Self::AsplsOverlay => "asPLS Continuum",
-            Self::AsplsSubtract => "asPLS Subtract",
-            Self::RollingBallOverlay => "Rolling Ball Continuum",
-            Self::RollingBallSubtract => "Rolling Ball Subtract",
-            Self::ImorOverlay => "IMor Continuum",
-            Self::ImorSubtract => "IMor Subtract",
-            Self::FabcOverlay => "FABC Wavelet Continuum",
-            Self::FabcSubtract => "FABC Subtract",
-            Self::BeadsOverlay => "BEADS Sparse Continuum",
-            Self::BeadsSubtract => "BEADS Subtract",
-            Self::ShirleyOverlay => "Shirley Step Continuum",
-            Self::ShirleySubtract => "Shirley Step Subtract",
-            Self::HybridSnipOverlay => "Measured + SNIP",
-            Self::HybridSnipSubtract => "Measured + SNIP Subtract",
-            Self::HybridArplsOverlay => "Measured + arPLS",
-            Self::HybridArplsSubtract => "Measured + arPLS Subtract",
         }
     }
 
@@ -1892,10 +1814,8 @@ impl BkgDisplayMode {
             Self::Overlay
                 | Self::Subtract
                 | Self::Ratio
-                | Self::HybridSnipOverlay
-                | Self::HybridSnipSubtract
-                | Self::HybridArplsOverlay
-                | Self::HybridArplsSubtract
+                | Self::HybridOverlay
+                | Self::HybridSubtract
         )
     }
 
@@ -1904,18 +1824,7 @@ impl BkgDisplayMode {
     pub const fn is_overlay(self) -> bool {
         matches!(
             self,
-            Self::Overlay
-                | Self::SnipOverlay
-                | Self::AdaptiveSnipOverlay
-                | Self::ArplsOverlay
-                | Self::AsplsOverlay
-                | Self::RollingBallOverlay
-                | Self::ImorOverlay
-                | Self::FabcOverlay
-                | Self::BeadsOverlay
-                | Self::ShirleyOverlay
-                | Self::HybridSnipOverlay
-                | Self::HybridArplsOverlay
+            Self::Overlay | Self::ContinuumOverlay | Self::HybridOverlay
         )
     }
 
@@ -1924,18 +1833,7 @@ impl BkgDisplayMode {
     pub const fn is_subtract(self) -> bool {
         matches!(
             self,
-            Self::Subtract
-                | Self::SnipSubtract
-                | Self::AdaptiveSnipSubtract
-                | Self::ArplsSubtract
-                | Self::AsplsSubtract
-                | Self::RollingBallSubtract
-                | Self::ImorSubtract
-                | Self::FabcSubtract
-                | Self::BeadsSubtract
-                | Self::ShirleySubtract
-                | Self::HybridSnipSubtract
-                | Self::HybridArplsSubtract
+            Self::Subtract | Self::ContinuumSubtract | Self::HybridSubtract
         )
     }
 
@@ -1945,12 +1843,7 @@ impl BkgDisplayMode {
         self.is_subtract()
             || matches!(
                 self,
-                Self::Significance
-                    | Self::PoissonZScore
-                    | Self::StandardZScore
-                    | Self::RobustZScore
-                    | Self::Ratio
-                    | Self::Mariscotti
+                Self::Significance | Self::ZScore | Self::Ratio | Self::Mariscotti
             )
     }
 
@@ -1962,35 +1855,24 @@ impl BkgDisplayMode {
             Self::Overlay
                 | Self::Subtract
                 | Self::Significance
-                | Self::PoissonZScore
+                | Self::ZScore
                 | Self::Ratio
-                | Self::HybridSnipOverlay
-                | Self::HybridSnipSubtract
-                | Self::HybridArplsOverlay
-                | Self::HybridArplsSubtract
+                | Self::HybridOverlay
+                | Self::HybridSubtract
         )
     }
 
     /// Returns `true` when this mode requires an attached measured background spectrum to render.
     #[must_use]
     pub const fn requires_measured_background(self) -> bool {
-        matches!(
-            self,
-            Self::Subtract | Self::HybridSnipSubtract | Self::HybridArplsSubtract
-        )
+        matches!(self, Self::Subtract | Self::HybridSubtract)
     }
 
     /// Returns `true` when negative Y values should be preserved (disabling Log Y-axis).
     #[must_use]
     pub const fn is_signed(self, opts: &BkgOverlayOptions) -> bool {
-        matches!(
-            self,
-            Self::Significance
-                | Self::PoissonZScore
-                | Self::StandardZScore
-                | Self::RobustZScore
-                | Self::Mariscotti
-        ) || (self.is_subtract() && opts.signed_subtract)
+        matches!(self, Self::Significance | Self::ZScore | Self::Mariscotti)
+            || (self.is_subtract() && opts.signed_subtract)
     }
 
     /// Returns the Y-axis label appropriate for this mode.
@@ -1998,7 +1880,7 @@ impl BkgDisplayMode {
     pub const fn y_axis_label(self, cps: bool) -> &'static str {
         match self {
             Self::Significance | Self::Mariscotti => "Significance [σ]",
-            Self::PoissonZScore | Self::StandardZScore | Self::RobustZScore => "Z-Score [σ]",
+            Self::ZScore => "Z-Score [σ]",
             Self::Ratio => "FG / BG Ratio",
             _ => {
                 if cps {
@@ -2010,35 +1892,16 @@ impl BkgDisplayMode {
         }
     }
 
-    /// Returns the pure continuum method if this is a standalone continuum overlay or subtract mode.
+    /// Returns `true` when this mode uses the continuum estimator configured in [`BkgOverlayOptions`].
     #[must_use]
-    pub const fn continuum_method(self) -> Option<ContinuumMethod> {
-        match self {
-            Self::SnipOverlay | Self::SnipSubtract => Some(ContinuumMethod::Snip),
-            Self::AdaptiveSnipOverlay | Self::AdaptiveSnipSubtract => {
-                Some(ContinuumMethod::AdaptiveSnip)
-            }
-            Self::ArplsOverlay | Self::ArplsSubtract => Some(ContinuumMethod::Arpls),
-            Self::AsplsOverlay | Self::AsplsSubtract => Some(ContinuumMethod::Aspls),
-            Self::RollingBallOverlay | Self::RollingBallSubtract => {
-                Some(ContinuumMethod::RollingBall)
-            }
-            Self::ImorOverlay | Self::ImorSubtract => Some(ContinuumMethod::Imor),
-            Self::FabcOverlay | Self::FabcSubtract => Some(ContinuumMethod::Fabc),
-            Self::BeadsOverlay | Self::BeadsSubtract => Some(ContinuumMethod::Beads),
-            Self::ShirleyOverlay | Self::ShirleySubtract => Some(ContinuumMethod::ShirleyStep),
-            _ => None,
-        }
-    }
-
-    /// Returns the continuum method if this is a hybrid measured + continuum mode.
-    #[must_use]
-    pub const fn hybrid_method(self) -> Option<ContinuumMethod> {
-        match self {
-            Self::HybridSnipOverlay | Self::HybridSnipSubtract => Some(ContinuumMethod::Snip),
-            Self::HybridArplsOverlay | Self::HybridArplsSubtract => Some(ContinuumMethod::Arpls),
-            _ => None,
-        }
+    pub const fn uses_continuum(self) -> bool {
+        matches!(
+            self,
+            Self::ContinuumOverlay
+                | Self::ContinuumSubtract
+                | Self::HybridOverlay
+                | Self::HybridSubtract
+        )
     }
 }
 
@@ -2518,32 +2381,24 @@ mod tests {
         let mut ps = SpectrumPlotState::new(None);
         ps.x_range = (0.0, n as f64);
 
-        for overlay_mode in [
-            BkgDisplayMode::SnipOverlay,
-            BkgDisplayMode::AdaptiveSnipOverlay,
-            BkgDisplayMode::ArplsOverlay,
-            BkgDisplayMode::AsplsOverlay,
-            BkgDisplayMode::RollingBallOverlay,
-            BkgDisplayMode::ImorOverlay,
-            BkgDisplayMode::FabcOverlay,
-            BkgDisplayMode::BeadsOverlay,
-            BkgDisplayMode::ShirleyOverlay,
-        ] {
-            ps.bkg_mode = overlay_mode;
+        ps.bkg_mode = BkgDisplayMode::ContinuumOverlay;
+        for method in luracs_core::ContinuumMethod::ALL {
+            ps.bkg_options.continuum_method = method;
             let (bgs, _) = collect_background_curves(&ps, &sm, &settings, &tokens);
             let prims = collect_primary_curves(&ps, &sm, &settings);
-            assert_eq!(bgs.len(), 1, "mode {overlay_mode:?}");
-            assert_eq!(prims.len(), 1, "mode {overlay_mode:?}");
+            assert_eq!(bgs.len(), 1, "method {method:?}");
+            assert_eq!(prims.len(), 1, "method {method:?}");
             assert!(
                 bgs[0].y[110] < 260.0,
-                "mode {overlay_mode:?} pulled too high: {}",
+                "method {method:?} pulled too high: {}",
                 bgs[0].y[110]
             );
             assert!(prims[0].y[110] > 900.0);
         }
 
         // Envelopes: ±1σ band + Currie L_C + FG > BG highlight
-        ps.bkg_mode = BkgDisplayMode::SnipOverlay;
+        ps.bkg_options = BkgOverlayOptions::default();
+        ps.bkg_mode = BkgDisplayMode::ContinuumOverlay;
         ps.bkg_options.uncertainty_sigma = Some(1.0);
         ps.bkg_options.show_currie_lc = true;
         ps.bkg_options.highlight_net_excess = true;
@@ -2551,13 +2406,10 @@ mod tests {
         assert_eq!(bgs.len(), 2, "baseline + FG>BG highlight");
         assert_eq!(dashed.len(), 3, "±1σ upper/lower + Currie L_C");
 
-        // Significance, Z-Score, Ratio, and Mariscotti views + reference lines
+        // Significance, Z-Score variants, Ratio, and Mariscotti views + reference lines
         ps.bkg_options = BkgOverlayOptions::default();
         for mode in [
             BkgDisplayMode::Significance,
-            BkgDisplayMode::PoissonZScore,
-            BkgDisplayMode::StandardZScore,
-            BkgDisplayMode::RobustZScore,
             BkgDisplayMode::Ratio,
             BkgDisplayMode::Mariscotti,
         ] {
@@ -2567,9 +2419,18 @@ mod tests {
             assert!(!ref_lines.is_empty(), "mode {mode:?} should emit reference lines");
             assert_eq!(prims.len(), 1);
         }
+        ps.bkg_mode = BkgDisplayMode::ZScore;
+        for z_kind in super::super::spectrum_bkg_options::ZScoreKind::ALL {
+            ps.bkg_options.z_score_kind = z_kind;
+            let (_, ref_lines) = collect_background_curves(&ps, &sm, &settings, &tokens);
+            let prims = collect_primary_curves(&ps, &sm, &settings);
+            assert!(!ref_lines.is_empty(), "z_kind {z_kind:?} should emit reference lines");
+            assert_eq!(prims.len(), 1);
+        }
 
         // Hard background subtraction emits CreateSpectrum + UpdateForeground for bkgsub_Solo
-        ps.bkg_mode = BkgDisplayMode::SnipSubtract;
+        ps.bkg_options = BkgOverlayOptions::default();
+        ps.bkg_mode = BkgDisplayMode::ContinuumSubtract;
         let mut cmds = Vec::new();
         emit_hard_background_subtraction(&ps, &sm, "Solo", &mut cmds);
         assert_eq!(cmds.len(), 2);
@@ -2578,8 +2439,11 @@ mod tests {
             luracs_core::AppCommand::CreateSpectrum { name, .. } if name == "bkgsub_Solo"
         ));
 
-        for sub_mode in [BkgDisplayMode::SnipSubtract, BkgDisplayMode::ArplsSubtract] {
-            ps.bkg_mode = sub_mode;
+        for method in [
+            luracs_core::ContinuumMethod::Snip,
+            luracs_core::ContinuumMethod::Arpls,
+        ] {
+            ps.bkg_options.continuum_method = method;
             let prims = collect_primary_curves(&ps, &sm, &settings);
             assert_eq!(prims.len(), 1);
             assert!(prims[0].y[110] > 850.0);

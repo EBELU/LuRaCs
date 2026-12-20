@@ -81,6 +81,33 @@ impl ScaleModeKind {
     }
 }
 
+/// Z-score normalization strategy when [`BkgDisplayMode::ZScore`] is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ZScoreKind {
+    /// Per-channel Poisson Z-score `(fg - bkg) / sqrt(max(bkg, 1))`.
+    #[default]
+    Poisson,
+    /// Standardized global Z-score `(y - mean) / std`.
+    Standard,
+    /// Modified robust Z-score `0.6745 * (y - median) / MAD`.
+    RobustMad,
+}
+
+impl ZScoreKind {
+    /// All supported Z-score variants in dropdown order.
+    pub const ALL: [Self; 3] = [Self::Poisson, Self::Standard, Self::RobustMad];
+
+    /// Human-readable display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Poisson => "Poisson vs Bkg",
+            Self::Standard => "Standard ((y − μ) / σ)",
+            Self::RobustMad => "Robust MAD",
+        }
+    }
+}
+
 /// Configurable visual envelopes, scaling, drift alignment, and continuum hyperparameters
 /// for the spectrum background overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,8 +124,12 @@ pub struct BkgOverlayOptions {
     pub scale_mode: BkgScaleMode,
     /// Automatically align measured background gain/offset onto foreground (temperature drift).
     pub auto_gain_align: bool,
+    /// Selected continuum estimator for Continuum and Hybrid modes.
+    pub continuum_method: ContinuumMethod,
     /// Continuum estimator configuration (`SNIP`, `AdaptiveSnip`, `arPLS`, `asPLS`, `RollingBall`, `IMor`, `FABC`, `BEADS`, `ShirleyStep`).
     pub continuum: ContinuumBaselineConfig,
+    /// Selected Z-score normalization variant for [`BkgDisplayMode::ZScore`].
+    pub z_score_kind: ZScoreKind,
     /// Half-width in channels for Mariscotti zero-area matched filter.
     pub mariscotti_width: usize,
     /// Number of boxcar smoothing passes for Mariscotti filter (`1..=5`).
@@ -114,7 +145,9 @@ impl Default for BkgOverlayOptions {
             highlight_net_excess: false,
             scale_mode: BkgScaleMode::LiveTime,
             auto_gain_align: false,
+            continuum_method: ContinuumMethod::Snip,
             continuum: ContinuumBaselineConfig::default(),
+            z_score_kind: ZScoreKind::Poisson,
             mariscotti_width: 3,
             mariscotti_iterations: 2,
         }
@@ -131,7 +164,9 @@ impl BkgOverlayOptions {
             || self.highlight_net_excess
             || !matches!(self.scale_mode, BkgScaleMode::LiveTime)
             || self.auto_gain_align
+            || self.continuum_method != ContinuumMethod::Snip
             || self.continuum != ContinuumBaselineConfig::default()
+            || self.z_score_kind != ZScoreKind::Poisson
     }
 
     /// Mixes all option fields into an FNV-1a fingerprint hash.
@@ -146,6 +181,8 @@ impl BkgOverlayOptions {
         h = mix(h, u64::from(self.show_currie_lc));
         h = mix(h, u64::from(self.highlight_net_excess));
         h = mix(h, u64::from(self.auto_gain_align));
+        h = mix(h, self.continuum_method as u64);
+        h = mix(h, self.z_score_kind as u64);
         h = match self.scale_mode {
             BkgScaleMode::LiveTime => mix(h, 1),
             BkgScaleMode::Manual(a) => mix(mix(h, 2), a.to_bits()),
@@ -275,91 +312,93 @@ pub fn evaluate_spectrum_bkg(
     let mut cont_cfg = opts.continuum;
     cont_cfg.clamp_non_negative = !opts.signed_subtract;
 
-    let (baseline, primary) = if let Some(method) = mode.continuum_method() {
-        let base = estimate_continuum_baseline(fg_display, method, &opts.continuum).ok()?;
-        let sub: Vec<f64> = fg_display
-            .iter()
-            .zip(base.iter())
-            .map(|(&yi, &bi)| {
-                let d = yi - bi;
-                if opts.signed_subtract { d } else { d.max(0.0) }
-            })
-            .collect();
-        (base, sub)
-    } else if let Some(method) = mode.hybrid_method() {
-        let bg = measured_bg.as_deref()?;
-        let (tot, net) = estimate_hybrid_baseline(fg_display, bg, method, &cont_cfg).ok()?;
-        (tot, net)
-    } else {
-        match mode {
-            BkgDisplayMode::Overlay | BkgDisplayMode::Subtract => {
-                let bg = measured_bg?;
-                let sub: Vec<f64> = fg_display
-                    .iter()
-                    .zip(bg.iter())
-                    .map(|(&yi, &bi)| {
-                        let d = yi - bi;
-                        if opts.signed_subtract { d } else { d.max(0.0) }
-                    })
-                    .collect();
-                (bg, sub)
-            }
-            BkgDisplayMode::Significance => {
-                if let Some(bg_c) = bg_counts {
-                    let sig = li_ma_significance(fg_counts, bg_c, exposure_alpha * effective_scale);
-                    (Vec::new(), sig)
-                } else {
-                    let base = estimate_continuum_baseline(
-                        fg_counts,
-                        ContinuumMethod::Snip,
-                        &opts.continuum,
-                    )
+    let (baseline, primary) = match mode {
+        BkgDisplayMode::ContinuumOverlay | BkgDisplayMode::ContinuumSubtract => {
+            let base =
+                estimate_continuum_baseline(fg_display, opts.continuum_method, &opts.continuum)
                     .ok()?;
-                    let sig = poisson_z_score(fg_counts, &base);
-                    (Vec::new(), sig)
-                }
+            let sub: Vec<f64> = fg_display
+                .iter()
+                .zip(base.iter())
+                .map(|(&yi, &bi)| {
+                    let d = yi - bi;
+                    if opts.signed_subtract { d } else { d.max(0.0) }
+                })
+                .collect();
+            (base, sub)
+        }
+        BkgDisplayMode::HybridOverlay | BkgDisplayMode::HybridSubtract => {
+            let bg = measured_bg.as_deref()?;
+            let (tot, net) =
+                estimate_hybrid_baseline(fg_display, bg, opts.continuum_method, &cont_cfg).ok()?;
+            (tot, net)
+        }
+        BkgDisplayMode::Overlay | BkgDisplayMode::Subtract => {
+            let bg = measured_bg?;
+            let sub: Vec<f64> = fg_display
+                .iter()
+                .zip(bg.iter())
+                .map(|(&yi, &bi)| {
+                    let d = yi - bi;
+                    if opts.signed_subtract { d } else { d.max(0.0) }
+                })
+                .collect();
+            (bg, sub)
+        }
+        BkgDisplayMode::Significance => {
+            if let Some(bg_c) = bg_counts {
+                let sig = li_ma_significance(fg_counts, bg_c, exposure_alpha * effective_scale);
+                (Vec::new(), sig)
+            } else {
+                let base =
+                    estimate_continuum_baseline(fg_counts, opts.continuum_method, &opts.continuum)
+                        .ok()?;
+                let sig = poisson_z_score(fg_counts, &base);
+                (Vec::new(), sig)
             }
-            BkgDisplayMode::PoissonZScore => {
+        }
+        BkgDisplayMode::ZScore => match opts.z_score_kind {
+            ZScoreKind::Poisson => {
                 let base_counts = if let Some(bg_c) = bg_counts {
                     let scale = exposure_alpha * effective_scale;
                     bg_c.iter().map(|&v| v * scale).collect()
                 } else {
-                    estimate_continuum_baseline(fg_counts, ContinuumMethod::Snip, &opts.continuum)
+                    estimate_continuum_baseline(fg_counts, opts.continuum_method, &opts.continuum)
                         .ok()?
                 };
                 let z = poisson_z_score(fg_counts, &base_counts);
                 (Vec::new(), z)
             }
-            BkgDisplayMode::StandardZScore => {
+            ZScoreKind::Standard => {
                 let z = standard_z_score(fg_display);
                 (Vec::new(), z)
             }
-            BkgDisplayMode::RobustZScore => {
+            ZScoreKind::RobustMad => {
                 let z = robust_z_score(fg_display);
                 (Vec::new(), z)
             }
-            BkgDisplayMode::Ratio => {
-                let bg = if let Some(m) = measured_bg {
-                    m
-                } else {
-                    estimate_continuum_baseline(fg_display, ContinuumMethod::Snip, &opts.continuum)
-                        .ok()?
-                };
-                let max_bg = bg.iter().copied().fold(0.0_f64, f64::max);
-                let floor = (max_bg * 1e-4).max(1e-6);
-                let ratio = fg_bg_ratio(fg_display, &bg, floor);
-                (Vec::new(), ratio)
-            }
-            BkgDisplayMode::Mariscotti => {
-                let z = mariscotti_significance(
-                    fg_counts,
-                    opts.mariscotti_width,
-                    opts.mariscotti_iterations,
-                );
-                (Vec::new(), z)
-            }
-            _ => return None,
+        },
+        BkgDisplayMode::Ratio => {
+            let bg = if let Some(m) = measured_bg {
+                m
+            } else {
+                estimate_continuum_baseline(fg_display, opts.continuum_method, &opts.continuum)
+                    .ok()?
+            };
+            let max_bg = bg.iter().copied().fold(0.0_f64, f64::max);
+            let floor = (max_bg * 1e-4).max(1e-6);
+            let ratio = fg_bg_ratio(fg_display, &bg, floor);
+            (Vec::new(), ratio)
         }
+        BkgDisplayMode::Mariscotti => {
+            let z = mariscotti_significance(
+                fg_counts,
+                opts.mariscotti_width,
+                opts.mariscotti_iterations,
+            );
+            (Vec::new(), z)
+        }
+        BkgDisplayMode::None => return None,
     };
 
     let entry = CachedBkgEval {
@@ -532,15 +571,36 @@ pub fn render_bkg_options_controls(
         }
     }
 
-    // 3. Contextual Continuum / Filter Parameters
-    if let Some(method) = mode.continuum_method().or_else(|| mode.hybrid_method()) {
+    // 3. Contextual Continuum / Z-Score / Filter Parameters
+    if mode == BkgDisplayMode::ZScore {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);
-        ui.label(
-            egui::RichText::new(format!("{method} Parameters"))
-                .small()
-                .weak(),
-        );
+        ui.label(egui::RichText::new("Z-Score").small().weak());
+        ui.horizontal(|ui| {
+            ui.label("Type:");
+            CraftSelect::pairs(
+                "bkg_z_score_kind_select",
+                &mut opts.z_score_kind,
+                ZScoreKind::ALL.iter().map(|&k| (k, k.label())),
+            )
+            .a11y_label("Z-score normalization type")
+            .show(ui);
+        });
+    } else if mode.uses_continuum() {
+        ui.add_space(tokens.size.gap_xs);
+        Divider::horizontal().show(ui);
+        ui.label(egui::RichText::new("Continuum Estimator").small().weak());
+        ui.horizontal(|ui| {
+            ui.label("Method:");
+            CraftSelect::pairs(
+                "bkg_continuum_method_select",
+                &mut opts.continuum_method,
+                ContinuumMethod::ALL.iter().map(|&m| (m, m.as_str())),
+            )
+            .a11y_label("Continuum baseline method")
+            .show(ui);
+        });
+        let method = opts.continuum_method;
         match method {
             ContinuumMethod::Snip | ContinuumMethod::AdaptiveSnip => {
                 let mut hw = opts.continuum.max_half_window.unwrap_or(24);
