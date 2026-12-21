@@ -499,7 +499,7 @@ impl Tokens {
                 surface: SurfaceColors {
                     chrome,
                     panel,
-                    darker: rgba_to_color32(c.surface.background),
+                    darker: rgba_to_color32(c.surface.chrome),
                     canvas: rgba_to_color32(c.surface.canvas),
                     field: sunken,
                     button: rgba_to_color32(c.surface.control),
