@@ -112,7 +112,7 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.6)),
+        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(2.2)),
         ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(1.6)),
     ]
 }

@@ -208,7 +208,7 @@ impl PeakFeaturesWindow {
                 .numeric()
                 .align(ColumnAlign::Start)
                 .resizable(),
-            ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.6)),
+            ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(2.2)),
         ];
 
         let clicked_color_idx: std::cell::RefCell<Option<usize>> = std::cell::RefCell::new(None);
