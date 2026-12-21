@@ -770,6 +770,14 @@ pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32)
     for theme in [Theme::Dark, Theme::Light] {
         ctx.style_mut_of(theme, |style| {
             style.visuals = visuals.clone();
+            // Preserve each egui Theme slot's native glyph coverage transfer curve
+            // (`TwoCoverageMinusCoverageSq` for Dark, `Off` for Light) so dark-on-light
+            // text never inherits dark-mode stem dilation and Craft's runtime `TextCurves`
+            // cache records distinct curves across live dark <-> light theme switches.
+            style.visuals.text_options = match theme {
+                Theme::Dark => Visuals::dark().text_options,
+                Theme::Light => Visuals::light().text_options,
+            };
             style.spacing.item_spacing = egui::vec2(sz.gap_sm, sz.gap_sm);
             style.spacing.button_padding = egui::vec2(sz.pad_md, sz.gap_xs);
             style.spacing.interact_size = egui::vec2(40.0, sz.control_height);
@@ -1133,5 +1141,79 @@ mod tests {
         assert_eq!(tokens_dark.density, Density::Compact);
         assert_eq!(tokens_dark.typography.body, 13.0);
         assert!(tokens_dark.dark_mode);
+    }
+
+    #[test]
+    fn apply_appearance_preserves_distinct_dark_and_light_font_transfer_curves() {
+        let dark_curve = Visuals::dark().text_options.color_transfer_function;
+        let light_curve = Visuals::light().text_options.color_transfer_function;
+        assert_ne!(
+            dark_curve, light_curve,
+            "egui dark and light glyph coverage transfer curves must be distinct"
+        );
+
+        let dark = catppuccin_mocha();
+        let light = catppuccin_latte();
+        let ctx = egui::Context::default();
+        crate::install_craft_runtime(&ctx);
+
+        // 1. Dark startup must preserve Theme::Light's native light transfer curve
+        //    so Craft's runtime TextCurves cache never records the dark curve for Mode::Light.
+        apply_appearance(&ctx, &dark, CraftAppearance::default(), 14.0);
+        assert_eq!(
+            ctx.style_of(Theme::Dark)
+                .visuals
+                .text_options
+                .color_transfer_function,
+            dark_curve
+        );
+        assert_eq!(
+            ctx.style_of(Theme::Light)
+                .visuals
+                .text_options
+                .color_transfer_function,
+            light_curve
+        );
+
+        let run_craft_pass = |ctx: &egui::Context| {
+            craft_ui_contract::runtime::frame::set_input(
+                ctx,
+                craft_ui_contract::runtime::frame::FrameInput::new(craft_root_env(ctx)),
+            );
+            ctx.run_ui(egui::RawInput::default(), |_ui| {})
+                .textures_delta
+                .clear();
+        };
+
+        run_craft_pass(&ctx);
+        assert_eq!(
+            ctx.global_style()
+                .visuals
+                .text_options
+                .color_transfer_function,
+            dark_curve
+        );
+
+        // 2. Switching to a light theme must activate the light-mode transfer curve.
+        apply_appearance(&ctx, &light, CraftAppearance::default(), 14.0);
+        run_craft_pass(&ctx);
+        assert_eq!(
+            ctx.global_style()
+                .visuals
+                .text_options
+                .color_transfer_function,
+            light_curve
+        );
+
+        // 3. Switching back to a dark theme must restore the dark-mode transfer curve.
+        apply_appearance(&ctx, &dark, CraftAppearance::default(), 14.0);
+        run_craft_pass(&ctx);
+        assert_eq!(
+            ctx.global_style()
+                .visuals
+                .text_options
+                .color_transfer_function,
+            dark_curve
+        );
     }
 }

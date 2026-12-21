@@ -106,10 +106,13 @@ pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog 
         .clone()
 }
 
-/// Installs the `craft-ui-contract` runtime plugin on `ctx` (no-op if already installed).
+/// Installs the `craft-ui-contract` runtime plugin and Craft `Inter` UI font stack on `ctx`
+/// (no-op if already installed).
 ///
 /// Must be called before the first UI pass so `craft-ui-widgets`, `craft-color-ui`,
-/// and `craft-theme-editor` components receive pointer, keyboard, and overlay events.
+/// and `craft-theme-editor` components receive pointer, keyboard, and overlay events,
+/// and so proportional (`Inter-Regular`), semibold (`Inter-SemiBold`), monospace (`Hack`),
+/// and emoji fallback chains are registered with accurate `StackFacts`.
 /// Configures the detected windowing backend (e.g. Wayland vs. X11) and desktop
 /// double-click preference so Craft's pointer-hold and windowing commands match the
 /// host compositor.
@@ -122,7 +125,12 @@ pub fn install_craft_runtime(ctx: &egui::Context) {
         .shell_info
         .backend(craft_window::desktop::Backend::from_env())
         .double_click(craft_window::desktop::double_click());
-    drop(craft_ui_contract::install(ctx, spec));
+    if craft_ui_contract::install(ctx, spec).is_ok() {
+        use craft_ui_contract::fonts::{Emoji, I18nScripts, UiFonts, noto_emoji};
+        let mut emoji = Emoji::default();
+        emoji.monochrome = noto_emoji();
+        UiFonts::new(&I18nScripts).emoji(emoji).install(ctx);
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +163,40 @@ mod tests {
                 "missing dynamic command ID in AppCatalog: {dynamic_id}"
             );
         }
+    }
+
+    #[test]
+    fn install_craft_runtime_installs_inter_regular_and_semibold_families() {
+        let ctx = egui::Context::default();
+        install_craft_runtime(&ctx);
+        // Second call must be a safe, idempotent no-op.
+        install_craft_runtime(&ctx);
+
+        assert!(
+            craft_ui_contract::fonts::covers_language(&ctx, "en", false),
+            "Craft UiFonts stack must be installed and cover English without relying on OS fonts"
+        );
+
+        ctx.run_ui(egui::RawInput::default(), |_ui| {})
+            .textures_delta
+            .clear();
+
+        let semibold_family = egui::FontFamily::Name(craft_ui_contract::fonts::SEMIBOLD.into());
+        let (prop_head, semibold_head) = ctx.fonts(|fonts| {
+            let defs = fonts.definitions();
+            (
+                defs.families
+                    .get(&egui::FontFamily::Proportional)
+                    .and_then(|chain| chain.first())
+                    .cloned(),
+                defs.families
+                    .get(&semibold_family)
+                    .and_then(|chain| chain.first())
+                    .cloned(),
+            )
+        });
+
+        assert_eq!(prop_head.as_deref(), Some("Inter-Regular"));
+        assert_eq!(semibold_head.as_deref(), Some("Inter-SemiBold"));
     }
 }

@@ -37,6 +37,8 @@ const TEXT_CLIP_TOL_PX: f32 = 1.5;
 
 #[derive(Debug, Clone)]
 struct WidgetBox {
+    idx: usize,
+    ancestor_indices: Vec<usize>,
     panel: String,
     role: String,
     label: String,
@@ -151,11 +153,13 @@ fn collect_widgets(
     panel_rects: &HashMap<PanelId, egui::Rect>,
     fallback_panel: &str,
     parent_container_rect: Option<egui::Rect>,
+    ancestor_indices: &[usize],
     out: &mut Vec<WidgetBox>,
 ) {
     let ak = node.accesskit_node();
     let role = format!("{:?}", ak.role());
     let this_rect = ak.raw_bounds().map(|_| node.rect());
+    let mut child_ancestors = ancestor_indices.to_vec();
     if is_interactive_role(&role)
         && let Some(rect) = this_rect
         && rect.width() > 1.0
@@ -166,13 +170,17 @@ fn collect_widgets(
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "<unlabeled>".to_owned());
         let (panel, _) = panel_for_rect(rect, panel_rects, fallback_panel);
+        let idx = out.len();
         out.push(WidgetBox {
+            idx,
+            ancestor_indices: ancestor_indices.to_vec(),
             panel,
             role: role.clone(),
             label,
             rect,
             parent_rect: parent_container_rect,
         });
+        child_ancestors.push(idx);
     }
     let next_parent = if matches!(
         role.as_str(),
@@ -186,7 +194,14 @@ fn collect_widgets(
         parent_container_rect
     };
     for child in node.children() {
-        collect_widgets(child, panel_rects, fallback_panel, next_parent, out);
+        collect_widgets(
+            child,
+            panel_rects,
+            fallback_panel,
+            next_parent,
+            &child_ancestors,
+            out,
+        );
     }
 }
 
@@ -462,8 +477,27 @@ fn analyze_widgets(
             for j in (i + 1)..list.len() {
                 let a = list[i];
                 let b = list[j];
-                // Skip nested widgets (e.g., button inside container)
-                if a.rect.contains_rect(b.rect) || b.rect.contains_rect(a.rect) {
+                // Skip nested composite widget parts:
+                // - AccessKit ancestor/descendant controls,
+                // - strict geometric containment, or
+                // - Craft `NumberField`'s sibling `(SpinButton, unlabeled TextInput)` AccessKit
+                //   sub-part pair, where `Inter` optical baseline alignment shifts the inner
+                //   `TextInput` vertically by ~0.5 px relative to the outer `SpinButton` frame.
+                let is_spin_text_subpart = |outer: &WidgetBox, inner: &WidgetBox| {
+                    outer.role == "SpinButton"
+                        && inner.role == "TextInput"
+                        && inner.label == "<unlabeled>"
+                        && outer.rect.left() <= inner.rect.left()
+                        && inner.rect.right() <= outer.rect.right()
+                        && outer.rect.expand2(egui::vec2(0.0, 2.0)).contains_rect(inner.rect)
+                };
+                if a.ancestor_indices.contains(&b.idx)
+                    || b.ancestor_indices.contains(&a.idx)
+                    || a.rect.contains_rect(b.rect)
+                    || b.rect.contains_rect(a.rect)
+                    || is_spin_text_subpart(a, b)
+                    || is_spin_text_subpart(b, a)
+                {
                     continue;
                 }
                 let inter = a.rect.intersect(b.rect);
@@ -552,7 +586,7 @@ fn audit_workbench_scene(
 
     let panel_rects = harness.state().gui.last_panel_rects.clone();
     let mut widgets = Vec::new();
-    collect_widgets(harness.root(), &panel_rects, "Shell", None, &mut widgets);
+    collect_widgets(harness.root(), &panel_rects, "Shell", None, &[], &mut widgets);
     analyze_widgets(&widgets, &panel_rects, scene_name, findings);
 
     // Run one raw frame on the same context to inspect painted text & frame shapes.
@@ -649,7 +683,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
         harness.run();
         let mut widgets = Vec::new();
         let empty = HashMap::new();
-        collect_widgets(harness.root(), &empty, "EfficiencyWindow", None, &mut widgets);
+        collect_widgets(harness.root(), &empty, "EfficiencyWindow", None, &[], &mut widgets);
         analyze_widgets(&widgets, &empty, "Efficiency@1020x680", &mut findings);
 
         // Resolution
@@ -669,7 +703,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             );
         harness2.run();
         let mut widgets2 = Vec::new();
-        collect_widgets(harness2.root(), &empty, "ResolutionWindow", None, &mut widgets2);
+        collect_widgets(harness2.root(), &empty, "ResolutionWindow", None, &[], &mut widgets2);
         analyze_widgets(&widgets2, &empty, "Resolution@860x620", &mut findings);
 
         // Calibration
@@ -689,7 +723,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             );
         harness3.run();
         let mut widgets3 = Vec::new();
-        collect_widgets(harness3.root(), &empty, "CalibrationWindow", None, &mut widgets3);
+        collect_widgets(harness3.root(), &empty, "CalibrationWindow", None, &[], &mut widgets3);
         analyze_widgets(&widgets3, &empty, "Calibration@900x640", &mut findings);
 
         // Settings
@@ -717,7 +751,7 @@ fn audit_ui_crowding_across_workbench_and_tools() {
             );
         harness4.run();
         let mut widgets4 = Vec::new();
-        collect_widgets(harness4.root(), &empty, "SettingsDialog", None, &mut widgets4);
+        collect_widgets(harness4.root(), &empty, "SettingsDialog", None, &[], &mut widgets4);
         analyze_widgets(&widgets4, &empty, "Settings@900x680", &mut findings);
     }
 
