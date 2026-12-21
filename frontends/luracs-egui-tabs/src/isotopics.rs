@@ -557,7 +557,10 @@ fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
                     }
                 }
                 SourceFilter::EnsdfWithEmissions => {
-                    if !matches!(*source, DataSource::Ddep | DataSource::Ensdf) {
+                    if !matches!(
+                        *source,
+                        DataSource::Ddep | DataSource::Ensdf | DataSource::Icrp107
+                    ) {
                         return false;
                     }
                 }
