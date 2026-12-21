@@ -245,6 +245,7 @@ fn render_setting_row(
             ui.label(format!("{}:", desc.label));
             let text = if *flag { "Enabled" } else { "Disabled" };
             if Checkbox::new(Bind::bound(flag))
+                .id_salt(("det_setting_bool", device_name, desc.id))
                 .label(text)
                 .show(ui)
                 .value()
@@ -288,6 +289,7 @@ fn render_setting_row(
             }
             nf.show(ui);
             if Button::new("Set")
+                .id_salt(("det_setting_set", device_name, desc.id))
                 .variant(Variant::SECONDARY)
                 .show(ui)
                 .clicked()
@@ -321,6 +323,7 @@ fn render_setting_row(
             }
             nf.show(ui);
             if Button::new("Set")
+                .id_salt(("det_setting_set", device_name, desc.id))
                 .variant(Variant::SECONDARY)
                 .show(ui)
                 .clicked()
@@ -351,6 +354,7 @@ fn render_setting_row(
             .a11y_label(desc.label)
             .show(ui);
             if Button::new("Set")
+                .id_salt(("det_setting_set", device_name, desc.id))
                 .variant(Variant::SECONDARY)
                 .show(ui)
                 .clicked()
@@ -393,6 +397,7 @@ fn render_setting_row(
                 }
             });
             if Button::new("Write")
+                .id_salt(("det_setting_write", device_name, desc.id))
                 .variant(Variant::PRIMARY)
                 .show(ui)
                 .clicked()
@@ -709,5 +714,70 @@ mod tests {
                     } if name == "RadiaCode-110" && id == "power_off"
                 )
         ));
+    }
+
+    #[test]
+    fn out_of_range_hardware_snapshot_clamps_on_first_frame_without_flicker() {
+        struct State {
+            desc: SettingDescriptor,
+            draft: DeviceSettingsDraft,
+            actions: GuiActionQueue,
+        }
+
+        let desc = SettingDescriptor {
+            id: "display_brightness",
+            group: "Display",
+            label: "Brightness",
+            kind: SettingKind::Int {
+                min: 0,
+                max: 9,
+                unit: "",
+            },
+            default_value: SettingValue::Int(5),
+        };
+        let draft = DeviceSettingsDraft::default();
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(480.0, 160.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Grid::new("clamp_test_grid")
+                        .num_columns(3)
+                        .show(ui, |ui| {
+                            render_setting_row(
+                                ui,
+                                "RadiaCode-110",
+                                &st.desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                        });
+                },
+                State {
+                    desc,
+                    draft,
+                    actions: GuiActionQueue::default(),
+                },
+            );
+
+        // Simulate an out-of-bounds readback arriving from hardware on the next live frame (`59 > max 9`)
+        harness
+            .state_mut()
+            .draft
+            .values
+            .insert("display_brightness".into(), SettingValue::Int(59));
+
+        // Single step: must already render clamped `"9"` on THAT frame, never `"59"` for 1 frame!
+        harness.step();
+        let spin = harness
+            .query_all_by_role(egui::accesskit::Role::SpinButton)
+            .next()
+            .expect("expected brightness SpinButton");
+        let rendered_text = spin.accesskit_node().value().unwrap_or_default();
+        assert_eq!(
+            rendered_text, "9",
+            "first frame after out-of-range snapshot must display clamped '9' without 1-frame flicker to '59'"
+        );
     }
 }

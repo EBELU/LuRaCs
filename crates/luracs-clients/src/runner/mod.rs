@@ -210,11 +210,19 @@ impl DeviceRunner {
                     id: id.clone(),
                     result: event_res,
                 }));
+                let should_refresh_snapshot = id != "power_off"
+                    && (apply_res.is_ok()
+                        || matches!(
+                            apply_res,
+                            Err(DeviceError::Hardware(_) | DeviceError::NotSupported(_))
+                        ));
                 if apply_res.is_ok() && id != "power_off" {
                     drop(self.events_tx.send(DeviceEvent::DeviceInfoUpdated {
                         name: name.to_string(),
                         info: self.driver.info(),
                     }));
+                }
+                if should_refresh_snapshot {
                     match self.driver.read_settings().await {
                         Ok(values) if !values.is_empty() => {
                             drop(self.events_tx.send(DeviceEvent::SettingsSnapshot {

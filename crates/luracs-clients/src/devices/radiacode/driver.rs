@@ -25,54 +25,53 @@ use crate::link::{BleLink, DeviceLink};
 const DEFAULT_CHANNELS: usize = 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(2500);
 
-/// Ordered list of readable `VSFR` registers probed in a single `RD_VIRT_SFR_BATCH` (`0x082A`) transaction.
+/// Ordered list of readable user-facing `VSFR` registers probed in a single
+/// `RD_VIRT_SFR_BATCH` (`0x082A`) transaction.
 ///
 /// Bit `i` in `vsfr_valid_mask` corresponds to `PROBED_VSFRS[i]`.
-const PROBED_VSFRS: [u32; 21] = [
-    Vsfr::TempDegC as u32,     // 0
-    Vsfr::SoundOn as u32,      // 1
-    Vsfr::SoundCtrl as u32,    // 2
-    Vsfr::SoundVol as u32,     // 3
-    Vsfr::VibroOn as u32,      // 4
-    Vsfr::VibroCtrl as u32,    // 5
-    Vsfr::LedsOn as u32,       // 6
-    Vsfr::DispBrt as u32,      // 7
-    Vsfr::DispOffTime as u32,  // 8
-    Vsfr::DispDir as u32,      // 9
-    Vsfr::DispBackltOn as u32, // 10
-    Vsfr::DeviceLang as u32,   // 11
-    Vsfr::DsUnits as u32,      // 12
-    Vsfr::CrUnits as u32,      // 13
-    Vsfr::UseNsvH as u32,      // 14
-    Vsfr::DrLev1UrH as u32,    // 15
-    Vsfr::DrLev2UrH as u32,    // 16
-    Vsfr::DsLev1Ur as u32,     // 17
-    Vsfr::DsLev2Ur as u32,     // 18
-    Vsfr::CrLev1Cp10s as u32,  // 19
-    Vsfr::CrLev2Cp10s as u32,  // 20
+/// Internal factory/transient registers (`SOUND_VOL` `0x0521` piezo drive trim,
+/// `DISP_BACKLT_ON` `0x0516` instantaneous lamp state) are intentionally excluded.
+const PROBED_VSFRS: [u32; 19] = [
+    Vsfr::TempDegC as u32,    // 0
+    Vsfr::SoundOn as u32,     // 1
+    Vsfr::SoundCtrl as u32,   // 2
+    Vsfr::VibroOn as u32,     // 3
+    Vsfr::VibroCtrl as u32,   // 4
+    Vsfr::LedsOn as u32,      // 5
+    Vsfr::DispBrt as u32,     // 6
+    Vsfr::DispOffTime as u32, // 7
+    Vsfr::DispDir as u32,     // 8
+    Vsfr::DeviceLang as u32,  // 9
+    Vsfr::DsUnits as u32,     // 10
+    Vsfr::CrUnits as u32,     // 11
+    Vsfr::UseNsvH as u32,     // 12
+    Vsfr::DrLev1UrH as u32,   // 13
+    Vsfr::DrLev2UrH as u32,   // 14
+    Vsfr::DsLev1Ur as u32,    // 15
+    Vsfr::DsLev2Ur as u32,    // 16
+    Vsfr::CrLev1Cp10s as u32, // 17
+    Vsfr::CrLev2Cp10s as u32, // 18
 ];
 
 const IDX_TEMP_DEGC: usize = 0;
 const IDX_SOUND_ON: usize = 1;
 const IDX_SOUND_CTRL: usize = 2;
-const IDX_SOUND_VOL: usize = 3;
-const IDX_VIBRO_ON: usize = 4;
-const IDX_VIBRO_CTRL: usize = 5;
-const IDX_LEDS_ON: usize = 6;
-const IDX_DISP_BRT: usize = 7;
-const IDX_DISP_OFF_TIME: usize = 8;
-const IDX_DISP_DIR: usize = 9;
-const IDX_DISP_BACKLT_ON: usize = 10;
-const IDX_DEVICE_LANG: usize = 11;
-const IDX_DS_UNITS: usize = 12;
-const IDX_CR_UNITS: usize = 13;
-const IDX_USE_NSV_H: usize = 14;
-const IDX_DR_LEV1: usize = 15;
-const IDX_DR_LEV2: usize = 16;
-const IDX_DS_LEV1: usize = 17;
-const IDX_DS_LEV2: usize = 18;
-const IDX_CR_LEV1: usize = 19;
-const IDX_CR_LEV2: usize = 20;
+const IDX_VIBRO_ON: usize = 3;
+const IDX_VIBRO_CTRL: usize = 4;
+const IDX_LEDS_ON: usize = 5;
+const IDX_DISP_BRT: usize = 6;
+const IDX_DISP_OFF_TIME: usize = 7;
+const IDX_DISP_DIR: usize = 8;
+const IDX_DEVICE_LANG: usize = 9;
+const IDX_DS_UNITS: usize = 10;
+const IDX_CR_UNITS: usize = 11;
+const IDX_USE_NSV_H: usize = 12;
+const IDX_DR_LEV1: usize = 13;
+const IDX_DR_LEV2: usize = 14;
+const IDX_DS_LEV1: usize = 15;
+const IDX_DS_LEV2: usize = 16;
+const IDX_CR_LEV1: usize = 17;
+const IDX_CR_LEV2: usize = 18;
 
 /// `RadiaCode` device protocol driver.
 pub struct RadiacodeDriver {
@@ -215,6 +214,56 @@ impl RadiacodeDriver {
             .to_string())
     }
 
+    /// Extracts an 8-bit or 16-bit subword from a 32-bit `RD_VIRT_SFR_BATCH` register word.
+    ///
+    /// Depending on firmware revision, sub-32-bit `VSFR` values are packed in either the low bits
+    /// (`0x0000_00XX` / `0x0000_XXXX`) or the high bits (`0xXX00_0000` / `0xXXXX_0000`).
+    const fn extract_subword(raw: u32, bits: u32) -> u32 {
+        let mask = (1u32 << bits) - 1;
+        let low = raw & mask;
+        let high = raw >> (32 - bits);
+        if low == 0 && high != 0 {
+            high
+        } else {
+            low
+        }
+    }
+
+    const fn extract_vibro_ctrl(raw: u32) -> u32 {
+        let low16 = raw & 0xFFFF;
+        if low16 != 0 {
+            low16
+        } else if (raw >> 24) != 0 && (raw & 0x00FF_FFFF) == 0 {
+            raw >> 24
+        } else {
+            (raw >> 16) & 0xFFFF
+        }
+    }
+
+    const fn normalize_probed_vsfr(idx: usize, raw: u32) -> u32 {
+        match idx {
+            IDX_SOUND_CTRL => Self::extract_subword(raw, 16),
+            IDX_VIBRO_CTRL => Self::extract_vibro_ctrl(raw),
+            IDX_SOUND_ON
+            | IDX_VIBRO_ON
+            | IDX_LEDS_ON
+            | IDX_DISP_BRT
+            | IDX_DISP_DIR
+            | IDX_DEVICE_LANG
+            | IDX_DS_UNITS
+            | IDX_CR_UNITS
+            | IDX_USE_NSV_H => Self::extract_subword(raw, 8),
+            IDX_DISP_OFF_TIME => {
+                if raw > 0xFF && (raw & 0xFF) == 0 {
+                    raw >> 24
+                } else {
+                    raw
+                }
+            }
+            _ => raw,
+        }
+    }
+
     const fn decode_disp_off_time(raw: u32) -> &'static str {
         match raw {
             0 => "5 s",
@@ -237,7 +286,7 @@ impl RadiacodeDriver {
     }
 
     const fn decode_disp_dir(raw: u32) -> &'static str {
-        match raw & 0xFF {
+        match Self::extract_subword(raw, 8) {
             1 => "Right",
             2 => "Left",
             _ => "Auto",
@@ -256,7 +305,7 @@ impl RadiacodeDriver {
     }
 
     const fn decode_device_lang(raw: u32) -> &'static str {
-        if (raw & 0xFF) == 0 {
+        if Self::extract_subword(raw, 8) == 0 {
             "Russian"
         } else {
             "English"
@@ -273,23 +322,38 @@ impl RadiacodeDriver {
         }
     }
 
-    fn store_probed_vsfrs(&self, vals: &[Option<u32>]) {
-        let mut mask = 0u32;
+    fn store_probed_vsfrs(&self, indices: &[usize], vals: &[Option<u32>], replace_mask: bool) {
+        let mut mask = if replace_mask {
+            0u32
+        } else {
+            self.vsfr_valid_mask.load(Ordering::Relaxed)
+        };
+        let mut temp_bits: Option<u32> = None;
         let mut cache = self
             .vsfr_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for (idx, opt) in vals.iter().copied().enumerate().take(PROBED_VSFRS.len()) {
-            cache[idx] = opt;
-            if opt.is_some() {
+        if replace_mask {
+            *cache = [None; PROBED_VSFRS.len()];
+        }
+        for (&idx, &opt) in indices.iter().zip(vals.iter()) {
+            if idx >= PROBED_VSFRS.len() {
+                continue;
+            }
+            let normalized = opt.map(|raw| Self::normalize_probed_vsfr(idx, raw));
+            cache[idx] = normalized;
+            if let Some(norm) = normalized {
                 mask |= 1u32 << idx;
+                if idx == IDX_TEMP_DEGC {
+                    temp_bits = Some(norm);
+                }
             }
         }
         drop(cache);
         self.vsfr_valid_mask.store(mask, Ordering::Relaxed);
 
-        if let Some(Some(raw_bits)) = vals.get(IDX_TEMP_DEGC) {
-            let temp_c = f64::from(f32::from_bits(*raw_bits));
+        if let Some(raw_bits) = temp_bits {
+            let temp_c = f64::from(f32::from_bits(raw_bits));
             if temp_c.is_finite() && (-60.0..=120.0).contains(&temp_c) {
                 self.latest_status
                     .lock()
@@ -303,18 +367,37 @@ impl RadiacodeDriver {
         &self,
         rx_buf: &mut Vec<u8>,
     ) -> Result<bool, DeviceError> {
+        let known_mask = self.vsfr_valid_mask.load(Ordering::Relaxed);
+        let (indices, ids, replace_mask): (Vec<usize>, Vec<u32>, bool) = if known_mask == 0 {
+            (
+                (0..PROBED_VSFRS.len()).collect(),
+                PROBED_VSFRS.to_vec(),
+                true,
+            )
+        } else {
+            let mut idxs = Vec::with_capacity(PROBED_VSFRS.len());
+            let mut req_ids = Vec::with_capacity(PROBED_VSFRS.len());
+            for (idx, &id) in PROBED_VSFRS.iter().enumerate() {
+                if ((known_mask >> idx) & 1) != 0 {
+                    idxs.push(idx);
+                    req_ids.push(id);
+                }
+            }
+            (idxs, req_ids, false)
+        };
+
         let seq = self.next_seq();
         match protocol::read_vsfr_batch_buffered(
             &*self.link,
             rx_buf,
             seq,
-            &PROBED_VSFRS,
+            &ids,
             DEFAULT_TIMEOUT,
         )
         .await
         {
             Ok(vals) => {
-                self.store_probed_vsfrs(&vals);
+                self.store_probed_vsfrs(&indices, &vals, replace_mask);
                 Ok(true)
             }
             Err(DeviceError::Link(e)) => Err(DeviceError::Link(e)),
@@ -364,19 +447,6 @@ impl RadiacodeDriver {
                 label: "Alarm Sounds",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
-            });
-        }
-        if has(IDX_SOUND_VOL) {
-            schema.push(SettingDescriptor {
-                id: "sound_volume",
-                group: "Audio & Haptics",
-                label: "Sound Volume",
-                kind: SettingKind::Int {
-                    min: 0,
-                    max: 3,
-                    unit: "",
-                },
-                default_value: SettingValue::Int(2),
             });
         }
         if has(IDX_VIBRO_ON) {
@@ -457,15 +527,6 @@ impl RadiacodeDriver {
                     ],
                 },
                 default_value: SettingValue::Choice("Auto".to_string()),
-            });
-        }
-        if has(IDX_DISP_BACKLT_ON) {
-            schema.push(SettingDescriptor {
-                id: "display_backlight",
-                group: "Display",
-                label: "Backlight",
-                kind: SettingKind::Bool,
-                default_value: SettingValue::Bool(true),
             });
         }
         if has(IDX_DEVICE_LANG) {
@@ -642,6 +703,127 @@ impl RadiacodeDriver {
         Ok(())
     }
 
+    async fn read_single_u8_vsfr_locked(
+        &self,
+        rx_buf: &mut Vec<u8>,
+        vsfr: Vsfr,
+    ) -> Result<Option<u32>, DeviceError> {
+        let seq = self.next_seq();
+        let vals = protocol::read_vsfr_batch_buffered(
+            &*self.link,
+            rx_buf,
+            seq,
+            &[vsfr as u32],
+            DEFAULT_TIMEOUT,
+        )
+        .await?;
+        Ok(vals
+            .first()
+            .copied()
+            .flatten()
+            .map(|raw| Self::extract_subword(raw, 8)))
+    }
+
+    async fn write_device_language(&self, target: u32) -> Result<(), DeviceError> {
+        let mut rx_buf = self.io_lock.lock().await;
+
+        // 1. Primary path: standard 4-byte WR_VIRT_SFR (0x0825)
+        let seq = self.next_seq();
+        let primary_res = protocol::write_vsfr_u32_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            Vsfr::DeviceLang as u32,
+            target,
+            DEFAULT_TIMEOUT,
+        )
+        .await;
+        if let Err(DeviceError::Link(e)) = primary_res {
+            return Err(DeviceError::Link(e));
+        }
+
+        if let Ok(Some(actual)) = self
+            .read_single_u8_vsfr_locked(&mut rx_buf, Vsfr::DeviceLang)
+            .await
+        {
+            if (actual != 0) == (target != 0) {
+                drop(rx_buf);
+                self.vsfr_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)[IDX_DEVICE_LANG] = Some(target);
+                return Ok(());
+            }
+        } else if primary_res.is_ok() {
+            drop(rx_buf);
+            self.vsfr_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)[IDX_DEVICE_LANG] = Some(target);
+            return Ok(());
+        }
+
+        // 2. Fallback A: WR_VIRT_SFR_BATCH (0x082B), used by modern BLE/Web configurators
+        let seq = self.next_seq();
+        match protocol::write_vsfr_batch_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            &[(Vsfr::DeviceLang as u32, target)],
+            DEFAULT_TIMEOUT,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(DeviceError::Link(e)) => return Err(DeviceError::Link(e)),
+            Err(_) => {}
+        }
+        if let Ok(Some(actual)) = self
+            .read_single_u8_vsfr_locked(&mut rx_buf, Vsfr::DeviceLang)
+            .await
+            && (actual != 0) == (target != 0)
+        {
+            drop(rx_buf);
+            self.vsfr_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)[IDX_DEVICE_LANG] = Some(target);
+            return Ok(());
+        }
+
+        // 3. Fallback B: 1-byte u8 WR_VIRT_SFR (0x0825) for firmwares expecting exact Size=1 width
+        let seq = self.next_seq();
+        match protocol::write_vsfr_raw_buffered(
+            &*self.link,
+            &mut rx_buf,
+            seq,
+            Vsfr::DeviceLang as u32,
+            &[target as u8],
+            DEFAULT_TIMEOUT,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(DeviceError::Link(e)) => return Err(DeviceError::Link(e)),
+            Err(_) => {}
+        }
+        let final_read = self
+            .read_single_u8_vsfr_locked(&mut rx_buf, Vsfr::DeviceLang)
+            .await?;
+        drop(rx_buf);
+
+        if let Some(actual) = final_read {
+            self.vsfr_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)[IDX_DEVICE_LANG] = Some(actual);
+            if (actual != 0) == (target != 0) {
+                return Ok(());
+            }
+        }
+
+        Err(DeviceError::Hardware(
+            "detector firmware ignored language change (language is locked on this firmware)"
+                .into(),
+        ))
+    }
+
     async fn update_ctrl_bits(
         &self,
         vsfr: Vsfr,
@@ -667,7 +849,10 @@ impl RadiacodeDriver {
                     DEFAULT_TIMEOUT,
                 )
                 .await?;
-                vals.first().copied().flatten().unwrap_or(0)
+                vals.first()
+                    .copied()
+                    .flatten()
+                    .map_or(0, |raw| Self::normalize_probed_vsfr(cache_idx, raw))
             }
         };
         let next = (if enable {
@@ -722,15 +907,6 @@ impl DeviceDriver for RadiacodeDriver {
                 self.update_ctrl_bits(Vsfr::SoundCtrl, IDX_SOUND_CTRL, ctrl_flags::ALARMS, on, 0)
                     .await
             }
-            ("sound_volume", SettingValue::Int(vol)) => {
-                if !(0..=3).contains(&vol) {
-                    return Err(DeviceError::Protocol(format!(
-                        "RadiaCode sound_volume {vol} out of range 0..=3"
-                    )));
-                }
-                self.write_vsfr_u32(Vsfr::SoundVol, vol as u32, Some(IDX_SOUND_VOL))
-                    .await
-            }
             ("vibro_on", SettingValue::Bool(on)) => {
                 self.write_vsfr_u32(Vsfr::VibroOn, u32::from(on), Some(IDX_VIBRO_ON))
                     .await
@@ -778,14 +954,9 @@ impl DeviceDriver for RadiacodeDriver {
                 self.write_vsfr_u32(Vsfr::DispDir, raw, Some(IDX_DISP_DIR))
                     .await
             }
-            ("display_backlight", SettingValue::Bool(on)) => {
-                self.write_vsfr_u32(Vsfr::DispBackltOn, u32::from(on), Some(IDX_DISP_BACKLT_ON))
-                    .await
-            }
             ("device_language", SettingValue::Choice(s)) => {
                 let raw = Self::encode_device_lang(&s)?;
-                self.write_vsfr_u32(Vsfr::DeviceLang, raw, Some(IDX_DEVICE_LANG))
-                    .await
+                self.write_device_language(raw).await
             }
             ("dose_units", SettingValue::Choice(s)) => {
                 let sv = match s.as_str() {
@@ -1122,12 +1293,6 @@ impl DeviceDriver for RadiacodeDriver {
                 SettingValue::Bool((ctrl & ctrl_flags::ALARMS) != 0),
             );
         }
-        if let Some(v) = cache[IDX_SOUND_VOL] {
-            out.insert(
-                "sound_volume".to_string(),
-                SettingValue::Int(i64::from(v & 0xFF)),
-            );
-        }
         if let Some(v) = cache[IDX_VIBRO_ON] {
             out.insert("vibro_on".to_string(), SettingValue::Bool(v != 0));
         }
@@ -1147,7 +1312,7 @@ impl DeviceDriver for RadiacodeDriver {
         if let Some(v) = cache[IDX_DISP_BRT] {
             out.insert(
                 "display_brightness".to_string(),
-                SettingValue::Int(i64::from(v & 0xFF)),
+                SettingValue::Int(i64::from(v.min(9))),
             );
         }
         if let Some(v) = cache[IDX_DISP_OFF_TIME] {
@@ -1161,9 +1326,6 @@ impl DeviceDriver for RadiacodeDriver {
                 "display_direction".to_string(),
                 SettingValue::Choice(Self::decode_disp_dir(v).to_string()),
             );
-        }
-        if let Some(v) = cache[IDX_DISP_BACKLT_ON] {
-            out.insert("display_backlight".to_string(), SettingValue::Bool(v != 0));
         }
         if let Some(v) = cache[IDX_DEVICE_LANG] {
             out.insert(

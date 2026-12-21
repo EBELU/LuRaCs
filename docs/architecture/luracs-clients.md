@@ -24,7 +24,7 @@ flowchart TD
         DT["driver/mod.rs (DeviceDriver · apply_standard_setting · HvControl · descending CalibrationPoly schema)"]
         DH["driver/helpers.rs (HvRampingGuard · compute_dead_time_pct · Sv/h & rem/h dose scaling)"]
         RATE["driver/rate_estimator.rs (CpsEstimator · NaN/negative & external-reset safe)"]
-        RC["devices/radiacode/ (USB/BLE · io_lock · 4B NACK & stale-seq resync · 6B/10B DATA_BUF disambiguation · 21-VSFR batch controls & actions · RC-410 dosimeter mode)"]
+        RC["devices/radiacode/ (USB/BLE · io_lock · 4B NACK & stale-seq resync · 6B/10B DATA_BUF disambiguation · 19-VSFR batch controls & actions · RC-410 dosimeter mode)"]
         RS["devices/raysid/ (BLE · pause-safe rx/ping workers · overload floor · worker_gen StreamHealth)"]
         DB["devices/digibase/ (USB · exact 80B/4096B framing + drain · 640-bit StatusRegister · ExtGateMode · HV/Amp)"]
         DD["devices/digidart/ (USB · strict send_recv + drain · coarse & conversion gain controls · CachedSpectrum · HV/Amp)"]

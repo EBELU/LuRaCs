@@ -248,7 +248,16 @@ impl<'a, T: Numeric> NumberField<'a, T> {
 
     /// Renders the numeric field into `ui` via [`craft_ui_widgets::text::NumberField`].
     pub fn show(self, ui: &mut Ui) -> Response {
-        let before = self.value.to_f64();
+        let raw_before = self.value.to_f64();
+        let clamped_before = self
+            .range
+            .as_ref()
+            .map_or(raw_before, |r| raw_before.clamp(*r.start(), *r.end()));
+        let before = if T::INTEGRAL && clamped_before.is_finite() {
+            clamped_before.round()
+        } else {
+            clamped_before
+        };
         let mut current = Some(before);
         let label = self.a11y_label.clone().unwrap_or_else(|| {
             match (self.prefix.as_deref(), self.suffix.as_deref()) {

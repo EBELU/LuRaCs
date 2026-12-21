@@ -87,12 +87,8 @@ pub enum Vsfr {
     DispOffTime = 0x0513,
     /// Display orientation (`0` = Auto, `1` = Right, `2` = Left).
     DispDir = 0x0515,
-    /// Display backlight toggle (`bool`).
-    DispBackltOn = 0x0516,
     /// Sound event bitmask (`u16`, see [`ctrl_flags`]).
     SoundCtrl = 0x0520,
-    /// Sound volume level (`0..=3`, newer firmware / `RC-410`).
-    SoundVol = 0x0521,
     /// Master sound enable (`bool`).
     SoundOn = 0x0522,
     /// Vibration event bitmask (`u8`, see [`ctrl_flags`]; `CLICKS` unsupported).
@@ -836,10 +832,14 @@ pub fn encode_vsfr_batch_read(ids: &[u32]) -> Vec<u8> {
     out
 }
 
-/// Decodes a [`Command::RdVirtSfrBatch`] (`0x082A`) response body (`<u32 valid_mask><k * u32 values>`).
+/// Decodes a [`Command::RdVirtSfrBatch`] (`0x082A`) response body (`<u32 valid_mask><words...>`).
 ///
-/// Firmware only transmits `u32` words for bits that are `1` in `valid_mask` (`k = popcount(valid_mask)`).
-/// Unsupported registers have bit `0` in `valid_mask` and decode as `None` at their corresponding index.
+/// Handles both firmware batch-response layouts unambiguously via payload byte length:
+/// - **Dense layout** (`4 + count * 4` bytes): firmware emits `count` 32-bit slots in request order
+///   even when some bits in `valid_mask` are `0` (placeholder words in `0`-bit slots are ignored and
+///   yield `None` without shifting subsequent registers).
+/// - **Sparse layout** (`4 + popcount(valid_mask) * 4` bytes): firmware transmits `u32` words only
+///   for bits that are `1` in `valid_mask`.
 ///
 /// # Errors
 ///
@@ -870,21 +870,31 @@ pub fn decode_vsfr_batch_read(
             n_valid += 1;
         }
     }
-    let expected_len = 4 + n_valid * 4;
-    if payload.len() < expected_len {
+    let sparse_len = 4 + n_valid * 4;
+    let dense_len = 4 + count * 4;
+    if payload.len() < sparse_len {
         return Err(DeviceError::Protocol(format!(
-            "RD_VIRT_SFR_BATCH response too short: got {} bytes, need {expected_len} for mask 0x{valid_mask:08x}",
+            "RD_VIRT_SFR_BATCH response too short: got {} bytes, need {sparse_len} for mask 0x{valid_mask:08x}",
             payload.len()
         )));
     }
 
     let mut out = vec![None; count];
-    let mut word_idx = 0usize;
-    for (i, slot) in out.iter_mut().enumerate() {
-        if ((valid_mask >> i) & 1) != 0 {
-            let off = 4 + word_idx * 4;
-            *slot = Some(u32::from_le_bytes(payload[off..off + 4].try_into().unwrap()));
-            word_idx += 1;
+    if n_valid < count && payload.len() >= dense_len {
+        for (i, slot) in out.iter_mut().enumerate() {
+            if ((valid_mask >> i) & 1) != 0 {
+                let off = 4 + i * 4;
+                *slot = Some(u32::from_le_bytes(payload[off..off + 4].try_into().unwrap()));
+            }
+        }
+    } else {
+        let mut word_idx = 0usize;
+        for (i, slot) in out.iter_mut().enumerate() {
+            if ((valid_mask >> i) & 1) != 0 {
+                let off = 4 + word_idx * 4;
+                *slot = Some(u32::from_le_bytes(payload[off..off + 4].try_into().unwrap()));
+                word_idx += 1;
+            }
         }
     }
     Ok(out)
@@ -976,4 +986,75 @@ pub async fn write_vsfr_u32_buffered(
     timeout: Duration,
 ) -> Result<(), DeviceError> {
     write_vsfr_raw_buffered(link, rx_buf, seq, vsfr_id, &value.to_le_bytes(), timeout).await
+}
+
+/// Encodes the request payload for [`Command::WrVirtSfrBatch`] (`0x082B`):
+/// `<u32 count><count * u32 ids><count * u32 values>`.
+#[must_use]
+pub fn encode_vsfr_batch_write(pairs: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + pairs.len() * 8);
+    out.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+    for &(id, _) in pairs {
+        out.extend_from_slice(&id.to_le_bytes());
+    }
+    for &(_, val) in pairs {
+        out.extend_from_slice(&val.to_le_bytes());
+    }
+    out
+}
+
+/// Writes up to 32 `(vsfr_id, value)` pairs in one [`Command::WrVirtSfrBatch`] (`0x082B`) transaction.
+///
+/// # Errors
+///
+/// Returns [`DeviceError::Link`] on transport failure, [`DeviceError::Protocol`] if `pairs.len() > 32`
+/// or the 4-byte validity mask is missing, or [`DeviceError::Hardware`] if the returned `valid_mask`
+/// does not confirm every requested register write.
+///
+/// # Panics
+///
+/// Cannot panic in practice because `resp.len() >= 4` is checked before indexing.
+pub async fn write_vsfr_batch_buffered(
+    link: &dyn DeviceLink,
+    rx_buf: &mut Vec<u8>,
+    seq: u8,
+    pairs: &[(u32, u32)],
+    timeout: Duration,
+) -> Result<(), DeviceError> {
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    if pairs.len() > 32 {
+        return Err(DeviceError::Protocol(format!(
+            "WR_VIRT_SFR_BATCH count {} exceeds 32-bit validity mask",
+            pairs.len()
+        )));
+    }
+    let args = encode_vsfr_batch_write(pairs);
+    let resp = execute_transaction_buffered(
+        link,
+        rx_buf,
+        Command::WrVirtSfrBatch as u16,
+        seq,
+        &args,
+        timeout,
+    )
+    .await?;
+    if resp.len() < 4 {
+        return Err(DeviceError::Protocol(
+            "WR_VIRT_SFR_BATCH response missing validity mask".into(),
+        ));
+    }
+    let valid_mask = u32::from_le_bytes(resp[0..4].try_into().unwrap());
+    let expected = if pairs.len() == 32 {
+        u32::MAX
+    } else {
+        (1u32 << pairs.len()) - 1
+    };
+    if valid_mask != expected {
+        return Err(DeviceError::Hardware(format!(
+            "WR_VIRT_SFR_BATCH partial/rejected write: got mask 0x{valid_mask:08x}, expected 0x{expected:08x}"
+        )));
+    }
+    Ok(())
 }

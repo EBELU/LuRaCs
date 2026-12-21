@@ -217,7 +217,7 @@ flowchart TD
 
     subgraph DRIVERS["DeviceDriver (+ HvControl) & Shared Helpers"]
         HELP["driver/helpers.rs + CpsEstimator (HvRampingGuard · dead_time · Sv/h & rem/h dose)"]
-        RC["RadiaCode (USB/BLE · io_lock · 4B NACK & seq resync · 6B/10B DATA_BUF disambiguation · 21-VSFR batch controls & actions · RC-410 dosimeter mode)"]
+        RC["RadiaCode (USB/BLE · io_lock · 4B NACK & seq resync · 6B/10B DATA_BUF disambiguation · 19-VSFR batch controls & actions · RC-410 dosimeter mode)"]
         RS["RaySID (BLE · pause-safe rx/ping workers · overload floor + StreamHealth)"]
         DB["digiBASE (USB · exact 80B/4096B framing + drain · 640-bit status reg · ExtGateMode · HV/Amp)"]
         DD["digiDART (USB · strict send_recv + drain · coarse & conversion gain controls · HV/Amp)"]
