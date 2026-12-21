@@ -901,6 +901,7 @@ fn render_spectrum_inspector(
                     luracs_egui_kit::spectrum_plot::set_bkg_mode(
                         plot_state,
                         ctx.core.spectrum_manager(),
+                        Some(ctx.core.roi_manager()),
                         new_mode,
                         &mut cmds,
                     );
@@ -910,20 +911,10 @@ fn render_spectrum_inspector(
                 }
 
                 luracs_egui_kit::spectrum_plot::sync_norm_roi(plot_state, ctx.core.roi_manager());
-                let mut roi_entries: Vec<(String, String)> = ctx
-                    .core
-                    .roi_manager()
-                    .registry()
-                    .iter()
-                    .map(|(tag, roi)| (tag.clone(), format!("Norm to {}", roi.alias)))
-                    .collect();
-                roi_entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-                let mut norm_options: Vec<(Option<String>, String)> =
-                    Vec::with_capacity(roi_entries.len() + 1);
-                norm_options.push((None, "No Norm".to_owned()));
-                for (tag, label) in roi_entries {
-                    norm_options.push((Some(tag), label));
-                }
+                let norm_options = luracs_egui_kit::spectrum_plot::norm_roi_options(
+                    plot_state.owned_spectrum.as_deref(),
+                    ctx.core.roi_manager(),
+                );
                 let mut new_norm = plot_state.norm_roi.clone();
                 ui.horizontal(|ui| {
                     Text::new("Norm:").show(ui);
@@ -936,8 +927,12 @@ fn render_spectrum_inspector(
                     .show(ui);
                 });
                 if new_norm != plot_state.norm_roi {
-                    plot_state.norm_roi = new_norm;
-                    plot_state.request_reset();
+                    luracs_egui_kit::spectrum_plot::set_norm_roi(
+                        plot_state,
+                        ctx.core.spectrum_manager(),
+                        ctx.core.roi_manager(),
+                        new_norm,
+                    );
                 }
 
                 let mode = plot_state.bkg_mode;

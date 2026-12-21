@@ -20,6 +20,64 @@ use crate::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use crate::theme::{ThemeManager, ThemeManagerEvent};
 use luracs_io::InstrumentData;
 
+/// Computes per-channel FWHM in channels from `spectrum`'s instrument resolution curve
+/// (`resolution_fn` + `resolution_params`) and calibrated energy axis, if available.
+fn spectrum_fwhm_channels(spectrum: &luracs_domain::Spectrum) -> Option<Vec<f64>> {
+    let inst = spectrum.instrument.as_ref()?;
+    let sig = inst.generic.resolution_fn?;
+    let params = inst.generic.resolution_params.as_deref()?;
+    let x = spectrum.x_axis.as_slice()?;
+    if x.len() < 2 || !spectrum.calibrated {
+        return None;
+    }
+    let eval_res = luracs_numerics::calibration::physics_models::resolution::lookup(sig);
+    let mut fwhm_ch = Vec::with_capacity(x.len());
+    for i in 0..x.len() {
+        let e = x[i].max(1.0);
+        let de = if i + 1 < x.len() {
+            (x[i + 1] - x[i]).abs()
+        } else {
+            (x[i] - x[i - 1]).abs()
+        };
+        if !de.is_finite() || de <= 1e-9 {
+            return None;
+        }
+        let rel = eval_res(e, params).ok()?;
+        let fwhm_kev = rel * e;
+        if !fwhm_kev.is_finite() || fwhm_kev <= 0.0 {
+            return None;
+        }
+        fwhm_ch.push((fwhm_kev / de).max(0.5));
+    }
+    Some(fwhm_ch)
+}
+
+/// Estimates a continuum baseline for `spectrum`, using `estimate_adaptive_snip_with_fwhm`
+/// when `method == ContinuumMethod::AdaptiveSnip` and the spectrum's instrument has a
+/// resolution curve, falling back to `estimate_continuum_baseline` otherwise.
+///
+/// # Errors
+///
+/// Returns a [`luracs_numerics::ContinuumError`] if the spectrum has no foreground data
+/// or the underlying baseline estimator rejects the inputs/parameters.
+pub fn estimate_spectrum_continuum(
+    spectrum: &luracs_domain::Spectrum,
+    method: luracs_numerics::ContinuumMethod,
+    config: &luracs_numerics::ContinuumBaselineConfig,
+) -> Result<Vec<f64>, luracs_numerics::ContinuumError> {
+    let fg = spectrum
+        .foreground
+        .as_ref()
+        .and_then(|s| s.y_axis.as_slice())
+        .unwrap_or(&[]);
+    if method == luracs_numerics::ContinuumMethod::AdaptiveSnip
+        && let Some(fwhm_ch) = spectrum_fwhm_channels(spectrum)
+    {
+        return luracs_numerics::estimate_adaptive_snip_with_fwhm(fg, &fwhm_ch, config);
+    }
+    luracs_numerics::estimate_continuum_baseline(fg, method, config)
+}
+
 /// Central dispatcher routing commands to managers and events between managers
 /// and the GUI/Headless runner.
 pub struct EventDispatcher {
@@ -872,18 +930,21 @@ impl EventDispatcher {
                 method,
                 config,
             } => {
-                let fg_opt = spectrum_mgr
-                    .get_spectrum(&target_spectrum)
-                    .and_then(|s| s.foreground.clone());
-                let Some(fg) = fg_opt else {
+                let Some(spec) = spectrum_mgr.get_spectrum(&target_spectrum) else {
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Continuum Baseline Error".into(),
+                        message: format!("Spectrum {target_spectrum:?} not found"),
+                    });
+                    return;
+                };
+                let Some(fg) = spec.foreground.clone() else {
                     io_mgr.emit(IoManagerEvent::Error {
                         title: "Continuum Baseline Error".into(),
                         message: format!("Spectrum {target_spectrum:?} has no foreground data"),
                     });
                     return;
                 };
-                let raw_slice = fg.y_axis.as_slice().unwrap_or(&[]);
-                match luracs_numerics::estimate_continuum_baseline(raw_slice, method, &config) {
+                match estimate_spectrum_continuum(spec, method, &config) {
                     Ok(baseline) => {
                         let total: f64 = baseline.iter().sum();
                         let avg_cps = (fg.live_time > 0.0).then(|| total / fg.live_time);
@@ -898,7 +959,7 @@ impl EventDispatcher {
                             start_date: fg.start_date.clone(),
                             end_date: fg.end_date.clone(),
                             spectrum_name: Some(format!("{target_spectrum} ({method} continuum)")),
-                            instrument: fg.instrument.clone(),
+                            instrument: fg.instrument,
                         };
                         match spectrum_mgr.set_background_spectrum(&target_spectrum, bg_data) {
                             Ok(()) => {
@@ -1675,6 +1736,31 @@ mod tests {
             assert!(bg.y_axis.iter().all(|v| v.is_finite() && *v >= 0.0));
             // Peak at ch 64 should be stripped well below raw foreground (~545).
             assert!(bg.y_axis[64] < 150.0, "method={method} bg[64]={}", bg.y_axis[64]);
+        }
+
+        // With an instrument resolution curve + energy calibration, Adaptive SNIP uses
+        // `estimate_adaptive_snip_with_fwhm` instead of the uncalibrated fallback.
+        {
+            let spec = spec_mgr.spectrum_registry.get_mut("HpgeSpec").unwrap();
+            spec.apply_calibration(vec![2.0, 0.0]);
+            let mut inst = luracs_domain::UniqueInstrument::default();
+            inst.generic.resolution_fn = Some(luracs_numerics::ResolutionSignature::KOverSqrtE);
+            // Synthetic peak at ch 64 (E=128 keV) has sigma=3 ch -> FWHM≈7.06 ch (14.13 keV),
+            // so k = (FWHM/E)*sqrt(E) ≈ 1.25.
+            inst.generic.resolution_params = Some(vec![1.25]);
+            spec.instrument = Some(std::sync::Arc::new(inst));
+            assert!(
+                spectrum_fwhm_channels(spec).is_some(),
+                "calibrated spectrum with resolution curve must compute per-channel FWHM"
+            );
+            let with_res = estimate_spectrum_continuum(
+                spec,
+                luracs_numerics::ContinuumMethod::AdaptiveSnip,
+                &luracs_numerics::ContinuumBaselineConfig::default(),
+            )
+            .unwrap();
+            assert_eq!(with_res.len(), n);
+            assert!(with_res[64] < 150.0);
         }
 
         drop(std::fs::remove_dir_all(&dir));

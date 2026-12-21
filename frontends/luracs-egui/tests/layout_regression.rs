@@ -30,7 +30,7 @@ use luracs_egui::gui::layout::{ScrollMode, SizeSpec, Split};
 use luracs_egui::gui::workbench::{ConnectionTab, LayoutStore, PanelId, WorkbenchState};
 use luracs_egui::gui::{
     CalibrationWindow, DeconvolutionWindow, EfficiencyWindow, GuiAction, InfoModal, Modal,
-    ModalKind, PlotMode, ResolutionWindow, SettingsDialog,
+    ModalKind, PlotMode, ResolutionWindow, SettingsDialog, SnipWindow,
 };
 use luracs_egui::theme_egui::{CraftAppearance, apply_appearance};
 use luracs_egui::theme_egui::{Brightness, Density, Scheme, tokens_from_ctx};
@@ -282,6 +282,36 @@ fn large_font_24_fixed_and_resizable_dialogs_scale_and_keep_footer_clickable() {
             );
         harness.run();
         assert_button_visible_in_viewport(&harness, "Close", size, "Resolution@24");
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().2);
+    }
+
+    // 4b. SNIP Gamma Tool keeps Close and Apply as Background visible at font_size = 24.0.
+    {
+        let size = egui::vec2(960.0, 640.0);
+        let app = Box::new(make_headless_app(tmp.path(), Some(24)));
+        let win = SnipWindow::new(None);
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui::app::install_craft_runtime)
+            .with_size(size)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (w, app, closed): &mut (SnipWindow, Box<EguiApp>, bool)| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    apply_font_size(ui.ctx(), 24.0);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        if !*closed && w.render(ui, app.core.spectrum_manager()) {
+                            *closed = true;
+                        }
+                    });
+                },
+                (win, app, false),
+            );
+        harness.run();
+        assert_button_visible_in_viewport(&harness, "Close", size, "Snip@24");
+        assert_button_visible_in_viewport(&harness, "Apply as Background", size, "Snip@24");
         harness.get_by_label("Close").click();
         harness.run();
         assert!(harness.state().2);

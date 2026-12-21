@@ -447,6 +447,42 @@ pub fn sync_norm_roi(state: &mut SpectrumPlotState, roi_manager: &luracs_core::R
     }
 }
 
+/// Builds the `(Option<roi_tag>, label)` options for the ROI peak-height normalization selector,
+/// respecting `owned_spectrum` filtering in Tabbed mode.
+#[must_use]
+pub fn norm_roi_options(
+    owned_spectrum: Option<&str>,
+    roi_manager: &luracs_core::RoiManager,
+) -> Vec<(Option<String>, String)> {
+    let mut roi_entries: Vec<(String, String)> = roi_manager
+        .registry()
+        .iter()
+        .filter(|(_, roi)| {
+            owned_spectrum
+                .is_none_or(|owned| roi.owner_spectrum.as_deref().is_none_or(|o| o == owned))
+        })
+        .map(|(tag, roi)| (tag.clone(), format!("Norm to {}", roi.alias)))
+        .collect();
+    roi_entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let mut norm_options = Vec::with_capacity(roi_entries.len() + 1);
+    norm_options.push((None, "No Norm".to_owned()));
+    for (tag, label) in roi_entries {
+        norm_options.push((Some(tag), label));
+    }
+    norm_options
+}
+
+/// Updates `state.norm_roi` and refits Y bounds while preserving X zoom.
+pub fn set_norm_roi(
+    state: &mut SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
+    norm_roi: Option<String>,
+) {
+    state.norm_roi = norm_roi;
+    refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
+}
+
 fn spectrum_norm_scale(
     state: &SpectrumPlotState,
     roi_manager: Option<&luracs_core::RoiManager>,
@@ -761,7 +797,10 @@ fn collect_primary_curves(
         };
 
         let eval_opt = if state.bkg_mode.transforms_primary() {
-            eval_spectrum_for_plot(state, name, spectrum)
+            let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
+                continue;
+            };
+            Some(eval)
         } else {
             None
         };
@@ -790,20 +829,31 @@ fn collect_primary_curves(
                 .foreground
                 .as_ref()
                 .map_or(1.0, |s| s.live_time.max(1e-6));
-            let bg_counts_arr = if state.bkg_mode.is_subtract() {
-                spectrum.get_background(false, false)
+            let aligned_bg_counts: Option<(Vec<f64>, f64, f64)> = if state.bkg_mode.is_subtract()
+                && let Some(eval) = &eval_opt
+                && let Some(bg) = spectrum.background.as_ref()
+                && bg.live_time > 0.0
+                && eval.effective_scale > 0.0
+            {
+                let bg_lt = bg.live_time;
+                let alpha = eval.effective_scale;
+                let counts: Vec<f64> = if state.bkg_options.auto_gain_align {
+                    // `eval.baseline` is already gain-aligned and scaled (`alpha * aligned_bg_cps`),
+                    // so `(b / alpha) * bg_lt` recovers the gain-aligned raw background counts.
+                    eval.baseline
+                        .iter()
+                        .map(|&b| ((b / alpha) * bg_lt).max(0.0))
+                        .collect()
+                } else {
+                    bg.y_axis.as_slice().unwrap_or(&[]).to_vec()
+                };
+                Some((counts, bg_lt, alpha))
             } else {
                 None
             };
-            let bg_lt = spectrum
-                .background
+            let sub_bg = aligned_bg_counts
                 .as_ref()
-                .map_or(fg_lt, |s| s.live_time.max(1e-6));
-            let alpha = eval_opt.as_ref().map_or(1.0, |e| e.effective_scale);
-            let sub_bg = bg_counts_arr
-                .as_ref()
-                .and_then(|a| a.as_slice())
-                .map(|s| (s, bg_lt, alpha));
+                .map(|(c, lt, a)| (c.as_slice(), *lt, *a));
             let (lower, upper) = compute_poisson_uncertainty_band(
                 &y_vec,
                 raw_fg,
@@ -1507,27 +1557,10 @@ fn render_toolbar(
         .width(combo_w)
         .show(ui);
         if new_mode != state.bkg_mode {
-            set_bkg_mode(state, spectrum_manager, new_mode, commands);
+            set_bkg_mode(state, spectrum_manager, Some(roi_manager), new_mode, commands);
         }
 
-        let mut roi_entries: Vec<(String, String)> = roi_manager
-            .registry()
-            .iter()
-            .filter(|(_, roi)| {
-                state
-                    .owned_spectrum
-                    .as_deref()
-                    .is_none_or(|owned| roi.owner_spectrum.as_deref().is_none_or(|o| o == owned))
-            })
-            .map(|(tag, roi)| (tag.clone(), format!("Norm to {}", roi.alias)))
-            .collect();
-        roi_entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        let mut norm_options: Vec<(Option<String>, String)> =
-            Vec::with_capacity(roi_entries.len() + 1);
-        norm_options.push((None, "No Norm".to_owned()));
-        for (tag, label) in roi_entries {
-            norm_options.push((Some(tag), label));
-        }
+        let norm_options = norm_roi_options(state.owned_spectrum.as_deref(), roi_manager);
         let mut new_norm = state.norm_roi.clone();
         crate::widgets::CraftSelect::pairs(
             "spectrum_norm_roi",
@@ -1538,8 +1571,7 @@ fn render_toolbar(
         .width(norm_w)
         .show(ui);
         if new_norm != state.norm_roi {
-            state.norm_roi = new_norm;
-            refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
+            set_norm_roi(state, spectrum_manager, roi_manager, new_norm);
         }
 
         let opts_id = ui.scope_id().with("spectrum_bkg_options_open");
@@ -1694,6 +1726,7 @@ pub fn emit_hard_background_subtraction(
 pub fn set_bkg_mode(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: Option<&luracs_core::RoiManager>,
     mode: BkgDisplayMode,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
@@ -1716,7 +1749,7 @@ pub fn set_bkg_mode(
         commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
     }
     state.bkg_mode = mode;
-    refit_y_preserving_x(state, spectrum_manager, None);
+    refit_y_preserving_x(state, spectrum_manager, roi_manager);
 }
 
 /// Find the local peak near `click_x` and return `(lo, hi)` bounds around it.
@@ -2677,8 +2710,87 @@ mod tests {
         // Deleted norm_roi auto-resets to None
         let mut ps = SpectrumPlotState::new(None);
         ps.norm_roi = Some("deleted_tag".into());
-        let rm = luracs_core::RoiManager::new();
+        let mut rm = luracs_core::RoiManager::new();
         sync_norm_roi(&mut ps, &rm);
         assert_eq!(ps.norm_roi, None);
+
+        // norm_roi_options filters out ROIs owned by other spectra in tabbed mode
+        let mut r_a = NewRoi::new(10.0, 20.0);
+        r_a.alias = Some("ROI_A".into());
+        r_a.owner_spectrum = Some("SpecA".into());
+        drop(rm.add_roi(r_a));
+        let mut r_b = NewRoi::new(30.0, 40.0);
+        r_b.alias = Some("ROI_B".into());
+        r_b.owner_spectrum = Some("SpecB".into());
+        drop(rm.add_roi(r_b));
+        let opts_a = norm_roi_options(Some("SpecA"), &rm);
+        assert_eq!(opts_a.len(), 2);
+        assert_eq!(opts_a[1].1, "Norm to ROI_A");
+    }
+
+    #[test]
+    fn measured_subtract_with_zero_bg_live_time_skips_spectrum_instead_of_exploding_band() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_zero_bg_lt_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = make_test_settings(&dir);
+        let mut sm = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new("/nonexistent"),
+        )
+        .unwrap();
+        let rm = luracs_core::RoiManager::new();
+
+        let n = 64_usize;
+        let mut spec = luracs_domain::Spectrum::new(n, "ZeroBgLt");
+        spec.set_foreground(
+            SpectrumData {
+                y_axis: ndarray::Array1::from_elem(n, 100.0),
+                channels: n,
+                total_counts: 6400,
+                live_time: 10.0,
+                real_time: Some(10.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        spec.set_background(
+            SpectrumData {
+                y_axis: ndarray::Array1::from_elem(n, 50.0),
+                channels: n,
+                total_counts: 3200,
+                live_time: 0.0,
+                real_time: Some(0.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
+        sm.spectrum_registry.insert("ZeroBgLt".into(), spec);
+
+        let mut ps = SpectrumPlotState::new(None);
+        ps.bkg_mode = BkgDisplayMode::Subtract;
+        ps.cps = true;
+        ps.show_uncertainty_band = true;
+        let (prims, bands) = collect_primary_curves(&ps, &sm, &rm, &settings);
+        assert!(
+            prims.is_empty() && bands.is_empty(),
+            "zero live-time background must be skipped under Measured Subtract rather than falling back or exploding band"
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

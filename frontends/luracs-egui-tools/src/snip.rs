@@ -14,7 +14,7 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_core::{
     AppCommand, ContinuumBaselineConfig, ContinuumMethod, SpectrumManager,
-    default_snip_half_window, estimate_continuum_baseline,
+    default_snip_half_window, estimate_spectrum_continuum,
 };
 use luracs_egui_kit::chrome::{StatusLevel, StatusMessage, render_footer_bar, render_status_strip};
 use luracs_egui_kit::layout::UiMetrics;
@@ -174,7 +174,7 @@ impl SnipWindow {
         }
 
         let cfg = self.baseline_config();
-        match estimate_continuum_baseline(fg, self.method.to_continuum_method(), &cfg) {
+        match estimate_spectrum_continuum(spec, self.method.to_continuum_method(), &cfg) {
             Ok(continuum) => {
                 let net: Vec<f64> = fg
                     .iter()
@@ -358,9 +358,11 @@ impl SnipWindow {
                     Checkbox::new(Bind::bound(&mut self.snip_lls_transform))
                         .label("LLS Compression")
                         .show(ui);
-                    Checkbox::new(Bind::bound(&mut self.snip_decreasing))
-                        .label("Decreasing Window")
-                        .show(ui);
+                    if self.method == SnipMethod::Snip {
+                        Checkbox::new(Bind::bound(&mut self.snip_decreasing))
+                            .label("Decreasing Window")
+                            .show(ui);
+                    }
                     if self.method == SnipMethod::AdaptiveSnip {
                         Text::new("FWHM ×:").show(ui);
                         NumberField::new(&mut self.adaptive_fwhm_mult)
