@@ -10,8 +10,8 @@ use craft_theme::{
     variant::{Emphasis, Tone},
 };
 use craft_ui_contract::contract::{
-    CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
-    ShowCollection as _, Sizing,
+    CollectionEvent, ColumnAlign, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode,
+    Show as _, ShowCollection as _, Sizing,
 };
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::list::ListRow;
@@ -110,12 +110,16 @@ fn stats_table_columns() -> Vec<ColumnSpec> {
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_LAST, "Last", ColumnWidth::Controls(2.5))
+        ColumnSpec::new(COL_LAST, "Last", ColumnWidth::Content)
+            .at_least(56.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_MEAN_STD, "Mean ± Std", ColumnWidth::Controls(4.25))
+        ColumnSpec::new(COL_MEAN_STD, "Mean ± Std", ColumnWidth::Content)
+            .at_least(88.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
     ]
@@ -808,5 +812,24 @@ mod tests {
         assert!(harness.state().0.calc_rois.is_empty());
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn stats_table_columns_are_resizable_content_and_left_aligned() {
+        for col in stats_table_columns() {
+            assert_eq!(
+                col.align,
+                ColumnAlign::Start,
+                "column {:?} must be left-aligned",
+                col.key
+            );
+            if col.resizable {
+                assert!(
+                    matches!(col.width, ColumnWidth::Content | ColumnWidth::Fill { .. }),
+                    "resizable column {:?} must use Content or Fill width so Craft honors drag-resizing",
+                    col.key
+                );
+            }
+        }
     }
 }

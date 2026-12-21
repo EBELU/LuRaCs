@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection};
-use craft_ui_contract::contract::{Bind, ColumnSpec, ShowCollection as _};
+use craft_ui_contract::contract::{Bind, ColumnAlign, ColumnSpec, ShowCollection as _};
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::table::Table;
 use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split};
@@ -149,9 +149,19 @@ fn draw_table(
     names.sort();
 
     let columns = vec![
-        ColumnSpec::new(COL_DEVICE, "Device", ColumnWidth::fill(1.0)).at_least(68.0),
-        ColumnSpec::new(COL_CPS, "Count Rate [s⁻¹]", ColumnWidth::Controls(4.25)).numeric(),
-        ColumnSpec::new(COL_DR, "Dose Rate [μSv/h]", ColumnWidth::Controls(4.25)).numeric(),
+        ColumnSpec::new(COL_DEVICE, "Device", ColumnWidth::fill(1.0))
+            .at_least(68.0)
+            .resizable(),
+        ColumnSpec::new(COL_CPS, "Count Rate [s⁻¹]", ColumnWidth::Content)
+            .at_least(108.0)
+            .numeric()
+            .align(ColumnAlign::Start)
+            .resizable(),
+        ColumnSpec::new(COL_DR, "Dose Rate [μSv/h]", ColumnWidth::Content)
+            .at_least(116.0)
+            .numeric()
+            .align(ColumnAlign::Start)
+            .resizable(),
     ];
     let mut selection = Selection::<String>::default();
     let source = RealTimeSource(&names);

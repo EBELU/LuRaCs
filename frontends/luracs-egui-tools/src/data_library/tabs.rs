@@ -8,8 +8,8 @@ use craft_behavior::{
     ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource, Mixed, Selection, SelectionChange,
 };
 use craft_ui_contract::contract::{
-    Bind, CollectionEvent, ColumnEvent, ColumnKind, ColumnSort, ColumnSpec, Props as _, SelectMode,
-    ShowCollection as _, ToggleColumn,
+    Bind, CollectionEvent, ColumnAlign, ColumnEvent, ColumnKind, ColumnSort, ColumnSpec,
+    Props as _, SelectMode, ShowCollection as _, ToggleColumn,
 };
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
@@ -226,10 +226,12 @@ impl DataLibraryWindow {
                 .at_least(72.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Content)
+                .at_least(76.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Content)
+                .at_least(72.0)
                 .sortable()
                 .resizable(),
         ];
@@ -379,8 +381,10 @@ impl DataLibraryWindow {
                 .at_least(68.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(2.25))
+            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Content)
+                .at_least(56.0)
                 .numeric()
+                .align(ColumnAlign::Start)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_REGIONS, "Regions", ColumnWidth::fill_at_least(1.0, 110.0))
@@ -557,8 +561,10 @@ impl DataLibraryWindow {
                 .at_least(80.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_DURATION, "Duration", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_DURATION, "Duration", ColumnWidth::Content)
+                .at_least(68.0)
                 .numeric()
+                .align(ColumnAlign::Start)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
@@ -741,15 +747,20 @@ impl DataLibraryWindow {
                 .at_least(76.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Content)
+                .at_least(72.0)
                 .numeric()
+                .align(ColumnAlign::Start)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_BACKGROUND, "Background", ColumnWidth::Controls(3.25))
+            ColumnSpec::new(COL_BACKGROUND, "Background", ColumnWidth::Content)
+                .at_least(84.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(2.25))
+            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Content)
+                .at_least(56.0)
                 .numeric()
+                .align(ColumnAlign::Start)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
@@ -886,13 +897,16 @@ impl DataLibraryWindow {
                 .at_least(68.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_CALIBRATION, "Calibration", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_CALIBRATION, "Calibration", ColumnWidth::Content)
+                .at_least(76.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Content)
+                .at_least(76.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Content)
+                .at_least(72.0)
                 .sortable()
                 .resizable(),
         ];

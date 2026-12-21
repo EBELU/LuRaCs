@@ -5,8 +5,8 @@ use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Variant;
 use craft_ui_contract::contract::{
-    Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
-    ShowCollection as _, ShowContainer as _,
+    Bind, CollectionEvent, ColumnAlign, ColumnEvent, ColumnSort, ColumnSpec, Props as _,
+    SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
 };
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::choice::Swatch;
@@ -82,22 +82,30 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Content)
+            .at_least(56.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_COUNTS, "Counts", ColumnWidth::Controls(3.25))
+        ColumnSpec::new(COL_COUNTS, "Counts", ColumnWidth::Content)
+            .at_least(64.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Content)
+            .at_least(72.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_REAL_TIME, "Real Time", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_REAL_TIME, "Real Time", ColumnWidth::Content)
+            .at_least(72.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_CALIBRATED, "Calibrated", ColumnWidth::Controls(2.75))
+        ColumnSpec::new(COL_CALIBRATED, "Calibrated", ColumnWidth::Content)
+            .at_least(72.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
@@ -617,5 +625,24 @@ mod tests {
         assert!(harness.state().1.spectrum_registry.is_empty());
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn spectrum_info_columns_are_resizable_content_and_left_aligned() {
+        for col in spectrum_info_columns() {
+            assert_eq!(
+                col.align,
+                ColumnAlign::Start,
+                "column {:?} must be left-aligned",
+                col.key
+            );
+            if col.resizable {
+                assert!(
+                    matches!(col.width, ColumnWidth::Content | ColumnWidth::Fill { .. }),
+                    "resizable column {:?} must use Content or Fill width so Craft honors drag-resizing",
+                    col.key
+                );
+            }
+        }
     }
 }

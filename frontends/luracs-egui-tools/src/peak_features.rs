@@ -9,7 +9,7 @@ use craft_theme::{
     variant::{Emphasis, Tone},
 };
 use craft_ui_contract::contract::{
-    Bind, CollectionEvent, ColumnKind, ColumnSpec, Props as _, SelectMode, Show as _,
+    Bind, CollectionEvent, ColumnAlign, ColumnKind, ColumnSpec, Props as _, SelectMode, Show as _,
     ShowCollection as _, ToggleColumn,
 };
 use craft_ui_widgets::buttons::Button;
@@ -201,8 +201,13 @@ impl PeakFeaturesWindow {
                 COL_FEATURE,
                 "Feature",
                 ColumnWidth::fill_at_least(1.0, 120.0),
-            ),
-            ColumnSpec::new(COL_ENERGY, "Energy", ColumnWidth::Controls(3.5)).numeric(),
+            )
+            .resizable(),
+            ColumnSpec::new(COL_ENERGY, "Energy", ColumnWidth::Content)
+                .at_least(72.0)
+                .numeric()
+                .align(ColumnAlign::Start)
+                .resizable(),
             ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.6)),
         ];
 

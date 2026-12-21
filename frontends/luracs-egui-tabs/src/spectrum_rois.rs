@@ -7,8 +7,8 @@ use craft_theme::{
     variant::{Emphasis, Tone},
 };
 use craft_ui_contract::contract::{
-    Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
-    ShowCollection as _,
+    Bind, CollectionEvent, ColumnAlign, ColumnEvent, ColumnSort, ColumnSpec, Props as _,
+    SelectMode, Show as _, ShowCollection as _,
 };
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
@@ -196,48 +196,68 @@ fn roi_table_columns() -> Vec<ColumnSpec> {
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_LOWER, "Lower", ColumnWidth::Controls(2.75))
+        ColumnSpec::new(COL_LOWER, "Lower", ColumnWidth::Content)
+            .at_least(56.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_UPPER, "Upper", ColumnWidth::Controls(2.75))
+        ColumnSpec::new(COL_UPPER, "Upper", ColumnWidth::Content)
+            .at_least(56.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PEAK_CENTER, "Peak Center", ColumnWidth::Controls(4.25))
+        ColumnSpec::new(COL_PEAK_CENTER, "Peak Center", ColumnWidth::Content)
+            .at_least(84.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_FWHM, "FWHM", ColumnWidth::Controls(3.75))
+        ColumnSpec::new(COL_FWHM, "FWHM", ColumnWidth::Content)
+            .at_least(56.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PEAK_AREA, "Peak Area", ColumnWidth::Controls(4.25))
+        ColumnSpec::new(COL_PEAK_AREA, "Peak Area", ColumnWidth::Content)
+            .at_least(76.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_ROI_COUNTS, "ROI Counts", ColumnWidth::Controls(3.75))
+        ColumnSpec::new(COL_ROI_COUNTS, "ROI Counts", ColumnWidth::Content)
+            .at_least(80.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Content)
+            .at_least(72.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_B_COUNTS, "B Counts", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_B_COUNTS, "B Counts", ColumnWidth::Content)
+            .at_least(72.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_NUCLIDE, "Nuclide", ColumnWidth::Content)
             .at_least(64.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PHOTO_PEAK, "Photo Peak", ColumnWidth::Controls(3.75))
+        ColumnSpec::new(COL_PHOTO_PEAK, "Photo Peak", ColumnWidth::Content)
+            .at_least(80.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PEAK_DIFF, "Peak Difference", ColumnWidth::Controls(4.25))
+        ColumnSpec::new(COL_PEAK_DIFF, "Peak Difference", ColumnWidth::Content)
+            .at_least(100.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
     ]
@@ -1120,5 +1140,24 @@ mod tests {
         );
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn roi_table_columns_are_resizable_content_and_left_aligned() {
+        for col in roi_table_columns() {
+            assert_eq!(
+                col.align,
+                ColumnAlign::Start,
+                "column {:?} must be left-aligned",
+                col.key
+            );
+            if col.resizable {
+                assert!(
+                    matches!(col.width, ColumnWidth::Content | ColumnWidth::Fill { .. }),
+                    "resizable column {:?} must use Content or Fill width so Craft honors drag-resizing",
+                    col.key
+                );
+            }
+        }
     }
 }

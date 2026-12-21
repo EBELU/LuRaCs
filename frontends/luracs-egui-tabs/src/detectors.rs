@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection, SelectionChange};
 use craft_theme::{Variant, variant::Tone};
 use craft_ui_contract::contract::{
-    Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
-    ShowCollection as _, ShowContainer as _,
+    Bind, CollectionEvent, ColumnAlign, ColumnEvent, ColumnSort, ColumnSpec, Props as _,
+    SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
 };
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::display::Divider;
@@ -69,29 +69,38 @@ fn detector_columns() -> Vec<ColumnSpec> {
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_TEMPERATURE, "Temperature", ColumnWidth::Controls(3.25))
+        ColumnSpec::new(COL_TEMPERATURE, "Temperature", ColumnWidth::Content)
+            .at_least(84.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_BATTERY, "Battery", ColumnWidth::Controls(2.5))
+        ColumnSpec::new(COL_BATTERY, "Battery", ColumnWidth::Content)
+            .at_least(64.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_CHARGING, "Charging", ColumnWidth::Controls(2.6))
+        ColumnSpec::new(COL_CHARGING, "Charging", ColumnWidth::Content)
+            .at_least(68.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_VOLTAGE, "Voltage", ColumnWidth::Controls(2.5))
+        ColumnSpec::new(COL_VOLTAGE, "Voltage", ColumnWidth::Content)
+            .at_least(64.0)
             .numeric()
+            .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_STATUS, "Status", ColumnWidth::Controls(3.75))
+        ColumnSpec::new(COL_STATUS, "Status", ColumnWidth::Content)
+            .at_least(72.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Content)
             .at_least(56.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_CONNECTION, "Connection", ColumnWidth::Controls(3.25))
+        ColumnSpec::new(COL_CONNECTION, "Connection", ColumnWidth::Content)
+            .at_least(80.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(1.6)),
@@ -606,5 +615,24 @@ mod tests {
 
         harness.state_mut().0.on_device_removed(&dev_name);
         assert!(harness.state().0.rows.is_empty());
+    }
+
+    #[test]
+    fn detector_columns_are_resizable_content_and_left_aligned() {
+        for col in detector_columns() {
+            assert_eq!(
+                col.align,
+                ColumnAlign::Start,
+                "column {:?} must be left-aligned",
+                col.key
+            );
+            if col.resizable {
+                assert!(
+                    matches!(col.width, ColumnWidth::Content | ColumnWidth::Fill { .. }),
+                    "resizable column {:?} must use Content or Fill width so Craft honors drag-resizing",
+                    col.key
+                );
+            }
+        }
     }
 }
