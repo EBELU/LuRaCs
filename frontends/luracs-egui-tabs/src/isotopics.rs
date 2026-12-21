@@ -837,9 +837,9 @@ impl IsotopicsTab {
             .resizable(true)
             .pane(
                 SizeSpec::Fraction {
-                    ratio: 0.30,
+                    ratio: 0.22,
                     min: 180.0,
-                    max: None,
+                    max: Some(300.0 * em),
                 },
                 ScrollMode::None,
                 |ui| {
