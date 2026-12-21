@@ -34,8 +34,7 @@ use luracs_core::{
     NewRoi, SpectrumManager, background_uncertainty_band, currie_critical_limit,
 };
 use luracs_core::settings::Settings;
-use luracs_domain::RoiEvent;
-use luracs_domain::RoiViewState;
+use luracs_domain::{RoiEvent, RoiInteraction, RoiViewState};
 
 /// Minimum emission intensity (%) drawn as a selected-nuclide vertical line.
 /// Filters out sub-pixel (`< 0.5%` height) weak lines on heavy decay chains.
@@ -111,6 +110,9 @@ pub struct SpectrumPlotState {
     pub bkg_mode: BkgDisplayMode,
     /// Optional ROI tag used to normalize each spectrum by its peak height inside that ROI.
     pub norm_roi: Option<String>,
+    /// Pre-drag bounds of `norm_roi` held steady while the user drags or resizes that ROI,
+    /// preventing the normalization denominator and Y-axis range from oscillating mid-drag.
+    norm_drag_bound: Option<(f64, f64)>,
     /// Whether to draw the per-channel shaded Poisson uncertainty band around each spectrum.
     pub show_uncertainty_band: bool,
     /// Overlay envelopes, scaling, gain-drift alignment, and uncertainty band sigma.
@@ -444,7 +446,44 @@ pub fn sync_norm_roi(state: &mut SpectrumPlotState, roi_manager: &luracs_core::R
         && !roi_manager.registry().contains_key(tag)
     {
         state.norm_roi = None;
+        state.norm_drag_bound = None;
     }
+}
+
+/// Captures or clears the frozen pre-drag ROI bounds when the user drags or resizes `state.norm_roi`.
+fn sync_norm_drag_bound(state: &mut SpectrumPlotState, roi_manager: &luracs_core::RoiManager) {
+    let Some(norm_tag) = state.norm_roi.as_deref() else {
+        state.norm_drag_bound = None;
+        return;
+    };
+    match &state.roi_view.interaction {
+        RoiInteraction::DraggingRegion {
+            tag, initial_bound, ..
+        } if tag == norm_tag => {
+            state.norm_drag_bound = Some(*initial_bound);
+        }
+        RoiInteraction::DraggingEdge { tag, .. } if tag == norm_tag => {
+            if state.norm_drag_bound.is_none() {
+                state.norm_drag_bound = roi_manager.get_roi(tag).map(|r| r.roi_bound);
+            }
+        }
+        _ => {
+            state.norm_drag_bound = None;
+        }
+    }
+}
+
+fn effective_norm_bound(
+    state: &SpectrumPlotState,
+    roi_manager: &luracs_core::RoiManager,
+    tag: &str,
+) -> Option<(f64, f64)> {
+    if state.norm_roi.as_deref() == Some(tag)
+        && let Some(frozen) = state.norm_drag_bound
+    {
+        return Some(frozen);
+    }
+    roi_manager.get_roi(tag).map(|roi| roi.roi_bound)
 }
 
 /// Builds the `(Option<roi_tag>, label)` options for the ROI peak-height normalization selector,
@@ -492,10 +531,10 @@ fn spectrum_norm_scale(
     let Some(tag) = state.norm_roi.as_deref() else {
         return 1.0;
     };
-    let Some(roi) = roi_manager.and_then(|rm| rm.get_roi(tag)) else {
+    let Some(bound) = roi_manager.and_then(|rm| effective_norm_bound(state, rm, tag)) else {
         return 1.0;
     };
-    compute_roi_peak_height(x, y, roi.roi_bound).map_or(1.0, |h| 1.0 / h)
+    compute_roi_peak_height(x, y, bound).map_or(1.0, |h| 1.0 / h)
 }
 
 fn spectrum_primary_unscaled(
@@ -1226,12 +1265,18 @@ fn handle_plot_shortcuts(
 
 fn handle_roi_events(
     roi_events: Vec<RoiEvent>,
-    state: &SpectrumPlotState,
+    state: &mut SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     for event in roi_events {
         match event {
             RoiEvent::SettingsUpdated(tag) => {
+                if state.norm_roi.as_deref() == Some(tag.as_str()) {
+                    state.norm_drag_bound = None;
+                    refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
+                }
                 commands.push(luracs_core::AppCommand::FitRoi {
                     tag,
                     update_all: true,
@@ -1311,6 +1356,7 @@ pub fn render(
 ) {
     state.sync_settings(settings);
     sync_norm_roi(state, roi_manager);
+    sync_norm_drag_bound(state, roi_manager);
 
     ui.add_enabled_ui(state.roi_view.edit_draft.is_none(), |ui| {
         render_toolbar(state, spectrum_manager, roi_manager, ui, commands);
@@ -1349,7 +1395,7 @@ pub fn render(
         0.0
     };
     let any_normalized = state.norm_roi.as_deref().is_some_and(|tag| {
-        roi_manager.get_roi(tag).is_some_and(|roi| {
+        effective_norm_bound(state, roi_manager, tag).is_some_and(|bound| {
             spectrum_manager
                 .spectrum_registry
                 .iter()
@@ -1363,7 +1409,7 @@ pub fn render(
                 .any(|(name, s)| {
                     s.x_axis.as_slice().is_some_and(|x| {
                         spectrum_primary_unscaled(state, name, s)
-                            .and_then(|y| compute_roi_peak_height(x, &y, roi.roi_bound))
+                            .and_then(|y| compute_roi_peak_height(x, &y, bound))
                             .is_some()
                     })
                 })
@@ -1422,7 +1468,8 @@ pub fn render(
         true,
         commands,
     );
-    handle_roi_events(roi_events, state, commands);
+    sync_norm_drag_bound(state, roi_manager);
+    handle_roi_events(roi_events, state, spectrum_manager, roi_manager, commands);
 
     let hover_data_x = response
         .response
@@ -2117,6 +2164,7 @@ impl SpectrumPlotState {
             user_cps_pref: false,
             bkg_mode: BkgDisplayMode::None,
             norm_roi: None,
+            norm_drag_bound: None,
             show_uncertainty_band: false,
             bkg_options: BkgOverlayOptions::default(),
             cursor_enabled: false,
@@ -2756,5 +2804,41 @@ mod tests {
         );
 
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn dragging_norm_roi_freezes_norm_scale_until_release() {
+        let mut rm = luracs_core::RoiManager::new();
+        let tag = rm.add_roi(NewRoi::new(100.0, 120.0));
+        let x: Vec<f64> = (0..300).map(f64::from).collect();
+        let mut y = vec![1.0_f64; 300];
+        y[110] = 500.0;
+        y[210] = 50.0;
+
+        let mut ps = SpectrumPlotState::new(None);
+        ps.norm_roi = Some(tag.clone());
+
+        // Before drag: normalized to peak height 500 -> scale = 1/500
+        let scale_before = spectrum_norm_scale(&ps, Some(&rm), &x, &y);
+        assert!((scale_before - 1.0 / 500.0).abs() < 1e-12);
+
+        // Start dragging the normed ROI to a low-count region (200..220)
+        ps.roi_view.interaction = RoiInteraction::DraggingRegion {
+            tag: tag.clone(),
+            grab_x: 110.0,
+            initial_bound: (100.0, 120.0),
+        };
+        rm.set_roi_bound_raw(&tag, (200.0, 220.0));
+        sync_norm_drag_bound(&mut ps, &rm);
+
+        // Mid-drag: scale stays frozen at pre-drag 1/500 instead of jumping 10x to 1/50
+        let scale_mid = spectrum_norm_scale(&ps, Some(&rm), &x, &y);
+        assert!((scale_mid - 1.0 / 500.0).abs() < 1e-12);
+
+        // Release drag: interaction returns to Idle -> scale updates to new peak height 50
+        ps.roi_view.interaction = RoiInteraction::Idle;
+        sync_norm_drag_bound(&mut ps, &rm);
+        let scale_after = spectrum_norm_scale(&ps, Some(&rm), &x, &y);
+        assert!((scale_after - 1.0 / 50.0).abs() < 1e-12);
     }
 }
