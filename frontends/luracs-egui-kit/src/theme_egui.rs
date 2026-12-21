@@ -890,7 +890,7 @@ fn build_root_env(
     root.values.set(TextToggleLook::new(ActiveLook::Solid));
     root.values.set(OutlineButtonFill::Control);
     root.values.set(SegmentedLook::Framed);
-    root.values.set(SwatchWidth::Wide);
+    root.values.set(SwatchWidth::Chip);
     root.values.set(StripeStart::First);
     root.values.set(ScrollBarSize::Thin);
     root

@@ -112,8 +112,8 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(2.2)),
-        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(1.6)),
+        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.85)),
+        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(1.4)),
     ]
 }
 
@@ -346,7 +346,8 @@ impl SpectrumInfoTab {
                         COL_ACTIONS,
                         IconButton::new(IconId::MoreHorizontal.spec())
                             .label("...")
-                            .variant(Variant::SECONDARY),
+                            .variant(Variant::SECONDARY)
+                            .size(ControlSize::Sm),
                         move |resp| {
                             if resp.clicked() {
                                 *clicked_menu_ref.borrow_mut() = Some(row_key_menu.clone());
