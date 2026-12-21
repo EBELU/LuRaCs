@@ -223,13 +223,13 @@ impl DataLibraryWindow {
         let columns = vec![
             select_column(),
             ColumnSpec::new(COL_MODEL, "Model", ColumnWidth::Content)
-                .at_least(120.0)
+                .at_least(72.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(3.0))
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(3.0))
                 .sortable()
                 .resizable(),
         ];
@@ -376,14 +376,14 @@ impl DataLibraryWindow {
         let columns = vec![
             select_column(),
             ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
-                .at_least(100.0)
+                .at_least(68.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(2.25))
                 .numeric()
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_REGIONS, "Regions", ColumnWidth::fill_at_least(1.0, 140.0))
+            ColumnSpec::new(COL_REGIONS, "Regions", ColumnWidth::fill_at_least(1.0, 110.0))
                 .sortable()
                 .resizable(),
         ];
@@ -546,23 +546,23 @@ impl DataLibraryWindow {
         let columns = vec![
             select_column(),
             ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
-                .at_least(100.0)
+                .at_least(68.0)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_START_DATE, "Start Date", ColumnWidth::Content)
-                .at_least(110.0)
+                .at_least(80.0)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_END_DATE, "End Date", ColumnWidth::Content)
-                .at_least(110.0)
+                .at_least(80.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_DURATION, "Duration", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_DURATION, "Duration", ColumnWidth::Controls(3.0))
                 .numeric()
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
-                .at_least(90.0)
+                .at_least(76.0)
                 .sortable()
                 .resizable(),
         ];
@@ -734,26 +734,26 @@ impl DataLibraryWindow {
         let columns = vec![
             select_column(),
             ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
-                .at_least(100.0)
+                .at_least(68.0)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_DATE, "Date", ColumnWidth::Content)
-                .at_least(110.0)
+                .at_least(76.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(3.0))
                 .numeric()
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_BACKGROUND, "Background", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_BACKGROUND, "Background", ColumnWidth::Controls(3.25))
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(3.0))
+            ColumnSpec::new(COL_ROIS, "ROIs", ColumnWidth::Controls(2.25))
                 .numeric()
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
-                .at_least(90.0)
+                .at_least(76.0)
                 .sortable()
                 .resizable(),
         ];
@@ -879,20 +879,20 @@ impl DataLibraryWindow {
         let columns = vec![
             select_column(),
             ColumnSpec::new(COL_NAME, "Name", ColumnWidth::Content)
-                .at_least(100.0)
+                .at_least(68.0)
                 .sortable()
                 .resizable(),
             ColumnSpec::new(COL_MODEL, "Model", ColumnWidth::Content)
-                .at_least(100.0)
+                .at_least(68.0)
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_CALIBRATION, "Calibration", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_CALIBRATION, "Calibration", ColumnWidth::Controls(3.0))
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_RESOLUTION, "Resolution", ColumnWidth::Controls(3.0))
                 .sortable()
                 .resizable(),
-            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(4.0))
+            ColumnSpec::new(COL_EFFICIENCY, "Efficiency", ColumnWidth::Controls(3.0))
                 .sortable()
                 .resizable(),
         ];

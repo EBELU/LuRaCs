@@ -79,7 +79,7 @@ impl ItemSource<SpectrumRowKey> for SpectrumInfoSource<'_> {}
 fn spectrum_info_columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new(COL_SPECTRUM, "Spectrum", ColumnWidth::Content)
-            .at_least(80.0)
+            .at_least(72.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Controls(3.0))
@@ -101,7 +101,7 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
-            .at_least(80.0)
+            .at_least(72.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.6)),

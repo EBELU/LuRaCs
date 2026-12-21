@@ -103,18 +103,18 @@ impl ItemSource<(String, String)> for StatsSource<'_> {}
 fn stats_table_columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new(COL_ROI, "ROI", ColumnWidth::Content)
-            .at_least(64.0)
+            .at_least(48.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_SPECTROGRAM, "Spectrogram", ColumnWidth::Content)
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_LAST, "Last", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_LAST, "Last", ColumnWidth::Controls(2.5))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_MEAN_STD, "Mean ± Std", ColumnWidth::Controls(5.5))
+        ColumnSpec::new(COL_MEAN_STD, "Mean ± Std", ColumnWidth::Controls(4.25))
             .numeric()
             .sortable()
             .resizable(),

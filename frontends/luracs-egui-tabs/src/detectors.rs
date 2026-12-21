@@ -66,7 +66,7 @@ impl ItemSource<String> for DetectorSource<'_> {}
 fn detector_columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new(COL_DETECTOR, "Detector", ColumnWidth::Content)
-            .at_least(80.0)
+            .at_least(72.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_TEMPERATURE, "Temperature", ColumnWidth::Controls(3.25))
@@ -88,7 +88,7 @@ fn detector_columns() -> Vec<ColumnSpec> {
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Content)
-            .at_least(72.0)
+            .at_least(56.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_CONNECTION, "Connection", ColumnWidth::Controls(3.25))

@@ -202,8 +202,8 @@ impl PeakFeaturesWindow {
                 "Feature",
                 ColumnWidth::fill_at_least(1.0, 120.0),
             ),
-            ColumnSpec::new(COL_ENERGY, "Energy", ColumnWidth::Controls(4.5)).numeric(),
-            ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.75)),
+            ColumnSpec::new(COL_ENERGY, "Energy", ColumnWidth::Controls(3.5)).numeric(),
+            ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.6)),
         ];
 
         let clicked_color_idx: std::cell::RefCell<Option<usize>> = std::cell::RefCell::new(None);

@@ -149,9 +149,9 @@ fn draw_table(
     names.sort();
 
     let columns = vec![
-        ColumnSpec::new(COL_DEVICE, "Device", ColumnWidth::fill(1.0)).at_least(80.0),
-        ColumnSpec::new(COL_CPS, "Count Rate [s⁻¹]", ColumnWidth::Controls(5.0)).numeric(),
-        ColumnSpec::new(COL_DR, "Dose Rate [μSv/h]", ColumnWidth::Controls(5.0)).numeric(),
+        ColumnSpec::new(COL_DEVICE, "Device", ColumnWidth::fill(1.0)).at_least(68.0),
+        ColumnSpec::new(COL_CPS, "Count Rate [s⁻¹]", ColumnWidth::Controls(4.25)).numeric(),
+        ColumnSpec::new(COL_DR, "Dose Rate [μSv/h]", ColumnWidth::Controls(4.25)).numeric(),
     ];
     let mut selection = Selection::<String>::default();
     let source = RealTimeSource(&names);
