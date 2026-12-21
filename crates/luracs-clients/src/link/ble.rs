@@ -28,7 +28,9 @@ static CUSTOM_BLE_BACKEND: OnceLock<Arc<dyn BleBackend>> = OnceLock::new();
 // 18 bytes leaves a 2-byte margin for legacy detector GATT stacks (RadiaCode / RaySID).
 const DEFAULT_BLE_CHUNK_SIZE: usize = 18;
 #[cfg(not(target_os = "android"))]
-const BLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const BLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
+#[cfg(not(target_os = "android"))]
+const BLE_SCAN_LIMIT: Duration = Duration::from_secs(6);
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
@@ -743,10 +745,12 @@ impl BtleplugBackend {
             }
         };
         let connect_and_setup = async {
+            tracing::debug!(target = %target_name, "BLE peripheral discovered; connecting GATT");
             peripheral
                 .connect()
                 .await
                 .map_err(|e| LinkError::Disconnected(format!("BLE connect failed: {e}")))?;
+            tracing::debug!(target = %target_name, "BLE GATT connected; discovering services");
             Self::setup_characteristics(adapter, &peripheral, write_uuid, notify_uuid).await
         };
 
@@ -789,9 +793,8 @@ impl BtleplugBackend {
         cancel: Option<&CancelToken>,
     ) -> Result<Peripheral, LinkError> {
         let start_scan = Instant::now();
-        let scan_limit = Duration::from_secs(3);
 
-        while start_scan.elapsed() < scan_limit {
+        while start_scan.elapsed() < BLE_SCAN_LIMIT {
             if cancel.is_some_and(CancelToken::is_cancelled) {
                 return Err(LinkError::Disconnected("BLE scan cancelled".into()));
             }
@@ -853,6 +856,11 @@ impl BtleplugBackend {
             .discover_services()
             .await
             .map_err(|e| LinkError::Disconnected(format!("BLE service discovery failed: {e}")))?;
+        tracing::debug!(
+            write_uuid = %write_uuid,
+            notify_uuid = %notify_uuid,
+            "BLE services discovered; subscribing to notifications"
+        );
 
         let chars = peripheral.characteristics();
         let write_char = chars
@@ -889,6 +897,7 @@ impl BtleplugBackend {
             .map_err(|e| {
                 LinkError::Disconnected(format!("failed to subscribe to notification: {e}"))
             })?;
+        tracing::debug!(notify_uuid = %notify_uuid, "BLE notification subscription active");
 
         let mut stream = peripheral
             .notifications()

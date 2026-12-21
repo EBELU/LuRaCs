@@ -14,7 +14,7 @@ flowchart TD
     subgraph LINK_SUB["Transport & Lifecycle Layer (link/ & ortec_common.rs)"]
         LT["link/mod.rs (DeviceLink trait · LinkError · LinkStatus)"]
         POL["link/policy.rs (ReconnectPolicy · NaN-safe BackoffStrategy · ReconnectLimit)"]
-        BLE["link/ble.rs (BleLink · pre-reconnect teardown · serialized GATT writes · 10s connect bound)"]
+        BLE["link/ble.rs (BleLink · pre-reconnect teardown · serialized GATT writes · 25s connect bound)"]
         USB["link/usb.rs (UsbLink persistent nusb bulk endpoints + URB cancel · shared open_usb_device Android FD / desktop bridge · UsbFdOpener)"]
         TCP["link/tcp.rs (TcpLink · pre-reconnect close · policy backoff + dual-half timeout drop)"]
         HTTP["link/http.rs (shared HttpLink · normalize_base_url · no_proxy LAN client · network_default + health probe)"]
