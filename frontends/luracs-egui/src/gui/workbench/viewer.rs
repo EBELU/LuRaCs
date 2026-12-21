@@ -15,9 +15,9 @@ use luracs_core::spectrogram::WrappedSpectrogramData;
 use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
     EfficiencyWindow, GuiAction, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
-    RealTimeValuesTab, ResolutionWindow, SnipWindow, SpectrogramRoisTab, SpectrogramScreen,
-    SpectrumInfoTab,
-    SpectrumRoisTab, SpectrumScreen, SystemLogTab,
+    PhotofractionWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SnipWindow,
+    SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen,
+    SystemLogTab,
 };
 
 use super::{InspectorContext, PanelId, SelectionContext, render_inspector};
@@ -104,6 +104,8 @@ pub struct WorkbenchTabViewer<'a> {
     pub peak_features_window: &'a mut PeakFeaturesWindow,
     /// Dockable SNIP continuum estimation panel state.
     pub snip_window: &'a mut SnipWindow,
+    /// Dockable Photofraction / ROI-peak normalization panel state.
+    pub photofraction_window: &'a mut PhotofractionWindow,
 
     /// Latest immutable spectrogram payloads keyed by logger name.
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -342,6 +344,29 @@ impl WorkbenchTabViewer<'_> {
                 });
                 if close_req {
                     self.close_requested_panels.push(PanelId::Snip);
+                }
+            }
+            PanelId::Photofraction => {
+                let mut close_req = false;
+                ui.add_enabled_ui(enabled, |ui| {
+                    let plot_state = match self.spectrum_screen.mode {
+                        PlotMode::Combined => &mut self.spectrum_screen.combined,
+                        PlotMode::Tabbed => self
+                            .spectrum_screen
+                            .current_tab
+                            .as_deref()
+                            .and_then(|name| self.spectrum_screen.tabs.get_mut(name))
+                            .unwrap_or(&mut self.spectrum_screen.combined),
+                    };
+                    close_req = self.photofraction_window.render(
+                        ui,
+                        plot_state,
+                        self.core.spectrum_manager(),
+                        self.core.roi_manager(),
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::Photofraction);
                 }
             }
             PanelId::Efficiency => {
@@ -707,6 +732,7 @@ mod tests {
             ("gamma.efficiency.open", PanelId::Efficiency),
             ("gamma.deconvolution.open", PanelId::Deconvolution),
             ("gamma.peak_features.open", PanelId::PeakFeatures),
+            ("gamma.photofraction.open", PanelId::Photofraction),
             ("gamma.snip.open", PanelId::Snip),
         ] {
             let app = harness.state_mut();

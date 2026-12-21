@@ -86,6 +86,8 @@ pub enum PanelId {
     PeakFeatures,
     /// SNIP / Adaptive SNIP continuum baseline estimation tool panel.
     Snip,
+    /// Photofraction and ROI-peak normalization tool panel.
+    Photofraction,
     /// Real-time CPS and dose-rate strip-chart panel.
     RealTimeValues,
     /// Connected detectors telemetry and control panel.
@@ -345,6 +347,7 @@ fn build_calibration_preset() -> WorkspacePreset {
             PanelId::Deconvolution,
             PanelId::PeakFeatures,
             PanelId::Snip,
+            PanelId::Photofraction,
         ],
         0,
     );
@@ -810,7 +813,7 @@ impl Default for LayoutStore {
 
 impl PanelId {
     /// Ordered list of every [`PanelId`] variant.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Spectrum,
         Self::Spectrogram,
         Self::Map,
@@ -827,6 +830,7 @@ impl PanelId {
         Self::Deconvolution,
         Self::PeakFeatures,
         Self::Snip,
+        Self::Photofraction,
         Self::RealTimeValues,
         Self::Detectors,
         Self::Console,
@@ -859,6 +863,7 @@ impl PanelId {
             Self::Deconvolution => IconId::Waves,
             Self::PeakFeatures => IconId::PeakMarker,
             Self::Snip => IconId::Waveform,
+            Self::Photofraction => IconId::Curve,
             Self::RealTimeValues => IconId::Pulse,
             Self::Detectors => IconId::Crosshair,
             Self::Console => IconId::Console,
@@ -887,6 +892,7 @@ impl PanelId {
             Self::Deconvolution => "Deconvolution",
             Self::PeakFeatures => "Peak Features",
             Self::Snip => "SNIP",
+            Self::Photofraction => "Photofraction",
             Self::RealTimeValues => "Real Time Values",
             Self::Detectors => "Detectors",
             Self::Console => "Console",
@@ -904,9 +910,9 @@ mod tests {
 
     #[test]
     fn built_in_presets_contain_expected_panels_and_si_mode_uses_measure() {
-        assert_eq!(PanelId::ALL.len(), 21);
+        assert_eq!(PanelId::ALL.len(), 22);
         let all_unique: HashSet<PanelId> = PanelId::ALL.iter().copied().collect();
-        assert_eq!(all_unique.len(), 21);
+        assert_eq!(all_unique.len(), 22);
         for panel in PanelId::ALL {
             assert!(!panel.title().is_empty());
             assert!(panel.closable());

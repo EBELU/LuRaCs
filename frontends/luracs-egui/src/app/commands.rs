@@ -247,6 +247,11 @@ fn dispatch_command_id(
                 gui.focus_or_open_panel(PanelId::Snip);
             }
         }
+        "gamma.photofraction.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Photofraction);
+            }
+        }
         // Tools
         "tools.calc_roi.add" => {
             if let Some((gui, _, _)) = target
@@ -338,6 +343,11 @@ fn dispatch_command_id(
         "panel.snip.focus" => {
             if let Some((gui, _, _)) = target {
                 gui.focus_or_open_panel(PanelId::Snip);
+            }
+        }
+        "panel.photofraction.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Photofraction);
             }
         }
         "panel.real_time.focus" => {

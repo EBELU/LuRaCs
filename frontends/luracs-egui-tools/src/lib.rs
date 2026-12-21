@@ -19,6 +19,7 @@ mod data_library;
 pub mod deconvolution;
 mod efficiency;
 mod peak_features;
+mod photofraction;
 mod resolution;
 mod snip;
 
@@ -27,5 +28,6 @@ pub use data_library::*;
 pub use deconvolution::DeconvolutionWindow;
 pub use efficiency::EfficiencyWindow;
 pub use peak_features::{PeakFeatureRow, PeakFeaturesWindow};
+pub use photofraction::PhotofractionWindow;
 pub use resolution::ResolutionWindow;
 pub use snip::SnipWindow;

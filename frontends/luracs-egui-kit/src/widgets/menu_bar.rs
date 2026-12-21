@@ -273,6 +273,7 @@ fn build_gamma_tools_menu(state: &MenuBarViewState) -> Menu {
             "gamma.deconvolution.open",
             "gamma.efficiency.open",
             "gamma.peak_features.open",
+            "gamma.photofraction.open",
             "gamma.resolution.open",
             "gamma.snip.open",
         ]

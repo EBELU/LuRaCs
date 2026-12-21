@@ -44,7 +44,8 @@ use crate::gui::{
     DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog,
     EfficiencyWindow, GuiAction, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
     MenuBarViewState, MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkWindow,
-    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialDetectorWindow,
+    PeakFeaturesWindow, PhotofractionWindow, PlotMode, RealTimeValuesTab, ResolutionWindow,
+    SerialDetectorWindow,
     SerialGpsWindow,
     SettingsDialog, SnipWindow, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen,
     SpectrumInfoTab,
@@ -203,6 +204,8 @@ pub struct Gui {
     pub peak_features_window: PeakFeaturesWindow,
     /// Dockable SNIP / Adaptive SNIP continuum estimation tool panel.
     pub snip_window: SnipWindow,
+    /// Dockable Photofraction / ROI-peak normalization tool panel.
+    pub photofraction_window: PhotofractionWindow,
 
     /// Whether the Real-Time Values chart overlays running mean lines.
     pub view_realtime_avg_line: bool,
@@ -741,6 +744,7 @@ impl Gui {
             deconvolution_window: DeconvolutionWindow::new(),
             peak_features_window: PeakFeaturesWindow::new(),
             snip_window,
+            photofraction_window: PhotofractionWindow::new(),
 
             view_realtime_avg_line: false,
             view_spectrogram_rois_compact: false,
@@ -1171,6 +1175,7 @@ impl Gui {
                     deconvolution_window: &mut self.deconvolution_window,
                     peak_features_window: &mut self.peak_features_window,
                     snip_window: &mut self.snip_window,
+                    photofraction_window: &mut self.photofraction_window,
                     spectrogram_data: &self.spectrogram_data,
                     view_realtime_avg_line: self.view_realtime_avg_line,
                     view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,

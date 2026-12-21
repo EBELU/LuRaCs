@@ -10,7 +10,7 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::text::TextField;
 use crate::theme_egui::{ResolvedPlotColorsExt, ToEguiColor};
@@ -21,7 +21,7 @@ use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
 use super::spectrum_bkg_options::{
-    BkgOverlayOptions, CachedBkgEval, evaluate_spectrum_bkg, render_bkg_options_controls,
+    BkgOverlayOptions, CachedBkgEval, evaluate_spectrum_bkg,
 };
 use super::{
     LegendEntry, VLine, add_vline, apply_histogram_y_margins, draw_plot_legend,
@@ -1488,7 +1488,6 @@ fn render_toolbar(
 ) {
     let metrics = UiMetrics::from_ui(ui);
     let combo_w = metrics.clamp_em(12.5, 136.0, 190.0);
-    let norm_w = metrics.clamp_em(10.5, 112.0, 168.0);
     let cursor_w = metrics.clamp_em(18.0, 140.0, 280.0);
     toolbar(ui, |ui| {
         if Button::new("Reset Zoom")
@@ -1584,76 +1583,6 @@ fn render_toolbar(
         if new_mode != state.bkg_mode {
             set_bkg_mode(state, spectrum_manager, Some(roi_manager), new_mode, commands);
         }
-
-        let norm_options = norm_roi_options(state.owned_spectrum.as_deref(), roi_manager);
-        let mut new_norm = state.norm_roi.clone();
-        crate::widgets::CraftSelect::pairs(
-            "spectrum_norm_roi",
-            &mut new_norm,
-            norm_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
-        )
-        .a11y_label("Normalize spectrum to ROI peak height")
-        .width(norm_w)
-        .show(ui);
-        if new_norm != state.norm_roi {
-            set_norm_roi(state, spectrum_manager, roi_manager, new_norm);
-        }
-
-        let opts_id = ui.scope_id().with("spectrum_bkg_options_open");
-        let mut opts_open = ui.data_mut(|d| d.get_temp::<bool>(opts_id).unwrap_or(false));
-        let opts_variant = if state
-            .bkg_options
-            .has_active_modifiers_for(state.show_uncertainty_band)
-        {
-            Variant::look(Emphasis::Soft, Tone::Accent)
-        } else {
-            Variant::SECONDARY
-        };
-        let opts_anchor = Button::new("Options")
-            .variant(opts_variant)
-            .tooltip("Background envelopes, scaling, drift alignment, and uncertainty band")
-            .show(ui);
-        if opts_anchor.clicked() {
-            opts_open = !opts_open;
-        }
-        if opts_open {
-            let target_name = state.owned_spectrum.clone().or_else(|| {
-                spectrum_manager
-                    .spectrum_registry
-                    .iter()
-                    .find(|(_, s)| s.show_in_plot)
-                    .map(|(k, _)| k.clone())
-            });
-            let last_eval = target_name
-                .as_deref()
-                .and_then(|n| state.last_bkg_eval(n));
-            let can_create_net = target_name.is_some() && state.bkg_mode != BkgDisplayMode::None;
-            let mut create_net = false;
-            let prev_signed = state.bkg_options.signed_subtract;
-            craft_ui_widgets::popover::Popover::new(
-                "Background Options",
-                Bind::bound(&mut opts_open),
-            )
-            .opened_by(&opts_anchor.response)
-            .show(ui, |ui, _| {
-                ui.set_min_width(250.0);
-                create_net = render_bkg_options_controls(
-                    ui,
-                    state.bkg_mode,
-                    &mut state.bkg_options,
-                    last_eval.as_ref(),
-                    can_create_net,
-                );
-            });
-            if state.bkg_options.signed_subtract != prev_signed {
-                state.reset_pending = true;
-            }
-            if create_net && let Some(name) = target_name {
-                emit_hard_background_subtraction(state, spectrum_manager, &name, commands);
-                opts_open = false;
-            }
-        }
-        ui.data_mut(|d| d.insert_temp(opts_id, opts_open));
 
         let mut info = state.cursor_info.clone();
         ui.allocate_ui(egui::vec2(cursor_w, ui.spacing().interact_size.y), |ui| {

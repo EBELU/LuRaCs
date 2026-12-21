@@ -873,7 +873,7 @@ fn render_spectrum_inspector(
                 });
         });
 
-        Section::new("Background & Normalization").show(ui, |ui, _| {
+        Section::new("Background").show(ui, |ui, _| {
             ui.push_id("inspector_sec_bkg_continuum", |ui| {
                 let plot_state = match ctx.spectrum_screen.mode {
                     PlotMode::Combined => &mut ctx.spectrum_screen.combined,
@@ -910,31 +910,6 @@ fn render_spectrum_inspector(
                     }
                 }
 
-                luracs_egui_kit::spectrum_plot::sync_norm_roi(plot_state, ctx.core.roi_manager());
-                let norm_options = luracs_egui_kit::spectrum_plot::norm_roi_options(
-                    plot_state.owned_spectrum.as_deref(),
-                    ctx.core.roi_manager(),
-                );
-                let mut new_norm = plot_state.norm_roi.clone();
-                ui.horizontal(|ui| {
-                    Text::new("Norm:").shade(Shade::Muted).show(ui);
-                    luracs_egui_kit::widgets::CraftSelect::pairs(
-                        "inspector_norm_roi",
-                        &mut new_norm,
-                        norm_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
-                    )
-                    .a11y_label("Normalize spectrum to ROI peak height")
-                    .show(ui);
-                });
-                if new_norm != plot_state.norm_roi {
-                    luracs_egui_kit::spectrum_plot::set_norm_roi(
-                        plot_state,
-                        ctx.core.spectrum_manager(),
-                        ctx.core.roi_manager(),
-                        new_norm,
-                    );
-                }
-
                 let mode = plot_state.bkg_mode;
                 let last_eval = plot_state.last_bkg_eval(name);
                 let can_create_net = mode != luracs_egui_kit::spectrum_plot::BkgDisplayMode::None;
@@ -961,28 +936,6 @@ fn render_spectrum_inspector(
                     for cmd in cmds {
                         actions.push(GuiAction::Command(Box::new(cmd)));
                     }
-                }
-            });
-        });
-
-        Section::new("Tools").show(ui, |ui, _| {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if IconButton::new(IconId::Ruler)
-                    .label("Calibration")
-                    .size(24.0)
-                    .show(ui)
-                    .clicked()
-                {
-                    actions.push(GuiAction::FocusOrOpenPanel(PanelId::Calibration));
-                }
-                if IconButton::new(IconId::Waveform)
-                    .label("Derivatives")
-                    .size(24.0)
-                    .show(ui)
-                    .clicked()
-                {
-                    actions.push(GuiAction::FocusOrOpenPanel(PanelId::SpectrumDerivatives));
                 }
             });
         });
@@ -1162,7 +1115,7 @@ mod tests {
         assert!(harness.query_by_label("Show Cursor Emissions").is_some());
         assert!(harness.query_by_label("Show ROI Labels").is_some());
         assert!(harness.query_all_by_label("Calibration").next().is_some());
-        assert!(harness.query_by_label("Derivatives").is_some());
+        assert!(harness.query_by_label("Derivatives").is_none());
 
         // 3. ROI (existing)
         harness.state_mut().gui.workbench.selection = SelectionContext::Roi {
