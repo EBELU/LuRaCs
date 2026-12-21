@@ -724,6 +724,7 @@ pub fn luracs_app_sizes() -> Arc<AppSizes> {
         // Comfortable: crisp desktop margins without feeling cramped.
         put_comfortable("size.control.md", 26.0);
         put_comfortable("size.control.sm", 22.0);
+        put_comfortable("size.row.item", 32.0);
         put_comfortable("size.bar.column", 36.0);
         put_comfortable("size.bar.tab", 26.0);
         put_comfortable("size.bar.options", 34.0);
@@ -746,6 +747,7 @@ pub fn luracs_app_sizes() -> Arc<AppSizes> {
         // Compact: tighter margins/padding/chrome heights while preserving Comfortable typography.
         put_compact("size.control.md", 23.0);
         put_compact("size.control.sm", 20.0);
+        put_compact("size.row.item", 27.0);
         put_compact("size.bar.column", 32.0);
         put_compact("size.bar.tab", 23.0);
         put_compact("size.bar.options", 30.0);
@@ -830,6 +832,7 @@ pub fn luracs_app_sizes_for_font(font_size: f32) -> Arc<AppSizes> {
     for key in [
         "size.control.md",
         "size.control.sm",
+        "size.row.item",
         "size.bar.tab",
         "size.bar.options",
         "size.bar.status",
