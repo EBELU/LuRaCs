@@ -597,9 +597,11 @@ impl SpectrogramScreen {
                                 .pane(SizeSpec::Fill { min: 120.0 }, ScrollMode::None, |ui| {
                                     let tokens =
                                         luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+                                    // Keep enough horizontal inset for centered endpoint tick labels ("0", "1.0")
+                                    // in both Comfortable and Compact densities without clipping the pane edge.
                                     egui::Frame::NONE
                                         .inner_margin(egui::Margin::symmetric(
-                                            tokens.size.pad_sm as i8,
+                                            (tokens.size.pad_sm as i8).max(8),
                                             0,
                                         ))
                                         .show(ui, |ui| {

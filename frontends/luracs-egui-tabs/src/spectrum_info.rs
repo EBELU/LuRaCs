@@ -82,30 +82,30 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
             .at_least(80.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Controls(3.0))
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_COUNTS, "Counts", ColumnWidth::Controls(4.5))
+        ColumnSpec::new(COL_COUNTS, "Counts", ColumnWidth::Controls(3.25))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_LIVE_TIME, "Live Time", ColumnWidth::Controls(3.0))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_REAL_TIME, "Real Time", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_REAL_TIME, "Real Time", ColumnWidth::Controls(3.0))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_CALIBRATED, "Calibrated", ColumnWidth::Controls(3.5))
+        ColumnSpec::new(COL_CALIBRATED, "Calibrated", ColumnWidth::Controls(2.75))
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_INSTRUMENT, "Instrument", ColumnWidth::Content)
             .at_least(80.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.75)),
-        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(2.0)),
+        ColumnSpec::new(COL_COLOR, "Color", ColumnWidth::Controls(1.6)),
+        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(1.6)),
     ]
 }
 

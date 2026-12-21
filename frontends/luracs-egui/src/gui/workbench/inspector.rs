@@ -238,9 +238,10 @@ fn render_detector_inspector(
                 }
             });
 
-            ui.add_space(6.0);
+            let gap = crate::theme_egui::tokens_from_ctx(ui.ctx()).size.gap_sm;
+            ui.add_space(gap);
             Divider::horizontal().show(ui);
-            ui.add_space(6.0);
+            ui.add_space(gap);
             if IconButton::new(IconId::Settings)
                 .label("Detector Settings...")
                 .size(24.0)
@@ -254,7 +255,7 @@ fn render_detector_inspector(
 }
 
 fn render_empty_state(ui: &mut egui::Ui, title: &'static str, subtitle: &'static str) {
-    ui.add_space(12.0);
+    ui.add_space(crate::theme_egui::tokens_from_ctx(ui.ctx()).size.gap_md);
     Notice::new(Tone::Neutral, subtitle)
         .layout(NoticeLayout::Centred)
         .title(title)

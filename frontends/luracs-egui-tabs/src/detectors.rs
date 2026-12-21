@@ -69,32 +69,32 @@ fn detector_columns() -> Vec<ColumnSpec> {
             .at_least(80.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_TEMPERATURE, "Temperature", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_TEMPERATURE, "Temperature", ColumnWidth::Controls(3.25))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_BATTERY, "Battery", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_BATTERY, "Battery", ColumnWidth::Controls(2.5))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_CHARGING, "Charging", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_CHARGING, "Charging", ColumnWidth::Controls(2.6))
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_VOLTAGE, "Voltage", ColumnWidth::Controls(3.0))
+        ColumnSpec::new(COL_VOLTAGE, "Voltage", ColumnWidth::Controls(2.5))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_STATUS, "Status", ColumnWidth::Controls(4.5))
+        ColumnSpec::new(COL_STATUS, "Status", ColumnWidth::Controls(3.75))
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_TYPE, "Type", ColumnWidth::Content)
             .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_CONNECTION, "Connection", ColumnWidth::Controls(4.0))
+        ColumnSpec::new(COL_CONNECTION, "Connection", ColumnWidth::Controls(3.25))
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(2.0)),
+        ColumnSpec::new(COL_ACTIONS, "", ColumnWidth::Controls(1.6)),
     ]
 }
 

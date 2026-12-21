@@ -1316,7 +1316,7 @@ impl IsotopicsTab {
         .response
         .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
 
-        ui.add_space(8.0);
+        ui.add_space(tokens.size.gap_sm);
         ui.label("Sensitivity (σ)");
         luracs_egui_kit::widgets::NumberField::new(&mut self.sensitivity_sigma)
             .id_salt("isotopics_sensitivity_sigma")
@@ -1330,7 +1330,7 @@ impl IsotopicsTab {
                  Lower finds weaker peaks (and more false positives).",
             );
 
-        ui.add_space(8.0);
+        ui.add_space(tokens.size.gap_sm);
         ui.push_id("isotopics_peak_search_advanced", |ui| {
             craft_ui_panels::sections::Section::new("Advanced")
                 .initially_open(false)

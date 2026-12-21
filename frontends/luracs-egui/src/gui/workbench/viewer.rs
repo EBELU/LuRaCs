@@ -148,11 +148,20 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
 
         let enabled = !self.modals.is_panel_blocked(*tab);
         // INVARIANT: `spec.host_body = true` gives raw `egui` bodies zero inner padding; apply a
-        // consistent inset for non-map panels so toolbars and headers never touch dock dividers.
-        let margin = if *tab == PanelId::Map {
-            egui::Margin::ZERO
-        } else {
-            egui::Margin::symmetric(6, 4)
+        // compact, density-aware inset for non-map panels so toolbars and headers never touch
+        // dock dividers without leaving an airy dead band above table headers.
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        let pad_x = tokens.size.pad_sm.round().clamp(0.0, 127.0) as i8;
+        let pad_y = (tokens.size.pad_sm * 0.5).round().clamp(1.0, 127.0) as i8;
+        let margin = match *tab {
+            PanelId::Map => egui::Margin::ZERO,
+            PanelId::SpectrumInfo
+            | PanelId::Detectors
+            | PanelId::SpectrumRois
+            | PanelId::SpectrogramRois => {
+                egui::Margin::symmetric(pad_x.min(4), (pad_y - 1).max(1))
+            }
+            _ => egui::Margin::symmetric(pad_x, pad_y),
         };
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             self.render_panel_body(tab, ui, enabled);

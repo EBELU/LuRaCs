@@ -11,7 +11,8 @@
 use std::sync::Arc;
 
 use craft_theme::{
-    Appearance, Contrast, InterfaceFont, Mode, ModeChoice, Resolved, Rgba, Size, TextSize, ThemeDef,
+    AppSizes, Appearance, Contrast, InterfaceFont, Mode, ModeChoice, Resolved, Rgba, Size,
+    SizeValue, TextSize, ThemeDef,
 };
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
@@ -313,34 +314,34 @@ impl SizeTokens {
     pub const fn for_density(density: Density) -> Self {
         match density {
             Density::Compact => Self {
-                control_height: 24.0,
-                menu_bar_height: 24.0,
-                bar_height: 32.0,
-                status_height: 22.0,
+                control_height: 23.0,
+                menu_bar_height: 22.0,
+                bar_height: 28.0,
+                status_height: 21.0,
                 rail_width: 36.0,
-                tab_height: 24.0,
+                tab_height: 23.0,
                 splitter_width: 4.0,
                 gap_xs: 3.0,
+                gap_sm: 4.0,
+                gap_md: 5.0,
+                gap_lg: 7.0,
+                pad_sm: 4.0,
+                pad_md: 5.0,
+            },
+            Density::Comfortable => Self {
+                control_height: 26.0,
+                menu_bar_height: 24.0,
+                bar_height: 32.0,
+                status_height: 23.0,
+                rail_width: 40.0,
+                tab_height: 26.0,
+                splitter_width: 4.0,
+                gap_xs: 4.0,
                 gap_sm: 5.0,
                 gap_md: 6.0,
                 gap_lg: 10.0,
-                pad_sm: 4.0,
+                pad_sm: 5.0,
                 pad_md: 8.0,
-            },
-            Density::Comfortable => Self {
-                control_height: 28.0,
-                menu_bar_height: 26.0,
-                bar_height: 36.0,
-                status_height: 24.0,
-                rail_width: 40.0,
-                tab_height: 28.0,
-                splitter_width: 4.0,
-                gap_xs: 4.0,
-                gap_sm: 6.0,
-                gap_md: 8.0,
-                gap_lg: 12.0,
-                pad_sm: 6.0,
-                pad_md: 10.0,
             },
         }
     }
@@ -695,6 +696,87 @@ fn builtin_for_brightness(scheme: Scheme, brightness: Brightness) -> &'static Th
         .unwrap_or_else(|| &craft_theme::builtins()[0])
 }
 
+/// Returns the shared [`craft_theme::AppSizes`] overrides used by `LuRaCs`.
+///
+/// Tightens overly airy padding, gaps, and bar heights across both [`Density::Comfortable`]
+/// and [`Density::Compact`] while keeping every Craft typography role size and line height
+/// identical in `Compact` so switching density changes only margins and chrome sizing, never
+/// font sizes.
+#[must_use]
+pub fn luracs_app_sizes() -> Arc<AppSizes> {
+    static SIZES: std::sync::OnceLock<Arc<AppSizes>> = std::sync::OnceLock::new();
+    Arc::clone(SIZES.get_or_init(|| {
+        let mut sizes = AppSizes::default();
+        let mut put_comfortable = |k: &str, v: f32| {
+            sizes.comfortable.insert(k.to_owned(), SizeValue::Number(v));
+        };
+        let mut put_compact = |k: &str, v: f32| {
+            sizes.compact.insert(k.to_owned(), SizeValue::Number(v));
+        };
+
+        // Comfortable: crisp desktop margins without feeling cramped.
+        put_comfortable("size.control.md", 26.0);
+        put_comfortable("size.control.sm", 22.0);
+        put_comfortable("size.bar.column", 22.0);
+        put_comfortable("size.bar.tab", 26.0);
+        put_comfortable("size.bar.options", 34.0);
+        put_comfortable("size.bar.status", 24.0);
+        put_comfortable("size.panel_header", 26.0);
+        put_comfortable("space.pad.regular", 8.0);
+        put_comfortable("space.pad.roomy", 12.0);
+        put_comfortable("space.pad.control", 6.0);
+        put_comfortable("space.pad.segment", 10.0);
+        put_comfortable("space.pad.chip", 5.0);
+        put_comfortable("space.gap.section", 10.0);
+        put_comfortable("space.gap.item", 6.0);
+        put_comfortable("space.gap.stack", 6.0);
+        put_comfortable("space.gap.inline", 5.0);
+        put_comfortable("space.gap.row", 4.0);
+
+        // Compact: tighter margins/padding/chrome heights while preserving Comfortable typography.
+        put_compact("size.control.md", 23.0);
+        put_compact("size.control.sm", 20.0);
+        put_compact("size.bar.column", 20.0);
+        put_compact("size.bar.tab", 23.0);
+        put_compact("size.bar.options", 30.0);
+        put_compact("size.bar.status", 21.0);
+        put_compact("size.panel_header", 23.0);
+        put_compact("space.pad.regular", 5.0);
+        put_compact("space.pad.roomy", 8.0);
+        put_compact("space.pad.control", 4.0);
+        put_compact("space.pad.segment", 7.0);
+        put_compact("space.pad.chip", 3.0);
+        put_compact("space.gap.section", 6.0);
+        put_compact("space.gap.item", 4.0);
+        put_compact("space.gap.stack", 4.0);
+        put_compact("space.gap.inline", 4.0);
+        put_compact("space.gap.row", 3.0);
+
+        // INVARIANT: Lock every Compact typography role to Comfortable's size and line height
+        // so Compact density reduces margins/padding only and never shrinks font sizes.
+        let comfy_typo = craft_theme::sizes::builtin(Size::Comfortable).base.typography;
+        for (role, style) in [
+            ("body", comfy_typo.body),
+            ("body_large", comfy_typo.body_large),
+            ("body_strong", comfy_typo.body_strong),
+            ("caption", comfy_typo.caption),
+            ("display", comfy_typo.display),
+            ("heading", comfy_typo.heading),
+            ("label", comfy_typo.label),
+            ("message_body", comfy_typo.message_body),
+            ("message_title", comfy_typo.message_title),
+            ("mono", comfy_typo.mono),
+            ("page_title", comfy_typo.page_title),
+            ("title", comfy_typo.title),
+        ] {
+            put_compact(&format!("typography.{role}.size"), style.size);
+            put_compact(&format!("typography.{role}.line_height"), style.line_height);
+        }
+
+        Arc::new(sizes)
+    }))
+}
+
 fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> RootEnv {
     let mode = if dark_mode {
         ModeChoice::Dark
@@ -705,6 +787,7 @@ fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> Roo
         .library_theme(Arc::new(theme_def))
         .mode(mode)
         .density(density.to_craft_size());
+    root.sizes = luracs_app_sizes();
     root.values.set(EguiStyle::Theme);
     root.values.set(NumberKeys::Bar);
     root
@@ -748,7 +831,7 @@ pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
         text_size: TextSize::Small,
         reduced_motion: false,
     };
-    let resolved = craft_theme::resolve(theme, appearance, None);
+    let resolved = craft_theme::resolve_sized(theme, appearance, None, &luracs_app_sizes());
     Tokens::from_resolved(&resolved, scheme, brightness, Density::Comfortable)
 }
 
@@ -781,7 +864,12 @@ pub fn apply_appearance(
             )
         },
     );
-    let resolved = craft_theme::resolve(active_def, appearance.to_craft_appearance(dark_mode), None);
+    let resolved = craft_theme::resolve_sized(
+        active_def,
+        appearance.to_craft_appearance(dark_mode),
+        None,
+        &luracs_app_sizes(),
+    );
     let tokens = Tokens::from_resolved(&resolved, appearance.scheme, brightness, appearance.density);
     ensure_ui_fonts(ctx, appearance.ui_font);
     store_craft_root_env(ctx, active_def.clone(), dark_mode, appearance.density);
@@ -862,9 +950,9 @@ pub fn apply_tokens_to_ctx(ctx: &egui::Context, tokens: &Tokens, font_size: f32)
                 Theme::Light => Visuals::light().text_options,
             };
             style.spacing.item_spacing = egui::vec2(sz.gap_sm, sz.gap_sm);
-            style.spacing.button_padding = egui::vec2(sz.pad_md, sz.gap_xs);
+            style.spacing.button_padding = egui::vec2(sz.pad_sm, sz.gap_xs);
             style.spacing.interact_size = egui::vec2(40.0, sz.control_height);
-            style.spacing.window_margin = Margin::same(margin_i8(sz.pad_md));
+            style.spacing.window_margin = Margin::same(margin_i8(sz.pad_sm));
             style.spacing.menu_margin = Margin::same(margin_i8(sz.pad_sm));
             style.spacing.indent = 16.0;
             style.spacing.scroll = scroll;
@@ -1406,5 +1494,57 @@ mod tests {
                 .color_transfer_function,
             dark_curve
         );
+    }
+
+    #[test]
+    fn compact_density_preserves_typography_and_reduces_only_margins() {
+        let sizes = luracs_app_sizes();
+        let theme = catppuccin_mocha();
+        let comfy = craft_theme::resolve_sized(
+            &theme,
+            Appearance {
+                mode: Mode::Dark,
+                contrast: Contrast::Standard,
+                size: Size::Comfortable,
+                text_size: TextSize::Small,
+                reduced_motion: false,
+            },
+            None,
+            &sizes,
+        );
+        let compact = craft_theme::resolve_sized(
+            &theme,
+            Appearance {
+                mode: Mode::Dark,
+                contrast: Contrast::Standard,
+                size: Size::Compact,
+                text_size: TextSize::Small,
+                reduced_motion: false,
+            },
+            None,
+            &sizes,
+        );
+
+        assert_eq!(
+            compact.tokens.typography, comfy.tokens.typography,
+            "Compact density must keep all typography font sizes and line heights identical to Comfortable"
+        );
+        assert!(compact.tokens.space.pad.regular < comfy.tokens.space.pad.regular);
+        assert!(compact.tokens.space.gap.item < comfy.tokens.space.gap.item);
+        assert!(compact.tokens.space.gap.section < comfy.tokens.space.gap.section);
+        assert!(compact.tokens.size.control.md < comfy.tokens.size.control.md);
+
+        let ctx = egui::Context::default();
+        apply_appearance(
+            &ctx,
+            &theme,
+            CraftAppearance {
+                density: Density::Compact,
+                ..Default::default()
+            },
+            14.0,
+        );
+        assert_eq!(craft_root_env(&ctx).sizes, sizes);
+        assert_eq!(tokens_from_ctx(&ctx).typography.body, 14.0);
     }
 }
