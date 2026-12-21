@@ -8,7 +8,7 @@ use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSort, ColumnSpec, Props as _, SelectMode, Show as _,
     ShowCollection as _, ShowContainer as _,
 };
-use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::choice::Swatch;
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::list::ListRow;
@@ -17,6 +17,7 @@ use craft_ui_widgets::popover::Popover;
 use craft_ui_widgets::table::{Table, sort_rows};
 use eframe::egui::{self, Color32};
 use luracs_egui_kit::theme_egui::{FromEguiColor, ToEguiColor};
+use luracs_egui_kit::widgets::IconId;
 use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
 use luracs_egui_kit::widgets::table_sort::{SortDir, cmp_bool, cmp_opt_f64, cmp_str_ci};
 
@@ -291,7 +292,9 @@ impl SpectrumInfoTab {
                     )
                     .cell_field(
                         COL_ACTIONS,
-                        Button::new("...").variant(Variant::SECONDARY),
+                        IconButton::new(IconId::MoreHorizontal.spec())
+                            .label("...")
+                            .variant(Variant::SECONDARY),
                         move |resp| {
                             if resp.clicked() {
                                 *clicked_menu_ref.borrow_mut() = Some(row_key_menu.clone());

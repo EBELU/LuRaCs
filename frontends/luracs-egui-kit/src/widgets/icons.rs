@@ -89,6 +89,8 @@ pub enum IconId {
     Reset,
     /// Stacked layers / re-dock glyph.
     Layers,
+    /// Three horizontally centered overflow dots (`⋯`).
+    MoreHorizontal,
 }
 
 impl IconId {
@@ -131,6 +133,7 @@ impl IconId {
             Self::Cpu => &Self::Cpu,
             Self::Reset => &Self::Reset,
             Self::Layers => &Self::Layers,
+            Self::MoreHorizontal => &Self::MoreHorizontal,
         }
     }
 
@@ -513,6 +516,11 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: IconId, color: Color32) {
             );
             c.poly(painter, &[(0.12, 0.54), (0.50, 0.74), (0.88, 0.54)], false);
             c.poly(painter, &[(0.12, 0.70), (0.50, 0.90), (0.88, 0.70)], false);
+        }
+        IconId::MoreHorizontal => {
+            for x in [0.22, 0.50, 0.78] {
+                c.dot(painter, x, 0.50, 0.085);
+            }
         }
     }
 }

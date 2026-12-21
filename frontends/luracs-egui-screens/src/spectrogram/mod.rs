@@ -755,7 +755,12 @@ impl SpectrogramScreen {
 
             let menu_id = ui.scope_id().with("spectrogram_options_menu_open");
             let mut menu_open = ui.data_mut(|d| d.get_temp::<bool>(menu_id).unwrap_or(false));
-            let anchor = Button::new("…").variant(Variant::SECONDARY).show(ui);
+            let anchor = craft_ui_widgets::buttons::IconButton::new(
+                luracs_egui_kit::widgets::IconId::MoreHorizontal.spec(),
+            )
+            .label("…")
+            .variant(Variant::SECONDARY)
+            .show(ui);
             if anchor.clicked() {
                 menu_open = !menu_open;
             }
