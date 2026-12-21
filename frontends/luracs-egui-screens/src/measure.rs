@@ -732,7 +732,6 @@ impl MeasureScreen {
                     tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
                 );
                 egui::Frame::NONE
-                    .fill(tokens.colors.surface.field)
                     .stroke(egui::Stroke::new(
                         tokens.shape.stroke_width,
                         tokens.colors.line.border,

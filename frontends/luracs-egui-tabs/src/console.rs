@@ -98,7 +98,6 @@ impl ConsoleTab {
             .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
                 let (tab, _) = &*state_cell.borrow();
                 egui::Frame::NONE
-                    .fill(tokens.colors.surface.field)
                     .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
