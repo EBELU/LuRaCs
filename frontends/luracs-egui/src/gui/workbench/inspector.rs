@@ -676,7 +676,7 @@ fn render_spectrum_display_section(
             ui.add_space(4.0);
             let prev_tabbed = tabbed;
             ui.horizontal(|ui| {
-                Text::new("View Mode:").show(ui);
+                Text::new("View Mode:").shade(Shade::Muted).show(ui);
                 ui.push_id("inspector_spectrum_mode", |ui| {
                     let entries = [Entry::new(false, "Combined"), Entry::new(true, "Tabbed")];
                     Segmented::new("View Mode", Bind::bound(&mut tabbed), &entries)
@@ -885,7 +885,7 @@ fn render_spectrum_inspector(
                 };
                 let mut new_mode = plot_state.bkg_mode;
                 ui.horizontal(|ui| {
-                    Text::new("Mode:").show(ui);
+                    Text::new("Mode:").shade(Shade::Muted).show(ui);
                     luracs_egui_kit::widgets::CraftSelect::pairs(
                         "inspector_bkg_mode",
                         &mut new_mode,
@@ -917,7 +917,7 @@ fn render_spectrum_inspector(
                 );
                 let mut new_norm = plot_state.norm_roi.clone();
                 ui.horizontal(|ui| {
-                    Text::new("Norm:").show(ui);
+                    Text::new("Norm:").shade(Shade::Muted).show(ui);
                     luracs_egui_kit::widgets::CraftSelect::pairs(
                         "inspector_norm_roi",
                         &mut new_norm,
