@@ -335,6 +335,16 @@ const COMMANDS: &[CommandSpec] = &[
         available_in_si_mode: false,
     },
     CommandSpec {
+        id: "tools.spectrum_edit.open",
+        label: "Spectrum Edit",
+        category: CommandCategory::Tools,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
         id: "gamma.efficiency.open",
         label: "Efficiency",
         category: CommandCategory::GammaTools,
@@ -499,6 +509,16 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: "panel.snip.focus",
         label: "SNIP",
+        category: CommandCategory::Panel,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "panel.spectrum_edit.focus",
+        label: "Spectrum Edit",
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
@@ -964,11 +984,11 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Tools).count(),
-            1
+            2
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Panel).count(),
-            21
+            22
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Workspace).count(),
@@ -982,7 +1002,7 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Help).count(),
             3
         );
-        assert_eq!(CommandRegistry::all().len(), 68);
+        assert_eq!(CommandRegistry::all().len(), 70);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());

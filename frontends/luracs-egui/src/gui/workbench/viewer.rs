@@ -16,6 +16,7 @@ use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
     EfficiencyWindow, GuiAction, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
     RealTimeValuesTab, ResolutionWindow, SnipWindow, SpectrogramRoisTab, SpectrogramScreen,
+    SpectrumEditWindow,
     SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
 };
 
@@ -103,6 +104,8 @@ pub struct WorkbenchTabViewer<'a> {
     pub peak_features_window: &'a mut PeakFeaturesWindow,
     /// Dockable SNIP continuum estimation panel state.
     pub snip_window: &'a mut SnipWindow,
+    /// Dockable Spectrum Edit panel.
+    pub spectrum_edit_window: &'a mut SpectrumEditWindow,
 
     /// Latest immutable spectrogram payloads keyed by logger name.
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -341,6 +344,19 @@ impl WorkbenchTabViewer<'_> {
                 });
                 if close_req {
                     self.close_requested_panels.push(PanelId::Snip);
+                }
+            }
+            PanelId::SpectrumEdit => {
+                let mut close_req = false;
+                ui.add_enabled_ui(enabled, |ui| {
+                    close_req = self.spectrum_edit_window.render(
+                        ui,
+                        self.core.spectrum_manager(),
+                        self.core.io_manager(),
+                    );
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::SpectrumEdit);
                 }
             }
             PanelId::Efficiency => {
@@ -707,6 +723,7 @@ mod tests {
             ("gamma.deconvolution.open", PanelId::Deconvolution),
             ("gamma.peak_features.open", PanelId::PeakFeatures),
             ("gamma.snip.open", PanelId::Snip),
+            ("tools.spectrum_edit.open", PanelId::SpectrumEdit),
         ] {
             let app = harness.state_mut();
             assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));

@@ -21,6 +21,7 @@ mod efficiency;
 mod peak_features;
 mod resolution;
 mod snip;
+mod spectrum_edit;
 
 pub use calibration::CalibrationWindow;
 pub use data_library::*;
@@ -29,3 +30,4 @@ pub use efficiency::EfficiencyWindow;
 pub use peak_features::{PeakFeatureRow, PeakFeaturesWindow};
 pub use resolution::ResolutionWindow;
 pub use snip::SnipWindow;
+pub use spectrum_edit::SpectrumEditWindow;

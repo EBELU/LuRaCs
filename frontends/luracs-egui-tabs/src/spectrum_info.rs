@@ -275,6 +275,7 @@ impl SpectrumInfoTab {
         let mut remove_spec: Option<String> = None;
         let mut clear_bkg: Option<String> = None;
         let mut save_spec: Option<String> = None;
+        let mut edit_spec: Option<String> = None;
         let mut export_spec: Option<String> = None;
         let mut disconnect_dev: Option<String> = None;
         let mut new_color: Option<(String, &'static str, luracs_domain::Color)> = None;
@@ -442,6 +443,10 @@ impl SpectrumInfoTab {
                                     toggle_vis = Some((row.key.name.clone(), !row.show_in_plot));
                                     ran_action = true;
                                 }
+                                if MenuItem::new("Edit...").show(ui).ran {
+                                    edit_spec = Some(row.key.name.clone());
+                                    ran_action = true;
+                                }
                                 if MenuItem::new("Save to Library").show(ui).ran {
                                     save_spec = Some(row.key.name.clone());
                                     ran_action = true;
@@ -487,6 +492,10 @@ impl SpectrumInfoTab {
         if let Some(name) = clear_bkg {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::ClearSpectrumBackground { name });
+        }
+        if let Some(name) = edit_spec {
+            self.gui_actions
+                .push(luracs_egui_kit::GuiAction::OpenSpectrumEdit(name));
         }
         if let Some(name) = save_spec {
             self.gui_actions

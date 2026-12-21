@@ -247,6 +247,11 @@ fn dispatch_command_id(
                 gui.focus_or_open_panel(PanelId::Snip);
             }
         }
+        "tools.spectrum_edit.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SpectrumEdit);
+            }
+        }
         // Tools
         "tools.calc_roi.add" => {
             if let Some((gui, _, _)) = target
@@ -338,6 +343,11 @@ fn dispatch_command_id(
         "panel.snip.focus" => {
             if let Some((gui, _, _)) = target {
                 gui.focus_or_open_panel(PanelId::Snip);
+            }
+        }
+        "panel.spectrum_edit.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::SpectrumEdit);
             }
         }
         "panel.real_time.focus" => {
@@ -581,6 +591,10 @@ impl Gui {
                 GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
                 GuiAction::OpenImportBackgroundDialog(target_name) => {
                     self.open_import_background_dialog(ctx, core, target_name);
+                }
+                GuiAction::OpenSpectrumEdit(spectrum_name) => {
+                    self.spectrum_edit_window.open_for_spectrum(spectrum_name);
+                    self.focus_or_open_panel(PanelId::SpectrumEdit);
                 }
                 GuiAction::OpenDataLibrary(None) => {
                     self.focus_or_open_panel(PanelId::DataLibrary);

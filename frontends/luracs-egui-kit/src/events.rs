@@ -64,6 +64,8 @@ pub enum GuiAction {
     OpenImportDialog,
     /// Opens the OS file picker to import a background spectrum file for a target spectrum.
     OpenImportBackgroundDialog(String),
+    /// Opens the dockable Spectrum Edit panel targeting a specific loaded spectrum.
+    OpenSpectrumEdit(String),
     /// Focuses or opens the Data Library panel, optionally activating a specific tab.
     OpenDataLibrary(Option<DataLibraryTab>),
     /// Opens the Connections Hub on the USB tab.

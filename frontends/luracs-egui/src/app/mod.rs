@@ -47,6 +47,7 @@ use crate::gui::{
     PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialDetectorWindow,
     SerialGpsWindow,
     SettingsDialog, SnipWindow, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen,
+    SpectrumEditWindow,
     SpectrumInfoTab,
     SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_file_dialog,
     build_pick_files_dialog, render_modals_in_stack,
@@ -203,6 +204,8 @@ pub struct Gui {
     pub peak_features_window: PeakFeaturesWindow,
     /// Dockable SNIP / Adaptive SNIP continuum estimation tool panel.
     pub snip_window: SnipWindow,
+    /// Dockable Spectrum Edit tool panel.
+    pub spectrum_edit_window: SpectrumEditWindow,
 
     /// Whether the Real-Time Values chart overlays running mean lines.
     pub view_realtime_avg_line: bool,
@@ -741,6 +744,7 @@ impl Gui {
             deconvolution_window: DeconvolutionWindow::new(),
             peak_features_window: PeakFeaturesWindow::new(),
             snip_window,
+            spectrum_edit_window: SpectrumEditWindow::new(),
 
             view_realtime_avg_line: false,
             view_spectrogram_rois_compact: false,
@@ -771,6 +775,7 @@ impl Gui {
         out.extend(self.efficiency_window.gui_actions.drain());
         out.extend(self.deconvolution_window.gui_actions.drain());
         out.extend(self.snip_window.gui_actions.drain());
+        out.extend(self.spectrum_edit_window.gui_actions.drain());
         out.extend(self.data_library.gui_actions.drain());
         out.extend(self.settings_dialog.gui_actions.drain());
         out.extend(self.console_tab.gui_actions.drain());
@@ -1193,6 +1198,7 @@ impl Gui {
                     deconvolution_window: &mut self.deconvolution_window,
                     peak_features_window: &mut self.peak_features_window,
                     snip_window: &mut self.snip_window,
+                    spectrum_edit_window: &mut self.spectrum_edit_window,
                     spectrogram_data: &self.spectrogram_data,
                     view_realtime_avg_line: self.view_realtime_avg_line,
                     view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,

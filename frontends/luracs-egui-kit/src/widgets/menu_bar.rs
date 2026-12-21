@@ -331,7 +331,10 @@ fn build_gamma_tools_menu(state: &MenuBarViewState) -> Menu {
 fn build_tools_menu(state: &MenuBarViewState) -> Menu {
     Menu::new(
         "Tools",
-        vec![command_item("tools.calc_roi.add", None, state).into()],
+        vec![
+            command_item("tools.spectrum_edit.open", None, state).into(),
+            command_item("tools.calc_roi.add", None, state).into(),
+        ],
     )
 }
 

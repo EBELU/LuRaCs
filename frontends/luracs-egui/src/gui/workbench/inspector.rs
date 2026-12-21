@@ -16,7 +16,6 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Segmented, SegmentedLayout};
 use craft_ui_widgets::display::{Badge, Divider, Shade, Text};
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
-use craft_ui_widgets::text::TextField;
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::settings::SharedSettingsExt;
@@ -136,49 +135,6 @@ fn kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
     Text::new(label.to_owned()).shade(Shade::Muted).show(ui);
     ui.add(egui::Label::new(value).wrap());
     ui.end_row();
-}
-
-/// Formats polynomial calibration coefficients (stored highest-degree first) into
-/// ascending `a0 = ...`, `a1 = ...`, `a2 = ...` lines.
-fn format_calibration_lines(coeffs: Option<&[f64]>) -> String {
-    let Some(coeffs) = coeffs else {
-        return String::new();
-    };
-    coeffs
-        .iter()
-        .rev()
-        .enumerate()
-        .map(|(power, val)| format!("a{power} = {val:.7}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Parses ascending `a0 = ...` / `a1 = ...` / `a2 = ...` (or bare numeric lines)
-/// into highest-degree-first polynomial coefficients for [`AppCommand::CalibrateSpectrum`].
-fn parse_calibration_lines(text: &str) -> Result<Vec<f64>, String> {
-    let mut ascending: Vec<f64> = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let val_str = line
-            .split_once('=')
-            .map_or(line, |(_, rhs)| rhs)
-            .trim();
-        let val = val_str
-            .parse::<f64>()
-            .map_err(|_| format!("Invalid coefficient: {val_str:?}"))?;
-        if !val.is_finite() {
-            return Err("Coefficients must be finite numbers".to_owned());
-        }
-        ascending.push(val);
-    }
-    if ascending.len() < 2 {
-        return Err("Enter at least a0 and a1 (2 coefficients)".to_owned());
-    }
-    ascending.reverse();
-    Ok(ascending)
 }
 
 fn render_detector_inspector(
@@ -910,10 +866,6 @@ fn render_spectrum_inspector(
         "Uncalibrated".to_owned()
     };
 
-    let cal_coeffs = spec.calibration_coefficients.clone();
-    let spec_remark = spec.remark.clone();
-    let spec_channels = spec.channels;
-    let has_background = spec.background.is_some();
     let background_label = spec.background.as_ref().map_or_else(
         || "None".to_owned(),
         |b| {
@@ -924,53 +876,6 @@ fn render_spectrum_inspector(
                 .to_owned()
         },
     );
-    let current_instrument_key = spec
-        .instrument
-        .as_ref()
-        .map(|i| i.name.clone())
-        .or_else(|| spec.instrument_model.clone());
-    let loaded_bkg_candidates: Vec<String> = {
-        let mut list: Vec<String> = ctx
-            .core
-            .spectrum_manager()
-            .spectrum_registry
-            .iter()
-            .filter(|(k, s)| {
-                k.as_str() != name && s.channels == spec_channels && s.foreground.is_some()
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        list.sort();
-        list
-    };
-    let library_bkg_candidates: Vec<(String, std::path::PathBuf)> = {
-        let mut list: Vec<(String, std::path::PathBuf)> = ctx
-            .core
-            .io_manager()
-            .file_index
-            .spectrum
-            .paths()
-            .filter_map(|p| {
-                let stem = p.file_stem()?.to_string_lossy().into_owned();
-                Some((stem, p.clone()))
-            })
-            .collect();
-        list.sort_by(|a, b| a.0.cmp(&b.0));
-        list
-    };
-    let mut library_instruments = ctx
-        .core
-        .io_manager()
-        .unique_instrument_library
-        .get_instrument_names();
-    library_instruments.sort();
-    let all_spectrum_names: Vec<String> = ctx
-        .core
-        .spectrum_manager()
-        .spectrum_registry
-        .keys()
-        .cloned()
-        .collect();
 
     ui.push_id("inspector_spectrum_stack", |ui| {
         render_spectrum_display_section(ui, ctx, actions);
@@ -988,279 +893,22 @@ fn render_spectrum_inspector(
                     kv_row(ui, "Background", &background_label);
                     kv_row(ui, "Calibration", &cal_summary);
                     kv_row(ui, "ROIs", &spec.rois.len().to_string());
-                    if let Some(model) = &spec.instrument_model {
+                    if let Some(model) = spec
+                        .instrument
+                        .as_ref()
+                        .map(|i| i.name.as_str())
+                        .or(spec.instrument_model.as_deref())
+                    {
                         kv_row(ui, "Instrument", model);
                     }
-                });
-
-            ui.add_space(6.0);
-            Divider::horizontal().show(ui);
-            ui.add_space(6.0);
-
-            // Inline Spectrum Name editing (right-to-left keeps Rename button inside panel bounds)
-            let name_draft_id = ui.scope_id().with(("inspector_spec_name", name));
-            let mut name_draft: String = ui
-                .data(|d| d.get_temp::<String>(name_draft_id))
-                .unwrap_or_else(|| name.to_owned());
-            Text::new("Spectrum Name").shade(Shade::Muted).show(ui);
-            let trimmed_name = name_draft.trim().to_owned();
-            let can_rename = !trimmed_name.is_empty()
-                && trimmed_name != name
-                && !all_spectrum_names.iter().any(|k| k == &trimmed_name);
-            let mut do_rename = false;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if Button::new("Rename")
-                    .variant(Variant::SECONDARY)
-                    .enabled(can_rename)
-                    .show(ui)
-                    .clicked()
-                {
-                    do_rename = true;
-                }
-                let name_resp = TextField::new("Spectrum Name", Bind::bound(&mut name_draft))
-                    .sizing(Sizing::FillWidth)
-                    .show(ui);
-                if can_rename
-                    && name_resp.response.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                {
-                    do_rename = true;
-                }
-            });
-            if do_rename {
-                let new_name = name_draft.trim().to_owned();
-                actions.push(GuiAction::Command(Box::new(AppCommand::RenameSpectrum {
-                    current_name: name.to_owned(),
-                    new_name: new_name.clone(),
-                })));
-                actions.push(GuiAction::SetSelection(SelectionContext::Spectrum(new_name)));
-            }
-            ui.data_mut(|d| d.insert_temp(name_draft_id, name_draft));
-
-            ui.add_space(6.0);
-            // Multiline Remark editing
-            let remark_draft_id = ui.scope_id().with(("inspector_spec_remark", name));
-            let remark_synced_id = ui.scope_id().with(("inspector_spec_remark_synced", name));
-            let last_synced: Option<String> = ui.data(|d| d.get_temp(remark_synced_id));
-            let mut remark_draft: String = if last_synced.as_deref() == Some(spec_remark.as_str()) {
-                ui.data(|d| d.get_temp::<String>(remark_draft_id))
-                    .unwrap_or_else(|| spec_remark.clone())
-            } else {
-                ui.data_mut(|d| d.insert_temp(remark_synced_id, spec_remark.clone()));
-                spec_remark.clone()
-            };
-            Text::new("Remark").shade(Shade::Muted).show(ui);
-            ui.add(
-                egui::TextEdit::multiline(&mut remark_draft)
-                    .id_salt(("inspector_remark_multiline", name))
-                    .desired_rows(3)
-                    .desired_width(ui.available_width())
-                    .hint_text("Add remark..."),
-            );
-            let remark_dirty = remark_draft != spec_remark;
-            if remark_dirty
-                && Button::new("Save Remark")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-            {
-                actions.push(GuiAction::Command(Box::new(
-                    AppCommand::SetSpectrumRemark {
-                        name: name.to_owned(),
-                        remark: remark_draft.clone(),
-                    },
-                )));
-                ui.data_mut(|d| d.insert_temp(remark_synced_id, remark_draft.clone()));
-            }
-            ui.data_mut(|d| d.insert_temp(remark_draft_id, remark_draft));
-
-            // Inline editable Calibration coefficients (a0, a1, a2, ... ascending power order)
-            ui.add_space(6.0);
-            let cal_formatted = format_calibration_lines(cal_coeffs.as_deref());
-            let cal_draft_id = ui.scope_id().with(("inspector_cal_draft", name));
-            let cal_synced_id = ui.scope_id().with(("inspector_cal_synced", name));
-            let cal_err_id = ui.scope_id().with(("inspector_cal_err", name));
-            let last_cal_synced: Option<String> = ui.data(|d| d.get_temp(cal_synced_id));
-            let mut cal_draft: String = if last_cal_synced.as_deref() == Some(cal_formatted.as_str())
-            {
-                ui.data(|d| d.get_temp::<String>(cal_draft_id))
-                    .unwrap_or_else(|| cal_formatted.clone())
-            } else {
-                ui.data_mut(|d| {
-                    d.insert_temp(cal_synced_id, cal_formatted.clone());
-                    d.insert_temp(cal_err_id, Option::<String>::None);
-                });
-                cal_formatted.clone()
-            };
-            Text::new("Calibration Coefficients")
-                .shade(Shade::Muted)
-                .show(ui);
-            ui.add(
-                egui::TextEdit::multiline(&mut cal_draft)
-                    .id_salt(("inspector_cal_multiline", name))
-                    .code_editor()
-                    .desired_rows(3)
-                    .desired_width(ui.available_width())
-                    .hint_text("a0 = 0.0\na1 = 1.0"),
-            );
-            let cal_dirty = cal_draft != cal_formatted;
-            if cal_dirty {
-                if Button::new("Apply Calibration")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    match parse_calibration_lines(&cal_draft) {
-                        Ok(coeffs) => {
-                            actions.push(GuiAction::Command(Box::new(
-                                AppCommand::CalibrateSpectrum {
-                                    name: name.to_owned(),
-                                    coefficients: coeffs,
-                                },
-                            )));
-                            ui.data_mut(|d| {
-                                d.insert_temp(cal_err_id, Option::<String>::None);
-                                d.insert_temp(cal_synced_id, cal_draft.clone());
-                            });
-                        }
-                        Err(err) => {
-                            ui.data_mut(|d| d.insert_temp(cal_err_id, Some(err)));
-                        }
+                    if !spec.remark.trim().is_empty() {
+                        kv_row(ui, "Remark", spec.remark.trim());
                     }
-                }
-            }
-            if let Some(err) = ui.data(|d| d.get_temp::<Option<String>>(cal_err_id)).flatten() {
-                Text::new(err).shade(Shade::Muted).show(ui);
-            }
-            ui.data_mut(|d| d.insert_temp(cal_draft_id, cal_draft));
-
-            // Instrument selector (clamped to available width so it never clips)
-            ui.add_space(6.0);
-            Text::new("Instrument").shade(Shade::Muted).show(ui);
-            let mut selected_instr = current_instrument_key.clone();
-            let mut instr_options: Vec<(Option<String>, String)> =
-                vec![(None, "None".to_owned())];
-            for key in &library_instruments {
-                instr_options.push((Some(key.clone()), key.clone()));
-            }
-            if let Some(cur) = &current_instrument_key
-                && !library_instruments.iter().any(|k| k == cur)
-            {
-                instr_options.push((Some(cur.clone()), cur.clone()));
-            }
-            let instr_w = ui.available_width().max(96.0);
-            luracs_egui_kit::widgets::CraftSelect::pairs(
-                "inspector_spectrum_instrument",
-                &mut selected_instr,
-                instr_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
-            )
-            .a11y_label("Spectrum instrument")
-            .width(instr_w)
-            .show(ui);
-            if current_instrument_key.is_some()
-                && Button::new("Clear Instrument")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-            {
-                selected_instr = None;
-            }
-            if selected_instr != current_instrument_key {
-                actions.push(GuiAction::Command(Box::new(
-                    AppCommand::SetSpectrumInstrumentFromLibrary {
-                        spectrum_name: name.to_owned(),
-                        instrument_key: selected_instr,
-                    },
-                )));
-            }
+                });
         });
 
         Section::new("Background").show(ui, |ui, _| {
             ui.push_id("inspector_sec_bkg_continuum", |ui| {
-                if has_background {
-                    Text::new(format!("Attached: {background_label}"))
-                        .shade(Shade::Muted)
-                        .show(ui);
-                    ui.add_space(2.0);
-                }
-
-                // Background source assignment: loaded spectra, Data Library spectra, Import, Clear
-                let full_w = ui.available_width().max(96.0);
-                if !loaded_bkg_candidates.is_empty() {
-                    let mut picked_bkg: Option<String> = None;
-                    let mut bkg_options: Vec<(Option<String>, String)> =
-                        vec![(None, "Attach loaded spectrum...".to_owned())];
-                    for cand in &loaded_bkg_candidates {
-                        bkg_options.push((Some(cand.clone()), cand.clone()));
-                    }
-                    luracs_egui_kit::widgets::CraftSelect::pairs(
-                        "inspector_bkg_select_loaded",
-                        &mut picked_bkg,
-                        bkg_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
-                    )
-                    .a11y_label("Select loaded spectrum as background")
-                    .width(full_w)
-                    .show(ui);
-                    if let Some(source_name) = picked_bkg {
-                        actions.push(GuiAction::Command(Box::new(
-                            AppCommand::SetSpectrumBackgroundFromLoaded {
-                                target_name: name.to_owned(),
-                                source_name,
-                            },
-                        )));
-                    }
-                }
-                if !library_bkg_candidates.is_empty() {
-                    let mut picked_lib: Option<usize> = None;
-                    let mut lib_options: Vec<(Option<usize>, String)> =
-                        vec![(None, "Attach from Data Library...".to_owned())];
-                    for (idx, (stem, _)) in library_bkg_candidates.iter().enumerate() {
-                        lib_options.push((Some(idx), stem.clone()));
-                    }
-                    luracs_egui_kit::widgets::CraftSelect::pairs(
-                        "inspector_bkg_select_library",
-                        &mut picked_lib,
-                        lib_options.iter().map(|(k, l)| (*k, l.as_str())),
-                    )
-                    .a11y_label("Select Data Library spectrum as background")
-                    .width(full_w)
-                    .show(ui);
-                    if let Some(idx) = picked_lib
-                        && let Some((_, path)) = library_bkg_candidates.get(idx)
-                    {
-                        actions.push(GuiAction::Command(Box::new(
-                            AppCommand::ImportSpectrumBackgroundFile {
-                                target_name: name.to_owned(),
-                                path: path.clone(),
-                            },
-                        )));
-                    }
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if Button::new("Import Bkg...")
-                        .variant(Variant::SECONDARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        actions.push(GuiAction::OpenImportBackgroundDialog(name.to_owned()));
-                    }
-                    if Button::new("Clear Bkg")
-                        .variant(Variant::SECONDARY)
-                        .enabled(has_background)
-                        .show(ui)
-                        .clicked()
-                    {
-                        actions.push(GuiAction::Command(Box::new(
-                            AppCommand::ClearSpectrumBackground {
-                                name: name.to_owned(),
-                            },
-                        )));
-                    }
-                });
-                ui.add_space(4.0);
-                Divider::horizontal().show(ui);
-                ui.add_space(4.0);
-
                 let plot_state = match ctx.spectrum_screen.mode {
                     PlotMode::Combined => &mut ctx.spectrum_screen.combined,
                     PlotMode::Tabbed => ctx
@@ -2170,30 +1818,5 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
-    }
-}
-
-#[cfg(test)]
-mod calibration_edit_tests {
-    use super::*;
-
-    #[test]
-    fn calibration_lines_roundtrip_highest_degree_first() {
-        // Highest-degree first: a2*x^2 + a1*x + a0
-        let coeffs = [0.000_370_5, 2.369_497_5, 4.258_308_9];
-        let text = format_calibration_lines(Some(&coeffs));
-        assert!(text.contains("a0 = 4.2583089"));
-        assert!(text.contains("a1 = 2.3694975"));
-        assert!(text.contains("a2 = 0.0003705"));
-
-        let parsed = parse_calibration_lines(&text).expect("valid calibration lines");
-        assert_eq!(parsed.len(), 3);
-        for (a, b) in parsed.iter().zip(coeffs.iter()) {
-            assert!((a - b).abs() < 1e-9);
-        }
-
-        // Rejects fewer than 2 coefficients or invalid text
-        assert!(parse_calibration_lines("a0 = 1.0").is_err());
-        assert!(parse_calibration_lines("a0 = nope\na1 = 1.0").is_err());
     }
 }
