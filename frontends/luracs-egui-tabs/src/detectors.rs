@@ -231,6 +231,11 @@ impl DetectorsTab {
             ord.then_with(|| a.cmp(b))
         });
 
+        if names.is_empty() {
+            crate::render_empty_table(ui, "No detectors connected.");
+            return;
+        }
+
         let mut disconnect_target: Option<String> = None;
         let mut open_settings_for: Option<String> = None;
         let mut newly_selected: Option<String> = None;

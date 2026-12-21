@@ -625,6 +625,10 @@ impl SpectrumRoisTab {
         roi_manager: &luracs_core::RoiManager,
     ) {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
+        if rows.is_empty() {
+            crate::render_empty_table(ui, "No ROIs.");
+            return;
+        }
         sort_roi_rows(&mut rows, &self.sort, self.cps);
 
         let mut selection = roi_manager

@@ -562,6 +562,10 @@ impl SpectrogramRoisTab {
                 },
             )
             .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::None, |ui| {
+                if stats_rows.is_empty() {
+                    crate::render_empty_table(ui, "No spectrogram ROI statistics.");
+                    return;
+                }
                 let source = StatsSource(&stats_rows);
                 let out = Table::<(String, String)>::new(
                     "Spectrogram ROI Statistics",

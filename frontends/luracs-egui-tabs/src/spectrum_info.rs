@@ -211,6 +211,11 @@ impl SpectrumInfoTab {
             }
         }
 
+        if rows.is_empty() {
+            crate::render_empty_table(ui, "No spectra loaded.");
+            return;
+        }
+
         sort_rows(&mut rows, Some(&self.sort), |a, b, col| {
             let ord = match col {
                 c if *c == COL_SPECTRUM => cmp_str_ci(&a.key.name, &b.key.name, SortDir::Asc),

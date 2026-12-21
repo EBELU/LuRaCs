@@ -30,3 +30,11 @@ pub use spectrogram_rois::SpectrogramRoisTab;
 pub use spectrum_info::SpectrumInfoTab;
 pub use spectrum_rois::SpectrumRoisTab;
 pub use system_log::SystemLogTab;
+
+/// Renders a centered muted empty-state message in place of an empty table (hiding column headers).
+pub(crate) fn render_empty_table(ui: &mut eframe::egui::Ui, message: &str) {
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+    ui.centered_and_justified(|ui| {
+        ui.label(eframe::egui::RichText::new(message).color(tokens.colors.text.muted));
+    });
+}

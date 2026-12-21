@@ -146,6 +146,10 @@ fn draw_table(
     ui: &mut egui::Ui,
 ) {
     let mut names: Vec<String> = cps_buffers.keys().cloned().collect();
+    if names.is_empty() {
+        crate::render_empty_table(ui, "No detectors connected.");
+        return;
+    }
     names.sort();
 
     let columns = vec![
