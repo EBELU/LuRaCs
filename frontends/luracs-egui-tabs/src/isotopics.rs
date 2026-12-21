@@ -1309,23 +1309,47 @@ impl IsotopicsTab {
         let is_tabbed_synced = active_tab_spectrum.is_some();
 
         ui.add_space(tokens.size.gap_xs);
-        ui.label("Spectrum");
-        let combo_w = ui.available_width().max(150.0);
-        ui.add_enabled_ui(!is_tabbed_synced, |ui| {
-            luracs_egui_kit::widgets::CraftSelect::pairs(
-                "isotopics_search_spectrum",
-                &mut self.search_spectrum,
-                names
-                    .iter()
-                    .map(|(name, key)| (Some(key.clone()), name.as_str())),
+        let text_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap(
+                selected_name.clone(),
+                egui::FontId::proportional(tokens.typography.body),
+                tokens.colors.text.primary,
             )
-            .a11y_label("Spectrum")
-            .unlisted_label(&selected_name)
-            .width(combo_w)
-            .show(ui);
-        })
-        .response
-        .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
+            .size()
+            .x
+        });
+        let avail_w = ui.available_width();
+        let combo_w = 48.0f32
+            .mul_add(em, text_w)
+            .clamp(120.0 * em, 280.0 * em)
+            .min(avail_w.max(120.0));
+        let mut render_select = |ui: &mut egui::Ui| {
+            ui.add_enabled_ui(!is_tabbed_synced, |ui| {
+                luracs_egui_kit::widgets::CraftSelect::pairs(
+                    "isotopics_search_spectrum",
+                    &mut self.search_spectrum,
+                    names
+                        .iter()
+                        .map(|(name, key)| (Some(key.clone()), name.as_str())),
+                )
+                .a11y_label("Spectrum")
+                .unlisted_label(&selected_name)
+                .width(combo_w)
+                .popup_width(combo_w.max(220.0 * em))
+                .show(ui);
+            })
+            .response
+            .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
+        };
+        if avail_w >= 72.0f32.mul_add(em, combo_w) {
+            ui.horizontal(|ui| {
+                ui.label("Spectrum");
+                render_select(ui);
+            });
+        } else {
+            ui.label("Spectrum");
+            render_select(ui);
+        }
 
         ui.horizontal(|ui| {
             ui.label("Sensitivity (σ)");
@@ -1334,7 +1358,7 @@ impl IsotopicsTab {
                 .range(SENSITIVITY_RANGE)
                 .speed(0.05)
                 .fixed_decimals(1)
-                .width(88.0 * em)
+                .width(58.0 * em)
                 .show(ui)
                 .on_hover_text(
                     "Detection threshold in standard deviations above the local continuum. \

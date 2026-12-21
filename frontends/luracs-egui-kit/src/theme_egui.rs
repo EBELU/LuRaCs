@@ -722,6 +722,8 @@ pub fn luracs_app_sizes() -> Arc<AppSizes> {
         put_comfortable("size.bar.options", 34.0);
         put_comfortable("size.bar.status", 24.0);
         put_comfortable("size.panel_header", 26.0);
+        put_comfortable("size.length.number.md", 68.0);
+        put_comfortable("size.length.number.sm", 56.0);
         put_comfortable("space.pad.regular", 8.0);
         put_comfortable("space.pad.roomy", 12.0);
         put_comfortable("space.pad.control", 6.0);
@@ -741,6 +743,8 @@ pub fn luracs_app_sizes() -> Arc<AppSizes> {
         put_compact("size.bar.options", 30.0);
         put_compact("size.bar.status", 21.0);
         put_compact("size.panel_header", 23.0);
+        put_compact("size.length.number.md", 58.0);
+        put_compact("size.length.number.sm", 48.0);
         put_compact("space.pad.regular", 5.0);
         put_compact("space.pad.roomy", 8.0);
         put_compact("space.pad.control", 4.0);
