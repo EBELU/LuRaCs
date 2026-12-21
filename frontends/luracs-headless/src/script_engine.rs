@@ -21,11 +21,51 @@ use textplots::{Chart, ColorPlot, Shape};
 const MAX_EXEC_DEPTH: usize = 8;
 
 #[derive(ValueEnum, Clone, Copy, Debug)]
-enum CliDeviceKind {
-    #[value(name = "detective_x")]
+enum CliNetworkDeviceKind {
+    #[value(name = "detective_x", alias = "detective-x", alias = "detectivex")]
     DetectiveX,
     #[value(name = "identifinder", alias = "identifinder400")]
     Identifinder,
+    #[value(name = "digibase_e", alias = "digibase-e", alias = "digibasee")]
+    DigiBaseE,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum CliUsbDeviceKind {
+    Auto,
+    Radiacode,
+    #[value(name = "digibase")]
+    DigiBase,
+    #[value(name = "digibase_rh", alias = "digibase-rh")]
+    DigiBaseRh,
+    #[value(name = "digidart")]
+    DigiDart,
+    #[value(name = "detective_x", alias = "detective-x", alias = "detectivex")]
+    DetectiveX,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum CliSerialDeviceKind {
+    #[value(name = "digidart")]
+    DigiDart,
+}
+
+fn parse_u16_hex_or_dec(raw: &str) -> Result<u16, String> {
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .map_or_else(
+            || {
+                trimmed
+                    .parse::<u16>()
+                    .map_err(|e| format!("invalid u16 {raw:?}: {e}"))
+            },
+            |hex| {
+                u16::from_str_radix(hex, 16)
+                    .map_err(|e| format!("invalid hex u16 {raw:?}: {e}"))
+            },
+        )
 }
 
 /// Snapshot of runtime [`AppCore`] identifiers used for tab completion.
@@ -47,11 +87,41 @@ pub struct CompletionSnapshot {
 enum ConnectTarget {
     /// Connect a mock device
     Mock,
-    /// Connect a network device
+    /// Connect a network device (`detective_x`, `identifinder`, `digibase_e`)
     Network {
         addr: String,
-        #[arg(value_enum, default_value_t = CliDeviceKind::DetectiveX)]
-        kind: CliDeviceKind,
+        #[arg(value_enum, default_value_t = CliNetworkDeviceKind::DetectiveX)]
+        kind: CliNetworkDeviceKind,
+        /// Subscribe to embedded detector GPS when supported (Detective X)
+        #[arg(long)]
+        use_gps: bool,
+    },
+    /// Connect a USB device (`auto`, `radiacode`, `digibase`, `digibase_rh`, `digidart`, `detective_x`)
+    Usb {
+        #[arg(value_enum, default_value_t = CliUsbDeviceKind::Auto)]
+        kind: CliUsbDeviceKind,
+        /// USB Vendor ID in hex (`0x0a2d`) or decimal (inferred from kind when omitted)
+        #[arg(long, value_parser = parse_u16_hex_or_dec)]
+        vid: Option<u16>,
+        /// USB Product ID in hex (`0x003f`) or decimal (0 auto-probes known PIDs for the kind)
+        #[arg(long, value_parser = parse_u16_hex_or_dec)]
+        pid: Option<u16>,
+        /// Optional USB serial string
+        #[arg(long)]
+        serial: Option<String>,
+        /// Subscribe to embedded detector GPS when supported (Detective X)
+        #[arg(long)]
+        use_gps: bool,
+    },
+    /// Connect an RS-232 serial detector (e.g. ORTEC digiDART)
+    Serial {
+        /// Serial port path (e.g. `/dev/ttyUSB0` or `COM3`)
+        port: String,
+        #[arg(value_enum, default_value_t = CliSerialDeviceKind::DigiDart)]
+        kind: CliSerialDeviceKind,
+        /// Serial baud rate (default: 38400)
+        #[arg(long, default_value_t = luracs_clients::devices::digidart::DEFAULT_SERIAL_BAUD_RATE)]
+        baud: u32,
     },
 }
 
@@ -232,6 +302,8 @@ enum RoiCmd {
 enum ScanTarget {
     /// Scan USB for connected devices
     Usb,
+    /// Scan OS serial ports
+    Serial,
 }
 
 /// Execution environment for [`ScriptEngine`].
@@ -323,8 +395,21 @@ fn dynamic_candidates(
         (["roi", "cps"], 0) => vec!["on".into(), "off".into()],
         (["device", "disconnect"], 0) => snapshot.devices.clone(),
         (["device", "connect", "network"], 1) => {
-            vec!["detective_x".into(), "identifinder".into()]
+            vec![
+                "detective_x".into(),
+                "identifinder".into(),
+                "digibase_e".into(),
+            ]
         }
+        (["device", "connect", "usb"], 0) => vec![
+            "auto".into(),
+            "radiacode".into(),
+            "digibase".into(),
+            "digibase_rh".into(),
+            "digidart".into(),
+            "detective_x".into(),
+        ],
+        (["device", "connect", "serial"], 1) => vec!["digidart".into()],
         (["spectrogram", "pause" | "resume" | "close"], 0) => snapshot.spectrograms.clone(),
         (["spectrogram", "start"], 1) => snapshot.devices.clone(),
         (["index"], 0) => vec!["all".into()],
@@ -363,12 +448,23 @@ fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
             } else {
                 for dev in found {
                     out.line(format!(
-                        "{:04x}:{:04x} (bus {}, addr {})",
-                        dev.vendor_id, dev.product_id, dev.bus_id, dev.device_address
+                        "{:04x}:{:04x} {} (bus {}, addr {})",
+                        dev.vendor_id, dev.product_id, dev.product, dev.bus_id, dev.device_address
                     ));
                 }
             }
         }
+        DeviceCmd::Scan {
+            target: ScanTarget::Serial,
+        } => match luracs_clients::serial_scan::try_scan_serial_ports() {
+            Ok(ports) if ports.is_empty() => out.line("(no serial ports found)"),
+            Ok(ports) => {
+                for p in ports {
+                    out.line(format!("{} ({})", p.port_name, p.description));
+                }
+            }
+            Err(err) => out.line(format!("Serial scan failed: {err}")),
+        },
         DeviceCmd::Connect { target } => match target {
             ConnectTarget::Mock => {
                 out.commands.push(AppCommand::ConnectDevice {
@@ -379,18 +475,104 @@ fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
                 });
                 out.line("Connecting mock device…");
             }
-            ConnectTarget::Network { addr, kind } => {
-                let kind = match kind {
-                    CliDeviceKind::DetectiveX => DeviceKind::DetectiveX,
-                    CliDeviceKind::Identifinder => DeviceKind::Identifinder400,
+            ConnectTarget::Network {
+                addr,
+                kind,
+                use_gps,
+            } => {
+                let (device_kind, effective_gps) = match kind {
+                    CliNetworkDeviceKind::DetectiveX => (DeviceKind::DetectiveX, use_gps),
+                    CliNetworkDeviceKind::Identifinder => (DeviceKind::Identifinder400, false),
+                    CliNetworkDeviceKind::DigiBaseE => (DeviceKind::DigiBase, false),
                 };
                 out.commands.push(AppCommand::ConnectDevice {
                     address: DeviceAddress::from_network_str(&addr),
-                    kind,
+                    kind: device_kind,
                     connection: ConnectionType::Network,
-                    use_gps: false,
+                    use_gps: effective_gps,
                 });
                 out.line(format!("Connecting network device at {addr}…"));
+            }
+            ConnectTarget::Usb {
+                kind,
+                vid,
+                pid,
+                serial,
+                use_gps,
+            } => {
+                let resolved = match kind {
+                    CliUsbDeviceKind::Auto => {
+                        if let (Some(v), Some(p)) = (vid, pid) {
+                            luracs_clients::usb_scan::identify_usb_device(v, p, "").map(|k| (k, v, p))
+                        } else {
+                            luracs_clients::scan_usb_devices()
+                                .into_iter()
+                                .find_map(|d| {
+                                    d.detected_kind.map(|k| (k, d.vendor_id, d.product_id))
+                                })
+                        }
+                    }
+                    CliUsbDeviceKind::Radiacode => Some((
+                        DeviceKind::Radiacode,
+                        vid.unwrap_or(luracs_clients::devices::radiacode::VENDOR_ID),
+                        pid.unwrap_or(luracs_clients::devices::radiacode::PRODUCT_ID),
+                    )),
+                    CliUsbDeviceKind::DigiBase => Some((
+                        DeviceKind::DigiBase,
+                        vid.unwrap_or(luracs_clients::devices::digibase::VENDOR_ID),
+                        pid.unwrap_or(luracs_clients::devices::digibase::PRODUCT_ID_STD),
+                    )),
+                    CliUsbDeviceKind::DigiBaseRh => Some((
+                        DeviceKind::DigiBase,
+                        vid.unwrap_or(luracs_clients::devices::digibase::VENDOR_ID),
+                        pid.unwrap_or(luracs_clients::devices::digibase::PRODUCT_ID_RH),
+                    )),
+                    CliUsbDeviceKind::DigiDart => Some((
+                        DeviceKind::DigiDart,
+                        vid.unwrap_or(luracs_clients::devices::digidart::VENDOR_ID),
+                        pid.unwrap_or(0),
+                    )),
+                    CliUsbDeviceKind::DetectiveX => Some((
+                        DeviceKind::DetectiveX,
+                        vid.unwrap_or(luracs_clients::devices::detective_x::VENDOR_ID),
+                        pid.unwrap_or(0),
+                    )),
+                };
+                if let Some((device_kind, vendor_id, product_id)) = resolved {
+                    let effective_gps = use_gps && device_kind == DeviceKind::DetectiveX;
+                    out.commands.push(AppCommand::ConnectDevice {
+                        address: DeviceAddress::Usb {
+                            vendor_id,
+                            product_id,
+                            serial,
+                        },
+                        kind: device_kind.clone(),
+                        connection: ConnectionType::Usb,
+                        use_gps: effective_gps,
+                    });
+                    out.line(format!(
+                        "Connecting USB {device_kind} ({vendor_id:04x}:{product_id:04x})…"
+                    ));
+                } else {
+                    out.line(
+                        "No supported USB detector found. Specify a kind (e.g. `device connect usb detective_x`) or `--vid` and `--pid`.",
+                    );
+                }
+            }
+            ConnectTarget::Serial { port, kind, baud } => {
+                let device_kind = match kind {
+                    CliSerialDeviceKind::DigiDart => DeviceKind::DigiDart,
+                };
+                out.commands.push(AppCommand::ConnectDevice {
+                    address: DeviceAddress::Serial {
+                        port: port.clone(),
+                        baud_rate: baud,
+                    },
+                    kind: device_kind,
+                    connection: ConnectionType::Serial,
+                    use_gps: false,
+                });
+                out.line(format!("Connecting serial detector on {port} @ {baud}…"));
             }
         },
         DeviceCmd::Disconnect {
@@ -1492,6 +1674,60 @@ mod tests {
             engine.eval("gps mock", &core).commands.as_slice(),
             [AppCommand::ConnectMockGps]
         ));
+
+        // New ORTEC transports: USB Detective X, Network digiBase-E, Serial digiDART
+        let usb_det = engine.eval("device connect usb detective_x --pid 0x003f --serial DX1", &core);
+        assert!(matches!(
+            usb_det.commands.as_slice(),
+            [AppCommand::ConnectDevice {
+                address: DeviceAddress::Usb {
+                    vendor_id: 0x0A2D,
+                    product_id: 0x003F,
+                    serial: Some(s),
+                },
+                kind: DeviceKind::DetectiveX,
+                connection: ConnectionType::Usb,
+                use_gps: false,
+            }] if s == "DX1"
+        ));
+
+        let net_dbe = engine.eval("device connect network 192.168.1.42:41598 digibase_e --use-gps", &core);
+        assert!(matches!(
+            net_dbe.commands.as_slice(),
+            [AppCommand::ConnectDevice {
+                address: DeviceAddress::Network { host, port: 41598 },
+                kind: DeviceKind::DigiBase,
+                connection: ConnectionType::Network,
+                use_gps: false,
+            }] if host == "192.168.1.42"
+        ));
+
+        let ser_dart = engine.eval("device connect serial /dev/ttyUSB0", &core);
+        assert!(matches!(
+            ser_dart.commands.as_slice(),
+            [AppCommand::ConnectDevice {
+                address: DeviceAddress::Serial { port, baud_rate: 38_400 },
+                kind: DeviceKind::DigiDart,
+                connection: ConnectionType::Serial,
+                use_gps: false,
+            }] if port == "/dev/ttyUSB0"
+        ));
+
+        assert!(
+            engine
+                .complete("device connect network 10.0.0.1 d", &core)
+                .contains(&"device connect network 10.0.0.1 digibase_e".into())
+        );
+        assert!(
+            engine
+                .complete("device connect usb d", &core)
+                .contains(&"device connect usb detective_x".into())
+        );
+        assert!(
+            engine
+                .complete("device connect serial /dev/ttyUSB0 d", &core)
+                .contains(&"device connect serial /dev/ttyUSB0 digidart".into())
+        );
         assert!(matches!(
             engine
                 .eval("spectrogram start sg0 dev0 2.0 1", &core)

@@ -655,104 +655,112 @@ fn audit_ui_crowding_across_workbench_and_tools() {
         );
     }
 
-    // 2. Secondary tool windows at default sizes
+    // 2. Secondary tool windows at default sizes (boxed to avoid stacking four debug EguiApps)
     {
         let tmp = TempDirGuard::new("tools");
-        let app = make_seeded_app(tmp.path());
-        let size = egui::vec2(1020.0, 680.0);
+        let empty = HashMap::new();
 
         // Efficiency
-        let win = EfficiencyWindow::new(None);
-        let mut harness = Harness::builder()
-            .with_context_setup(luracs_egui::app::install_craft_runtime)
-            .with_size(size)
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, a): &mut (EfficiencyWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render_contents(
-                        ui,
-                        a.core.spectrum_manager(),
-                        a.core.io_manager(),
-                        true,
-                    );
-                },
-                (win, app),
-            );
-        harness.run();
-        let mut widgets = Vec::new();
-        let empty = HashMap::new();
-        collect_widgets(harness.root(), &empty, "EfficiencyWindow", None, &[], &mut widgets);
-        analyze_widgets(&widgets, &empty, "Efficiency@1020x680", &mut findings);
+        {
+            let app = Box::new(make_seeded_app(tmp.path()));
+            let size = egui::vec2(1020.0, 680.0);
+            let win = EfficiencyWindow::new(None);
+            let mut harness = Harness::builder()
+                .with_context_setup(luracs_egui::app::install_craft_runtime)
+                .with_size(size)
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (w, a): &mut (EfficiencyWindow, Box<EguiApp>)| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        w.render_contents(
+                            ui,
+                            a.core.spectrum_manager(),
+                            a.core.io_manager(),
+                            true,
+                        );
+                    },
+                    (win, app),
+                );
+            harness.run();
+            let mut widgets = Vec::new();
+            collect_widgets(harness.root(), &empty, "EfficiencyWindow", None, &[], &mut widgets);
+            analyze_widgets(&widgets, &empty, "Efficiency@1020x680", &mut findings);
+        }
 
         // Resolution
-        let app2 = make_seeded_app(tmp.path());
-        let win2 = ResolutionWindow::new(None);
-        let mut harness2 = Harness::builder()
-            .with_context_setup(luracs_egui::app::install_craft_runtime)
-            .with_size(egui::vec2(860.0, 620.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, a): &mut (ResolutionWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render_contents(ui, a.core.spectrum_manager(), a.core.io_manager(), true);
-                },
-                (win2, app2),
-            );
-        harness2.run();
-        let mut widgets2 = Vec::new();
-        collect_widgets(harness2.root(), &empty, "ResolutionWindow", None, &[], &mut widgets2);
-        analyze_widgets(&widgets2, &empty, "Resolution@860x620", &mut findings);
+        {
+            let app2 = Box::new(make_seeded_app(tmp.path()));
+            let win2 = ResolutionWindow::new(None);
+            let mut harness2 = Harness::builder()
+                .with_context_setup(luracs_egui::app::install_craft_runtime)
+                .with_size(egui::vec2(860.0, 620.0))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (w, a): &mut (ResolutionWindow, Box<EguiApp>)| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        w.render_contents(ui, a.core.spectrum_manager(), a.core.io_manager(), true);
+                    },
+                    (win2, app2),
+                );
+            harness2.run();
+            let mut widgets2 = Vec::new();
+            collect_widgets(harness2.root(), &empty, "ResolutionWindow", None, &[], &mut widgets2);
+            analyze_widgets(&widgets2, &empty, "Resolution@860x620", &mut findings);
+        }
 
         // Calibration
-        let app3 = make_seeded_app(tmp.path());
-        let win3 = CalibrationWindow::new(None);
-        let mut harness3 = Harness::builder()
-            .with_context_setup(luracs_egui::app::install_craft_runtime)
-            .with_size(egui::vec2(900.0, 640.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (w, a): &mut (CalibrationWindow, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    w.render_contents(ui, a.core.spectrum_manager(), a.core.io_manager(), true);
-                },
-                (win3, app3),
-            );
-        harness3.run();
-        let mut widgets3 = Vec::new();
-        collect_widgets(harness3.root(), &empty, "CalibrationWindow", None, &[], &mut widgets3);
-        analyze_widgets(&widgets3, &empty, "Calibration@900x640", &mut findings);
+        {
+            let app3 = Box::new(make_seeded_app(tmp.path()));
+            let win3 = CalibrationWindow::new(None);
+            let mut harness3 = Harness::builder()
+                .with_context_setup(luracs_egui::app::install_craft_runtime)
+                .with_size(egui::vec2(900.0, 640.0))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (w, a): &mut (CalibrationWindow, Box<EguiApp>)| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        w.render_contents(ui, a.core.spectrum_manager(), a.core.io_manager(), true);
+                    },
+                    (win3, app3),
+                );
+            harness3.run();
+            let mut widgets3 = Vec::new();
+            collect_widgets(harness3.root(), &empty, "CalibrationWindow", None, &[], &mut widgets3);
+            analyze_widgets(&widgets3, &empty, "Calibration@900x640", &mut findings);
+        }
 
         // Settings
-        let app4 = make_seeded_app(tmp.path());
-        let mut dlg = SettingsDialog::new();
-        dlg.open_with(&app4.core.settings.read_settings());
-        let mut harness4 = Harness::builder()
-            .with_context_setup(luracs_egui::app::install_craft_runtime)
-            .with_size(egui::vec2(900.0, 680.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, (d, a): &mut (SettingsDialog, EguiApp)| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let mut modals = Vec::new();
-                    d.render(
-                        ui,
-                        &a.core.settings,
-                        a.core.theme_manager().expect("theme manager"),
-                        a.core.run_manager(),
-                        &mut modals,
-                    );
-                },
-                (dlg, app4),
-            );
-        harness4.run();
-        let mut widgets4 = Vec::new();
-        collect_widgets(harness4.root(), &empty, "SettingsDialog", None, &[], &mut widgets4);
-        analyze_widgets(&widgets4, &empty, "Settings@900x680", &mut findings);
+        {
+            let app4 = Box::new(make_seeded_app(tmp.path()));
+            let mut dlg = SettingsDialog::new();
+            dlg.open_with(&app4.core.settings.read_settings());
+            let mut harness4 = Harness::builder()
+                .with_context_setup(luracs_egui::app::install_craft_runtime)
+                .with_size(egui::vec2(900.0, 680.0))
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (d, a): &mut (SettingsDialog, Box<EguiApp>)| {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                        let mut modals = Vec::new();
+                        d.render(
+                            ui,
+                            &a.core.settings,
+                            a.core.theme_manager().expect("theme manager"),
+                            a.core.run_manager(),
+                            &mut modals,
+                        );
+                    },
+                    (dlg, app4),
+                );
+            harness4.run();
+            let mut widgets4 = Vec::new();
+            collect_widgets(harness4.root(), &empty, "SettingsDialog", None, &[], &mut widgets4);
+            analyze_widgets(&widgets4, &empty, "Settings@900x680", &mut findings);
+        }
     }
 
     // Aggregate summary by (scene, panel, metric)

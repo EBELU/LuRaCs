@@ -44,7 +44,8 @@ use crate::gui::{
     DataLibraryWindow, DeconvolutionWindow, DetectorsTab, DocumentationWindow, DriverLibraryDialog,
     EfficiencyWindow, GuiAction, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
     MenuBarViewState, MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkWindow,
-    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
+    PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialDetectorWindow,
+    SerialGpsWindow,
     SettingsDialog, SnipWindow, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen,
     SpectrumInfoTab,
     SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_file_dialog,
@@ -123,7 +124,7 @@ pub struct Gui {
     pub command_palette: CommandPaletteState,
     /// Active keyboard shortcut bindings resolved from defaults plus user overrides.
     pub keymap: luracs_core::Keymap,
-    /// State for the unified 5-tab Connections Hub overlay (USB, BLE, Network, Serial GPS, Drivers).
+    /// State for the unified 6-tab Connections Hub overlay (USB, BLE, Network, Serial, Serial GPS, Drivers).
     pub connections_hub: ConnectionsHubState,
     /// Names of connected detectors currently believed to be actively acquiring data.
     pub acquiring_devices: HashSet<String>,
@@ -182,6 +183,8 @@ pub struct Gui {
     pub usb_window: UsbWindow,
     /// Network/TCP detector connector (hosted in the Connections Hub).
     pub network_window: NetworkWindow,
+    /// RS-232 serial detector port scanner and connector (hosted in the Connections Hub).
+    pub serial_detector_window: SerialDetectorWindow,
     /// Serial GPS port scanner and connector (hosted in the Connections Hub).
     pub serial_gps_window: SerialGpsWindow,
     /// Floating documentation viewer dialog.
@@ -728,6 +731,7 @@ impl Gui {
             bluetooth_window: BluetoothWindow::new(),
             usb_window: UsbWindow::new(),
             network_window: NetworkWindow::new(),
+            serial_detector_window: SerialDetectorWindow::new(),
             serial_gps_window: SerialGpsWindow::new(),
             documentation_dialog: DocumentationWindow::new(),
             bibliography_dialog: BibliographyWindow::new(),
@@ -914,6 +918,9 @@ impl Gui {
                     .last_network_ip
                     .clone();
                 self.network_window.init_last_ip(&last_ip);
+            }
+            ConnectionTab::Serial => {
+                self.serial_detector_window.refresh_ports();
             }
             ConnectionTab::SerialGps => {
                 self.serial_gps_window.refresh_ports();
@@ -1357,6 +1364,7 @@ impl Gui {
                 usb: &mut self.usb_window,
                 ble: &mut self.bluetooth_window,
                 network: &mut self.network_window,
+                serial_detector: &mut self.serial_detector_window,
                 serial_gps: &mut self.serial_gps_window,
                 drivers: &mut self.driver_dialog,
                 runtime_handle: &handle,

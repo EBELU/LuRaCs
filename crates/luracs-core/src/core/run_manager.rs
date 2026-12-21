@@ -5,6 +5,7 @@
 //! to drain coalesced [`RunManagerEvent`]s and update rolling rate buffers.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -67,6 +68,7 @@ pub struct RunManager {
     has_gps: bool,
     gps: Option<Gps>,
     gps_port: Option<String>,
+    ortec_rbf_dir: Option<PathBuf>,
 
     // Dropped last so async handles (such as GPS `SerialStream`) deregister before runtime shutdown.
     _runtime: tokio::runtime::Runtime,
@@ -547,7 +549,24 @@ impl RunManager {
             update_loop_delay: settings.scanning.update_loop_delay_s,
             spectrum_update_delay: settings.scanning.spectrum_update_delay_s,
         };
-        Self::new(settings.real_time.values_buffer_length, poll_config)
+        let mut rm = Self::new(settings.real_time.values_buffer_length, poll_config)?;
+        rm.ortec_rbf_dir = settings
+            .scanning
+            .ortec_rbf_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        Ok(rm)
+    }
+    /// Returns the configured ORTEC `digiBASE` `.rbf` FPGA firmware directory, if any.
+    #[must_use]
+    pub fn ortec_rbf_dir(&self) -> Option<&Path> {
+        self.ortec_rbf_dir.as_deref()
+    }
+    /// Sets the optional ORTEC `digiBASE` `.rbf` FPGA firmware directory used for USB connects.
+    pub fn set_ortec_rbf_dir(&mut self, dir: Option<PathBuf>) {
+        self.ortec_rbf_dir = dir;
     }
     /// Returns a cloned [`DeviceInfo`] for the connected device `name`, if present.
     pub fn get_device(&self, name: &str) -> Option<DeviceInfo> {
@@ -573,13 +592,14 @@ impl RunManager {
                 connection,
                 use_gps,
             } => {
+                let fpga_dir = self.ortec_rbf_dir.clone();
                 drop(self.add_device_with_options(
                     address.clone(),
                     kind.clone(),
                     *connection,
                     ConnectOptions {
                         use_gps: *use_gps,
-                        fpga_dir: None,
+                        fpga_dir,
                     },
                 ));
             }
@@ -892,6 +912,7 @@ impl RunManager {
             has_gps: false,
             gps: None,
             gps_port: None,
+            ortec_rbf_dir: None,
             _runtime: runtime,
         })
     }
@@ -1989,6 +2010,37 @@ mod tests {
             "zero-channel dosimeter must not emit DeviceSpectrumRemovalRequested: {evs:?}"
         );
         rm.shutdown();
+    }
+
+    #[test]
+    fn run_manager_from_settings_reads_and_trims_ortec_rbf_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_rm_rbf_dir_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = crate::settings::Paths::with_overrides(
+            crate::settings::PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let mut settings = Settings::with_paths(paths);
+        settings.scanning.ortec_rbf_dir = Some("  /opt/ortec/rbf  ".into());
+
+        let mut rm = RunManager::from_settings(&settings).unwrap();
+        assert_eq!(rm.ortec_rbf_dir(), Some(Path::new("/opt/ortec/rbf")));
+        rm.set_ortec_rbf_dir(None);
+        assert_eq!(rm.ortec_rbf_dir(), None);
+        rm.shutdown();
+
+        settings.scanning.ortec_rbf_dir = Some("   ".into());
+        let mut rm_blank = RunManager::from_settings(&settings).unwrap();
+        assert_eq!(rm_blank.ortec_rbf_dir(), None);
+        rm_blank.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     impl TestDriver {

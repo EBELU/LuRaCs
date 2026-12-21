@@ -13,7 +13,7 @@ use tauri_plugin_luracs_android::{
 use crate::dto::{
     ConnectBleRequestDto, ConnectNetworkRequestDto, ConnectUsbRequestDto, DeviceCommandRequestDto,
     DeviceSettingDescriptorDto, DeviceSettingFeedbackDto, DeviceSettingKindDto,
-    DeviceSettingValueDto, DeviceSettingsSnapshotDto,
+    DeviceSettingValueDto, DeviceSettingsSnapshotDto, DiscoveredDigiBaseEDto,
 };
 use crate::state::MobileState;
 
@@ -119,6 +119,9 @@ fn parse_usb_kind(raw: Option<&str>) -> Result<UsbDeviceKind, String> {
             Ok(UsbDeviceKind::DigiBaseRh)
         }
         Some("digidart") => Ok(UsbDeviceKind::DigiDart),
+        Some("detectivex") | Some("detective_x") | Some("detective-x") | Some("detective x") => {
+            Ok(UsbDeviceKind::DetectiveX)
+        }
         Some(other) => Err(format!("unknown USB detector kind: {other}")),
     }
 }
@@ -131,8 +134,46 @@ fn parse_network_kind(raw: Option<&str>) -> Result<NetworkDeviceKind, String> {
         | Some("identifinder_400")
         | Some("identifinder r400")
         | Some("identifinder") => Ok(NetworkDeviceKind::Identifinder400),
+        Some("digibasee") | Some("digibase-e") | Some("digibase_e") | Some("digibase e") => {
+            Ok(NetworkDeviceKind::DigiBaseE)
+        }
         Some(other) => Err(format!("unknown network detector kind: {other}")),
     }
+}
+
+/// Broadcasts a UDP discovery probe on the local network for Ethernet `digiBASE-E` units.
+///
+/// # Errors
+///
+/// Returns an error message if UDP socket discovery fails.
+#[tauri::command]
+pub async fn discover_digibase_e(
+    timeout_ms: Option<u64>,
+) -> Result<Vec<DiscoveredDigiBaseEDto>, String> {
+    let timeout =
+        std::time::Duration::from_millis(timeout_ms.unwrap_or(2000).clamp(200, 15_000));
+    let found = luracs_clients::devices::digibase::discover_ethernet(timeout)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(found
+        .into_iter()
+        .map(|d| {
+            let ip = d.addr.to_string();
+            let address = if d.addr.is_ipv6() {
+                format!("[{ip}]:{}", d.tcp_port)
+            } else {
+                format!("{ip}:{}", d.tcp_port)
+            };
+            let mac_address = d.mac_string();
+            DiscoveredDigiBaseEDto {
+                ip,
+                tcp_port: d.tcp_port,
+                address,
+                name: d.name,
+                mac_address,
+            }
+        })
+        .collect())
 }
 
 /// Connects a Bluetooth Low Energy radiation detector through `AppCore`.
@@ -564,4 +605,22 @@ pub fn set_device_setting(
         name: device,
         command: DeviceCommand::SetSetting { id, value: mapped },
     }])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_usb_and_network_kinds_support_new_ortec_transports() {
+        for raw in ["detectivex", "detective_x", "detective-x", "Detective X"] {
+            assert_eq!(parse_usb_kind(Some(raw)), Ok(UsbDeviceKind::DetectiveX));
+        }
+        for raw in ["digibasee", "digibase-e", "digibase_e", "digiBase E"] {
+            assert_eq!(
+                parse_network_kind(Some(raw)),
+                Ok(NetworkDeviceKind::DigiBaseE)
+            );
+        }
+    }
 }

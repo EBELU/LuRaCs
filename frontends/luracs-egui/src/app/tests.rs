@@ -108,6 +108,7 @@ fn command_palette_shortcut_and_connections_hub_routing() {
         ("devices.usb.open", ConnectionTab::Usb),
         ("devices.ble.open", ConnectionTab::Ble),
         ("devices.network.open", ConnectionTab::Network),
+        ("devices.serial.open", ConnectionTab::Serial),
         ("devices.serial_gps.open", ConnectionTab::SerialGps),
         ("file.drivers.open", ConnectionTab::Drivers),
     ] {
@@ -238,7 +239,7 @@ fn command_palette_shortcut_and_connections_hub_routing() {
 fn execute_command_id_handles_all_67_registry_commands_and_view_toggles() {
     use luracs_core::command_registry::CommandRegistry;
 
-    assert_eq!(CommandRegistry::all().len(), 67);
+    assert_eq!(CommandRegistry::all().len(), 68);
     for spec in CommandRegistry::all() {
         assert!(
             is_command_id_handled(spec.id),

@@ -20,7 +20,8 @@ mod documentation;
 pub mod settings;
 
 pub use connections::{
-    BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow,
+    BluetoothWindow, DiscoveredNetworkDevice, DriverLibraryDialog, NetworkWindow,
+    SerialDetectorWindow, SerialGpsWindow, UsbWindow,
 };
 pub use documentation::{BibliographyWindow, DocumentationWindow};
 pub use settings::*;

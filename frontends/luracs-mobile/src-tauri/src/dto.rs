@@ -987,7 +987,7 @@ pub struct ConnectUsbRequestDto {
     pub device_name: Option<String>,
     /// Optional USB product descriptor string.
     pub product_name: Option<String>,
-    /// Optional detector kind override (`"auto"`, `"radiacode"`, `"digibase"`, `"digibase-rh"`, `"digidart"`).
+    /// Optional detector kind override (`"auto"`, `"radiacode"`, `"digibase"`, `"digibase-rh"`, `"digidart"`, `"detective-x"`).
     pub kind: Option<String>,
 }
 
@@ -997,11 +997,27 @@ pub struct ConnectUsbRequestDto {
 pub struct ConnectNetworkRequestDto {
     /// Hostname or IP address (with optional port).
     pub address: String,
-    /// Optional detector kind override (`"detectivex"`, `"identifinder400"`).
+    /// Optional detector kind override (`"detectivex"`, `"identifinder400"`, `"digibase-e"`).
     pub kind: Option<String>,
     /// Whether to subscribe to the networked detector's onboard GPS stream.
     #[serde(default)]
     pub use_gps: bool,
+}
+
+/// Ethernet `digiBASE-E` unit discovered on the local network via UDP broadcast.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredDigiBaseEDto {
+    /// IP address string from which the unit responded.
+    pub ip: String,
+    /// TCP port for `MMCmd` connections (typically `41598`).
+    pub tcp_port: u16,
+    /// Ready-to-connect `ip:port` (or `[ipv6]:port`) address string.
+    pub address: String,
+    /// Advertised device name (e.g. `"DIGIBASEE"`).
+    pub name: String,
+    /// Colon-separated lowercase IEEE MAC address.
+    pub mac_address: String,
 }
 
 /// Tagged hardware control command sent via [`crate::commands::devices::send_device_command`].

@@ -2,7 +2,9 @@ use eframe::egui;
 
 use super::ble::BleScanMessage;
 use super::*;
-use luracs_egui_kit::events::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
+use luracs_egui_kit::events::{
+    BleDeviceKind, ConnectionCommand, NetworkDeviceKind, SerialDeviceKind, UsbDeviceKind,
+};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -88,10 +90,12 @@ fn connection_dialogs_use_standardized_footer_order() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, win: &mut NetworkWindow| {
-                win.render_body(ui);
+                drop(win.render_body(ui));
                 render_footer_bar(
                     ui,
-                    |_| {},
+                    |ui| {
+                        let _ = win.render_footer_left(ui);
+                    },
                     |ui| {
                         let _ = win.render_footer_right(ui);
                     },
@@ -524,12 +528,14 @@ fn test_kittest_network_and_serial_gps_windows() {
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, st: &mut NetState| {
-                st.win.render_body(ui);
+                let (body_req, body_close) = st.win.render_body(ui);
                 let mut cancel = false;
                 let mut connect = false;
                 render_footer_bar(
                     ui,
-                    |_| {},
+                    |ui| {
+                        let _ = st.win.render_footer_left(ui);
+                    },
                     |ui| {
                         let (c, conn) = st.win.render_footer_right(ui);
                         cancel = c;
@@ -539,7 +545,7 @@ fn test_kittest_network_and_serial_gps_windows() {
                 let (r, c) = if connect && let Some(cmd) = st.win.build_command() {
                     (Some(cmd), true)
                 } else {
-                    (None, cancel)
+                    (body_req, body_close || cancel)
                 };
                 if r.is_some() {
                     st.req = r;
@@ -762,10 +768,181 @@ fn test_usb_device_kind_resolve() {
         Some(UsbDeviceKind::DigiBase)
     );
     assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x0A2D, 0x0021, "Any"),
+        Some(UsbDeviceKind::DigiDart)
+    );
+    assert_eq!(
+        UsbDeviceKind::Auto.resolve(0x0A2D, 0x003F, "Any"),
+        Some(UsbDeviceKind::DetectiveX)
+    );
+    assert_eq!(
         UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "RadiaCode 103"),
         Some(UsbDeviceKind::Radiacode)
     );
     assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
+}
+
+#[test]
+fn test_kittest_network_digibase_e_discovery_and_serial_detector_window() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use luracs_egui_kit::chrome::render_footer_bar;
+
+    // 1. NetworkWindow in digiBase-E mode: hides GPS checkbox, shows Scan LAN, fills address on click
+    let mut net = NetworkWindow::new();
+    net.kind = NetworkDeviceKind::DigiBaseE;
+    net.use_gps = true;
+    let (tx, rx) = mpsc::channel();
+    drop(tx.send(Ok(vec![DiscoveredNetworkDevice {
+        address: "192.168.1.42:41598".into(),
+        name: "DIGIBASEE".into(),
+        mac: "00:0c:29:12:34:56".into(),
+    }])));
+    net.scanning = true;
+    net.rx = Some(rx);
+    net.poll_scan();
+    assert!(!net.scanning);
+
+    struct NetEState {
+        win: NetworkWindow,
+        scan_clicked: bool,
+        req: Option<ConnectionCommand>,
+        closed: bool,
+    }
+    let mut net_harness = Harness::builder()
+        .with_context_setup(luracs_egui_kit::install_craft_runtime)
+        .with_size(egui::vec2(480.0, 340.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut NetEState| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                let (body_req, body_close) = st.win.render_body(ui);
+                let mut scan = false;
+                let mut cancel = false;
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        scan = st.win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
+                    },
+                );
+                st.scan_clicked |= scan;
+                let (r, c) = if connect && let Some(cmd) = st.win.build_command() {
+                    (Some(cmd), true)
+                } else {
+                    (body_req, body_close || cancel)
+                };
+                if r.is_some() {
+                    st.req = r;
+                }
+                st.closed |= c;
+            },
+            NetEState {
+                win: net,
+                scan_clicked: false,
+                req: None,
+                closed: false,
+            },
+        );
+    net_harness.run();
+    assert!(
+        net_harness.query_by_label("Use for GPS").is_none(),
+        "digiBase-E must hide the Use for GPS checkbox"
+    );
+    assert!(net_harness.query_by_label("Scan LAN").is_some());
+    net_harness
+        .get_by_label("☢ DIGIBASEE (192.168.1.42:41598, 00:0c:29:12:34:56)")
+        .click();
+    net_harness.run();
+    assert_eq!(net_harness.state().win.address, "192.168.1.42:41598");
+    net_harness.get_by_label("Connect").click();
+    net_harness.run();
+    assert_eq!(
+        net_harness.state().req,
+        Some(ConnectionCommand::Network {
+            address: "192.168.1.42:41598".into(),
+            kind: NetworkDeviceKind::DigiBaseE,
+            use_gps: false,
+        })
+    );
+    assert!(net_harness.state().closed);
+
+    // 2. SerialDetectorWindow: defaults to digiDART @ 38400, Rescan < Cancel < Connect
+    let mut ser = SerialDetectorWindow::new();
+    assert_eq!(ser.baud_rate, 38_400);
+    assert_eq!(ser.kind, SerialDeviceKind::DigiDart);
+    ser.ports = vec![SerialPortEntry {
+        port_name: "/dev/ttyUSB0".into(),
+        description: "USB-Serial Adapter".into(),
+    }];
+    struct SerState {
+        win: SerialDetectorWindow,
+        req: Option<ConnectionCommand>,
+        closed: bool,
+    }
+    let mut ser_harness = Harness::builder()
+        .with_context_setup(luracs_egui_kit::install_craft_runtime)
+        .with_size(egui::vec2(480.0, 360.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut SerState| {
+                let (body_req, body_close) = st.win.render_body(ui);
+                let mut cancel = false;
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = st.win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let (c, conn) = st.win.render_footer_right(ui);
+                        cancel = c;
+                        connect = conn;
+                    },
+                );
+                let (r, c) = if connect && let Some(cmd) = st.win.build_command() {
+                    (Some(cmd), true)
+                } else {
+                    (body_req, body_close || cancel)
+                };
+                if r.is_some() {
+                    st.req = r;
+                }
+                st.closed |= c;
+            },
+            SerState {
+                win: ser,
+                req: None,
+                closed: false,
+            },
+        );
+    ser_harness.run();
+    let rescan = ser_harness.get_by_label("Rescan").rect();
+    let cancel = ser_harness.get_by_label("Cancel").rect();
+    let connect = ser_harness.get_by_label("Connect").rect();
+    assert!(rescan.max.x < cancel.min.x && cancel.max.x < connect.min.x);
+
+    ser_harness
+        .get_by_label("/dev/ttyUSB0 (USB-Serial Adapter)")
+        .click();
+    ser_harness.run();
+    ser_harness.get_by_label("Connect").click();
+    ser_harness.run();
+    assert_eq!(
+        ser_harness.state().req,
+        Some(ConnectionCommand::Serial {
+            port: "/dev/ttyUSB0".into(),
+            baud_rate: 38_400,
+            kind: SerialDeviceKind::DigiDart,
+        })
+    );
+    assert!(ser_harness.state().closed);
 }
 
 #[test]

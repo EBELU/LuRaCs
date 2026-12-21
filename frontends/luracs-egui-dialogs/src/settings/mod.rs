@@ -78,6 +78,7 @@ pub enum AppSettingsSection {
 pub(super) enum LayoutFileResult {
     Export(Option<PathBuf>),
     Import(Option<PathBuf>),
+    OrtecRbfDir(Option<PathBuf>),
 }
 
 /// Active sub-view inside the collapsible Craft Theme Inspector.
@@ -407,6 +408,14 @@ impl SettingsDialog {
                     self.draft.headless_scan_length
                 );
             }
+            let next_ortec_rbf_dir = {
+                let trimmed = self.draft.ortec_rbf_dir.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            };
+            if s.scanning.ortec_rbf_dir != next_ortec_rbf_dir {
+                put!(Category::Scanning, "ortec_rbf_dir", next_ortec_rbf_dir);
+            }
+            self.draft.ortec_rbf_dir = s.scanning.ortec_rbf_dir.clone().unwrap_or_default();
 
             // GPS
             if s.gps.sample_frequency != self.draft.gps_sample_frequency {
@@ -709,7 +718,7 @@ impl SettingsDialog {
         self.open = true;
     }
 
-    /// Polls any pending asynchronous layout export/import file dialog and enqueues resulting actions.
+    /// Polls any pending asynchronous layout/folder file dialog and enqueues resulting actions.
     pub fn poll_layout_file_dialog(&mut self) {
         let Some(result) = self.layout_file_slot.take_ready() else {
             return;
@@ -723,7 +732,12 @@ impl SettingsDialog {
                 self.gui_actions
                     .push(luracs_egui_kit::GuiAction::ImportLayouts(path));
             }
-            LayoutFileResult::Export(None) | LayoutFileResult::Import(None) => {}
+            LayoutFileResult::OrtecRbfDir(Some(path)) => {
+                self.draft.ortec_rbf_dir = path.display().to_string();
+            }
+            LayoutFileResult::Export(None)
+            | LayoutFileResult::Import(None)
+            | LayoutFileResult::OrtecRbfDir(None) => {}
         }
     }
 

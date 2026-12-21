@@ -55,6 +55,15 @@ pub enum ConnectionCommand {
         /// Whether to also consume GPS telemetry from the network detector.
         use_gps: bool,
     },
+    /// Connects an RS-232 serial detector.
+    Serial {
+        /// Serial port path (e.g. `/dev/ttyUSB0` or `COM3`).
+        port: String,
+        /// Serial baud rate (e.g. `38400`).
+        baud_rate: u32,
+        /// Serial detector model family.
+        kind: SerialDeviceKind,
+    },
     /// Connects a serial NMEA GPS receiver.
     SerialGps {
         /// Serial port path (e.g. `/dev/ttyUSB0` or `COM3`).
@@ -75,6 +84,15 @@ pub enum NetworkDeviceKind {
     DetectiveX,
     /// FLIR identiFINDER R400 handheld RIID.
     Identifinder400,
+    /// ORTEC `digiBase-E` Ethernet MCA tube base.
+    DigiBaseE,
+}
+
+/// RS-232 serial detector family selector for connection dialogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SerialDeviceKind {
+    /// ORTEC `digiDART` portable MCA over RS-232 serial.
+    DigiDart,
 }
 
 /// USB detector family selector for connection dialogs.
@@ -90,6 +108,8 @@ pub enum UsbDeviceKind {
     DigiBaseRh,
     /// ORTEC `digiDART` portable MCA.
     DigiDart,
+    /// ORTEC Detective-family USB `HPGe` spectrometer.
+    DetectiveX,
 }
 
 /// Resolves a frontend [`ConnectionCommand`] into an [`AppCommand`], persisting
@@ -163,6 +183,7 @@ pub fn resolve_connection_command(
                 UsbDeviceKind::Radiacode => DeviceKind::Radiacode,
                 UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => DeviceKind::DigiBase,
                 UsbDeviceKind::DigiDart => DeviceKind::DigiDart,
+                UsbDeviceKind::DetectiveX => DeviceKind::DetectiveX,
                 UsbDeviceKind::Auto => return Ok(None),
             };
             (
@@ -182,18 +203,35 @@ pub fn resolve_connection_command(
             use_gps,
         } => {
             core.settings.write_settings().session.last_network_ip = address.clone();
-            let kind = match kind {
+            let effective_use_gps = use_gps && kind.supports_gps();
+            let device_kind = match kind {
                 NetworkDeviceKind::DetectiveX => DeviceKind::DetectiveX,
                 NetworkDeviceKind::Identifinder400 => DeviceKind::Identifinder400,
+                NetworkDeviceKind::DigiBaseE => DeviceKind::DigiBase,
             };
-            if use_gps {
-                tracing::info!(%address, "Network GPS requested for {kind}");
+            if effective_use_gps {
+                tracing::info!(%address, "Network GPS requested for {device_kind}");
             }
             (
                 DeviceAddress::from_network_str(&address),
-                kind,
+                device_kind,
                 ConnectionType::Network,
-                use_gps,
+                effective_use_gps,
+            )
+        }
+        ConnectionCommand::Serial {
+            port,
+            baud_rate,
+            kind,
+        } => {
+            let device_kind = match kind {
+                SerialDeviceKind::DigiDart => DeviceKind::DigiDart,
+            };
+            (
+                DeviceAddress::Serial { port, baud_rate },
+                device_kind,
+                ConnectionType::Serial,
+                false,
             )
         }
         ConnectionCommand::SerialGps { port, baud_rate } => {
@@ -241,7 +279,7 @@ impl BleDeviceKind {
 
 impl NetworkDeviceKind {
     /// All supported network detector kinds in UI display order.
-    pub const ALL: [Self; 2] = [Self::DetectiveX, Self::Identifinder400];
+    pub const ALL: [Self; 3] = [Self::DetectiveX, Self::Identifinder400, Self::DigiBaseE];
 
     /// Returns the human-readable UI label for this network detector kind.
     #[must_use]
@@ -249,18 +287,47 @@ impl NetworkDeviceKind {
         match self {
             Self::DetectiveX => "Detective X",
             Self::Identifinder400 => "IdentiFINDER R400",
+            Self::DigiBaseE => "digiBase-E",
+        }
+    }
+
+    /// Returns `true` if this network detector family supports embedded GPS telemetry.
+    #[must_use]
+    pub const fn supports_gps(self) -> bool {
+        matches!(self, Self::DetectiveX)
+    }
+}
+
+impl SerialDeviceKind {
+    /// All supported RS-232 serial detector kinds in UI display order.
+    pub const ALL: [Self; 1] = [Self::DigiDart];
+
+    /// Returns the default RS-232 baud rate for this serial detector kind.
+    #[must_use]
+    pub const fn default_baud_rate(self) -> u32 {
+        match self {
+            Self::DigiDart => luracs_clients::devices::digidart::DEFAULT_SERIAL_BAUD_RATE,
+        }
+    }
+
+    /// Returns the human-readable UI label for this serial detector kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::DigiDart => "digiDART (RS-232)",
         }
     }
 }
 
 impl UsbDeviceKind {
     /// All USB device kind options in UI display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Auto,
         Self::Radiacode,
         Self::DigiBase,
         Self::DigiBaseRh,
         Self::DigiDart,
+        Self::DetectiveX,
     ];
 
     /// Returns the human-readable UI label for this USB device kind.
@@ -272,6 +339,7 @@ impl UsbDeviceKind {
             Self::DigiBase => "digiBase",
             Self::DigiBaseRh => "digiBase-RH",
             Self::DigiDart => "digiDART",
+            Self::DetectiveX => "Detective X",
         }
     }
 
@@ -291,6 +359,7 @@ impl UsbDeviceKind {
                     }
                 }
                 DeviceKind::DigiDart => Some(Self::DigiDart),
+                DeviceKind::DetectiveX => Some(Self::DetectiveX),
                 _ => None,
             },
             other => Some(other),
@@ -525,6 +594,102 @@ mod tests {
             UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "My digiDART"),
             Some(UsbDeviceKind::DigiDart)
         );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x003F, ""),
+            Some(UsbDeviceKind::DetectiveX)
+        );
+        assert_eq!(
+            UsbDeviceKind::Auto.resolve(0x0A2D, 0x0021, ""),
+            Some(UsbDeviceKind::DigiDart)
+        );
         assert_eq!(UsbDeviceKind::Auto.resolve(0x1234, 0x5678, "Mouse"), None);
+    }
+
+    #[test]
+    fn resolve_connection_command_handles_ortec_usb_network_and_serial_transports() {
+        let (mut core, dir) = test_app_core("resolve_ortec");
+
+        // USB Detective X (auto-detected & explicit)
+        let det_usb = resolve_connection_command(
+            &core,
+            ConnectionCommand::Usb {
+                vendor_id: 0x0A2D,
+                product_id: 0x003F,
+                serial: Some("DX-42".into()),
+                product: "ORTEC Detective X".into(),
+                kind: UsbDeviceKind::Auto,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            det_usb,
+            AppCommand::ConnectDevice {
+                address: DeviceAddress::Usb {
+                    vendor_id: 0x0A2D,
+                    product_id: 0x003F,
+                    serial: Some(ref s),
+                },
+                kind: DeviceKind::DetectiveX,
+                connection: ConnectionType::Usb,
+                use_gps: false,
+            } if s == "DX-42"
+        ));
+
+        // Network digiBase-E maps to DeviceKind::DigiBase and forces use_gps = false
+        assert!(!NetworkDeviceKind::DigiBaseE.supports_gps());
+        assert!(NetworkDeviceKind::DetectiveX.supports_gps());
+        let dbe_cmd = resolve_connection_command(
+            &core,
+            ConnectionCommand::Network {
+                address: "192.168.1.42:41598".into(),
+                kind: NetworkDeviceKind::DigiBaseE,
+                use_gps: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            dbe_cmd,
+            AppCommand::ConnectDevice {
+                address: DeviceAddress::Network { ref host, port: 41598 },
+                kind: DeviceKind::DigiBase,
+                connection: ConnectionType::Network,
+                use_gps: false,
+            } if host == "192.168.1.42"
+        ));
+        assert_eq!(
+            core.settings.read_settings().session.last_network_ip,
+            "192.168.1.42:41598"
+        );
+
+        // Serial digiDART maps to DeviceAddress::Serial over ConnectionType::Serial
+        assert_eq!(SerialDeviceKind::DigiDart.default_baud_rate(), 38_400);
+        assert_eq!(SerialDeviceKind::DigiDart.label(), "digiDART (RS-232)");
+        let ser_cmd = resolve_connection_command(
+            &core,
+            ConnectionCommand::Serial {
+                port: "/dev/ttyUSB0".into(),
+                baud_rate: SerialDeviceKind::DigiDart.default_baud_rate(),
+                kind: SerialDeviceKind::DigiDart,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            ser_cmd,
+            AppCommand::ConnectDevice {
+                address: DeviceAddress::Serial {
+                    ref port,
+                    baud_rate: 38_400,
+                },
+                kind: DeviceKind::DigiDart,
+                connection: ConnectionType::Serial,
+                use_gps: false,
+            } if port == "/dev/ttyUSB0"
+        ));
+
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

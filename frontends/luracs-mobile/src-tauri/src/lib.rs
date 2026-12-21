@@ -124,6 +124,7 @@ pub fn run() {
             commands::devices::retry_bluetooth,
             commands::devices::connect_usb_device,
             commands::devices::connect_network_device,
+            commands::devices::discover_digibase_e,
             commands::devices::connect_mock_device,
             commands::devices::disconnect_device,
             commands::devices::disconnect_all_devices,

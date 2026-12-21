@@ -214,6 +214,9 @@ pub struct Scanning {
     pub ui_scan_length: u32,
     /// Device discovery scan duration in seconds when running headless.
     pub headless_scan_length: u32,
+    /// Optional directory containing ORTEC `digiBase.rbf` / `digiBaseRH.rbf` FPGA bitstreams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ortec_rbf_dir: Option<String>,
 }
 
 /// Last-used session values persisted across launches.
@@ -566,6 +569,23 @@ fn user_base_dir() -> SettingsResult<PathBuf> {
 }
 
 fn validate_setting_value(category: Category, field: &str, value: Value) -> SettingsResult<Value> {
+    if category == Category::Scanning && field == "ortec_rbf_dir" {
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::String(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    Ok(Value::Null)
+                } else {
+                    Ok(Value::String(trimmed.to_owned()))
+                }
+            }
+            _ => Err(SettingsError::TypeMismatch {
+                category: category.as_str().to_string(),
+                field: field.to_string(),
+            }),
+        };
+    }
     if category == Category::Theme {
         match field {
             "craft_scheme" => {
@@ -744,6 +764,7 @@ impl Category {
                 "spectrum_update_delay_s",
                 "ui_scan_length",
                 "headless_scan_length",
+                "ortec_rbf_dir",
             ],
             Self::Gps => &[
                 "sample_frequency",
@@ -1034,6 +1055,7 @@ impl Default for Scanning {
             spectrum_update_delay_s: 1.0,
             ui_scan_length: 5,
             headless_scan_length: 2,
+            ortec_rbf_dir: None,
         }
     }
 }
@@ -2190,6 +2212,49 @@ roi_regions = []
             !mem_paths.settings_file.exists(),
             "in-memory settings must not write config.toml"
         );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_ortec_rbf_dir_settings_round_trip_and_backward_compat() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_ortec_rbf_dir_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        let paths = Paths::with_overrides(
+            PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let mut s = Settings::with_paths(paths);
+
+        // Missing ortec_rbf_dir in legacy TOML defaults cleanly to None.
+        s.load_from_str("[scanning]\nui_scan_length = 7\n").unwrap();
+        assert_eq!(s.scanning.ui_scan_length, 7);
+        assert_eq!(s.scanning.ortec_rbf_dir, None);
+
+        // Updating trims whitespace and persists in TOML; blank string clears back to None.
+        s.update(
+            Category::Scanning,
+            "ortec_rbf_dir",
+            serde_json::json!("  /opt/ortec/firmware  "),
+        )
+        .unwrap();
+        assert_eq!(
+            s.scanning.ortec_rbf_dir.as_deref(),
+            Some("/opt/ortec/firmware")
+        );
+        let serialized = toml::to_string(&s.to_file()).unwrap();
+        assert!(serialized.contains("ortec_rbf_dir = \"/opt/ortec/firmware\""));
+
+        s.update(Category::Scanning, "ortec_rbf_dir", serde_json::json!("   "))
+            .unwrap();
+        assert_eq!(s.scanning.ortec_rbf_dir, None);
 
         drop(std::fs::remove_dir_all(&dir));
     }

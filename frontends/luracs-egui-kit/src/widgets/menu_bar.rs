@@ -259,6 +259,7 @@ fn build_devices_menu(state: &MenuBarViewState) -> Menu {
             Node::submenu("Retry Last Connection", retry_children),
             command_item("devices.usb.open", None, state).into(),
             command_item("devices.network.open", None, state).into(),
+            command_item("devices.serial.open", None, state).into(),
             command_item("devices.serial_gps.open", None, state).into(),
         ],
     )

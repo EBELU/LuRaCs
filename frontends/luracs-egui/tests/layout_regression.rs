@@ -1180,7 +1180,7 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
     harness.step();
     assert!(!harness.state().gui.command_palette.is_open());
 
-    // 2. Connections Hub renders all 5 tabs cleanly via both open_tab and clicking tab buttons.
+    // 2. Connections Hub renders all 6 tabs cleanly via both open_tab and clicking tab buttons.
     for tab in ConnectionTab::ALL {
         harness.state_mut().gui.connections_hub.open_tab(tab);
         harness.run();
@@ -1191,6 +1191,7 @@ fn workbench_command_palette_connections_hub_and_modal_isolation() {
         ("USB", ConnectionTab::Usb),
         ("BLE", ConnectionTab::Ble),
         ("Network", ConnectionTab::Network),
+        ("Serial", ConnectionTab::Serial),
         ("Serial GPS", ConnectionTab::SerialGps),
         ("Drivers", ConnectionTab::Drivers),
     ] {

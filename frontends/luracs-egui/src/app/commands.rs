@@ -206,6 +206,11 @@ fn dispatch_command_id(
                 gui.open_connections_hub(ctx, core, ConnectionTab::Network);
             }
         }
+        "devices.serial.open" => {
+            if let Some((gui, ctx, core)) = target {
+                gui.open_connections_hub(ctx, core, ConnectionTab::Serial);
+            }
+        }
         "devices.serial_gps.open" => {
             if let Some((gui, ctx, core)) = target {
                 gui.open_connections_hub(ctx, core, ConnectionTab::SerialGps);

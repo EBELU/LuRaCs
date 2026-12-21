@@ -1383,3 +1383,90 @@ fn theme_switch_then_reselect_same_craft_tone_preserves_explicit_tone_on_apply()
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn settings_scanning_ortec_rbf_dir_persists_and_clears_via_dialog() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_settings_ortec_rbf_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+    let mut dlg = SettingsDialog::new();
+    dlg.open_with(&app.core.settings.read_settings());
+    dlg.layout_file_slot
+        .set_ready_for_test(LayoutFileResult::OrtecRbfDir(Some(PathBuf::from(
+            "/opt/ortec/bitstreams",
+        ))));
+
+    struct State {
+        dlg: SettingsDialog,
+        app: TestApp,
+        modals: Vec<Modal>,
+    }
+
+    let mut harness = Harness::builder()
+        .with_context_setup(luracs_egui_kit::install_craft_runtime)
+        .with_size(egui::vec2(720.0, 560.0))
+        .with_max_steps(10)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                st.dlg.render(
+                    ui,
+                    &st.app.core.settings,
+                    st.app.core.theme_manager().unwrap(),
+                    st.app.core.run_manager(),
+                    &mut st.modals,
+                );
+            },
+            State {
+                dlg,
+                app,
+                modals: Vec::new(),
+            },
+        );
+
+    harness.run();
+    harness.get_by_label("Scanning").click();
+    harness.run();
+    assert_eq!(
+        harness.state().dlg.draft.ortec_rbf_dir,
+        "/opt/ortec/bitstreams"
+    );
+    assert!(harness.query_by_label("Browse…").is_some());
+    assert!(harness.query_by_label("Clear").is_some());
+
+    harness.get_by_label("Apply").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .app
+            .core
+            .settings
+            .read_settings()
+            .scanning
+            .ortec_rbf_dir
+            .as_deref(),
+        Some("/opt/ortec/bitstreams")
+    );
+
+    harness.get_by_label("Clear").click();
+    harness.run();
+    harness.get_by_label("Apply").click();
+    harness.run();
+    assert_eq!(
+        harness
+            .state()
+            .app
+            .core
+            .settings
+            .read_settings()
+            .scanning
+            .ortec_rbf_dir,
+        None
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}

@@ -614,7 +614,7 @@ impl EventDispatcher {
         // INVARIANT: Drop the `settings` read guard before command/event dispatch because
         // downstream handlers (`collect_manager_events`, `ThemeChanged`, `ImportPaths`) acquire
         // `settings.write_settings()`.
-        let (mut use_chi2, max_iter, tolerance, integrate_bins, load_calibration) = {
+        let (mut use_chi2, max_iter, tolerance, integrate_bins, load_calibration, ortec_rbf_dir) = {
             let s = settings.read_settings();
             (
                 s.optimizer.use_chi2_weight,
@@ -622,10 +622,17 @@ impl EventDispatcher {
                 s.optimizer.tolerance,
                 s.optimizer.integrate_bins,
                 s.importing.load_calibration,
+                s.scanning
+                    .ortec_rbf_dir
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(std::path::PathBuf::from),
             )
         };
         roi_mgr.set_optimizer_settings(max_iter, tolerance);
         roi_mgr.set_optimizer_integrate_bins(integrate_bins);
+        run_mgr.set_ortec_rbf_dir(ortec_rbf_dir);
 
         // 1. Execute imperative commands on their target managers.
         self.command_inbox.extend(commands);
@@ -742,7 +749,7 @@ impl EventDispatcher {
             // Spectrogram manager ingests device/GPS updates
             spectrogram_mgr.handle_event(ev);
 
-            // Propagate live Scanning settings changes to RunManager's PollConfig
+            // Propagate live Scanning settings changes to RunManager's PollConfig & ORTEC FPGA dir
             if let AppEvent::Settings(SettingsEvent::SettingChanged(change)) = ev
                 && change.category == Category::Scanning
             {
@@ -751,6 +758,14 @@ impl EventDispatcher {
                     update_loop_delay: s.scanning.update_loop_delay_s,
                     spectrum_update_delay: s.scanning.spectrum_update_delay_s,
                 });
+                run_mgr.set_ortec_rbf_dir(
+                    s.scanning
+                        .ortec_rbf_dir
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(std::path::PathBuf::from),
+                );
             }
 
             // Theme persistence

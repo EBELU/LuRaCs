@@ -323,7 +323,57 @@ impl SettingsDialog {
                 .width(110.0 * em)
                 .show(ui);
             ui.end_row();
+
+            ui.label("ORTEC .rbf folder");
+            ui.vertical(|ui| {
+                let field_w = ui.available_width().clamp(160.0, 320.0 * em);
+                ui.allocate_ui(egui::vec2(field_w, ui.spacing().interact_size.y), |ui| {
+                    craft_ui_widgets::text::TextField::new(
+                        "ORTEC digiBASE Firmware (.rbf) Folder",
+                        Bind::bound(&mut self.draft.ortec_rbf_dir),
+                    )
+                    .placeholder("Folder containing digiBase.rbf")
+                    .sizing(craft_ui_contract::contract::Sizing::FillWidth)
+                    .show(ui);
+                });
+                ui.horizontal(|ui| {
+                    if Button::new("Browse…")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
+                        let mut dlg = luracs_egui_kit::FileDialog::folder()
+                            .title("Select ORTEC digiBASE Firmware (.rbf) Folder");
+                        let trimmed = self.draft.ortec_rbf_dir.trim();
+                        if !trimmed.is_empty() {
+                            let dir = Path::new(trimmed);
+                            if dir.is_dir() {
+                                dlg = dlg.directory(dir);
+                            }
+                        }
+                        self.layout_file_slot
+                            .ask_file(ui.ctx(), dlg, LayoutFileResult::OrtecRbfDir);
+                    }
+                    if !self.draft.ortec_rbf_dir.trim().is_empty()
+                        && Button::new("Clear")
+                            .variant(Variant::GHOST)
+                            .show(ui)
+                            .clicked()
+                    {
+                        self.draft.ortec_rbf_dir.clear();
+                    }
+                });
+            });
+            ui.end_row();
         });
+        ui.label(
+            egui::RichText::new(
+                "Optional folder containing digiBase.rbf / digiBaseRH.rbf FPGA bitstreams \
+                 (overrides LURACS_ORTEC_RBF_DIR).",
+            )
+            .small()
+            .italics(),
+        );
     }
 
     pub(super) fn render_spectrogram(&mut self, ui: &mut egui::Ui) {

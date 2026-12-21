@@ -2,8 +2,9 @@
 //! secondary dialogs/connections (`luracs-egui-dialogs`).
 
 pub use luracs_egui_dialogs::{
-    BibliographyWindow, BluetoothWindow, DocumentationWindow, DriverLibraryDialog, NetworkWindow,
-    SerialGpsWindow, SettingsDialog, UsbWindow, connections, detector_settings, settings,
+    BibliographyWindow, BluetoothWindow, DiscoveredNetworkDevice, DocumentationWindow,
+    DriverLibraryDialog, NetworkWindow, SerialDetectorWindow, SerialGpsWindow, SettingsDialog,
+    UsbWindow, connections, detector_settings, settings,
 };
 pub use luracs_egui_tools::{
     CalibrationWindow, DataLibraryWindow, DeconvolutionWindow, EfficiencyWindow, PeakFeatureRow,

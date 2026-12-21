@@ -12,7 +12,9 @@ use luracs_core::theme::ColorScheme;
 
 use crate::layouts::PanelId;
 
-pub use luracs_core::{BleDeviceKind, ConnectionCommand, NetworkDeviceKind, UsbDeviceKind};
+pub use luracs_core::{
+    BleDeviceKind, ConnectionCommand, NetworkDeviceKind, SerialDeviceKind, UsbDeviceKind,
+};
 
 /// Currently inspected entity driving the contextual Inspector panel.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

@@ -42,6 +42,7 @@ pub(super) struct SettingsDraft {
     pub(super) spectrum_update_delay_s: f64,
     pub(super) ui_scan_length: u32,
     pub(super) headless_scan_length: u32,
+    pub(super) ortec_rbf_dir: String,
 
     // GPS
     pub(super) gps_sample_frequency: f64,
@@ -123,6 +124,7 @@ impl SettingsDraft {
             spectrum_update_delay_s: s.scanning.spectrum_update_delay_s,
             ui_scan_length: s.scanning.ui_scan_length,
             headless_scan_length: s.scanning.headless_scan_length,
+            ortec_rbf_dir: s.scanning.ortec_rbf_dir.clone().unwrap_or_default(),
 
             gps_sample_frequency: s.gps.sample_frequency,
             gps_point_alpha: s.gps.point_alpha,

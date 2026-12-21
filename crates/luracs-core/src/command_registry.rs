@@ -284,6 +284,16 @@ const COMMANDS: &[CommandSpec] = &[
         available_in_si_mode: true,
     },
     CommandSpec {
+        id: "devices.serial.open",
+        label: "Connect Serial",
+        category: CommandCategory::Devices,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: true,
+    },
+    CommandSpec {
         id: "devices.serial_gps.open",
         label: "Connect Serial GPS",
         category: CommandCategory::Devices,
@@ -946,7 +956,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Devices).count(),
-            4
+            5
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::GammaTools).count(),
@@ -972,7 +982,7 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Help).count(),
             3
         );
-        assert_eq!(CommandRegistry::all().len(), 67);
+        assert_eq!(CommandRegistry::all().len(), 68);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());

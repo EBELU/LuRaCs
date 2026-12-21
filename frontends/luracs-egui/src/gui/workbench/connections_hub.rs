@@ -1,4 +1,4 @@
-//! Unified 5-tab Connections Hub overlay (USB, BLE, Network, Serial GPS, Drivers).
+//! Unified 6-tab Connections Hub overlay (USB, BLE, Network, Serial, Serial GPS, Drivers).
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,7 +17,10 @@ use tokio::runtime::Handle;
 use crate::gui::chrome::{StatusMessage, render_footer_bar, render_status_strip};
 use crate::gui::events::ConnectionCommand;
 use crate::gui::widgets::{IconButton, IconId};
-use crate::gui::{BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialGpsWindow, UsbWindow};
+use crate::gui::{
+    BluetoothWindow, DriverLibraryDialog, NetworkWindow, SerialDetectorWindow, SerialGpsWindow,
+    UsbWindow,
+};
 use crate::theme_egui::tokens_from_ctx;
 
 const BACKDROP_ALPHA: u8 = 120;
@@ -35,6 +38,8 @@ pub enum ConnectionTab {
     Ble,
     /// TCP/network detector connection tab.
     Network,
+    /// RS-232 serial detector discovery and connection tab.
+    Serial,
     /// Serial port GPS discovery and connection tab.
     SerialGps,
     /// Third-party hardware driver library management tab.
@@ -49,6 +54,8 @@ pub struct ConnectionsHubContext<'a> {
     pub ble: &'a mut BluetoothWindow,
     /// Network IP/port connection form state.
     pub network: &'a mut NetworkWindow,
+    /// RS-232 serial detector port list and connection form state.
+    pub serial_detector: &'a mut SerialDetectorWindow,
     /// Serial GPS port list and connection form state.
     pub serial_gps: &'a mut SerialGpsWindow,
     /// Third-party driver library list and delete confirmation state.
@@ -82,7 +89,7 @@ pub struct ConnectionsHubOutcome {
     pub import_drivers: bool,
 }
 
-/// Runtime state for the unified 5-tab Connections Hub modal/overlay.
+/// Runtime state for the unified 6-tab Connections Hub modal/overlay.
 #[derive(Debug, Default)]
 pub struct ConnectionsHubState {
     open: bool,
@@ -90,11 +97,12 @@ pub struct ConnectionsHubState {
 }
 
 impl ConnectionTab {
-    /// Ordered list of all 5 Connections Hub tabs.
-    pub const ALL: [Self; 5] = [
+    /// Ordered list of all 6 Connections Hub tabs.
+    pub const ALL: [Self; 6] = [
         Self::Usb,
         Self::Ble,
         Self::Network,
+        Self::Serial,
         Self::SerialGps,
         Self::Drivers,
     ];
@@ -106,6 +114,7 @@ impl ConnectionTab {
             Self::Usb => IconId::Usb,
             Self::Ble => IconId::Bluetooth,
             Self::Network => IconId::Network,
+            Self::Serial => IconId::Console,
             Self::SerialGps => IconId::Gps,
             Self::Drivers => IconId::Cpu,
         }
@@ -118,6 +127,7 @@ impl ConnectionTab {
             Self::Usb => "USB",
             Self::Ble => "BLE",
             Self::Network => "Network",
+            Self::Serial => "Serial",
             Self::SerialGps => "Serial GPS",
             Self::Drivers => "Drivers",
         }
@@ -182,9 +192,10 @@ impl ConnectionsHubState {
         // Always poll active scans while open and hide devices that are already connected.
         ctx_data.usb.poll_scan();
         ctx_data.ble.poll_scan();
+        ctx_data.network.poll_scan();
         ctx_data.usb.prune_connected(ctx_data.connected_devices);
         ctx_data.ble.prune_connected(ctx_data.connected_devices);
-        if ctx_data.ble.is_scanning() {
+        if ctx_data.ble.is_scanning() || ctx_data.network.is_scanning() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if self.active_tab == ConnectionTab::Drivers {
@@ -239,6 +250,8 @@ impl ConnectionsHubState {
         let card_width = (viewport_rect.width() - 48.0).clamp(320.0, HUB_MAX_WIDTH);
         let mut usb_rescan = false;
         let mut ble_rescan = false;
+        let mut network_lan_scan = false;
+        let mut serial_rescan = false;
         let mut gps_rescan = false;
         let mut driver_delete = false;
 
@@ -281,8 +294,8 @@ impl ConnectionsHubState {
                         });
                         ui.add_space(4.0);
 
-                        // 5-tab Craft segmented tab bar
-                        let tab_entries: [Entry<ConnectionTab>; 5] =
+                        // 6-tab Craft segmented tab bar
+                        let tab_entries: [Entry<ConnectionTab>; 6] =
                             ConnectionTab::ALL.map(|tab| Entry::new(tab, tab.label()));
                         let mut current_tab = self.active_tab;
                         let _tab_out = ui
@@ -375,7 +388,24 @@ impl ConnectionsHubState {
                                     }
                                 }
                                 ConnectionTab::Network => {
-                                    ctx_data.network.render_body(ui);
+                                    let (req, close) = ctx_data.network.render_body(ui);
+                                    if req.is_some() {
+                                        outcome.connection = req;
+                                    }
+                                    close_requested |= close;
+                                    if let Some(dev) = render_connected_devices_section(
+                                        ui,
+                                        ctx_data.connected_devices,
+                                    ) {
+                                        outcome.disconnect_device = Some(dev);
+                                    }
+                                }
+                                ConnectionTab::Serial => {
+                                    let (req, close) = ctx_data.serial_detector.render_body(ui);
+                                    if req.is_some() {
+                                        outcome.connection = req;
+                                    }
+                                    close_requested |= close;
                                     if let Some(dev) = render_connected_devices_section(
                                         ui,
                                         ctx_data.connected_devices,
@@ -399,7 +429,8 @@ impl ConnectionsHubState {
                         let status_error = match self.active_tab {
                             ConnectionTab::Usb => ctx_data.usb.error_message(),
                             ConnectionTab::Ble => ctx_data.ble.error_message(),
-                            ConnectionTab::Network => None,
+                            ConnectionTab::Network => ctx_data.network.error_message(),
+                            ConnectionTab::Serial => ctx_data.serial_detector.error_message(),
                             ConnectionTab::SerialGps => ctx_data.serial_gps.error_message(),
                             ConnectionTab::Drivers => ctx_data.drivers.error_message(),
                         };
@@ -463,7 +494,11 @@ impl ConnectionsHubState {
                             ConnectionTab::Network => {
                                 render_footer_bar(
                                     ui,
-                                    |_| {},
+                                    |ui| {
+                                        if ctx_data.network.render_footer_left(ui) {
+                                            network_lan_scan = true;
+                                        }
+                                    },
                                     |ui| {
                                         let (cancel, connect) =
                                             ctx_data.network.render_footer_right(ui);
@@ -472,6 +507,30 @@ impl ConnectionsHubState {
                                         }
                                         if connect
                                             && let Some(cmd) = ctx_data.network.build_command()
+                                        {
+                                            outcome.connection = Some(cmd);
+                                            close_requested = true;
+                                        }
+                                    },
+                                );
+                            }
+                            ConnectionTab::Serial => {
+                                render_footer_bar(
+                                    ui,
+                                    |ui| {
+                                        if ctx_data.serial_detector.render_footer_left(ui) {
+                                            serial_rescan = true;
+                                        }
+                                    },
+                                    |ui| {
+                                        let (cancel, connect) =
+                                            ctx_data.serial_detector.render_footer_right(ui);
+                                        if cancel {
+                                            close_requested = true;
+                                        }
+                                        if connect
+                                            && let Some(cmd) =
+                                                ctx_data.serial_detector.build_command()
                                         {
                                             outcome.connection = Some(cmd);
                                             close_requested = true;
@@ -584,6 +643,11 @@ impl ConnectionsHubState {
                 ConnectionTab::Network => {
                     ctx_data.network.init_last_ip(ctx_data.last_network_ip);
                 }
+                ConnectionTab::Serial => {
+                    if ctx_data.serial_detector.is_ports_empty() {
+                        ctx_data.serial_detector.refresh_ports();
+                    }
+                }
                 ConnectionTab::SerialGps => {
                     if ctx_data.serial_gps.is_ports_empty() {
                         ctx_data.serial_gps.refresh_ports();
@@ -600,6 +664,14 @@ impl ConnectionsHubState {
         }
         if ble_rescan {
             ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx);
+        }
+        if network_lan_scan {
+            ctx_data
+                .network
+                .start_lan_scan(ctx_data.runtime_handle, ctx);
+        }
+        if serial_rescan {
+            ctx_data.serial_detector.refresh_ports();
         }
         if gps_rescan {
             ctx_data.serial_gps.refresh_ports();
@@ -678,6 +750,7 @@ mod tests {
             usb: UsbWindow,
             ble: BluetoothWindow,
             net: NetworkWindow,
+            serial_detector: SerialDetectorWindow,
             gps: SerialGpsWindow,
             drivers: DriverLibraryDialog,
             handle: tokio::runtime::Handle,
@@ -703,6 +776,7 @@ mod tests {
                             usb: &mut st.usb,
                             ble: &mut st.ble,
                             network: &mut st.net,
+                            serial_detector: &mut st.serial_detector,
                             serial_gps: &mut st.gps,
                             drivers: &mut st.drivers,
                             runtime_handle: &st.handle,
@@ -720,6 +794,7 @@ mod tests {
                     usb: UsbWindow::new(),
                     ble: BluetoothWindow::new(),
                     net: NetworkWindow::new(),
+                    serial_detector: SerialDetectorWindow::new(),
                     gps: SerialGpsWindow::new(),
                     drivers: DriverLibraryDialog::new(),
                     handle: rt.handle().clone(),
@@ -754,6 +829,7 @@ mod tests {
             usb: UsbWindow,
             ble: BluetoothWindow,
             net: NetworkWindow,
+            serial_detector: SerialDetectorWindow,
             gps: SerialGpsWindow,
             drivers: DriverLibraryDialog,
             handle: tokio::runtime::Handle,
@@ -778,6 +854,7 @@ mod tests {
                             usb: &mut st.usb,
                             ble: &mut st.ble,
                             network: &mut st.net,
+                            serial_detector: &mut st.serial_detector,
                             serial_gps: &mut st.gps,
                             drivers: &mut st.drivers,
                             runtime_handle: &st.handle,
@@ -801,6 +878,7 @@ mod tests {
                     usb: UsbWindow::new(),
                     ble: BluetoothWindow::new(),
                     net: NetworkWindow::new(),
+                    serial_detector: SerialDetectorWindow::new(),
                     gps: SerialGpsWindow::new(),
                     drivers: DriverLibraryDialog::new(),
                     handle: rt.handle().clone(),
@@ -828,7 +906,14 @@ mod tests {
         assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Network);
         assert!(harness.query_by_label("Use for GPS").is_some());
 
-        // 4. Serial GPS tab (with Mock GPS + Disconnect)
+        // 4. Serial detector tab (RS-232 digiDART)
+        harness.get_by_label("Serial").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Serial);
+        assert!(harness.query_by_label("Rescan").is_some());
+        assert!(harness.query_by_label("Connect").is_some());
+
+        // 5. Serial GPS tab (with Mock GPS + Disconnect)
         harness.get_by_label("Serial GPS").click();
         harness.run();
         assert_eq!(harness.state().hub.active_tab(), ConnectionTab::SerialGps);
@@ -877,6 +962,7 @@ mod tests {
             usb: UsbWindow,
             ble: BluetoothWindow,
             net: NetworkWindow,
+            serial_detector: SerialDetectorWindow,
             gps: SerialGpsWindow,
             drivers: DriverLibraryDialog,
             handle: tokio::runtime::Handle,
@@ -903,6 +989,7 @@ mod tests {
                             usb: &mut st.usb,
                             ble: &mut st.ble,
                             network: &mut st.net,
+                            serial_detector: &mut st.serial_detector,
                             serial_gps: &mut st.gps,
                             drivers: &mut st.drivers,
                             runtime_handle: &st.handle,
@@ -923,6 +1010,7 @@ mod tests {
                     usb: UsbWindow::new(),
                     ble: BluetoothWindow::new(),
                     net: NetworkWindow::new(),
+                    serial_detector: SerialDetectorWindow::new(),
                     gps: SerialGpsWindow::new(),
                     drivers: DriverLibraryDialog::new(),
                     handle: rt.handle().clone(),
