@@ -414,7 +414,7 @@ pub fn compute_poisson_uncertainty_band(
             let bg_n = bg_counts.get(i).copied().unwrap_or(0.0).max(0.0);
             let bg_lt_safe = bg_lt.max(1e-6);
             let bg_div = if cps { bg_lt_safe * bg_lt_safe } else { 1.0 };
-            var += (alpha * alpha) * (bg_n / bg_div);
+            var = alpha.powi(2).mul_add(bg_n / bg_div, var);
         }
         let half = k * var.sqrt() * scale;
         let lo_raw = yi - half;
@@ -531,7 +531,7 @@ fn collect_background_curves(
 
         solid_out.push(CurveData {
             x: x.to_vec(),
-            y: scaled_baseline.clone(),
+            y: scaled_baseline,
             stroke: pen.then_some(bkg_color),
             fill: brush.then(|| with_alpha(bkg_color, 64)),
             width: 2.0,
@@ -2652,7 +2652,7 @@ mod tests {
         let y_sub_norm: Vec<f64> = y_cps
             .iter()
             .zip(bg_counts.iter())
-            .map(|(&f, &b)| (f - 0.5 * (b / 30.0)).max(0.0) * norm_scale)
+            .map(|(&f, &b)| 0.5f64.mul_add(-(b / 30.0), f).max(0.0) * norm_scale)
             .collect();
         let (lo_s, hi_s) = compute_poisson_uncertainty_band(
             &y_sub_norm,

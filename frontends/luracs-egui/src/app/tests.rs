@@ -235,10 +235,10 @@ fn command_palette_shortcut_and_connections_hub_routing() {
 }
 
 #[test]
-fn execute_command_id_handles_all_64_registry_commands_and_view_toggles() {
+fn execute_command_id_handles_all_67_registry_commands_and_view_toggles() {
     use luracs_core::command_registry::CommandRegistry;
 
-    assert_eq!(CommandRegistry::all().len(), 64);
+    assert_eq!(CommandRegistry::all().len(), 67);
     for spec in CommandRegistry::all() {
         assert!(
             is_command_id_handled(spec.id),
@@ -313,6 +313,25 @@ fn execute_command_id_handles_all_64_registry_commands_and_view_toggles() {
             .temp
             .spectrum_view_show_roi_labels,
         !orig_roi_labels
+    );
+
+    let orig_band = app
+        .core
+        .settings
+        .read_settings()
+        .temp
+        .spectrum_view_show_uncertainty_band;
+    assert!(
+        app.gui
+            .execute_command_id(&ctx, &app.core, "view.spectrum.uncertainty_band")
+    );
+    assert_eq!(
+        app.core
+            .settings
+            .read_settings()
+            .temp
+            .spectrum_view_show_uncertainty_band,
+        !orig_band
     );
 
     drop(std::fs::remove_dir_all(&dir));

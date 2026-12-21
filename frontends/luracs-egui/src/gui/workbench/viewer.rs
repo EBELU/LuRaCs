@@ -15,7 +15,8 @@ use luracs_core::spectrogram::WrappedSpectrogramData;
 use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
     EfficiencyWindow, GuiAction, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
-    RealTimeValuesTab, ResolutionWindow, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
+    RealTimeValuesTab, ResolutionWindow, SnipWindow, SpectrogramRoisTab, SpectrogramScreen,
+    SpectrumInfoTab,
     SpectrumRoisTab, SpectrumScreen, SystemLogTab,
 };
 
@@ -101,6 +102,8 @@ pub struct WorkbenchTabViewer<'a> {
     pub deconvolution_window: &'a mut DeconvolutionWindow,
     /// Dockable Peak Features panel state.
     pub peak_features_window: &'a mut PeakFeaturesWindow,
+    /// Dockable SNIP continuum estimation panel state.
+    pub snip_window: &'a mut SnipWindow,
 
     /// Latest immutable spectrogram payloads keyed by logger name.
     pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
@@ -330,6 +333,15 @@ impl WorkbenchTabViewer<'_> {
                 });
                 if close_req {
                     self.close_requested_panels.push(PanelId::Resolution);
+                }
+            }
+            PanelId::Snip => {
+                let mut close_req = false;
+                ui.add_enabled_ui(enabled, |ui| {
+                    close_req = self.snip_window.render(ui, self.core.spectrum_manager());
+                });
+                if close_req {
+                    self.close_requested_panels.push(PanelId::Snip);
                 }
             }
             PanelId::Efficiency => {
@@ -604,6 +616,7 @@ mod tests {
             ("gamma.efficiency.open", PanelId::Efficiency),
             ("gamma.deconvolution.open", PanelId::Deconvolution),
             ("gamma.peak_features.open", PanelId::PeakFeatures),
+            ("gamma.snip.open", PanelId::Snip),
         ] {
             let app = harness.state_mut();
             assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));

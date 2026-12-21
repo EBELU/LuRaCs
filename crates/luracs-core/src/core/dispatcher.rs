@@ -1616,7 +1616,10 @@ mod tests {
         let y: Vec<f64> = (0..n)
             .map(|i| {
                 let x = i as f64;
-                100.0 * (-x / 80.0).exp() + 500.0 * (-0.5 * ((x - 64.0) / 3.0).powi(2)).exp()
+                500.0f64.mul_add(
+                    (-0.5 * ((x - 64.0) / 3.0).powi(2)).exp(),
+                    100.0 * (-x / 80.0).exp(),
+                )
             })
             .collect();
         let fg = luracs_domain::SpectrumData {

@@ -1,5 +1,5 @@
 //! SNIP / Adaptive SNIP continuum baseline estimation tool for high-resolution
-//! (HPGe) gamma spectra. Computes a live preview of the continuum and attaches
+//! (`HPGe`) gamma spectra. Computes a live preview of the continuum and attaches
 //! it as the selected spectrum's background.
 
 use craft_theme::{
@@ -286,7 +286,11 @@ impl SnipWindow {
         let has_target = !self.selected_spectrum.is_empty();
 
         // Reserve bottom footer first so the plot fills remaining vertical space cleanly.
-        let footer_h = ui.spacing().interact_size.y + tokens.size.pad_sm * 2.0 + 4.0;
+        let footer_h = tokens
+            .size
+            .pad_sm
+            .mul_add(2.0, ui.spacing().interact_size.y)
+            + 4.0;
         let body_h = (ui.available_height() - footer_h).max(120.0);
 
         ui.allocate_ui_with_layout(

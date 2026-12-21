@@ -130,6 +130,13 @@ fn dispatch_command_id(
                 s.temp.spectrum_view_show_roi_labels = !s.temp.spectrum_view_show_roi_labels;
             }
         }
+        "view.spectrum.uncertainty_band" => {
+            if let Some((_, _, core)) = target {
+                let mut s = core.settings.write_settings();
+                s.temp.spectrum_view_show_uncertainty_band =
+                    !s.temp.spectrum_view_show_uncertainty_band;
+            }
+        }
         "view.spectrum.tabbed" => {
             if let Some((gui, _, core)) = target {
                 gui.set_spectrum_tabbed(core, true);
@@ -230,6 +237,11 @@ fn dispatch_command_id(
                 gui.focus_or_open_panel(PanelId::PeakFeatures);
             }
         }
+        "gamma.snip.open" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Snip);
+            }
+        }
         // Tools
         "tools.calc_roi.add" => {
             if let Some((gui, _, _)) = target
@@ -316,6 +328,11 @@ fn dispatch_command_id(
         "panel.peak_features.focus" => {
             if let Some((gui, _, _)) = target {
                 gui.focus_or_open_panel(PanelId::PeakFeatures);
+            }
+        }
+        "panel.snip.focus" => {
+            if let Some((gui, _, _)) = target {
+                gui.focus_or_open_panel(PanelId::Snip);
             }
         }
         "panel.real_time.focus" => {

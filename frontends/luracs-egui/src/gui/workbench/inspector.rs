@@ -637,11 +637,17 @@ fn render_spectrum_display_section(
     Section::new("Display").show(ui, |ui, _| {
         ui.push_id("inspector_sec_display", |ui| {
             ui.add_space(4.0);
-            let (mut show_cursor_emissions, mut show_roi_labels, mut tabbed) = {
+            let (
+                mut show_cursor_emissions,
+                mut show_roi_labels,
+                mut show_uncertainty_band,
+                mut tabbed,
+            ) = {
                 let s = ctx.core.settings.read_settings();
                 (
                     s.temp.spectrum_view_emission_lines_to_cursor,
                     s.temp.spectrum_view_show_roi_labels,
+                    s.temp.spectrum_view_show_uncertainty_band,
                     s.plotting.tabbed_spectrum_view,
                 )
             };
@@ -655,10 +661,16 @@ fn render_spectrum_display_section(
                 .show(ui)
                 .value()
                 .is_some();
-            if cursor_changed || labels_changed {
+            let band_changed = Checkbox::new(Bind::bound(&mut show_uncertainty_band))
+                .label("Show Uncertainty Band")
+                .show(ui)
+                .value()
+                .is_some();
+            if cursor_changed || labels_changed || band_changed {
                 let mut s = ctx.core.settings.write_settings();
                 s.temp.spectrum_view_emission_lines_to_cursor = show_cursor_emissions;
                 s.temp.spectrum_view_show_roi_labels = show_roi_labels;
+                s.temp.spectrum_view_show_uncertainty_band = show_uncertainty_band;
             }
 
             ui.add_space(4.0);
@@ -895,6 +907,37 @@ fn render_spectrum_inspector(
                     for cmd in cmds {
                         actions.push(GuiAction::Command(Box::new(cmd)));
                     }
+                }
+
+                luracs_egui_kit::spectrum_plot::sync_norm_roi(plot_state, ctx.core.roi_manager());
+                let mut roi_entries: Vec<(String, String)> = ctx
+                    .core
+                    .roi_manager()
+                    .registry()
+                    .iter()
+                    .map(|(tag, roi)| (tag.clone(), format!("Norm to {}", roi.alias)))
+                    .collect();
+                roi_entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+                let mut norm_options: Vec<(Option<String>, String)> =
+                    Vec::with_capacity(roi_entries.len() + 1);
+                norm_options.push((None, "No Norm".to_owned()));
+                for (tag, label) in roi_entries {
+                    norm_options.push((Some(tag), label));
+                }
+                let mut new_norm = plot_state.norm_roi.clone();
+                ui.horizontal(|ui| {
+                    Text::new("Norm:").show(ui);
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
+                        "inspector_norm_roi",
+                        &mut new_norm,
+                        norm_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
+                    )
+                    .a11y_label("Normalize spectrum to ROI peak height")
+                    .show(ui);
+                });
+                if new_norm != plot_state.norm_roi {
+                    plot_state.norm_roi = new_norm;
+                    plot_state.request_reset();
                 }
 
                 let mode = plot_state.bkg_mode;

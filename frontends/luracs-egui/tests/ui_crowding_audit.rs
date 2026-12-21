@@ -28,7 +28,7 @@ use luracs_core::theme::ColorScheme;
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 use luracs_egui::app::EguiApp;
 use luracs_egui::gui::workbench::PanelId;
-use luracs_egui::gui::{CalibrationWindow, EfficiencyWindow, ResolutionWindow, SettingsDialog};
+use luracs_egui::gui::{CalibrationWindow, EfficiencyWindow, ResolutionWindow, SettingsDialog, SnipWindow};
 
 const MIN_VGAP_PX: f32 = 3.0;
 const MIN_HGAP_PX: f32 = 4.0;
@@ -797,6 +797,48 @@ fn audit_ui_crowding_across_workbench_and_tools() {
     assert!(
         findings.is_empty(),
         "expected 0 UI crowding/clipping findings, found {}",
+        findings.len()
+    );
+}
+
+#[test]
+fn audit_ui_crowding_snip_window() {
+    let dir = std::env::temp_dir().join(format!("luracs_ui_crowding_snip_{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app_snip = make_seeded_app(&dir);
+    let win_snip = SnipWindow::new(None);
+    let mut harness_snip = Harness::builder()
+        .with_context_setup(luracs_egui::app::install_craft_runtime)
+        .with_size(egui::vec2(760.0, 520.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, (w, a): &mut (SnipWindow, EguiApp)| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = w.render(ui, a.core.spectrum_manager());
+                });
+            },
+            (win_snip, app_snip),
+        );
+    harness_snip.run();
+    let empty = HashMap::new();
+    let mut widgets_snip = Vec::new();
+    let mut findings = Vec::new();
+    collect_widgets(
+        harness_snip.root(),
+        &empty,
+        "SnipWindow",
+        None,
+        &[],
+        &mut widgets_snip,
+    );
+    analyze_widgets(&widgets_snip, &empty, "Snip@760x520", &mut findings);
+    drop(std::fs::remove_dir_all(&dir));
+    assert!(
+        findings.is_empty(),
+        "SNIP crowding audit found {} violation(s): {findings:#?}",
         findings.len()
     );
 }

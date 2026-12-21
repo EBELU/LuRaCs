@@ -45,7 +45,8 @@ use crate::gui::{
     EfficiencyWindow, GuiAction, InfoModal, IsotopicsTab, MapScreen, MeasureScreen,
     MenuBarViewState, MenuFileDialog, MenuFileResult, Modal, ModalKind, NetworkWindow,
     PeakFeaturesWindow, PlotMode, RealTimeValuesTab, ResolutionWindow, SerialGpsWindow,
-    SettingsDialog, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen, SpectrumInfoTab,
+    SettingsDialog, SnipWindow, SpectrogramCommand, SpectrogramRoisTab, SpectrogramScreen,
+    SpectrumInfoTab,
     SpectrumRoisTab, SpectrumScreen, SystemLogTab, UsbWindow, build_pick_file_dialog,
     build_pick_files_dialog, render_modals_in_stack,
 };
@@ -196,6 +197,8 @@ pub struct Gui {
     pub deconvolution_window: DeconvolutionWindow,
     /// Dockable peak-feature analysis tool panel.
     pub peak_features_window: PeakFeaturesWindow,
+    /// Dockable SNIP / Adaptive SNIP continuum estimation tool panel.
+    pub snip_window: SnipWindow,
 
     /// Whether the Real-Time Values chart overlays running mean lines.
     pub view_realtime_avg_line: bool,
@@ -666,6 +669,7 @@ impl Gui {
         let mut efficiency_window = EfficiencyWindow::new(rs);
         let mut calibration_window = CalibrationWindow::new(rs);
         let mut resolution_window = ResolutionWindow::new(rs);
+        let mut snip_window = SnipWindow::new(rs);
         let mut spectrogram_roi_tab = SpectrogramRoisTab::new(real_time_scheme);
 
         let initial_plot_colors = theme_manager.resolved_plot_colors();
@@ -678,6 +682,7 @@ impl Gui {
         efficiency_window.retheme(&initial_plot_colors);
         calibration_window.retheme(&initial_plot_colors);
         resolution_window.retheme(&initial_plot_colors);
+        snip_window.retheme(&initial_plot_colors);
 
         Self {
             render_state,
@@ -730,6 +735,7 @@ impl Gui {
             resolution_window,
             deconvolution_window: DeconvolutionWindow::new(),
             peak_features_window: PeakFeaturesWindow::new(),
+            snip_window,
 
             view_realtime_avg_line: false,
             view_spectrogram_rois_compact: false,
@@ -759,6 +765,7 @@ impl Gui {
         out.extend(self.resolution_window.gui_actions.drain());
         out.extend(self.efficiency_window.gui_actions.drain());
         out.extend(self.deconvolution_window.gui_actions.drain());
+        out.extend(self.snip_window.gui_actions.drain());
         out.extend(self.data_library.gui_actions.drain());
         out.extend(self.settings_dialog.gui_actions.drain());
         out.extend(self.console_tab.gui_actions.drain());
@@ -1017,6 +1024,7 @@ impl Gui {
             self.efficiency_window.retheme(&colors);
             self.calibration_window.retheme(&colors);
             self.resolution_window.retheme(&colors);
+            self.snip_window.retheme(&colors);
             tracing::debug!(version = self.last_theme_version, "theme version bumped");
         }
 
@@ -1154,6 +1162,7 @@ impl Gui {
                     efficiency_window: &mut self.efficiency_window,
                     deconvolution_window: &mut self.deconvolution_window,
                     peak_features_window: &mut self.peak_features_window,
+                    snip_window: &mut self.snip_window,
                     spectrogram_data: &self.spectrogram_data,
                     view_realtime_avg_line: self.view_realtime_avg_line,
                     view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
@@ -1385,6 +1394,7 @@ impl Gui {
                 view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
                 show_cursor_emissions: s.temp.spectrum_view_emission_lines_to_cursor,
                 show_roi_labels: s.temp.spectrum_view_show_roi_labels,
+                show_uncertainty_band: s.temp.spectrum_view_show_uncertainty_band,
                 recent_connections: s.connections.recent.iter().cloned().collect(),
                 si_mode: self.si_mode,
                 tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,

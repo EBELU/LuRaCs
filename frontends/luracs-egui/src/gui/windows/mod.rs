@@ -7,7 +7,7 @@ pub use luracs_egui_dialogs::{
 };
 pub use luracs_egui_tools::{
     CalibrationWindow, DataLibraryWindow, DeconvolutionWindow, EfficiencyWindow, PeakFeatureRow,
-    PeakFeaturesWindow, ResolutionWindow, deconvolution,
+    PeakFeaturesWindow, ResolutionWindow, SnipWindow, deconvolution,
 };
 pub use luracs_egui_dialogs::settings::*;
 pub use luracs_egui_tools::*;
