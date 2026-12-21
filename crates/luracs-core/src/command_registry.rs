@@ -335,16 +335,6 @@ const COMMANDS: &[CommandSpec] = &[
         available_in_si_mode: false,
     },
     CommandSpec {
-        id: "gamma.photofraction.open",
-        label: "Photofraction",
-        category: CommandCategory::GammaTools,
-        shortcut: None,
-        destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
-        available_in_si_mode: false,
-    },
-    CommandSpec {
         id: "gamma.efficiency.open",
         label: "Efficiency",
         category: CommandCategory::GammaTools,
@@ -509,16 +499,6 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: "panel.snip.focus",
         label: "SNIP",
-        category: CommandCategory::Panel,
-        shortcut: None,
-        destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
-        available_in_si_mode: false,
-    },
-    CommandSpec {
-        id: "panel.photofraction.focus",
-        label: "Photofraction",
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
@@ -980,7 +960,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::GammaTools).count(),
-            7
+            6
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Tools).count(),
@@ -988,7 +968,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Panel).count(),
-            22
+            21
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Workspace).count(),
@@ -1002,7 +982,7 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Help).count(),
             3
         );
-        assert_eq!(CommandRegistry::all().len(), 70);
+        assert_eq!(CommandRegistry::all().len(), 68);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());

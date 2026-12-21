@@ -20,6 +20,7 @@ use luracs_core::command_registry::{AvailabilityContext, CommandRegistry};
 
 const RECENT_FILE_CMD: &str = "file.recent.open";
 const RETRY_BLE_CMD: &str = "devices.ble.retry";
+const NORM_ROI_CMD: &str = "view.spectrum.norm_roi";
 
 /// Action emitted by the top menu bar.
 ///
@@ -34,6 +35,8 @@ pub enum MenuAction {
     OpenRecentFile(std::path::PathBuf),
     /// Retries connecting to a recently paired Bluetooth detector by name.
     RetryBluetooth(String),
+    /// Sets or clears ROI-peak normalization (`Photofraction`) on the active spectrum plot.
+    SetNormRoi(Option<String>),
 }
 
 /// Read-only UI snapshot consumed when rendering the top menu bar.
@@ -63,6 +66,10 @@ pub struct MenuBarViewState {
     pub availability: AvailabilityContext,
     /// Active keymap used to display shortcut hints beside menu items.
     pub keymap: luracs_core::Keymap,
+    /// Currently active ROI tag for Photofraction normalization (`None` = `"No Norm"`).
+    pub active_norm_roi: Option<String>,
+    /// Available `(Option<roi_tag>, label)` options for `View -> Photofraction`.
+    pub norm_roi_options: Vec<(Option<String>, String)>,
 }
 
 /// Async file-dialog slot owned by `Gui` for menu bar import/export operations.
@@ -222,6 +229,38 @@ fn build_view_menu(state: &MenuBarViewState) -> Menu {
                     .into(),
                 ],
             ),
+            Node::submenu(
+                "Photofraction",
+                if state.norm_roi_options.is_empty() {
+                    vec![
+                        Item::new(
+                            CommandRef::with_params(
+                                NORM_ROI_CMD,
+                                serde_json::json!({ "tag": serde_json::Value::Null }),
+                            ),
+                            "No Norm",
+                        )
+                        .check(state.active_norm_roi.is_none())
+                        .into(),
+                    ]
+                } else {
+                    state
+                        .norm_roi_options
+                        .iter()
+                        .map(|(tag, label)| {
+                            Item::new(
+                                CommandRef::with_params(
+                                    NORM_ROI_CMD,
+                                    serde_json::json!({ "tag": tag }),
+                                ),
+                                label.clone(),
+                            )
+                            .check(state.active_norm_roi == *tag)
+                            .into()
+                        })
+                        .collect()
+                },
+            ),
         ],
     )
     .role(MenuRole::View)
@@ -280,7 +319,6 @@ fn build_gamma_tools_menu(state: &MenuBarViewState) -> Menu {
             "gamma.deconvolution.open",
             "gamma.efficiency.open",
             "gamma.peak_features.open",
-            "gamma.photofraction.open",
             "gamma.resolution.open",
             "gamma.snip.open",
         ]
@@ -350,6 +388,16 @@ fn build_tracked_menu_bar(state: &MenuBarViewState) -> Tracked<MenuBar> {
         if cmd.id == RECENT_FILE_CMD || cmd.id == RETRY_BLE_CMD {
             return ItemState::default().enabled(true);
         }
+        if cmd.id == NORM_ROI_CMD {
+            let tag = cmd
+                .params
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            return ItemState::default()
+                .enabled(true)
+                .checked(Some(state.active_norm_roi == tag));
+        }
         let enabled = CommandRegistry::find(&cmd.id)
             .is_none_or(|spec| CommandRegistry::is_enabled(spec, &state.availability));
         let checked = match cmd.id.as_str() {
@@ -391,6 +439,14 @@ fn action_for_command(command: &CommandRef, state: &MenuBarViewState) -> Option<
         RETRY_BLE_CMD => {
             let name = command.params.get("name")?.as_str()?.to_owned();
             Some(MenuAction::RetryBluetooth(name))
+        }
+        NORM_ROI_CMD => {
+            let tag = command
+                .params
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            Some(MenuAction::SetNormRoi(tag))
         }
         id => CommandRegistry::find(id).map(|spec| MenuAction::Command(spec.id)),
     }

@@ -26,6 +26,8 @@ pub enum RibbonAction {
     OpenRecentFile(std::path::PathBuf),
     /// Retries connecting to a recently paired Bluetooth detector by name.
     RetryBluetooth(String),
+    /// Sets or clears ROI-peak normalization (`View -> Photofraction`).
+    SetNormRoi(Option<String>),
     /// Switches the workbench to the preset with the given ID.
     SelectPreset(String),
     /// Saves the current dock layout as a new user preset with the given display name.
@@ -639,6 +641,7 @@ pub fn render_menu_bar(ui: &mut egui::Ui, menu_state: &MenuBarViewState) -> Vec<
                 MenuAction::Command(id) => RibbonAction::Command(id),
                 MenuAction::OpenRecentFile(path) => RibbonAction::OpenRecentFile(path),
                 MenuAction::RetryBluetooth(name) => RibbonAction::RetryBluetooth(name),
+                MenuAction::SetNormRoi(tag) => RibbonAction::SetNormRoi(tag),
             };
             actions.push(action);
         }

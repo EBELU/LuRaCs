@@ -247,11 +247,6 @@ fn dispatch_command_id(
                 gui.focus_or_open_panel(PanelId::Snip);
             }
         }
-        "gamma.photofraction.open" => {
-            if let Some((gui, _, _)) = target {
-                gui.focus_or_open_panel(PanelId::Photofraction);
-            }
-        }
         // Tools
         "tools.calc_roi.add" => {
             if let Some((gui, _, _)) = target
@@ -343,11 +338,6 @@ fn dispatch_command_id(
         "panel.snip.focus" => {
             if let Some((gui, _, _)) = target {
                 gui.focus_or_open_panel(PanelId::Snip);
-            }
-        }
-        "panel.photofraction.focus" => {
-            if let Some((gui, _, _)) = target {
-                gui.focus_or_open_panel(PanelId::Photofraction);
             }
         }
         "panel.real_time.focus" => {
@@ -835,6 +825,23 @@ impl Gui {
             RibbonAction::RetryBluetooth(name) => {
                 self.pending_commands
                     .push(AppCommand::RetryBluetooth { name });
+            }
+            RibbonAction::SetNormRoi(tag) => {
+                let plot_state = match self.spectrum_screen.mode {
+                    crate::gui::PlotMode::Combined => &mut self.spectrum_screen.combined,
+                    crate::gui::PlotMode::Tabbed => self
+                        .spectrum_screen
+                        .current_tab
+                        .as_deref()
+                        .and_then(|name| self.spectrum_screen.tabs.get_mut(name))
+                        .unwrap_or(&mut self.spectrum_screen.combined),
+                };
+                luracs_egui_kit::spectrum_plot::set_norm_roi(
+                    plot_state,
+                    core.spectrum_manager(),
+                    core.roi_manager(),
+                    tag,
+                );
             }
             RibbonAction::SelectPreset(id) => {
                 self.select_workspace_preset(ctx, &id);
