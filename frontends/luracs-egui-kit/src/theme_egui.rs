@@ -16,6 +16,7 @@ use craft_theme::{
 };
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
+use craft_ui_panels::docking::IconGroupSeparator;
 use craft_ui_widgets::tabs::{DocumentTabLook, TabTitleWidth};
 use craft_ui_widgets::text::NumberKeys;
 use eframe::egui::{
@@ -797,6 +798,7 @@ fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> Roo
     root.values.set(NumberKeys::Bar);
     root.values.set(DocumentTabLook::Semibold);
     root.values.set(TabTitleWidth::Regular);
+    root.values.set(IconGroupSeparator::Rule);
     root
 }
 
