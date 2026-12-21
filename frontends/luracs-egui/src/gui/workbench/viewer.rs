@@ -158,9 +158,12 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
             PanelId::SpectrumInfo
             | PanelId::Detectors
             | PanelId::SpectrumRois
-            | PanelId::SpectrogramRois => {
-                egui::Margin::symmetric(pad_x.min(4), (pad_y - 1).max(1))
-            }
+            | PanelId::SpectrogramRois => egui::Margin {
+                left: pad_x.min(4),
+                right: pad_x.min(4),
+                top: 0,
+                bottom: pad_y.min(2),
+            },
             _ => egui::Margin::symmetric(pad_x, pad_y),
         };
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {

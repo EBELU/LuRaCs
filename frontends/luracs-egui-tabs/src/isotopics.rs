@@ -830,6 +830,8 @@ impl IsotopicsTab {
             self.resolve_default_search_spectrum(spectrum_manager);
         }
 
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5)
+            .max(1.0);
         let state_cell = std::cell::RefCell::new(&mut *self);
         Split::horizontal("isotopics_main_split")
             .resizable(true)
@@ -858,7 +860,7 @@ impl IsotopicsTab {
                 SizeSpec::Fraction {
                     ratio: 0.25,
                     min: 180.0,
-                    max: None,
+                    max: Some(360.0 * em),
                 },
                 ScrollMode::Vertical,
                 |ui| {

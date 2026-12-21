@@ -503,12 +503,16 @@ fn render_bar_strip(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
     let tokens = tokens_from_ctx(ui.ctx());
+    let inner_h = (height - 4.0).max(18.0);
     let frame = egui::Frame::NONE
         .fill(tokens.colors.surface.chrome)
         .inner_margin(egui::Margin::symmetric(tokens.size.pad_sm as i8, 2));
     let resp = frame.show(ui, |ui| {
-        ui.set_min_height((height - 4.0).max(18.0));
-        ui.horizontal_centered(add_contents);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), inner_h),
+            egui::Layout::left_to_right(egui::Align::Center),
+            add_contents,
+        );
     });
     let rect = resp.response.rect;
     let stroke = egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider);
@@ -671,8 +675,8 @@ pub fn render_options_bar(
     let rename_edit_w = (em * 10.0).max(120.0);
     let save_edit_w = (em * 13.0).max(160.0);
 
-    let bar_h = tokens.size.bar_height.max(tokens.typography.body + 16.0);
-    let ctrl_h = (bar_h - 8.0).max(24.0);
+    let bar_h = tokens.size.bar_height.max(tokens.typography.body + 14.0);
+    let ctrl_h = (bar_h - 6.0).max(22.0);
 
     render_bar_strip(ui, bar_h, false, true, |ui| {
         if compact {
@@ -1887,6 +1891,60 @@ mod tests {
         assert!(
             harness.query_by_label("1.0 CPS · 0.00 μSv/h").is_none(),
             "top ribbon must not display stale live rates when no detector is Connected"
+        );
+    }
+
+    #[test]
+    fn options_bar_stays_slim_inside_top_panel() {
+        struct State {
+            store: LayoutStore,
+            ribbon_state: RibbonState,
+            bar_height: f32,
+        }
+
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                luracs_egui_kit::install_craft_runtime(ctx);
+                crate::theme_egui::apply_appearance(
+                    ctx,
+                    &luracs_core::theme::catppuccin_mocha(),
+                    crate::theme_egui::CraftAppearance::default(),
+                    14.0,
+                );
+            })
+            .with_size(egui::vec2(1280.0, 400.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    let active_id = st.store.active_preset_id().to_owned();
+                    let active_locked = st.store.active_preset().locked;
+                    let resp = egui::Panel::top("options_bar")
+                        .resizable(false)
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            drop(render_options_bar(
+                                ui,
+                                st.store.presets(),
+                                &active_id,
+                                active_locked,
+                                &RibbonTelemetry::default(),
+                                &mut st.ribbon_state,
+                            ));
+                        });
+                    st.bar_height = resp.response.rect.height();
+                    egui::CentralPanel::default().show(ui, |_| {});
+                },
+                State {
+                    store: LayoutStore::default(),
+                    ribbon_state: RibbonState::default(),
+                    bar_height: 0.0,
+                },
+            );
+
+        harness.run();
+        let h = harness.state().bar_height;
+        assert!(
+            (28.0..=36.0).contains(&h),
+            "options_bar inside Panel::top must stay slim (~32px), got {h:.1}px"
         );
     }
 }
