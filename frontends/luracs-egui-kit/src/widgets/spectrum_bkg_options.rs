@@ -114,13 +114,20 @@ impl BkgOverlayOptions {
     /// Returns `true` when any non-default visual modifier, alignment, or scaling is active.
     #[must_use]
     pub fn has_active_modifiers(&self) -> bool {
+        self.has_active_modifiers_for(true)
+    }
+
+    /// Returns `true` when any non-default modifier is active, counting `band_sigma != 1.0`
+    /// only when `show_uncertainty_band` is enabled.
+    #[must_use]
+    pub fn has_active_modifiers_for(&self, show_uncertainty_band: bool) -> bool {
         self.signed_subtract
             || self.uncertainty_sigma.is_some()
             || self.show_currie_lc
             || self.highlight_net_excess
             || !matches!(self.scale_mode, BkgScaleMode::LiveTime)
             || self.auto_gain_align
-            || (self.band_sigma - 1.0).abs() > 1e-6
+            || (show_uncertainty_band && (self.band_sigma - 1.0).abs() > 1e-6)
     }
 
     /// Mixes all option fields into an FNV-1a fingerprint hash.
@@ -158,7 +165,7 @@ pub struct CachedBkgEval {
     pub fingerprint: u64,
     /// Estimated or scaled/aligned background curve (in displayed units).
     pub baseline: Vec<f64>,
-    /// Primary display curve for subtracted / significance / ratio / Mariscotti modes.
+    /// Primary display curve for subtracted mode.
     pub primary: Vec<f64>,
     /// Effective multiplicative scale factor applied to measured background.
     pub effective_scale: f64,
@@ -280,7 +287,7 @@ pub fn evaluate_spectrum_bkg(
     Some(entry)
 }
 
-/// Renders the shared Background & Continuum options UI (used in both the toolbar
+/// Renders the shared Background & Uncertainty options UI (used in both the toolbar
 /// `Options` popover and the Spectrum Inspector).
 ///
 /// Returns `true` when the user clicks **"Create Net Spectrum"** (hard background subtraction).
@@ -323,6 +330,16 @@ pub fn render_bkg_options_controls(
         Text::new("Select Measured Overlay or Measured Subtract to configure background scaling.")
             .shade(Shade::Muted)
             .show(ui);
+        if opts.has_active_modifiers() {
+            ui.add_space(tokens.size.gap_xs);
+            if Button::new("Reset")
+                .variant(Variant::GHOST)
+                .show(ui)
+                .clicked()
+            {
+                *opts = BkgOverlayOptions::default();
+            }
+        }
         return false;
     }
 

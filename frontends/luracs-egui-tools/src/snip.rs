@@ -130,12 +130,8 @@ impl SnipWindow {
             h = mix(h, u64::from(*b));
         }
         h = mix(h, fg.len() as u64);
-        let step = (fg.len() / 16).max(1);
-        for &v in fg.iter().step_by(step) {
+        for &v in fg {
             h = mix(h, v.to_bits());
-        }
-        if let Some(&last) = fg.last() {
-            h = mix(h, last.to_bits());
         }
         h = mix(h, self.method as u64);
         h = mix(h, u64::from(self.auto_half_window));
@@ -306,6 +302,8 @@ impl SnipWindow {
                 ui.add_space(tokens.size.gap_xs);
 
                 // Row 1: Spectrum + Method + Preview toggles
+                let prev_spectrum = self.selected_spectrum.clone();
+                let prev_method = self.method;
                 ui.horizontal_wrapped(|ui| {
                     Text::new("Spectrum:").show(ui);
                     if spectrum_names.is_empty() {
@@ -341,6 +339,10 @@ impl SnipWindow {
                         .label("Log Y")
                         .show(ui);
                 });
+                if self.selected_spectrum != prev_spectrum || self.method != prev_method {
+                    self.status_msg.clear();
+                    self.status_level = StatusLevel::Info;
+                }
 
                 // Row 2: SNIP parameters
                 ui.horizontal_wrapped(|ui| {

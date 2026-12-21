@@ -39,7 +39,7 @@ flowchart TD
     subgraph SHARED["Shared Services"]
         SET["settings.rs (SharedSettings · unified .config/luracs paths · Category::Scanning live sync · Category::Keybindings)"]
         THM["theme/ (ThemeManager · ColorRotator · serde_color)"]
-        REG["command_registry.rs (Unified 64-Command CommandRegistry · AvailabilityContext · KeyChord/Keymap · shared by luracs-egui & luracs-headless)"]
+        REG["command_registry.rs (Unified 67-Command CommandRegistry · AvailabilityContext · KeyChord/Keymap · shared by luracs-egui & luracs-headless)"]
         LOG["logging.rs (LogBuffer ring buffer · tracing subscriber)"]
     end
 

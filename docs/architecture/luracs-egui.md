@@ -30,7 +30,7 @@ flowchart TD
 
     subgraph SHELL["frontends/luracs-egui (Top-Level Shell & Integration Tests)"]
         RUN["lib.rs (run_gui · wgpu + map renderer init · public re-exports)"]
-        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 64-Command Dispatch · Dynamic Keymap · Craft Toasts)"]
+        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 67-Command Dispatch · Dynamic Keymap · Craft Toasts)"]
         WB["gui/workbench/ (viewer.rs · ribbon.rs · command_palette.rs palette.exec decoupling · connections_hub.rs · inspector.rs)"]
     end
 

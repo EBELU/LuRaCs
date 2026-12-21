@@ -873,7 +873,7 @@ fn render_spectrum_inspector(
                 });
         });
 
-        Section::new("Background & Continuum").show(ui, |ui, _| {
+        Section::new("Background & Normalization").show(ui, |ui, _| {
             ui.push_id("inspector_sec_bkg_continuum", |ui| {
                 let plot_state = match ctx.spectrum_screen.mode {
                     PlotMode::Combined => &mut ctx.spectrum_screen.combined,

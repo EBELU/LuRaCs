@@ -154,7 +154,7 @@ fn add_band_curve(plot: &mut Plot1D, b: BandData, log: bool, y_bottom: f64) {
     if b.x.is_empty() || b.x.len() != b.upper.len() || b.x.len() != b.lower.len() {
         return;
     }
-    let floor = y_bottom.max(1e-6);
+    let floor = y_bottom.max(1e-9);
     let (upper, lower): (Vec<f64>, Vec<f64>) = if log {
         (
             b.upper
@@ -206,10 +206,10 @@ fn add_solid_curve(
     }
 
     // INVARIANT: In log10 mode, clamp both `baseline` and fill vertices to a
-    // strictly positive floor (`>= 1e-6`) so `rsplot`'s fill shader never evaluates `log10(<= 0.0)`.
-    let baseline = rsplot::Baseline::Scalar(if log { y_bottom.max(1e-6) } else { 0.0 });
+    // strictly positive floor (`>= 1e-9`) so `rsplot`'s fill shader never evaluates `log10(<= 0.0)`.
+    let baseline = rsplot::Baseline::Scalar(if log { y_bottom.max(1e-9) } else { 0.0 });
     let clamped_fill_y = |y: &[f64]| -> Vec<f64> {
-        let floor = y_bottom.max(1e-6);
+        let floor = y_bottom.max(1e-9);
         y.iter()
             .map(|&v| if v.is_finite() && v > floor { v } else { floor })
             .collect()
@@ -975,9 +975,9 @@ fn configure_and_rebuild_plot(
         rsplot::GraphGrid::Major
     });
     // Log10 axes require a strictly positive floor (`rsplot` computes `log10` itself).
-    // Signed modes (Significance, Mariscotti, unclamped subtract) allow negative Y values.
+    // Signed subtract mode allows negative Y values.
     if log {
-        plot.set_y_min_pos(Some(1e-6));
+        plot.set_y_min_pos(Some(1e-9));
     } else if allow_negative_y {
         plot.set_y_min_pos(None);
         plot.set_y_max_pos(Some(1e16));
@@ -1341,18 +1341,43 @@ pub fn render(
     let y_bottom = if effective_log {
         if state.y_axis_locked {
             visible_y_range(state, spectrum_manager, Some(roi_manager))
-                .map_or_else(|| state.y_range.0.max(1e-6), |(lo, _)| lo)
+                .map_or_else(|| state.y_range.0.max(1e-9), |(lo, _)| lo)
         } else {
-            state.y_range.0.max(1e-6)
+            state.y_range.0.max(1e-9)
         }
     } else {
         0.0
     };
-    let y_label_owned: Option<String> = state
-        .norm_roi
-        .as_deref()
-        .and_then(|tag| roi_manager.get_roi(tag))
-        .map(|roi| format!("Normalized ({})", roi.alias));
+    let any_normalized = state.norm_roi.as_deref().is_some_and(|tag| {
+        roi_manager.get_roi(tag).is_some_and(|roi| {
+            spectrum_manager
+                .spectrum_registry
+                .iter()
+                .filter(|(name, s)| {
+                    s.show_in_plot
+                        && state
+                            .owned_spectrum
+                            .as_deref()
+                            .is_none_or(|owned| owned == name.as_str())
+                })
+                .any(|(name, s)| {
+                    s.x_axis.as_slice().is_some_and(|x| {
+                        spectrum_primary_unscaled(state, name, s)
+                            .and_then(|y| compute_roi_peak_height(x, &y, roi.roi_bound))
+                            .is_some()
+                    })
+                })
+        })
+    });
+    let y_label_owned: Option<String> = if any_normalized {
+        state
+            .norm_roi
+            .as_deref()
+            .and_then(|tag| roi_manager.get_roi(tag))
+            .map(|roi| format!("Normalized ({})", roi.alias))
+    } else {
+        None
+    };
     let y_label = y_label_owned
         .as_deref()
         .unwrap_or_else(|| state.bkg_mode.y_axis_label(state.cps));
@@ -1576,14 +1601,17 @@ fn render_toolbar(
 
         let opts_id = ui.scope_id().with("spectrum_bkg_options_open");
         let mut opts_open = ui.data_mut(|d| d.get_temp::<bool>(opts_id).unwrap_or(false));
-        let opts_variant = if state.bkg_options.has_active_modifiers() {
+        let opts_variant = if state
+            .bkg_options
+            .has_active_modifiers_for(state.show_uncertainty_band)
+        {
             Variant::look(Emphasis::Soft, Tone::Accent)
         } else {
             Variant::SECONDARY
         };
         let opts_anchor = Button::new("Options")
             .variant(opts_variant)
-            .tooltip("Background envelopes, scaling, drift alignment, and continuum parameters")
+            .tooltip("Background envelopes, scaling, drift alignment, and uncertainty band")
             .show(ui);
         if opts_anchor.clicked() {
             opts_open = !opts_open;
@@ -1656,7 +1684,7 @@ fn roi_bounds_from_view(state: &SpectrumPlotState) -> (f64, f64) {
 }
 
 /// Emits `CreateSpectrum` + `UpdateForeground` commands materializing the currently
-/// configured background/continuum-subtracted spectrum as a new `bkgsub_<name>` spectrum.
+/// configured background-subtracted spectrum as a new `bkgsub_<name>` spectrum.
 pub fn emit_hard_background_subtraction(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
@@ -1995,6 +2023,7 @@ fn visible_y_range(
     let mut y_max = f64::NEG_INFINITY;
     let mut any = false;
 
+    let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
     for (name, spectrum) in &spectrum_manager.spectrum_registry {
         if !spectrum.show_in_plot {
             continue;
@@ -2011,7 +2040,6 @@ fn visible_y_range(
             continue;
         };
         let norm_scale = spectrum_norm_scale(state, roi_manager, x, &y_unscaled);
-        let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
 
         for (&xi, &yi_raw) in x.iter().zip(y_unscaled.iter()) {
             let yi = yi_raw * norm_scale;
@@ -2031,7 +2059,7 @@ fn visible_y_range(
         return None;
     }
 
-    padded_histogram_y_bounds(y_min, y_max, state.log)
+    padded_histogram_y_bounds(y_min, y_max, eff_log)
 }
 
 fn with_alpha(c: Color32, a: u8) -> Color32 {
@@ -2119,6 +2147,13 @@ impl SpectrumPlotState {
     #[must_use]
     pub fn last_bkg_eval(&self, name: &str) -> Option<CachedBkgEval> {
         self.bkg_cache.borrow().get(name).cloned()
+    }
+
+    /// Returns the active half-width multiplier (`1.0`, `2.0`, `3.0`) for the
+    /// `View -> Spectrum -> Show Uncertainty Band` Poisson envelope.
+    #[must_use]
+    pub const fn uncertainty_sigma(&self) -> f64 {
+        self.bkg_options.band_sigma
     }
 
     /// Schedules an axis auto-fit on the next rendered frame.
