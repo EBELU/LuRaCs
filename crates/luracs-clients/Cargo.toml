@@ -24,7 +24,6 @@ uuid = { workspace = true, features = ["v4", "serde"] }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 btleplug = "0.13.5"
 digidart = { workspace = true, default-features = false, features = ["usb", "serial"] }
-serialport = "4.10.1"
 tokio-serial = { workspace = true }
 
 [dev-dependencies]

@@ -9,7 +9,7 @@ Every crate, manager, pipeline, hardware driver, and frontend in the LuRaCs work
 | `crates/luracs-domain` | [luracs-domain.md](architecture/luracs-domain.md) — Spectrum, ROI, Instrument, Nuclide, Quantity, Reports |
 | `crates/luracs-numerics` | [luracs-numerics.md](architecture/luracs-numerics.md) — Peak Detection, Fitting (`rslmfit`), Calibration, Deconvolution, Filters |
 | `crates/luracs-io` | [luracs-io.md](architecture/luracs-io.md) — N42/SPE/TKA/SQLite Parsers, N42/CSV/XLSX/ZIP Writers, Library Persistence (`craft-atomic`, `craft-naming`, `craft-zip`, `craft-csv`, `craft-xml`) |
-| `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS, Mocks |
+| `crates/luracs-clients` | [luracs-clients.md](architecture/luracs-clients.md) — `usb_scan`, `serial_scan`, Links, `CancelToken`, `DeviceRunner`, 6 Drivers, GPS (`tokio-serial`), Mocks |
 | `crates/luracs-core` | [luracs-core.md](architecture/luracs-core.md) — `AppCore`, `EventDispatcher`, 7 Managers, Unified 64-Command `CommandRegistry`, `craft-keymap` Engine, `craft-settings` (`config.toml`), `craft-theme` / `craft-theme-store`, `craft-platform`, `Logging` |
 | `frontends/luracs-egui*` | [luracs-egui.md](architecture/luracs-egui.md) — 6-Crate Craft Desktop Workbench (`luracs-egui-kit` foundation · parallel `luracs-egui-{screens,tabs,tools,dialogs}` · `luracs-egui` shell · 20 Panels · `layouts.json` v3 on `craft-behavior` + `craft-ui-*` · `craft-theme-editor` · `craft-dialogs` · `craft-menu` · `craft-color-ui` · `craft-window` · `craft-quit` · `craft-keymap` `egui` dispatch) |
 | `frontends/luracs-mobile` | [luracs-mobile.md](architecture/luracs-mobile.md) — Svelte 5 UI & 9 Stores, TS Bridge, Tauri 2 Rust Backend, Android Kotlin Plugin |
@@ -42,7 +42,7 @@ flowchart TD
 
     subgraph CORE_CRATES["Core Workspace Crates"]
         CORE["crates/luracs-core (AppCore · EventDispatcher · 7 Managers · CommandRegistry · craft-keymap · craft-settings · craft-theme)"]
-        CLIENTS["crates/luracs-clients (DeviceRunner · 6 Drivers · Links · GPS · usb_scan)"]
+        CLIENTS["crates/luracs-clients (DeviceRunner · 6 Drivers · Links · GPS · usb_scan · serial_scan)"]
         IO["crates/luracs-io (N42 · SPE · TKA · SQLite · CSV · XLSX · ZIP · craft-atomic/xml/zip/csv/naming)"]
         DOMAIN["crates/luracs-domain (Spectrum · ROI · Instrument · Nuclide · Quantity)"]
         NUM["crates/luracs-numerics (Peak Search · Fitting · Continuum Baselines · Calibration · Spatial Kriging · Deconv · Filters)"]
@@ -206,7 +206,7 @@ flowchart LR
 ```mermaid
 flowchart TD
     subgraph DISCOVERY["Discovery & Links"]
-        USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE)"]
+        USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE) & serial_scan.rs (tokio-serial port enumeration)"]
         POL["ReconnectPolicy & BackoffStrategy (Linear · Exponential)"]
         BLE["BleLink (BtleplugBackend / KotlinBleBackend · pre-reconnect teardown · serialized GATT writes)"]
         USB["UsbLink (persistent nusb bulk_in/out endpoints · URB cancel on timeout)"]
@@ -224,7 +224,7 @@ flowchart TD
         DX["Detective X (HTTP · locked channels · Sv/h units · ISO-8601 · GPS)"]
         IF["identiFINDER R400 (HTTP + Latin-1/UTF-8 SSE · separate dose/count units · SignalR)"]
         MK["MockDevice (in-memory HV/Calib/Settings · time-scaled counts)"]
-        GPS["Gps / MockGps (multi-chunk 4 KiB NMEA + XOR · pre-open close · multi-GNSS)"]
+        GPS["Gps / MockGps (tokio-serial SerialStream · multi-chunk 4 KiB NMEA + XOR · pre-open close · multi-GNSS)"]
     end
 
     subgraph RUN["Async Execution"]
@@ -281,7 +281,7 @@ flowchart TD
         EWB["Craft Workbench (luracs-egui::gui::workbench · craft-behavior Dock Workspace · layouts.json v3 5 presets + Workspace Switcher · CommandRegistry Palette · Connections Hub · Inspector)"]
         EKIT["luracs-egui-kit Foundation (theme_egui · layout · chrome · widgets · events · layouts/PanelId/LayoutStore · SelectionContext · install_craft_runtime)"]
         EPAN["Parallel Leaf Crates: luracs-egui-screens (4 Screens · walkers/LUT) · luracs-egui-tabs (8 Tabs · luracs-headless) · luracs-egui-tools (6 Analytical/Library Panels · ndarray-npy)"]
-        EWIN["luracs-egui-dialogs (Settings + craft-theme-editor · DetectorSettings · Connections + serialport · Documentation + egui_commonmark · Bibliography)"]
+        EWIN["luracs-egui-dialogs (Settings + craft-theme-editor · DetectorSettings · Connections · Documentation + egui_commonmark · Bibliography)"]
         EAPP --> EWB
         EAPP --> EKIT
         EWB --> EPAN

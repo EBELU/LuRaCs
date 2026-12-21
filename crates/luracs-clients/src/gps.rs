@@ -45,7 +45,7 @@ pub enum GpsError {
     /// Underlying serial-port open or configuration failure.
     #[cfg(not(target_os = "android"))]
     #[error("serial port: {0}")]
-    Serial(#[from] serialport::Error),
+    Serial(#[from] tokio_serial::Error),
 
     /// Serial GPS transport is not supported on the current target platform.
     #[error("GPS transport unsupported on this platform: {0}")]
@@ -362,24 +362,33 @@ fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
 }
 
 #[cfg(not(target_os = "android"))]
-impl SerialByteSource for Box<dyn serialport::SerialPort> {
+impl SerialByteSource for tokio_serial::SerialStream {
     fn bytes_to_read(&self) -> std::io::Result<u32> {
-        serialport::SerialPort::bytes_to_read(self.as_ref()).map_err(std::io::Error::from)
+        tokio_serial::SerialPort::bytes_to_read(self).map_err(std::io::Error::from)
     }
 
     fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        std::io::Read::read(self.as_mut(), buf)
+        self.try_read(buf)
     }
 
     fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
-        serialport::SerialPort::set_baud_rate(self.as_mut(), baud_rate)
-            .map_err(std::io::Error::from)
+        tokio_serial::SerialPort::set_baud_rate(self, baud_rate).map_err(std::io::Error::from)
     }
 
     fn clear_input(&mut self) -> std::io::Result<()> {
-        serialport::SerialPort::clear(self.as_mut(), serialport::ClearBuffer::Input)
+        tokio_serial::SerialPort::clear(self, tokio_serial::ClearBuffer::Input)
             .map_err(std::io::Error::from)
     }
+}
+
+#[cfg(not(target_os = "android"))]
+fn is_transient_io_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::Interrupted
+    )
 }
 
 impl Gps {
@@ -494,12 +503,16 @@ impl Gps {
     /// Pass `baud_rate == 0` to enable non-blocking automatic baud-rate detection across
     /// [`AUTO_BAUD_CANDIDATES`] (locks onto the first rate that yields a valid NMEA sentence).
     ///
+    /// Opening a hardware serial port requires an active Tokio runtime context; when calling
+    /// from synchronous code outside a runtime, use [`Self::open_with_handle`].
+    ///
     /// Preserves the last merged fix across reopens while resetting the update-rate counter.
     ///
     /// # Errors
     ///
-    /// Returns [`GpsError::Serial`] if opening or configuring the OS serial port fails,
-    /// or [`GpsError::Unsupported`] on platforms without serial GPS support (Android).
+    /// Returns [`GpsError::Serial`] if opening or configuring the OS serial port fails (or if
+    /// no Tokio runtime is active), or [`GpsError::Unsupported`] on platforms without serial
+    /// GPS support (Android).
     pub fn open(&mut self, port_name: &str, baud_rate: u32) -> Result<()> {
         if port_name.eq_ignore_ascii_case("mock") {
             self.open_mock();
@@ -538,6 +551,24 @@ impl Gps {
             tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
         }
         Ok(())
+    }
+
+    /// Opens a serial port using the provided Tokio runtime `handle` to register the
+    /// underlying [`tokio_serial::SerialStream`](https://docs.rs/tokio-serial) reactor handle.
+    ///
+    /// Equivalent to entering `handle` and calling [`Self::open`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates any [`GpsError`] returned by [`Self::open`].
+    pub fn open_with_handle(
+        &mut self,
+        handle: &tokio::runtime::Handle,
+        port_name: &str,
+        baud_rate: u32,
+    ) -> Result<()> {
+        let _guard = handle.enter();
+        self.open(port_name, baud_rate)
     }
 
     /// Opens a simulated [`MockGps`](crate::MockGps) source and closes any active serial port.
@@ -754,9 +785,18 @@ impl PlatformSerialPort {
     }
 
     fn open(&mut self, port_name: &str, baud_rate: u32) -> Result<()> {
-        let port = serialport::new(port_name, baud_rate)
-            .timeout(std::time::Duration::from_millis(2))
-            .open()?;
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(GpsError::Serial(tokio_serial::Error::new(
+                tokio_serial::ErrorKind::Io(std::io::ErrorKind::Other),
+                "opening a serial GPS requires an active Tokio runtime",
+            )));
+        }
+        let builder = tokio_serial::new(port_name, baud_rate)
+            .data_bits(tokio_serial::DataBits::Eight)
+            .parity(tokio_serial::Parity::None)
+            .stop_bits(tokio_serial::StopBits::One)
+            .flow_control(tokio_serial::FlowControl::None);
+        let port = tokio_serial::SerialStream::open(&builder)?;
         self.port = Some(Box::new(port));
         Ok(())
     }
@@ -765,33 +805,17 @@ impl PlatformSerialPort {
         let Some(port) = self.port.as_mut() else {
             return Ok(0);
         };
-        match port.bytes_to_read() {
-            Ok(0) => return Ok(0),
-            Ok(_) => {}
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut
-                        | std::io::ErrorKind::WouldBlock
-                        | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                return Ok(0);
-            }
+        match port.read_bytes(buf) {
+            Ok(0) => {}
+            Ok(n) => return Ok(n),
+            Err(e) if is_transient_io_error(&e) => {}
             Err(e) => return Err(e),
         }
-        match port.read_bytes(buf) {
-            Ok(n) => Ok(n),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut
-                        | std::io::ErrorKind::WouldBlock
-                        | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                Ok(0)
-            }
+        // Probe port liveness when no bytes were read so unplugged USB dongles
+        // surface a fatal I/O error instead of silently appearing idle.
+        match port.bytes_to_read() {
+            Ok(_) => Ok(0),
+            Err(e) if is_transient_io_error(&e) => Ok(0),
             Err(e) => Err(e),
         }
     }
@@ -1279,5 +1303,55 @@ mod tests {
             "second UTC epoch within 1s floor must report 2.0 Hz, got {} Hz",
             gps.data().update_rate
         );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn gps_open_without_tokio_runtime_returns_error_without_panicking() {
+        let mut gps = Gps::new();
+        let err = gps
+            .open("/dev/nonexistent_tty_luracs_no_rt", 9600)
+            .expect_err("opening a serial port without a Tokio runtime must return Err");
+        assert!(
+            err.to_string().contains("Tokio runtime"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[tokio::test]
+    async fn gps_reads_nmea_from_tokio_serial_stream_pair() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (mut writer, reader) = tokio_serial::SerialStream::pair()
+            .expect("creating a unix PTY pair via tokio_serial should succeed");
+
+        let mut gps = Gps::new();
+        gps.port.port = Some(Box::new(reader));
+        gps.active_baud_rate = Some(9600);
+        gps.state.reset_rate();
+
+        // Idle port must return Ok(None) without blocking.
+        assert!(gps.poll_checked().expect("idle poll should succeed").is_none());
+
+        writer
+            .write_all(b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n")
+            .await
+            .expect("writing NMEA sentence to PTY master should succeed");
+        writer.flush().await.expect("flushing PTY master should succeed");
+
+        // Poll briefly until the kernel PTY buffer delivers the sentence to the slave fd.
+        let mut received = None;
+        for _ in 0..20 {
+            if let Some(fix) = gps.poll_checked().expect("PTY read should succeed") {
+                received = Some(fix);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let fix = received.expect("Gps::poll_checked should decode NMEA over tokio_serial::SerialStream");
+        assert!(fix.valid);
+        assert_eq!(fix.satellites, 8);
+        assert!((fix.latitude.expect("latitude present") - 48.1173).abs() < 1e-4);
     }
 }

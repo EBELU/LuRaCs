@@ -5,7 +5,7 @@ Hardware discovery, transport links, backoff/cancellation, all 6 detector driver
 ```mermaid
 flowchart TD
     subgraph DISC["Discovery & Addressing"]
-        USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE)"]
+        USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE) & serial_scan.rs (scan_serial_ports · try_scan_serial_ports via tokio-serial)"]
         ADDR["device_wrapper_base.rs (DeviceKind · DeviceAddress · DeviceState · SettingKind/SettingValue + Action · PollConfig · Telemetry)"]
         REG["devices/mod.rs (connect_device_with_options · digiBASE STD/RH fallback · Custom Driver Registry)"]
     end
@@ -31,7 +31,7 @@ flowchart TD
         DX["devices/detective_x/ (HTTP · locked channels · Sv/h units · ISO-8601 P..W..D · GPS)"]
         IF["devices/identifinder/ (HTTP + Latin-1/UTF-8 SSE · separate dose/count units · 15s idle / 1 MiB cap)"]
         MOCKD["mock_client.rs (MockDevice · in-memory HvControl/Calib/Settings)"]
-        GPS["gps.rs + mock_gps.rs (multi-chunk 4 KiB NMEA + XOR · pre-open close · multi-GNSS GGA preservation)"]
+        GPS["gps.rs + mock_gps.rs (tokio-serial SerialStream · multi-chunk 4 KiB NMEA + XOR · pre-open close · multi-GNSS GGA preservation)"]
     end
 
     subgraph RUN_SUB["Async Runner Layer (runner/)"]

@@ -2,7 +2,7 @@
 
 Desktop GUI built on `eframe 0.38` (`wgpu`), the `craft-libs` UI stack (`craft-theme`, `craft-theme-store`, `craft-theme-editor`, `craft-behavior`, `craft-ui-{contract,widgets,panels,patterns,shell}`, `craft-dialogs`, `craft-menu`, `craft-color-ui`, `craft-window`, `craft-quit`, `craft-keymap`), `rsplot`, `walkers`, and `egui_histogram_lut`.
 
-The frontend is split into an acyclic **6-crate workspace DAG** under `frontends/` so the 4 leaf UI crates (`screens`, `tabs`, `tools`, `dialogs`) compile in parallel and isolate heavy dependencies (`walkers`, `egui_histogram_lut`, `luracs-headless`, `nucleo-matcher`, `ndarray-npy`, `craft-theme-editor`, `serialport`, `egui_commonmark`, `walkdir`). Zero raw `egui` interactive controls are permitted in non-test code across all 6 crates (enforced by `frontends/luracs-egui/tests/no_raw_egui_controls.rs`).
+The frontend is split into an acyclic **6-crate workspace DAG** under `frontends/` so the 4 leaf UI crates (`screens`, `tabs`, `tools`, `dialogs`) compile in parallel and isolate heavy dependencies (`walkers`, `egui_histogram_lut`, `luracs-headless`, `nucleo-matcher`, `ndarray-npy`, `craft-theme-editor`, `egui_commonmark`, `walkdir`). Zero raw `egui` interactive controls are permitted in non-test code across all 6 crates (enforced by `frontends/luracs-egui/tests/no_raw_egui_controls.rs`).
 
 ```mermaid
 flowchart TD
@@ -25,7 +25,7 @@ flowchart TD
         SCR["frontends/luracs-egui-screens\n4 Main Screens: Spectrum · Spectrogram · Map (+2D GP Kriging & 1σ Uncertainty) · Measure\n(+walkers, egui_histogram_lut)"]
         TAB["frontends/luracs-egui-tabs\n8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors · Isotopics · Console · SystemLog\n(+luracs-headless, nucleo-matcher)"]
         TLS["frontends/luracs-egui-tools\n7 Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures · SNIP\n(+ndarray-npy)"]
-        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings · DetectorSettings (incl. Action & 2-step power_off) · Connections (usb/ble/network/serial_gps/driver_library) · Documentation · Bibliography\n(+craft-theme-editor, serialport, egui_commonmark, walkdir)"]
+        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings · DetectorSettings (incl. Action & 2-step power_off) · Connections (usb/ble/network/serial_gps/driver_library) · Documentation · Bibliography\n(+craft-theme-editor, egui_commonmark, walkdir)"]
     end
 
     subgraph SHELL["frontends/luracs-egui (Top-Level Shell & Integration Tests)"]

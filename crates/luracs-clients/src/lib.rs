@@ -13,7 +13,8 @@
 //! - **Acquisition runtime** ([`runner`]): [`DeviceRunner`], [`DeviceHandle`],
 //!   [`DeviceCommand`], [`DeviceEvent`], and [`CancelToken`] for background polling.
 //! - **GPS & discovery**: NMEA-0183 serial/mock GPS ([`Gps`], [`MockGps`], [`GpsData`],
-//!   [`parse_gps`]) and USB/BLE auto-detection ([`usb_scan`]).
+//!   [`parse_gps`]), serial port enumeration ([`serial_scan`]), and USB/BLE auto-detection
+//!   ([`usb_scan`]).
 //!
 //! # Examples
 //!
@@ -41,6 +42,7 @@ pub mod link;
 mod mock_client;
 mod mock_gps;
 pub mod runner;
+pub mod serial_scan;
 pub mod usb_scan;
 
 #[allow(unused_imports)]
@@ -62,4 +64,5 @@ pub use mock_client::*;
 #[allow(unused_imports)]
 pub use mock_gps::*;
 pub use runner::{CancelToken, DeviceCommand, DeviceEvent, DeviceHandle, DeviceRunner};
+pub use serial_scan::{SerialPortInfo, scan_serial_ports, try_scan_serial_ports};
 pub use usb_scan::{UsbDeviceInfo, identify_ble_device, identify_usb_device, scan_usb_devices};

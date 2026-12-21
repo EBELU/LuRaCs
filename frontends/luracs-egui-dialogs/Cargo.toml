@@ -18,7 +18,6 @@ luracs-domain = { workspace = true }
 luracs-egui-kit = { workspace = true }
 luracs-io = { workspace = true }
 serde_json = { workspace = true }
-serialport = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = { workspace = true }
 walkdir = { workspace = true }

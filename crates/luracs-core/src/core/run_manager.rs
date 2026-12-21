@@ -58,7 +58,6 @@ pub type Result<T> = std::result::Result<T, RunManagerError>;
 
 /// Orchestrates connected detector runners, GPS polling, and BLE/USB discovery scans.
 pub struct RunManager {
-    _runtime: tokio::runtime::Runtime,
     shared: Arc<RunManagerShared>,
 
     device_event_rx: mpsc::UnboundedReceiver<DeviceEvent>,
@@ -68,6 +67,9 @@ pub struct RunManager {
     has_gps: bool,
     gps: Option<Gps>,
     gps_port: Option<String>,
+
+    // Dropped last so async handles (such as GPS `SerialStream`) deregister before runtime shutdown.
+    _runtime: tokio::runtime::Runtime,
 }
 
 /// Error returned when initializing [`RunManager`] or opening a GPS transport.
@@ -432,7 +434,7 @@ impl RunManager {
         }
 
         let mut new_gps = Gps::new();
-        if let Err(err) = new_gps.open(port, baud_rate) {
+        if let Err(err) = new_gps.open_with_handle(&self.shared.handle, port, baud_rate) {
             if is_same_port {
                 self.has_gps = false;
                 self.shared.emit(RunManagerEvent::GpsConnection(false));
@@ -880,7 +882,6 @@ impl RunManager {
         });
 
         Ok(Self {
-            _runtime: runtime,
             shared,
             device_event_rx: device_rx,
             event_rx,
@@ -888,6 +889,7 @@ impl RunManager {
             has_gps: false,
             gps: None,
             gps_port: None,
+            _runtime: runtime,
         })
     }
     /// Drains GPS and device events, updates rolling rate buffers, and returns

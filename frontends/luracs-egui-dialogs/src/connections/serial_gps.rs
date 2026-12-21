@@ -79,25 +79,13 @@ impl SerialGpsWindow {
     /// Queries the OS for currently attached serial ports and updates the port list.
     pub fn refresh_ports(&mut self) {
         self.error_message = None;
-        match serialport::available_ports() {
+        match luracs_clients::serial_scan::try_scan_serial_ports() {
             Ok(list) => {
                 self.ports = list
                     .into_iter()
-                    .map(|p| {
-                        let desc = match p.port_type {
-                            serialport::SerialPortType::UsbPort(info) => {
-                                info.product.unwrap_or_else(|| {
-                                    format!("USB {:04x}:{:04x}", info.vid, info.pid)
-                                })
-                            }
-                            serialport::SerialPortType::BluetoothPort => "Bluetooth".into(),
-                            serialport::SerialPortType::PciPort => "PCI".into(),
-                            serialport::SerialPortType::Unknown => "Serial".into(),
-                        };
-                        SerialPortEntry {
-                            port_name: p.port_name,
-                            description: desc,
-                        }
+                    .map(|p| SerialPortEntry {
+                        port_name: p.port_name,
+                        description: p.description,
                     })
                     .collect();
             }
