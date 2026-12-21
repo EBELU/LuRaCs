@@ -189,54 +189,54 @@ impl ItemSource<RoiRowKey> for RoiTableSource<'_> {}
 fn roi_table_columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new(COL_ROI, "ROI", ColumnWidth::Content)
-            .at_least(72.0)
+            .at_least(48.0)
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_SPECTRUM, "Spectrum", ColumnWidth::Content)
-            .at_least(80.0)
+            .at_least(72.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_LOWER, "Lower", ColumnWidth::Controls(3.5))
+        ColumnSpec::new(COL_LOWER, "Lower", ColumnWidth::Controls(2.75))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_UPPER, "Upper", ColumnWidth::Controls(3.5))
+        ColumnSpec::new(COL_UPPER, "Upper", ColumnWidth::Controls(2.75))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PEAK_CENTER, "Peak Center", ColumnWidth::Controls(5.5))
+        ColumnSpec::new(COL_PEAK_CENTER, "Peak Center", ColumnWidth::Controls(4.25))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_FWHM, "FWHM", ColumnWidth::Controls(5.0))
+        ColumnSpec::new(COL_FWHM, "FWHM", ColumnWidth::Controls(3.75))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PEAK_AREA, "Peak Area", ColumnWidth::Controls(5.5))
+        ColumnSpec::new(COL_PEAK_AREA, "Peak Area", ColumnWidth::Controls(4.25))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_ROI_COUNTS, "ROI Counts", ColumnWidth::Controls(4.5))
+        ColumnSpec::new(COL_ROI_COUNTS, "ROI Counts", ColumnWidth::Controls(3.75))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Controls(5.5))
+        ColumnSpec::new(COL_N_COUNTS, "N Counts", ColumnWidth::Controls(4.0))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_B_COUNTS, "B Counts", ColumnWidth::Controls(5.5))
+        ColumnSpec::new(COL_B_COUNTS, "B Counts", ColumnWidth::Controls(4.0))
             .numeric()
             .sortable()
             .resizable(),
         ColumnSpec::new(COL_NUCLIDE, "Nuclide", ColumnWidth::Content)
-            .at_least(76.0)
+            .at_least(64.0)
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PHOTO_PEAK, "Photo Peak", ColumnWidth::Controls(4.5))
+        ColumnSpec::new(COL_PHOTO_PEAK, "Photo Peak", ColumnWidth::Controls(3.75))
             .numeric()
             .sortable()
             .resizable(),
-        ColumnSpec::new(COL_PEAK_DIFF, "Peak Difference", ColumnWidth::Controls(5.0))
+        ColumnSpec::new(COL_PEAK_DIFF, "Peak Difference", ColumnWidth::Controls(4.25))
             .numeric()
             .sortable()
             .resizable(),
