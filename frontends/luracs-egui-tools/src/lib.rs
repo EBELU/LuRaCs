@@ -20,6 +20,7 @@ pub mod deconvolution;
 mod efficiency;
 mod peak_features;
 mod resolution;
+mod snip;
 
 pub use calibration::CalibrationWindow;
 pub use data_library::*;
@@ -27,3 +28,4 @@ pub use deconvolution::DeconvolutionWindow;
 pub use efficiency::EfficiencyWindow;
 pub use peak_features::{PeakFeatureRow, PeakFeaturesWindow};
 pub use resolution::ResolutionWindow;
+pub use snip::SnipWindow;
