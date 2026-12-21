@@ -577,7 +577,10 @@ impl RunManager {
                     address.clone(),
                     kind.clone(),
                     *connection,
-                    ConnectOptions { use_gps: *use_gps },
+                    ConnectOptions {
+                        use_gps: *use_gps,
+                        fpga_dir: None,
+                    },
                 ));
             }
             AppCommand::AddMockDevice => self.add_mock_device(),
@@ -1993,6 +1996,7 @@ mod tests {
             let name = match addr {
                 DeviceAddress::Other(s) | DeviceAddress::Ble { name: s, .. } => s,
                 DeviceAddress::Network { host, .. } => host,
+                DeviceAddress::Serial { port, .. } => port,
                 DeviceAddress::Usb { serial, .. } => serial.unwrap_or_else(|| model.to_string()),
             };
             Self {

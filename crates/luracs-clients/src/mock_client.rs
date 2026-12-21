@@ -117,6 +117,14 @@ fn derive_mock_name(address: &DeviceAddress) -> String {
                 format!("{trimmed}:{port}")
             }
         }
+        DeviceAddress::Serial { port, baud_rate } => {
+            let trimmed = port.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed}@{baud_rate}")
+            }
+        }
     };
     if candidate.is_empty() || candidate.eq_ignore_ascii_case("none") {
         "MockClient".to_string()

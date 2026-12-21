@@ -1,6 +1,6 @@
 //! Centralized USB device enumeration and VID/PID/name auto-detection.
 
-use crate::devices::{DeviceKind, digibase, digidart, radiacode};
+use crate::devices::{DeviceKind, detective_x, digibase, digidart, radiacode};
 
 /// Metadata for a discovered USB device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,10 @@ pub fn identify_ble_device(device_name: &str) -> Option<DeviceKind> {
 ///
 /// assert_eq!(identify_usb_device(0x0483, 0xF123, ""), Some(DeviceKind::Radiacode));
 /// assert_eq!(identify_usb_device(0x0A2D, 0x0005, ""), Some(DeviceKind::DigiDart));
+/// assert_eq!(identify_usb_device(0x0A2D, 0x0021, ""), Some(DeviceKind::DigiDart));
+/// assert_eq!(identify_usb_device(0x0A2D, 0x000F, ""), Some(DeviceKind::DigiBase));
 /// assert_eq!(identify_usb_device(0x0A2D, 0x001F, ""), Some(DeviceKind::DigiBase));
+/// assert_eq!(identify_usb_device(0x0A2D, 0x003F, ""), Some(DeviceKind::DetectiveX));
 /// ```
 #[must_use]
 pub fn identify_usb_device(
@@ -68,20 +71,28 @@ pub fn identify_usb_device(
     product_name: &str,
 ) -> Option<DeviceKind> {
     // INVARIANT: ORTEC VID 0x0A2D is shared across ORTEC product lines. Match exact known
-    // VID/PIDs first, then inspect `product_name` substrings (so non-digiBase ORTEC PIDs
-    // reporting e.g. `"digiDART"` are not hijacked), and finally fall back to legacy ORTEC VID.
+    // VID/PIDs first, then inspect `product_name` substrings (so non-digiBASE ORTEC PIDs
+    // reporting e.g. `"digiDART"` or `"Detective"` are not hijacked), and finally fall back
+    // to legacy ORTEC VID.
     match (vendor_id, product_id) {
         (radiacode::VENDOR_ID, radiacode::PRODUCT_ID) => return Some(DeviceKind::Radiacode),
         (digibase::VENDOR_ID, digibase::PRODUCT_ID_STD | digibase::PRODUCT_ID_RH) => {
             return Some(DeviceKind::DigiBase);
         }
-        (digidart::VENDOR_ID, digidart::PRODUCT_ID) => return Some(DeviceKind::DigiDart),
+        (digidart::VENDOR_ID, digidart::PRODUCT_ID | digidart::PRODUCT_ID_LF) => {
+            return Some(DeviceKind::DigiDart);
+        }
+        (detective_x::VENDOR_ID, pid) if detective_x::USB_PRODUCT_IDS.contains(&pid) => {
+            return Some(DeviceKind::DetectiveX);
+        }
         _ => {}
     }
 
     let lower = product_name.to_ascii_lowercase();
     if lower.contains("radiacode") {
         Some(DeviceKind::Radiacode)
+    } else if lower.contains("detective") {
+        Some(DeviceKind::DetectiveX)
     } else if lower.contains("digidart") {
         Some(DeviceKind::DigiDart)
     } else if lower.contains("digibase") || vendor_id == digibase::VENDOR_ID {
@@ -174,14 +185,33 @@ mod tests {
             identify_usb_device(0x0483, 0xF123, ""),
             Some(DeviceKind::Radiacode)
         );
+        // ORTEC digiBASE (Standard 0x000F + RH 0x001F)
+        assert_eq!(
+            identify_usb_device(0x0A2D, 0x000F, ""),
+            Some(DeviceKind::DigiBase)
+        );
         assert_eq!(
             identify_usb_device(0x0A2D, 0x001F, ""),
             Some(DeviceKind::DigiBase)
         );
+        // ORTEC digiDART (Classic 0x0005 + LF 0x0021)
         assert_eq!(
             identify_usb_device(0x0A2D, 0x0005, ""),
             Some(DeviceKind::DigiDart)
         );
+        assert_eq!(
+            identify_usb_device(0x0A2D, 0x0021, ""),
+            Some(DeviceKind::DigiDart)
+        );
+        // ORTEC Detective-family (all 7 PIDs)
+        for pid in [0x0010, 0x001A, 0x0022, 0x0023, 0x0031, 0x003E, 0x003F] {
+            assert_eq!(
+                identify_usb_device(0x0A2D, pid, ""),
+                Some(DeviceKind::DetectiveX),
+                "failed for Detective PID 0x{pid:04x}"
+            );
+        }
+        // Unknown ORTEC PID falls back to name, then digiBASE
         assert_eq!(
             identify_usb_device(0x0A2D, 0x9999, ""),
             Some(DeviceKind::DigiBase)
@@ -190,6 +220,11 @@ mod tests {
             identify_usb_device(0x0A2D, 0x9999, "ORTEC digiDART-2"),
             Some(DeviceKind::DigiDart)
         );
+        assert_eq!(
+            identify_usb_device(0x0A2D, 0x9999, "ORTEC Detective-X"),
+            Some(DeviceKind::DetectiveX)
+        );
+        // Name fallbacks for non-ORTEC VIDs
         assert_eq!(
             identify_usb_device(0x1234, 0x5678, "RadiaCode-103"),
             Some(DeviceKind::Radiacode)
@@ -201,6 +236,10 @@ mod tests {
         assert_eq!(
             identify_usb_device(0x1234, 0x5678, "My digiDART"),
             Some(DeviceKind::DigiDart)
+        );
+        assert_eq!(
+            identify_usb_device(0x1234, 0x5678, "Detective-X Unit"),
+            Some(DeviceKind::DetectiveX)
         );
         assert_eq!(identify_usb_device(0x1234, 0x5678, "USB Keyboard"), None);
     }

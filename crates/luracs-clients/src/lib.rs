@@ -4,7 +4,8 @@
 //! and auxiliary GPS receivers:
 //!
 //! - **Detector drivers** ([`devices`]): `RadiaCode` (USB/BLE), `RaySID` (BLE),
-//!   ORTEC `digiBase` (USB), ORTEC `digiDART` (USB), ORTEC Detective X (HTTP/network),
+//!   ORTEC `digiBASE` / `digiBASE-RH` (USB) & `digiBASE-E` (Ethernet), ORTEC `digiDART` /
+//!   `digiDART-LF` (USB & RS-232 serial), ORTEC `Detective-X` & `Detective` family (HTTP/USB),
 //!   FLIR `identiFINDER` R400 (TCP/HTTP), and the in-memory [`MockDevice`] simulator.
 //! - **Driver abstraction** ([`driver`]): [`DeviceDriver`] and [`HvControl`] traits,
 //!   [`DeviceError`], [`DeviceInfo`], dead-time/dose-rate helpers, and [`driver::CpsEstimator`].

@@ -11,6 +11,8 @@ pub enum ConnectionType {
     Ble,
     /// IP network (TCP or HTTP).
     Network,
+    /// RS-232 / UART serial port.
+    Serial,
 }
 
 /// Transport-specific address used to locate and connect to a detector.
@@ -55,7 +57,14 @@ pub enum DeviceAddress {
         /// TCP port number.
         port: u16,
     },
-    /// Free-form locator for auto-discovered, mock, or serial-port devices (e.g. `"COM3"`).
+    /// Serial port detector reachable over RS-232 / UART.
+    Serial {
+        /// OS serial port name or path (e.g. `"/dev/ttyUSB0"` or `"COM3"`).
+        port: String,
+        /// Serial baud rate in bits per second (e.g. `38400`).
+        baud_rate: u32,
+    },
+    /// Free-form locator for auto-discovered or mock devices.
     Other(String),
 }
 
@@ -272,6 +281,7 @@ impl DeviceAddress {
                     format!("NET:{host}:{port}")
                 }
             }
+            Self::Serial { port, baud_rate } => format!("SER:{port}@{baud_rate}"),
             Self::Other(s) => s.clone(),
         }
     }
@@ -465,6 +475,12 @@ mod tests {
             port: 5000,
         };
         assert_eq!(net.display_name(), "NET:127.0.0.1:5000");
+
+        let serial = DeviceAddress::Serial {
+            port: "/dev/ttyUSB0".to_string(),
+            baud_rate: 38_400,
+        };
+        assert_eq!(serial.display_name(), "SER:/dev/ttyUSB0@38400");
 
         let other = DeviceAddress::Other("COM3".to_string());
         assert_eq!(other.display_name(), "COM3");

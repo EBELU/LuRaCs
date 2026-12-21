@@ -4,13 +4,15 @@ pub mod detective_x;
 pub mod digibase;
 pub mod digidart;
 pub mod identifinder;
-#[allow(dead_code)]
 pub(crate) mod ortec_common;
 pub mod radiacode;
 pub mod raysid;
 
+pub use ortec_common::OrtecLifecycleLink;
+
 use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::device_wrapper_base::{ConnectionType, DeviceAddress};
@@ -19,10 +21,12 @@ use crate::link::{DeviceLink, LinkError, MockLink, ReconnectPolicy};
 use crate::mock_client::MockDevice;
 
 /// Optional connection parameters for [`connect_device_with_options`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConnectOptions {
     /// Enables onboard GPS polling when supported by the instrument (e.g. Detective X).
     pub use_gps: bool,
+    /// Optional directory containing ORTEC `digiBase.rbf` / `digiBaseRH.rbf` FPGA bitstreams.
+    pub fpga_dir: Option<PathBuf>,
 }
 
 /// Connected [`DeviceDriver`] paired with its [`DeviceLink`] for supervision by [`DeviceRunner`](crate::runner::DeviceRunner).
@@ -36,7 +40,7 @@ pub struct ConnectedDriver {
 /// Supported detector hardware families (plus [`DeviceKind::Custom`] for plugins and tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceKind {
-    /// ORTEC Detective X networked `HPGe` spectrometer.
+    /// ORTEC `Detective-X` (HTTP/USB) and legacy `Detective`-family USB `HPGe` spectrometers.
     DetectiveX,
     /// FLIR `identiFINDER` R400 networked spectrometer.
     Identifinder400,
@@ -44,9 +48,9 @@ pub enum DeviceKind {
     Raysid,
     /// `RadiaCode` 101/102/103/110 USB or BLE spectrometer.
     Radiacode,
-    /// ORTEC/AMETEK `digiBase` or `digiBase-RH` USB MCA tube base.
+    /// ORTEC/AMETEK `digiBASE` / `digiBASE-RH` (USB) or `digiBASE-E` (Ethernet) MCA tube base.
     DigiBase,
-    /// ORTEC `digiDART` portable USB MCA.
+    /// ORTEC `digiDART` / `digiDART-LF` portable USB or RS-232 serial MCA.
     DigiDart,
     /// Built-in synthetic [`MockDevice`] simulator.
     Mock,
@@ -76,6 +80,7 @@ fn address_string(address: &DeviceAddress) -> String {
             }
         }
         DeviceAddress::Usb { serial, .. } => serial.clone().unwrap_or_default(),
+        DeviceAddress::Serial { port, .. } => port.clone(),
         DeviceAddress::Other(s) => s.clone(),
     }
 }
@@ -140,6 +145,7 @@ pub async fn connect_device_with_options(
                 ConnectionType::Network => {
                     MockLink::new("NET:MOCK", ReconnectPolicy::network_default())
                 }
+                ConnectionType::Serial => MockLink::new("SER:MOCK", ReconnectPolicy::never()),
             };
             let driver = MockDevice::new(address, conn_type);
             Ok(ConnectedDriver {
@@ -147,20 +153,34 @@ pub async fn connect_device_with_options(
                 link: Box::new(link),
             })
         }
-        DeviceKind::DetectiveX => {
-            if conn_type != ConnectionType::Network {
-                return Err(DeviceError::NotSupported(
-                    "Detective X requires Network connection",
-                ));
+        DeviceKind::DetectiveX => match conn_type {
+            ConnectionType::Network => {
+                let addr_str = address_string(&address);
+                let driver = detective_x::connect_network(&addr_str, options.use_gps).await?;
+                let link = Arc::clone(driver.link());
+                Ok(ConnectedDriver {
+                    driver: Box::new(driver),
+                    link: Box::new(link),
+                })
             }
-            let addr_str = address_string(&address);
-            let driver = detective_x::connect_network(&addr_str, options.use_gps).await?;
-            let link = Arc::clone(driver.link());
-            Ok(ConnectedDriver {
-                driver: Box::new(driver),
-                link: Box::new(link),
-            })
-        }
+            ConnectionType::Usb => {
+                let (product_id, serial) = match &address {
+                    DeviceAddress::Usb {
+                        product_id, serial, ..
+                    } => (*product_id, serial.as_deref()),
+                    _ => (0, None),
+                };
+                let driver = detective_x::open_usb(product_id, serial, options.use_gps).await?;
+                let link = Arc::clone(driver.link());
+                Ok(ConnectedDriver {
+                    driver: Box::new(driver),
+                    link: Box::new(link),
+                })
+            }
+            ConnectionType::Ble | ConnectionType::Serial => Err(DeviceError::NotSupported(
+                "Detective X requires Network or USB connection",
+            )),
+        },
         DeviceKind::Identifinder400 => {
             if conn_type != ConnectionType::Network {
                 return Err(DeviceError::NotSupported(
@@ -188,48 +208,79 @@ pub async fn connect_device_with_options(
             })
         }
         DeviceKind::Radiacode => connect_radiacode(address, conn_type).await,
-        DeviceKind::DigiBase => {
-            if conn_type != ConnectionType::Usb {
-                return Err(DeviceError::NotSupported(
-                    "digiBASE requires USB connection",
-                ));
-            }
-            let driver = if let DeviceAddress::Usb {
-                product_id, serial, ..
-            } = &address
-            {
-                digibase::open_usb(*product_id, serial.as_deref()).await?
-            } else {
-                match digibase::open_usb(digibase::PRODUCT_ID_STD, None).await {
-                    Err(DeviceError::Link(LinkError::NotFound(_))) => {
-                        digibase::open_usb(digibase::PRODUCT_ID_RH, None).await?
+        DeviceKind::DigiBase => match conn_type {
+            ConnectionType::Usb => {
+                let fpga_dir = options.fpga_dir.as_deref();
+                let driver = if let DeviceAddress::Usb {
+                    product_id, serial, ..
+                } = &address
+                {
+                    digibase::open_usb(*product_id, serial.as_deref(), fpga_dir).await?
+                } else {
+                    match digibase::open_usb(digibase::PRODUCT_ID_STD, None, fpga_dir).await {
+                        Err(DeviceError::Link(LinkError::NotFound(_))) => {
+                            digibase::open_usb(digibase::PRODUCT_ID_RH, None, fpga_dir).await?
+                        }
+                        other => other?,
                     }
-                    other => other?,
-                }
-            };
-            let link = Arc::clone(driver.link());
-            Ok(ConnectedDriver {
-                driver: Box::new(driver),
-                link: Box::new(link),
-            })
-        }
-        DeviceKind::DigiDart => {
-            if conn_type != ConnectionType::Usb {
-                return Err(DeviceError::NotSupported(
-                    "digiDART requires USB connection",
-                ));
+                };
+                let link = Arc::clone(driver.link());
+                Ok(ConnectedDriver {
+                    driver: Box::new(driver),
+                    link: Box::new(link),
+                })
             }
-            let serial = match &address {
-                DeviceAddress::Usb { serial, .. } => serial.as_deref(),
-                _ => None,
-            };
-            let driver = digidart::open_usb(serial).await?;
-            let link = Arc::clone(driver.link());
-            Ok(ConnectedDriver {
-                driver: Box::new(driver),
-                link: Box::new(link),
-            })
-        }
+            ConnectionType::Network => {
+                let addr_str = address_string(&address);
+                let driver = digibase::connect_ethernet(&addr_str).await?;
+                let link = Arc::clone(driver.link());
+                Ok(ConnectedDriver {
+                    driver: Box::new(driver),
+                    link: Box::new(link),
+                })
+            }
+            ConnectionType::Ble | ConnectionType::Serial => Err(DeviceError::NotSupported(
+                "digiBASE requires USB or Network (digiBASE-E) connection",
+            )),
+        },
+        DeviceKind::DigiDart => match conn_type {
+            ConnectionType::Usb => {
+                let (product_id, serial) = match &address {
+                    DeviceAddress::Usb {
+                        product_id, serial, ..
+                    } => (*product_id, serial.as_deref()),
+                    _ => (0, None),
+                };
+                let driver = digidart::open_usb(product_id, serial).await?;
+                let link = Arc::clone(driver.link());
+                Ok(ConnectedDriver {
+                    driver: Box::new(driver),
+                    link: Box::new(link),
+                })
+            }
+            ConnectionType::Serial => {
+                let (port, baud_rate) = match &address {
+                    DeviceAddress::Serial { port, baud_rate } => (port.as_str(), *baud_rate),
+                    DeviceAddress::Other(port) => {
+                        (port.as_str(), digidart::DEFAULT_SERIAL_BAUD_RATE)
+                    }
+                    _ => {
+                        return Err(DeviceError::Protocol(
+                            "digiDART Serial connection requires a Serial port address".into(),
+                        ));
+                    }
+                };
+                let driver = digidart::open_serial(port, baud_rate).await?;
+                let link = Arc::clone(driver.link());
+                Ok(ConnectedDriver {
+                    driver: Box::new(driver),
+                    link: Box::new(link),
+                })
+            }
+            ConnectionType::Ble | ConnectionType::Network => Err(DeviceError::NotSupported(
+                "digiDART requires USB or Serial connection",
+            )),
+        },
         DeviceKind::Custom(name) => {
             let Some(factory) = match_driver_to_str(&name) else {
                 return Err(DeviceError::NotSupported("unknown device type"));
@@ -268,6 +319,7 @@ async fn connect_radiacode(
             })
         }
         ConnectionType::Network => Err(DeviceError::NotSupported("RadiaCode network")),
+        ConnectionType::Serial => Err(DeviceError::NotSupported("RadiaCode serial")),
     }
 }
 
@@ -425,12 +477,18 @@ mod tests {
 
         // ConnectionType validation per DeviceKind via connect_device_with_options
         let invalid_cases = [
-            (DeviceKind::DetectiveX, ConnectionType::Usb),
+            (DeviceKind::DetectiveX, ConnectionType::Ble),
+            (DeviceKind::DetectiveX, ConnectionType::Serial),
             (DeviceKind::Identifinder400, ConnectionType::Ble),
+            (DeviceKind::Identifinder400, ConnectionType::Serial),
             (DeviceKind::Raysid, ConnectionType::Network),
-            (DeviceKind::DigiBase, ConnectionType::Network),
+            (DeviceKind::Raysid, ConnectionType::Serial),
+            (DeviceKind::DigiBase, ConnectionType::Ble),
+            (DeviceKind::DigiBase, ConnectionType::Serial),
             (DeviceKind::DigiDart, ConnectionType::Ble),
+            (DeviceKind::DigiDart, ConnectionType::Network),
             (DeviceKind::Radiacode, ConnectionType::Network),
+            (DeviceKind::Radiacode, ConnectionType::Serial),
         ];
         for (kind, conn) in invalid_cases {
             let err = connect_device_with_options(
@@ -453,7 +511,10 @@ mod tests {
             DeviceKind::Mock,
             ConnectionType::Network,
             DeviceAddress::from_network_str("[::1]:9000"),
-            ConnectOptions { use_gps: true },
+            ConnectOptions {
+                use_gps: true,
+                fpga_dir: None,
+            },
         )
         .await
         .expect("mock with ConnectOptions should succeed");

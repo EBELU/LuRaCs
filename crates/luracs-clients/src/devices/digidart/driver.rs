@@ -1,228 +1,409 @@
-//! [`DeviceDriver`] and [`HvControl`] implementation for the ORTEC `digiDART` USB MCA.
+//! [`DeviceDriver`] and [`HvControl`] implementation for ORTEC `digiDART` and `digiDART-LF`
+//! over USB and RS-232 serial, backed natively by [`digidart::DigiDart`].
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
+use digidart::{BatteryStatus, DigiDartError, DigiDartModel, GateMode, Polarity};
 use ndarray::Array1;
 
-use super::protocol::{self, COARSE_GAIN_OPTIONS, CONV_GAIN_OPTIONS, DEFAULT_CHANNELS, Opcode};
 use crate::device_wrapper_base::{
     ConnectionType, SettingDescriptor, SettingKind, SettingValue, SupportedSetting,
     WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
-use crate::driver::{
-    CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
-    apply_standard_setting, compute_dead_time_pct, hv_and_amp_schema,
+use crate::devices::ortec_common::{
+    OrtecLifecycleLink, map_digidart_error, unix_timestamp_secs,
 };
-use crate::link::{DeviceLink, LinkError};
+use crate::driver::{
+    DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard, apply_standard_setting,
+    hv_and_amp_schema,
+};
+use crate::link::{LinkError, ReconnectPolicy};
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
-const DRAIN_TIMEOUT: Duration = Duration::from_millis(50);
-const HV_ENABLED_FLAG_BIT: u32 = 0b100;
-const MAX_DRAIN_CHUNKS: usize = 16;
-const MAX_HV_VOLTS: f64 = 5000.0;
-const SPECTRUM_CACHE_TTL: Duration = Duration::from_millis(500);
+const DEFAULT_CHANNELS: usize = 8_192;
+const DEFAULT_MAX_HV_VOLTS: f64 = 5_000.0;
+const DEFAULT_FINE_GAIN_MIN: f64 = 0.45;
+const DEFAULT_FINE_GAIN_MAX: f64 = 1.0;
+const MAX_PRESET_SECS: f64 = 86_400.0;
 
-struct CachedSpectrum {
-    counts: Vec<f64>,
-    live_time: f64,
-    real_time: f64,
-    fetched_at: Instant,
-}
+const COARSE_GAIN_OPTIONS: &[&str] = &["1", "2", "4", "8", "16", "32"];
+const GATE_MODE_OPTIONS: &[&str] = &["Off", "Coincidence", "Anticoincidence", "Inhibit"];
+const POLARITY_OPTIONS: &[&str] = &["Positive", "Negative"];
 
-/// ORTEC digiDART protocol driver.
+/// ORTEC `digiDART` / `digiDART-LF` protocol driver backed by [`digidart::DigiDart`].
 pub struct DigiDartDriver {
-    link: Arc<dyn DeviceLink>,
+    client: Arc<RwLock<Option<Arc<digidart::DigiDart>>>>,
+    link: Arc<OrtecLifecycleLink>,
     device_name: String,
+    model: String,
+    connection_type: ConnectionType,
     channels: AtomicUsize,
-    channels_locked: AtomicBool,
-    needs_drain: AtomicBool,
-    io_lock: tokio::sync::Mutex<()>,
-    cps_estimator: Mutex<CpsEstimator>,
-    cached_spectrum: Mutex<Option<CachedSpectrum>>,
-    last_uld: Mutex<Option<u32>>,
+    max_hv_volts: Mutex<f64>,
+    fine_gain_bounds: Mutex<(f64, f64)>,
+    conversion_gain_options: Mutex<Vec<u32>>,
     hv_ramping: AtomicBool,
 }
 
 impl DigiDartDriver {
-    fn clear_cached_spectrum(&self) {
-        *self
-            .cached_spectrum
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_hv_ramping(&self) -> bool {
-        self.hv_ramping.load(Ordering::Acquire)
-    }
-
-    /// Returns the shared [`DeviceLink`] owned by this driver.
+    /// Wraps an already-constructed boxed [`digidart::DigiDart`] client.
     #[must_use]
-    pub fn link(&self) -> &Arc<dyn DeviceLink> {
-        &self.link
-    }
+    pub fn from_client(
+        client: digidart::DigiDart,
+        device_name: impl Into<String>,
+        link_name: impl Into<String>,
+        connection_type: ConnectionType,
+    ) -> Self {
+        let (model, default_conv_opts, default_channels) = match client.model() {
+            DigiDartModel::DigiDart => (
+                "digiDART".to_owned(),
+                vec![512, 1024, 2048, 4096, 8192, 16384],
+                DEFAULT_CHANNELS,
+            ),
+            DigiDartModel::DigiDartLf => (
+                "digiDART-LF".to_owned(),
+                vec![512, 1024, 2048],
+                2048,
+            ),
+        };
 
-    /// Constructs a new `digiDART` driver wrapping an active [`DeviceLink`].
-    pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
+        let shared_client = Arc::new(RwLock::new(Some(Arc::new(client))));
+        let close_ref = Arc::downgrade(&shared_client);
+        let link = Arc::new(
+            OrtecLifecycleLink::new(link_name, ReconnectPolicy::never()).with_on_close(move || {
+                if let Some(cell) = close_ref.upgrade() {
+                    *cell.write().unwrap_or_else(PoisonError::into_inner) = None;
+                }
+            }),
+        );
+
         Self {
+            client: shared_client,
             link,
             device_name: device_name.into(),
-            channels: AtomicUsize::new(DEFAULT_CHANNELS),
-            channels_locked: AtomicBool::new(false),
-            needs_drain: AtomicBool::new(false),
-            io_lock: tokio::sync::Mutex::new(()),
-            cps_estimator: Mutex::new(CpsEstimator::new()),
-            cached_spectrum: Mutex::new(None),
-            last_uld: Mutex::new(None),
+            model,
+            connection_type,
+            channels: AtomicUsize::new(default_channels),
+            max_hv_volts: Mutex::new(DEFAULT_MAX_HV_VOLTS),
+            fine_gain_bounds: Mutex::new((DEFAULT_FINE_GAIN_MIN, DEFAULT_FINE_GAIN_MAX)),
+            conversion_gain_options: Mutex::new(default_conv_opts),
             hv_ramping: AtomicBool::new(false),
         }
     }
 
-    async fn drain_if_needed(&self) -> Result<(), DeviceError> {
-        if !self.needs_drain.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-        for _ in 0..MAX_DRAIN_CHUNKS {
-            match self.link.recv(DRAIN_TIMEOUT).await {
-                Ok(_) => {}
-                Err(LinkError::Timeout(_)) => return Ok(()),
-                Err(err) => {
-                    self.needs_drain.store(true, Ordering::Release);
-                    return Err(DeviceError::Link(err));
-                }
-            }
-        }
-        Ok(())
+    /// Convenience constructor wrapping any concrete [`digidart::Transport`] (including
+    /// `digidart::transport::mock::MockTransport` in tests).
+    #[must_use]
+    pub fn from_transport<T: digidart::Transport + 'static>(
+        transport: T,
+        device_name: impl Into<String>,
+        link_name: impl Into<String>,
+        connection_type: ConnectionType,
+    ) -> Self {
+        let boxed: Box<dyn digidart::Transport> = Box::new(transport);
+        Self::from_client(
+            digidart::DigiDart::from_transport(boxed),
+            device_name,
+            link_name,
+            connection_type,
+        )
     }
 
-    async fn run_io<T, F>(&self, fut: F) -> Result<T, DeviceError>
-    where
-        F: std::future::Future<Output = Result<T, DeviceError>>,
-    {
-        self.drain_if_needed().await?;
-        let res = fut.await;
-        if matches!(res, Err(DeviceError::Link(_) | DeviceError::Protocol(_))) {
-            self.needs_drain.store(true, Ordering::Release);
+    /// Returns the shared [`OrtecLifecycleLink`] owned by this driver for supervision by
+    /// [`DeviceRunner`](crate::runner::DeviceRunner).
+    #[must_use]
+    pub const fn link(&self) -> &Arc<OrtecLifecycleLink> {
+        &self.link
+    }
+
+    fn client(&self) -> Result<Arc<digidart::DigiDart>, DeviceError> {
+        if self.link.is_closed() {
+            return Err(DeviceError::Link(LinkError::Disconnected(format!(
+                "{} link closed",
+                self.device_name
+            ))));
         }
-        res
+        self.client
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| {
+                DeviceError::Link(LinkError::Disconnected(format!(
+                    "{} link closed",
+                    self.device_name
+                )))
+            })
     }
 
-    async fn read_spectrum_and_times_locked(&self) -> Result<(Vec<f64>, f64, f64), DeviceError> {
-        let count = self.channels.load(Ordering::Relaxed);
-        let counts = self
-            .run_io(protocol::read_spectrum(&*self.link, 0, count, DEFAULT_TIMEOUT))
-            .await?;
-        let live_ticks = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_LIVE",
-                Opcode::ShowLive,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let true_ticks = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_TRUE",
-                Opcode::ShowTrue,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-
-        // NOTE: digiDART live/true time registers tick at 50 Hz (20 ms per tick).
-        let live_time = f64::from(live_ticks) * 0.020;
-        let real_time = f64::from(true_ticks) * 0.020;
-        Ok((counts, live_time, real_time))
+    fn setting_to_f64(id: &str, value: &SettingValue) -> Result<f64, DeviceError> {
+        match value {
+            SettingValue::Float(v) if v.is_finite() => Ok(*v),
+            SettingValue::Int(v) => Ok(*v as f64),
+            _ => Err(DeviceError::Protocol(format!(
+                "digiDART setting `{id}` expects a finite numeric value"
+            ))),
+        }
     }
 
-    async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
-        self.run_io(protocol::cmd_checked(
-            &*self.link,
-            "CLEAR",
-            Opcode::Clear,
-            &[0, 0x8000],
-            DEFAULT_TIMEOUT,
-        ))
-        .await?;
-        self.clear_cached_spectrum();
-        self.cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-        Ok(())
+    fn setting_to_duration(id: &str, value: &SettingValue) -> Result<Duration, DeviceError> {
+        let secs = Self::setting_to_f64(id, value)?;
+        if !(0.0..=MAX_PRESET_SECS).contains(&secs) {
+            return Err(DeviceError::Protocol(format!(
+                "digiDART `{id}` value {secs} s out of range [0, {MAX_PRESET_SECS}]"
+            )));
+        }
+        if secs > 0.0 && secs < 0.020 {
+            return Err(DeviceError::Protocol(format!(
+                "digiDART `{id}` non-zero duration must be at least 0.02 s (got {secs} s)"
+            )));
+        }
+        Ok(Duration::from_secs_f64(secs))
+    }
+
+    fn parse_polarity(label: &str) -> Result<Polarity, DeviceError> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "positive" | "pos" | "+" => Ok(Polarity::Positive),
+            "negative" | "neg" | "-" => Ok(Polarity::Negative),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid digiDART HV polarity {other:?}"
+            ))),
+        }
+    }
+
+    const fn format_polarity(polarity: Polarity) -> &'static str {
+        match polarity {
+            Polarity::Positive => "Positive",
+            Polarity::Negative => "Negative",
+        }
+    }
+
+    fn parse_gate_mode(label: &str) -> Result<GateMode, DeviceError> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "off" | "0" => Ok(GateMode::Off),
+            "coincidence" | "coincident" | "coi" | "1" => Ok(GateMode::Coincidence),
+            "anticoincidence" | "anticoincident" | "ant" | "2" => Ok(GateMode::Anticoincidence),
+            "inhibit" | "inh" | "3" => Ok(GateMode::Inhibit),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid digiDART gate mode {other:?}"
+            ))),
+        }
+    }
+
+    fn format_gate_mode(mode: &GateMode) -> String {
+        match mode {
+            GateMode::Off => "Off".to_owned(),
+            GateMode::Coincidence => "Coincidence".to_owned(),
+            GateMode::Anticoincidence => "Anticoincidence".to_owned(),
+            GateMode::Inhibit => "Inhibit".to_owned(),
+            GateMode::Unknown(raw) => raw.clone(),
+        }
+    }
+
+    /// Extracts a best-effort battery charge percentage (`0..=100`) from `SHOW_MONITOR_*` readings.
+    pub(crate) fn parse_battery_percent(status: &BatteryStatus) -> Option<u8> {
+        let preferred = status.monitors.iter().find(|m| {
+            let lbl = m.label.to_ascii_lowercase();
+            m.value.contains('%')
+                || lbl.contains("cap")
+                || lbl.contains("charge")
+                || lbl.contains("level")
+                || lbl.contains("life")
+                || lbl.contains("pct")
+                || lbl.contains('%')
+        });
+        let candidate = preferred.or_else(|| status.monitors.first())?;
+        let token = candidate
+            .value
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .find(|s| !s.is_empty())?;
+        let parsed = token.parse::<f64>().ok()?;
+        if parsed.is_finite() && (0.0..=100.0).contains(&parsed) {
+            Some(parsed.round() as u8)
+        } else {
+            None
+        }
     }
 }
 
 #[async_trait]
 impl DeviceDriver for DigiDartDriver {
     async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
-        match (id, value) {
-            ("coarse_gain", SettingValue::Choice(s)) => {
-                let coarse = s.trim().parse::<u32>().map_err(|_| {
-                    DeviceError::Protocol(format!("invalid digiDART coarse gain {s:?}"))
-                })?;
-                if !protocol::is_valid_coarse_gain(coarse) {
-                    return Err(DeviceError::Protocol(format!(
-                        "digiDART coarse gain {coarse} not in {:?}",
-                        COARSE_GAIN_OPTIONS
-                    )));
-                }
-                let _io = self.io_lock.lock().await;
-                self.run_io(protocol::cmd_checked(
-                    &*self.link,
-                    "SET_GAIN_COARSE",
-                    Opcode::SetGainCoarse,
-                    &[coarse],
-                    DEFAULT_TIMEOUT,
-                ))
-                .await
+        match id {
+            "hv_polarity" => {
+                let SettingValue::Choice(s) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiDART hv_polarity expects SettingValue::Choice".into(),
+                    ));
+                };
+                let polarity = Self::parse_polarity(&s)?;
+                let dev = self.client()?;
+                dev.hv()
+                    .set_polarity(polarity)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
             }
-            ("conversion_gain", SettingValue::Choice(s)) => {
-                let conv = s.trim().parse::<u32>().map_err(|_| {
-                    DeviceError::Protocol(format!("invalid digiDART conversion gain {s:?}"))
-                })?;
-                if !protocol::is_valid_conv_gain(conv) {
-                    return Err(DeviceError::Protocol(format!(
-                        "digiDART conversion gain {conv} must be a power of two in {}..={}",
-                        protocol::MIN_CONV_GAIN,
-                        protocol::MAX_CONV_GAIN
-                    )));
-                }
-                let _io = self.io_lock.lock().await;
-                self.run_io(protocol::cmd_checked(
-                    &*self.link,
-                    "SET_GAIN_CONVERSION",
-                    Opcode::SetGainConversion,
-                    &[conv],
-                    DEFAULT_TIMEOUT,
-                ))
-                .await?;
-                self.channels.store(conv as usize, Ordering::Relaxed);
-                self.channels_locked.store(true, Ordering::Release);
-                {
-                    let mut uld = self
-                        .last_uld
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if uld.is_some_and(|u| u >= conv) {
-                        *uld = None;
+            "coarse_gain" => {
+                let coarse = match value {
+                    SettingValue::Choice(s) => s.trim().parse::<u32>().map_err(|_| {
+                        DeviceError::Protocol(format!("invalid digiDART coarse_gain {s:?}"))
+                    })?,
+                    SettingValue::Int(v) => u32::try_from(v).map_err(|_| {
+                        DeviceError::Protocol(format!("invalid digiDART coarse_gain {v}"))
+                    })?,
+                    _ => {
+                        return Err(DeviceError::Protocol(
+                            "digiDART coarse_gain expects SettingValue::Choice".into(),
+                        ));
                     }
-                }
-                self.reset_spectrum_locked().await
+                };
+                let dev = self.client()?;
+                dev.amplifier()
+                    .set_coarse_gain(coarse)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
             }
-            (other_id, other_val) => apply_standard_setting(self, other_id, other_val).await,
+            "conversion_gain" => {
+                let conv = match value {
+                    SettingValue::Choice(s) => s.trim().parse::<u32>().map_err(|_| {
+                        DeviceError::Protocol(format!("invalid digiDART conversion_gain {s:?}"))
+                    })?,
+                    SettingValue::Int(v) => u32::try_from(v).map_err(|_| {
+                        DeviceError::Protocol(format!("invalid digiDART conversion_gain {v}"))
+                    })?,
+                    _ => {
+                        return Err(DeviceError::Protocol(
+                            "digiDART conversion_gain expects SettingValue::Choice".into(),
+                        ));
+                    }
+                };
+                let dev = self.client()?;
+                dev.adc()
+                    .set_conversion_gain(conv)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)?;
+                self.channels.store(conv as usize, Ordering::Relaxed);
+                Ok(())
+            }
+            "shaping_risetime_us" => {
+                let us = Self::setting_to_f64(id, &value)?;
+                let dev = self.client()?;
+                dev.amplifier()
+                    .set_shaping_risetime(us)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "shaping_flattop_us" => {
+                let us = Self::setting_to_f64(id, &value)?;
+                let dev = self.client()?;
+                dev.amplifier()
+                    .set_shaping_flattop(us)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "gate_mode" => {
+                let SettingValue::Choice(s) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiDART gate_mode expects SettingValue::Choice".into(),
+                    ));
+                };
+                let mode = Self::parse_gate_mode(&s)?;
+                let dev = self.client()?;
+                dev.adc()
+                    .set_gate_mode(mode)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "blr_auto" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiDART blr_auto expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                dev.amplifier()
+                    .set_blr_auto(enabled)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "pur_enabled" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiDART pur_enabled expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                dev.amplifier()
+                    .set_pur_enabled(enabled)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "zdt_enabled" => Err(DeviceError::NotSupported(
+                "digiDART ZDT mode is read-only",
+            )),
+            "gain_stabilizer" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiDART gain_stabilizer expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                dev.stabilizer()
+                    .set_gain_enabled(enabled)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "zero_stabilizer" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiDART zero_stabilizer expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                dev.stabilizer()
+                    .set_zero_enabled(enabled)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "live_preset" => {
+                let dur = Self::setting_to_duration(id, &value)?;
+                let dev = self.client()?;
+                dev.presets()
+                    .set_live_preset_duration(dur)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "real_preset" => {
+                let dur = Self::setting_to_duration(id, &value)?;
+                let dev = self.client()?;
+                dev.presets()
+                    .set_true_preset_duration(dur)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            "auto_pz" => {
+                let dev = self.client()?;
+                dev.amplifier()
+                    .start_auto_pz()
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digidart_error)
+            }
+            _ => apply_standard_setting(self, id, value).await,
         }
     }
 
@@ -232,103 +413,225 @@ impl DeviceDriver for DigiDartDriver {
 
     fn info(&self) -> DeviceInfo {
         let channels = self.channels.load(Ordering::Relaxed);
-        let mut settings_schema = hv_and_amp_schema(
-            MAX_HV_VOLTS,
-            protocol::FINE_GAIN_MIN,
-            protocol::FINE_GAIN_MAX,
-            channels.saturating_sub(1),
-        );
-        settings_schema.push(SettingDescriptor {
-            id: "coarse_gain",
-            group: "Amplifier",
-            label: "Coarse Gain",
-            kind: SettingKind::Choice {
-                options: COARSE_GAIN_OPTIONS.iter().map(u32::to_string).collect(),
+        let max_hv = *self
+            .max_hv_volts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (fg_min, fg_max) = *self
+            .fine_gain_bounds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let conv_opts: Vec<String> = self
+            .conversion_gain_options
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(u32::to_string)
+            .collect();
+
+        let mut settings_schema =
+            hv_and_amp_schema(max_hv, fg_min, fg_max, channels.saturating_sub(1));
+
+        settings_schema.extend([
+            SettingDescriptor {
+                id: "hv_polarity",
+                group: "High Voltage",
+                label: "HV Polarity",
+                kind: SettingKind::Choice {
+                    options: POLARITY_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
+                },
+                default_value: SettingValue::Choice("Positive".to_owned()),
             },
-            default_value: SettingValue::Choice("1".to_string()),
-        });
-        settings_schema.push(SettingDescriptor {
-            id: "conversion_gain",
-            group: "Amplifier",
-            label: "Conversion Gain (Channels)",
-            kind: SettingKind::Choice {
-                options: CONV_GAIN_OPTIONS.iter().map(u32::to_string).collect(),
+            SettingDescriptor {
+                id: "coarse_gain",
+                group: "Amplifier",
+                label: "Coarse Gain",
+                kind: SettingKind::Choice {
+                    options: COARSE_GAIN_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
+                },
+                default_value: SettingValue::Choice("1".to_owned()),
             },
-            default_value: SettingValue::Choice(channels.to_string()),
-        });
+            SettingDescriptor {
+                id: "conversion_gain",
+                group: "Amplifier",
+                label: "Conversion Gain (Channels)",
+                kind: SettingKind::Choice { options: conv_opts },
+                default_value: SettingValue::Choice(channels.to_string()),
+            },
+            SettingDescriptor {
+                id: "shaping_risetime_us",
+                group: "Shaping",
+                label: "Shaping Rise Time",
+                kind: SettingKind::Float {
+                    min: 0.8,
+                    max: 23.0,
+                    step: 0.2,
+                    unit: "us",
+                },
+                default_value: SettingValue::Float(1.2),
+            },
+            SettingDescriptor {
+                id: "shaping_flattop_us",
+                group: "Shaping",
+                label: "Shaping Flat Top",
+                kind: SettingKind::Float {
+                    min: 0.3,
+                    max: 2.4,
+                    step: 0.1,
+                    unit: "us",
+                },
+                default_value: SettingValue::Float(0.8),
+            },
+            SettingDescriptor {
+                id: "gate_mode",
+                group: "Gating",
+                label: "Gate Mode",
+                kind: SettingKind::Choice {
+                    options: GATE_MODE_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
+                },
+                default_value: SettingValue::Choice("Off".to_owned()),
+            },
+            SettingDescriptor {
+                id: "blr_auto",
+                group: "Shaping",
+                label: "Auto Baseline Restorer",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            },
+            SettingDescriptor {
+                id: "zdt_enabled",
+                group: "Acquisition",
+                label: "Zero Dead-Time",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            },
+            SettingDescriptor {
+                id: "gain_stabilizer",
+                group: "Stabilizer",
+                label: "Gain Stabilizer",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            },
+            SettingDescriptor {
+                id: "zero_stabilizer",
+                group: "Stabilizer",
+                label: "Zero Stabilizer",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            },
+            SettingDescriptor {
+                id: "live_preset",
+                group: "Presets",
+                label: "Live Time Preset",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: MAX_PRESET_SECS,
+                    step: 1.0,
+                    unit: "s",
+                },
+                default_value: SettingValue::Float(0.0),
+            },
+            SettingDescriptor {
+                id: "real_preset",
+                group: "Presets",
+                label: "Real Time Preset",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: MAX_PRESET_SECS,
+                    step: 1.0,
+                    unit: "s",
+                },
+                default_value: SettingValue::Float(0.0),
+            },
+            SettingDescriptor {
+                id: "auto_pz",
+                group: "Shaping",
+                label: "Start Auto Pole-Zero",
+                kind: SettingKind::Action,
+                default_value: SettingValue::Action,
+            },
+        ]);
+
+        if self.connection_type == ConnectionType::Usb {
+            settings_schema.push(SettingDescriptor {
+                id: "pur_enabled",
+                group: "Shaping",
+                label: "Pile-Up Rejection",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(true),
+            });
+        }
+
         DeviceInfo {
             name: self.device_name.clone(),
-            model: "digiDART".into(),
+            model: self.model.clone(),
             kind: DeviceKind::DigiDart,
             channels,
-            connection_type: ConnectionType::Usb,
+            connection_type: self.connection_type,
             supported_settings: vec![SupportedSetting::HvAndAmp],
             settings_schema,
         }
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
         self.hv_ramping.store(false, Ordering::Release);
-        self.clear_cached_spectrum();
+
+        let dev = self.client()?;
+        let conv_gain = dev
+            .adc()
+            .conversion_gain()
+            .await
+            .map_err(map_digidart_error)?;
+        let hv_max = match dev.hv().voltage_limits().await {
+            Ok(limits) => Some(f64::from(limits.max_volts)),
+            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
+            Err(err) => return Err(map_digidart_error(err)),
+        };
+        let conv_opts = match dev.adc().list_conversion_gains().await {
+            Ok(slice) => Some(slice.to_vec()),
+            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
+            Err(err) => return Err(map_digidart_error(err)),
+        };
+        let fg_range = dev.amplifier().list_fine_gain_range().await;
+        if let Ok(ver) = dev.device().version().await {
+            tracing::debug!(
+                device = %self.device_name,
+                firmware = %ver,
+                "Connected ORTEC digiDART"
+            );
+        }
+
+        let status = dev.status().await.map_err(map_digidart_error)?;
+        if !status.is_active() {
+            let _ = dev.start().await.map_err(map_digidart_error)?;
+        }
+
+        if conv_gain > 0 {
+            self.channels.store(conv_gain as usize, Ordering::Relaxed);
+        }
+        if let Some(max_v) = hv_max {
+            *self
+                .max_hv_volts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = max_v;
+        }
+        if let Some(opts) = conv_opts {
+            *self
+                .conversion_gain_options
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = opts;
+        }
         *self
-            .last_uld
+            .fine_gain_bounds
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            .unwrap_or_else(PoisonError::into_inner) = (fg_range.min_value, fg_range.max_value);
 
-        let conv_gain = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_GAIN_CONVERSION",
-                Opcode::ShowGainConversion,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        if !protocol::is_valid_conv_gain(conv_gain) {
-            return Err(DeviceError::Protocol(format!(
-                "digiDART invalid conversion gain {conv_gain}: expected power of two in {}..={}",
-                protocol::MIN_CONV_GAIN,
-                protocol::MAX_CONV_GAIN
-            )));
-        }
-        let next_channels = conv_gain as usize;
-        if self.channels_locked.load(Ordering::Acquire) {
-            let prev = self.channels.load(Ordering::Relaxed);
-            if next_channels != prev {
-                return Err(DeviceError::Protocol(format!(
-                    "digiDART conversion gain changed mid-session: expected {prev}, got {next_channels}"
-                )));
-            }
-        } else {
-            self.channels.store(next_channels, Ordering::Relaxed);
-            self.channels_locked.store(true, Ordering::Release);
-        }
-
-        self.run_io(protocol::cmd_checked(
-            &*self.link,
-            "CLEAR",
-            Opcode::Clear,
-            &[0, 0x8000],
-            DEFAULT_TIMEOUT,
-        ))
-        .await?;
-        // NOTE: Firmware quirk — `START` returns non-zero micro warning bits (0x08/0x10/0x20)
-        // under normal conditions (e.g. preset not reached); only `macro_err != 0` is fatal.
-        let (macro_err, _) = self
-            .run_io(protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT))
-            .await?;
-        if macro_err != 0 {
-            return Err(DeviceError::Hardware(format!(
-                "digiDART START error macro=0x{macro_err:02x}"
-            )));
-        }
-        drop(_io);
-
-        self.cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-
+        tracing::debug!(
+            device = %self.device_name,
+            already_active = status.is_active(),
+            channels = conv_gain,
+            "digiDART attached non-destructively"
+        );
         Ok(())
     }
 
@@ -337,357 +640,289 @@ impl DeviceDriver for DigiDartDriver {
             return Ok(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: f64::NAN,
-                timestamp: Self::current_timestamp(),
+                timestamp: unix_timestamp_secs(),
                 ..Default::default()
             });
         }
 
-        let _io = self.io_lock.lock().await;
-        let (hv_actual, _) = self
-            .run_io(protocol::query_u32_2(
-                &*self.link,
-                "SHOW_HV_ACTUAL",
-                Opcode::ShowHvActual,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-
-        if hv_actual < 10 {
-            self.clear_cached_spectrum();
-            self.cps_estimator
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reset();
-            return Ok(WrappedRealTimePackage {
-                cps: 0.0,
-                dr: f64::NAN,
-                timestamp: Self::current_timestamp(),
-                ..Default::default()
-            });
-        }
-
-        let (counts, live_time, real_time) = self.read_spectrum_and_times_locked().await?;
-        drop(_io);
-
-        let total_counts: f64 = counts.iter().sum();
-        let dead_time = compute_dead_time_pct(live_time, real_time);
-
-        // Cache this spectrum so an immediate `read_spectrum()` on the same poll cycle
-        // does not perform a redundant full-spectrum USB transfer.
-        *self
-            .cached_spectrum
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedSpectrum {
-            counts,
-            live_time,
-            real_time,
-            fetched_at: Instant::now(),
-        });
-
-        let cps = self
-            .cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .update(total_counts, live_time)
-            .unwrap_or(0.0);
+        let dev = self.client()?;
+        let crm = dev.adc().count_rate().await.map_err(map_digidart_error)?;
+        let dead_time = dev
+            .adc()
+            .dead_time_percent()
+            .await
+            .map_err(map_digidart_error)?;
 
         Ok(WrappedRealTimePackage {
-            cps,
+            cps: f64::from(crm.max(0)),
             dr: f64::NAN,
             dead_time,
-            timestamp: Self::current_timestamp(),
+            timestamp: unix_timestamp_secs(),
             ..Default::default()
         })
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let (hv_target, hv_flags) = self
-            .run_io(protocol::query_u32_2(
-                &*self.link,
-                "SHOW_HV_TARGET",
-                Opcode::ShowHvTarget,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let lld = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_LLD",
-                Opcode::ShowLld,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let fine_raw = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_GAIN_FINE",
-                Opcode::ShowGainFine,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let coarse_gain = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_GAIN_COARSE",
-                Opcode::ShowGainCoarse,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let conv_gain = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_GAIN_CONVERSION",
-                Opcode::ShowGainConversion,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        drop(_io);
+        let dev = self.client()?;
+        let hv_target = dev
+            .hv()
+            .target_voltage()
+            .await
+            .map_err(map_digidart_error)?;
+        let hv_pol = dev.hv().polarity().await.map_err(map_digidart_error)?;
+        let fine_gain = dev
+            .amplifier()
+            .fine_gain()
+            .await
+            .map_err(map_digidart_error)?;
+        let coarse_gain = dev
+            .amplifier()
+            .coarse_gain()
+            .await
+            .map_err(map_digidart_error)?;
+        let conv_gain = dev
+            .adc()
+            .conversion_gain()
+            .await
+            .map_err(map_digidart_error)?;
+        let lld = dev.adc().lld().await.map_err(map_digidart_error)?;
+        let uld = dev.adc().uld().await.map_err(map_digidart_error)?;
+        let rise = dev
+            .amplifier()
+            .shaping_risetime()
+            .await
+            .map_err(map_digidart_error)?;
+        let flat = dev
+            .amplifier()
+            .shaping_flattop()
+            .await
+            .map_err(map_digidart_error)?;
+        let gate = dev.adc().gate_mode().await.map_err(map_digidart_error)?;
+        let blr_auto = dev
+            .amplifier()
+            .blr_auto()
+            .await
+            .map_err(map_digidart_error)?;
+        let gain_stab = dev
+            .stabilizer()
+            .gain_enabled()
+            .await
+            .map_err(map_digidart_error)?;
+        let zero_stab = dev
+            .stabilizer()
+            .zero_enabled()
+            .await
+            .map_err(map_digidart_error)?;
+        let live_preset = dev
+            .presets()
+            .live_preset_duration()
+            .await
+            .map_err(map_digidart_error)?;
+        let real_preset = dev
+            .presets()
+            .true_preset_duration()
+            .await
+            .map_err(map_digidart_error)?;
 
-        let uld = self
-            .last_uld
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .map_or_else(
-                || self.channels.load(Ordering::Relaxed).saturating_sub(1) as i64,
-                i64::from,
-            );
+        let pur = match dev.amplifier().pur_enabled().await {
+            Ok(v) => Some(v),
+            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
+            Err(err) => return Err(map_digidart_error(err)),
+        };
+        let zdt = match dev.adc().zdt_enabled().await {
+            Ok(v) => Some(v),
+            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
+            Err(err) => return Err(map_digidart_error(err)),
+        };
+
+        if conv_gain > 0 {
+            self.channels.store(conv_gain as usize, Ordering::Relaxed);
+        }
 
         let mut out = HashMap::new();
         out.insert(
-            "hv_enabled".to_string(),
-            SettingValue::Bool((hv_flags & HV_ENABLED_FLAG_BIT) != 0),
+            "hv_enabled".to_owned(),
+            SettingValue::Bool(hv_target.enabled()),
         );
         out.insert(
-            "hv_volts".to_string(),
-            SettingValue::Float(f64::from(hv_target)),
+            "hv_volts".to_owned(),
+            SettingValue::Float(f64::from(hv_target.voltage)),
         );
         out.insert(
-            "fine_gain".to_string(),
-            SettingValue::Float(protocol::decode_fine_gain(fine_raw)),
+            "hv_polarity".to_owned(),
+            SettingValue::Choice(Self::format_polarity(hv_pol).to_owned()),
         );
+        out.insert("fine_gain".to_owned(), SettingValue::Float(fine_gain));
         out.insert(
-            "coarse_gain".to_string(),
+            "coarse_gain".to_owned(),
             SettingValue::Choice(coarse_gain.to_string()),
         );
         out.insert(
-            "conversion_gain".to_string(),
+            "conversion_gain".to_owned(),
             SettingValue::Choice(conv_gain.to_string()),
         );
-        out.insert("lld".to_string(), SettingValue::Int(i64::from(lld)));
-        out.insert("uld".to_string(), SettingValue::Int(uld));
+        out.insert("lld".to_owned(), SettingValue::Int(i64::from(lld)));
+        out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
+        out.insert("shaping_risetime_us".to_owned(), SettingValue::Float(rise));
+        out.insert("shaping_flattop_us".to_owned(), SettingValue::Float(flat));
+        out.insert(
+            "gate_mode".to_owned(),
+            SettingValue::Choice(Self::format_gate_mode(&gate)),
+        );
+        out.insert("blr_auto".to_owned(), SettingValue::Bool(blr_auto));
+        if let Some(p) = pur {
+            out.insert("pur_enabled".to_owned(), SettingValue::Bool(p));
+        }
+        if let Some(z) = zdt {
+            out.insert("zdt_enabled".to_owned(), SettingValue::Bool(z));
+        }
+        out.insert("gain_stabilizer".to_owned(), SettingValue::Bool(gain_stab));
+        out.insert("zero_stabilizer".to_owned(), SettingValue::Bool(zero_stab));
+        out.insert(
+            "live_preset".to_owned(),
+            SettingValue::Float(live_preset.as_secs_f64()),
+        );
+        out.insert(
+            "real_preset".to_owned(),
+            SettingValue::Float(real_preset.as_secs_f64()),
+        );
         Ok(out)
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
+        let ch = self.channels.load(Ordering::Relaxed);
         if self.hv_ramping.load(Ordering::Acquire) {
             return Ok(WrappedSpectrumPackage {
-                y_axis: Array1::zeros(self.channels.load(Ordering::Relaxed)),
+                y_axis: Array1::zeros(ch),
                 live_time: 0.0,
                 real_time: Some(0.0),
                 calib_coeff: None,
-                timestamp: Self::current_timestamp(),
+                timestamp: unix_timestamp_secs(),
             });
         }
 
-        let cached = self
-            .cached_spectrum
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(cached) = cached
-            && cached.fetched_at.elapsed() < SPECTRUM_CACHE_TTL
-        {
-            return Ok(WrappedSpectrumPackage {
-                y_axis: Array1::from_vec(cached.counts),
-                live_time: cached.live_time,
-                real_time: Some(cached.real_time),
-                calib_coeff: None,
-                timestamp: Self::current_timestamp(),
-            });
-        }
+        let dev = self.client()?;
+        let status = dev.status().await.map_err(map_digidart_error)?;
+        let spec = dev
+            .read_spectrum(0..(ch as u32))
+            .await
+            .map_err(map_digidart_error)?;
 
-        let _io = self.io_lock.lock().await;
-        let (hv_actual, _) = self
-            .run_io(protocol::query_u32_2(
-                &*self.link,
-                "SHOW_HV_ACTUAL",
-                Opcode::ShowHvActual,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        if hv_actual < 10 || self.hv_ramping.load(Ordering::Acquire) {
-            return Ok(WrappedSpectrumPackage {
-                y_axis: Array1::zeros(self.channels.load(Ordering::Relaxed)),
-                live_time: 0.0,
-                real_time: Some(0.0),
-                calib_coeff: None,
-                timestamp: Self::current_timestamp(),
-            });
-        }
-
-        let (counts, live_time, real_time) = self.read_spectrum_and_times_locked().await?;
-        drop(_io);
-
+        let counts: Vec<f64> = spec.counts.into_iter().map(f64::from).collect();
         Ok(WrappedSpectrumPackage {
             y_axis: Array1::from_vec(counts),
-            live_time,
-            real_time: Some(real_time),
+            live_time: status.live_time().as_secs_f64(),
+            real_time: Some(status.true_time().as_secs_f64()),
             calib_coeff: None,
-            timestamp: Self::current_timestamp(),
+            timestamp: unix_timestamp_secs(),
         })
     }
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let (hv_target, _) = self
-            .run_io(protocol::query_u32_2(
-                &*self.link,
-                "SHOW_HV_TARGET",
-                Opcode::ShowHvTarget,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let (hv_actual, _) = self
-            .run_io(protocol::query_u32_2(
-                &*self.link,
-                "SHOW_HV_ACTUAL",
-                Opcode::ShowHvActual,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let lld = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_LLD",
-                Opcode::ShowLld,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        let fine_raw = self
-            .run_io(protocol::query_u32_1(
-                &*self.link,
-                "SHOW_GAIN_FINE",
-                Opcode::ShowGainFine,
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-        drop(_io);
+        let dev = self.client()?;
+        let _status = dev.status().await.map_err(map_digidart_error)?;
+        let hv_actual = dev
+            .hv()
+            .actual_voltage()
+            .await
+            .map_err(map_digidart_error)?;
+        let hv_target = dev
+            .hv()
+            .target_voltage()
+            .await
+            .map_err(map_digidart_error)?;
+        let lld = dev.adc().lld().await.map_err(map_digidart_error)?;
+        let uld = dev.adc().uld().await.map_err(map_digidart_error)?;
+        let fine_gain = dev
+            .amplifier()
+            .fine_gain()
+            .await
+            .map_err(map_digidart_error)?;
 
-        let uld = self
-            .last_uld
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .map_or(f64::NAN, f64::from);
+        let temperature = match dev.hv().detector_temperature().await {
+            Ok(temp_c) if temp_c.is_finite() => f64::from(temp_c),
+            Ok(_)
+            | Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => f64::NAN,
+            Err(err) => return Err(map_digidart_error(err)),
+        };
+
+        let battery = match dev.device().battery_status().await {
+            Ok(bat) => Self::parse_battery_percent(&bat),
+            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
+            Err(err) => return Err(map_digidart_error(err)),
+        };
 
         Ok(WrappedStatusPackage {
-            voltage: f64::from(hv_actual),
-            desired_voltage: f64::from(hv_target),
+            battery,
+            temperature,
+            voltage: f64::from(hv_actual.voltage),
+            desired_voltage: f64::from(hv_target.voltage),
             lower_level_discriminator: f64::from(lld),
-            upper_level_discriminator: uld,
-            fine_gain: protocol::decode_fine_gain(fine_raw),
-            connection_type: Some(ConnectionType::Usb),
-            timestamp: Self::current_timestamp(),
+            upper_level_discriminator: f64::from(uld),
+            fine_gain,
+            connection_type: Some(self.connection_type),
+            timestamp: unix_timestamp_secs(),
             ..Default::default()
         })
     }
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        self.reset_spectrum_locked().await
+        let dev = self.client()?;
+        dev.clear().await.map(|_| ()).map_err(map_digidart_error)
     }
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let (macro_err, _) = self
-            .run_io(protocol::cmd(&*self.link, Opcode::Start, &[], DEFAULT_TIMEOUT))
-            .await?;
-        if macro_err != 0 {
-            return Err(DeviceError::Hardware(format!(
-                "digiDART START error macro=0x{macro_err:02x}"
-            )));
-        }
-        Ok(())
+        let dev = self.client()?;
+        dev.start().await.map(|_| ()).map_err(map_digidart_error)
     }
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let (macro_err, _) = self
-            .run_io(protocol::cmd(&*self.link, Opcode::Stop, &[], DEFAULT_TIMEOUT))
-            .await?;
-        if macro_err != 0 {
-            return Err(DeviceError::Hardware(format!(
-                "digiDART STOP error macro=0x{macro_err:02x}"
-            )));
-        }
-        Ok(())
+        let dev = self.client()?;
+        dev.stop().await.map(|_| ()).map_err(map_digidart_error)
     }
 }
 
 #[async_trait]
 impl HvControl for DigiDartDriver {
     async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
-        let raw = protocol::encode_fine_gain(gain)?;
-        let _io = self.io_lock.lock().await;
-        self.run_io(protocol::cmd_checked(
-            &*self.link,
-            "SET_GAIN_FINE",
-            Opcode::SetGainFine,
-            &[raw],
-            DEFAULT_TIMEOUT,
-        ))
-        .await
+        let dev = self.client()?;
+        dev.amplifier()
+            .set_fine_gain(gain)
+            .await
+            .map(|_| ())
+            .map_err(map_digidart_error)
     }
 
     async fn set_hv(&self, volts: f64) -> Result<(), DeviceError> {
-        if !volts.is_finite() || !(0.0..=MAX_HV_VOLTS).contains(&volts) {
+        let max_hv = *self
+            .max_hv_volts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !volts.is_finite() || !(0.0..=max_hv).contains(&volts) {
             return Err(DeviceError::Protocol(format!(
-                "digiDART HV {volts} V out of range [0, {MAX_HV_VOLTS}]"
+                "digiDART HV {volts} V out of range [0, {max_hv}]"
             )));
         }
-        let _io = self.io_lock.lock().await;
+        let target = volts.round() as u32;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
-        self.clear_cached_spectrum();
-        self.run_io(protocol::cmd_checked(
-            &*self.link,
-            "SET_HV",
-            Opcode::SetHv,
-            &[volts.round() as u32],
-            DEFAULT_TIMEOUT,
-        ))
-        .await?;
-        self.reset_spectrum_locked().await
+        let dev = self.client()?;
+        dev.hv()
+            .set_target_voltage(target)
+            .await
+            .map(|_| ())
+            .map_err(map_digidart_error)
     }
 
     async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
-        self.clear_cached_spectrum();
+        let dev = self.client()?;
         if enabled {
-            self.run_io(protocol::cmd_checked(
-                &*self.link,
-                "ENABLE_HV",
-                Opcode::EnableHv,
-                &[],
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-            self.reset_spectrum_locked().await
+            dev.hv().enable().await
         } else {
-            self.run_io(protocol::cmd_checked(
-                &*self.link,
-                "DISABLE_HV",
-                Opcode::DisableHv,
-                &[],
-                DEFAULT_TIMEOUT,
-            ))
-            .await?;
-            self.cps_estimator
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reset();
-            Ok(())
+            dev.hv().disable().await
         }
+        .map(|_| ())
+        .map_err(map_digidart_error)
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {
@@ -697,15 +932,13 @@ impl HvControl for DigiDartDriver {
                 "digiDART LLD {lld} out of range [0, {max_ch}]"
             )));
         }
-        let _io = self.io_lock.lock().await;
-        self.run_io(protocol::cmd_checked(
-            &*self.link,
-            "SET_LLD",
-            Opcode::SetLld,
-            &[lld.round() as u32],
-            DEFAULT_TIMEOUT,
-        ))
-        .await
+        let val = lld.round() as u32;
+        let dev = self.client()?;
+        dev.adc()
+            .set_lld(val)
+            .await
+            .map(|_| ())
+            .map_err(map_digidart_error)
     }
 
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError> {
@@ -716,19 +949,11 @@ impl HvControl for DigiDartDriver {
             )));
         }
         let val = uld.round() as u32;
-        let _io = self.io_lock.lock().await;
-        self.run_io(protocol::cmd_checked(
-            &*self.link,
-            "SET_ULD",
-            Opcode::SetUld,
-            &[val],
-            DEFAULT_TIMEOUT,
-        ))
-        .await?;
-        *self
-            .last_uld
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(val);
-        Ok(())
+        let dev = self.client()?;
+        dev.adc()
+            .set_uld(val)
+            .await
+            .map(|_| ())
+            .map_err(map_digidart_error)
     }
 }

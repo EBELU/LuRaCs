@@ -1,205 +1,483 @@
-//! [`DeviceDriver`] and [`HvControl`] implementation for ORTEC/AMETEK `digiBase` and `digiBase-RH`.
+//! [`DeviceDriver`] and [`HvControl`] implementation for ORTEC/AMETEK `digiBASE`,
+//! `digiBASE-RH` (USB), and `digiBASE-E` (Ethernet), backed natively by [`digibase::DigiBase`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
+use digibase::EthernetGateMode;
 use ndarray::Array1;
 
-use super::protocol::{self, ExtGateMode, NUM_CHANNELS, StatusRegister};
 use crate::device_wrapper_base::{
     ConnectionType, SettingDescriptor, SettingKind, SettingValue, SupportedSetting,
     WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
 use crate::devices::DeviceKind;
+use crate::devices::ortec_common::{
+    OrtecLifecycleLink, map_digibase_error, unix_timestamp_secs,
+};
 use crate::driver::{
     CpsEstimator, DeviceDriver, DeviceError, DeviceInfo, HvControl, HvRampingGuard,
     apply_standard_setting, compute_dead_time_pct, hv_and_amp_schema,
 };
-use crate::link::{DeviceLink, LinkError};
-use std::collections::HashMap;
+use crate::link::{LinkError, ReconnectPolicy};
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
-const MAX_CHANNEL: f64 = (NUM_CHANNELS - 1) as f64;
-const MAX_DRAIN_CHUNKS: usize = 16;
+const MAX_HV_VOLTS: f64 = 1200.0;
+const USB_CHANNELS: usize = 1024;
+const ETH_DEFAULT_CHANNELS: usize = 2048;
+const USB_FINE_GAIN_MIN: f64 = 0.4;
+const USB_FINE_GAIN_MAX: f64 = 1.2;
+const ETH_FINE_GAIN_MIN: f64 = 0.3333;
+const ETH_FINE_GAIN_MAX: f64 = 1.0;
+const MAX_PRESET_SECS: f64 = 86_400.0;
 
-/// ORTEC/AMETEK digiBase protocol driver.
+const USB_GATE_OPTIONS: &[&str] = &["Off", "Coincidence", "Enabled", "Event", "Tag"];
+const ETH_GATE_OPTIONS: &[&str] = &[
+    "Off",
+    "AcqControl",
+    "AcqTrigger",
+    "Coincidence",
+    "EventCounter",
+    "Routing",
+    "Sync",
+    "SyncMaster",
+];
+const ETH_CONV_GAIN_OPTIONS: &[&str] = &["256", "512", "1024", "2048", "4096"];
+
+/// ORTEC/AMETEK `digiBASE` / `digiBASE-RH` / `digiBASE-E` protocol driver.
 pub struct DigiBaseDriver {
-    link: Arc<dyn DeviceLink>,
+    client: Arc<RwLock<Option<Arc<digibase::DigiBase>>>>,
+    link: Arc<OrtecLifecycleLink>,
     device_name: String,
-    io_lock: tokio::sync::Mutex<()>,
-    status_reg: Mutex<Option<StatusRegister>>,
+    model: String,
+    connection_type: ConnectionType,
+    is_ethernet: bool,
+    channels: AtomicUsize,
     cps_estimator: Mutex<CpsEstimator>,
     hv_ramping: AtomicBool,
-    needs_drain: AtomicBool,
 }
 
 impl DigiBaseDriver {
-    async fn clear_counters_locked(&self) -> Result<(), DeviceError> {
-        let mut reg = self.ensure_status_locked().await?;
-        reg.set_bit(608, true);
-        self.sync_write_status(&reg).await?;
-        reg.set_bit(608, false);
-        self.sync_write_status(&reg).await
-    }
-
-    fn current_timestamp() -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs_f64()
-    }
-
-    // INVARIANT: Never write an uninitialized all-zero `StatusRegister` to hardware;
-    // read the live register first whenever the cache is empty.
-    async fn ensure_status_locked(&self) -> Result<StatusRegister, DeviceError> {
-        let cached = self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(reg) = cached {
-            return Ok(reg);
-        }
-        self.sync_read_status().await
-    }
-
-    /// Returns the shared [`DeviceLink`] owned by this driver.
+    /// Wraps an already-constructed [`digibase::DigiBase`] client (USB, Ethernet, or mock).
     #[must_use]
-    pub fn link(&self) -> &Arc<dyn DeviceLink> {
+    pub fn from_client(
+        client: digibase::DigiBase,
+        device_name: impl Into<String>,
+        link_name: impl Into<String>,
+        policy: ReconnectPolicy,
+    ) -> Self {
+        let (model, connection_type, is_ethernet, initial_channels) = match &client {
+            digibase::DigiBase::Usb(usb) => (
+                usb.variant().model_name().to_owned(),
+                ConnectionType::Usb,
+                false,
+                USB_CHANNELS,
+            ),
+            digibase::DigiBase::Ethernet(_) => (
+                "digiBASE-E".to_owned(),
+                ConnectionType::Network,
+                true,
+                ETH_DEFAULT_CHANNELS,
+            ),
+        };
+
+        let shared_client = Arc::new(RwLock::new(Some(Arc::new(client))));
+        let close_ref = Arc::downgrade(&shared_client);
+        let link = Arc::new(
+            OrtecLifecycleLink::new(link_name, policy).with_on_close(move || {
+                if let Some(cell) = close_ref.upgrade() {
+                    *cell.write().unwrap_or_else(PoisonError::into_inner) = None;
+                }
+            }),
+        );
+
+        Self {
+            client: shared_client,
+            link,
+            device_name: device_name.into(),
+            model,
+            connection_type,
+            is_ethernet,
+            channels: AtomicUsize::new(initial_channels),
+            cps_estimator: Mutex::new(CpsEstimator::new()),
+            hv_ramping: AtomicBool::new(false),
+        }
+    }
+
+    /// Wraps a live TCP Ethernet `digiBASE-E` client with automatic policy-driven TCP reconnection.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    pub(crate) fn from_ethernet_client_with_reconnect(
+        client: digibase::DigiBase,
+        device_name: impl Into<String>,
+        link_name: impl Into<String>,
+        target: String,
+    ) -> Self {
+        let shared_client = Arc::new(RwLock::new(Some(Arc::new(client))));
+        let close_ref = Arc::downgrade(&shared_client);
+        let reconnect_ref = Arc::downgrade(&shared_client);
+
+        let link = Arc::new(
+            OrtecLifecycleLink::new(link_name, ReconnectPolicy::network_default())
+                .with_on_close(move || {
+                    if let Some(cell) = close_ref.upgrade() {
+                        *cell.write().unwrap_or_else(PoisonError::into_inner) = None;
+                    }
+                })
+                .with_reconnect(move |_cancel| {
+                    let cell_weak = reconnect_ref.clone();
+                    let addr = target.clone();
+                    async move {
+                        let Some(cell) = cell_weak.upgrade() else {
+                            return Err(LinkError::Disconnected(
+                                "digiBASE-E driver dropped".into(),
+                            ));
+                        };
+                        let eth = digibase::DigiBaseE::connect(
+                            &addr,
+                            digibase::EthernetConfig::default(),
+                        )
+                        .await
+                        .map_err(super::map_digibase_error_to_link)?;
+                        *cell.write().unwrap_or_else(PoisonError::into_inner) =
+                            Some(Arc::new(digibase::DigiBase::from(eth)));
+                        Ok(())
+                    }
+                }),
+        );
+
+        Self {
+            client: shared_client,
+            link,
+            device_name: device_name.into(),
+            model: "digiBASE-E".to_owned(),
+            connection_type: ConnectionType::Network,
+            is_ethernet: true,
+            channels: AtomicUsize::new(ETH_DEFAULT_CHANNELS),
+            cps_estimator: Mutex::new(CpsEstimator::new()),
+            hv_ramping: AtomicBool::new(false),
+        }
+    }
+
+    /// Returns the shared [`OrtecLifecycleLink`] owned by this driver for supervision by
+    /// [`DeviceRunner`](crate::runner::DeviceRunner).
+    #[must_use]
+    pub const fn link(&self) -> &Arc<OrtecLifecycleLink> {
         &self.link
     }
 
-    /// Constructs a new `digiBase` driver wrapping an active [`DeviceLink`].
-    pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
-        Self {
-            link,
-            device_name: device_name.into(),
-            io_lock: tokio::sync::Mutex::new(()),
-            status_reg: Mutex::new(None),
-            cps_estimator: Mutex::new(CpsEstimator::new()),
-            hv_ramping: AtomicBool::new(false),
-            needs_drain: AtomicBool::new(false),
+    fn client(&self) -> Result<Arc<digibase::DigiBase>, DeviceError> {
+        if self.link.is_closed() {
+            return Err(DeviceError::Link(LinkError::Disconnected(format!(
+                "{} link closed",
+                self.device_name
+            ))));
         }
+        self.client
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| {
+                DeviceError::Link(LinkError::Disconnected(format!(
+                    "{} link closed",
+                    self.device_name
+                )))
+            })
     }
 
-    fn mark_desynced(&self) {
-        self.needs_drain.store(true, Ordering::Release);
-        *self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-
-    async fn drain_if_needed(&self) -> Result<(), DeviceError> {
-        if !self.needs_drain.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-        for _ in 0..MAX_DRAIN_CHUNKS {
-            match self.link.recv(protocol::ACK_TIMEOUT).await {
-                Ok(_) => {}
-                Err(LinkError::Timeout(_)) => return Ok(()),
-                Err(err) => {
-                    self.needs_drain.store(true, Ordering::Release);
-                    return Err(DeviceError::Link(err));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    async fn read_spectrum_locked(&self) -> Result<Vec<f64>, DeviceError> {
-        self.drain_if_needed().await?;
-        let res = protocol::read_spectrum_counts(&*self.link, DEFAULT_TIMEOUT).await;
-        if res.is_err() {
-            self.mark_desynced();
-        }
-        res
-    }
-
-    async fn clear_spectrum_locked(&self) -> Result<(), DeviceError> {
-        self.drain_if_needed().await?;
-        let res = protocol::clear_spectrum(&*self.link, protocol::ACK_TIMEOUT).await;
-        if res.is_err() {
-            self.mark_desynced();
-        }
-        res
-    }
-
-    // NOTE: Hardware quirk — `digiBase` only refreshes the HV ADC readback bits after a
-    // rising edge on bit 610 followed by a ~10 ms ADC conversion settle window.
-    async fn read_hv_adc_locked(&self) -> Result<StatusRegister, DeviceError> {
-        let mut reg = self.ensure_status_locked().await?;
-        reg.set_bit(610, false);
-        self.sync_write_status(&reg).await?;
-        reg.set_bit(610, true);
-        self.sync_write_status(&reg).await?;
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        self.sync_read_status().await
-    }
-
-    async fn reset_spectrum_locked(&self) -> Result<(), DeviceError> {
-        self.clear_counters_locked().await?;
-        self.clear_spectrum_locked().await?;
+    fn reset_cps_estimator(&self) {
         self.cps_estimator
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .reset();
-        Ok(())
     }
 
-    async fn sync_read_status(&self) -> Result<StatusRegister, DeviceError> {
-        self.drain_if_needed().await?;
-        let reg = match protocol::read_status_register(&*self.link, DEFAULT_TIMEOUT).await {
-            Ok(r) => r,
-            Err(err) => {
-                self.mark_desynced();
-                return Err(err);
-            }
-        };
-        *self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reg.clone());
-        Ok(reg)
-    }
-
-    async fn sync_write_status(&self, reg: &StatusRegister) -> Result<(), DeviceError> {
-        self.drain_if_needed().await?;
-        if let Err(err) =
-            protocol::write_status_register(&*self.link, reg, protocol::ACK_TIMEOUT).await
-        {
-            self.mark_desynced();
-            return Err(err);
+    fn parse_usb_gate_mode(label: &str) -> Result<u8, DeviceError> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "0" => Ok(0),
+            "coincidence" | "coinc" | "1" => Ok(1),
+            "enabled" | "enable" | "3" => Ok(3),
+            "event" | "4" => Ok(4),
+            "tag" | "8" => Ok(8),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid USB digiBASE gate mode {other:?}"
+            ))),
         }
-        let mut cached = reg.clone();
-        // Clear one-shot fine-gain latch bit 151 in local cache after writing.
-        cached.set_bit(151, false);
-        *self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cached);
-        Ok(())
+    }
+
+    const fn format_usb_gate_mode(aux_ctl: u8) -> &'static str {
+        match aux_ctl & 0x0F {
+            1 => "Coincidence",
+            3 => "Enabled",
+            4 => "Event",
+            8 => "Tag",
+            _ => "Off",
+        }
+    }
+
+    fn parse_eth_gate_mode(label: &str) -> Result<EthernetGateMode, DeviceError> {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "0none" | "0" => Ok(EthernetGateMode::None),
+            "acqcontrol" | "1acqcntrol" | "1" => Ok(EthernetGateMode::AcqControl),
+            "acqtrigger" | "2acqtrigger" | "2" => Ok(EthernetGateMode::AcqTrigger),
+            "coincidence" | "coincgate" | "3coingate" | "3" => Ok(EthernetGateMode::CoincGate),
+            "eventcounter" | "4eventcounter" | "4" => Ok(EthernetGateMode::EventCounter),
+            "routing" | "5routing" | "5" => Ok(EthernetGateMode::Routing),
+            "sync" | "6sync" | "6" => Ok(EthernetGateMode::Sync),
+            "syncmaster" | "7syncmaster" | "7" => Ok(EthernetGateMode::SyncMaster),
+            other => Err(DeviceError::Protocol(format!(
+                "invalid Ethernet digiBASE-E gate mode {other:?}"
+            ))),
+        }
+    }
+
+    const fn format_eth_gate_mode(mode: EthernetGateMode) -> &'static str {
+        match mode {
+            EthernetGateMode::None => "Off",
+            EthernetGateMode::AcqControl => "AcqControl",
+            EthernetGateMode::AcqTrigger => "AcqTrigger",
+            EthernetGateMode::CoincGate => "Coincidence",
+            EthernetGateMode::EventCounter => "EventCounter",
+            EthernetGateMode::Routing => "Routing",
+            EthernetGateMode::Sync => "Sync",
+            EthernetGateMode::SyncMaster => "SyncMaster",
+        }
+    }
+
+    fn setting_to_f64(id: &str, value: &SettingValue) -> Result<f64, DeviceError> {
+        match value {
+            SettingValue::Float(v) if v.is_finite() => Ok(*v),
+            SettingValue::Int(v) => Ok(*v as f64),
+            _ => Err(DeviceError::Protocol(format!(
+                "digiBASE setting `{id}` expects a finite numeric value"
+            ))),
+        }
+    }
+
+    fn setting_to_duration(id: &str, value: &SettingValue) -> Result<Duration, DeviceError> {
+        let secs = Self::setting_to_f64(id, value)?;
+        if !(0.0..=MAX_PRESET_SECS).contains(&secs) {
+            return Err(DeviceError::Protocol(format!(
+                "digiBASE `{id}` value {secs} s out of range [0, {MAX_PRESET_SECS}]"
+            )));
+        }
+        Ok(Duration::from_secs_f64(secs))
+    }
+
+    fn setting_to_i16(id: &str, value: &SettingValue) -> Result<i16, DeviceError> {
+        match value {
+            SettingValue::Int(v) => i16::try_from(*v).map_err(|_| {
+                DeviceError::Protocol(format!("digiBASE `{id}` value {v} out of i16 range"))
+            }),
+            SettingValue::Float(v) if v.is_finite() => {
+                let rounded = v.round();
+                if rounded < f64::from(i16::MIN) || rounded > f64::from(i16::MAX) {
+                    return Err(DeviceError::Protocol(format!(
+                        "digiBASE `{id}` value {v} out of i16 range"
+                    )));
+                }
+                Ok(rounded as i16)
+            }
+            _ => Err(DeviceError::Protocol(format!(
+                "digiBASE `{id}` expects an integer value"
+            ))),
+        }
     }
 }
 
 #[async_trait]
 impl DeviceDriver for DigiBaseDriver {
     async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
-        if id == "ext_gate_mode" {
-            let SettingValue::Choice(mode_str) = value else {
-                return Err(DeviceError::Protocol(
-                    "digiBase ext_gate_mode expects SettingValue::Choice".into(),
-                ));
-            };
-            let mode = ExtGateMode::from_setting_str(&mode_str)?;
-            let _io = self.io_lock.lock().await;
-            let mut reg = self.sync_read_status().await?;
-            reg.set_ext_gate_mode(mode);
-            return self.sync_write_status(&reg).await;
+        match id {
+            "ext_gate_mode" => {
+                let SettingValue::Choice(mode_str) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiBASE ext_gate_mode expects SettingValue::Choice".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                match dev.as_ref() {
+                    digibase::DigiBase::Usb(usb) => {
+                        let bits = Self::parse_usb_gate_mode(&mode_str)?;
+                        usb.aux_io()
+                            .set_aux_ctl(bits)
+                            .await
+                            .map_err(map_digibase_error)
+                    }
+                    digibase::DigiBase::Ethernet(eth) => {
+                        let mode = Self::parse_eth_gate_mode(&mode_str)?;
+                        eth.gate()
+                            .set_mode(mode)
+                            .await
+                            .map_err(map_digibase_error)
+                    }
+                }
+            }
+            "pulse_width_us" => {
+                let us = Self::setting_to_f64(id, &value)?;
+                let dev = self.client()?;
+                let Some(usb) = dev.as_usb() else {
+                    return Err(DeviceError::NotSupported(
+                        "pulse_width_us is USB digiBASE only",
+                    ));
+                };
+                usb.amp()
+                    .set_pulse_width_us(us)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digibase_error)
+            }
+            "zero_offset" => {
+                let offset = Self::setting_to_i16(id, &value)?;
+                let dev = self.client()?;
+                match dev.as_ref() {
+                    digibase::DigiBase::Usb(usb) => usb
+                        .amp()
+                        .set_zero_offset(offset)
+                        .await
+                        .map_err(map_digibase_error),
+                    digibase::DigiBase::Ethernet(eth) => eth
+                        .amp()
+                        .set_zero_offset(offset)
+                        .await
+                        .map_err(map_digibase_error),
+                }
+            }
+            "pur_enabled" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiBASE pur_enabled expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                match dev.as_ref() {
+                    digibase::DigiBase::Usb(usb) => usb
+                        .pur()
+                        .set_enabled(enabled)
+                        .await
+                        .map_err(map_digibase_error),
+                    digibase::DigiBase::Ethernet(eth) => eth
+                        .shaping()
+                        .set_pur_enabled(enabled)
+                        .await
+                        .map_err(map_digibase_error),
+                }
+            }
+            "gain_stabilizer" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiBASE gain_stabilizer expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                match dev.as_ref() {
+                    digibase::DigiBase::Usb(usb) => usb
+                        .stabilizer()
+                        .set_gain_enabled(enabled)
+                        .await
+                        .map_err(map_digibase_error),
+                    digibase::DigiBase::Ethernet(eth) => eth
+                        .stabilizer()
+                        .set_gain_enabled(enabled)
+                        .await
+                        .map_err(map_digibase_error),
+                }
+            }
+            "zero_stabilizer" => {
+                let SettingValue::Bool(enabled) = value else {
+                    return Err(DeviceError::Protocol(
+                        "digiBASE zero_stabilizer expects SettingValue::Bool".into(),
+                    ));
+                };
+                let dev = self.client()?;
+                match dev.as_ref() {
+                    digibase::DigiBase::Usb(usb) => usb
+                        .stabilizer()
+                        .set_zero_enabled(enabled)
+                        .await
+                        .map_err(map_digibase_error),
+                    digibase::DigiBase::Ethernet(eth) => eth
+                        .stabilizer()
+                        .set_zero_enabled(enabled)
+                        .await
+                        .map_err(map_digibase_error),
+                }
+            }
+            "live_preset" => {
+                let dur = Self::setting_to_duration(id, &value)?;
+                let dev = self.client()?;
+                dev.set_live_preset(dur)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digibase_error)
+            }
+            "real_preset" => {
+                let dur = Self::setting_to_duration(id, &value)?;
+                let dev = self.client()?;
+                dev.set_real_preset(dur)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digibase_error)
+            }
+            "conversion_gain" => {
+                let ch = match value {
+                    SettingValue::Choice(s) => s.trim().parse::<u16>().map_err(|_| {
+                        DeviceError::Protocol(format!("invalid digiBASE-E conversion_gain {s:?}"))
+                    })?,
+                    SettingValue::Int(v) => u16::try_from(v).map_err(|_| {
+                        DeviceError::Protocol(format!("invalid digiBASE-E conversion_gain {v}"))
+                    })?,
+                    _ => {
+                        return Err(DeviceError::Protocol(
+                            "digiBASE-E conversion_gain expects SettingValue::Choice".into(),
+                        ));
+                    }
+                };
+                let dev = self.client()?;
+                let Some(eth) = dev.as_ethernet() else {
+                    return Err(DeviceError::NotSupported(
+                        "conversion_gain is Ethernet digiBASE-E only",
+                    ));
+                };
+                eth.amp()
+                    .set_conversion_gain(ch)
+                    .await
+                    .map_err(map_digibase_error)?;
+                self.channels.store(usize::from(ch), Ordering::Relaxed);
+                self.reset_cps_estimator();
+                Ok(())
+            }
+            "shaping_risetime_us" => {
+                let us = Self::setting_to_f64(id, &value)?;
+                let dev = self.client()?;
+                let Some(eth) = dev.as_ethernet() else {
+                    return Err(DeviceError::NotSupported(
+                        "shaping_risetime_us is Ethernet digiBASE-E only",
+                    ));
+                };
+                eth.shaping()
+                    .set_rise_time_us(us)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digibase_error)
+            }
+            "shaping_flattop_us" => {
+                let us = Self::setting_to_f64(id, &value)?;
+                let dev = self.client()?;
+                let Some(eth) = dev.as_ethernet() else {
+                    return Err(DeviceError::NotSupported(
+                        "shaping_flattop_us is Ethernet digiBASE-E only",
+                    ));
+                };
+                eth.shaping()
+                    .set_flat_top_us(us)
+                    .await
+                    .map(|_| ())
+                    .map_err(map_digibase_error)
+            }
+            _ => apply_standard_setting(self, id, value).await,
         }
-        apply_standard_setting(self, id, value).await
     }
 
     fn hv_control(&self) -> Option<&dyn HvControl> {
@@ -207,57 +485,176 @@ impl DeviceDriver for DigiBaseDriver {
     }
 
     fn info(&self) -> DeviceInfo {
-        let mut settings_schema = hv_and_amp_schema(
-            protocol::MAX_HV_VOLTS,
-            protocol::FINE_GAIN_MIN,
-            protocol::FINE_GAIN_MAX,
-            NUM_CHANNELS - 1,
-        );
+        let channels = self.channels.load(Ordering::Relaxed);
+        let (fg_min, fg_max) = if self.is_ethernet {
+            (ETH_FINE_GAIN_MIN, ETH_FINE_GAIN_MAX)
+        } else {
+            (USB_FINE_GAIN_MIN, USB_FINE_GAIN_MAX)
+        };
+        let mut settings_schema =
+            hv_and_amp_schema(MAX_HV_VOLTS, fg_min, fg_max, channels.saturating_sub(1));
+
+        let gate_options = if self.is_ethernet {
+            ETH_GATE_OPTIONS
+        } else {
+            USB_GATE_OPTIONS
+        };
         settings_schema.push(SettingDescriptor {
             id: "ext_gate_mode",
             group: "Gating",
             label: "External Gate Mode",
             kind: SettingKind::Choice {
-                options: ExtGateMode::ALL_LABELS
-                    .iter()
-                    .map(|&s| s.to_string())
-                    .collect(),
+                options: gate_options.iter().map(|&s| s.to_owned()).collect(),
             },
-            default_value: SettingValue::Choice(ExtGateMode::Off.as_setting_str().to_string()),
+            default_value: SettingValue::Choice("Off".to_owned()),
         });
+
+        if self.is_ethernet {
+            settings_schema.push(SettingDescriptor {
+                id: "conversion_gain",
+                group: "Amplifier",
+                label: "Conversion Gain (Channels)",
+                kind: SettingKind::Choice {
+                    options: ETH_CONV_GAIN_OPTIONS
+                        .iter()
+                        .map(|&s| s.to_owned())
+                        .collect(),
+                },
+                default_value: SettingValue::Choice(channels.to_string()),
+            });
+            settings_schema.push(SettingDescriptor {
+                id: "shaping_risetime_us",
+                group: "Shaping",
+                label: "Shaping Rise Time",
+                kind: SettingKind::Float {
+                    min: 0.60,
+                    max: 2.00,
+                    step: 0.04,
+                    unit: "us",
+                },
+                default_value: SettingValue::Float(1.00),
+            });
+            settings_schema.push(SettingDescriptor {
+                id: "shaping_flattop_us",
+                group: "Shaping",
+                label: "Shaping Flat Top",
+                kind: SettingKind::Float {
+                    min: 0.04,
+                    max: 2.00,
+                    step: 0.04,
+                    unit: "us",
+                },
+                default_value: SettingValue::Float(0.60),
+            });
+        } else {
+            settings_schema.push(SettingDescriptor {
+                id: "pulse_width_us",
+                group: "Shaping",
+                label: "Pulse Width",
+                kind: SettingKind::Float {
+                    min: 0.42,
+                    max: 2.58,
+                    step: 0.08,
+                    unit: "us",
+                },
+                default_value: SettingValue::Float(1.0),
+            });
+        }
+
+        settings_schema.extend([
+            SettingDescriptor {
+                id: "zero_offset",
+                group: "Amplifier",
+                label: "Zero Offset",
+                kind: SettingKind::Int {
+                    min: -16_384,
+                    max: 16_383,
+                    unit: "",
+                },
+                default_value: SettingValue::Int(0),
+            },
+            SettingDescriptor {
+                id: "pur_enabled",
+                group: "Shaping",
+                label: "Pile-Up Rejection",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            },
+            SettingDescriptor {
+                id: "gain_stabilizer",
+                group: "Stabilizer",
+                label: "Gain Stabilizer",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            },
+            SettingDescriptor {
+                id: "zero_stabilizer",
+                group: "Stabilizer",
+                label: "Zero Stabilizer",
+                kind: SettingKind::Bool,
+                default_value: SettingValue::Bool(false),
+            },
+            SettingDescriptor {
+                id: "live_preset",
+                group: "Presets",
+                label: "Live Time Preset",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: MAX_PRESET_SECS,
+                    step: 1.0,
+                    unit: "s",
+                },
+                default_value: SettingValue::Float(0.0),
+            },
+            SettingDescriptor {
+                id: "real_preset",
+                group: "Presets",
+                label: "Real Time Preset",
+                kind: SettingKind::Float {
+                    min: 0.0,
+                    max: MAX_PRESET_SECS,
+                    step: 1.0,
+                    unit: "s",
+                },
+                default_value: SettingValue::Float(0.0),
+            },
+        ]);
+
         DeviceInfo {
             name: self.device_name.clone(),
-            model: "digiBase".into(),
+            model: self.model.clone(),
             kind: DeviceKind::DigiBase,
-            channels: NUM_CHANNELS,
-            connection_type: ConnectionType::Usb,
+            channels,
+            connection_type: self.connection_type,
             supported_settings: vec![SupportedSetting::HvAndAmp],
             settings_schema,
         }
     }
 
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
         self.hv_ramping.store(false, Ordering::Release);
-        *self
-            .status_reg
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.reset_cps_estimator();
 
-        let _ = self.sync_read_status().await?;
-        self.clear_counters_locked().await?;
-        self.clear_spectrum_locked().await?;
-
-        let mut reg = self.ensure_status_locked().await?;
-        reg.set_acq_running(true);
-        self.sync_write_status(&reg).await?;
-        drop(_io);
-
-        self.cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-
+        let dev = self.client()?;
+        let status = dev.status().await.map_err(map_digibase_error)?;
+        if let Some(eth) = dev.as_ethernet() {
+            let ch = eth
+                .amp()
+                .conversion_gain()
+                .await
+                .map_err(map_digibase_error)?;
+            if ch > 0 {
+                self.channels.store(usize::from(ch), Ordering::Relaxed);
+            }
+        }
+        if !status.running {
+            dev.start().await.map_err(map_digibase_error)?;
+        }
+        tracing::debug!(
+            device = %self.device_name,
+            already_running = status.running,
+            "digiBASE attached non-destructively"
+        );
         Ok(())
     }
 
@@ -266,187 +663,278 @@ impl DeviceDriver for DigiBaseDriver {
             return Ok(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: f64::NAN,
-                timestamp: Self::current_timestamp(),
+                timestamp: unix_timestamp_secs(),
                 ..Default::default()
             });
         }
 
-        let _io = self.io_lock.lock().await;
-        let reg = self.read_hv_adc_locked().await?;
-        if reg.hv_readback() < 10.0 {
-            self.cps_estimator
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reset();
-            return Ok(WrappedRealTimePackage {
-                cps: 0.0,
-                dr: f64::NAN,
-                timestamp: Self::current_timestamp(),
-                ..Default::default()
-            });
-        }
-
-        let counts = self.read_spectrum_locked().await?;
-        let reg = self.sync_read_status().await?;
-        drop(_io);
-
-        let total_counts: f64 = counts.iter().sum();
-        let livetime = reg.livetime_secs();
-        let realtime = reg.realtime_secs();
-        let dead_time = compute_dead_time_pct(livetime, realtime);
-
-        let cps = self
-            .cps_estimator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .update(total_counts, livetime)
-            .unwrap_or(0.0);
+        let dev = self.client()?;
+        let (cps, dead_time) = match dev.as_ref() {
+            digibase::DigiBase::Ethernet(eth) => {
+                let crm = eth
+                    .telemetry()
+                    .count_rate_monitor()
+                    .await
+                    .map_err(map_digibase_error)?;
+                let st = dev.status().await.map_err(map_digibase_error)?;
+                let dt = compute_dead_time_pct(
+                    st.live_time.as_secs_f64(),
+                    st.real_time.as_secs_f64(),
+                );
+                (f64::from(crm), dt)
+            }
+            digibase::DigiBase::Usb(_) => {
+                let spec = dev.read_spectrum().await.map_err(map_digibase_error)?;
+                let live = spec.live_time.map_or(0.0, |d| d.as_secs_f64());
+                let real = spec.real_time.map_or(0.0, |d| d.as_secs_f64());
+                let dt = compute_dead_time_pct(live, real);
+                let total_counts: f64 = spec.counts.iter().map(|&c| f64::from(c)).sum();
+                let cps = self
+                    .cps_estimator
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .update(total_counts, live)
+                    .unwrap_or(0.0);
+                (cps, dt)
+            }
+        };
 
         Ok(WrappedRealTimePackage {
             cps,
             dr: f64::NAN,
             dead_time,
-            timestamp: Self::current_timestamp(),
+            timestamp: unix_timestamp_secs(),
             ..Default::default()
         })
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let reg = self.sync_read_status().await?;
+        let dev = self.client()?;
+        let hv = dev.hv_status().await.map_err(map_digibase_error)?;
+        let fine_gain = dev.fine_gain().await.map_err(map_digibase_error)?;
+        let lld = dev.lld().await.map_err(map_digibase_error)?;
+        let presets = dev.presets().await.map_err(map_digibase_error)?;
+        let stab = dev.stabilizer().await.map_err(map_digibase_error)?;
+
         let mut out = HashMap::new();
+        out.insert("hv_enabled".to_owned(), SettingValue::Bool(hv.enabled));
+        out.insert("hv_volts".to_owned(), SettingValue::Float(hv.target_volts));
+        out.insert("fine_gain".to_owned(), SettingValue::Float(fine_gain));
+        out.insert("lld".to_owned(), SettingValue::Int(i64::from(lld)));
         out.insert(
-            "hv_enabled".to_string(),
-            SettingValue::Bool(reg.hv_enabled()),
+            "gain_stabilizer".to_owned(),
+            SettingValue::Bool(stab.gain.enabled),
         );
-        out.insert("hv_volts".to_string(), SettingValue::Float(reg.hv_target()));
         out.insert(
-            "fine_gain".to_string(),
-            SettingValue::Float(reg.fine_gain()),
+            "zero_stabilizer".to_owned(),
+            SettingValue::Bool(stab.zero.enabled),
         );
-        out.insert("lld".to_string(), SettingValue::Int(i64::from(reg.lld())));
-        out.insert("uld".to_string(), SettingValue::Int(i64::from(reg.uld())));
         out.insert(
-            "ext_gate_mode".to_string(),
-            SettingValue::Choice(reg.ext_gate_mode().as_setting_str().to_string()),
+            "live_preset".to_owned(),
+            SettingValue::Float(presets.live_time.map_or(0.0, |d| d.as_secs_f64())),
         );
+        out.insert(
+            "real_preset".to_owned(),
+            SettingValue::Float(presets.real_time.map_or(0.0, |d| d.as_secs_f64())),
+        );
+
+        match dev.as_ref() {
+            digibase::DigiBase::Usb(usb) => {
+                let uld = usb.amp().uld().await.map_err(map_digibase_error)?;
+                let pw = usb
+                    .amp()
+                    .pulse_width_us()
+                    .await
+                    .map_err(map_digibase_error)?;
+                let offset = usb.amp().zero_offset().await.map_err(map_digibase_error)?;
+                let pur = usb.pur().enabled().await.map_err(map_digibase_error)?;
+                let aux_ctl = usb.aux_io().aux_ctl().await.map_err(map_digibase_error)?;
+                out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
+                out.insert("pulse_width_us".to_owned(), SettingValue::Float(pw));
+                out.insert("zero_offset".to_owned(), SettingValue::Int(i64::from(offset)));
+                out.insert("pur_enabled".to_owned(), SettingValue::Bool(pur));
+                out.insert(
+                    "ext_gate_mode".to_owned(),
+                    SettingValue::Choice(Self::format_usb_gate_mode(aux_ctl).to_owned()),
+                );
+            }
+            digibase::DigiBase::Ethernet(eth) => {
+                let uld = eth.amp().uld().await.map_err(map_digibase_error)?;
+                let conv = eth
+                    .amp()
+                    .conversion_gain()
+                    .await
+                    .map_err(map_digibase_error)?;
+                let offset = eth.amp().zero_offset().await.map_err(map_digibase_error)?;
+                let rise = eth
+                    .shaping()
+                    .rise_time_us()
+                    .await
+                    .map_err(map_digibase_error)?;
+                let flat = eth
+                    .shaping()
+                    .flat_top_us()
+                    .await
+                    .map_err(map_digibase_error)?;
+                let pur = eth
+                    .shaping()
+                    .pur_enabled()
+                    .await
+                    .map_err(map_digibase_error)?;
+                let gate = eth.gate().mode().await.map_err(map_digibase_error)?;
+                self.channels.store(usize::from(conv), Ordering::Relaxed);
+                out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
+                out.insert(
+                    "conversion_gain".to_owned(),
+                    SettingValue::Choice(conv.to_string()),
+                );
+                out.insert("zero_offset".to_owned(), SettingValue::Int(i64::from(offset)));
+                out.insert("shaping_risetime_us".to_owned(), SettingValue::Float(rise));
+                out.insert("shaping_flattop_us".to_owned(), SettingValue::Float(flat));
+                out.insert("pur_enabled".to_owned(), SettingValue::Bool(pur));
+                out.insert(
+                    "ext_gate_mode".to_owned(),
+                    SettingValue::Choice(Self::format_eth_gate_mode(gate).to_owned()),
+                );
+            }
+        }
+
         Ok(out)
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let counts = self.read_spectrum_locked().await?;
-        let reg = self.sync_read_status().await?;
-        drop(_io);
+        let dev = self.client()?;
+        let spec = dev.read_spectrum().await.map_err(map_digibase_error)?;
+
+        if !spec.counts.is_empty() {
+            self.channels.store(spec.counts.len(), Ordering::Relaxed);
+        }
+        let counts: Vec<f64> = spec.counts.into_iter().map(f64::from).collect();
 
         Ok(WrappedSpectrumPackage {
             y_axis: Array1::from_vec(counts),
-            live_time: reg.livetime_secs(),
-            real_time: Some(reg.realtime_secs()),
+            live_time: spec.live_time.map_or(0.0, |d| d.as_secs_f64()),
+            real_time: spec.real_time.map(|d| d.as_secs_f64()),
             calib_coeff: None,
-            timestamp: Self::current_timestamp(),
+            timestamp: unix_timestamp_secs(),
         })
     }
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let reg = self.read_hv_adc_locked().await?;
-        drop(_io);
+        let dev = self.client()?;
+        let hv = dev.hv_status().await.map_err(map_digibase_error)?;
+        let fine_gain = dev.fine_gain().await.map_err(map_digibase_error)?;
+        let lld = dev.lld().await.map_err(map_digibase_error)?;
+        let (uld, temperature) = match dev.as_ref() {
+            digibase::DigiBase::Usb(usb) => {
+                let uld = usb.amp().uld().await.map_err(map_digibase_error)?;
+                (uld, f64::NAN)
+            }
+            digibase::DigiBase::Ethernet(eth) => {
+                let uld = eth.amp().uld().await.map_err(map_digibase_error)?;
+                let temp = match eth.telemetry().detector_temperature_c().await {
+                    Ok(t) if t.is_finite() => t,
+                    Ok(_)
+                    | Err(
+                        digibase::Error::CommandRejected { .. }
+                        | digibase::Error::UnsupportedFeature { .. },
+                    ) => f64::NAN,
+                    Err(err) => return Err(map_digibase_error(err)),
+                };
+                (uld, temp)
+            }
+        };
 
         Ok(WrappedStatusPackage {
-            voltage: reg.hv_readback(),
-            desired_voltage: reg.hv_target(),
-            lower_level_discriminator: f64::from(reg.lld()),
-            upper_level_discriminator: f64::from(reg.uld()),
-            fine_gain: reg.fine_gain(),
-            connection_type: Some(ConnectionType::Usb),
-            timestamp: Self::current_timestamp(),
+            temperature,
+            voltage: hv.actual_volts,
+            desired_voltage: hv.target_volts,
+            lower_level_discriminator: f64::from(lld),
+            upper_level_discriminator: f64::from(uld),
+            fine_gain,
+            connection_type: Some(self.connection_type),
+            timestamp: unix_timestamp_secs(),
             ..Default::default()
         })
     }
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        self.reset_spectrum_locked().await
+        let dev = self.client()?;
+        dev.clear().await.map_err(map_digibase_error)?;
+        self.reset_cps_estimator();
+        Ok(())
     }
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_acq_running(true);
-        self.sync_write_status(&reg).await
+        let dev = self.client()?;
+        dev.start().await.map_err(map_digibase_error)
     }
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_acq_running(false);
-        self.sync_write_status(&reg).await
+        let dev = self.client()?;
+        dev.stop().await.map_err(map_digibase_error)
     }
 }
 
 #[async_trait]
 impl HvControl for DigiBaseDriver {
     async fn set_fine_gain(&self, gain: f64) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_fine_gain(gain)?;
-        self.sync_write_status(&reg).await
+        let dev = self.client()?;
+        dev.set_fine_gain(gain)
+            .await
+            .map(|_| ())
+            .map_err(map_digibase_error)
     }
 
     async fn set_hv(&self, volts: f64) -> Result<(), DeviceError> {
-        if !volts.is_finite() || !(0.0..=protocol::MAX_HV_VOLTS).contains(&volts) {
-            return Err(DeviceError::Protocol(format!(
-                "digiBase HV {volts} V out of range [0, {}]",
-                protocol::MAX_HV_VOLTS
-            )));
-        }
-        let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
-        let mut reg = self.sync_read_status().await?;
-        reg.set_hv_target(volts)?;
-        self.sync_write_status(&reg).await?;
-        self.reset_spectrum_locked().await
+        let dev = self.client()?;
+        dev.set_hv_target(volts)
+            .await
+            .map(|_| ())
+            .map_err(map_digibase_error)
     }
 
     async fn set_hv_enabled(&self, enabled: bool) -> Result<(), DeviceError> {
-        let _io = self.io_lock.lock().await;
         let _ramping = HvRampingGuard::new(&self.hv_ramping);
-        let mut reg = self.sync_read_status().await?;
-        reg.set_hv_enabled(enabled);
-        self.sync_write_status(&reg).await?;
-        if enabled {
-            self.reset_spectrum_locked().await
-        } else {
-            self.cps_estimator
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reset();
-            Ok(())
+        let dev = self.client()?;
+        dev.set_hv_enabled(enabled)
+            .await
+            .map_err(map_digibase_error)?;
+        if !enabled {
+            self.reset_cps_estimator();
         }
+        Ok(())
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {
-        if !lld.is_finite() || !(0.0..=MAX_CHANNEL).contains(&lld) {
+        let max_ch = self.channels.load(Ordering::Relaxed).saturating_sub(1) as f64;
+        if !lld.is_finite() || !(0.0..=max_ch).contains(&lld) {
             return Err(DeviceError::Protocol(format!(
-                "digiBase LLD {lld} out of range [0, {MAX_CHANNEL}]"
+                "digiBASE LLD {lld} out of range [0, {max_ch}]"
             )));
         }
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_lld(lld.round() as u32);
-        self.sync_write_status(&reg).await
+        let ch = lld.round() as u16;
+        let dev = self.client()?;
+        dev.set_lld(ch).await.map_err(map_digibase_error)
     }
 
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError> {
-        if !uld.is_finite() || !(0.0..=MAX_CHANNEL).contains(&uld) {
+        let max_ch = self.channels.load(Ordering::Relaxed).saturating_sub(1) as f64;
+        if !uld.is_finite() || !(0.0..=max_ch).contains(&uld) {
             return Err(DeviceError::Protocol(format!(
-                "digiBase ULD {uld} out of range [0, {MAX_CHANNEL}]"
+                "digiBASE ULD {uld} out of range [0, {max_ch}]"
             )));
         }
-        let _io = self.io_lock.lock().await;
-        let mut reg = self.sync_read_status().await?;
-        reg.set_uld(uld.round() as u32);
-        self.sync_write_status(&reg).await
+        let ch = uld.round() as u16;
+        let dev = self.client()?;
+        match dev.as_ref() {
+            digibase::DigiBase::Usb(usb) => {
+                usb.amp().set_uld(ch).await.map_err(map_digibase_error)
+            }
+            digibase::DigiBase::Ethernet(eth) => {
+                eth.amp().set_uld(ch).await.map_err(map_digibase_error)
+            }
+        }
     }
 }
