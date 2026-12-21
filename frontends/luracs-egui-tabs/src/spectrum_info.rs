@@ -118,12 +118,14 @@ fn spectrum_info_columns() -> Vec<ColumnSpec> {
 }
 
 use luracs_egui_kit::theme_egui::color32_to_srgba;
+use luracs_egui_kit::{FileDialog, PendingFileSlot};
 
 /// Sortable table of loaded foreground and background spectra with per-row actions.
 pub struct SpectrumInfoTab {
     sort: ColumnSort,
     open_menu: Option<SpectrumRowKey>,
     open_color: Option<(SpectrumRowKey, PickedColor)>,
+    export_slot: PendingFileSlot<(String, Option<std::path::PathBuf>)>,
     /// Outbound UI actions and core commands queued from row controls.
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
 }
@@ -158,7 +160,42 @@ impl SpectrumInfoTab {
             sort: ColumnSort::ascending(COL_SPECTRUM),
             open_menu: None,
             open_color: None,
+            export_slot: PendingFileSlot::new(),
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
+        }
+    }
+
+    fn finish_export(&mut self, spectrum_manager: &SpectrumManager) {
+        let Some((name, Some(path))) = self.export_slot.take_ready() else {
+            return;
+        };
+        let Some(spec) = spectrum_manager.spectrum_registry.get(&name) else {
+            tracing::warn!(spectrum = %name, "Export skipped: spectrum no longer loaded");
+            return;
+        };
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        let res: Result<(), String> = match ext.as_deref() {
+            Some("csv") => luracs_io::csv_export::spectrum(spec, &path).map_err(|e| e.to_string()),
+            Some("xlsx") => {
+                luracs_io::xlsx_export::spectrum(spec, &path).map_err(|e| e.to_string())
+            }
+            _ => {
+                let target = if ext.is_none() {
+                    path.with_extension("n42")
+                } else {
+                    path.clone()
+                };
+                luracs_io::write_n42_file(spec, &target).map_err(|e| e.to_string())
+            }
+        };
+        match res {
+            Ok(()) => tracing::info!(spectrum = %name, path = %path.display(), "Exported spectrum"),
+            Err(err) => {
+                tracing::error!(spectrum = %name, path = %path.display(), %err, "Failed to export spectrum");
+            }
         }
     }
 
@@ -169,6 +206,7 @@ impl SpectrumInfoTab {
         spectrum_manager: &SpectrumManager,
         _run_manager: &RunManager,
     ) {
+        self.finish_export(spectrum_manager);
         let mut rows: Vec<SpectrumInfoRow> = Vec::new();
         for (name, spect) in &spectrum_manager.spectrum_registry {
             let instrument = spect
@@ -237,6 +275,7 @@ impl SpectrumInfoTab {
         let mut remove_spec: Option<String> = None;
         let mut clear_bkg: Option<String> = None;
         let mut save_spec: Option<String> = None;
+        let mut export_spec: Option<String> = None;
         let mut disconnect_dev: Option<String> = None;
         let mut new_color: Option<(String, &'static str, luracs_domain::Color)> = None;
 
@@ -406,6 +445,10 @@ impl SpectrumInfoTab {
                                     save_spec = Some(row.key.name.clone());
                                     ran_action = true;
                                 }
+                                if MenuItem::new("Export...").show(ui).ran {
+                                    export_spec = Some(row.key.name.clone());
+                                    ran_action = true;
+                                }
                                 Divider::horizontal().show(ui);
                                 if let Some(conn) = &row.connection
                                     && MenuItem::new("Disconnect && Remove").show(ui).ran
@@ -447,6 +490,25 @@ impl SpectrumInfoTab {
         if let Some(name) = save_spec {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SaveSpectrumToLibrary { name });
+        }
+        if let Some(name) = export_spec {
+            let safe_name: String = name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let dlg = FileDialog::save()
+                .filter("ANSI N42", &["n42", "xml"])
+                .filter("CSV", &["csv"])
+                .filter("Excel", &["xlsx"])
+                .file_name(format!("{safe_name}.n42"));
+            self.export_slot
+                .ask_save(ui.ctx(), dlg, move |path| (name, path));
         }
         if let Some(name) = disconnect_dev {
             self.gui_actions
