@@ -182,6 +182,16 @@ const COMMANDS: &[CommandSpec] = &[
         available_in_si_mode: false,
     },
     CommandSpec {
+        id: "view.spectrum.uncertainty_band",
+        label: "Spectrum: Show Uncertainty Band",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
         id: "view.spectrum.tabbed",
         label: "Tabbed Spectrum View",
         category: CommandCategory::View,
@@ -297,6 +307,16 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: "gamma.resolution.open",
         label: "Resolution",
+        category: CommandCategory::GammaTools,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "gamma.snip.open",
+        label: "SNIP",
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
@@ -459,6 +479,16 @@ const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: "panel.resolution.focus",
         label: "Resolution",
+        category: CommandCategory::Panel,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
+        id: "panel.snip.focus",
+        label: "SNIP",
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
@@ -908,7 +938,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::View).count(),
-            10
+            11
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Detector).count(),
@@ -920,7 +950,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::GammaTools).count(),
-            5
+            6
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Tools).count(),
@@ -928,7 +958,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Panel).count(),
-            20
+            21
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Workspace).count(),
@@ -942,7 +972,7 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Help).count(),
             3
         );
-        assert_eq!(CommandRegistry::all().len(), 64);
+        assert_eq!(CommandRegistry::all().len(), 67);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());
@@ -1087,6 +1117,7 @@ mod tests {
             "view.spectrogram_rois.compact",
             "view.spectrum.cursor_emissions",
             "view.spectrum.roi_labels",
+            "view.spectrum.uncertainty_band",
         ] {
             let spec = CommandRegistry::find(view_toggle)
                 .unwrap_or_else(|| panic!("missing view toggle command {view_toggle}"));

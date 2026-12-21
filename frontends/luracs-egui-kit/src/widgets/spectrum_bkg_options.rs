@@ -13,11 +13,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::display::{Divider, Shade, Text};
 use eframe::egui;
-use luracs_core::{
-    ContinuumBaselineConfig, ContinuumMethod, align_background_gain, compute_anchor_scale,
-    estimate_continuum_baseline, estimate_hybrid_baseline, fg_bg_ratio, li_ma_significance,
-    mariscotti_significance, poisson_z_score, robust_z_score, standard_z_score,
-};
+use luracs_core::{align_background_gain, compute_anchor_scale};
 
 use super::spectrum_plot::BkgDisplayMode;
 use crate::widgets::{CraftSelect, NumberField};
@@ -81,40 +77,12 @@ impl ScaleModeKind {
     }
 }
 
-/// Z-score normalization strategy when [`BkgDisplayMode::ZScore`] is active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ZScoreKind {
-    /// Per-channel Poisson Z-score `(fg - bkg) / sqrt(max(bkg, 1))`.
-    #[default]
-    Poisson,
-    /// Standardized global Z-score `(y - mean) / std`.
-    Standard,
-    /// Modified robust Z-score `0.6745 * (y - median) / MAD`.
-    RobustMad,
-}
-
-impl ZScoreKind {
-    /// All supported Z-score variants in dropdown order.
-    pub const ALL: [Self; 3] = [Self::Poisson, Self::Standard, Self::RobustMad];
-
-    /// Human-readable display label.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Poisson => "Poisson vs Bkg",
-            Self::Standard => "Standard ((y − μ) / σ)",
-            Self::RobustMad => "Robust MAD",
-        }
-    }
-}
-
-/// Configurable visual envelopes, scaling, drift alignment, and continuum hyperparameters
-/// for the spectrum background overlay.
+/// Configurable visual envelopes, scaling, and drift alignment for the spectrum background overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BkgOverlayOptions {
     /// Preserve negative residuals in subtracted views (signed linear difference).
     pub signed_subtract: bool,
-    /// Optional Poisson counting-uncertainty envelope around background (`None`, `Some(1.0)`, `Some(2.0)`).
+    /// Optional Poisson counting-uncertainty envelope around measured background (`None`, `Some(1.0)`, `Some(2.0)`).
     pub uncertainty_sigma: Option<f64>,
     /// Overlay Currie (1968) 95% confidence critical limit (`L_C`) above background.
     pub show_currie_lc: bool,
@@ -124,16 +92,8 @@ pub struct BkgOverlayOptions {
     pub scale_mode: BkgScaleMode,
     /// Automatically align measured background gain/offset onto foreground (temperature drift).
     pub auto_gain_align: bool,
-    /// Selected continuum estimator for Continuum and Hybrid modes.
-    pub continuum_method: ContinuumMethod,
-    /// Continuum estimator configuration (`SNIP`, `AdaptiveSnip`, `arPLS`, `asPLS`, `RollingBall`, `IMor`, `FABC`, `BEADS`, `ShirleyStep`).
-    pub continuum: ContinuumBaselineConfig,
-    /// Selected Z-score normalization variant for [`BkgDisplayMode::ZScore`].
-    pub z_score_kind: ZScoreKind,
-    /// Half-width in channels for Mariscotti zero-area matched filter.
-    pub mariscotti_width: usize,
-    /// Number of boxcar smoothing passes for Mariscotti filter (`1..=5`).
-    pub mariscotti_iterations: usize,
+    /// Half-width multiplier (`1.0`, `2.0`, `3.0`) for the View → Spectrum Poisson uncertainty band.
+    pub band_sigma: f64,
 }
 
 impl Default for BkgOverlayOptions {
@@ -145,11 +105,7 @@ impl Default for BkgOverlayOptions {
             highlight_net_excess: false,
             scale_mode: BkgScaleMode::LiveTime,
             auto_gain_align: false,
-            continuum_method: ContinuumMethod::Snip,
-            continuum: ContinuumBaselineConfig::default(),
-            z_score_kind: ZScoreKind::Poisson,
-            mariscotti_width: 3,
-            mariscotti_iterations: 2,
+            band_sigma: 1.0,
         }
     }
 }
@@ -164,9 +120,7 @@ impl BkgOverlayOptions {
             || self.highlight_net_excess
             || !matches!(self.scale_mode, BkgScaleMode::LiveTime)
             || self.auto_gain_align
-            || self.continuum_method != ContinuumMethod::Snip
-            || self.continuum != ContinuumBaselineConfig::default()
-            || self.z_score_kind != ZScoreKind::Poisson
+            || (self.band_sigma - 1.0).abs() > 1e-6
     }
 
     /// Mixes all option fields into an FNV-1a fingerprint hash.
@@ -174,15 +128,11 @@ impl BkgOverlayOptions {
     pub fn mix_fingerprint(&self, mut h: u64) -> u64 {
         let mix = |acc: u64, val: u64| (acc ^ val).wrapping_mul(0x0100_0000_01b3);
         h = mix(h, u64::from(self.signed_subtract));
-        h = mix(
-            h,
-            self.uncertainty_sigma.map_or(0, f64::to_bits),
-        );
+        h = mix(h, self.uncertainty_sigma.map_or(0, f64::to_bits));
         h = mix(h, u64::from(self.show_currie_lc));
         h = mix(h, u64::from(self.highlight_net_excess));
         h = mix(h, u64::from(self.auto_gain_align));
-        h = mix(h, self.continuum_method as u64);
-        h = mix(h, self.z_score_kind as u64);
+        h = mix(h, self.band_sigma.to_bits());
         h = match self.scale_mode {
             BkgScaleMode::LiveTime => mix(h, 1),
             BkgScaleMode::Manual(a) => mix(mix(h, 2), a.to_bits()),
@@ -192,17 +142,11 @@ impl BkgOverlayOptions {
             BkgScaleMode::PeakLock {
                 energy_kev,
                 half_width_kev,
-            } => mix(mix(mix(h, 4), energy_kev.to_bits()), half_width_kev.to_bits()),
+            } => mix(
+                mix(mix(h, 4), energy_kev.to_bits()),
+                half_width_kev.to_bits(),
+            ),
         };
-        h = mix(h, self.continuum.max_half_window.unwrap_or(0) as u64);
-        h = mix(h, u64::from(self.continuum.snip_decreasing));
-        h = mix(h, u64::from(self.continuum.snip_lls_transform));
-        h = mix(h, self.continuum.adaptive_snip_fwhm_mult.to_bits());
-        h = mix(h, self.continuum.arpls_lambda.map_or(0, f64::to_bits));
-        h = mix(h, self.continuum.rolling_ball_radius.unwrap_or(0) as u64);
-        h = mix(h, self.continuum.beads_asymmetry.to_bits());
-        h = mix(h, self.mariscotti_width as u64);
-        h = mix(h, self.mariscotti_iterations as u64);
         h
     }
 }
@@ -246,9 +190,9 @@ pub fn evaluate_spectrum_bkg(
     name: &str,
     x: &[f64],
     fg_display: &[f64],
-    fg_counts: &[f64],
+    _fg_counts: &[f64],
     bg_display: Option<&[f64]>,
-    bg_counts: Option<&[f64]>,
+    _bg_counts: Option<&[f64]>,
     exposure_alpha: f64,
     cps: bool,
     mode: BkgDisplayMode,
@@ -309,30 +253,7 @@ pub fn evaluate_spectrum_bkg(
         }
     });
 
-    let mut cont_cfg = opts.continuum;
-    cont_cfg.clamp_non_negative = !opts.signed_subtract;
-
     let (baseline, primary) = match mode {
-        BkgDisplayMode::ContinuumOverlay | BkgDisplayMode::ContinuumSubtract => {
-            let base =
-                estimate_continuum_baseline(fg_display, opts.continuum_method, &opts.continuum)
-                    .ok()?;
-            let sub: Vec<f64> = fg_display
-                .iter()
-                .zip(base.iter())
-                .map(|(&yi, &bi)| {
-                    let d = yi - bi;
-                    if opts.signed_subtract { d } else { d.max(0.0) }
-                })
-                .collect();
-            (base, sub)
-        }
-        BkgDisplayMode::HybridOverlay | BkgDisplayMode::HybridSubtract => {
-            let bg = measured_bg.as_deref()?;
-            let (tot, net) =
-                estimate_hybrid_baseline(fg_display, bg, opts.continuum_method, &cont_cfg).ok()?;
-            (tot, net)
-        }
         BkgDisplayMode::Overlay | BkgDisplayMode::Subtract => {
             let bg = measured_bg?;
             let sub: Vec<f64> = fg_display
@@ -344,59 +265,6 @@ pub fn evaluate_spectrum_bkg(
                 })
                 .collect();
             (bg, sub)
-        }
-        BkgDisplayMode::Significance => {
-            if let Some(bg_c) = bg_counts {
-                let sig = li_ma_significance(fg_counts, bg_c, exposure_alpha * effective_scale);
-                (Vec::new(), sig)
-            } else {
-                let base =
-                    estimate_continuum_baseline(fg_counts, opts.continuum_method, &opts.continuum)
-                        .ok()?;
-                let sig = poisson_z_score(fg_counts, &base);
-                (Vec::new(), sig)
-            }
-        }
-        BkgDisplayMode::ZScore => match opts.z_score_kind {
-            ZScoreKind::Poisson => {
-                let base_counts = if let Some(bg_c) = bg_counts {
-                    let scale = exposure_alpha * effective_scale;
-                    bg_c.iter().map(|&v| v * scale).collect()
-                } else {
-                    estimate_continuum_baseline(fg_counts, opts.continuum_method, &opts.continuum)
-                        .ok()?
-                };
-                let z = poisson_z_score(fg_counts, &base_counts);
-                (Vec::new(), z)
-            }
-            ZScoreKind::Standard => {
-                let z = standard_z_score(fg_display);
-                (Vec::new(), z)
-            }
-            ZScoreKind::RobustMad => {
-                let z = robust_z_score(fg_display);
-                (Vec::new(), z)
-            }
-        },
-        BkgDisplayMode::Ratio => {
-            let bg = if let Some(m) = measured_bg {
-                m
-            } else {
-                estimate_continuum_baseline(fg_display, opts.continuum_method, &opts.continuum)
-                    .ok()?
-            };
-            let max_bg = bg.iter().copied().fold(0.0_f64, f64::max);
-            let floor = (max_bg * 1e-4).max(1e-6);
-            let ratio = fg_bg_ratio(fg_display, &bg, floor);
-            (Vec::new(), ratio)
-        }
-        BkgDisplayMode::Mariscotti => {
-            let z = mariscotti_significance(
-                fg_counts,
-                opts.mariscotti_width,
-                opts.mariscotti_iterations,
-            );
-            (Vec::new(), z)
         }
         BkgDisplayMode::None => return None,
     };
@@ -426,13 +294,40 @@ pub fn render_bkg_options_controls(
     let mut create_net_clicked = false;
     let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
 
-    // 1. Visual Envelopes & Subtraction Modifiers (strictly contextual to the active mode)
+    // 1. Poisson Uncertainty Band sigma level (View -> Spectrum -> Show Uncertainty Band)
+    Text::new("Poisson Uncertainty Band")
+        .role(TypeRole::Caption)
+        .shade(Shade::Muted)
+        .show(ui);
+    ui.horizontal(|ui| {
+        Text::new("Width:").show(ui);
+        let mut band_choice: u8 = if (opts.band_sigma - 3.0).abs() < 0.25 {
+            3
+        } else if (opts.band_sigma - 2.0).abs() < 0.25 {
+            2
+        } else {
+            1
+        };
+        CraftSelect::pairs(
+            "bkg_poisson_band_sigma",
+            &mut band_choice,
+            [(1u8, "±1σ (68%)"), (2u8, "±2σ (95%)"), (3u8, "±3σ (99.7%)")],
+        )
+        .a11y_label("Poisson uncertainty band width")
+        .show(ui);
+        opts.band_sigma = f64::from(band_choice);
+    });
+
     if mode == BkgDisplayMode::None {
-        Text::new("Select a background or continuum mode to configure overlays and subtraction.")
+        ui.add_space(tokens.size.gap_xs);
+        Text::new("Select Measured Overlay or Measured Subtract to configure background scaling.")
             .shade(Shade::Muted)
             .show(ui);
         return false;
     }
+
+    ui.add_space(tokens.size.gap_xs);
+    Divider::horizontal().show(ui);
 
     if mode.is_subtract() {
         Text::new("Subtraction")
@@ -596,150 +491,7 @@ pub fn render_bkg_options_controls(
         }
     }
 
-    // 3. Contextual Continuum / Z-Score / Filter Parameters
-    if mode == BkgDisplayMode::ZScore {
-        ui.add_space(tokens.size.gap_xs);
-        Divider::horizontal().show(ui);
-        Text::new("Z-Score")
-            .role(TypeRole::Caption)
-            .shade(Shade::Muted)
-            .show(ui);
-        ui.horizontal(|ui| {
-            Text::new("Type:").show(ui);
-            CraftSelect::pairs(
-                "bkg_z_score_kind_select",
-                &mut opts.z_score_kind,
-                ZScoreKind::ALL.iter().map(|&k| (k, k.label())),
-            )
-            .a11y_label("Z-score normalization type")
-            .show(ui);
-        });
-    } else if mode.uses_continuum() {
-        ui.add_space(tokens.size.gap_xs);
-        Divider::horizontal().show(ui);
-        Text::new("Continuum Estimator")
-            .role(TypeRole::Caption)
-            .shade(Shade::Muted)
-            .show(ui);
-        ui.horizontal(|ui| {
-            Text::new("Method:").show(ui);
-            CraftSelect::pairs(
-                "bkg_continuum_method_select",
-                &mut opts.continuum_method,
-                ContinuumMethod::ALL.iter().map(|&m| (m, m.as_str())),
-            )
-            .a11y_label("Continuum baseline method")
-            .show(ui);
-        });
-        let method = opts.continuum_method;
-        match method {
-            ContinuumMethod::Snip | ContinuumMethod::AdaptiveSnip => {
-                let mut hw = opts.continuum.max_half_window.unwrap_or(24);
-                ui.horizontal(|ui| {
-                    Text::new("Half-window:").show(ui);
-                    if NumberField::new(&mut hw)
-                        .id_salt("bkg_snip_hw")
-                        .range(2..=256)
-                        .width(72.0)
-                        .show(ui)
-                        .changed()
-                    {
-                        opts.continuum.max_half_window = Some(hw);
-                    }
-                });
-                Checkbox::new(Bind::bound(&mut opts.continuum.snip_lls_transform))
-                    .label("LLS Compression")
-                    .show(ui);
-                if method == ContinuumMethod::AdaptiveSnip {
-                    ui.horizontal(|ui| {
-                        Text::new("FWHM ×:").show(ui);
-                        NumberField::new(&mut opts.continuum.adaptive_snip_fwhm_mult)
-                            .id_salt("bkg_adaptive_mult")
-                            .range(0.5..=5.0)
-                            .speed(0.1)
-                            .decimals(2)
-                            .width(72.0)
-                            .show(ui);
-                    });
-                }
-            }
-            ContinuumMethod::Arpls
-            | ContinuumMethod::Aspls
-            | ContinuumMethod::Fabc
-            | ContinuumMethod::Beads => {
-                let mut log_lam = opts.continuum.arpls_lambda.unwrap_or(1e4).log10();
-                ui.horizontal(|ui| {
-                    Text::new("log₁₀(λ):").show(ui);
-                    if NumberField::new(&mut log_lam)
-                        .id_salt("bkg_log_lambda")
-                        .range(1.0..=9.0)
-                        .speed(0.1)
-                        .decimals(2)
-                        .width(72.0)
-                        .show(ui)
-                        .changed()
-                    {
-                        opts.continuum.arpls_lambda = Some(10.0_f64.powf(log_lam));
-                    }
-                });
-                if method == ContinuumMethod::Beads {
-                    ui.horizontal(|ui| {
-                        Text::new("Asymmetry r:").show(ui);
-                        NumberField::new(&mut opts.continuum.beads_asymmetry)
-                            .id_salt("bkg_beads_r")
-                            .range(1.0..=20.0)
-                            .speed(0.25)
-                            .decimals(1)
-                            .width(72.0)
-                            .show(ui);
-                    });
-                }
-            }
-            ContinuumMethod::RollingBall | ContinuumMethod::Imor => {
-                let mut r = opts.continuum.rolling_ball_radius.unwrap_or(24);
-                ui.horizontal(|ui| {
-                    Text::new("Radius (ch):").show(ui);
-                    if NumberField::new(&mut r)
-                        .id_salt("bkg_rb_radius")
-                        .range(2..=256)
-                        .width(72.0)
-                        .show(ui)
-                        .changed()
-                    {
-                        opts.continuum.rolling_ball_radius = Some(r);
-                    }
-                });
-            }
-            ContinuumMethod::ShirleyStep => {
-                Text::new("Cumulative Compton/ICC step continuum (auto endpoints).")
-                    .shade(Shade::Muted)
-                    .show(ui);
-            }
-        }
-    } else if mode == BkgDisplayMode::Mariscotti {
-        ui.add_space(tokens.size.gap_xs);
-        Divider::horizontal().show(ui);
-        Text::new("Mariscotti Filter")
-            .role(TypeRole::Caption)
-            .shade(Shade::Muted)
-            .show(ui);
-        ui.horizontal(|ui| {
-            Text::new("Width (ch):").show(ui);
-            NumberField::new(&mut opts.mariscotti_width)
-                .id_salt("bkg_mariscotti_w")
-                .range(1..=32)
-                .width(64.0)
-                .show(ui);
-            Text::new("Passes:").show(ui);
-            NumberField::new(&mut opts.mariscotti_iterations)
-                .id_salt("bkg_mariscotti_it")
-                .range(1..=5)
-                .width(52.0)
-                .show(ui);
-        });
-    }
-
-    // 4. Hard Background Subtraction (InterSpec-style bkgsub_ spectrum creation)
+    // 3. Hard Background Subtraction (InterSpec-style bkgsub_ spectrum creation)
     if mode != BkgDisplayMode::None {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);

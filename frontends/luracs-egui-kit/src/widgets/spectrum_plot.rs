@@ -42,10 +42,7 @@ use luracs_domain::RoiViewState;
 const MIN_MARKER_INTENSITY_PERCENT: f64 = 0.5;
 
 /// Background spectrum rendering mode for [`SpectrumPlotState`].
-/// How background, continuum baselines, and statistical comparison curves are displayed on the spectrum plot.
-///
-/// The specific continuum estimator (`SNIP`, `Adaptive SNIP`, `arPLS`, etc.) and Z-score variant
-/// are selected in [`BkgOverlayOptions`] so the toolbar dropdown stays concise.
+/// How measured background spectra are displayed on the spectrum plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BkgDisplayMode {
     /// Displays foreground spectra only.
@@ -55,22 +52,14 @@ pub enum BkgDisplayMode {
     Overlay,
     /// Displays background-subtracted spectra and fits ROIs against subtracted counts (forces CPS mode).
     Subtract,
-    /// Overlays the selected non-parametric continuum baseline (configured in `BkgOverlayOptions`).
-    ContinuumOverlay,
-    /// Displays foreground minus the selected continuum baseline.
-    ContinuumSubtract,
-    /// Overlays measured room background plus the selected source Compton continuum (forces CPS mode).
-    HybridOverlay,
-    /// Displays foreground minus measured room background and the selected Compton continuum (forces CPS mode).
-    HybridSubtract,
-    /// Displays per-channel statistical significance (Li & Ma 1983 σ vs measured background, or Poisson Z vs continuum).
-    Significance,
-    /// Displays per-channel Z-score (Poisson vs background, standard, or robust MAD; configured in `BkgOverlayOptions`).
-    ZScore,
-    /// Displays foreground-to-background ratio (`FG / BG`, with `1.0` reference line).
-    Ratio,
-    /// Displays Mariscotti (1967) zero-area second-difference matched-filter significance (`Z`).
-    Mariscotti,
+}
+
+#[derive(Clone)]
+struct BandData {
+    x: Vec<f64>,
+    upper: Vec<f64>,
+    lower: Vec<f64>,
+    fill: Color32,
 }
 
 #[derive(Clone)]
@@ -120,7 +109,11 @@ pub struct SpectrumPlotState {
     pub user_cps_pref: bool,
     /// Active background rendering mode.
     pub bkg_mode: BkgDisplayMode,
-    /// Overlay envelopes, scaling, gain-drift alignment, and continuum hyperparameters.
+    /// Optional ROI tag used to normalize each spectrum by its peak height inside that ROI.
+    pub norm_roi: Option<String>,
+    /// Whether to draw the per-channel shaded Poisson uncertainty band around each spectrum.
+    pub show_uncertainty_band: bool,
+    /// Overlay envelopes, scaling, gain-drift alignment, and uncertainty band sigma.
     pub bkg_options: BkgOverlayOptions,
     /// Whether the interactive nuclide-matching cursor line is active.
     pub cursor_enabled: bool,
@@ -155,6 +148,35 @@ pub struct SpectrumPlotState {
     pub roi_view: RoiViewState,
     last_live_drag_eval: Option<(String, (f64, f64))>,
     bkg_cache: std::cell::RefCell<HashMap<String, CachedBkgEval>>,
+}
+
+fn add_band_curve(plot: &mut Plot1D, b: BandData, log: bool, y_bottom: f64) {
+    if b.x.is_empty() || b.x.len() != b.upper.len() || b.x.len() != b.lower.len() {
+        return;
+    }
+    let floor = y_bottom.max(1e-6);
+    let (upper, lower): (Vec<f64>, Vec<f64>) = if log {
+        (
+            b.upper
+                .iter()
+                .map(|&v| if v.is_finite() && v > floor { v } else { floor })
+                .collect(),
+            b.lower
+                .iter()
+                .map(|&v| if v.is_finite() && v > floor { v } else { floor })
+                .collect(),
+        )
+    } else {
+        (b.upper, b.lower)
+    };
+    let handle = plot.add_curve(&b.x, &upper, b.fill);
+    let mut spec = CurveSpec::new(&b.x, &upper, b.fill);
+    spec.line_style = LineStyle::None;
+    spec.line_width = 1.0;
+    spec.fill = true;
+    spec.baseline = rsplot::Baseline::PerPoint(lower);
+    spec.interpolation = CurveInterpolation::Linear;
+    plot.update_curve_spec(handle, spec);
 }
 
 fn add_dashed_curve(plot: &mut Plot1D, c: CurveData) {
@@ -326,9 +348,136 @@ fn eval_spectrum_for_plot(
     )
 }
 
+/// Computes the maximum finite positive channel height of `y` inside `[e_lo, e_hi]`.
+#[must_use]
+pub fn compute_roi_peak_height(x: &[f64], y: &[f64], e_region: (f64, f64)) -> Option<f64> {
+    let (lo, hi) = if e_region.0 <= e_region.1 {
+        e_region
+    } else {
+        (e_region.1, e_region.0)
+    };
+    let mut best = 0.0_f64;
+    for (&xi, &yi) in x.iter().zip(y.iter()) {
+        if xi >= lo && xi <= hi && yi.is_finite() && yi > best {
+            best = yi;
+        }
+    }
+    (best > 0.0).then_some(best)
+}
+
+/// Computes `(lower, upper)` per-channel Poisson uncertainty band (`y ± k_sigma * σ`)
+/// with optional error propagation for `Measured Subtract`, optional ROI normalization
+/// scaling `norm_scale`, and positive clamping when `log_y` is active.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure uncertainty-band math helper takes curve, raw counts, live times, scale, and log flag"
+)]
+pub fn compute_poisson_uncertainty_band(
+    y: &[f64],
+    raw_fg: &[f64],
+    fg_live_time: f64,
+    cps: bool,
+    sub_bg: Option<(&[f64], f64, f64)>,
+    norm_scale: f64,
+    k_sigma: f64,
+    log_y: bool,
+) -> (Vec<f64>, Vec<f64>) {
+    let fg_lt = fg_live_time.max(1e-6);
+    let fg_var_div = if cps { fg_lt * fg_lt } else { 1.0 };
+    let k = k_sigma.max(0.0);
+    let scale = if norm_scale.is_finite() && norm_scale > 0.0 {
+        norm_scale
+    } else {
+        1.0
+    };
+    let min_pos = if log_y {
+        y.iter()
+            .copied()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .fold(f64::INFINITY, f64::min)
+    } else {
+        0.0
+    };
+    let log_floor = if min_pos.is_finite() {
+        (min_pos * 0.5).clamp(1e-12, 1e-6)
+    } else {
+        1e-6
+    };
+
+    let mut lower = Vec::with_capacity(y.len());
+    let mut upper = Vec::with_capacity(y.len());
+    for (i, &yi) in y.iter().enumerate() {
+        let fg_n = raw_fg.get(i).copied().unwrap_or(0.0).max(0.0);
+        let mut var = fg_n / fg_var_div;
+        if let Some((bg_counts, bg_lt, alpha)) = sub_bg {
+            let bg_n = bg_counts.get(i).copied().unwrap_or(0.0).max(0.0);
+            let bg_lt_safe = bg_lt.max(1e-6);
+            let bg_div = if cps { bg_lt_safe * bg_lt_safe } else { 1.0 };
+            var += (alpha * alpha) * (bg_n / bg_div);
+        }
+        let half = k * var.sqrt() * scale;
+        let lo_raw = yi - half;
+        let hi_raw = yi + half;
+        if log_y {
+            lower.push(if lo_raw.is_finite() && lo_raw > log_floor {
+                lo_raw
+            } else {
+                log_floor
+            });
+            upper.push(if hi_raw.is_finite() && hi_raw > log_floor {
+                hi_raw
+            } else {
+                log_floor
+            });
+        } else {
+            lower.push(lo_raw);
+            upper.push(hi_raw);
+        }
+    }
+    (lower, upper)
+}
+
+/// Clears `state.norm_roi` if the referenced ROI tag no longer exists in `roi_manager`.
+pub fn sync_norm_roi(state: &mut SpectrumPlotState, roi_manager: &luracs_core::RoiManager) {
+    if let Some(tag) = state.norm_roi.as_deref()
+        && !roi_manager.registry().contains_key(tag)
+    {
+        state.norm_roi = None;
+    }
+}
+
+fn spectrum_norm_scale(
+    state: &SpectrumPlotState,
+    roi_manager: Option<&luracs_core::RoiManager>,
+    x: &[f64],
+    y: &[f64],
+) -> f64 {
+    let Some(tag) = state.norm_roi.as_deref() else {
+        return 1.0;
+    };
+    let Some(roi) = roi_manager.and_then(|rm| rm.get_roi(tag)) else {
+        return 1.0;
+    };
+    compute_roi_peak_height(x, y, roi.roi_bound).map_or(1.0, |h| 1.0 / h)
+}
+
+fn spectrum_primary_unscaled(
+    state: &SpectrumPlotState,
+    name: &str,
+    spectrum: &luracs_domain::Spectrum,
+) -> Option<Vec<f64>> {
+    if state.bkg_mode.transforms_primary() {
+        eval_spectrum_for_plot(state, name, spectrum).map(|e| e.primary)
+    } else {
+        spectrum.get_foreground(false, state.cps).map(|y| y.to_vec())
+    }
+}
+
 fn collect_background_curves(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     settings: &Settings,
     tokens: &crate::theme_egui::Tokens,
 ) -> (Vec<CurveData>, Vec<CurveData>) {
@@ -372,19 +521,21 @@ fn collect_background_curves(
         }
 
         let bkg_color = spectrum.color_background.to_egui();
-        let legend_suffix = if state.bkg_mode.uses_continuum() {
-            state.bkg_options.continuum_method.as_str().to_owned()
+        let norm_scale = spectrum_primary_unscaled(state, name, spectrum)
+            .map_or(1.0, |y| spectrum_norm_scale(state, Some(roi_manager), x, &y));
+        let scaled_baseline: Vec<f64> = if (norm_scale - 1.0).abs() <= 1e-12 {
+            eval.baseline.clone()
         } else {
-            "bkg".to_owned()
+            eval.baseline.iter().map(|&v| v * norm_scale).collect()
         };
 
         solid_out.push(CurveData {
             x: x.to_vec(),
-            y: eval.baseline.clone(),
+            y: scaled_baseline.clone(),
             stroke: pen.then_some(bkg_color),
             fill: brush.then(|| with_alpha(bkg_color, 64)),
             width: 2.0,
-            legend: Some(format!("{name} ({legend_suffix})")),
+            legend: Some(format!("{name} (bkg)")),
         });
 
         let fg_lt = spectrum
@@ -396,17 +547,15 @@ fn collect_background_curves(
             .as_ref()
             .map_or(fg_lt, |s| s.live_time.max(1e-6));
         let counts_per_unit = if state.cps {
-            if state.bkg_mode.uses_measured_background() {
-                bg_lt / eval.effective_scale.max(1e-9)
-            } else {
-                fg_lt
-            }
+            bg_lt / eval.effective_scale.max(1e-9)
         } else {
             1.0
         };
 
         if let Some(k) = state.bkg_options.uncertainty_sigma {
             let (lo, hi) = background_uncertainty_band(&eval.baseline, counts_per_unit, k);
+            let lo: Vec<f64> = lo.into_iter().map(|v| v * norm_scale).collect();
+            let hi: Vec<f64> = hi.into_iter().map(|v| v * norm_scale).collect();
             let env_color = with_alpha(bkg_color, 170);
             dashed_out.push(CurveData {
                 x: x.to_vec(),
@@ -427,16 +576,15 @@ fn collect_background_curves(
         }
 
         if state.bkg_options.show_currie_lc {
-            let alpha_ratio = if state.bkg_mode.uses_measured_background() {
-                (fg_lt / bg_lt) * eval.effective_scale
-            } else {
-                0.0
-            };
-            let lc = currie_critical_limit(
+            let alpha_ratio = (fg_lt / bg_lt) * eval.effective_scale;
+            let lc: Vec<f64> = currie_critical_limit(
                 &eval.baseline,
                 if state.cps { fg_lt } else { 1.0 },
                 alpha_ratio,
-            );
+            )
+            .into_iter()
+            .map(|v| v * norm_scale)
+            .collect();
             dashed_out.push(CurveData {
                 x: x.to_vec(),
                 y: lc,
@@ -454,7 +602,7 @@ fn collect_background_curves(
             let excess_y: Vec<f64> = fg_slice
                 .iter()
                 .zip(eval.baseline.iter())
-                .map(|(&f, &b)| if f > b { f } else { b })
+                .map(|(&f, &b)| (if f > b { f } else { b }) * norm_scale)
                 .collect();
             solid_out.push(CurveData {
                 x: x.to_vec(),
@@ -467,50 +615,21 @@ fn collect_background_curves(
         }
     }
 
-    // Horizontal reference lines for Significance, Mariscotti, Ratio, and Signed Subtract views.
+    // Horizontal zero reference line for Signed Subtract views.
     if let Some((x0, x1)) = x_span
         && x1 > x0
+        && state.bkg_mode.is_subtract()
+        && state.bkg_options.signed_subtract
     {
         let ref_color = with_alpha(tokens.colors.text.muted, 150);
-        let warn_color = with_alpha(tokens.colors.status.warning, 180);
-        let good_color = with_alpha(tokens.colors.status.success, 180);
-        match state.bkg_mode {
-            BkgDisplayMode::Significance
-            | BkgDisplayMode::ZScore
-            | BkgDisplayMode::Mariscotti => {
-                for (y_val, col) in [(0.0, ref_color), (3.0, warn_color), (5.0, good_color)] {
-                    dashed_out.push(CurveData {
-                        x: vec![x0, x1],
-                        y: vec![y_val, y_val],
-                        stroke: Some(col),
-                        fill: None,
-                        width: 1.2,
-                        legend: None,
-                    });
-                }
-            }
-            BkgDisplayMode::Ratio => {
-                dashed_out.push(CurveData {
-                    x: vec![x0, x1],
-                    y: vec![1.0, 1.0],
-                    stroke: Some(ref_color),
-                    fill: None,
-                    width: 1.2,
-                    legend: None,
-                });
-            }
-            m if m.is_subtract() && state.bkg_options.signed_subtract => {
-                dashed_out.push(CurveData {
-                    x: vec![x0, x1],
-                    y: vec![0.0, 0.0],
-                    stroke: Some(ref_color),
-                    fill: None,
-                    width: 1.2,
-                    legend: None,
-                });
-            }
-            _ => {}
-        }
+        dashed_out.push(CurveData {
+            x: vec![x0, x1],
+            y: vec![0.0, 0.0],
+            stroke: Some(ref_color),
+            fill: None,
+            width: 1.2,
+            legend: None,
+        });
     }
 
     (solid_out, dashed_out)
@@ -613,15 +732,18 @@ fn collect_markers(
 fn collect_primary_curves(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     settings: &Settings,
-) -> Vec<CurveData> {
+) -> (Vec<CurveData>, Vec<BandData>) {
     let pen = settings.plotting.pen;
     let brush = settings.plotting.brush;
     if !pen && !brush {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
+    let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
     let mut out = Vec::new();
+    let mut bands = Vec::new();
     for (name, spectrum) in &spectrum_manager.spectrum_registry {
         if !spectrum.show_in_plot {
             continue;
@@ -638,11 +760,13 @@ fn collect_primary_curves(
             continue;
         };
 
-        let y_vec = if state.bkg_mode.transforms_primary() {
-            let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
-                continue;
-            };
-            eval.primary
+        let eval_opt = if state.bkg_mode.transforms_primary() {
+            eval_spectrum_for_plot(state, name, spectrum)
+        } else {
+            None
+        };
+        let mut y_vec = if let Some(eval) = &eval_opt {
+            eval.primary.clone()
         } else {
             let Some(y) = spectrum.get_foreground(false, state.cps) else {
                 continue;
@@ -650,17 +774,65 @@ fn collect_primary_curves(
             y.to_vec()
         };
 
+        let norm_scale = spectrum_norm_scale(state, Some(roi_manager), x, &y_vec);
+        if (norm_scale - 1.0).abs() > 1e-12 {
+            for v in &mut y_vec {
+                *v *= norm_scale;
+            }
+        }
+
+        let fg_color = spectrum.color_foreground.to_egui();
+        if state.show_uncertainty_band
+            && let Some(raw_fg_arr) = spectrum.get_foreground(false, false)
+            && let Some(raw_fg) = raw_fg_arr.as_slice()
+        {
+            let fg_lt = spectrum
+                .foreground
+                .as_ref()
+                .map_or(1.0, |s| s.live_time.max(1e-6));
+            let bg_counts_arr = if state.bkg_mode.is_subtract() {
+                spectrum.get_background(false, false)
+            } else {
+                None
+            };
+            let bg_lt = spectrum
+                .background
+                .as_ref()
+                .map_or(fg_lt, |s| s.live_time.max(1e-6));
+            let alpha = eval_opt.as_ref().map_or(1.0, |e| e.effective_scale);
+            let sub_bg = bg_counts_arr
+                .as_ref()
+                .and_then(|a| a.as_slice())
+                .map(|s| (s, bg_lt, alpha));
+            let (lower, upper) = compute_poisson_uncertainty_band(
+                &y_vec,
+                raw_fg,
+                fg_lt,
+                state.cps,
+                sub_bg,
+                norm_scale,
+                state.bkg_options.band_sigma,
+                eff_log,
+            );
+            bands.push(BandData {
+                x: x.to_vec(),
+                upper,
+                lower,
+                fill: with_alpha(fg_color, 56),
+            });
+        }
+
         out.push(CurveData {
             x: x.to_vec(),
             y: y_vec,
-            stroke: pen.then_some(spectrum.color_foreground.to_egui()),
-            fill: brush.then(|| with_alpha(spectrum.color_foreground.to_egui(), 96)),
+            stroke: pen.then_some(fg_color),
+            fill: brush.then(|| with_alpha(fg_color, 96)),
             width: 2.0,
             legend: Some(name.clone()),
         });
     }
 
-    out
+    (out, bands)
 }
 
 fn collect_roi_curves(
@@ -684,21 +856,38 @@ fn collect_roi_curves(
             continue;
         }
 
+        let norm_scale = spectrum.x_axis.as_slice().map_or(1.0, |x| {
+            spectrum_primary_unscaled(state, name, spectrum)
+                .map_or(1.0, |y| spectrum_norm_scale(state, Some(roi_manager), x, &y))
+        });
+
         for group in roi_manager.evaluate_roi_group_curves(
             spectrum,
             state.owned_spectrum.as_deref(),
             state.cps,
         ) {
+            let total_y = if (norm_scale - 1.0).abs() <= 1e-12 {
+                group.total_y
+            } else {
+                group.total_y.into_iter().map(|v| v * norm_scale).collect()
+            };
+            let continuum_y = group.continuum_y.map(|lin_y| {
+                if (norm_scale - 1.0).abs() <= 1e-12 {
+                    lin_y
+                } else {
+                    lin_y.into_iter().map(|v| v * norm_scale).collect()
+                }
+            });
             out.push(RoiCurveGroup {
                 gaussian: CurveData {
                     x: group.x.clone(),
-                    y: group.total_y,
+                    y: total_y,
                     stroke: Some(text_color),
                     fill: None,
                     width: 2.0,
                     legend: None,
                 },
-                linear: group.continuum_y.map(|lin_y| CurveData {
+                linear: continuum_y.map(|lin_y| CurveData {
                     x: group.x,
                     y: lin_y,
                     stroke: Some(text_color),
@@ -722,6 +911,7 @@ fn configure_and_rebuild_plot(
     y_bottom: f64,
     bg_curves: Vec<CurveData>,
     bg_dashed_curves: Vec<CurveData>,
+    uncertainty_bands: Vec<BandData>,
     primary_curves: Vec<CurveData>,
     roi_curves: Vec<RoiCurveGroup>,
     markers: Vec<MarkerData>,
@@ -761,6 +951,9 @@ fn configure_and_rebuild_plot(
     }
     for curve in bg_dashed_curves {
         add_dashed_curve(plot, curve);
+    }
+    for band in uncertainty_bands {
+        add_band_curve(plot, band, log, y_bottom);
     }
     for curve in primary_curves {
         add_solid_curve(plot, curve, CurveInterpolation::StepMid, log, y_bottom);
@@ -957,7 +1150,7 @@ fn handle_plot_shortcuts(
     }
     if l_pressed {
         state.log = !state.log;
-        refit_y_preserving_x(state, spectrum_manager);
+        refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
     }
     if c_pressed && let Some(width) = roi_manager.selected_roi_width() {
         ui.ctx().copy_text(format!("roi:{width}"));
@@ -1029,8 +1222,12 @@ fn primary_spectrum_for_view<'a>(
         .find(|s| s.show_in_plot && s.foreground.is_some())
 }
 
-fn refit_y_preserving_x(state: &mut SpectrumPlotState, spectrum_manager: &SpectrumManager) {
-    if let Some((lo, hi)) = visible_y_range(state, spectrum_manager)
+fn refit_y_preserving_x(
+    state: &mut SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    roi_manager: Option<&luracs_core::RoiManager>,
+) {
+    if let Some((lo, hi)) = visible_y_range(state, spectrum_manager, roi_manager)
         && let Some(plot_widget) = &mut state.plot
     {
         let plot = plot_widget.plot_mut();
@@ -1063,15 +1260,17 @@ pub fn render(
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     state.sync_settings(settings);
+    sync_norm_roi(state, roi_manager);
 
     ui.add_enabled_ui(state.roi_view.edit_draft.is_none(), |ui| {
-        render_toolbar(state, spectrum_manager, ui, commands);
+        render_toolbar(state, spectrum_manager, roi_manager, ui, commands);
     });
 
     let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
     let (bg_curves, bg_dashed_curves) =
-        collect_background_curves(state, spectrum_manager, settings, &tokens);
-    let primary_curves = collect_primary_curves(state, spectrum_manager, settings);
+        collect_background_curves(state, spectrum_manager, roi_manager, settings, &tokens);
+    let (primary_curves, uncertainty_bands) =
+        collect_primary_curves(state, spectrum_manager, roi_manager, settings);
     let legend_entries = if state.owned_spectrum.is_none() {
         let mut all_bg = bg_curves.clone();
         all_bg.extend(bg_dashed_curves.iter().cloned());
@@ -1091,7 +1290,7 @@ pub fn render(
     let effective_log = state.log && !is_signed;
     let y_bottom = if effective_log {
         if state.y_axis_locked {
-            visible_y_range(state, spectrum_manager)
+            visible_y_range(state, spectrum_manager, Some(roi_manager))
                 .map_or_else(|| state.y_range.0.max(1e-6), |(lo, _)| lo)
         } else {
             state.y_range.0.max(1e-6)
@@ -1099,6 +1298,14 @@ pub fn render(
     } else {
         0.0
     };
+    let y_label_owned: Option<String> = state
+        .norm_roi
+        .as_deref()
+        .and_then(|tag| roi_manager.get_roi(tag))
+        .map(|roi| format!("Normalized ({})", roi.alias));
+    let y_label = y_label_owned
+        .as_deref()
+        .unwrap_or_else(|| state.bkg_mode.y_axis_label(state.cps));
     let Some(plot) = state.plot.as_mut() else {
         refresh_cursor_state(state, spectrum_manager, settings);
         return;
@@ -1106,13 +1313,14 @@ pub fn render(
 
     configure_and_rebuild_plot(
         plot,
-        state.bkg_mode.y_axis_label(state.cps),
+        y_label,
         effective_log,
         is_signed,
         state.reset_pending,
         y_bottom,
         bg_curves,
         bg_dashed_curves,
+        uncertainty_bands,
         primary_curves,
         roi_curves,
         markers,
@@ -1176,7 +1384,7 @@ pub fn render(
         draw_plot_legend(ui, transform.area, &legend_entries);
     }
 
-    sync_bounds_and_cursor(&response, state, spectrum_manager, settings);
+    sync_bounds_and_cursor(&response, state, spectrum_manager, Some(roi_manager), settings);
 }
 
 fn collect_combined_legend_entries(
@@ -1199,12 +1407,14 @@ fn collect_combined_legend_entries(
 fn render_toolbar(
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: &luracs_core::RoiManager,
     ui: &mut egui::Ui,
     commands: &mut Vec<luracs_core::AppCommand>,
 ) {
     let metrics = UiMetrics::from_ui(ui);
-    let combo_w = metrics.clamp_em(14.0, 150.0, 220.0);
-    let cursor_w = metrics.clamp_em(20.0, 160.0, 320.0);
+    let combo_w = metrics.clamp_em(12.5, 136.0, 190.0);
+    let norm_w = metrics.clamp_em(10.5, 112.0, 168.0);
+    let cursor_w = metrics.clamp_em(18.0, 140.0, 280.0);
     toolbar(ui, |ui| {
         if Button::new("Reset Zoom")
             .variant(Variant::SECONDARY)
@@ -1240,7 +1450,7 @@ fn render_toolbar(
             .clicked()
         {
             state.log = !state.log;
-            refit_y_preserving_x(state, spectrum_manager);
+            refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
         }
 
         let cps_enabled = !state.bkg_mode.forces_cps();
@@ -1256,7 +1466,7 @@ fn render_toolbar(
         {
             state.cps = !state.cps;
             state.user_cps_pref = state.cps;
-            refit_y_preserving_x(state, spectrum_manager);
+            refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
         }
 
         if Button::new("Cursor")
@@ -1298,6 +1508,38 @@ fn render_toolbar(
         .show(ui);
         if new_mode != state.bkg_mode {
             set_bkg_mode(state, spectrum_manager, new_mode, commands);
+        }
+
+        let mut roi_entries: Vec<(String, String)> = roi_manager
+            .registry()
+            .iter()
+            .filter(|(_, roi)| {
+                state
+                    .owned_spectrum
+                    .as_deref()
+                    .is_none_or(|owned| roi.owner_spectrum.as_deref().is_none_or(|o| o == owned))
+            })
+            .map(|(tag, roi)| (tag.clone(), format!("Norm to {}", roi.alias)))
+            .collect();
+        roi_entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut norm_options: Vec<(Option<String>, String)> =
+            Vec::with_capacity(roi_entries.len() + 1);
+        norm_options.push((None, "No Norm".to_owned()));
+        for (tag, label) in roi_entries {
+            norm_options.push((Some(tag), label));
+        }
+        let mut new_norm = state.norm_roi.clone();
+        crate::widgets::CraftSelect::pairs(
+            "spectrum_norm_roi",
+            &mut new_norm,
+            norm_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
+        )
+        .a11y_label("Normalize spectrum to ROI peak height")
+        .width(norm_w)
+        .show(ui);
+        if new_norm != state.norm_roi {
+            state.norm_roi = new_norm;
+            refit_y_preserving_x(state, spectrum_manager, Some(roi_manager));
         }
 
         let opts_id = ui.scope_id().with("spectrum_bkg_options_open");
@@ -1474,7 +1716,7 @@ pub fn set_bkg_mode(
         commands.push(luracs_core::AppCommand::SetRoiBkgSub(false));
     }
     state.bkg_mode = mode;
-    refit_y_preserving_x(state, spectrum_manager);
+    refit_y_preserving_x(state, spectrum_manager, None);
 }
 
 /// Find the local peak near `click_x` and return `(lo, hi)` bounds around it.
@@ -1528,6 +1770,7 @@ fn sync_bounds_and_cursor(
     response: &rsplot::PlotResponse,
     state: &mut SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: Option<&luracs_core::RoiManager>,
     settings: &Settings,
 ) {
     let (xmin, xmax) = (response.transform.x.min, response.transform.x.max);
@@ -1544,7 +1787,7 @@ fn sync_bounds_and_cursor(
 
     // Re-fit y to the visible x-window each frame when y-axis lock is enabled.
     if state.y_axis_locked
-        && let Some((lo, hi)) = visible_y_range(state, spectrum_manager)
+        && let Some((lo, hi)) = visible_y_range(state, spectrum_manager, roi_manager)
         && let Some(plot_widget) = &mut state.plot
     {
         let plot = plot_widget.plot_mut();
@@ -1708,6 +1951,7 @@ fn update_cursor(
 fn visible_y_range(
     state: &SpectrumPlotState,
     spectrum_manager: &SpectrumManager,
+    roi_manager: Option<&luracs_core::RoiManager>,
 ) -> Option<(f64, f64)> {
     let (xmin, xmax) = state.x_range;
     if !matches!(xmax.partial_cmp(&xmin), Some(std::cmp::Ordering::Greater)) {
@@ -1730,32 +1974,15 @@ fn visible_y_range(
         let Some(x) = spectrum.x_axis.as_slice() else {
             continue;
         };
-        if state.bkg_mode.transforms_primary() {
-            let Some(eval) = eval_spectrum_for_plot(state, name, spectrum) else {
-                continue;
-            };
-            let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
-            for (&xi, &yi) in x.iter().zip(eval.primary.iter()) {
-                if xi >= xmin && xi <= xmax && yi.is_finite() && (!eff_log || yi > 0.0) {
-                    any = true;
-                    if yi < y_min {
-                        y_min = yi;
-                    }
-                    if yi > y_max {
-                        y_max = yi;
-                    }
-                }
-            }
+        let Some(y_unscaled) = spectrum_primary_unscaled(state, name, spectrum) else {
             continue;
-        }
-        let y = match state.bkg_mode {
-            BkgDisplayMode::Subtract => spectrum.get_bkg_sub(false),
-            _ => spectrum.get_foreground(false, state.cps),
         };
-        let Some(y) = y else { continue };
+        let norm_scale = spectrum_norm_scale(state, roi_manager, x, &y_unscaled);
+        let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
 
-        for (&xi, &yi) in x.iter().zip(y.iter()) {
-            if xi >= xmin && xi <= xmax && yi.is_finite() && (!state.log || yi > 0.0) {
+        for (&xi, &yi_raw) in x.iter().zip(y_unscaled.iter()) {
+            let yi = yi_raw * norm_scale;
+            if xi >= xmin && xi <= xmax && yi.is_finite() && (!eff_log || yi > 0.0) {
                 any = true;
                 if yi < y_min {
                     y_min = yi;
@@ -1781,19 +2008,7 @@ fn with_alpha(c: Color32, a: u8) -> Color32 {
 
 impl BkgDisplayMode {
     /// All supported background display modes in dropdown order.
-    pub const ALL: [Self; 11] = [
-        Self::None,
-        Self::Overlay,
-        Self::Subtract,
-        Self::ContinuumOverlay,
-        Self::ContinuumSubtract,
-        Self::HybridOverlay,
-        Self::HybridSubtract,
-        Self::Significance,
-        Self::ZScore,
-        Self::Ratio,
-        Self::Mariscotti,
-    ];
+    pub const ALL: [Self; 3] = [Self::None, Self::Overlay, Self::Subtract];
 
     /// Human-readable display label for the toolbar dropdown.
     #[must_use]
@@ -1802,111 +2017,53 @@ impl BkgDisplayMode {
             Self::None => "No Background",
             Self::Overlay => "Measured Overlay",
             Self::Subtract => "Measured Subtract",
-            Self::ContinuumOverlay => "Continuum Overlay",
-            Self::ContinuumSubtract => "Continuum Subtract",
-            Self::HybridOverlay => "Hybrid (BG + Continuum)",
-            Self::HybridSubtract => "Hybrid Subtract",
-            Self::Significance => "Significance (Li & Ma σ)",
-            Self::ZScore => "Z-Score [σ]",
-            Self::Ratio => "Ratio (FG / BG)",
-            Self::Mariscotti => "Matched Filter (Mariscotti Z)",
         }
     }
 
     const fn forces_cps(self) -> bool {
-        matches!(
-            self,
-            Self::Overlay
-                | Self::Subtract
-                | Self::Ratio
-                | Self::HybridOverlay
-                | Self::HybridSubtract
-        )
+        matches!(self, Self::Overlay | Self::Subtract)
     }
 
-    /// Returns `true` when this mode draws a background/continuum overlay alongside foreground.
+    /// Returns `true` when this mode draws a measured background overlay alongside foreground.
     #[must_use]
     pub const fn is_overlay(self) -> bool {
-        matches!(
-            self,
-            Self::Overlay | Self::ContinuumOverlay | Self::HybridOverlay
-        )
+        matches!(self, Self::Overlay)
     }
 
-    /// Returns `true` when this mode subtracts background/continuum from foreground.
+    /// Returns `true` when this mode subtracts measured background from foreground.
     #[must_use]
     pub const fn is_subtract(self) -> bool {
-        matches!(
-            self,
-            Self::Subtract | Self::ContinuumSubtract | Self::HybridSubtract
-        )
+        matches!(self, Self::Subtract)
     }
 
     /// Returns `true` when this mode replaces the primary foreground curve with a transformed curve.
     #[must_use]
     pub const fn transforms_primary(self) -> bool {
         self.is_subtract()
-            || matches!(
-                self,
-                Self::Significance | Self::ZScore | Self::Ratio | Self::Mariscotti
-            )
     }
 
     /// Returns `true` when this mode can utilize an attached measured background spectrum.
     #[must_use]
     pub const fn uses_measured_background(self) -> bool {
-        matches!(
-            self,
-            Self::Overlay
-                | Self::Subtract
-                | Self::Significance
-                | Self::ZScore
-                | Self::Ratio
-                | Self::HybridOverlay
-                | Self::HybridSubtract
-        )
+        matches!(self, Self::Overlay | Self::Subtract)
     }
 
     /// Returns `true` when this mode requires an attached measured background spectrum to render.
     #[must_use]
     pub const fn requires_measured_background(self) -> bool {
-        matches!(self, Self::Subtract | Self::HybridSubtract)
+        matches!(self, Self::Subtract)
     }
 
     /// Returns `true` when negative Y values should be preserved (disabling Log Y-axis).
     #[must_use]
     pub const fn is_signed(self, opts: &BkgOverlayOptions) -> bool {
-        matches!(self, Self::Significance | Self::ZScore | Self::Mariscotti)
-            || (self.is_subtract() && opts.signed_subtract)
+        self.is_subtract() && opts.signed_subtract
     }
 
     /// Returns the Y-axis label appropriate for this mode.
     #[must_use]
     pub const fn y_axis_label(self, cps: bool) -> &'static str {
-        match self {
-            Self::Significance | Self::Mariscotti => "Significance [σ]",
-            Self::ZScore => "Z-Score [σ]",
-            Self::Ratio => "FG / BG Ratio",
-            _ => {
-                if cps {
-                    "CPS"
-                } else {
-                    "Counts"
-                }
-            }
-        }
-    }
-
-    /// Returns `true` when this mode uses the continuum estimator configured in [`BkgOverlayOptions`].
-    #[must_use]
-    pub const fn uses_continuum(self) -> bool {
-        matches!(
-            self,
-            Self::ContinuumOverlay
-                | Self::ContinuumSubtract
-                | Self::HybridOverlay
-                | Self::HybridSubtract
-        )
+        if cps { "CPS" } else { "Counts" }
     }
 }
 
@@ -1944,6 +2101,7 @@ impl SpectrumPlotState {
     }
     const fn sync_settings(&mut self, settings: &Settings) {
         self.x_max = settings.plotting.energy_max;
+        self.show_uncertainty_band = settings.temp.spectrum_view_show_uncertainty_band;
     }
     fn with_id(render_state: Option<&RenderState>, plot_id: u64) -> Self {
         let plot = render_state.map(|rs| {
@@ -1961,6 +2119,8 @@ impl SpectrumPlotState {
             cps: false,
             user_cps_pref: false,
             bkg_mode: BkgDisplayMode::None,
+            norm_roi: None,
+            show_uncertainty_band: false,
             bkg_options: BkgOverlayOptions::default(),
             cursor_enabled: false,
             y_axis_locked: true,
@@ -2108,9 +2268,10 @@ mod tests {
         harness.get_by_label("Log").click();
         harness.run();
         assert!(harness.state().plot_state.log);
-        let log_curves = collect_primary_curves(
+        let (log_curves, _) = collect_primary_curves(
             &harness.state().plot_state,
             &harness.state().sm,
+            &harness.state().rm,
             &harness.state().settings,
         );
         assert!(log_curves.iter().all(|c| c.fill.is_some()));
@@ -2131,7 +2292,7 @@ mod tests {
         harness.run();
 
         // Mode & range helpers
-        let lin_range = visible_y_range(&harness.state().plot_state, &harness.state().sm);
+        let lin_range = visible_y_range(&harness.state().plot_state, &harness.state().sm, None);
         assert!(lin_range.is_some());
         assert_ne!(plot_id_from("A"), plot_id_from("B"));
         assert_eq!(with_alpha(Color32::RED, 42).a(), 42);
@@ -2199,7 +2360,7 @@ mod tests {
         ps_log_cps.log = true;
         ps_log_cps.cps = true;
         ps_log_cps.x_range = (0.0, 2.0);
-        let (lo_lc, hi_lc) = visible_y_range(&ps_log_cps, &sm_log_cps).unwrap();
+        let (lo_lc, hi_lc) = visible_y_range(&ps_log_cps, &sm_log_cps, None).unwrap();
         assert!(lo_lc > 0.0 && lo_lc < 0.2 && hi_lc > 0.2);
 
         drop(std::fs::remove_dir_all(&dir));
@@ -2237,7 +2398,7 @@ mod tests {
         ps.cps = false;
         ps.x_range = (0.0, 3.0);
 
-        let (lo, hi) = visible_y_range(&ps, &sm).unwrap();
+        let (lo, hi) = visible_y_range(&ps, &sm, None).unwrap();
         assert_eq!(lo, 0.0);
         assert!(
             (hi - 115.0).abs() < 1e-12,
@@ -2284,7 +2445,8 @@ mod tests {
                     egui::CentralPanel::default().show(ui, |ui| {
                         let start_y = ui.cursor().top();
                         let mut cmds = Vec::new();
-                        render_toolbar(&mut st.plot_state, &st.sm, ui, &mut cmds);
+                        let rm = luracs_core::RoiManager::new();
+                        render_toolbar(&mut st.plot_state, &st.sm, &rm, ui, &mut cmds);
                         st.toolbar_height = ui.cursor().top() - start_y;
                     });
                 },
@@ -2338,9 +2500,9 @@ mod tests {
     }
 
     #[test]
-    fn snip_and_arpls_bkg_display_modes_overlay_and_subtract_without_external_background() {
+    fn measured_bkg_overlay_subtract_roi_norm_and_uncertainty_band_collect_curves() {
         let dir = std::env::temp_dir().join(format!(
-            "luracs_spectrum_continuum_modes_{}",
+            "luracs_spectrum_measured_modes_{}",
             std::process::id()
         ));
         drop(std::fs::remove_dir_all(&dir));
@@ -2352,17 +2514,21 @@ mod tests {
             Path::new("/nonexistent"),
         )
         .unwrap();
+        let mut rm = luracs_core::RoiManager::new();
 
         let n = 256_usize;
+        let bg_counts: Vec<f64> = (0..n)
+            .map(|i| 80.0f64.mul_add((-(i as f64) / 180.0).exp(), 12.0))
+            .collect();
         let counts: Vec<f64> = (0..n)
             .map(|i| {
                 let x = i as f64;
-                let bg = 80.0f64.mul_add((-x / 180.0).exp(), 12.0);
                 let pk = 900.0 * (-0.5 * ((x - 110.0) / 3.0).powi(2)).exp();
-                bg + pk
+                bg_counts[i] + pk
             })
             .collect();
         let total: f64 = counts.iter().sum();
+        let bg_total: f64 = bg_counts.iter().sum();
         let mut spec = luracs_domain::Spectrum::new(n, "Solo");
         spec.set_foreground(
             SpectrumData {
@@ -2380,62 +2546,62 @@ mod tests {
             },
             None,
         );
+        spec.set_background(
+            SpectrumData {
+                y_axis: ndarray::Array1::from_vec(bg_counts),
+                channels: n,
+                total_counts: bg_total.round() as u64,
+                live_time: 20.0,
+                real_time: Some(20.0),
+                avg_dose_rate: None,
+                avg_cps: None,
+                start_date: None,
+                end_date: None,
+                spectrum_name: None,
+                instrument: None,
+            },
+            None,
+        );
         sm.spectrum_registry.insert("Solo".into(), spec);
+
+        let mut roi = NewRoi::new(100.0, 120.0);
+        roi.alias = Some("ROI_1".into());
+        let roi_tag = rm.add_roi(roi);
 
         let tokens = crate::theme_egui::tokens_from_ctx(&egui::Context::default());
         let mut ps = SpectrumPlotState::new(None);
         ps.x_range = (0.0, n as f64);
+        ps.cps = true;
 
-        ps.bkg_mode = BkgDisplayMode::ContinuumOverlay;
-        for method in luracs_core::ContinuumMethod::ALL {
-            ps.bkg_options.continuum_method = method;
-            let (bgs, _) = collect_background_curves(&ps, &sm, &settings, &tokens);
-            let prims = collect_primary_curves(&ps, &sm, &settings);
-            assert_eq!(bgs.len(), 1, "method {method:?}");
-            assert_eq!(prims.len(), 1, "method {method:?}");
-            assert!(
-                bgs[0].y[110] < 260.0,
-                "method {method:?} pulled too high: {}",
-                bgs[0].y[110]
-            );
-            assert!(prims[0].y[110] > 900.0);
-        }
-
-        // Envelopes: ±1σ band + Currie L_C + FG > BG highlight
-        ps.bkg_options = BkgOverlayOptions::default();
-        ps.bkg_mode = BkgDisplayMode::ContinuumOverlay;
+        // Measured Overlay + envelopes
+        ps.bkg_mode = BkgDisplayMode::Overlay;
         ps.bkg_options.uncertainty_sigma = Some(1.0);
         ps.bkg_options.show_currie_lc = true;
         ps.bkg_options.highlight_net_excess = true;
-        let (bgs, dashed) = collect_background_curves(&ps, &sm, &settings, &tokens);
+        let (bgs, dashed) = collect_background_curves(&ps, &sm, &rm, &settings, &tokens);
+        let (prims, bands) = collect_primary_curves(&ps, &sm, &rm, &settings);
         assert_eq!(bgs.len(), 2, "baseline + FG>BG highlight");
         assert_eq!(dashed.len(), 3, "±1σ upper/lower + Currie L_C");
+        assert_eq!(prims.len(), 1);
+        assert!(bands.is_empty());
 
-        // Significance, Z-Score variants, Ratio, and Mariscotti views + reference lines
+        // Measured Subtract + ROI normalization + Poisson uncertainty band
         ps.bkg_options = BkgOverlayOptions::default();
-        for mode in [
-            BkgDisplayMode::Significance,
-            BkgDisplayMode::Ratio,
-            BkgDisplayMode::Mariscotti,
-        ] {
-            ps.bkg_mode = mode;
-            let (_, ref_lines) = collect_background_curves(&ps, &sm, &settings, &tokens);
-            let prims = collect_primary_curves(&ps, &sm, &settings);
-            assert!(!ref_lines.is_empty(), "mode {mode:?} should emit reference lines");
-            assert_eq!(prims.len(), 1);
-        }
-        ps.bkg_mode = BkgDisplayMode::ZScore;
-        for z_kind in super::super::spectrum_bkg_options::ZScoreKind::ALL {
-            ps.bkg_options.z_score_kind = z_kind;
-            let (_, ref_lines) = collect_background_curves(&ps, &sm, &settings, &tokens);
-            let prims = collect_primary_curves(&ps, &sm, &settings);
-            assert!(!ref_lines.is_empty(), "z_kind {z_kind:?} should emit reference lines");
-            assert_eq!(prims.len(), 1);
-        }
+        ps.bkg_mode = BkgDisplayMode::Subtract;
+        ps.norm_roi = Some(roi_tag);
+        ps.show_uncertainty_band = true;
+        let (prims, bands) = collect_primary_curves(&ps, &sm, &rm, &settings);
+        assert_eq!(prims.len(), 1);
+        assert_eq!(bands.len(), 1);
+        assert!(
+            (prims[0].y[110] - 1.0).abs() < 1e-6,
+            "ROI peak should normalize to 1.0, got {}",
+            prims[0].y[110]
+        );
+        assert!(bands[0].upper[110] > 1.0 && bands[0].lower[110] < 1.0);
+        assert!(visible_y_range(&ps, &sm, Some(&rm)).is_some());
 
         // Hard background subtraction emits CreateSpectrum + UpdateForeground for bkgsub_Solo
-        ps.bkg_options = BkgOverlayOptions::default();
-        ps.bkg_mode = BkgDisplayMode::ContinuumSubtract;
         let mut cmds = Vec::new();
         emit_hard_background_subtraction(&ps, &sm, "Solo", &mut cmds);
         assert_eq!(cmds.len(), 2);
@@ -2444,18 +2610,75 @@ mod tests {
             luracs_core::AppCommand::CreateSpectrum { name, .. } if name == "bkgsub_Solo"
         ));
 
-        for method in [
-            luracs_core::ContinuumMethod::Snip,
-            luracs_core::ContinuumMethod::Arpls,
-        ] {
-            ps.bkg_options.continuum_method = method;
-            let prims = collect_primary_curves(&ps, &sm, &settings);
-            assert_eq!(prims.len(), 1);
-            assert!(prims[0].y[110] > 850.0);
-            assert!(prims[0].y[200] < 15.0);
-            assert!(visible_y_range(&ps, &sm).is_some());
-        }
-
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn bkg_mode_is_slimmed_and_roi_norm_and_poisson_band_math_are_exact() {
+        assert_eq!(
+            BkgDisplayMode::ALL,
+            [
+                BkgDisplayMode::None,
+                BkgDisplayMode::Overlay,
+                BkgDisplayMode::Subtract,
+            ]
+        );
+
+        let x = [0.0, 10.0, 20.0, 30.0, 40.0];
+        let y = [10.0, 100.0, 400.0, 25.0, 0.0];
+        assert_eq!(compute_roi_peak_height(&x, &y, (10.0, 30.0)), Some(400.0));
+        assert_eq!(compute_roi_peak_height(&x, &y, (35.0, 45.0)), None);
+        assert_eq!(compute_roi_peak_height(&x, &y, (100.0, 200.0)), None);
+
+        // Counts mode: y ± 1σ = y ± sqrt(N)
+        let (lo, hi) = compute_poisson_uncertainty_band(&y, &y, 10.0, false, None, 1.0, 1.0, false);
+        assert!((lo[1] - 90.0).abs() < 1e-9);
+        assert!((hi[1] - 110.0).abs() < 1e-9);
+        assert!((lo[2] - 380.0).abs() < 1e-9);
+        assert!((hi[2] - 420.0).abs() < 1e-9);
+
+        // CPS mode: y = N/10, σ = sqrt(N)/10
+        let y_cps: Vec<f64> = y.iter().map(|v| v / 10.0).collect();
+        let (lo_c, hi_c) =
+            compute_poisson_uncertainty_band(&y_cps, &y, 10.0, true, None, 1.0, 2.0, false);
+        assert!((lo_c[1] - (10.0 - 2.0)).abs() < 1e-9);
+        assert!((hi_c[1] - (10.0 + 2.0)).abs() < 1e-9);
+
+        // Measured Subtract + ROI normalization (peak_h = 40.0):
+        // fg_counts = 400 (t=10 -> 40 cps), bg_counts = 900 (t=30 -> 30 cps), alpha = 0.5
+        // sigma_sub = sqrt(400/100 + 0.25 * 900/900) = sqrt(4 + 0.25) = sqrt(4.25)
+        let bg_counts = [0.0, 100.0, 900.0, 0.0, 0.0];
+        let norm_scale = 1.0 / 40.0;
+        let y_sub_norm: Vec<f64> = y_cps
+            .iter()
+            .zip(bg_counts.iter())
+            .map(|(&f, &b)| (f - 0.5 * (b / 30.0)).max(0.0) * norm_scale)
+            .collect();
+        let (lo_s, hi_s) = compute_poisson_uncertainty_band(
+            &y_sub_norm,
+            &y,
+            10.0,
+            true,
+            Some((&bg_counts, 30.0, 0.5)),
+            norm_scale,
+            1.0,
+            false,
+        );
+        let expected_sigma = 4.25_f64.sqrt() * norm_scale;
+        assert!((hi_s[2] - (y_sub_norm[2] + expected_sigma)).abs() < 1e-9);
+        assert!((lo_s[2] - (y_sub_norm[2] - expected_sigma)).abs() < 1e-9);
+
+        // Log Y mode clamps lower bound strictly positive
+        let (lo_log, _) =
+            compute_poisson_uncertainty_band(&[1.0, 0.0], &[1.0, 0.0], 1.0, false, None, 1.0, 3.0, true);
+        assert!(lo_log[0] > 0.0);
+        assert!(lo_log[1] > 0.0);
+
+        // Deleted norm_roi auto-resets to None
+        let mut ps = SpectrumPlotState::new(None);
+        ps.norm_roi = Some("deleted_tag".into());
+        let rm = luracs_core::RoiManager::new();
+        sync_norm_roi(&mut ps, &rm);
+        assert_eq!(ps.norm_roi, None);
     }
 }

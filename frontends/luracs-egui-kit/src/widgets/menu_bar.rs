@@ -49,6 +49,8 @@ pub struct MenuBarViewState {
     pub show_cursor_emissions: bool,
     /// Whether spectrum plots draw ROI text labels.
     pub show_roi_labels: bool,
+    /// Whether spectrum plots draw a shaded per-channel Poisson uncertainty band.
+    pub show_uncertainty_band: bool,
     /// Recently connected Bluetooth detector names for `Retry Last Connection`.
     pub recent_connections: Vec<String>,
     /// Whether locked SI Mode is active.
@@ -204,6 +206,13 @@ fn build_view_menu(state: &MenuBarViewState) -> Menu {
                     command_item("view.spectrum.roi_labels", Some("Show ROI Labels"), state)
                         .check(state.show_roi_labels)
                         .into(),
+                    command_item(
+                        "view.spectrum.uncertainty_band",
+                        Some("Show Uncertainty Band"),
+                        state,
+                    )
+                    .check(state.show_uncertainty_band)
+                    .into(),
                 ],
             ),
         ],
@@ -264,6 +273,7 @@ fn build_gamma_tools_menu(state: &MenuBarViewState) -> Menu {
             "gamma.efficiency.open",
             "gamma.peak_features.open",
             "gamma.resolution.open",
+            "gamma.snip.open",
         ]
         .into_iter()
         .map(|id| command_item(id, None, state).into())
@@ -339,6 +349,7 @@ fn build_tracked_menu_bar(state: &MenuBarViewState) -> Tracked<MenuBar> {
             "view.spectrogram_rois.compact" => Some(state.view_spectrogram_rois_compact),
             "view.spectrum.cursor_emissions" => Some(state.show_cursor_emissions),
             "view.spectrum.roi_labels" => Some(state.show_roi_labels),
+            "view.spectrum.uncertainty_band" => Some(state.show_uncertainty_band),
             "options.si_mode.toggle" => Some(state.si_mode),
             "view.spectrum.combined" => Some(!state.tabbed_spectrum_view),
             "view.spectrum.tabbed" => Some(state.tabbed_spectrum_view),
