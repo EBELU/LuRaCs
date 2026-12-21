@@ -10,6 +10,7 @@ craft-dialogs = { workspace = true }
 craft-keymap = { workspace = true, features = ["egui"] }
 craft-menu = { workspace = true }
 craft-quit = { workspace = true, features = ["ui"] }
+craft-svg = { workspace = true, features = ["tree-core", "draw"] }
 craft-theme = { workspace = true }
 craft-theme-store = { workspace = true }
 craft-ui-contract = { workspace = true }

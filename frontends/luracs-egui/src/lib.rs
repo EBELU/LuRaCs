@@ -57,6 +57,50 @@ use luracs_core::logging::LogBuffer;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt};
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
+const APP_LOGO_SVG: &[u8] = include_bytes!("../../../main_icon_green.svg");
+const APP_ICON_SIZE: u32 = 256;
+
+/// Rasterizes the embedded `LuRaCs` SVG logo into RGBA window icon data.
+fn load_app_icon() -> Option<Arc<egui::IconData>> {
+    use craft_svg::tree::draw::{resvg, tiny_skia};
+    use craft_svg::tree::usvg;
+
+    let options = usvg::Options::default();
+    let tree = match usvg::Tree::from_data(APP_LOGO_SVG, &options) {
+        Ok(tree) => tree,
+        Err(err) => {
+            tracing::warn!(%err, "Failed to parse embedded app logo SVG");
+            return None;
+        }
+    };
+
+    let mut pixmap = tiny_skia::Pixmap::new(APP_ICON_SIZE, APP_ICON_SIZE)?;
+    let size = tree.size();
+    let sx = APP_ICON_SIZE as f32 / size.width();
+    let sy = APP_ICON_SIZE as f32 / size.height();
+    let scale = sx.min(sy);
+    let tx = (APP_ICON_SIZE as f32 - size.width() * scale) * 0.5;
+    let ty = (APP_ICON_SIZE as f32 - size.height() * scale) * 0.5;
+    let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    // `tiny_skia` renders premultiplied RGBA; convert to straight sRGBA for `egui::IconData`.
+    let rgba: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|px| {
+            egui::Color32::from_rgba_premultiplied(px.red(), px.green(), px.blue(), px.alpha())
+                .to_srgba_unmultiplied()
+        })
+        .collect();
+
+    Some(Arc::new(egui::IconData {
+        rgba,
+        width: APP_ICON_SIZE,
+        height: APP_ICON_SIZE,
+    }))
+}
+
 /// Opens a native `eframe`/wgpu window and runs the desktop GUI until closed.
 ///
 /// # Errors
@@ -91,14 +135,15 @@ pub fn run_gui(
         craft_window::desktop::Backend::from_env(),
         craft_window::policy::TitleBarPref::System,
     );
-    let viewport = craft_window::policy::apply(
-        egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 600.0])
-            .with_app_id("luracs"),
-        &window_decision.frame,
-    );
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([800.0, 600.0])
+        .with_app_id("luracs");
+    if let Some(icon) = load_app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    let viewport = craft_window::policy::apply(viewport, &window_decision.frame);
 
     let options = eframe::NativeOptions {
         // rsplot needs wgpu for its paint callback. Set explicitly so that
@@ -137,4 +182,24 @@ pub fn run_gui(
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_logo_svg_rasterizes_to_icon_data() {
+        let icon = load_app_icon().expect("embedded main_icon_green.svg should rasterize");
+        assert_eq!(icon.width, APP_ICON_SIZE);
+        assert_eq!(icon.height, APP_ICON_SIZE);
+        assert_eq!(
+            icon.rgba.len(),
+            (APP_ICON_SIZE as usize) * (APP_ICON_SIZE as usize) * 4
+        );
+        // Verify non-transparent content is rendered (center of icon is opaque dark fill)
+        let center_offset =
+            (((APP_ICON_SIZE / 2) * APP_ICON_SIZE + (APP_ICON_SIZE / 2)) as usize) * 4;
+        assert_eq!(icon.rgba[center_offset + 3], 255);
+    }
 }

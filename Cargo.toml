@@ -107,6 +107,7 @@ craft-naming = { git = "https://github.com/elongatedsquid/craft-libs.git", branc
 craft-platform = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-quit = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-settings = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+craft-svg = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-theme = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-theme-store = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-ui-contract = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
