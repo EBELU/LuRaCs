@@ -157,7 +157,7 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
         let pad_x = tokens.size.pad_sm.round().clamp(0.0, 127.0) as i8;
         let pad_y = (tokens.size.pad_sm * 0.5).round().clamp(1.0, 127.0) as i8;
         let margin = match *tab {
-            PanelId::Map => egui::Margin::ZERO,
+            PanelId::Map | PanelId::Console => egui::Margin::ZERO,
             PanelId::SpectrumInfo
             | PanelId::Detectors
             | PanelId::SpectrumRois

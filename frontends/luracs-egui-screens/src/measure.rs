@@ -731,16 +731,19 @@ impl MeasureScreen {
                 let control_cr = egui::CornerRadius::same(
                     tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8,
                 );
+                let pad = tokens.size.pad_sm.round().clamp(0.0, 127.0);
                 egui::Frame::NONE
+                    .fill(tokens.colors.surface.field)
                     .stroke(egui::Stroke::new(
                         tokens.shape.stroke_width,
                         tokens.colors.line.border,
                     ))
                     .corner_radius(control_cr)
-                    .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                    .inner_margin(egui::Margin::same(pad as i8))
                     .show(ui, |ui| {
-                        let inner_w = (avail.x - 16.0).max(40.0);
-                        let inner_h = (avail.y - 16.0).max(40.0);
+                        let inset = 2.0 * (pad + tokens.shape.stroke_width);
+                        let inner_w = (avail.x - inset).max(40.0);
+                        let inner_h = (avail.y - inset).max(40.0);
                         ui.set_min_size(egui::vec2(inner_w, inner_h));
                         egui::ScrollArea::vertical()
                             .id_salt("measure_summary_scroll")

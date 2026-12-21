@@ -94,11 +94,14 @@ impl ConsoleTab {
         let input_h = metrics.row_h + metrics.gap.y;
         let state_cell = std::cell::RefCell::new((&mut *self, &mut submitted));
 
+        let pad_x = tokens.size.pad_sm.round().clamp(0.0, 127.0) as i8;
         Split::vertical("console_tab_split")
+            .gap(0.0)
             .pane(SizeSpec::Fill { min: 40.0 }, ScrollMode::None, |ui| {
                 let (tab, _) = &*state_cell.borrow();
                 egui::Frame::NONE
-                    .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
+                    .fill(tokens.colors.surface.field)
+                    .inner_margin(egui::Margin::same(pad_x))
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("console_output_scroll")
@@ -113,11 +116,13 @@ impl ConsoleTab {
             })
             .pane(SizeSpec::Fixed(input_h + 10.0), ScrollMode::None, |ui| {
                 craft_ui_widgets::display::Divider::horizontal().show(ui);
-                ui.add_space(2.0);
                 let mut enter_clicked = false;
                 let mut enter_pressed = false;
                 let mut input_id: Option<egui::Id> = None;
 
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(pad_x, 3))
+                    .show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if Button::new("Enter")
                         .variant(Variant::PRIMARY)
@@ -183,6 +188,7 @@ impl ConsoleTab {
                     enter_pressed = edit.submitted
                         || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 });
+                    });
 
                 let (tab, submitted_ref) = &mut *state_cell.borrow_mut();
                 if (enter_clicked || enter_pressed) && !tab.input.trim().is_empty() {
