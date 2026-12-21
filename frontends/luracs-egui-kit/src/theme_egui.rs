@@ -17,7 +17,7 @@ use craft_theme::{
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
 use craft_ui_panels::docking::IconGroupSeparator;
-use craft_ui_widgets::buttons::{ActiveLook, TextToggleLook};
+use craft_ui_widgets::buttons::{ActiveLook, OutlineButtonFill, TextToggleLook};
 use craft_ui_widgets::choice::SegmentedLook;
 use craft_ui_widgets::tabs::{DocumentTabLook, TabTitleWidth};
 use craft_ui_widgets::text::NumberKeys;
@@ -823,6 +823,7 @@ fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> Roo
     root.values.set(TabTitleWidth::Regular);
     root.values.set(IconGroupSeparator::Rule);
     root.values.set(TextToggleLook::new(ActiveLook::Solid));
+    root.values.set(OutlineButtonFill::Control);
     root.values.set(SegmentedLook::Framed);
     root
 }
