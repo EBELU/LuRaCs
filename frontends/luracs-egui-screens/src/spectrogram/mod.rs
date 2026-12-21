@@ -128,6 +128,8 @@ pub struct SpectrogramScreen {
     pub show_break_lines: bool,
     /// Whether Y-axis timestamp labels include the calendar date (`%m-%d`).
     pub show_date_on_y: bool,
+    /// Whether each energy channel in the waterfall is z-scored across the time axis.
+    pub z_score_in_time: bool,
     /// Reversed-row index range (`0` = newest) selected by the time selector.
     pub selector_range: (f64, f64),
 
@@ -159,6 +161,7 @@ pub struct SpectrogramScreen {
     // Waterfall image & marker cache (rebuilt only when data, padding, LUT, or toggles change).
     last_image_key: Option<usize>,
     last_padded_rows: Option<usize>,
+    last_z_score_in_time: bool,
     last_waterfall_area: Option<egui::Vec2>,
     last_bar_zoom_key: Option<(String, usize)>,
     last_zoom_spectrogram: Option<String>,
@@ -266,6 +269,7 @@ impl SpectrogramScreen {
             &mut self.lut_auto,
             &mut self.lut_initialized,
             samples,
+            0.0,
             max_val,
         )
     }
@@ -384,6 +388,7 @@ impl SpectrogramScreen {
             time_selector_enabled: false,
             show_break_lines: true,
             show_date_on_y: false,
+            z_score_in_time: false,
             selector_range: (1.0, 9.0),
             start_dialog: None,
             export_dialog: None,
@@ -400,6 +405,7 @@ impl SpectrogramScreen {
             last_bar_heights: Vec::new(),
             last_image_key: None,
             last_padded_rows: None,
+            last_z_score_in_time: false,
             last_waterfall_area: None,
             last_bar_zoom_key: None,
             last_zoom_spectrogram: None,
@@ -779,6 +785,9 @@ impl SpectrogramScreen {
                         |ui, _| {
                             Checkbox::new(Bind::bound(&mut self.pause_visual))
                                 .label("Pause Visual Updates")
+                                .show(ui);
+                            Checkbox::new(Bind::bound(&mut self.z_score_in_time))
+                                .label("Z-Score in Time")
                                 .show(ui);
                             if Checkbox::new(Bind::bound(&mut self.time_selector_enabled))
                                 .label("Time Selector")

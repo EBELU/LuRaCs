@@ -15,7 +15,7 @@ use luracs_core::spectrogram::WrappedSpectrogramData;
 
 use super::helpers::{
     apply_lut_data, energy_axis, energy_x_extent, format_y_timestamp, padded_waterfall_rows,
-    square_pixel_y_limits,
+    square_pixel_y_limits, z_score_waterfall_in_time,
 };
 use super::{SgRoiPlot, SpectrogramScreen};
 
@@ -226,14 +226,21 @@ impl SpectrogramScreen {
         let current_key = Arc::as_ptr(p) as usize;
         let data_changed = self.last_image_key != Some(current_key);
         let pad_changed = self.last_padded_rows != Some(padded_rows);
+        let z_score_changed = self.last_z_score_in_time != self.z_score_in_time;
         let is_new_spec = self.last_zoom_spectrogram.as_deref() != Some(name.as_str());
-        if (!self.pause_visual || is_new_spec || pad_changed)
-            && (data_changed || pad_changed || self.lut_dirty)
+        if z_score_changed {
+            // Re-fit LUT bounds and levels to the new value domain (z-score vs raw counts).
+            self.lut_initialized = false;
+            self.lut_dirty = true;
+        }
+        if (!self.pause_visual || is_new_spec || pad_changed || z_score_changed)
+            && (data_changed || pad_changed || z_score_changed || self.lut_dirty)
         {
             plot.set_auto_reset_zoom(false);
             plot.clear_images();
 
             let mut data = vec![0.0f32; padded_rows * channels];
+            let mut min_val = 0.0f32;
             let mut max_val = 0.0f32;
 
             for (r, spec) in p.spectrogram.iter().enumerate().take(n_rows) {
@@ -247,7 +254,13 @@ impl SpectrogramScreen {
                 }
             }
 
-            if data_changed {
+            if self.z_score_in_time {
+                let (z_min, z_max) = z_score_waterfall_in_time(&mut data, pad_rows, n_rows, channels);
+                min_val = z_min;
+                max_val = z_max;
+            }
+
+            if data_changed || z_score_changed {
                 let real_data = &data[pad_rows * channels..];
                 let stride = (real_data.len() / 8192).max(1);
                 let samples: Vec<f64> = real_data
@@ -260,6 +273,7 @@ impl SpectrogramScreen {
                     &mut self.lut_auto,
                     &mut self.lut_initialized,
                     &samples,
+                    min_val,
                     max_val,
                 ) {
                     ui.ctx().request_repaint();
@@ -294,6 +308,7 @@ impl SpectrogramScreen {
 
             self.last_image_key = Some(current_key);
             self.last_padded_rows = Some(padded_rows);
+            self.last_z_score_in_time = self.z_score_in_time;
             self.lut_dirty = false;
         }
 

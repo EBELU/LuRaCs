@@ -754,3 +754,51 @@ fn test_spectrogram_sidebar_controls_never_elide_or_clip_under_pill_themes_and_n
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn z_score_in_time_standardizes_each_channel_across_time() {
+    // 1 padded bottom row + 3 real time rows, 3 energy channels:
+    // ch 0: [10, 20, 30] -> mean=20, std=sqrt(200/3) ≈ 8.1649658 -> z ≈ [-1.22474, 0.0, +1.22474]
+    // ch 1: [5, 5, 5]    -> constant across time -> z = [0, 0, 0]
+    // ch 2: [0, 0, 12]   -> mean=4, std=sqrt(32) ≈ 5.656854 -> z ≈ [-0.70711, -0.70711, +1.41421]
+    let pad_rows = 1;
+    let n_rows = 3;
+    let channels = 3;
+    let mut data = vec![
+        99.0f32, 99.0, 99.0, // pad row 0 (must remain untouched)
+        10.0, 5.0, 0.0, // real row 0
+        20.0, 5.0, 0.0, // real row 1
+        30.0, 5.0, 12.0, // real row 2
+    ];
+
+    let (z_min, z_max) = helpers::z_score_waterfall_in_time(&mut data, pad_rows, n_rows, channels);
+
+    // Padded row untouched
+    assert_eq!(&data[0..3], &[99.0, 99.0, 99.0]);
+
+    // Channel 0
+    let z0 = (10.0f64 - 20.0) / (200.0f64 / 3.0).sqrt();
+    assert!((f64::from(data[3]) - z0).abs() < 1e-5);
+    assert!(data[6].abs() < 1e-6);
+    assert!((f64::from(data[9]) - (-z0)).abs() < 1e-5);
+
+    // Channel 1 (zero variance -> 0.0, no NaN)
+    assert_eq!(data[4], 0.0);
+    assert_eq!(data[7], 0.0);
+    assert_eq!(data[10], 0.0);
+
+    // Channel 2 (transient spike in row 2)
+    let std2 = (32.0f64).sqrt();
+    assert!((f64::from(data[5]) - (-4.0 / std2)).abs() < 1e-5);
+    assert!((f64::from(data[8]) - (-4.0 / std2)).abs() < 1e-5);
+    assert!((f64::from(data[11]) - (8.0 / std2)).abs() < 1e-5);
+
+    assert!((f64::from(z_min) - z0).abs() < 1e-5);
+    assert!((f64::from(z_max) - (8.0 / std2)).abs() < 1e-5);
+
+    // Single-row edge case produces 0.0 with no NaN
+    let mut single = vec![42.0f32, 7.0];
+    let (s_min, s_max) = helpers::z_score_waterfall_in_time(&mut single, 0, 1, 2);
+    assert_eq!(single, vec![0.0, 0.0]);
+    assert_eq!((s_min, s_max), (0.0, 0.0));
+}

@@ -600,6 +600,9 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
             Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.show_date_on_y))
                 .label("Show Date on Y")
                 .show(ui);
+            Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.z_score_in_time))
+                .label("Z-Score in Time")
+                .show(ui);
             Checkbox::new(Bind::bound(&mut ctx.spectrogram_screen.pause_visual))
                 .label("Pause Visual Updates")
                 .show(ui);

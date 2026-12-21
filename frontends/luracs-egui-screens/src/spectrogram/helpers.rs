@@ -24,11 +24,21 @@ pub(super) fn apply_lut_data(
     lut_auto: &mut bool,
     lut_initialized: &mut bool,
     samples: &[f64],
+    min_val: f32,
     max_val: f32,
 ) -> bool {
     lut_state.set_data(samples, 48, false);
-    let vmax = f64::from(max_val).max(1.0);
-    lut_state.set_level_bounds(Some((0.0, vmax)));
+    let vmin = if min_val.is_finite() {
+        f64::from(min_val)
+    } else {
+        0.0
+    };
+    let vmax = if max_val.is_finite() {
+        f64::from(max_val).max(vmin + 1.0)
+    } else {
+        vmin + 1.0
+    };
+    lut_state.set_level_bounds(Some((vmin, vmax)));
     if !*lut_initialized {
         *lut_auto = true;
         lut_state.auto_level();
@@ -40,6 +50,95 @@ pub(super) fn apply_lut_data(
         lut_state.auto_level();
     }
     false
+}
+
+/// Standardizes each energy channel independently across the time axis (`pad_rows..pad_rows + n_rows`)
+/// in-place: `z[t, c] = (x[t, c] - mean_c) / std_c`.
+///
+/// Channels with fewer than 2 rows or zero variance across time are set to `0.0`.
+/// Returns `(min_val, max_val)` across the standardized real rows.
+pub(super) fn z_score_waterfall_in_time(
+    data: &mut [f32],
+    pad_rows: usize,
+    n_rows: usize,
+    channels: usize,
+) -> (f32, f32) {
+    if n_rows == 0 || channels == 0 {
+        return (0.0, 0.0);
+    }
+    if n_rows < 2 {
+        let start = pad_rows * channels;
+        let end = (pad_rows + n_rows) * channels;
+        if end <= data.len() {
+            data[start..end].fill(0.0);
+        }
+        return (0.0, 0.0);
+    }
+
+    let n = n_rows as f64;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+
+    for c in 0..channels {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for r in 0..n_rows {
+            let v = f64::from(data[(pad_rows + r) * channels + c]);
+            if v.is_finite() {
+                sum += v;
+                count += 1;
+            }
+        }
+        if count < 2 {
+            for r in 0..n_rows {
+                data[(pad_rows + r) * channels + c] = 0.0;
+            }
+            min_z = min_z.min(0.0);
+            max_z = max_z.max(0.0);
+            continue;
+        }
+        let mean = sum / (count as f64);
+        let mut sq_sum = 0.0f64;
+        for r in 0..n_rows {
+            let v = f64::from(data[(pad_rows + r) * channels + c]);
+            if v.is_finite() {
+                let d = v - mean;
+                sq_sum += d * d;
+            }
+        }
+        let std_dev = (sq_sum / (count as f64).min(n)).sqrt();
+        if !std_dev.is_finite() || std_dev <= 0.0 {
+            for r in 0..n_rows {
+                data[(pad_rows + r) * channels + c] = 0.0;
+            }
+            min_z = min_z.min(0.0);
+            max_z = max_z.max(0.0);
+            continue;
+        }
+        let inv_std = 1.0 / std_dev;
+        for r in 0..n_rows {
+            let idx = (pad_rows + r) * channels + c;
+            let v = f64::from(data[idx]);
+            let z = if v.is_finite() {
+                ((v - mean) * inv_std) as f32
+            } else {
+                0.0
+            };
+            data[idx] = z;
+            if z < min_z {
+                min_z = z;
+            }
+            if z > max_z {
+                max_z = z;
+            }
+        }
+    }
+
+    if !min_z.is_finite() || !max_z.is_finite() {
+        (0.0, 0.0)
+    } else {
+        (min_z, max_z)
+    }
 }
 
 /// Compute clamped `(lo, hi)` energy bounds while dragging an edge or translating an ROI.
