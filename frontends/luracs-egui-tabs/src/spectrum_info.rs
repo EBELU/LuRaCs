@@ -3,7 +3,7 @@
 
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
-use craft_theme::Variant;
+use craft_theme::{ControlSize, Variant};
 use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnAlign, ColumnEvent, ColumnSort, ColumnSpec, Props as _,
     SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
@@ -293,7 +293,7 @@ impl SpectrumInfoTab {
                     .cell(COL_INSTRUMENT, row.instrument.clone())
                     .cell_field(
                         COL_COLOR,
-                        Swatch::new(color_label, color32_to_srgba(row.color)),
+                        Swatch::new(color_label, color32_to_srgba(row.color)).size(ControlSize::Sm),
                         move |out| {
                             if out.clicked {
                                 *clicked_color_ref.borrow_mut() = Some(row_key_color.clone());

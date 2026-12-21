@@ -5,7 +5,7 @@
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, ItemSource};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::{
-    Variant,
+    ControlSize, Variant,
     variant::{Emphasis, Tone},
 };
 use craft_ui_contract::contract::{
@@ -238,7 +238,8 @@ impl PeakFeaturesWindow {
                     .cell(COL_ENERGY, energy_text)
                     .cell_field(
                         COL_COLOR,
-                        Swatch::new(format!("{} color", row.label), color32_to_srgba(row.color)),
+                        Swatch::new(format!("{} color", row.label), color32_to_srgba(row.color))
+                            .size(ControlSize::Sm),
                         move |out| {
                             if out.clicked {
                                 *clicked_ref.borrow_mut() = Some(idx);
