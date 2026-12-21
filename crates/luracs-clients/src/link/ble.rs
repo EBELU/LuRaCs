@@ -266,6 +266,31 @@ pub async fn scan_ble_peripherals(
     res
 }
 
+/// Maps a missing GATT characteristic to a recoverable [`LinkError::Disconnected`] when
+/// discovery returned zero characteristics (e.g. a mid-connect ATT channel reset in `BlueZ`),
+/// or [`LinkError::Fatal`] when services were discovered but the expected UUID is absent.
+#[cfg(any(not(target_os = "android"), test))]
+#[must_use]
+fn missing_characteristic_error(role: &str, expected: Uuid, discovered: &[Uuid]) -> LinkError {
+    if discovered.is_empty() {
+        tracing::warn!(
+            role,
+            expected = %expected,
+            "BLE peripheral returned zero GATT characteristics (transient service-discovery failure)"
+        );
+        return LinkError::Disconnected(
+            "BLE peripheral returned zero GATT characteristics".into(),
+        );
+    }
+    tracing::warn!(
+        role,
+        expected = %expected,
+        discovered_characteristics = ?discovered,
+        "BLE peripheral missing expected GATT characteristic"
+    );
+    LinkError::Fatal(format!("{role} characteristic {expected} not found"))
+}
+
 /// Select the best peripheral index from discovered `(local_name, address)` pairs:
 /// 1. Case-insensitive `target_address` match (when `Some` and non-empty),
 /// 2. Exact `local_name` match (when `target_name` is non-empty),
@@ -863,32 +888,19 @@ impl BtleplugBackend {
         );
 
         let chars = peripheral.characteristics();
+        let discovered_uuids = || -> Vec<Uuid> { chars.iter().map(|c| c.uuid).collect() };
         let write_char = chars
             .iter()
             .find(|c| c.uuid == write_uuid)
             .cloned()
-            .ok_or_else(|| {
-                let discovered: Vec<Uuid> = chars.iter().map(|c| c.uuid).collect();
-                tracing::warn!(
-                    expected_write = %write_uuid,
-                    discovered_characteristics = ?discovered,
-                    "BLE peripheral missing expected GATT write characteristic"
-                );
-                LinkError::Fatal(format!("write characteristic {write_uuid} not found"))
-            })?;
+            .ok_or_else(|| missing_characteristic_error("write", write_uuid, &discovered_uuids()))?;
 
         let notify_char = chars
             .iter()
             .find(|c| c.uuid == notify_uuid)
             .cloned()
             .ok_or_else(|| {
-                let discovered: Vec<Uuid> = chars.iter().map(|c| c.uuid).collect();
-                tracing::warn!(
-                    expected_notify = %notify_uuid,
-                    discovered_characteristics = ?discovered,
-                    "BLE peripheral missing expected GATT notify characteristic"
-                );
-                LinkError::Fatal(format!("notify characteristic {notify_uuid} not found"))
+                missing_characteristic_error("notify", notify_uuid, &discovered_uuids())
             })?;
 
         peripheral
@@ -1791,5 +1803,18 @@ mod tests {
             self.chunks.lock().unwrap().push(chunk.to_vec());
             Ok(())
         }
+    }
+
+    #[test]
+    fn test_missing_characteristic_error_empty_is_recoverable_nonempty_is_fatal() {
+        let expected = Uuid::from_u128(0x4953_5343_8841_43f4_a8d4_ecbe_3472_9bb3);
+        let empty_err = missing_characteristic_error("write", expected, &[]);
+        assert!(matches!(empty_err, LinkError::Disconnected(_)));
+        assert!(empty_err.is_recoverable());
+
+        let other = Uuid::from_u128(0x0000_2a00_0000_1000_8000_0080_5f9b_34fb);
+        let fatal_err = missing_characteristic_error("write", expected, &[other]);
+        assert!(matches!(fatal_err, LinkError::Fatal(_)));
+        assert!(!fatal_err.is_recoverable());
     }
 }
