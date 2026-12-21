@@ -296,10 +296,63 @@ pub fn catppuccin_latte() -> ThemeDef {
     )
 }
 
+/// Returns the built-in Classic Dark [`craft_theme::ThemeDef`] ported from the legacy
+/// Python Qt dark palette (`#28282d` charcoal surfaces with `#64a0dc` steel-blue accent).
+#[must_use]
+pub fn classic_dark() -> ThemeDef {
+    build_preset_theme(
+        names::CLASSIC_DARK,
+        "Classic Dark",
+        true,
+        &PresetPalette {
+            background: rgb(40, 40, 45),
+            surface: rgb(30, 30, 35),
+            surface_raised: rgb(55, 55, 60),
+            text: rgb(220, 220, 220),
+            text_muted: rgb(150, 150, 155),
+            accent: rgb(100, 160, 220),
+            accent_hover: rgb(122, 178, 232),
+            border: rgb(70, 70, 75),
+            error: rgb(0xef, 0x53, 0x50),
+            warning: rgb(0xf5, 0x9e, 0x0b),
+            success: rgb(0x4c, 0xaf, 0x50),
+        },
+    )
+}
+
+/// Returns the built-in Classic Light [`craft_theme::ThemeDef`] ported from the legacy
+/// Python Qt light theme (`#ffffff` white background, crisp dark ink, and `#2a82da` blue accent).
+#[must_use]
+pub fn classic_light() -> ThemeDef {
+    build_preset_theme(
+        names::CLASSIC_LIGHT,
+        "Classic Light",
+        false,
+        &PresetPalette {
+            background: rgb(255, 255, 255),
+            surface: rgb(242, 242, 242),
+            surface_raised: rgb(228, 228, 228),
+            text: rgb(17, 17, 17),
+            text_muted: rgb(85, 85, 85),
+            accent: rgb(42, 130, 218),
+            accent_hover: rgb(29, 110, 194),
+            border: rgb(200, 200, 200),
+            error: rgb(0xd3, 0x2f, 0x2f),
+            warning: rgb(0xd9, 0x77, 0x06),
+            success: rgb(0x2e, 0x7d, 0x32),
+        },
+    )
+}
+
 /// Returns `LuRaCs`'s compiled-in [`craft_theme::ThemeDef`] presets.
 #[must_use]
 pub fn luracs_builtins() -> Vec<ThemeDef> {
-    vec![catppuccin_mocha(), catppuccin_latte()]
+    vec![
+        catppuccin_mocha(),
+        catppuccin_latte(),
+        classic_dark(),
+        classic_light(),
+    ]
 }
 
 impl ResolvedPlotColors {
@@ -616,6 +669,10 @@ pub mod names {
     pub const CATPPUCCIN_LATTE: &str = "catppuccin-latte";
     /// Catppuccin Mocha dark theme identifier.
     pub const CATPPUCCIN_MOCHA: &str = "catppuccin-mocha";
+    /// Classic Dark theme identifier (ported from the legacy Python Qt dark palette).
+    pub const CLASSIC_DARK: &str = "classic-dark";
+    /// Classic Light theme identifier (ported from the legacy Python Qt light theme).
+    pub const CLASSIC_LIGHT: &str = "classic-light";
     /// Craft default suite theme identifier (`"craft.artcraft"`).
     pub const CRAFT_ARTCRAFT: &str = craft_theme::SUITE_DEFAULT;
     /// Default theme identifier used when no user preference is configured.
@@ -726,5 +783,46 @@ mod tests {
         mgr.set_appearance(light_appearance);
         assert_eq!(mgr.resolved().variant_used, Mode::Light);
         assert_eq!(mgr.version(), 1);
+    }
+
+    #[test]
+    fn classic_python_light_and_dark_themes_resolve_with_wcag_aa_contrast() {
+        let dark = classic_dark();
+        let light = classic_light();
+        assert_eq!(dark.id.as_str(), names::CLASSIC_DARK);
+        assert_eq!(light.id.as_str(), names::CLASSIC_LIGHT);
+        assert_eq!(default_mode_for(&dark), Mode::Dark);
+        assert_eq!(default_mode_for(&light), Mode::Light);
+
+        let reg = ThemeRegistry::with_builtins();
+        assert!(reg.contains(names::CLASSIC_DARK));
+        assert!(reg.contains(names::CLASSIC_LIGHT));
+
+        let mut mgr = ThemeManager::in_memory(Some(names::CLASSIC_DARK));
+        assert_eq!(mgr.current_name(), names::CLASSIC_DARK);
+        assert_eq!(mgr.resolved().variant_used, Mode::Dark);
+        let dark_c = &mgr.resolved().tokens.color;
+        let dark_ratio =
+            craft_theme::contrast::contrast_ratio(dark_c.text.normal, dark_c.surface.panel);
+        assert!(
+            dark_ratio >= 4.5,
+            "Classic Dark text/panel contrast must meet WCAG AA (>= 4.5), got {dark_ratio:.2}"
+        );
+        assert_eq!(mgr.resolved_plot_colors().background, Color::from_rgb(40, 40, 45));
+
+        mgr.set_theme_by_name(names::CLASSIC_LIGHT).unwrap();
+        assert_eq!(mgr.current_name(), names::CLASSIC_LIGHT);
+        assert_eq!(mgr.resolved().variant_used, Mode::Light);
+        let light_c = &mgr.resolved().tokens.color;
+        let light_ratio =
+            craft_theme::contrast::contrast_ratio(light_c.text.normal, light_c.surface.panel);
+        assert!(
+            light_ratio >= 4.5,
+            "Classic Light text/panel contrast must meet WCAG AA (>= 4.5), got {light_ratio:.2}"
+        );
+        assert_eq!(
+            mgr.resolved_plot_colors().background,
+            Color::from_rgb(255, 255, 255)
+        );
     }
 }
