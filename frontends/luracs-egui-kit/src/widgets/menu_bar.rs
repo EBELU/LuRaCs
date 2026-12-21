@@ -417,7 +417,6 @@ pub fn draw_menu_items(ui: &mut egui::Ui, state: &MenuBarViewState) -> Vec<MenuA
             MenuBarUi::new(&bar_guard)
                 .keyboard(keyboard_enabled)
                 .icons(false)
-                .compact(true)
                 .show(ui);
         });
     }
