@@ -288,7 +288,7 @@ impl DetectorsTab {
                     .cell(COL_CONNECTION, format!("{:?}", dev.connection_type))
                     .cell_field(
                         COL_ACTIONS,
-                        Button::new("...").variant(Variant::GHOST),
+                        Button::new("...").variant(Variant::SECONDARY),
                         move |resp| {
                             if resp.clicked() {
                                 *clicked_menu_ref.borrow_mut() = Some(dev_name_for_menu.clone());

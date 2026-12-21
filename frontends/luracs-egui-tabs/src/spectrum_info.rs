@@ -291,7 +291,7 @@ impl SpectrumInfoTab {
                     )
                     .cell_field(
                         COL_ACTIONS,
-                        Button::new("...").variant(Variant::GHOST),
+                        Button::new("...").variant(Variant::SECONDARY),
                         move |resp| {
                             if resp.clicked() {
                                 *clicked_menu_ref.borrow_mut() = Some(row_key_menu.clone());
