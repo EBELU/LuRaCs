@@ -480,13 +480,17 @@ fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
                 kind,
                 use_gps,
             } => {
-                let (device_kind, effective_gps) = match kind {
-                    CliNetworkDeviceKind::DetectiveX => (DeviceKind::DetectiveX, use_gps),
-                    CliNetworkDeviceKind::Identifinder => (DeviceKind::Identifinder400, false),
-                    CliNetworkDeviceKind::DigiBaseE => (DeviceKind::DigiBase, false),
+                let (device_kind, default_port, effective_gps) = match kind {
+                    CliNetworkDeviceKind::DetectiveX => (DeviceKind::DetectiveX, 80, use_gps),
+                    CliNetworkDeviceKind::Identifinder => (DeviceKind::Identifinder400, 80, false),
+                    CliNetworkDeviceKind::DigiBaseE => (
+                        DeviceKind::DigiBase,
+                        luracs_clients::devices::digibase::DEFAULT_ETHERNET_PORT,
+                        false,
+                    ),
                 };
                 out.commands.push(AppCommand::ConnectDevice {
-                    address: DeviceAddress::from_network_str(&addr),
+                    address: DeviceAddress::from_network_str_with_default_port(&addr, default_port),
                     kind: device_kind,
                     connection: ConnectionType::Network,
                     use_gps: effective_gps,

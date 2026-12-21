@@ -213,7 +213,7 @@ pub fn resolve_connection_command(
                 tracing::info!(%address, "Network GPS requested for {device_kind}");
             }
             (
-                DeviceAddress::from_network_str(&address),
+                DeviceAddress::from_network_str_with_default_port(&address, kind.default_port()),
                 device_kind,
                 ConnectionType::Network,
                 effective_use_gps,
@@ -288,6 +288,15 @@ impl NetworkDeviceKind {
             Self::DetectiveX => "Detective X",
             Self::Identifinder400 => "IdentiFINDER R400",
             Self::DigiBaseE => "digiBase-E",
+        }
+    }
+
+    /// Returns the default TCP port used when the user enters a bare IP or hostname.
+    #[must_use]
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::DetectiveX | Self::Identifinder400 => 80,
+            Self::DigiBaseE => luracs_clients::devices::digibase::DEFAULT_ETHERNET_PORT,
         }
     }
 
@@ -636,7 +645,29 @@ mod tests {
             } if s == "DX-42"
         ));
 
-        // Network digiBase-E maps to DeviceKind::DigiBase and forces use_gps = false
+        // Bare IP/hostname digiBase-E defaults to TCP port 41598 (not HTTP port 80)
+        assert_eq!(NetworkDeviceKind::DigiBaseE.default_port(), 41_598);
+        let dbe_bare_cmd = resolve_connection_command(
+            &core,
+            ConnectionCommand::Network {
+                address: "192.168.1.42".into(),
+                kind: NetworkDeviceKind::DigiBaseE,
+                use_gps: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            dbe_bare_cmd,
+            AppCommand::ConnectDevice {
+                address: DeviceAddress::Network { ref host, port: 41_598 },
+                kind: DeviceKind::DigiBase,
+                connection: ConnectionType::Network,
+                use_gps: false,
+            } if host == "192.168.1.42"
+        ));
+
+        // Explicit host:port digiBase-E preserves the explicit port and forces use_gps = false
         assert!(!NetworkDeviceKind::DigiBaseE.supports_gps());
         assert!(NetworkDeviceKind::DetectiveX.supports_gps());
         let dbe_cmd = resolve_connection_command(

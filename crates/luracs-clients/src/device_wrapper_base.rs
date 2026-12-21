@@ -288,12 +288,20 @@ impl DeviceAddress {
 
     /// Parses an IPv4/IPv6, `NET:host:port`, `host:port`, `[ipv6]:port`, or `http(s)://host:port/path`
     /// string into [`DeviceAddress::Network`], defaulting to port `443` for `https://` and `80` otherwise.
+    #[must_use]
     pub fn from_network_str(address: &str) -> Self {
+        Self::from_network_str_with_default_port(address, 80)
+    }
+
+    /// Parses an IPv4/IPv6, `NET:host:port`, `host:port`, `[ipv6]:port`, or `http(s)://host:port/path`
+    /// string into [`DeviceAddress::Network`], using `default_port` when no explicit port or
+    /// `https://` scheme is specified.
+    #[must_use]
+    pub fn from_network_str_with_default_port(address: &str, mut default_port: u16) -> Self {
         let mut s = address.trim();
         if s.len() >= 4 && s[..4].eq_ignore_ascii_case("net:") {
             s = &s[4..];
         }
-        let mut default_port = 80u16;
         if s.len() >= 8 && s[..8].eq_ignore_ascii_case("https://") {
             s = &s[8..];
             default_port = 443;
