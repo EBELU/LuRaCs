@@ -15,8 +15,8 @@ use super::protocol::{self, DEFAULT_CHANNELS, SignalRPayload, endpoints};
 use crate::device_wrapper_base::{
     ConnectionType, WrappedRealTimePackage, WrappedSpectrumPackage, WrappedStatusPackage,
 };
-use crate::devices::detective_x::HttpLink;
 use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, compute_dead_time_pct};
+use crate::link::http::HttpLink;
 use crate::link::{LinkError, ReconnectPolicy};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);

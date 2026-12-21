@@ -1,8 +1,8 @@
-//! [`DeviceDriver`] and [`HttpLink`] implementation for the ORTEC Detective X REST API (`/remote/v1/...`).
+//! [`DeviceDriver`] implementation for the ORTEC Detective X REST API (`/remote/v1/...`).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use ndarray::Array1;
@@ -16,8 +16,8 @@ use crate::device_wrapper_base::{
 };
 use crate::driver::{DeviceDriver, DeviceError, DeviceInfo, compute_dead_time_pct};
 use crate::gps::GpsData;
-use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
-use crate::runner::CancelToken;
+use crate::link::http::HttpLink;
+use crate::link::{LinkError, ReconnectPolicy};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const DETECTIVE_X_CHANNELS: usize = 1 << 14;
@@ -31,18 +31,6 @@ pub struct DetectiveXDriver {
     calib_coeff: Mutex<Option<Vec<f64>>>,
     latest_gps: Mutex<Option<GpsData>>,
     latest_dead_time: Mutex<f64>,
-}
-
-/// [`DeviceLink`] adapter for `reqwest`-backed network instruments supervised by [`DeviceRunner`](crate::runner::DeviceRunner).
-pub struct HttpLink {
-    name: String,
-    base_url: String,
-    probe_url: String,
-    client: reqwest::Client,
-    status: RwLock<LinkStatus>,
-    closed: AtomicBool,
-    close_token: CancelToken,
-    policy: ReconnectPolicy,
 }
 
 impl DetectiveXDriver {
@@ -370,238 +358,5 @@ impl DeviceDriver for DetectiveXDriver {
 
     async fn stop_acquisition(&self) -> Result<(), DeviceError> {
         self.put(endpoints::ACQ_STOP).await
-    }
-}
-
-impl HttpLink {
-    /// Returns the base URL configured on this HTTP link.
-    #[must_use]
-    pub fn base_url(&self) -> &str {
-        &self.base_url
-    }
-
-    /// Returns the underlying `reqwest::Client` shared by HTTP drivers.
-    #[must_use]
-    pub const fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-
-    /// Cancellation token tripped when [`DeviceLink::close`] is called.
-    #[must_use]
-    pub(crate) const fn close_token(&self) -> &CancelToken {
-        &self.close_token
-    }
-
-    fn map_probe_error(url: &str, err: &reqwest::Error) -> LinkError {
-        if err.is_timeout() {
-            LinkError::Timeout(DEFAULT_TIMEOUT)
-        } else if err.is_connect() {
-            LinkError::Disconnected(format!("HTTP probe to {url} failed: {err}"))
-        } else if let Some(status) = err.status() {
-            if matches!(status.as_u16(), 429 | 500..=504) {
-                LinkError::Transient(format!("HTTP probe to {url} returned {status}"))
-            } else {
-                LinkError::Fatal(format!("HTTP probe to {url} returned {status}"))
-            }
-        } else {
-            LinkError::Transient(format!("HTTP probe to {url} failed: {err}"))
-        }
-    }
-
-    /// Constructs an [`HttpLink`] with [`ReconnectPolicy::network_default`] and the root probe path.
-    ///
-    /// # Panics
-    ///
-    /// Panics if building the default `reqwest::Client` fails.
-    #[must_use]
-    pub fn new(base_url: &str) -> Self {
-        Self::new_with_probe(base_url, "", ReconnectPolicy::network_default())
-            .expect("failed to build default reqwest HTTP client")
-    }
-
-    /// Constructs an [`HttpLink`] with an explicit health probe path and [`ReconnectPolicy`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DeviceError::Link`] if building the `reqwest::Client` fails.
-    pub fn new_with_probe(
-        base_url: &str,
-        probe_path: &str,
-        policy: ReconnectPolicy,
-    ) -> Result<Self, DeviceError> {
-        drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
-        let trimmed = base_url.trim_end_matches('/').to_string();
-        let normalized_probe = if probe_path.is_empty() || probe_path.starts_with('/') {
-            probe_path.to_string()
-        } else {
-            format!("/{probe_path}")
-        };
-        let probe_url = format!("{trimmed}{normalized_probe}");
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(DEFAULT_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                DeviceError::Link(LinkError::Fatal(format!(
-                    "failed to build HTTP client: {e}"
-                )))
-            })?;
-        Ok(Self {
-            name: format!("NET:{trimmed}"),
-            base_url: trimmed,
-            probe_url,
-            client,
-            status: RwLock::new(LinkStatus::Connected),
-            closed: AtomicBool::new(false),
-            close_token: CancelToken::new(),
-            policy,
-        })
-    }
-
-    /// Returns the full health probe URL used during [`DeviceLink::reconnect`].
-    #[must_use]
-    pub fn probe_url(&self) -> &str {
-        &self.probe_url
-    }
-
-    fn set_status(&self, new_status: LinkStatus) {
-        let mut guard = self.status.write().unwrap_or_else(|e| {
-            tracing::error!(name = %self.name, "HTTP link status lock poisoned, recovering");
-            e.into_inner()
-        });
-        *guard = new_status;
-    }
-}
-
-#[async_trait]
-impl DeviceLink for HttpLink {
-    fn address_name(&self) -> &str {
-        &self.name
-    }
-
-    async fn close(&self) -> Result<(), LinkError> {
-        self.closed.store(true, Ordering::Release);
-        self.close_token.cancel();
-        self.set_status(LinkStatus::Disconnected);
-        tracing::debug!(name = %self.name, "Closed HTTP link");
-        Ok(())
-    }
-
-    async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
-        let start_time = Instant::now();
-        let mut attempt = 0;
-
-        loop {
-            if self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled() {
-                self.set_status(LinkStatus::Disconnected);
-                return Err(LinkError::Disconnected("HTTP link closed".into()));
-            }
-            if cancel.is_cancelled() {
-                self.set_status(LinkStatus::Disconnected);
-                return Err(LinkError::Disconnected("HTTP reconnect cancelled".into()));
-            }
-
-            let elapsed = start_time.elapsed();
-            let Some(delay) = self.policy.next_attempt(attempt, elapsed) else {
-                self.set_status(LinkStatus::Disconnected);
-                return Err(LinkError::Disconnected(format!(
-                    "HTTP reconnect exhausted policy limits after {attempt} attempts ({elapsed:?})"
-                )));
-            };
-
-            self.set_status(LinkStatus::Reconnecting {
-                attempt,
-                next_retry: delay,
-            });
-            tracing::debug!(
-                url = %self.probe_url,
-                attempt,
-                delay_ms = delay.as_millis() as u64,
-                "Waiting before HTTP reconnect probe"
-            );
-
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected("HTTP reconnect cancelled".into()));
-                }
-                () = self.close_token.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected("HTTP link closed".into()));
-                }
-                () = tokio::time::sleep(delay) => {}
-            }
-
-            let probe_res = tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected("HTTP reconnect cancelled".into()));
-                }
-                () = self.close_token.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected("HTTP link closed".into()));
-                }
-                res = self.client.get(&self.probe_url).send() => res,
-            };
-
-            match probe_res.and_then(reqwest::Response::error_for_status) {
-                Ok(_) => {
-                    if self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled() {
-                        self.set_status(LinkStatus::Disconnected);
-                        return Err(LinkError::Disconnected("HTTP link closed".into()));
-                    }
-                    self.set_status(LinkStatus::Connected);
-                    tracing::info!(url = %self.probe_url, attempt, "Reconnected HTTP link");
-                    return Ok(());
-                }
-                Err(e) => {
-                    let link_err = Self::map_probe_error(&self.probe_url, &e);
-                    if link_err.is_recoverable() {
-                        tracing::debug!(
-                            url = %self.probe_url,
-                            attempt,
-                            error = %link_err,
-                            "HTTP reconnect probe failed with recoverable error"
-                        );
-                        attempt += 1;
-                        continue;
-                    }
-                    self.set_status(LinkStatus::Failed(link_err.to_string()));
-                    return Err(link_err);
-                }
-            }
-        }
-    }
-
-    fn reconnect_policy(&self) -> &ReconnectPolicy {
-        &self.policy
-    }
-
-    async fn recv(&self, _timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        if !self.closed.load(Ordering::Acquire) && self.status() == LinkStatus::Connected {
-            Ok(Vec::new())
-        } else {
-            Err(LinkError::Disconnected("HTTP link closed".into()))
-        }
-    }
-
-    async fn send(&self, _data: &[u8]) -> Result<(), LinkError> {
-        if !self.closed.load(Ordering::Acquire) && self.status() == LinkStatus::Connected {
-            Ok(())
-        } else {
-            Err(LinkError::Disconnected("HTTP link closed".into()))
-        }
-    }
-
-    fn status(&self) -> LinkStatus {
-        self.status
-            .read()
-            .unwrap_or_else(|e| {
-                tracing::error!(name = %self.name, "HTTP link status lock poisoned, recovering");
-                e.into_inner()
-            })
-            .clone()
     }
 }

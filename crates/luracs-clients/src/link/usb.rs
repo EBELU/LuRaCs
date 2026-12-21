@@ -143,6 +143,55 @@ pub fn register_usb_fd_opener(opener: UsbFdOpener) {
     drop(USB_FD_OPENER.set(opener));
 }
 
+/// Opens a raw `nusb::Device` using the platform USB FD opener (e.g. Android) when registered,
+/// falling back to native desktop `nusb` bus enumeration on non-Android targets.
+///
+/// Returns `(device, close_guard)` where `close_guard`, if present, must be dropped **after**
+/// `device` and any claimed `nusb::Interface`.
+#[cfg_attr(coverage_nightly, coverage(off))]
+pub(crate) async fn open_usb_device(
+    vendor_id: u16,
+    product_id: u16,
+    serial: Option<&str>,
+    name: &str,
+) -> Result<(Device, Option<Box<dyn std::any::Any + Send + Sync>>), LinkError> {
+    #[cfg(unix)]
+    if let Some(opener) = USB_FD_OPENER.get().cloned() {
+        let serial_owned = serial.map(str::to_owned);
+        let handle = tokio::task::spawn_blocking(move || {
+            opener(vendor_id, product_id, serial_owned.as_deref())
+        })
+        .await
+        .map_err(|e| LinkError::Fatal(format!("USB FD opener task failed: {e}")))??;
+
+        // INVARIANT: Bind `close_guard` before `Device::from_fd` so that if `from_fd` fails
+        // or an early return occurs, LIFO drop order releases `device`/`fd` before `close_guard`.
+        let close_guard = handle.close_guard;
+        let device = Device::from_fd(handle.fd).await.map_err(|e| {
+            LinkError::Fatal(format!("nusb::Device::from_fd failed for {name}: {e}"))
+        })?;
+        return Ok((device, close_guard));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let dev_info = UsbLink::find_device(vendor_id, product_id, serial).await?;
+        let device = dev_info.open().await.map_err(|e| {
+            tracing::warn!(device = %name, error = %e, "Failed to open USB device");
+            map_usb_open_error_kind(e.kind(), name, &e.to_string())
+        })?;
+        Ok((device, None))
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let _ = (vendor_id, product_id, serial, name);
+        Err(LinkError::Fatal(
+            "no USB FD opener registered; call register_usb_fd_opener at startup".into(),
+        ))
+    }
+}
+
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[async_trait]
 impl UsbBackend for NusbBackend {
@@ -154,74 +203,30 @@ impl UsbBackend for NusbBackend {
         interface_number: u8,
         name: &str,
     ) -> Result<Arc<dyn UsbInterfaceHandle>, LinkError> {
-        #[cfg(unix)]
-        if let Some(opener) = USB_FD_OPENER.get().cloned() {
-            let serial_owned = serial.map(str::to_owned);
-            let handle = tokio::task::spawn_blocking(move || {
-                opener(vendor_id, product_id, serial_owned.as_deref())
-            })
+        let opened = open_usb_device(vendor_id, product_id, serial, name).await?;
+        // INVARIANT: Bind `close_guard` before `device` so LIFO drop order releases `device`
+        // before `close_guard` if `detach_and_claim_interface` fails.
+        let close_guard = opened.1;
+        let device = opened.0;
+
+        let interface = device
+            .detach_and_claim_interface(interface_number)
             .await
-            .map_err(|e| LinkError::Fatal(format!("USB FD opener task failed: {e}")))??;
-
-            let device = Device::from_fd(handle.fd).await.map_err(|e| {
-                LinkError::Fatal(format!("nusb::Device::from_fd failed for {name}: {e}"))
+            .map_err(|e| {
+                map_usb_open_error_kind(
+                    e.kind(),
+                    name,
+                    &format!("failed to claim interface {interface_number}: {e}"),
+                )
             })?;
 
-            let interface = device
-                .detach_and_claim_interface(interface_number)
-                .await
-                .map_err(|e| {
-                    map_usb_open_error_kind(
-                        e.kind(),
-                        name,
-                        &format!("failed to claim interface {interface_number}: {e}"),
-                    )
-                })?;
-
-            return Ok(Arc::new(NusbInterfaceHandle {
-                in_ep: AsyncMutex::new(None),
-                out_ep: AsyncMutex::new(None),
-                interface,
-                _device: device,
-                _close_guard: handle.close_guard,
-            }));
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            let dev_info = UsbLink::find_device(vendor_id, product_id, serial).await?;
-            let device = dev_info.open().await.map_err(|e| {
-                tracing::warn!(device = %name, error = %e, "Failed to open USB device");
-                map_usb_open_error_kind(e.kind(), name, &e.to_string())
-            })?;
-
-            let interface = device
-                .detach_and_claim_interface(interface_number)
-                .await
-                .map_err(|e| {
-                    map_usb_open_error_kind(
-                        e.kind(),
-                        name,
-                        &format!("failed to claim interface {interface_number}: {e}"),
-                    )
-                })?;
-
-            Ok(Arc::new(NusbInterfaceHandle {
-                in_ep: AsyncMutex::new(None),
-                out_ep: AsyncMutex::new(None),
-                interface,
-                _device: device,
-                _close_guard: None,
-            }))
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            let _ = (vendor_id, product_id, serial, interface_number, name);
-            Err(LinkError::Fatal(
-                "no USB FD opener registered; call register_usb_fd_opener at startup".into(),
-            ))
-        }
+        Ok(Arc::new(NusbInterfaceHandle {
+            in_ep: AsyncMutex::new(None),
+            out_ep: AsyncMutex::new(None),
+            interface,
+            _device: device,
+            _close_guard: close_guard,
+        }))
     }
 }
 

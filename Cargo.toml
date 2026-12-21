@@ -35,6 +35,9 @@ members = [
 exclude = [
     "frontends/luracs-mobile/src-tauri",
     "frontends/luracs-mobile/plugins/tauri-plugin-luracs-android",
+    "vendor/ortec/digidart_rs",
+    "vendor/ortec/digibase_rs",
+    "vendor/ortec/detective_x_rs",
 ]
 
 [workspace.lints.clippy]
@@ -114,6 +117,9 @@ craft-ui-widgets = { git = "https://github.com/elongatedsquid/craft-libs.git", b
 craft-window = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-xml = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
 craft-zip = { git = "https://github.com/elongatedsquid/craft-libs.git", branch = "bump/egui-0.38.1" }
+detective_x = { path = "vendor/ortec/detective_x_rs" }
+digibase = { path = "vendor/ortec/digibase_rs" }
+digidart = { path = "vendor/ortec/digidart_rs" }
 directories = "6.0.0"
 eframe = { version = "0.38.0", default-features = false }
 egui_commonmark = "0.27"
@@ -157,6 +163,7 @@ shlex = "2.0.1"
 textplots = "0.8.7"
 thiserror = "2.0.21"
 tokio = "1.54.2"
+tokio-serial = "5.5.0"
 toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"

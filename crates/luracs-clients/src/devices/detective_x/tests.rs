@@ -6,7 +6,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::protocol::{endpoints, parse_iso_duration};
-use super::{DetectiveXDriver, HttpLink, normalize_base_url};
+use super::{DetectiveXDriver, HttpLink};
 use crate::PollConfig;
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::runner::DeviceRunner;
@@ -324,73 +324,6 @@ async fn test_detective_x_status_and_gps() {
     let _ = driver.read_status().await.unwrap();
     let gps_no_fix = driver.read_gps().await.unwrap();
     assert!(!gps_no_fix.valid);
-}
-
-#[tokio::test]
-async fn test_http_link_probe_retries_503_and_respects_cancel() {
-    use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
-    use crate::runner::CancelToken;
-
-    let server = MockHttpServer::start(vec![
-        ("503 Service Unavailable", String::new()),
-        ("502 Bad Gateway", String::new()),
-        ("200 OK", "ok".to_string()),
-    ])
-    .await;
-
-    let link = HttpLink::new_with_probe(
-        &server.base_url,
-        "/remote/v1/instrumentStatus",
-        ReconnectPolicy::constant(Duration::from_millis(1)).with_max_attempts(5),
-    )
-    .unwrap();
-    link.reconnect(&CancelToken::new())
-        .await
-        .expect("502/503 should be retried as transient");
-    assert_eq!(link.status(), LinkStatus::Connected);
-
-    // 404 is treated as Fatal and not retried.
-    let srv_404 = MockHttpServer::start(vec![("404 Not Found", String::new())]).await;
-    let link_404 = HttpLink::new_with_probe(
-        &srv_404.base_url,
-        "/missing",
-        ReconnectPolicy::constant(Duration::from_millis(1)).with_max_attempts(5),
-    )
-    .unwrap();
-    let err = link_404.reconnect(&CancelToken::new()).await.unwrap_err();
-    assert!(matches!(err, LinkError::Fatal(_)));
-    assert!(matches!(link_404.status(), LinkStatus::Failed(_)));
-
-    // Cancel aborts long backoff promptly.
-    let cancel_link = HttpLink::new_with_probe(
-        &srv_404.base_url,
-        "/health",
-        ReconnectPolicy::constant(Duration::from_secs(30)).with_max_attempts(3),
-    )
-    .unwrap();
-    let cancel = CancelToken::new();
-    let cancel_clone = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        cancel_clone.cancel();
-    });
-    let res = tokio::time::timeout(Duration::from_millis(250), cancel_link.reconnect(&cancel))
-        .await
-        .expect("HTTP reconnect should abort promptly on cancel");
-    assert!(matches!(res, Err(LinkError::Disconnected(_))));
-}
-
-#[test]
-fn test_normalize_base_url() {
-    assert_eq!(normalize_base_url("192.168.1.50"), "http://192.168.1.50");
-    assert_eq!(
-        normalize_base_url("localhost:8000/"),
-        "http://localhost:8000"
-    );
-    assert_eq!(
-        normalize_base_url("http://10.0.0.42:8080/"),
-        "http://10.0.0.42:8080"
-    );
 }
 
 #[test]

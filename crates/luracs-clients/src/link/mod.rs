@@ -1,9 +1,10 @@
 //! Hardware transport abstraction ([`DeviceLink`]) and reconnection policy engine.
 //!
 //! Decouples protocol drivers from physical I/O over USB ([`UsbLink`]), BLE ([`BleLink`]),
-//! TCP ([`TcpLink`]), and in-memory test harnesses ([`MockLink`]).
+//! HTTP ([`HttpLink`]), TCP ([`TcpLink`]), and in-memory test harnesses ([`MockLink`]).
 
 pub mod ble;
+pub mod http;
 pub mod mock;
 pub mod policy;
 pub mod tcp;
@@ -17,6 +18,8 @@ use thiserror::Error;
 use crate::runner::CancelToken;
 
 pub use ble::BleLink;
+#[allow(unused_imports)]
+pub use http::{HttpLink, normalize_base_url};
 pub use mock::MockLink;
 #[allow(unused_imports)]
 pub use policy::{BackoffStrategy, ReconnectLimit, ReconnectPolicy};

@@ -7,8 +7,8 @@ mod tests;
 
 pub use driver::IdentifinderDriver;
 
-use crate::devices::detective_x::normalize_base_url;
 use crate::driver::{DeviceDriver, DeviceError};
+use crate::link::http::normalize_base_url;
 
 /// Connects to an `identiFINDER` R400 over HTTP, starts acquisition, and spawns its `SignalR` SSE stream.
 ///

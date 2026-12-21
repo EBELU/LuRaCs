@@ -5,9 +5,11 @@ pub mod protocol;
 #[cfg(test)]
 mod tests;
 
-pub use driver::{DetectiveXDriver, HttpLink};
+pub use driver::DetectiveXDriver;
 #[allow(unused_imports)]
 pub use protocol::DEFAULT_PORT;
+
+pub use crate::link::http::{HttpLink, normalize_base_url};
 
 use crate::driver::{DeviceDriver, DeviceError};
 
@@ -26,16 +28,4 @@ pub async fn connect_network(
     let driver = DetectiveXDriver::new(base_url, name, use_gps)?;
     driver.on_reconnect().await?;
     Ok(driver)
-}
-
-/// Normalizes a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
-/// or `"http://192.168.1.10:8080"`) into an `http(s)://...` base URL without a trailing slash.
-#[must_use]
-pub fn normalize_base_url(address: &str) -> String {
-    let trimmed = address.trim().trim_end_matches('/');
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else {
-        format!("http://{trimmed}")
-    }
 }

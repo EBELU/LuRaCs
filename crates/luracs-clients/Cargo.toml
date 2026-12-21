@@ -5,6 +5,9 @@ edition = "2024"
 
 [dependencies]
 async-trait = { workspace = true }
+detective_x = { workspace = true, default-features = false, features = ["usb", "http"] }
+digibase = { workspace = true, default-features = false, features = ["usb", "ethernet"] }
+digidart = { workspace = true, default-features = false, features = ["usb"] }
 jiff = { workspace = true, features = ["serde"] }
 futures-util = { workspace = true, features = ["std"] }
 ndarray = { workspace = true, features = ["serde", "rayon"] }
@@ -20,7 +23,9 @@ uuid = { workspace = true, features = ["v4", "serde"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 btleplug = "0.13.5"
+digidart = { workspace = true, default-features = false, features = ["usb", "serial"] }
 serialport = "4.10.1"
+tokio-serial = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
