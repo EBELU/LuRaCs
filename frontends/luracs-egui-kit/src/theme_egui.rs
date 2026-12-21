@@ -14,6 +14,7 @@ use craft_theme::{
     AppSizes, Appearance, Contrast, InterfaceFont, Mode, ModeChoice, Resolved, Rgba, Size,
     SizeValue, TextSize, ThemeDef,
 };
+use craft_ui_contract::contract::StripeStart;
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
 use craft_ui_panels::docking::IconGroupSeparator;
@@ -885,6 +886,7 @@ fn build_root_env(
     root.values.set(TextToggleLook::new(ActiveLook::Solid));
     root.values.set(OutlineButtonFill::Control);
     root.values.set(SegmentedLook::Framed);
+    root.values.set(StripeStart::First);
     root
 }
 
