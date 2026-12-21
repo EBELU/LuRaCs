@@ -29,7 +29,7 @@ flowchart TD
     subgraph LIVE["Live Settings Propagation"]
         UI_SET["SettingsDialog::apply / Mobile SettingsView"]
         SHARED_S["SharedSettings (Arc RwLock Settings) + SettingsApplyEffects"]
-        SYNC_POLL["Scanning intervals -> RunManager::set_poll_config() -> live DeviceRunner intervals"]
+        SYNC_POLL["Scanning intervals & scanning.ortec_rbf_dir -> RunManager::set_poll_config() & set_ortec_rbf_dir() -> live DeviceRunner intervals & ConnectOptions::fpga_dir"]
         SYNC_FONT["Theme / CraftAppearance / font_size (8..=48) -> apply_appearance -> apply_tokens_to_ctx -> UiMetrics & ViewportShell::Fixed rescale"]
         SAVE_S["AppCore::shutdown() -> persist SharedSettings + close SQLite + shutdown RunManager"]
     end

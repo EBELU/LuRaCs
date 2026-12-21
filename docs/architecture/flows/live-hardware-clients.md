@@ -1,6 +1,16 @@
 # End-to-End Flow: Live Hardware Clients (`luracs-clients` ↔ `RunManager`)
 
-Complete runtime sequence and error/reconnect state machine from UI Connect click through steady-state polling, command execution, fault recovery, and bounded shutdown.
+Complete runtime sequence and error/reconnect state machine from UI Connect click (or LAN/USB/Serial scan) through non-destructive attach, steady-state polling, command execution, fault recovery, and bounded shutdown.
+
+### ORTEC Transport & Lifecycle Highlights
+
+- **Shared USB Open Path (`link/usb.rs::open_usb_device`)**: On desktop, opens via `nusb` bus enumeration (`close_guard = None`). On Android, invokes the registered `UsbFdOpener`, duplicates the FD into `nusb::Device::from_fd`, and hands `(device, close_guard)` directly into vendored ORTEC `NusbTransport::from_device(..., close_guard)` (`digibase`, `detective_x`) or `UsbTransport::from_device(..., close_guard)` (`digidart`) so `close_guard` always drops *after* `nusb::Device` releases its interface.
+- **Lifecycle Supervision (`OrtecLifecycleLink`)**: Vendored ORTEC drivers (`digibase`, `digidart`, `detective_x`) own their physical transports internally and expose an `Arc` of `OrtecLifecycleLink` as the `DeviceLink` supervised by `DeviceRunner`, coordinating `LinkStatus`, `ReconnectPolicy`, idempotent `on_close` teardown hooks, and policy-driven `on_reconnect` loops.
+- **Non-Destructive Connect & Reconnect**: Connecting or reconnecting `digiBASE` / `digiBASE-RH` / `digiBASE-E`, `digiDART` / `digiDART-LF` (USB or RS-232), and `Detective-X` (HTTP or USB) preserves active spectra and HV state — `on_reconnect()` inspects device status and starts acquisition only if the MCA is currently idle.
+- **Transport Coverage**:
+  - **`digiBASE-E` Ethernet**: Optional UDP broadcast discovery on port `25122` (`discover_ethernet`) followed by TCP `MMCmd` session on port `41598` (default).
+  - **`digiDART` Desktop RS-232**: `ConnectionType::Serial` / `DeviceAddress::Serial` over `tokio-serial` (`digidart::SerialTransport`, default `38400` 8N1; returns `NotSupported` on Android).
+  - **`Detective-X` HTTP & USB**: Network `/remote/v1/...` REST (`detective_x::DetectiveX::connect_http`) or USB `0x003F` + 6 legacy `Detective`-family PIDs (`0x0010`, `0x001A`, `0x0022`, `0x0023`, `0x0031`, `0x003E`) via `open_usb_device` + `NusbTransport::from_device`.
 
 ---
 
@@ -13,15 +23,31 @@ sequenceDiagram
     participant RM as RunManager
     participant CD as connect_device_with_options
     participant DR as DeviceRunner (Tokio)
-    participant DRV as DeviceDriver + DeviceLink
+    participant DRV as DeviceDriver + DeviceLink / OrtecLifecycleLink
 
-    Note over UI,DRV: 1. Connection & Duplicate Guard
-    UI->>ED: AppCommand::ConnectDevice (kind, addr, use_gps)
-    ED->>RM: add_device_with_options(&mut self, ...)
+    Note over UI,DRV: 1. Optional Discovery & Connection with Duplicate Guard
+    opt Optional digiBASE-E LAN Discovery
+        UI->>CD: digibase::discover_ethernet (UDP 25122 broadcast)
+        CD-->>UI: Vec of DiscoveredDigiBaseE (IP, TCP 41598, MAC)
+    end
+    UI->>ED: AppCommand::ConnectDevice (kind, addr, conn_type, use_gps)
+    ED->>RM: add_device_with_options with ConnectOptions (use_gps, fpga_dir)
     RM->>RM: Guard addr_key in pending_adds + devices (evicts finished zombie)
     RM->>CD: spawn async connect (select! with root CancelToken)
-    CD->>DRV: Open transport (BLE addr/name/substr, USB, TCP, Arc of HttpLink)
-    CD-->>RM: (Box dyn DeviceDriver, Box dyn DeviceLink)
+    alt USB ORTEC (digiBASE / digiDART / Detective-X)
+        CD->>DRV: open_usb_device (desktop nusb or Android UsbFdOpener) -> from_device(..., close_guard)
+        opt digiBASE USB SRAM unconfigured
+            CD->>DRV: Load digiBase.rbf / digiBaseRH.rbf from fpga_dir or LURACS_ORTEC_RBF_DIR
+        end
+    else Ethernet digiBASE-E / HTTP Detective-X / HTTP identiFINDER
+        CD->>DRV: Open TCP MMCmd 41598, DetectiveX HTTP /remote/v1, or shared HttpLink
+    else Desktop RS-232 digiDART (ConnectionType::Serial)
+        CD->>DRV: Open digidart::SerialTransport via tokio-serial (38400 8N1 default)
+    else BLE / RadiaCode USB / Mock
+        CD->>DRV: Open BleLink, UsbLink, or MockLink
+    end
+    CD->>DRV: Non-destructive on_reconnect() (start only if idle, preserve active spectra)
+    CD-->>RM: ConnectedDriver (Box dyn DeviceDriver, Box dyn DeviceLink / OrtecLifecycleLink)
     RM->>UI: Emit DeviceWrapped, DeviceConnected (+ DeviceSpectrumRequested if channels > 0)
     RM->>DR: DeviceRunner::spawn_with_cancel(driver, link, poll_cfg, tx, child_cancel)
     RM->>RM: Insert DeviceEntry (latest_state = Connected), release pending_adds
@@ -29,7 +55,7 @@ sequenceDiagram
     Note over UI,DRV: 2. Steady-State Polling & Coalescing
     loop Every update_loop_delay (and spectrum_update_delay when channels > 0)
         DR->>DRV: read_realtime() / read_status() / read_spectrum() (skipped if channels == 0 or NotSupported) / read_gps()
-        DRV-->>DR: Telemetry (or Err(LinkError) if RaySID/identiFINDER stream died)
+        DRV-->>DR: Telemetry (or Err(LinkError) if stream or transport died)
         DR-->>RM: DeviceEvent (RealTimeUpdated / StatusUpdated / SpectrumUpdated)
     end
     UI->>RM: RunManager::poll(&mut self)
@@ -54,7 +80,7 @@ sequenceDiagram
     UI->>RM: RunManager::shutdown(&mut self)
     RM->>RM: root CancelToken.cancel() + cancel all tracked BLE scans
     RM->>DR: DeviceCommand::Shutdown (child_cancel already tripped)
-    DR->>DRV: cleanup(): stop_acquisition() (2s cap) + link.close()
+    DR->>DRV: cleanup(): stop_acquisition() (2s cap) + link.close() (runs OrtecLifecycleLink on_close & drops close_guard last)
     alt Exits within 5s timeout
         DR-->>RM: DeviceStateUpdated(Stopped)
     else Stalled past 5s
@@ -89,13 +115,13 @@ stateDiagram-v2
 
     state Reconnecting {
         [*] --> LinkReconnect
-        LinkReconnect --> DriverOnReconnect: Tear down stale BLE/TCP handle then link.reconnect(&cancel) Ok
+        LinkReconnect --> DriverOnReconnect: Tear down stale BLE/TCP/HTTP/ORTEC handle then link.reconnect(&cancel) Ok
         LinkReconnect --> ReconnectExhausted: Policy exhausted (ConnectionLost) or Fatal (Error)
         DriverOnReconnect --> LinkReconnect: on_reconnect() Err & policy attempts remain (link.reconnect owns backoff)
         DriverOnReconnect --> ReconnectExhausted: on_reconnect() Err & policy exhausted
     }
 
-    Reconnecting --> Connected: link.reconnect + driver.on_reconnect Ok (emit Reconnected + Connected)
+    Reconnecting --> Connected: link.reconnect + non-destructive driver.on_reconnect Ok (emit Reconnected + Connected)
     Reconnecting --> FatalExit: ReconnectExhausted (emit PollFailed as ConnectionLost or Error)
 
     Connected --> Cleanup: Shutdown cmd / CancelToken / handle dropped / events_tx closed
@@ -104,7 +130,7 @@ stateDiagram-v2
 
     state Cleanup {
         [*] --> StopAcq: driver.stop_acquisition() (2s cap, skipped if link already Disconnected/Failed)
-        StopAcq --> CloseLink: link.close().await (also called inside panic catch_unwind)
+        StopAcq --> CloseLink: link.close().await (idempotent OrtecLifecycleLink on_close, also inside catch_unwind)
         CloseLink --> [*]
     }
 

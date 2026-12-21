@@ -16,8 +16,8 @@ flowchart TD
     end
 
     subgraph EXEC["Live Hardware & Telemetry"]
-        RM["RunManager (Tokio runtime · DeviceEntry map · DeviceInfoUpdated channel sync · root CancelToken · coalescing poll · GPS · scans)"]
-        CONN["connections.rs (ConnectionCommand -> resolve_connection_command · use_gps · BLE MAC)"]
+        RM["RunManager (Tokio runtime dropped last · DeviceEntry map · ConnectOptions::fpga_dir · Gps::open_with_handle · DeviceInfoUpdated channel sync · root CancelToken · coalescing poll · scans)"]
+        CONN["connections.rs (ConnectionCommand incl. Serial -> resolve_connection_command · UsbDeviceKind::DetectiveX · NetworkDeviceKind::DigiBaseE · SerialDeviceKind::DigiDart · use_gps · BLE MAC)"]
     end
 
     subgraph ANALYSIS["Spectroscopy & Time-Series Managers"]
@@ -37,9 +37,9 @@ flowchart TD
     end
 
     subgraph SHARED["Shared Services"]
-        SET["settings.rs (SharedSettings · unified .config/luracs paths · Category::Scanning live sync · Category::Keybindings)"]
+        SET["settings.rs (SharedSettings · unified .config/luracs paths · Category::Scanning incl. Scanning.ortec_rbf_dir live sync · Category::Keybindings)"]
         THM["theme/ (ThemeManager · ColorRotator · serde_color)"]
-        REG["command_registry.rs (Unified 67-Command CommandRegistry · AvailabilityContext · KeyChord/Keymap · shared by luracs-egui & luracs-headless)"]
+        REG["command_registry.rs (Unified 68-Command CommandRegistry incl. devices.serial.open · AvailabilityContext · KeyChord/Keymap · shared by luracs-egui & luracs-headless)"]
         LOG["logging.rs (LogBuffer ring buffer · tracing subscriber)"]
     end
 

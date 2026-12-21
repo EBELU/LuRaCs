@@ -19,14 +19,14 @@ flowchart TD
     subgraph TAURI["Tauri 2 Rust Backend (src-tauri/src/)"]
         LIB["lib.rs (setup · rustls · pmtiles-local:// URI scheme · MobileState mount · RunEvent::Exit shutdown)"]
         STATE["state.rs (MobileState: Mutex(AppCore) · 20 Hz ticker · Tier-1 binary frames · Tier-2 coalesced CoreEventBatchDto · FGS throttle)"]
-        DTO["dto.rs + frames.rs (JSON DTOs incl. Action setting wire contract · binary LE spectrum/waterfall frames)"]
+        DTO["dto.rs + frames.rs (JSON DTOs incl. Action setting & DiscoveredDigiBaseEDto · binary LE spectrum/waterfall frames)"]
         PMT["pmtiles.rs + resources.rs (offline map tiles · bundled resources)"]
-        CMDS["IPC Commands (commands/): system · devices · service · stream · spectra · spectrogram · storage"]
+        CMDS["IPC Commands (commands/): system · devices (discover_digibase_e · UsbDeviceKind::DetectiveX & NetworkDeviceKind::DigiBaseE parsing) · service · stream · spectra · spectrogram · storage"]
     end
 
     subgraph ANDROID["Android Native Bridge (src-tauri/src/android/ + Kotlin Plugin)"]
         ABLE["android/ble.rs (KotlinBleBackend -> register_ble_backend)"]
-        AUSB["android/usb.rs (UsbFdOpener + KotlinUsbCloseGuard -> register_usb_fd_opener)"]
+        AUSB["android/usb.rs (UsbFdOpener + KotlinUsbCloseGuard -> register_usb_fd_opener -> open_usb_device -> from_device(..., close_guard) / UsbLink)"]
         KT["tauri-plugin-luracs-android (Kotlin: BLE GATT · USB Host FD · Foreground Service · Android GPS · SAF · Share Sheet)"]
     end
 

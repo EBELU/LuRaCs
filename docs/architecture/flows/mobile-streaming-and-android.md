@@ -35,9 +35,10 @@ sequenceDiagram
         end
     end
 
-    Note over SV,KT: 3. Android BLE / USB Hardware I/O
+    Note over SV,KT: 3. Android BLE / USB Hardware I/O & LAN Discovery
     CORE->>KT: KotlinBleBackend (scanBleDevices · connectBleGatt · write · readBleNotification)
-    CORE->>KT: UsbFdOpener (openUsbDeviceFd to dup raw fd to Rust nusb · KotlinUsbCloseGuard on drop)
+    CORE->>KT: UsbFdOpener -> open_usb_device (openUsbDeviceFd to dup raw fd -> nusb::Device::from_fd -> from_device(..., close_guard) or UsbLink)
+    SV->>TR: discover_digibase_e (UDP LAN broadcast) -> connect_network_device (DigiBaseE / DetectiveX / Identifinder400)
 
     Note over SV,KT: 4. SAF File Import / Export / Share
     SV->>TR: Import / Export / Share command

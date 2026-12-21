@@ -25,13 +25,13 @@ flowchart TD
         SCR["frontends/luracs-egui-screens\n4 Main Screens: Spectrum · Spectrogram · Map (+2D GP Kriging & 1σ Uncertainty) · Measure\n(+walkers, egui_histogram_lut)"]
         TAB["frontends/luracs-egui-tabs\n8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors · Isotopics · Console · SystemLog\n(+luracs-headless, nucleo-matcher)"]
         TLS["frontends/luracs-egui-tools\n7 Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures · SNIP\n(+ndarray-npy)"]
-        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings · DetectorSettings (incl. Action & 2-step power_off) · Connections (usb/ble/network/serial_gps/driver_library) · Documentation · Bibliography\n(+craft-theme-editor, egui_commonmark, walkdir)"]
+        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings (ORTEC .rbf folder picker in Settings -> Scanning) · DetectorSettings (incl. Action & 2-step power_off) · Connections (usb · ble · network w/ digiBase-E 'Scan LAN' · serial_detector SerialDetectorWindow · serial_gps · driver_library) · Documentation · Bibliography\n(+craft-theme-editor, egui_commonmark, walkdir)"]
     end
 
     subgraph SHELL["frontends/luracs-egui (Top-Level Shell & Integration Tests)"]
         RUN["lib.rs (run_gui · wgpu + map renderer init · public re-exports)"]
-        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 67-Command Dispatch · Dynamic Keymap · Craft Toasts)"]
-        WB["gui/workbench/ (viewer.rs · ribbon.rs · command_palette.rs palette.exec decoupling · connections_hub.rs · inspector.rs)"]
+        APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 68-Command Dispatch · Dynamic Keymap · Craft Toasts)"]
+        WB["gui/workbench/ (viewer.rs · ribbon.rs · command_palette.rs palette.exec decoupling · connections_hub.rs 6-tab USB/BLE/Network/Serial/Serial GPS/Drivers · inspector.rs)"]
     end
 
     KIT --> CRAFT
