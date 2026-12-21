@@ -1,0 +1,143 @@
+[package]
+name = "digidart"
+version = "0.1.0"
+edition = "2024"
+description = "Async Rust driver and wire-protocol library for ORTEC digiDART and digiDART-LF MCAs"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["usb", "serial"]
+usb = ["dep:nusb"]
+serial = ["dep:tokio-serial"]
+serde = ["dep:serde"]
+ascii = []
+
+[dependencies]
+tokio = { version = "1", features = ["sync", "time", "io-util"] }
+thiserror = "2.0"
+tracing = "0.1"
+nusb = { version = "0.2", optional = true, features = ["tokio"] }
+tokio-serial = { version = "5.5", optional = true }
+serde = { version = "1.0", features = ["derive"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde_json = "1.0"
+
+[[test]]
+name = "ascii_compat"
+required-features = ["ascii"]
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+restriction = { level = "deny", priority = -1 }
+
+absolute_paths = "allow"
+as_conversions = "allow"
+big_endian_bytes = "allow"
+blanket_clippy_restriction_lints = "allow"
+definition_in_module_root = "allow"
+else_if_without_else = "allow"
+exhaustive_enums = "allow"
+exhaustive_structs = "allow"
+field_scoped_visibility_modifiers = "allow"
+float_arithmetic = "allow"
+implicit_return = "allow"
+inline_modules = "allow"
+inline_trait_bounds = "allow"
+integer_division = "allow"
+integer_division_remainder_used = "allow"
+let_underscore_untyped = "allow"
+little_endian_bytes = "allow"
+missing_docs_in_private_items = "allow"
+missing_inline_in_public_items = "allow"
+missing_trait_methods = "allow"
+mod_module_files = "allow"
+module_name_repetitions = "allow"
+multiple_inherent_impl = "allow"
+non_ascii_literal = "allow"
+partial_pub_fields = "allow"
+pattern_type_mismatch = "allow"
+pub_use = "allow"
+pub_with_shorthand = "allow"
+question_mark_used = "allow"
+rest_pattern_accessible_field = "allow"
+return_and_then = "allow"
+semicolon_outside_block = "allow"
+separated_literal_suffix = "allow"
+shadow_reuse = "allow"
+single_call_fn = "allow"
+std_instead_of_alloc = "allow"
+std_instead_of_core = "allow"
+
+cargo_common_metadata = "allow"
+implicit_hasher = "allow"
+many_single_char_names = "allow"
+multiple_crate_versions = "allow"
+option_if_let_else = "allow"
+redundant_pub_crate = "allow"
+similar_names = "allow"
+
+decimal_literal_representation = "warn"
+
+[lints.rustdoc]
+all = { level = "deny", priority = -1 }
+
+[lints.rust]
+warnings = { level = "deny", priority = -1 }
+absolute_paths_not_starting_with_crate = "deny"
+ambiguous_negative_literals = "deny"
+closure_returning_async_block = "deny"
+dead_code_pub_in_binary = "deny"
+deprecated_in_future = "deny"
+deprecated_safe_2024 = "deny"
+deref_into_dyn_supertrait = "deny"
+edition_2024_expr_fragment_specifier = "deny"
+elided_lifetimes_in_paths = "deny"
+explicit_outlives_requirements = "deny"
+ffi_unwind_calls = "deny"
+if_let_rescope = "deny"
+impl_trait_overcaptures = "deny"
+impl_trait_redundant_captures = "deny"
+keyword_idents_2018 = "deny"
+keyword_idents_2024 = "deny"
+let_underscore_drop = "deny"
+macro_use_extern_crate = "deny"
+meta_variable_misuse = "deny"
+missing_copy_implementations = "deny"
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+missing_unsafe_on_extern = "deny"
+non_ascii_idents = "deny"
+raw_borrows_via_references = "deny"
+redundant_imports = "deny"
+redundant_lifetimes = "deny"
+rust_2021_incompatible_closure_captures = "deny"
+rust_2021_incompatible_or_patterns = "deny"
+rust_2021_prefixes_incompatible_syntax = "deny"
+rust_2021_prelude_collisions = "deny"
+rust_2024_guarded_string_incompatible_syntax = "deny"
+rust_2024_incompatible_pat = "deny"
+rust_2024_prelude_collisions = "deny"
+single_use_lifetimes = "deny"
+tail_expr_drop_order = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage_nightly)'] }
+unit_bindings = "deny"
+unnameable_types = "deny"
+unreachable_pub = "deny"
+unsafe_attr_outside_unsafe = "deny"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_crate_dependencies = "deny"
+unused_extern_crates = "deny"
+unused_import_braces = "deny"
+unused_lifetimes = "deny"
+unused_macro_rules = "deny"
+unused_qualifications = "deny"
+unused_results = "allow"
+variant_size_differences = "deny"
