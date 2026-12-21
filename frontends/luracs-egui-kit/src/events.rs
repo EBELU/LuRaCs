@@ -62,6 +62,8 @@ pub enum DataLibraryTab {
 pub enum GuiAction {
     /// Opens the OS file picker to import spectra, spectrograms, or ROIs.
     OpenImportDialog,
+    /// Opens the OS file picker to import a background spectrum file for a target spectrum.
+    OpenImportBackgroundDialog(String),
     /// Focuses or opens the Data Library panel, optionally activating a specific tab.
     OpenDataLibrary(Option<DataLibraryTab>),
     /// Opens the Connections Hub on the USB tab.

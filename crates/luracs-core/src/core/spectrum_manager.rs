@@ -303,6 +303,58 @@ impl SpectrumManager {
                     tracing::warn!(spectrum = %name, "clear_background failed: {e}");
                 }
             }
+            AppCommand::RenameSpectrum {
+                current_name,
+                new_name,
+            } => {
+                let trimmed = new_name.trim();
+                if trimmed.is_empty()
+                    || trimmed == current_name
+                    || self.spectrum_registry.contains_key(trimmed)
+                {
+                    tracing::warn!(
+                        current_name = %current_name,
+                        new_name = %new_name,
+                        "rename_spectrum skipped: invalid or duplicate name"
+                    );
+                } else if let Err(e) = self.rename_spectrum(current_name, trimmed) {
+                    tracing::warn!(spectrum = %current_name, "rename_spectrum failed: {e}");
+                }
+            }
+            AppCommand::SetSpectrumRemark { name, remark } => {
+                if let Some(spec) = self.spectrum_registry.get_mut(name) {
+                    spec.remark = remark.clone();
+                    self.emit(SpectrumManagerEvent::SpectrumUpdated(name.clone()));
+                } else {
+                    tracing::warn!(spectrum = %name, "set_spectrum_remark failed: not found");
+                }
+            }
+            AppCommand::SetSpectrumBackgroundFromLoaded {
+                target_name,
+                source_name,
+            } => {
+                let fg = self
+                    .spectrum_registry
+                    .get(source_name)
+                    .and_then(|s| s.foreground.clone());
+                match fg {
+                    Some(data) => {
+                        if let Err(e) = self.set_background_spectrum(target_name, data) {
+                            tracing::warn!(
+                                target = %target_name,
+                                source = %source_name,
+                                "set_background_spectrum failed: {e}"
+                            );
+                        }
+                    }
+                    None => {
+                        tracing::warn!(
+                            source = %source_name,
+                            "set_background_spectrum skipped: source has no foreground data"
+                        );
+                    }
+                }
+            }
             AppCommand::TrackSelectedNuclide { id, show, color } => {
                 self.nuclide_library
                     .track_selected_nuclide(*id, *show, *color);

@@ -16,6 +16,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Segmented, SegmentedLayout};
 use craft_ui_widgets::display::{Badge, Divider, Shade, Text};
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 use luracs_clients::{DeviceCommand, DeviceState};
 use luracs_core::settings::SharedSettingsExt;
@@ -843,6 +844,43 @@ fn render_spectrum_inspector(
         "Uncalibrated".to_owned()
     };
 
+    let cal_coeffs = spec.calibration_coefficients.clone();
+    let spec_remark = spec.remark.clone();
+    let spec_channels = spec.channels;
+    let has_background = spec.background.is_some();
+    let current_instrument_key = spec
+        .instrument
+        .as_ref()
+        .map(|i| i.name.clone())
+        .or_else(|| spec.instrument_model.clone());
+    let loaded_bkg_candidates: Vec<String> = {
+        let mut list: Vec<String> = ctx
+            .core
+            .spectrum_manager()
+            .spectrum_registry
+            .iter()
+            .filter(|(k, s)| {
+                k.as_str() != name && s.channels == spec_channels && s.foreground.is_some()
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        list.sort();
+        list
+    };
+    let mut library_instruments = ctx
+        .core
+        .io_manager()
+        .unique_instrument_library
+        .get_instrument_names();
+    library_instruments.sort();
+    let all_spectrum_names: Vec<String> = ctx
+        .core
+        .spectrum_manager()
+        .spectrum_registry
+        .keys()
+        .cloned()
+        .collect();
+
     ui.push_id("inspector_spectrum_stack", |ui| {
         render_spectrum_display_section(ui, ctx, actions);
 
@@ -859,25 +897,199 @@ fn render_spectrum_inspector(
                     kv_row(
                         ui,
                         "Background",
-                        if spec.background.is_some() {
-                            "Loaded"
-                        } else {
-                            "None"
-                        },
+                        if has_background { "Loaded" } else { "None" },
                     );
                     kv_row(ui, "Calibration", &cal_summary);
                     kv_row(ui, "ROIs", &spec.rois.len().to_string());
                     if let Some(model) = &spec.instrument_model {
                         kv_row(ui, "Instrument", model);
                     }
-                    if !spec.remark.is_empty() {
-                        kv_row(ui, "Remark", &spec.remark);
-                    }
                 });
+
+            ui.add_space(6.0);
+            Divider::horizontal().show(ui);
+            ui.add_space(6.0);
+
+            // Inline Spectrum Name editing
+            let name_draft_id = ui.scope_id().with(("inspector_spec_name", name));
+            let mut name_draft: String = ui
+                .data(|d| d.get_temp::<String>(name_draft_id))
+                .unwrap_or_else(|| name.to_owned());
+            Text::new("Spectrum Name").shade(Shade::Muted).show(ui);
+            ui.horizontal(|ui| {
+                let name_resp = TextField::new("Spectrum Name", Bind::bound(&mut name_draft))
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+                let trimmed = name_draft.trim();
+                let can_rename = !trimmed.is_empty()
+                    && trimmed != name
+                    && !all_spectrum_names.iter().any(|k| k == trimmed);
+                let enter_commit = can_rename
+                    && name_resp.response.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if Button::new("Rename")
+                    .variant(Variant::SECONDARY)
+                    .enabled(can_rename)
+                    .show(ui)
+                    .clicked()
+                    || enter_commit
+                {
+                    let new_name = trimmed.to_owned();
+                    actions.push(GuiAction::Command(Box::new(AppCommand::RenameSpectrum {
+                        current_name: name.to_owned(),
+                        new_name: new_name.clone(),
+                    })));
+                    actions.push(GuiAction::SetSelection(SelectionContext::Spectrum(new_name)));
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(name_draft_id, name_draft));
+
+            ui.add_space(4.0);
+            // Inline Remark editing
+            let remark_draft_id = ui.scope_id().with(("inspector_spec_remark", name));
+            let remark_synced_id = ui.scope_id().with(("inspector_spec_remark_synced", name));
+            let last_synced: Option<String> = ui.data(|d| d.get_temp(remark_synced_id));
+            let mut remark_draft: String = if last_synced.as_deref() == Some(spec_remark.as_str()) {
+                ui.data(|d| d.get_temp::<String>(remark_draft_id))
+                    .unwrap_or_else(|| spec_remark.clone())
+            } else {
+                ui.data_mut(|d| d.insert_temp(remark_synced_id, spec_remark.clone()));
+                spec_remark.clone()
+            };
+            Text::new("Remark").shade(Shade::Muted).show(ui);
+            ui.horizontal(|ui| {
+                TextField::new("Remark", Bind::bound(&mut remark_draft))
+                    .placeholder("Add remark...")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+                let remark_dirty = remark_draft != spec_remark;
+                if Button::new("Save")
+                    .variant(Variant::SECONDARY)
+                    .enabled(remark_dirty)
+                    .show(ui)
+                    .clicked()
+                {
+                    actions.push(GuiAction::Command(Box::new(
+                        AppCommand::SetSpectrumRemark {
+                            name: name.to_owned(),
+                            remark: remark_draft.clone(),
+                        },
+                    )));
+                    ui.data_mut(|d| d.insert_temp(remark_synced_id, remark_draft.clone()));
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(remark_draft_id, remark_draft));
+
+            // Calibration coefficients display (a0, a1, a2, ... in ascending power order)
+            if let Some(coeffs) = &cal_coeffs
+                && !coeffs.is_empty()
+            {
+                ui.add_space(6.0);
+                Text::new("Calibration Coefficients")
+                    .shade(Shade::Muted)
+                    .show(ui);
+                egui::Grid::new("inspector_cal_coeffs")
+                    .num_columns(2)
+                    .spacing([12.0, 2.0])
+                    .show(ui, |ui| {
+                        for (power, &val) in coeffs.iter().rev().enumerate() {
+                            kv_row(ui, &format!("a{power}"), &format!("{val:.7}"));
+                        }
+                    });
+            }
+
+            // Instrument selector
+            ui.add_space(6.0);
+            Text::new("Instrument").shade(Shade::Muted).show(ui);
+            let mut selected_instr = current_instrument_key.clone();
+            let mut instr_options: Vec<(Option<String>, String)> =
+                vec![(None, "None".to_owned())];
+            for key in &library_instruments {
+                instr_options.push((Some(key.clone()), key.clone()));
+            }
+            if let Some(cur) = &current_instrument_key
+                && !library_instruments.iter().any(|k| k == cur)
+            {
+                instr_options.push((Some(cur.clone()), cur.clone()));
+            }
+            ui.horizontal_wrapped(|ui| {
+                luracs_egui_kit::widgets::CraftSelect::pairs(
+                    "inspector_spectrum_instrument",
+                    &mut selected_instr,
+                    instr_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
+                )
+                .a11y_label("Spectrum instrument")
+                .show(ui);
+                if current_instrument_key.is_some()
+                    && Button::new("Clear")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                {
+                    selected_instr = None;
+                }
+            });
+            if selected_instr != current_instrument_key {
+                actions.push(GuiAction::Command(Box::new(
+                    AppCommand::SetSpectrumInstrumentFromLibrary {
+                        spectrum_name: name.to_owned(),
+                        instrument_key: selected_instr,
+                    },
+                )));
+            }
         });
 
         Section::new("Background").show(ui, |ui, _| {
             ui.push_id("inspector_sec_bkg_continuum", |ui| {
+                // Background source assignment (Select loaded / Import file / Clear)
+                let mut picked_bkg: Option<String> = None;
+                let mut bkg_options: Vec<(Option<String>, String)> =
+                    vec![(None, "Attach loaded spectrum...".to_owned())];
+                for cand in &loaded_bkg_candidates {
+                    bkg_options.push((Some(cand.clone()), cand.clone()));
+                }
+                if !loaded_bkg_candidates.is_empty() {
+                    luracs_egui_kit::widgets::CraftSelect::pairs(
+                        "inspector_bkg_select_loaded",
+                        &mut picked_bkg,
+                        bkg_options.iter().map(|(k, l)| (k.clone(), l.as_str())),
+                    )
+                    .a11y_label("Select loaded spectrum as background")
+                    .show(ui);
+                    if let Some(source_name) = picked_bkg {
+                        actions.push(GuiAction::Command(Box::new(
+                            AppCommand::SetSpectrumBackgroundFromLoaded {
+                                target_name: name.to_owned(),
+                                source_name,
+                            },
+                        )));
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if Button::new("Import Bkg...")
+                        .variant(Variant::SECONDARY)
+                        .show(ui)
+                        .clicked()
+                    {
+                        actions.push(GuiAction::OpenImportBackgroundDialog(name.to_owned()));
+                    }
+                    if Button::new("Clear Bkg")
+                        .variant(Variant::SECONDARY)
+                        .enabled(has_background)
+                        .show(ui)
+                        .clicked()
+                    {
+                        actions.push(GuiAction::Command(Box::new(
+                            AppCommand::ClearSpectrumBackground {
+                                name: name.to_owned(),
+                            },
+                        )));
+                    }
+                });
+                ui.add_space(4.0);
+                Divider::horizontal().show(ui);
+                ui.add_space(4.0);
+
                 let plot_state = match ctx.spectrum_screen.mode {
                     PlotMode::Combined => &mut ctx.spectrum_screen.combined,
                     PlotMode::Tabbed => ctx

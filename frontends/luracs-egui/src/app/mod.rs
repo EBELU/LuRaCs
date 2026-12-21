@@ -945,6 +945,21 @@ impl Gui {
             .ask_files(ctx, dlg, MenuFileResult::ImportFiles);
     }
 
+    fn open_import_background_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        core: &AppCore,
+        target_name: String,
+    ) {
+        if self.menu_file_dialog.slot.is_pending() {
+            return;
+        }
+        let dlg = build_pick_file_dialog(&core.io_manager().importer, ImportFilter::Spectrum);
+        self.menu_file_dialog.slot.ask_file(ctx, dlg, move |path| {
+            MenuFileResult::ImportBackgroundFile { target_name, path }
+        });
+    }
+
     fn poll_menu_file_dialog(&mut self) {
         let Some(res) = self.menu_file_dialog.slot.take_ready() else {
             return;
@@ -966,6 +981,13 @@ impl Gui {
             MenuFileResult::ImportFiles(Some(paths)) => {
                 self.pending_commands
                     .push(AppCommand::ImportPaths { paths });
+            }
+            MenuFileResult::ImportBackgroundFile {
+                target_name,
+                path: Some(path),
+            } => {
+                self.pending_commands
+                    .push(AppCommand::ImportSpectrumBackgroundFile { target_name, path });
             }
             MenuFileResult::ImportSpectrogramRois(Some(path)) => {
                 if let Ok(parser) = luracs_io::XmlParser::open(&path, false) {

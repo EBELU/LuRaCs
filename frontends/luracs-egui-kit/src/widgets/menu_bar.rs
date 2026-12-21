@@ -82,6 +82,13 @@ pub enum MenuFileResult {
     ImportDrivers(Option<Vec<std::path::PathBuf>>),
     /// Selected spectrum, spectrogram, ROI, or instrument files to import (`None` if cancelled).
     ImportFiles(Option<Vec<std::path::PathBuf>>),
+    /// Selected background spectrum file to attach to `target_name` (`None` if cancelled).
+    ImportBackgroundFile {
+        /// Target spectrum name receiving the background.
+        target_name: String,
+        /// Selected file path, or `None` if cancelled.
+        path: Option<std::path::PathBuf>,
+    },
     /// Selected ROI XML file to import into the spectrogram (`None` if cancelled).
     ImportSpectrogramRois(Option<std::path::PathBuf>),
 }

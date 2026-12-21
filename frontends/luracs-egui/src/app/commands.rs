@@ -589,6 +589,9 @@ impl Gui {
         for action in actions {
             match action {
                 GuiAction::OpenImportDialog => self.open_import_dialog(ctx, core),
+                GuiAction::OpenImportBackgroundDialog(target_name) => {
+                    self.open_import_background_dialog(ctx, core, target_name);
+                }
                 GuiAction::OpenDataLibrary(None) => {
                     self.focus_or_open_panel(PanelId::DataLibrary);
                 }

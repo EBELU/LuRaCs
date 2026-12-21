@@ -820,6 +820,83 @@ impl EventDispatcher {
             AppCommand::SendDeviceCommand { name, command } => {
                 run_mgr.send_device_command(&name, command);
             }
+            AppCommand::SetSpectrumInstrumentFromLibrary {
+                spectrum_name,
+                instrument_key,
+            } => match instrument_key {
+                Some(key) => {
+                    if let Some(u) = io_mgr
+                        .unique_instrument_library
+                        .get_instrument_by_name(&key)
+                        .and_then(|i| i.as_unique())
+                        .cloned()
+                    {
+                        let model = u.model.clone();
+                        if let Err(e) = spectrum_mgr.set_spectrum_instrument(&spectrum_name, u) {
+                            tracing::warn!(spectrum = %spectrum_name, error = %e, "set_spectrum_instrument failed");
+                        } else if let Some(spec) =
+                            spectrum_mgr.spectrum_registry.get_mut(&spectrum_name)
+                        {
+                            spec.instrument_model = Some(model);
+                        }
+                    } else {
+                        tracing::warn!(instrument = %key, "Library instrument not found");
+                    }
+                }
+                None => {
+                    if let Err(e) = spectrum_mgr.clear_spectrum_instrument(&spectrum_name) {
+                        tracing::warn!(spectrum = %spectrum_name, error = %e, "clear_spectrum_instrument failed");
+                    } else if let Some(spec) =
+                        spectrum_mgr.spectrum_registry.get_mut(&spectrum_name)
+                    {
+                        spec.instrument_model = None;
+                    }
+                }
+            },
+            AppCommand::ImportSpectrumBackgroundFile { target_name, path } => {
+                if let Some(parent) = path.parent() {
+                    io_mgr.importer.set_last_opened_dir(parent.to_path_buf());
+                    settings.write_settings().paths.last_opened_dir = parent.to_path_buf();
+                }
+                let spec_lib = settings.read_settings().paths.spectrogram_library.clone();
+                let outcomes = io_mgr.importer.import_paths(
+                    std::slice::from_ref(&path),
+                    ImportFilter::Spectrum,
+                    &spec_lib,
+                );
+                let mut attached = false;
+                for outcome in outcomes {
+                    if let ImportOutcome::Spectrum(bundle) = outcome {
+                        match spectrum_mgr.import_spectrum_as_background(&target_name, bundle.into()) {
+                            Ok(()) => {
+                                io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                                    "Attached background to {target_name}"
+                                )));
+                                attached = true;
+                            }
+                            Err(e) => {
+                                io_mgr.emit(IoManagerEvent::Error {
+                                    title: "Background Import Error".into(),
+                                    message: format!(
+                                        "Failed to attach background to {target_name}: {e}"
+                                    ),
+                                });
+                                attached = true;
+                            }
+                        }
+                        break;
+                    }
+                }
+                if !attached {
+                    io_mgr.emit(IoManagerEvent::Error {
+                        title: "Background Import Error".into(),
+                        message: format!(
+                            "Could not import a spectrum from {}",
+                            path.display()
+                        ),
+                    });
+                }
+            }
             AppCommand::SaveSpectrumToLibrary { name } => {
                 let Some(mut spec) = spectrum_mgr.get_spectrum(&name).cloned() else {
                     tracing::warn!(

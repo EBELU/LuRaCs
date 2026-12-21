@@ -187,6 +187,41 @@ pub enum AppCommand {
         /// Target spectrum name.
         name: String,
     },
+    /// Renames a loaded spectrum in [`crate::SpectrumManager`].
+    RenameSpectrum {
+        /// Current spectrum name.
+        current_name: String,
+        /// New spectrum name.
+        new_name: String,
+    },
+    /// Updates a spectrum's operator remark text.
+    SetSpectrumRemark {
+        /// Target spectrum name.
+        name: String,
+        /// New remark text.
+        remark: String,
+    },
+    /// Copies a loaded spectrum's foreground as the background of `target_name`.
+    SetSpectrumBackgroundFromLoaded {
+        /// Spectrum receiving the background.
+        target_name: String,
+        /// Loaded spectrum whose foreground is attached as background.
+        source_name: String,
+    },
+    /// Imports a spectrum file from disk and attaches it as the background of `target_name`.
+    ImportSpectrumBackgroundFile {
+        /// Spectrum receiving the imported background.
+        target_name: String,
+        /// Path to the background spectrum file.
+        path: PathBuf,
+    },
+    /// Assigns a unique library instrument (or clears it when `None`) on a spectrum.
+    SetSpectrumInstrumentFromLibrary {
+        /// Target spectrum name.
+        spectrum_name: String,
+        /// Library instrument key, or `None` to clear.
+        instrument_key: Option<String>,
+    },
     /// Disconnects a named detector and optionally removes its live spectrum.
     DisconnectDevice {
         /// Connected device key in [`crate::RunManager`].
