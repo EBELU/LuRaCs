@@ -593,3 +593,261 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
         "status with uart_errors > 0 and radiation overload packet must both update driver telemetry"
     );
 }
+
+#[test]
+fn test_decode_settings_packet_0x0a_and_command_builders() {
+    use super::protocol::{
+        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail,
+        build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
+        build_ble_mode_packet, build_bool_command, build_button_function_packet,
+        build_factory_reset_settings_packet, build_led_flash_duration_packet,
+        build_noise_filter_packet, build_request_settings_packet, build_reset_dose_packet,
+        build_spectrum_auto_reset_packet, build_spectrum_detail_packet, build_test_alarm_packet,
+        build_tick_tone_packet, build_ticks_scale_packet, decode_settings_packet,
+    };
+
+    let mut pkt = vec![0u8; 33];
+    pkt[0] = 32; // expected_len = 32 (33 bytes total with length byte)
+    pkt[1] = 0x0A;
+    pkt[2] = 3; // spectrum mode
+    pkt[3] = 0x01 | (2 << 1); // ticksEnabled=true, autoReset=OnWithBeep (2)
+    pkt[4] = 10; // ticksScale = 10
+    pkt[5] = 1; // ticksLed
+    pkt[6] = 1; // ticksBuzzer
+    pkt[7] = 0; // ticksVibro
+    pkt[8] = 80; // tickLength = 80 * 50 = 4000 us
+    pkt[9] = 125; // tickFreq = 125 * 20 = 2500 Hz
+    pkt[10] = 0b1011_0101; // alarm1: en=1,led=0,snd=1,vib=0; alarm2: en=1,led=1,snd=0,vib=1
+    pkt[11] = 3; // 600 ch
+    pkt[15] = 3; // BatterySaving
+    pkt[16..18].copy_from_slice(&5u16.to_le_bytes()); // 50 ms
+    pkt[18] = 2; // High (40-3500 keV)
+    pkt[19..21].copy_from_slice(&250u16.to_le_bytes()); // 250 cps
+    pkt[21..23].copy_from_slice(&125u16.to_le_bytes()); // 125 uR/h = 1.25 uSv/h
+    pkt[23] = 16; // LowSens
+    pkt[24] = 1; // ClicksSound
+    pkt[25] = 2; // AlarmsToggle
+    pkt[26] = 3; // RestartSpectrum
+    pkt[27] = 0b11; // alarm1_ticks + alarm2_ticks
+    pkt[28] = 45; // noiseFilterRange = 45
+
+    let s = decode_settings_packet(&pkt).expect("valid 0x0A packet");
+    assert!(s.ticks_enabled);
+    assert_eq!(s.spectrum_auto_reset, SpectrumAutoReset::OnWithBeep);
+    assert_eq!(s.ticks_scale, 10);
+    assert!(s.ticks_led);
+    assert!(s.ticks_buzzer);
+    assert!(!s.ticks_vibro);
+    assert_eq!(s.tick_length_50us, 80);
+    assert_eq!(s.tick_freq_20hz, 125);
+    assert!(s.alarm1_enabled);
+    assert!(!s.alarm1_led);
+    assert!(s.alarm1_sound);
+    assert!(!s.alarm1_vibro);
+    assert!(s.alarm1_ticks);
+    assert!(s.alarm2_enabled);
+    assert!(s.alarm2_led);
+    assert!(!s.alarm2_sound);
+    assert!(s.alarm2_vibro);
+    assert!(s.alarm2_ticks);
+    assert_eq!(s.spectrum_detail, SpectrumDetail::Medium600);
+    assert_eq!(s.ble_mode, BleMode::BatterySaving);
+    assert_eq!(s.led_flash_10ms, 5);
+    assert_eq!(s.energy_range, EnergyRange::High);
+    assert_eq!(s.alarm1_cps, 250);
+    assert_eq!(s.alarm2_ur_h, 125);
+    assert_eq!(s.averaging_level, AveragingLevel::LowSens);
+    assert_eq!(s.button_single, ButtonFunction::ClicksSound);
+    assert_eq!(s.button_double, ButtonFunction::AlarmsToggle);
+    assert_eq!(s.button_triple, ButtonFunction::RestartSpectrum);
+    assert_eq!(s.noise_filter_range, 45);
+
+    assert_eq!(build_request_settings_packet(), [0x1B, 0x01]);
+    assert_eq!(build_factory_reset_settings_packet(), [0x0F]);
+    assert_eq!(build_bool_command(0x15, true), [0x15, 1]);
+    assert_eq!(build_ticks_scale_packet(0), [0x16, 1]);
+    assert_eq!(build_ticks_scale_packet(255), [0x16, 250]);
+    assert_eq!(build_tick_tone_packet(100, 150), [0x19, 150, 100]);
+    assert_eq!(build_led_flash_duration_packet(2), [0x32, 0x00, 0x02]);
+    assert_eq!(build_alarm1_level_packet(5000), [0x13, 0x13, 0x88]);
+    assert_eq!(build_alarm2_level_packet(20), [0x14, 0x00, 0x14]);
+    assert_eq!(build_test_alarm_packet(1), [0x51]);
+    assert_eq!(build_test_alarm_packet(2), [0x52]);
+    assert_eq!(
+        build_averaging_level_packet(AveragingLevel::LowSens),
+        [0x39, 16]
+    );
+    assert_eq!(
+        build_spectrum_detail_packet(SpectrumDetail::Full1800),
+        [0x3F, 1]
+    );
+    assert_eq!(
+        build_spectrum_auto_reset_packet(SpectrumAutoReset::OnWithBeep),
+        [0x5A, 2]
+    );
+    assert_eq!(build_noise_filter_packet(10), [0x4B, 20]);
+    assert_eq!(build_ble_mode_packet(BleMode::Fast), [0x5C, 1]);
+    assert_eq!(
+        build_button_function_packet(2, ButtonFunction::AlarmsToggle),
+        [0x3A, 2, 2]
+    );
+    assert_eq!(build_reset_dose_packet(), [0x41]);
+}
+
+#[tokio::test]
+async fn test_raysid_settings_sync_and_apply_all_controls() {
+    use super::protocol::{
+        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail,
+        build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
+        build_ble_mode_packet, build_bool_command, build_button_function_packet,
+        build_factory_reset_settings_packet, build_led_flash_duration_packet,
+        build_noise_filter_packet, build_request_settings_packet, build_reset_dose_packet,
+        build_spectrum_auto_reset_packet, build_spectrum_detail_packet, build_test_alarm_packet,
+        build_ticks_scale_packet,
+    };
+    use crate::device_wrapper_base::SettingValue;
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-settings"));
+    let drv = from_link(mock.clone(), "RaySID-settings");
+
+    // Push a 0x0A settings packet into the RX stream before reading settings.
+    let mut pkt = vec![0u8; 33];
+    pkt[0] = 32;
+    pkt[1] = 0x0A;
+    pkt[3] = 0x01; // ticks_enabled = true
+    pkt[4] = 5; // ticks_scale = 5
+    pkt[10] = 0b0001_0001; // alarm1 + alarm2 enabled
+    pkt[11] = 1; // Full1800
+    pkt[15] = 1; // Fast
+    pkt[16..18].copy_from_slice(&10u16.to_le_bytes()); // 100 ms
+    pkt[18] = 8; // Low
+    pkt[19..21].copy_from_slice(&100u16.to_le_bytes()); // 100 cps
+    pkt[21..23].copy_from_slice(&200u16.to_le_bytes()); // 2.00 uSv/h
+    pkt[23] = 1; // HighSens
+    pkt[24] = 3; // RestartSpectrum
+    pkt[28] = 60; // noise filter
+    mock.push_incoming(pkt);
+    drv.start_workers();
+
+    let map = drv.read_settings().await.unwrap();
+    assert_eq!(map.get("ticks_enabled"), Some(&SettingValue::Bool(true)));
+    assert_eq!(map.get("ticks_scale"), Some(&SettingValue::Int(5)));
+    assert_eq!(map.get("alarm1_cps"), Some(&SettingValue::Int(100)));
+    assert_eq!(map.get("alarm2_usv_h"), Some(&SettingValue::Float(2.0)));
+    assert_eq!(map.get("led_flash_ms"), Some(&SettingValue::Int(100)));
+    assert_eq!(map.get("noise_filter_range"), Some(&SettingValue::Int(60)));
+    assert_eq!(
+        map.get("energy_range"),
+        Some(&SettingValue::Choice(
+            EnergyRange::Low.as_setting_str().to_string()
+        ))
+    );
+    assert_eq!(
+        map.get("ble_mode"),
+        Some(&SettingValue::Choice(
+            BleMode::Fast.as_setting_str().to_string()
+        ))
+    );
+    assert_eq!(
+        map.get("button_single"),
+        Some(&SettingValue::Choice(
+            ButtonFunction::RestartSpectrum.as_setting_str().to_string()
+        ))
+    );
+
+    let sent_before = mock.sent_packets().len();
+    assert!(
+        mock.sent_packets()
+            .contains(&build_tx2_packet(&build_request_settings_packet()).unwrap()),
+        "read_settings must send 1B 01 settings request"
+    );
+
+    // Apply representative controls across all groups.
+    drv.apply_setting(
+        "averaging_level",
+        SettingValue::Choice(AveragingLevel::LowSens.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+    drv.apply_setting(
+        "spectrum_detail",
+        SettingValue::Choice(SpectrumDetail::Coarse200.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+    drv.apply_setting(
+        "spectrum_auto_reset",
+        SettingValue::Choice(SpectrumAutoReset::On.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+    drv.apply_setting("noise_filter_range", SettingValue::Int(55))
+        .await
+        .unwrap();
+    drv.apply_setting("ticks_enabled", SettingValue::Bool(false))
+        .await
+        .unwrap();
+    drv.apply_setting("ticks_scale", SettingValue::Int(15))
+        .await
+        .unwrap();
+    drv.apply_setting("led_flash_ms", SettingValue::Int(50))
+        .await
+        .unwrap();
+    drv.apply_setting("alarm1_enabled", SettingValue::Bool(true))
+        .await
+        .unwrap();
+    drv.apply_setting("alarm1_cps", SettingValue::Int(500))
+        .await
+        .unwrap();
+    drv.apply_setting("alarm2_usv_h", SettingValue::Float(1.5))
+        .await
+        .unwrap();
+    drv.apply_setting("test_alarm1", SettingValue::Action)
+        .await
+        .unwrap();
+    drv.apply_setting("test_alarm2", SettingValue::Action)
+        .await
+        .unwrap();
+    drv.apply_setting(
+        "ble_mode",
+        SettingValue::Choice(BleMode::BatterySaving.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+    drv.apply_setting(
+        "button_double",
+        SettingValue::Choice(ButtonFunction::AlarmsToggle.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+    drv.apply_setting("reset_dose", SettingValue::Action)
+        .await
+        .unwrap();
+    drv.apply_setting("factory_reset_settings", SettingValue::Action)
+        .await
+        .unwrap();
+
+    let sent = &mock.sent_packets()[sent_before..];
+    for expected in [
+        build_tx2_packet(&build_averaging_level_packet(AveragingLevel::LowSens)).unwrap(),
+        build_tx2_packet(&build_spectrum_detail_packet(SpectrumDetail::Coarse200)).unwrap(),
+        build_tx2_packet(&build_spectrum_auto_reset_packet(SpectrumAutoReset::On)).unwrap(),
+        build_tx2_packet(&build_noise_filter_packet(55)).unwrap(),
+        build_tx2_packet(&build_bool_command(0x15, false)).unwrap(),
+        build_tx2_packet(&build_ticks_scale_packet(15)).unwrap(),
+        build_tx2_packet(&build_led_flash_duration_packet(5)).unwrap(),
+        build_tx2_packet(&build_bool_command(0x17, true)).unwrap(),
+        build_tx2_packet(&build_alarm1_level_packet(500)).unwrap(),
+        build_tx2_packet(&build_alarm2_level_packet(150)).unwrap(),
+        build_tx2_packet(&build_test_alarm_packet(1)).unwrap(),
+        build_tx2_packet(&build_test_alarm_packet(2)).unwrap(),
+        build_tx2_packet(&build_ble_mode_packet(BleMode::BatterySaving)).unwrap(),
+        build_tx2_packet(&build_button_function_packet(2, ButtonFunction::AlarmsToggle)).unwrap(),
+        build_tx2_packet(&build_reset_dose_packet()).unwrap(),
+        build_tx2_packet(&build_factory_reset_settings_packet()).unwrap(),
+    ] {
+        assert!(sent.contains(&expected), "missing expected TX2 command {expected:02X?}");
+    }
+
+    drv.stop_workers();
+}

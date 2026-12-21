@@ -84,6 +84,176 @@ pub enum EnergyRange {
     High = 2,
 }
 
+/// `RaySID` CPS/dose smoothing ("Sensitivity / Accuracy") preset (`TX 0x39`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AveragingLevel {
+    /// High sensitivity / low accuracy (`1`).
+    HighSens = 1,
+    /// Medium sensitivity / accuracy (`4`).
+    Medium = 4,
+    /// Low sensitivity / high accuracy (`16`).
+    LowSens = 16,
+    /// Deep smoothing / very high accuracy (`64`).
+    VeryHighAcc = 64,
+}
+
+/// `RaySID` spectrum channel resolution (`TX 0x3F`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SpectrumDetail {
+    /// Automatic resolution (`0`).
+    Auto = 0,
+    /// Full 1,800-channel resolution (`1`).
+    Full1800 = 1,
+    /// 600-channel resolution (`3`).
+    Medium600 = 3,
+    /// 200-channel resolution (`9`).
+    Coarse200 = 9,
+}
+
+/// `RaySID` spectrum auto-reset behavior (`TX 0x5A`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SpectrumAutoReset {
+    /// Disabled (`0`).
+    Off = 0,
+    /// Auto-reset enabled (`1`).
+    On = 1,
+    /// Auto-reset enabled with audible beep (`2`).
+    OnWithBeep = 2,
+}
+
+/// `RaySID` BLE advertising interval / power mode (`TX 0x5C`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BleMode {
+    /// Fast connection & longer range (`50 ms`).
+    Fast = 1,
+    /// Medium connection speed & distance (`150 ms`, default).
+    Medium = 2,
+    /// Slow connection & battery saving (`450 ms`).
+    BatterySaving = 3,
+}
+
+/// `RaySID` physical button press action (`TX 0x3A`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ButtonFunction {
+    /// No action (`0`).
+    None = 0,
+    /// Toggle count clicks sound (`1`).
+    ClicksSound = 1,
+    /// Toggle alarms on/off (`2`).
+    AlarmsToggle = 2,
+    /// Restart accumulated spectrum (`3`).
+    RestartSpectrum = 3,
+    /// Reboot BLE module (`4`).
+    RebootBt = 4,
+}
+
+/// Decoded hardware settings snapshot from a `0x0A` packet (reply to `TX 1B 01`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedSettings {
+    /// Active firmware operating mode (`3` = normal spectrum mode).
+    pub current_mode: u8,
+    /// Master count ticks enable flag (`TX 0x15`).
+    pub ticks_enabled: bool,
+    /// Spectrum auto-reset mode (`TX 0x5A`).
+    pub spectrum_auto_reset: SpectrumAutoReset,
+    /// Count tick divider: 1 tick per `N` counts (`1..=250`, `TX 0x16`).
+    pub ticks_scale: u8,
+    /// Flash LED on count ticks (`TX 0x02`).
+    pub ticks_led: bool,
+    /// Sound buzzer on count ticks (`TX 0x03`).
+    pub ticks_buzzer: bool,
+    /// Vibrate on count ticks (`TX 0x04`).
+    pub ticks_vibro: bool,
+    /// Buzzer tick pulse length in `50 µs` units (`byte 8`, default `100` = 5 ms).
+    pub tick_length_50us: u8,
+    /// Buzzer tick frequency in `20 Hz` units (`byte 9`, default `150` = 3000 Hz).
+    pub tick_freq_20hz: u8,
+    /// Alarm 1 (CPS) enabled (`TX 0x17`).
+    pub alarm1_enabled: bool,
+    /// Alarm 1 Red LED indicator (`TX 0x05`).
+    pub alarm1_led: bool,
+    /// Alarm 1 buzzer sound indicator (`TX 0x06`).
+    pub alarm1_sound: bool,
+    /// Alarm 1 vibration indicator (`TX 0x07`).
+    pub alarm1_vibro: bool,
+    /// Alarm 1 Geiger clicks indicator (`TX 0x3B`).
+    pub alarm1_ticks: bool,
+    /// Alarm 1 threshold in CPS (`0` = Dynamic background-tracking, `TX 0x13`).
+    pub alarm1_cps: u16,
+    /// Alarm 2 (Dose rate) enabled (`TX 0x18`).
+    pub alarm2_enabled: bool,
+    /// Alarm 2 Red LED indicator (`TX 0x08`).
+    pub alarm2_led: bool,
+    /// Alarm 2 buzzer sound indicator (`TX 0x09`).
+    pub alarm2_sound: bool,
+    /// Alarm 2 vibration indicator (`TX 0x0A`).
+    pub alarm2_vibro: bool,
+    /// Alarm 2 Geiger clicks indicator (`TX 0x3C`).
+    pub alarm2_ticks: bool,
+    /// Alarm 2 threshold in `µR/h` (`0.01 µSv/h`; `0` = Dynamic, `TX 0x14`).
+    pub alarm2_ur_h: u16,
+    /// Spectrum transfer detalization (`TX 0x3F`).
+    pub spectrum_detail: SpectrumDetail,
+    /// BLE connection / advertising interval mode (`TX 0x5C`).
+    pub ble_mode: BleMode,
+    /// Count tick LED flash duration in `10 ms` UI units (`TX 0x32`).
+    pub led_flash_10ms: u16,
+    /// Analog opamp gain / energy range (`TX 0x10`).
+    pub energy_range: EnergyRange,
+    /// CPS/dose smoothing ("Sensitivity / Accuracy", `TX 0x39`).
+    pub averaging_level: AveragingLevel,
+    /// Single-press button function (`TX 0x3A 01`).
+    pub button_single: ButtonFunction,
+    /// Double-press button function (`TX 0x3A 02`).
+    pub button_double: ButtonFunction,
+    /// Triple-press button function (`TX 0x3A 03`).
+    pub button_triple: ButtonFunction,
+    /// Noise filter range (`20..=100`, default `30`, `TX 0x4B`).
+    pub noise_filter_range: u8,
+}
+
+impl Default for DecodedSettings {
+    fn default() -> Self {
+        Self {
+            current_mode: 3,
+            ticks_enabled: false,
+            spectrum_auto_reset: SpectrumAutoReset::Off,
+            ticks_scale: 20,
+            ticks_led: false,
+            ticks_buzzer: false,
+            ticks_vibro: false,
+            tick_length_50us: 100,
+            tick_freq_20hz: 150,
+            alarm1_enabled: false,
+            alarm1_led: true,
+            alarm1_sound: true,
+            alarm1_vibro: true,
+            alarm1_ticks: false,
+            alarm1_cps: 50,
+            alarm2_enabled: false,
+            alarm2_led: true,
+            alarm2_sound: true,
+            alarm2_vibro: true,
+            alarm2_ticks: false,
+            alarm2_ur_h: 50,
+            spectrum_detail: SpectrumDetail::Auto,
+            ble_mode: BleMode::Medium,
+            led_flash_10ms: 2,
+            energy_range: EnergyRange::Mid,
+            averaging_level: AveragingLevel::Medium,
+            button_single: ButtonFunction::None,
+            button_double: ButtonFunction::None,
+            button_triple: ButtonFunction::None,
+            noise_filter_range: 30,
+        }
+    }
+}
+
 /// Accumulates 1,800-channel spectrum chunks and metadata from `RaySID`.
 #[derive(Debug, Clone)]
 pub struct SpectrumAccumulator {
@@ -121,6 +291,126 @@ pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
 #[must_use]
 pub const fn build_reset_packet(range: EnergyRange) -> [u8; 2] {
     [0x10, range as u8]
+}
+
+/// Builds a settings read request (`1B 01` → RX `0x0A`).
+#[must_use]
+pub const fn build_request_settings_packet() -> [u8; 2] {
+    [0x1B, 0x01]
+}
+
+/// Builds a factory-reset-settings command (`0x0F`).
+#[must_use]
+pub const fn build_factory_reset_settings_packet() -> [u8; 1] {
+    [0x0F]
+}
+
+/// Builds a single-byte boolean command (`[opcode, 0|1]`).
+#[must_use]
+pub const fn build_bool_command(opcode: u8, on: bool) -> [u8; 2] {
+    [opcode, if on { 1 } else { 0 }]
+}
+
+/// Builds a count ticks scale / divider command (`0x16`, clamped to `1..=250`).
+#[must_use]
+pub const fn build_ticks_scale_packet(scale: u8) -> [u8; 2] {
+    let clamped = if scale < 1 {
+        1
+    } else if scale > 250 {
+        250
+    } else {
+        scale
+    };
+    [0x16, clamped]
+}
+
+/// Builds a buzzer tick tone command (`0x19 MSB LSB`: `freq_20hz` MSB, `len_50us` LSB).
+#[must_use]
+pub const fn build_tick_tone_packet(len_50us: u8, freq_20hz: u8) -> [u8; 3] {
+    [0x19, freq_20hz, len_50us]
+}
+
+/// Builds an LED flash duration command (`0x32 MSB LSB`, units of `10 ms`).
+#[must_use]
+pub const fn build_led_flash_duration_packet(units_10ms: u16) -> [u8; 3] {
+    let [msb, lsb] = units_10ms.to_be_bytes();
+    [0x32, msb, lsb]
+}
+
+/// Builds an Alarm 1 (CPS) threshold command (`0x13 MSB LSB`; `0` = Dynamic).
+#[must_use]
+pub const fn build_alarm1_level_packet(cps: u16) -> [u8; 3] {
+    let [msb, lsb] = cps.to_be_bytes();
+    [0x13, msb, lsb]
+}
+
+/// Builds an Alarm 2 (dose rate in `µR/h` = `0.01 µSv/h`) threshold command (`0x14 MSB LSB`; `0` = Dynamic).
+#[must_use]
+pub const fn build_alarm2_level_packet(ur_h: u16) -> [u8; 3] {
+    let [msb, lsb] = ur_h.to_be_bytes();
+    [0x14, msb, lsb]
+}
+
+/// Builds a test-trigger command for Alarm 1 (`0x51`) or Alarm 2 (`0x52`).
+#[must_use]
+pub const fn build_test_alarm_packet(alarm_num: u8) -> [u8; 1] {
+    [if alarm_num == 2 { 0x52 } else { 0x51 }]
+}
+
+/// Builds a CPS/dose smoothing ("Sensitivity / Accuracy") command (`0x39`).
+#[must_use]
+pub const fn build_averaging_level_packet(level: AveragingLevel) -> [u8; 2] {
+    [0x39, level as u8]
+}
+
+/// Builds a spectrum detalization command (`0x3F`).
+#[must_use]
+pub const fn build_spectrum_detail_packet(detail: SpectrumDetail) -> [u8; 2] {
+    [0x3F, detail as u8]
+}
+
+/// Builds a spectrum auto-reset mode command (`0x5A`).
+#[must_use]
+pub const fn build_spectrum_auto_reset_packet(mode: SpectrumAutoReset) -> [u8; 2] {
+    [0x5A, mode as u8]
+}
+
+/// Builds a noise filter range command (`0x4B`, clamped to `20..=100`).
+#[must_use]
+pub const fn build_noise_filter_packet(range: u8) -> [u8; 2] {
+    let clamped = if range < 20 {
+        20
+    } else if range > 100 {
+        100
+    } else {
+        range
+    };
+    [0x4B, clamped]
+}
+
+/// Builds a BLE advertising / connection mode command (`0x5C`).
+#[must_use]
+pub const fn build_ble_mode_packet(mode: BleMode) -> [u8; 2] {
+    [0x5C, mode as u8]
+}
+
+/// Builds a physical button mapping command (`0x3A [which=1|2|3] [func=0..=4]`).
+#[must_use]
+pub const fn build_button_function_packet(press_count: u8, func: ButtonFunction) -> [u8; 3] {
+    let which = if press_count < 1 {
+        1
+    } else if press_count > 3 {
+        3
+    } else {
+        press_count
+    };
+    [0x3A, which, func as u8]
+}
+
+/// Builds a reset-accumulated-dose command (`0x41`).
+#[must_use]
+pub const fn build_reset_dose_packet() -> [u8; 1] {
+    [0x41]
 }
 
 /// Builds a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
@@ -349,6 +639,49 @@ pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
     })
 }
 
+/// Decodes a `0x0A` hardware settings snapshot packet (reply to `TX 1B 01`).
+#[must_use]
+pub fn decode_settings_packet(data: &[u8]) -> Option<DecodedSettings> {
+    if data.len() < 29 || data[1] != 0x0A {
+        return None;
+    }
+    let ticks_byte = data[3];
+    let alarm_bits = data[10];
+    let alarm_ticks = data[27];
+    Some(DecodedSettings {
+        current_mode: data[2],
+        ticks_enabled: (ticks_byte & 0x01) != 0,
+        spectrum_auto_reset: SpectrumAutoReset::from_wire((ticks_byte >> 1) & 0x03),
+        ticks_scale: data[4].clamp(1, 250),
+        ticks_led: data[5] != 0,
+        ticks_buzzer: data[6] != 0,
+        ticks_vibro: data[7] != 0,
+        tick_length_50us: data[8],
+        tick_freq_20hz: data[9],
+        alarm1_enabled: (alarm_bits & 0x01) != 0,
+        alarm1_led: (alarm_bits & 0x02) != 0,
+        alarm1_sound: (alarm_bits & 0x04) != 0,
+        alarm1_vibro: (alarm_bits & 0x08) != 0,
+        alarm2_enabled: (alarm_bits & 0x10) != 0,
+        alarm2_led: (alarm_bits & 0x20) != 0,
+        alarm2_sound: (alarm_bits & 0x40) != 0,
+        alarm2_vibro: (alarm_bits & 0x80) != 0,
+        spectrum_detail: SpectrumDetail::from_wire(data[11]),
+        ble_mode: BleMode::from_wire(data[15]),
+        led_flash_10ms: u16::from_le_bytes([data[16], data[17]]),
+        energy_range: EnergyRange::from_wire(data[18]).unwrap_or(EnergyRange::Mid),
+        alarm1_cps: u16::from_le_bytes([data[19], data[20]]),
+        alarm2_ur_h: u16::from_le_bytes([data[21], data[22]]),
+        averaging_level: AveragingLevel::from_wire(data[23]),
+        button_single: ButtonFunction::from_wire(data[24]),
+        button_double: ButtonFunction::from_wire(data[25]),
+        button_triple: ButtonFunction::from_wire(data[26]),
+        alarm1_ticks: (alarm_ticks & 0x01) != 0,
+        alarm2_ticks: (alarm_ticks & 0x02) != 0,
+        noise_filter_range: data[28].clamp(20, 100),
+    })
+}
+
 fn unpack_value(v: u16) -> f64 {
     // NOTE: RaySID encodes rate values as `(mantissa = v % 6000) * 10^(v / 6000)`.
     let mult10 = u32::from(v / 6000);
@@ -403,6 +736,194 @@ impl EnergyRange {
             "Low (25-1000 keV)" | "Low" => Some(Self::Low),
             "Mid (30-2000 keV)" | "Mid" => Some(Self::Mid),
             "High (40-3500 keV)" | "High" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// Decodes the wire `opamp` byte (`8`=Low, `4`=Mid, `2`=High).
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Option<Self> {
+        match v {
+            8 => Some(Self::Low),
+            4 => Some(Self::Mid),
+            2 => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
+impl AveragingLevel {
+    /// Decodes the wire `averagingLevel` byte.
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::HighSens,
+            16 => Self::LowSens,
+            64 => Self::VeryHighAcc,
+            _ => Self::Medium,
+        }
+    }
+
+    /// Returns the canonical UI choice label.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::HighSens => "High Sensitivity / Low Accuracy",
+            Self::Medium => "Medium",
+            Self::LowSens => "Low Sensitivity / High Accuracy",
+            Self::VeryHighAcc => "Very High Accuracy (Deep Smoothing)",
+        }
+    }
+
+    /// Parses a UI choice label into an [`AveragingLevel`].
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "High Sensitivity / Low Accuracy" => Some(Self::HighSens),
+            "Medium" => Some(Self::Medium),
+            "Low Sensitivity / High Accuracy" => Some(Self::LowSens),
+            "Very High Accuracy (Deep Smoothing)" => Some(Self::VeryHighAcc),
+            _ => None,
+        }
+    }
+}
+
+impl SpectrumDetail {
+    /// Decodes the wire `spectrumDetalization` byte.
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::Full1800,
+            3 => Self::Medium600,
+            9 => Self::Coarse200,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Returns the canonical UI choice label.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Full1800 => "1800 ch (Full)",
+            Self::Medium600 => "600 ch (Medium)",
+            Self::Coarse200 => "200 ch (Coarse)",
+        }
+    }
+
+    /// Parses a UI choice label into a [`SpectrumDetail`].
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "Auto" => Some(Self::Auto),
+            "1800 ch (Full)" => Some(Self::Full1800),
+            "600 ch (Medium)" => Some(Self::Medium600),
+            "200 ch (Coarse)" => Some(Self::Coarse200),
+            _ => None,
+        }
+    }
+}
+
+impl SpectrumAutoReset {
+    /// Decodes the wire 2-bit `spectrumAutoReset` value.
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::On,
+            2 => Self::OnWithBeep,
+            _ => Self::Off,
+        }
+    }
+
+    /// Returns the canonical UI choice label.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::On => "On",
+            Self::OnWithBeep => "On + Beep",
+        }
+    }
+
+    /// Parses a UI choice label into a [`SpectrumAutoReset`].
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "Off" => Some(Self::Off),
+            "On" => Some(Self::On),
+            "On + Beep" => Some(Self::OnWithBeep),
+            _ => None,
+        }
+    }
+}
+
+impl BleMode {
+    /// Decodes the wire `advertisingInterval` byte (`1..=3`).
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::Fast,
+            3 => Self::BatterySaving,
+            _ => Self::Medium,
+        }
+    }
+
+    /// Returns the canonical UI choice label.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::Fast => "Fast / Long Range (50 ms)",
+            Self::Medium => "Medium (150 ms)",
+            Self::BatterySaving => "Battery Saving (450 ms)",
+        }
+    }
+
+    /// Parses a UI choice label into a [`BleMode`].
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "Fast / Long Range (50 ms)" => Some(Self::Fast),
+            "Medium (150 ms)" => Some(Self::Medium),
+            "Battery Saving (450 ms)" => Some(Self::BatterySaving),
+            _ => None,
+        }
+    }
+}
+
+impl ButtonFunction {
+    /// Decodes the wire button function byte (`0..=4`).
+    #[must_use]
+    pub const fn from_wire(v: u8) -> Self {
+        match v {
+            1 => Self::ClicksSound,
+            2 => Self::AlarmsToggle,
+            3 => Self::RestartSpectrum,
+            4 => Self::RebootBt,
+            _ => Self::None,
+        }
+    }
+
+    /// Returns the canonical UI choice label.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::ClicksSound => "Clicks Sound On/Off",
+            Self::AlarmsToggle => "Alarms On/Off",
+            Self::RestartSpectrum => "Restart Spectrum",
+            Self::RebootBt => "Reboot Bluetooth",
+        }
+    }
+
+    /// Parses a UI choice label into a [`ButtonFunction`].
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "None" => Some(Self::None),
+            "Clicks Sound On/Off" => Some(Self::ClicksSound),
+            "Alarms On/Off" => Some(Self::AlarmsToggle),
+            "Restart Spectrum" => Some(Self::RestartSpectrum),
+            "Reboot Bluetooth" => Some(Self::RebootBt),
             _ => None,
         }
     }

@@ -416,12 +416,22 @@ fn render_setting_row(
         }
         (SettingKind::Action, _) => {
             ui.label(format!("{}:", desc.label));
-            let is_destructive = desc.id == "power_off";
+            let is_destructive = matches!(desc.id, "power_off" | "factory_reset_settings");
             if is_destructive {
                 let is_confirming =
                     draft.pending_confirm_action.as_deref() == Some(desc.id);
+                let confirm_label = if desc.id == "power_off" {
+                    "Confirm Power Off"
+                } else {
+                    "Confirm Factory Reset"
+                };
+                let arm_label = if desc.id == "power_off" {
+                    "Power Off"
+                } else {
+                    "Factory Reset"
+                };
                 if is_confirming {
-                    if Button::new("Confirm Power Off")
+                    if Button::new(confirm_label)
                         .id_salt(("det_setting_action_confirm", device_name, desc.id))
                         .variant(Variant::look(Emphasis::Soft, Tone::Bad))
                         .show(ui)
@@ -447,16 +457,17 @@ fn render_setting_row(
                         draft.local_note = None;
                     }
                 } else {
-                    if Button::new("Power Off")
+                    if Button::new(arm_label)
                         .id_salt(("det_setting_action", device_name, desc.id))
                         .variant(Variant::look(Emphasis::Soft, Tone::Bad))
                         .show(ui)
                         .clicked()
                     {
                         draft.pending_confirm_action = Some(desc.id.to_string());
-                        draft.local_note = Some(
-                            "Click 'Confirm Power Off' to power down the detector.".to_string(),
-                        );
+                        draft.local_note = Some(format!(
+                            "Click '{confirm_label}' to confirm {}.",
+                            desc.label
+                        ));
                     }
                     ui.label("");
                 }
