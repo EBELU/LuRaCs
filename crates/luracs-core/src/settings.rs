@@ -450,6 +450,8 @@ pub struct Temp {
     pub spectrum_view_emission_lines_to_cursor: bool,
     /// Whether ROI labels are drawn on the spectrum plot.
     pub spectrum_view_show_roi_labels: bool,
+    /// Whether the per-channel Poisson uncertainty band is drawn on the spectrum plot.
+    pub spectrum_view_show_uncertainty_band: bool,
     /// Whether locked SI Mode is currently active.
     pub is_si: bool,
 }
@@ -1536,6 +1538,7 @@ impl Temp {
             spectrum_view_cursor: false,
             spectrum_view_emission_lines_to_cursor: true,
             spectrum_view_show_roi_labels: true,
+            spectrum_view_show_uncertainty_band: false,
             is_si: false,
         }
     }

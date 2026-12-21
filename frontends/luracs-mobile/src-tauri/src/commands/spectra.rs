@@ -203,7 +203,10 @@ pub async fn set_spectrum_continuum_background(
     state.execute_commands_now([AppCommand::EstimateContinuumBackground {
         target_spectrum,
         method: parsed,
-        max_half_window,
+        config: luracs_core::ContinuumBaselineConfig {
+            max_half_window,
+            ..Default::default()
+        },
     }])
 }
 

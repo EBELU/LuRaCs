@@ -870,7 +870,7 @@ impl EventDispatcher {
             AppCommand::EstimateContinuumBackground {
                 target_spectrum,
                 method,
-                max_half_window,
+                config,
             } => {
                 let fg_opt = spectrum_mgr
                     .get_spectrum(&target_spectrum)
@@ -882,12 +882,8 @@ impl EventDispatcher {
                     });
                     return;
                 };
-                let cfg = luracs_numerics::ContinuumBaselineConfig {
-                    max_half_window,
-                    ..Default::default()
-                };
                 let raw_slice = fg.y_axis.as_slice().unwrap_or(&[]);
-                match luracs_numerics::estimate_continuum_baseline(raw_slice, method, &cfg) {
+                match luracs_numerics::estimate_continuum_baseline(raw_slice, method, &config) {
                     Ok(baseline) => {
                         let total: f64 = baseline.iter().sum();
                         let avg_cps = (fg.live_time > 0.0).then(|| total / fg.live_time);
@@ -1572,6 +1568,111 @@ mod tests {
                 .iter()
                 .any(|ev| matches!(ev, IoManagerEvent::Error { .. }))
         );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn estimate_continuum_background_accepts_full_snip_and_adaptive_snip_config() {
+        let dir = std::env::temp_dir().join(format!("luracs_disp_snip_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = crate::settings::Paths::with_overrides(
+            crate::settings::PathOverrides::new()
+                .base(dir.clone())
+                .config(dir.join("cfg.json"))
+                .appdata(dir.join("app"))
+                .last_opened_dir(dir.clone()),
+        )
+        .unwrap();
+        let settings = std::sync::Arc::new(std::sync::RwLock::new(
+            Settings::builder()
+                .headless(true)
+                .paths(paths)
+                .load_from_disk(false)
+                .build()
+                .unwrap(),
+        ));
+        assert!(!settings.read_settings().temp.spectrum_view_show_uncertainty_band);
+
+        let mut spec_mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+        let mut roi_mgr = RoiManager::new();
+        let mut sg_mgr = SpectrogramManager::new();
+        let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
+        let mut io_mgr = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
+        let mut run_mgr = RunManager::from_settings(&settings.read_settings()).unwrap();
+        let mut dispatcher = EventDispatcher::new();
+
+        // Synthetic spectrum: smooth continuum + Gaussian peak at ch 64.
+        let n = 128;
+        let y: Vec<f64> = (0..n)
+            .map(|i| {
+                let x = i as f64;
+                100.0 * (-x / 80.0).exp() + 500.0 * (-0.5 * ((x - 64.0) / 3.0).powi(2)).exp()
+            })
+            .collect();
+        let fg = luracs_domain::SpectrumData {
+            y_axis: ndarray::Array1::from_vec(y),
+            channels: n,
+            total_counts: 10_000,
+            live_time: 60.0,
+            real_time: Some(60.0),
+            avg_dose_rate: None,
+            avg_cps: None,
+            start_date: None,
+            end_date: None,
+            spectrum_name: None,
+            instrument: None,
+        };
+        spec_mgr.create_spectrum("HpgeSpec", n, None, false).unwrap();
+        spec_mgr
+            .set_foreground_spectrum("HpgeSpec", crate::core::spectrum_manager::ForegroundInput::Raw(fg))
+            .unwrap();
+
+        for method in [
+            luracs_numerics::ContinuumMethod::Snip,
+            luracs_numerics::ContinuumMethod::AdaptiveSnip,
+        ] {
+            let config = luracs_numerics::ContinuumBaselineConfig {
+                max_half_window: Some(16),
+                snip_decreasing: true,
+                snip_lls_transform: true,
+                adaptive_snip_fwhm_mult: 1.5,
+                ..Default::default()
+            };
+            dispatcher.send_command(AppCommand::EstimateContinuumBackground {
+                target_spectrum: "HpgeSpec".into(),
+                method,
+                config,
+            });
+            dispatcher.dispatch(
+                &mut spec_mgr,
+                &mut roi_mgr,
+                &mut sg_mgr,
+                &mut run_mgr,
+                &mut io_mgr,
+                None,
+                &settings,
+            );
+            let bg = spec_mgr
+                .get_spectrum("HpgeSpec")
+                .unwrap()
+                .background
+                .as_ref()
+                .expect("continuum background must be attached");
+            assert_eq!(bg.channels, n);
+            assert!(bg.y_axis.iter().all(|v| v.is_finite() && *v >= 0.0));
+            // Peak at ch 64 should be stripped well below raw foreground (~545).
+            assert!(bg.y_axis[64] < 150.0, "method={method} bg[64]={}", bg.y_axis[64]);
+        }
 
         drop(std::fs::remove_dir_all(&dir));
     }

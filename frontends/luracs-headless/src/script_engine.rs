@@ -1102,7 +1102,10 @@ impl ScriptEngine {
                             out.commands.push(AppCommand::EstimateContinuumBackground {
                                 target_spectrum: spectrum.clone(),
                                 method: parsed_method,
-                                max_half_window: window,
+                                config: luracs_core::ContinuumBaselineConfig {
+                                    max_half_window: window,
+                                    ..Default::default()
+                                },
                             });
                             out.line(format!(
                                 "Queued {parsed_method} continuum baseline for '{spectrum}'."
