@@ -1267,26 +1267,34 @@ impl IsotopicsTab {
         ui: &mut egui::Ui,
     ) {
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-        if Button::new("Auto Set Emissions")
-            .variant(Variant::SECONDARY)
-            .show(ui)
-            .clicked()
-        {
-            self.gui_actions
-                .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
-        }
+        ui.horizontal_wrapped(|ui| {
+            if Button::new("Search Peaks")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
+                self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
+            }
+            if Button::new("Auto Set Emissions")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                self.gui_actions
+                    .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
+            }
+            if Button::new("View Derivatives")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                self.gui_actions
+                    .push(luracs_egui_kit::GuiAction::FocusOrOpenPanel(
+                        luracs_egui_kit::PanelId::SpectrumDerivatives,
+                    ));
+            }
+        });
 
-        ui.add_space(tokens.size.gap_sm);
-        if Button::new("Search Peaks")
-            .variant(Variant::PRIMARY)
-            .show(ui)
-            .clicked()
-        {
-            self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
-        }
-
-        ui.add_space(tokens.size.gap_md);
-        ui.label("Spectrum");
         let names: Vec<(String, String)> = spectrum_manager
             .spectrum_registry
             .iter()
@@ -1297,8 +1305,11 @@ impl IsotopicsTab {
             .as_ref()
             .and_then(|k| names.iter().find(|(_, kk)| kk == k).map(|(n, _)| n.clone()))
             .unwrap_or_else(|| "(none)".into());
-        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (tokens.typography.body / 13.5).max(1.0);
         let is_tabbed_synced = active_tab_spectrum.is_some();
+
+        ui.add_space(tokens.size.gap_xs);
+        ui.label("Spectrum");
         let combo_w = ui.available_width().max(150.0);
         ui.add_enabled_ui(!is_tabbed_synced, |ui| {
             luracs_egui_kit::widgets::CraftSelect::pairs(
@@ -1316,21 +1327,21 @@ impl IsotopicsTab {
         .response
         .on_disabled_hover_text("Synced to the active spectrum tab in Tabbed mode");
 
-        ui.add_space(tokens.size.gap_sm);
-        ui.label("Sensitivity (σ)");
-        luracs_egui_kit::widgets::NumberField::new(&mut self.sensitivity_sigma)
-            .id_salt("isotopics_sensitivity_sigma")
-            .range(SENSITIVITY_RANGE)
-            .speed(0.05)
-            .fixed_decimals(1)
-            .width(88.0 * em)
-            .show(ui)
-            .on_hover_text(
-                "Detection threshold in standard deviations above the local continuum. \
-                 Lower finds weaker peaks (and more false positives).",
-            );
+        ui.horizontal(|ui| {
+            ui.label("Sensitivity (σ)");
+            luracs_egui_kit::widgets::NumberField::new(&mut self.sensitivity_sigma)
+                .id_salt("isotopics_sensitivity_sigma")
+                .range(SENSITIVITY_RANGE)
+                .speed(0.05)
+                .fixed_decimals(1)
+                .width(88.0 * em)
+                .show(ui)
+                .on_hover_text(
+                    "Detection threshold in standard deviations above the local continuum. \
+                     Lower finds weaker peaks (and more false positives).",
+                );
+        });
 
-        ui.add_space(tokens.size.gap_sm);
         ui.push_id("isotopics_peak_search_advanced", |ui| {
             craft_ui_panels::sections::Section::new("Advanced")
                 .initially_open(false)
@@ -1369,18 +1380,6 @@ impl IsotopicsTab {
                     });
                 });
         });
-
-        ui.add_space(8.0);
-        if Button::new("View Derivatives")
-            .variant(Variant::SECONDARY)
-            .show(ui)
-            .clicked()
-        {
-            self.gui_actions
-                .push(luracs_egui_kit::GuiAction::FocusOrOpenPanel(
-                    luracs_egui_kit::PanelId::SpectrumDerivatives,
-                ));
-        }
     }
 
     fn render_row(&mut self, row: &RowItem, spectrum_manager: &SpectrumManager, ui: &mut egui::Ui) {
