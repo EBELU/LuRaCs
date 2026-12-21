@@ -591,10 +591,12 @@ impl CraftAppearance {
     }
 
     /// Parses a [`CraftAppearance`] from persisted [`luracs_core::settings::Theme`] fields.
+    ///
+    /// Always resolves [`Scheme::Flat`] (the single built-in surface style).
     #[must_use]
     pub fn from_theme_settings(theme: &luracs_core::settings::Theme) -> Self {
         Self {
-            scheme: parse_craft_scheme(theme.craft_scheme.as_deref()),
+            scheme: Scheme::Flat,
             brightness: parse_craft_brightness(theme.craft_brightness.as_deref()),
             density: parse_craft_density(theme.craft_density.as_deref()),
             ui_font: parse_craft_ui_font(theme.craft_ui_font.as_deref()),
@@ -786,6 +788,23 @@ pub fn luracs_app_sizes() -> Arc<AppSizes> {
     }))
 }
 
+/// Overrides `shape.radius.button` to crisp 4 px rounded rectangles so buttons never render as pills.
+fn with_rounded_rect_buttons(theme_def: &ThemeDef) -> ThemeDef {
+    let mut def = theme_def.clone();
+    let mut shape = def.shape.unwrap_or(craft_theme::ShapeSeed {
+        radius: None,
+        radius_offset: None,
+        edge: None,
+        knob: None,
+        wells: None,
+    });
+    let mut radius = shape.radius.unwrap_or_default();
+    radius.button = Some(4.0);
+    shape.radius = Some(radius);
+    def.shape = Some(shape);
+    def
+}
+
 fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> RootEnv {
     let mode = if dark_mode {
         ModeChoice::Dark
@@ -826,7 +845,7 @@ pub fn craft_root_env(ctx: &egui::Context) -> RootEnv {
     ctx.data(|d| d.get_temp::<RootEnv>(Id::unique(ROOT_ENV_DATA_KEY)))
         .unwrap_or_else(|| {
             build_root_env(
-                builtin_for_brightness(Scheme::Flat, Brightness::Dark).clone(),
+                with_rounded_rect_buttons(builtin_for_brightness(Scheme::Flat, Brightness::Dark)),
                 true,
                 Density::Comfortable,
             )
@@ -836,7 +855,7 @@ pub fn craft_root_env(ctx: &egui::Context) -> RootEnv {
 /// Resolves a [`Tokens`] view for `(scheme, brightness)` at [`Density::Comfortable`].
 #[must_use]
 pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
-    let theme = builtin_for_brightness(scheme, brightness);
+    let theme = with_rounded_rect_buttons(builtin_for_brightness(scheme, brightness));
     let appearance = Appearance {
         mode: brightness.to_craft_mode(),
         contrast: Contrast::Standard,
@@ -844,7 +863,7 @@ pub fn resolve_tokens(scheme: Scheme, brightness: Brightness) -> Tokens {
         text_size: TextSize::Small,
         reduced_motion: false,
     };
-    let resolved = craft_theme::resolve_sized(theme, appearance, None, &luracs_app_sizes());
+    let resolved = craft_theme::resolve_sized(&theme, appearance, None, &luracs_app_sizes());
     Tokens::from_resolved(&resolved, scheme, brightness, Density::Comfortable)
 }
 
@@ -877,15 +896,16 @@ pub fn apply_appearance(
             )
         },
     );
+    let active_def = with_rounded_rect_buttons(active_def);
     let resolved = craft_theme::resolve_sized(
-        active_def,
+        &active_def,
         appearance.to_craft_appearance(dark_mode),
         None,
         &luracs_app_sizes(),
     );
     let tokens = Tokens::from_resolved(&resolved, appearance.scheme, brightness, appearance.density);
     ensure_ui_fonts(ctx, appearance.ui_font);
-    store_craft_root_env(ctx, active_def.clone(), dark_mode, appearance.density);
+    store_craft_root_env(ctx, active_def, dark_mode, appearance.density);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 
@@ -1338,7 +1358,7 @@ mod tests {
         assert_eq!(parse_craft_ui_font(Some("unknown")), UiFont::Inter);
 
         let appearance = CraftAppearance {
-            scheme: Scheme::Quiet,
+            scheme: Scheme::Flat,
             brightness: Some(Brightness::MediumDark),
             density: Density::Compact,
             ui_font: UiFont::System,
@@ -1354,12 +1374,19 @@ mod tests {
         let ctx_dark = egui::Context::default();
         apply_startup_theme(&ctx_dark, &dark_def, &theme_cfg);
         let tokens_dark = tokens_from_ctx(&ctx_dark);
-        assert_eq!(tokens_dark.scheme, Scheme::Quiet);
+        assert_eq!(tokens_dark.scheme, Scheme::Flat);
         assert_eq!(tokens_dark.brightness, Brightness::MediumDark);
         assert_eq!(tokens_dark.density, Density::Compact);
         assert_eq!(tokens_dark.typography.body, 13.0);
         assert!(tokens_dark.dark_mode);
         assert_eq!(installed_ui_font(&ctx_dark), UiFont::System);
+        let resolved_dark = craft_theme::resolve_sized(
+            &with_rounded_rect_buttons(&dark_def),
+            appearance.to_craft_appearance(true),
+            None,
+            &luracs_app_sizes(),
+        );
+        assert_eq!(resolved_dark.tokens.shape.radius.button, 4.0);
     }
 
     #[test]

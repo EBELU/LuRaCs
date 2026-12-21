@@ -380,28 +380,6 @@ impl SettingsDialog {
             .show(ui);
             ui.end_row();
 
-            ui.label("Surface Style");
-            ui.push_id("settings_craft_scheme", |ui| {
-                let entries = [
-                    craft_ui_contract::contract::Entry::new(
-                        luracs_egui_kit::theme_egui::Scheme::Flat,
-                        "Flat",
-                    ),
-                    craft_ui_contract::contract::Entry::new(
-                        luracs_egui_kit::theme_egui::Scheme::Quiet,
-                        "Quiet",
-                    ),
-                ];
-                craft_ui_widgets::choice::Segmented::new(
-                    "Surface Style",
-                    Bind::bound(&mut self.draft.appearance.scheme),
-                    &entries,
-                )
-                .layout(craft_ui_widgets::choice::SegmentedLayout::Row)
-                .show(ui);
-            });
-            ui.end_row();
-
             ui.label("Craft Tone");
             let mut tone_entries = vec![(None, "Theme Default")];
             for tone in luracs_egui_kit::theme_egui::Brightness::ALL {

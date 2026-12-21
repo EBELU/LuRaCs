@@ -47,7 +47,7 @@ use luracs_core::theme::ThemeRegistry;
 #[test]
 fn os_close_reverts_active_live_preview_after_discard_confirmation() {
     use luracs_egui_kit::theme_egui::apply_startup_theme;
-    use luracs_egui_kit::theme_egui::{Scheme, tokens_from_ctx};
+    use luracs_egui_kit::theme_egui::{Density, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_settings_os_close_revert_{}",
@@ -89,12 +89,12 @@ fn os_close_reverts_active_live_preview_after_discard_confirmation() {
 
     apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
     // Trigger a live preview change.
-    harness.get_by_label("Quiet").click();
+    harness.get_by_label("Compact").click();
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
     assert!(harness.state().dlg.has_live_preview());
 
     // Simulate OS window close (×) -> opens discard modal.
@@ -117,12 +117,12 @@ fn os_close_reverts_active_live_preview_after_discard_confirmation() {
     assert!(harness.state().dlg.open);
     assert_eq!(harness.state().modals.len(), 1);
 
-    // Confirm discard -> closes dialog and reverts live preview to Flat.
+    // Confirm discard -> closes dialog and reverts live preview to Comfortable.
     harness.get_by_label("OK").click();
     harness.run();
     assert!(!harness.state().dlg.open);
     assert!(!harness.state().dlg.has_live_preview());
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
     drop(std::fs::remove_dir_all(&dir));
 }
@@ -358,13 +358,8 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
             .is_dirty(&harness.state().app.core.settings.read_settings())
     );
 
-    // Live preview all 5 appearance controls:
-    // 1. Surface Style -> Quiet
-    harness.get_by_label("Quiet").click();
-    harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
-
-    // 2. UI Density -> Compact
+    // Live preview all 4 appearance controls:
+    // 1. UI Density -> Compact
     harness.get_by_label("Compact").click();
     harness.run();
     assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
@@ -434,14 +429,12 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
         baseline_tokens.colors.surface.panel
     );
 
-    // Reopen, select Quiet + Dark + Compact, and Apply -> commits to ctx, persists to disk,
+    // Reopen, select Dark + Compact, and Apply -> commits to ctx, persists to disk,
     // and restores identically via apply_startup_theme.
     {
         let st = harness.state_mut();
         st.dlg.open_with(&st.app.core.settings.read_settings());
     }
-    harness.run();
-    harness.get_by_label("Quiet").click();
     harness.run();
     harness.get_by_label("Compact").click();
     harness.run();
@@ -451,7 +444,7 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
     harness.run();
 
     let applied_tokens = tokens_from_ctx(&harness.ctx);
-    assert_eq!(applied_tokens.scheme, Scheme::Quiet);
+    assert_eq!(applied_tokens.scheme, Scheme::Flat);
     assert_eq!(applied_tokens.brightness, Brightness::Dark);
     assert_eq!(applied_tokens.density, Density::Compact);
     assert!(
@@ -464,14 +457,12 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
     // Verify persisted into settings.theme, written to config.toml, and startup-restored identically.
     {
         let s = harness.state().app.core.settings.read_settings();
-        assert_eq!(s.theme.craft_scheme.as_deref(), Some("quiet"));
         assert_eq!(s.theme.craft_brightness.as_deref(), Some("dark"));
         assert_eq!(s.theme.craft_density.as_deref(), Some("compact"));
         let paths = s.paths.clone();
         drop(s);
         let mut reloaded = Settings::with_paths(paths);
         reloaded.load().unwrap();
-        assert_eq!(reloaded.theme.craft_scheme.as_deref(), Some("quiet"));
         assert_eq!(reloaded.theme.craft_brightness.as_deref(), Some("dark"));
         assert_eq!(reloaded.theme.craft_density.as_deref(), Some("compact"));
 

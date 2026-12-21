@@ -7,7 +7,7 @@
 //! [`Settings::update`](luracs_core::settings::Settings::update), which emits
 //! `SettingChanged` events, and [`AppCommand::SetTheme`](luracs_core::AppCommand::SetTheme)
 //! when the active theme name changes. All 6 appearance controls (Theme,
-//! Surface Style, Craft Tone, UI Density, UI Font, and Font Size) live-preview through
+//! Craft Tone, UI Density, UI Font, and Font Size) live-preview through
 //! [`luracs_egui_kit::theme_egui::apply_appearance`] and revert cleanly on Cancel/Discard.
 //!
 //! Fields whose new value only takes effect on next launch
@@ -302,13 +302,6 @@ impl SettingsDialog {
                 put!(Category::Theme, "name", self.draft.theme_name.clone());
             }
             if appearance_changed {
-                let scheme_val = Some(
-                    luracs_egui_kit::theme_egui::format_craft_scheme(self.draft.appearance.scheme)
-                        .to_owned(),
-                );
-                if s.theme.craft_scheme != scheme_val {
-                    put!(Category::Theme, "craft_scheme", scheme_val);
-                }
                 let brightness_val = luracs_egui_kit::theme_egui::format_craft_brightness(
                     self.draft.appearance.brightness,
                 )

@@ -342,7 +342,7 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
     use crate::theme_egui::apply_startup_theme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use crate::theme_egui::{Scheme, tokens_from_ctx};
+    use crate::theme_egui::{Density, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_external_theme_live_preview_{}",
@@ -369,12 +369,12 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
 
     apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
-    // Start a live preview in Settings (Surface Style -> Quiet).
-    harness.get_by_label("Quiet").click();
+    // Start a live preview in Settings (UI Density -> Compact).
+    harness.get_by_label("Compact").click();
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
     assert!(harness.state().gui.settings_dialog.has_live_preview());
 
     // Trigger an external theme change (e.g. via AppCommand::SetTheme) while live preview is active.
@@ -390,7 +390,7 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
     harness.run();
 
     // Live preview must NOT be clobbered by the external theme version bump.
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
     assert!(harness.state().gui.settings_dialog.has_live_preview());
 
     // Canceling the live preview must revert to the updated external theme (Catppuccin Latte, light).
@@ -400,7 +400,7 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
     harness.run();
     assert!(!harness.state().gui.settings_dialog.open);
     let reverted = tokens_from_ctx(&harness.ctx);
-    assert_eq!(reverted.scheme, Scheme::Flat);
+    assert_eq!(reverted.density, Density::Comfortable);
     assert!(
         !reverted.dark_mode,
         "reverting after an external light theme switch must restore the light theme"
@@ -577,7 +577,7 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     use crate::theme_egui::apply_startup_theme;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use crate::theme_egui::{Scheme, tokens_from_ctx};
+    use crate::theme_egui::{Density, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_rail_toggle_settings_revert_{}",
@@ -604,12 +604,12 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
 
     apply_startup_theme(&harness.ctx, &initial_theme_def, &initial_theme_settings);
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
-    // Trigger a live preview change (Surface Style -> Quiet).
-    harness.get_by_label("Quiet").click();
+    // Trigger a live preview change (UI Density -> Compact).
+    harness.get_by_label("Compact").click();
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
     assert!(harness.state().gui.settings_dialog.has_live_preview());
 
     // Toggle Settings from the activity rail -> pushes DiscardSettingsChanges modal.
@@ -622,12 +622,12 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     harness.run();
     assert!(harness.state().gui.settings_dialog.open);
 
-    // Confirm discard via OK -> closes dialog and reverts live preview to Flat.
+    // Confirm discard via OK -> closes dialog and reverts live preview to Comfortable.
     harness.get_by_label("OK").click();
     harness.run();
     assert!(!harness.state().gui.settings_dialog.open);
     assert!(!harness.state().gui.settings_dialog.has_live_preview());
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
     // Also verify handle_confirm_action(DiscardSettingsChanges) fallback arm reverts live preview.
     {
@@ -637,9 +637,9 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
             .open_with(&app.core.settings.read_settings());
     }
     harness.run();
-    harness.get_by_label("Quiet").click();
+    harness.get_by_label("Compact").click();
     harness.run();
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Quiet);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
     {
         let ctx = harness.ctx.clone();
         let app = harness.state_mut();
@@ -648,7 +648,7 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     }
     assert!(!harness.state().gui.settings_dialog.open);
     assert!(!harness.state().gui.settings_dialog.has_live_preview());
-    assert_eq!(tokens_from_ctx(&harness.ctx).scheme, Scheme::Flat);
+    assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Comfortable);
 
     drop(std::fs::remove_dir_all(&dir));
 }
