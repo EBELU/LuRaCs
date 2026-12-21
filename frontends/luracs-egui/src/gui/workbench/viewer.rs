@@ -500,6 +500,71 @@ mod tests {
     }
 
     #[test]
+    fn analysis_preset_inspector_collapses_via_chevron_and_expands_on_focus_or_open() {
+        let dir = TempDirGuard::new("analysis_collapse_chevron");
+        let app = make_headless_app(&dir.0);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .with_context_setup(crate::app::install_craft_runtime)
+            .build_ui_state(
+                |ui, app: &mut EguiApp| {
+                    ui.ctx()
+                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    app.render_ui(ui);
+                },
+                app,
+            );
+        harness.run();
+
+        let spec_before = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Spectrum)
+            .copied()
+            .expect("Spectrum rendered");
+
+        // Collapse the right-hand Inspector dock column via its collapse chevron button.
+        harness.get_by_label("Collapse column to icons").click();
+        harness.run();
+
+        let spec_after = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Spectrum)
+            .copied()
+            .expect("Spectrum rendered after collapse");
+        assert!(
+            spec_after.width() > spec_before.width() + 100.0,
+            "Collapsing Inspector column must expand Spectrum width ({} -> {})",
+            spec_before.width(),
+            spec_after.width()
+        );
+
+        // focus_or_open(PanelId::Inspector) must expand the collapsed dock column again.
+        harness
+            .state_mut()
+            .gui
+            .workbench
+            .focus_or_open(PanelId::Inspector);
+        harness.run();
+        let insp_rect = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Inspector)
+            .copied()
+            .unwrap_or(egui::Rect::NOTHING);
+        assert!(
+            insp_rect.width() > 100.0 && insp_rect.height() > 100.0,
+            "Inspector must render visibly after focus_or_open, got {insp_rect:?}"
+        );
+    }
+
+    #[test]
     fn dock_modal_state_tracks_root_and_panel_blocking() {
         let idle = DockModalState::default();
         assert!(!idle.any_open());

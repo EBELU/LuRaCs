@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use craft_behavior::Axis;
-use craft_behavior::dock::{Action, Layout, Node, Permissions, SplitSize, Workspace};
+use craft_behavior::dock::{
+    Action, Column, DockEdge, Group, Layout, Node, Permissions, SplitSize, Workspace,
+};
 use luracs_io::atomic_write;
 use serde::{Deserialize, Serialize};
 
@@ -225,7 +227,7 @@ pub fn workspace_focus_or_open(
 ) -> bool {
     if workspace.layout().contains(&panel) {
         return Arc::make_mut(workspace)
-            .apply(Action::activate(panel), false, |_| Permissions::ALL)
+            .apply(Action::reveal(panel), false, |_| Permissions::ALL)
             .is_ok();
     }
     let anchor = preferred_anchor
@@ -253,6 +255,44 @@ pub fn workspace_remove_panel(workspace: &mut Arc<Workspace<PanelId>>, panel: Pa
         .is_ok()
 }
 
+/// Upgrades a legacy v3 root `Axis::X` split whose right child is a bare single-tab
+/// `Node::Tabs { panels: [PanelId::Inspector], .. }` into a collapsible `DockEdge::End`
+/// [`Node::Dock`] column so existing `layouts.json` files gain the collapse chevron.
+fn upgrade_inspector_leaf_to_dock_column(workspace: &mut Arc<Workspace<PanelId>>) -> bool {
+    let layout = workspace.layout();
+    let Some(Node::Split {
+        axis: Axis::X,
+        first,
+        second,
+        ..
+    }) = layout.root.as_ref()
+    else {
+        return false;
+    };
+    let Node::Tabs { panels, .. } = second.as_ref() else {
+        return false;
+    };
+    if panels.as_slice() != [PanelId::Inspector] {
+        return false;
+    }
+    let inspector_dock = Node::dock(
+        DockEdge::End,
+        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
+    );
+    let new_root = Node::split(
+        Axis::X,
+        SplitSize::FixedSecond(320.0),
+        first.as_ref().clone(),
+        inspector_dock,
+    );
+    let upgraded = Workspace::new(Layout::new(Some(new_root), layout.floating.clone()));
+    if upgraded.validate().is_err() {
+        return false;
+    }
+    *workspace = Arc::new(upgraded);
+    true
+}
+
 fn build_analysis_preset() -> WorkspacePreset {
     let left_col = Node::split(
         Axis::Y,
@@ -269,12 +309,11 @@ fn build_analysis_preset() -> WorkspacePreset {
             0,
         ),
     );
-    let root = Node::split(
-        Axis::X,
-        SplitSize::Ratio(0.74),
-        left_col,
-        Node::tabs(vec![PanelId::Inspector], 0),
+    let inspector_dock = Node::dock(
+        DockEdge::End,
+        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
     );
+    let root = Node::split(Axis::X, SplitSize::FixedSecond(320.0), left_col, inspector_dock);
     WorkspacePreset {
         id: "analysis".to_owned(),
         name: "Analysis".to_owned(),
@@ -598,6 +637,12 @@ impl LayoutStore {
                     existing.locked = false;
                     if existing.dock_state.validate().is_err() {
                         existing.dock_state = factory.dock_state;
+                    } else if upgrade_inspector_leaf_to_dock_column(&mut existing.dock_state) {
+                        tracing::info!(
+                            path = %path.display(),
+                            preset = %existing.id,
+                            "Upgraded right-hand Inspector tab leaf to collapsible dock column"
+                        );
                     }
                 }
             } else {
