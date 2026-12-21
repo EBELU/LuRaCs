@@ -17,6 +17,7 @@ use craft_theme::{
 use craft_ui_contract::contract::StripeStart;
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
+use craft_ui_contract::style::ScrollBarSize;
 use craft_ui_panels::docking::IconGroupSeparator;
 use craft_ui_widgets::buttons::{ActiveLook, OutlineButtonFill, TextToggleLook};
 use craft_ui_widgets::choice::{SegmentedLook, SwatchWidth};
@@ -891,6 +892,7 @@ fn build_root_env(
     root.values.set(SegmentedLook::Framed);
     root.values.set(SwatchWidth::Wide);
     root.values.set(StripeStart::First);
+    root.values.set(ScrollBarSize::Thin);
     root
 }
 
