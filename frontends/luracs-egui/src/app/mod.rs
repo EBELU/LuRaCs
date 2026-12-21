@@ -1188,6 +1188,8 @@ impl Gui {
                         config.inline_column_collapse = true;
                         config.flush_docks = true;
                         config.group_frames = false;
+                        config.title_bar_docks = false;
+                        config.floating_collapse = false;
                         let mut area = DockArea::new(
                             WORKBENCH_DOCK_ID,
                             Bind::bound(&mut preset.dock_state),
