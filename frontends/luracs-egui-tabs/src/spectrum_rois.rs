@@ -8,12 +8,14 @@ use craft_theme::{
 };
 use craft_ui_contract::contract::{
     Bind, CollectionEvent, ColumnAlign, ColumnEvent, ColumnSort, ColumnSpec, Props as _,
-    SelectMode, Show as _, ShowCollection as _,
+    SelectMode, Show as _, ShowCollection as _, Sizing,
 };
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::table::{Table, sort_rows};
+use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
 use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
@@ -45,6 +47,8 @@ pub struct SpectrumRoisTab {
     selected_row: Option<RoiRowKey>,
     info_open: bool,
     info_selected_tag: String,
+    save_ref_rois_open: bool,
+    save_ref_rois_name: String,
     export_slot: PendingFileSlot<Option<std::path::PathBuf>>,
     /// Outbound UI actions and core commands queued from toolbar and row interactions.
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
@@ -509,10 +513,10 @@ impl SpectrumRoisTab {
         }
     }
 
-    /// Returns `true` while the ROI Info viewer modal is open.
+    /// Returns `true` while a local modal (ROI Info or Save Reference ROIs) is open.
     #[must_use]
     pub const fn is_modal_open(&self) -> bool {
-        self.info_open
+        self.info_open || self.save_ref_rois_open
     }
 
     /// Creates a new spectrum ROIs tab sorted by lower energy bound ascending.
@@ -523,12 +527,14 @@ impl SpectrumRoisTab {
             selected_row: None,
             info_open: false,
             info_selected_tag: String::new(),
+            save_ref_rois_open: false,
+            save_ref_rois_name: String::new(),
             export_slot: PendingFileSlot::new(),
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
     }
 
-    /// Renders the ROI toolbar, sortable table, and optional ROI Info modal.
+    /// Renders the ROI toolbar, sortable table, and optional ROI Info / Save Reference ROIs modals.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -539,7 +545,7 @@ impl SpectrumRoisTab {
     ) {
         let _ = use_chi2_weight;
         self.finish_csv_export(spectrum_manager, roi_manager, modal_stack);
-        ui.add_enabled_ui(!self.info_open, |ui| {
+        ui.add_enabled_ui(!self.is_modal_open(), |ui| {
             self.render_toolbar(ui, spectrum_manager, roi_manager, modal_stack);
             craft_ui_widgets::display::Divider::horizontal().show(ui);
             self.render_roi_table(ui, spectrum_manager, roi_manager);
@@ -547,6 +553,50 @@ impl SpectrumRoisTab {
 
         if self.info_open {
             self.render_info_dialog(ui, spectrum_manager, roi_manager);
+        }
+        if self.save_ref_rois_open {
+            self.render_save_ref_rois_dialog(ui, roi_manager);
+        }
+    }
+
+    fn render_save_ref_rois_dialog(
+        &mut self,
+        ui: &mut egui::Ui,
+        roi_manager: &luracs_core::RoiManager,
+    ) {
+        let count = roi_manager.registry().len();
+        let can_save = !self.save_ref_rois_name.trim().is_empty() && count > 0;
+        let outcome = ModalShell::new("save_ref_rois_modal", "Save Reference ROIs")
+            .max_width(400.0)
+            .primary_label("Save")
+            .show(ui, |ui| {
+                Text::new(format!(
+                    "Save {count} ROI reference(s) to the Data Library without evaluation data, fits, or counts."
+                ))
+                .shade(Shade::Muted)
+                .show(ui);
+                ui.add_space(6.0);
+                TextField::new("Reference ROI Name", Bind::bound(&mut self.save_ref_rois_name))
+                    .placeholder("e.g. calibration_refs")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
+
+        match outcome {
+            ModalOutcome::Confirmed if can_save => {
+                let name = self.save_ref_rois_name.trim().to_owned();
+                self.gui_actions
+                    .push_cmd(luracs_core::AppCommand::SaveRoisToLibrary {
+                        name,
+                        owner_spectrum: None,
+                    });
+                self.save_ref_rois_open = false;
+                self.save_ref_rois_name.clear();
+            }
+            ModalOutcome::Cancelled => {
+                self.save_ref_rois_open = false;
+            }
+            _ => {}
         }
     }
 
@@ -751,6 +801,19 @@ impl SpectrumRoisTab {
                     {
                         self.gui_actions
                             .push_cmd(luracs_core::AppCommand::SetRoiCps(self.cps));
+                    }
+                    let has_rois = !roi_manager.registry().is_empty();
+                    if Button::new("Save Reference ROIs")
+                        .variant(Variant::SECONDARY)
+                        .enabled(has_rois)
+                        .tooltip("Save ROI definitions to the Data Library without fits or counts")
+                        .show(ui)
+                        .clicked()
+                    {
+                        self.save_ref_rois_open = true;
+                        if self.save_ref_rois_name.trim().is_empty() {
+                            self.save_ref_rois_name = "reference_rois".to_owned();
+                        }
                     }
                     let has_rows = !roi_rows(spectrum_manager, roi_manager).is_empty();
                     if Button::new("Export to CSV")

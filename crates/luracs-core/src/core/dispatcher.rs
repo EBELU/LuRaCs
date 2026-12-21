@@ -959,6 +959,16 @@ impl EventDispatcher {
                             .is_none_or(|owner| r.owner_spectrum.as_deref() == Some(owner))
                     })
                     .cloned()
+                    .map(|mut r| {
+                        // Reference ROIs store bounds, fit/background config, and nuclide
+                        // assignment without per-spectrum evaluation results, fits, or counts.
+                        r.fit = None;
+                        r.roi_counts = 0.0;
+                        r.live_time = 0.0;
+                        r.spectrum.clear();
+                        r.owner_spectrum = None;
+                        r
+                    })
                     .collect();
                 rois.sort_by(|a, b| {
                     a.roi_bound
