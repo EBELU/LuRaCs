@@ -36,6 +36,7 @@ const COL_PEAK_AREA: ColumnKey = ColumnKey::new("peak_area");
 const COL_ROI_COUNTS: ColumnKey = ColumnKey::new("roi_counts");
 const COL_N_COUNTS: ColumnKey = ColumnKey::new("n_counts");
 const COL_B_COUNTS: ColumnKey = ColumnKey::new("b_counts");
+const COL_PHOTOFRACTION: ColumnKey = ColumnKey::new("photofraction");
 const COL_NUCLIDE: ColumnKey = ColumnKey::new("nuclide");
 const COL_PHOTO_PEAK: ColumnKey = ColumnKey::new("photo_peak");
 const COL_PEAK_DIFF: ColumnKey = ColumnKey::new("peak_diff");
@@ -163,7 +164,19 @@ fn format_val_err(val: Option<f64>, err: Option<f64>, cps: bool) -> String {
 
 type RoiRowKey = (String, String);
 
-struct RoiTableSource<'a>(&'a [(&'a str, bool, &'a luracs_domain::Roi)]);
+/// Computes photofraction (`100 * net_or_gross_roi_counts / total_spectrum_counts`).
+fn photofraction_pct(roi: &luracs_domain::Roi, total_counts: f64) -> Option<f64> {
+    if !(total_counts.is_finite() && total_counts > 0.0) {
+        return None;
+    }
+    let roi_counts = roi
+        .get_count_data(CountField::N, false)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(roi.roi_counts);
+    (roi_counts.is_finite() && roi_counts > 0.0).then_some(100.0 * roi_counts / total_counts)
+}
+
+struct RoiTableSource<'a>(&'a [(&'a str, bool, f64, &'a luracs_domain::Roi)]);
 
 impl DisplayOrder<RoiRowKey> for RoiTableSource<'_> {
     fn len(&self) -> usize {
@@ -171,20 +184,20 @@ impl DisplayOrder<RoiRowKey> for RoiTableSource<'_> {
     }
 
     fn key(&self, at: usize) -> RoiRowKey {
-        let (spec, _, roi) = &self.0[at];
+        let (spec, _, _, roi) = &self.0[at];
         ((*spec).to_owned(), roi.tag.clone())
     }
 
     fn index_of(&self, key: &RoiRowKey) -> Option<usize> {
         self.0
             .iter()
-            .position(|(spec, _, roi)| *spec == key.0 && roi.tag == key.1)
+            .position(|(spec, _, _, roi)| *spec == key.0 && roi.tag == key.1)
     }
 
     fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
         self.0
             .get(at)
-            .map(|(_, _, roi)| std::borrow::Cow::Borrowed(roi.alias.as_str()))
+            .map(|(_, _, _, roi)| std::borrow::Cow::Borrowed(roi.alias.as_str()))
     }
 }
 
@@ -248,6 +261,12 @@ fn roi_table_columns() -> Vec<ColumnSpec> {
             .align(ColumnAlign::Start)
             .sortable()
             .resizable(),
+        ColumnSpec::new(COL_PHOTOFRACTION, "Photofraction", ColumnWidth::Content)
+            .at_least(88.0)
+            .numeric()
+            .align(ColumnAlign::Start)
+            .sortable()
+            .resizable(),
         ColumnSpec::new(COL_NUCLIDE, "Nuclide", ColumnWidth::Content)
             .at_least(64.0)
             .sortable()
@@ -270,6 +289,7 @@ fn roi_table_columns() -> Vec<ColumnSpec> {
 fn build_roi_list_row<'a>(
     spec_name: &str,
     show_in_plot: bool,
+    total_counts: f64,
     roi: &luracs_domain::Roi,
     cps: bool,
     cells: &[(ColumnKey, egui::Rect)],
@@ -290,10 +310,14 @@ fn build_roi_list_row<'a>(
             .cell(COL_ROI_COUNTS, MISSING_VALUE)
             .cell(COL_N_COUNTS, MISSING_VALUE)
             .cell(COL_B_COUNTS, MISSING_VALUE)
+            .cell(COL_PHOTOFRACTION, MISSING_VALUE)
             .cell(COL_NUCLIDE, MISSING_VALUE)
             .cell(COL_PHOTO_PEAK, MISSING_VALUE)
             .cell(COL_PEAK_DIFF, MISSING_VALUE);
     }
+
+    let pf_str = photofraction_pct(roi, total_counts)
+        .map_or_else(|| MISSING_VALUE.to_string(), |pct| format!("{pct:.2}%"));
 
     let roi_counts = format_count(roi.get_count_data(CountField::RoiCounts, cps), cps);
 
@@ -350,6 +374,7 @@ fn build_roi_list_row<'a>(
             .cell(COL_ROI_COUNTS, roi_counts)
             .cell(COL_N_COUNTS, n_str)
             .cell(COL_B_COUNTS, b_str)
+            .cell(COL_PHOTOFRACTION, pf_str)
             .cell(COL_NUCLIDE, nuc_name)
             .cell(COL_PHOTO_PEAK, photo_peak)
             .cell(COL_PEAK_DIFF, diff_str)
@@ -362,18 +387,19 @@ fn build_roi_list_row<'a>(
             .cell(COL_ROI_COUNTS, roi_counts)
             .cell(COL_N_COUNTS, MISSING_VALUE)
             .cell(COL_B_COUNTS, MISSING_VALUE)
+            .cell(COL_PHOTOFRACTION, pf_str)
             .cell(COL_NUCLIDE, MISSING_VALUE)
             .cell(COL_PHOTO_PEAK, MISSING_VALUE)
             .cell(COL_PEAK_DIFF, MISSING_VALUE)
     }
 }
 
-/// One `(spectrum name, shown in plot, ROI)` entry per table row, ordered by ROI tag then
-/// spectrum name, honouring ROI ownership. Shared by the table and the CSV export.
+/// One `(spectrum name, shown in plot, total foreground counts, ROI)` entry per table row,
+/// ordered by ROI tag then spectrum name, honouring ROI ownership. Shared by the table and CSV export.
 fn roi_rows<'a>(
     spectrum_manager: &'a SpectrumManager,
     roi_manager: &luracs_core::RoiManager,
-) -> Vec<(&'a str, bool, &'a luracs_domain::Roi)> {
+) -> Vec<(&'a str, bool, f64, &'a luracs_domain::Roi)> {
     let mut spec_names: Vec<&String> = spectrum_manager.spectrum_registry.keys().collect();
     spec_names.sort();
     let mut roi_tags: Vec<&String> = roi_manager.registry().keys().collect();
@@ -396,13 +422,21 @@ fn roi_rows<'a>(
             let Some(roi) = spec.rois.get(tag) else {
                 continue;
             };
-            rows.push((spec_name.as_str(), spec.show_in_plot, roi));
+            let total_counts: f64 = spec
+                .foreground
+                .as_ref()
+                .map_or(0.0, |fg| fg.y_axis.iter().copied().sum());
+            rows.push((spec_name.as_str(), spec.show_in_plot, total_counts, roi));
         }
     }
     rows
 }
 
-fn sort_roi_rows(rows: &mut [(&str, bool, &luracs_domain::Roi)], sort: &ColumnSort, cps: bool) {
+fn sort_roi_rows(
+    rows: &mut [(&str, bool, f64, &luracs_domain::Roi)],
+    sort: &ColumnSort,
+    cps: bool,
+) {
     let scale = |roi: &luracs_domain::Roi, v: Option<f64>| -> Option<f64> {
         if cps && roi.live_time > 0.0 {
             v.map(|x| x / roi.live_time)
@@ -428,7 +462,7 @@ fn sort_roi_rows(rows: &mut [(&str, bool, &luracs_domain::Roi)], sort: &ColumnSo
             .map_or_else(String::new, ToString::to_string)
     };
 
-    sort_rows(rows, Some(sort), |(sa, _, ra), (sb, _, rb), col| {
+    sort_rows(rows, Some(sort), |(sa, _, ta, ra), (sb, _, tb, rb), col| {
         let ord = match col {
             c if *c == COL_ROI => cmp_str_ci(&ra.alias, &rb.alias, SortDir::Asc),
             c if *c == COL_SPECTRUM => cmp_str_ci(sa, sb, SortDir::Asc),
@@ -468,6 +502,11 @@ fn sort_roi_rows(rows: &mut [(&str, bool, &luracs_domain::Roi)], sort: &ColumnSo
                 scale(rb, rb.get_count_data(CountField::B, false)),
                 SortDir::Asc,
             ),
+            c if *c == COL_PHOTOFRACTION => cmp_opt_f64(
+                photofraction_pct(ra, *ta),
+                photofraction_pct(rb, *tb),
+                SortDir::Asc,
+            ),
             c if *c == COL_NUCLIDE => {
                 cmp_str_ci(&nuclide_name(ra), &nuclide_name(rb), SortDir::Asc)
             }
@@ -494,7 +533,7 @@ impl SpectrumRoisTab {
         let mut rows = roi_rows(spectrum_manager, roi_manager);
         sort_roi_rows(&mut rows, &self.sort, self.cps);
         let result = luracs_io::csv_export::rois_with_spectrum(
-            rows.iter().map(|(spec, _, roi)| (*spec, *roi)),
+            rows.iter().map(|(spec, _, _, roi)| (*spec, *roi)),
             &path,
         );
         let path = path.with_extension("csv");
@@ -690,13 +729,13 @@ impl SpectrumRoisTab {
                         sel_tag == tag
                             && rows
                                 .iter()
-                                .any(|(s, _, r)| *s == spec.as_str() && r.tag == tag)
+                                .any(|(s, _, _, r)| *s == spec.as_str() && r.tag == tag)
                     })
                     .cloned()
                     .or_else(|| {
                         rows.iter()
-                            .find(|(_, _, roi)| roi.tag == tag)
-                            .map(|(spec, _, roi)| ((*spec).to_owned(), roi.tag.clone()))
+                            .find(|(_, _, _, roi)| roi.tag == tag)
+                            .map(|(spec, _, _, roi)| ((*spec).to_owned(), roi.tag.clone()))
                     })
             })
             .map_or_else(Selection::default, Selection::single);
@@ -711,8 +750,16 @@ impl SpectrumRoisTab {
             .selection(Bind::bound(&mut selection))
             .show_items(ui, &source, &mut |_key, icx| {
                 let row_state = icx.row.clone();
-                if let Some((spec_name, show_in_plot, roi)) = rows.get(icx.at) {
-                    build_roi_list_row(spec_name, *show_in_plot, roi, cps, icx.cells(), row_state)
+                if let Some((spec_name, show_in_plot, total_counts, roi)) = rows.get(icx.at) {
+                    build_roi_list_row(
+                        spec_name,
+                        *show_in_plot,
+                        *total_counts,
+                        roi,
+                        cps,
+                        icx.cells(),
+                        row_state,
+                    )
                 } else {
                     ListRow::new("").cells(icx.cells()).state(row_state)
                 }

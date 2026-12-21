@@ -115,6 +115,23 @@ fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
     lines.join("\n")
 }
 
+fn roi_photofraction_pct(
+    roi: &luracs_domain::Roi,
+    spec: Option<&luracs_domain::Spectrum>,
+) -> Option<f64> {
+    let total_counts: f64 = spec
+        .and_then(|s| s.foreground.as_ref())
+        .map_or(0.0, |fg| fg.y_axis.iter().copied().sum());
+    if !(total_counts.is_finite() && total_counts > 0.0) {
+        return None;
+    }
+    let roi_counts = roi
+        .get_count_data(CountField::N, false)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(roi.roi_counts);
+    (roi_counts.is_finite() && roi_counts > 0.0).then_some(100.0 * roi_counts / total_counts)
+}
+
 fn kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
     Text::new(label.to_owned()).shade(Shade::Muted).show(ui);
     ui.add(egui::Label::new(value).wrap());
@@ -555,6 +572,10 @@ fn render_roi_inspector(
                         kv_row(ui, "Net Counts", "-");
                         kv_row(ui, "Background Counts", "-");
                     }
+
+                    let pf_str = roi_photofraction_pct(roi, spec)
+                        .map_or_else(|| "-".to_owned(), |pct| format!("{pct:.2}%"));
+                    kv_row(ui, "Photofraction", &pf_str);
 
                     let nuclide = format_matched_nuclide(roi);
                     kv_row(ui, "Matched Nuclide", &nuclide);
