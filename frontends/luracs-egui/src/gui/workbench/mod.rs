@@ -168,12 +168,15 @@ impl WorkbenchState {
     pub fn load(layouts_path: PathBuf) -> Self {
         let store = LayoutStore::load_or_default(&layouts_path);
         let locked = store.active_preset().locked;
+        let focused_panel = workspace_panels(&store.active_preset().dock_state)
+            .into_iter()
+            .next();
         Self {
             store,
             layouts_path,
             pre_si_preset_id: None,
             selection: SelectionContext::None,
-            focused_panel: None,
+            focused_panel,
             panel_specs: Tracked::new(WorkbenchPanelSpecs { locked }),
             dirty: false,
         }
