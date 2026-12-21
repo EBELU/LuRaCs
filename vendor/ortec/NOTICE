@@ -1,0 +1,48 @@
+ORTEC Interoperability Drivers (`vendor/ortec/`) — Legal & Firmware Notice
+==========================================================================
+
+License
+-------
+
+The Rust driver crates in this directory (`digidart`, `digibase`, and
+`detective_x`) are dual-licensed under:
+
+  MIT OR Apache-2.0
+
+This dual license is compatible with LuRaCs's GPL-3.0 license.
+
+Trademark & Non-Affiliation Notice
+----------------------------------
+
+ORTEC, AMETEK, digiDART, digiDART-LF, digiBASE, digiBASE-RH, digiBASE-E,
+Detective-X, MicroDetective, Detective-200, and IDM-200 are trademarks or
+registered trademarks of AMETEK, Inc.
+
+These crates are independent, unofficial open-source interoperability drivers
+and are not affiliated with, endorsed by, or supported by AMETEK, Inc. or
+ORTEC.
+
+Proprietary Firmware Notice
+---------------------------
+
+No ORTEC software, drivers, libraries, or FPGA bitstreams (`digiBase.rbf`,
+`digiBaseRH.rbf`) are included in or distributed with these crates or with
+LuRaCs.
+
+Cold-plugged USB `digiBASE` and `digiBASE-RH` units use volatile SRAM FPGAs
+that require configuration before MCA operation. Users must either:
+
+  1. Supply their own legitimately obtained `digiBase.rbf` / `digiBaseRH.rbf`
+     bitstream files at runtime (in LuRaCs via
+     `Settings -> Scanning -> ORTEC .rbf folder` or the
+     `LURACS_ORTEC_RBF_DIR` environment variable, or directly via
+     `FpgaSource` in `digibase`), or
+  2. Attach non-destructively to a unit whose FPGA is already configured.
+
+Optional `ascii` Feature
+------------------------
+
+All hardware controls are exposed through typed async Rust APIs. Legacy
+CONNECTIONS-32 ASCII command-adapter support (`send_ascii`, `AsciiResponse`)
+is gated behind the opt-in `ascii` Cargo feature, which is disabled by
+default.
