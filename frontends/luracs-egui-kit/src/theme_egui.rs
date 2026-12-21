@@ -16,6 +16,7 @@ use craft_theme::{
 };
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
+use craft_ui_widgets::tabs::{DocumentTabLook, TabTitleWidth};
 use craft_ui_widgets::text::NumberKeys;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Id, Margin, Stroke as EguiStroke, TextStyle, Theme,
@@ -794,6 +795,8 @@ fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> Roo
     root.sizes = luracs_app_sizes();
     root.values.set(EguiStyle::Theme);
     root.values.set(NumberKeys::Bar);
+    root.values.set(DocumentTabLook::Semibold);
+    root.values.set(TabTitleWidth::Regular);
     root
 }
 

@@ -54,6 +54,7 @@ use crate::theme_egui::tokens_from_ctx;
 use craft_ui_contract::contract::Bind;
 use craft_ui_panels::docking::DockConfig;
 use craft_ui_patterns::patterns::dock::DockArea;
+use craft_ui_widgets::tabs::PanelTabLook;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_clients::DeviceState;
@@ -1181,6 +1182,7 @@ impl Gui {
                         let preset = self.workbench.store.active_preset_mut();
                         let mut config = DockConfig::default();
                         config.tab_close_buttons = true;
+                        config.tab_look = PanelTabLook::Divided;
                         let mut area = DockArea::new(
                             WORKBENCH_DOCK_ID,
                             Bind::bound(&mut preset.dock_state),
