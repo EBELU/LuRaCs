@@ -404,7 +404,6 @@ impl SettingsDialog {
     ) {
         let prev_theme_name = self.draft.theme_name.clone();
         let prev_appearance = self.draft.appearance;
-        let prev_font_size = self.draft.font_size;
 
         // Theme picker sourced from the live registry, so user-loaded
         // themes appear here automatically.
@@ -521,9 +520,8 @@ impl SettingsDialog {
             // override so the newly picked theme's own palette is immediately visible.
             self.draft.appearance.brightness = None;
         }
-        if (theme_name_changed
-            || self.draft.appearance != prev_appearance
-            || self.draft.font_size != prev_font_size)
+        // Font size applies only on Apply/OK so dragging the slider never shifts it under the cursor.
+        if (theme_name_changed || self.draft.appearance != prev_appearance)
             && let Some(theme_def) = registry
                 .get(&self.draft.theme_name)
                 .or_else(|| registry.iter().next())
@@ -532,7 +530,7 @@ impl SettingsDialog {
                 ui.ctx(),
                 theme_def,
                 self.draft.appearance,
-                self.draft.font_size as f32,
+                self.committed_font_size as f32,
             );
             self.live_preview_dirty = true;
         }

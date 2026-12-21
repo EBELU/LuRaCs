@@ -789,6 +789,61 @@ pub fn luracs_app_sizes() -> Arc<AppSizes> {
     }))
 }
 
+/// Returns [`luracs_app_sizes`] with all Craft typography roles (and bar/control heights when
+/// scaling up) scaled proportionally to `font_size` (relative to the `14.0 pt` default).
+#[must_use]
+pub fn luracs_app_sizes_for_font(font_size: f32) -> Arc<AppSizes> {
+    let base = luracs_app_sizes();
+    if !font_size.is_finite() || (font_size - 14.0).abs() < 0.01 {
+        return base;
+    }
+    let scale = font_size.clamp(8.0, 48.0) / 14.0;
+    let chrome_scale = scale.max(1.0);
+    let mut sizes = (*base).clone();
+
+    let comfy_typo = craft_theme::sizes::builtin(Size::Comfortable).base.typography;
+    for (role, style) in [
+        ("body", comfy_typo.body),
+        ("body_large", comfy_typo.body_large),
+        ("body_strong", comfy_typo.body_strong),
+        ("caption", comfy_typo.caption),
+        ("display", comfy_typo.display),
+        ("heading", comfy_typo.heading),
+        ("label", comfy_typo.label),
+        ("message_body", comfy_typo.message_body),
+        ("message_title", comfy_typo.message_title),
+        ("mono", comfy_typo.mono),
+        ("page_title", comfy_typo.page_title),
+        ("title", comfy_typo.title),
+    ] {
+        let size_key = format!("typography.{role}.size");
+        let lh_key = format!("typography.{role}.line_height");
+        let scaled_size = (style.size * scale).clamp(8.0, 72.0);
+        let scaled_lh = (style.line_height * scale).clamp(10.0, 96.0);
+        for map in [&mut sizes.comfortable, &mut sizes.compact] {
+            map.insert(size_key.clone(), SizeValue::Number(scaled_size));
+            map.insert(lh_key.clone(), SizeValue::Number(scaled_lh));
+        }
+    }
+
+    for key in [
+        "size.control.md",
+        "size.control.sm",
+        "size.bar.tab",
+        "size.bar.options",
+        "size.bar.status",
+        "size.panel_header",
+    ] {
+        for map in [&mut sizes.comfortable, &mut sizes.compact] {
+            if let Some(SizeValue::Number(v)) = map.get_mut(key) {
+                *v = (*v * chrome_scale).round();
+            }
+        }
+    }
+
+    Arc::new(sizes)
+}
+
 /// Overrides `shape.radius.button` to crisp 4 px rounded rectangles so buttons never render as pills.
 fn with_rounded_rect_buttons(theme_def: &ThemeDef) -> ThemeDef {
     let mut def = theme_def.clone();
@@ -806,7 +861,12 @@ fn with_rounded_rect_buttons(theme_def: &ThemeDef) -> ThemeDef {
     def
 }
 
-fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> RootEnv {
+fn build_root_env(
+    theme_def: ThemeDef,
+    dark_mode: bool,
+    density: Density,
+    font_size: f32,
+) -> RootEnv {
     let mode = if dark_mode {
         ModeChoice::Dark
     } else {
@@ -816,7 +876,7 @@ fn build_root_env(theme_def: ThemeDef, dark_mode: bool, density: Density) -> Roo
         .library_theme(Arc::new(theme_def))
         .mode(mode)
         .density(density.to_craft_size());
-    root.sizes = luracs_app_sizes();
+    root.sizes = luracs_app_sizes_for_font(font_size);
     root.values.set(EguiStyle::Theme);
     root.values.set(NumberKeys::Bar);
     root.values.set(DocumentTabLook::Semibold);
@@ -833,8 +893,9 @@ fn store_craft_root_env(
     theme_def: ThemeDef,
     dark_mode: bool,
     density: Density,
+    font_size: f32,
 ) {
-    let root = build_root_env(theme_def, dark_mode, density);
+    let root = build_root_env(theme_def, dark_mode, density, font_size);
     ctx.data_mut(|d| {
         d.insert_temp(Id::unique(ROOT_ENV_DATA_KEY), root);
     });
@@ -851,6 +912,7 @@ pub fn craft_root_env(ctx: &egui::Context) -> RootEnv {
                 with_rounded_rect_buttons(builtin_for_brightness(Scheme::Flat, Brightness::Dark)),
                 true,
                 Density::Comfortable,
+                14.0,
             )
         })
 }
@@ -900,15 +962,16 @@ pub fn apply_appearance(
         },
     );
     let active_def = with_rounded_rect_buttons(active_def);
+    let app_sizes = luracs_app_sizes_for_font(font_size);
     let resolved = craft_theme::resolve_sized(
         &active_def,
         appearance.to_craft_appearance(dark_mode),
         None,
-        &luracs_app_sizes(),
+        &app_sizes,
     );
     let tokens = Tokens::from_resolved(&resolved, appearance.scheme, brightness, appearance.density);
     ensure_ui_fonts(ctx, appearance.ui_font);
-    store_craft_root_env(ctx, active_def, dark_mode, appearance.density);
+    store_craft_root_env(ctx, active_def, dark_mode, appearance.density, font_size);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
 }
 

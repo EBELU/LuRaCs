@@ -375,7 +375,7 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
     assert_eq!(tokens_from_ctx(&harness.ctx).brightness, Brightness::Light);
     assert!(!tokens_from_ctx(&harness.ctx).dark_mode);
 
-    // 4. Font size -> increment via slider keyboard step
+    // 4. Font size -> increment via slider keyboard step (deferred until Apply so the slider never shifts mid-drag)
     harness
         .get_by_role_and_label(egui::accesskit::Role::Slider, "Font size")
         .focus();
@@ -385,7 +385,7 @@ fn settings_craft_appearance_live_preview_cancel_apply_and_startup_restore() {
     assert_ne!(previewed_font_size, initial_theme_settings.font_size);
     assert_eq!(
         tokens_from_ctx(&harness.ctx).typography.body,
-        previewed_font_size as f32
+        initial_theme_settings.font_size as f32
     );
 
     // 5. Theme -> Catppuccin Latte (clears Craft Tone override and shows light theme palette)
