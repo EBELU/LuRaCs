@@ -306,7 +306,7 @@ pub fn render_bkg_options_controls(
         .role(TypeRole::Caption)
         .shade(Shade::Muted)
         .show(ui);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         Text::new("Width:").show(ui);
         let mut band_choice: u8 = if (opts.band_sigma - 3.0).abs() < 0.25 {
             3
@@ -315,12 +315,14 @@ pub fn render_bkg_options_controls(
         } else {
             1
         };
+        let select_w = ui.available_width().clamp(96.0, 180.0);
         CraftSelect::pairs(
             "bkg_poisson_band_sigma",
             &mut band_choice,
             [(1u8, "±1σ (68%)"), (2u8, "±2σ (95%)"), (3u8, "±3σ (99.7%)")],
         )
         .a11y_label("Poisson uncertainty band width")
+        .width(select_w)
         .show(ui);
         opts.band_sigma = f64::from(band_choice);
     });
@@ -363,7 +365,7 @@ pub fn render_bkg_options_controls(
             .show(ui);
         let mut show_1s = opts.uncertainty_sigma == Some(1.0);
         let mut show_2s = opts.uncertainty_sigma == Some(2.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if Checkbox::new(Bind::bound(&mut show_1s))
                 .label("±1σ Band")
                 .show(ui)
@@ -404,14 +406,16 @@ pub fn render_bkg_options_controls(
             .show(ui);
 
         let mut kind = ScaleModeKind::from_mode(opts.scale_mode);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             Text::new("Scale:").show(ui);
+            let select_w = ui.available_width().clamp(96.0, 180.0);
             CraftSelect::pairs(
                 "bkg_scale_mode_select",
                 &mut kind,
                 ScaleModeKind::ALL.iter().map(|&k| (k, k.label())),
             )
             .a11y_label("Background scaling mode")
+            .width(select_w)
             .show(ui);
         });
         if kind != ScaleModeKind::from_mode(opts.scale_mode) {
@@ -444,7 +448,7 @@ pub fn render_bkg_options_controls(
                 });
             }
             BkgScaleMode::AnchorWindow { lo_kev, hi_kev } => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     Text::new("keV:").show(ui);
                     NumberField::new(lo_kev)
                         .id_salt("bkg_anchor_lo")
@@ -467,7 +471,7 @@ pub fn render_bkg_options_controls(
                 energy_kev,
                 half_width_kev,
             } => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     Text::new("E:").show(ui);
                     NumberField::new(energy_kev)
                         .id_salt("bkg_peak_e")
@@ -512,7 +516,7 @@ pub fn render_bkg_options_controls(
     if mode != BkgDisplayMode::None {
         ui.add_space(tokens.size.gap_xs);
         Divider::horizontal().show(ui);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if Button::new("Create Net Spectrum")
                 .variant(Variant::look(Emphasis::Soft, Tone::Accent))
                 .enabled(can_create_net)
