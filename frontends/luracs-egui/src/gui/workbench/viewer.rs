@@ -455,6 +455,19 @@ mod tests {
             .get(&PanelId::Spectrum)
             .copied()
             .expect("Spectrum rendered");
+        let insp_before = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Inspector)
+            .copied()
+            .expect("Inspector rendered");
+        assert!(
+            (insp_before.top() - spec_before.top()).abs() <= 2.0,
+            "Inspector body top ({}) must align with Spectrum body top ({}) with no separate column bar above tabs",
+            insp_before.top(),
+            spec_before.top()
+        );
 
         // Closing the Inspector expands Spectrum across the reclaimed width.
         assert!(
@@ -525,6 +538,19 @@ mod tests {
             .get(&PanelId::Spectrum)
             .copied()
             .expect("Spectrum rendered");
+        let insp_before = harness
+            .state()
+            .gui
+            .last_panel_rects
+            .get(&PanelId::Inspector)
+            .copied()
+            .expect("Inspector rendered");
+        assert!(
+            (insp_before.top() - spec_before.top()).abs() <= 2.0,
+            "Inspector body top ({}) must align with Spectrum body top ({}) with no separate column bar above tabs",
+            insp_before.top(),
+            spec_before.top()
+        );
 
         // Collapse the right-hand Inspector dock column via its collapse chevron button.
         harness.get_by_label("Collapse column to icons").click();

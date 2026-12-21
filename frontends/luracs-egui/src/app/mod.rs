@@ -1183,6 +1183,7 @@ impl Gui {
                         let mut config = DockConfig::default();
                         config.tab_close_buttons = true;
                         config.tab_look = PanelTabLook::Divided;
+                        config.inline_column_collapse = true;
                         let mut area = DockArea::new(
                             WORKBENCH_DOCK_ID,
                             Bind::bound(&mut preset.dock_state),
