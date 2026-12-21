@@ -1312,6 +1312,7 @@ fn workbench_craft_quiet_light_and_dark_presets_render_cleanly() {
                             scheme: Scheme::Quiet,
                             brightness: Some(brightness),
                             density: Density::Comfortable,
+                            ..Default::default()
                         },
                         13.5,
                     );
@@ -2030,6 +2031,7 @@ fn survey_preset_under_capsule_theme_does_not_clip_map_status_or_spectrogram_sid
                 scheme: Scheme::Quiet,
                 brightness: None,
                 density: Density::Comfortable,
+                ..Default::default()
             },
             14.0,
         );

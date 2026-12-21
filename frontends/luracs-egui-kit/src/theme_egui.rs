@@ -10,7 +10,9 @@
 
 use std::sync::Arc;
 
-use craft_theme::{Appearance, Contrast, Mode, ModeChoice, Resolved, Rgba, Size, TextSize, ThemeDef};
+use craft_theme::{
+    Appearance, Contrast, InterfaceFont, Mode, ModeChoice, Resolved, Rgba, Size, TextSize, ThemeDef,
+};
 use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
 use craft_ui_widgets::text::NumberKeys;
@@ -157,6 +159,49 @@ impl Density {
         match self {
             Self::Compact => Size::Compact,
             Self::Comfortable => Size::Comfortable,
+        }
+    }
+}
+
+/// UI font face choice: bundled `Inter` (`Inter-Regular` / `Inter-SemiBold`) or host OS UI font.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiFont {
+    /// Bundled Craft `Inter` (`Inter-Regular` + `Inter-SemiBold`) for deterministic cross-machine typography.
+    #[default]
+    Inter,
+    /// Host operating system desktop UI font (`system-ui`, falling back to bundled `Inter` if unavailable).
+    System,
+}
+
+impl UiFont {
+    /// All UI font options in canonical UI order.
+    pub const ALL: [Self; 2] = [Self::Inter, Self::System];
+
+    /// Returns the human-readable label for settings UI controls.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Inter => "Inter",
+            Self::System => "System",
+        }
+    }
+
+    /// Returns the lowercase persistence identifier.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Inter => "inter",
+            Self::System => "system",
+        }
+    }
+
+    /// Maps this choice to its [`craft_theme::InterfaceFont`].
+    #[must_use]
+    pub const fn to_craft_interface_font(self) -> InterfaceFont {
+        match self {
+            Self::Inter => InterfaceFont::Suite,
+            Self::System => InterfaceFont::System,
         }
     }
 }
@@ -505,6 +550,7 @@ impl Tokens {
 ///     scheme: Scheme::Quiet,
 ///     brightness: None,
 ///     density: Density::Compact,
+///     ..Default::default()
 /// };
 /// apply_appearance(&ctx, &catppuccin_mocha(), appearance, 14.0);
 /// assert_eq!(tokens_from_ctx(&ctx).scheme, Scheme::Quiet);
@@ -517,6 +563,8 @@ pub struct CraftAppearance {
     pub brightness: Option<Brightness>,
     /// Spacing and chrome density preset (`Compact` or `Comfortable`).
     pub density: Density,
+    /// Interface font face selection (`Inter` bundled stack or `System` OS UI face).
+    pub ui_font: UiFont,
 }
 
 impl CraftAppearance {
@@ -545,6 +593,7 @@ impl CraftAppearance {
             scheme: parse_craft_scheme(theme.craft_scheme.as_deref()),
             brightness: parse_craft_brightness(theme.craft_brightness.as_deref()),
             density: parse_craft_density(theme.craft_density.as_deref()),
+            ui_font: parse_craft_ui_font(theme.craft_ui_font.as_deref()),
         }
     }
 
@@ -553,6 +602,7 @@ impl CraftAppearance {
         theme.craft_scheme = Some(format_craft_scheme(self.scheme).to_owned());
         theme.craft_brightness = format_craft_brightness(self.brightness).map(str::to_owned);
         theme.craft_density = Some(format_craft_density(self.density).to_owned());
+        theme.craft_ui_font = Some(format_craft_ui_font(self.ui_font).to_owned());
     }
 }
 
@@ -733,8 +783,41 @@ pub fn apply_appearance(
     );
     let resolved = craft_theme::resolve(active_def, appearance.to_craft_appearance(dark_mode), None);
     let tokens = Tokens::from_resolved(&resolved, appearance.scheme, brightness, appearance.density);
+    ensure_ui_fonts(ctx, appearance.ui_font);
     store_craft_root_env(ctx, active_def.clone(), dark_mode, appearance.density);
     apply_tokens_to_ctx(ctx, &tokens, font_size);
+}
+
+/// Installs Craft's [`UiFonts`](craft_ui_contract::fonts::UiFonts) stack configured for `ui_font`
+/// on `ctx` and records `ui_font` as the active font stack for `ctx`.
+pub fn install_ui_fonts(ctx: &egui::Context, ui_font: UiFont) {
+    use craft_ui_contract::fonts::{Emoji, I18nScripts, UiFonts, noto_emoji};
+    let mut emoji = Emoji::default();
+    emoji.monochrome = noto_emoji();
+    UiFonts::new(&I18nScripts)
+        .interface_font(ui_font.to_craft_interface_font())
+        .emoji(emoji)
+        .install(ctx);
+    ctx.data_mut(|data| {
+        data.insert_temp(installed_ui_font_id(), ui_font);
+    });
+}
+
+/// Ensures `ctx`'s installed [`UiFont`] stack matches `ui_font`, rebuilding the font stack only
+/// when `ui_font` actually differs from the currently installed stack.
+pub fn ensure_ui_fonts(ctx: &egui::Context, ui_font: UiFont) {
+    let current = ctx.data(|data| data.get_temp::<UiFont>(installed_ui_font_id()));
+    if current == Some(ui_font) || (current.is_none() && ui_font == UiFont::Inter) {
+        return;
+    }
+    install_ui_fonts(ctx, ui_font);
+}
+
+/// Returns the [`UiFont`] currently installed on `ctx` (defaults to [`UiFont::Inter`]).
+#[must_use]
+pub fn installed_ui_font(ctx: &egui::Context) -> UiFont {
+    ctx.data(|data| data.get_temp::<UiFont>(installed_ui_font_id()))
+        .unwrap_or(UiFont::Inter)
 }
 
 /// Applies persisted Craft appearance and font size from `theme_settings` to `ctx` on startup.
@@ -854,6 +937,12 @@ pub const fn format_craft_density(density: Density) -> &'static str {
     density.slug()
 }
 
+/// Formats a Craft [`UiFont`] choice for persistence in `config.toml`.
+#[must_use]
+pub const fn format_craft_ui_font(ui_font: UiFont) -> &'static str {
+    ui_font.slug()
+}
+
 /// Formats a Craft surface [`Scheme`] for persistence in `config.toml`.
 #[must_use]
 pub const fn format_craft_scheme(scheme: Scheme) -> &'static str {
@@ -883,6 +972,17 @@ pub fn parse_craft_density(raw: Option<&str>) -> Density {
     match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("compact") => Density::Compact,
         _ => Density::Comfortable,
+    }
+}
+
+/// Parses a persisted Craft UI font string (`"inter"` or `"system"`).
+///
+/// Defaults to [`UiFont::Inter`] when absent or unrecognised.
+#[must_use]
+pub fn parse_craft_ui_font(raw: Option<&str>) -> UiFont {
+    match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+        Some("system") => UiFont::System,
+        _ => UiFont::Inter,
     }
 }
 
@@ -954,6 +1054,10 @@ fn tokens_storage_id() -> Id {
     Id::unique("luracs_egui::theme_egui::active_tokens")
 }
 
+fn installed_ui_font_id() -> Id {
+    Id::unique("luracs_egui::theme_egui::installed_ui_font")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -995,6 +1099,7 @@ mod tests {
                 scheme: Scheme::Flat,
                 brightness: None,
                 density: Density::Compact,
+                ui_font: UiFont::Inter,
             },
             14.0,
         );
@@ -1047,6 +1152,7 @@ mod tests {
             scheme: Scheme::Quiet,
             brightness: None,
             density: Density::Compact,
+            ui_font: UiFont::Inter,
         };
         apply_appearance(&ctx, &dark, quiet_compact, 16.0);
         let tokens = tokens_from_ctx(&ctx);
@@ -1070,6 +1176,7 @@ mod tests {
             scheme: Scheme::Quiet,
             brightness: Some(Brightness::Light),
             density: Density::Comfortable,
+            ui_font: UiFont::Inter,
         };
         apply_appearance(&ctx, &dark, override_light, 14.0);
         let tokens = tokens_from_ctx(&ctx);
@@ -1120,10 +1227,20 @@ mod tests {
         assert_eq!(parse_craft_density(None), Density::Comfortable);
         assert_eq!(parse_craft_density(Some("unknown")), Density::Comfortable);
 
+        for ui_font in UiFont::ALL {
+            assert_eq!(
+                parse_craft_ui_font(Some(format_craft_ui_font(ui_font))),
+                ui_font
+            );
+        }
+        assert_eq!(parse_craft_ui_font(None), UiFont::Inter);
+        assert_eq!(parse_craft_ui_font(Some("unknown")), UiFont::Inter);
+
         let appearance = CraftAppearance {
             scheme: Scheme::Quiet,
             brightness: Some(Brightness::MediumDark),
             density: Density::Compact,
+            ui_font: UiFont::System,
         };
         let mut theme_cfg = luracs_core::settings::Theme {
             font_size: 13,
@@ -1141,6 +1258,80 @@ mod tests {
         assert_eq!(tokens_dark.density, Density::Compact);
         assert_eq!(tokens_dark.typography.body, 13.0);
         assert!(tokens_dark.dark_mode);
+        assert_eq!(installed_ui_font(&ctx_dark), UiFont::System);
+    }
+
+    #[test]
+    fn apply_appearance_switches_between_bundled_inter_and_system_ui_fonts() {
+        let has_system_face = craft_ui_contract::fonts::system_ui_face().is_some();
+        let dark = catppuccin_mocha();
+        let ctx = egui::Context::default();
+        crate::install_craft_runtime(&ctx);
+
+        let semibold_family = egui::FontFamily::Name(craft_ui_contract::fonts::SEMIBOLD.into());
+        let read_heads = |ctx: &egui::Context| {
+            ctx.run_ui(egui::RawInput::default(), |_ui| {})
+                .textures_delta
+                .clear();
+            ctx.fonts(|fonts| {
+                let defs = fonts.definitions();
+                (
+                    defs.families
+                        .get(&egui::FontFamily::Proportional)
+                        .and_then(|c| c.first())
+                        .cloned(),
+                    defs.families
+                        .get(&semibold_family)
+                        .and_then(|c| c.first())
+                        .cloned(),
+                    defs.families
+                        .get(&egui::FontFamily::Monospace)
+                        .and_then(|c| c.first())
+                        .cloned(),
+                )
+            })
+        };
+
+        assert_eq!(installed_ui_font(&ctx), UiFont::Inter);
+        let (prop, semi, mono) = read_heads(&ctx);
+        assert_eq!(prop.as_deref(), Some("Inter-Regular"));
+        assert_eq!(semi.as_deref(), Some("Inter-SemiBold"));
+        assert_eq!(mono.as_deref(), Some("Hack"));
+
+        // Switch to OS system UI font.
+        apply_appearance(
+            &ctx,
+            &dark,
+            CraftAppearance {
+                ui_font: UiFont::System,
+                ..Default::default()
+            },
+            14.0,
+        );
+        assert_eq!(installed_ui_font(&ctx), UiFont::System);
+        let (prop_sys, semi_sys, mono_sys) = read_heads(&ctx);
+        if has_system_face {
+            assert_eq!(
+                prop_sys.as_deref(),
+                Some(craft_ui_contract::fonts::SYSTEM_UI_REGULAR)
+            );
+            assert_eq!(
+                semi_sys.as_deref(),
+                Some(craft_ui_contract::fonts::SYSTEM_UI_SEMIBOLD)
+            );
+        } else {
+            assert_eq!(prop_sys.as_deref(), Some("Inter-Regular"));
+            assert_eq!(semi_sys.as_deref(), Some("Inter-SemiBold"));
+        }
+        assert_eq!(mono_sys.as_deref(), Some("Hack"));
+
+        // Switch back to bundled Inter.
+        apply_appearance(&ctx, &dark, CraftAppearance::default(), 14.0);
+        assert_eq!(installed_ui_font(&ctx), UiFont::Inter);
+        let (prop_back, semi_back, mono_back) = read_heads(&ctx);
+        assert_eq!(prop_back.as_deref(), Some("Inter-Regular"));
+        assert_eq!(semi_back.as_deref(), Some("Inter-SemiBold"));
+        assert_eq!(mono_back.as_deref(), Some("Hack"));
     }
 
     #[test]

@@ -126,10 +126,7 @@ pub fn install_craft_runtime(ctx: &egui::Context) {
         .backend(craft_window::desktop::Backend::from_env())
         .double_click(craft_window::desktop::double_click());
     if craft_ui_contract::install(ctx, spec).is_ok() {
-        use craft_ui_contract::fonts::{Emoji, I18nScripts, UiFonts, noto_emoji};
-        let mut emoji = Emoji::default();
-        emoji.monochrome = noto_emoji();
-        UiFonts::new(&I18nScripts).emoji(emoji).install(ctx);
+        crate::theme_egui::install_ui_fonts(ctx, crate::theme_egui::UiFont::Inter);
     }
 }
 

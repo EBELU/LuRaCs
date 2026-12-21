@@ -685,6 +685,7 @@ fn test_spectrogram_sidebar_controls_never_elide_or_clip_under_pill_themes_and_n
                     scheme: Scheme::Quiet,
                     brightness: None,
                     density: Density::Comfortable,
+                    ..Default::default()
                 },
                 14.0,
             );

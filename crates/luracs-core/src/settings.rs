@@ -473,6 +473,9 @@ pub struct Theme {
     /// Optional Craft UI density (`"compact"` | `"comfortable"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub craft_density: Option<String>,
+    /// Optional UI font choice (`"inter"` | `"system"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft_ui_font: Option<String>,
 }
 
 fn ensure_dir(p: PathBuf) -> SettingsResult<PathBuf> {
@@ -632,6 +635,30 @@ fn validate_setting_value(category: Category, field: &str, value: Value) -> Sett
                     }),
                 };
             }
+            "craft_ui_font" => {
+                return match value {
+                    Value::Null => Ok(Value::Null),
+                    Value::String(raw) => {
+                        let norm = raw.trim().to_ascii_lowercase();
+                        match norm.as_str() {
+                            "" => Ok(Value::Null),
+                            "inter" | "suite" | "bundled" => Ok(Value::String("inter".into())),
+                            "system" => Ok(Value::String("system".into())),
+                            _ => Err(SettingsError::InvalidValue {
+                                category: category.as_str().to_string(),
+                                field: field.to_string(),
+                                reason: format!(
+                                    "expected \"inter\" or \"system\", got {raw:?}"
+                                ),
+                            }),
+                        }
+                    }
+                    _ => Err(SettingsError::TypeMismatch {
+                        category: category.as_str().to_string(),
+                        field: field.to_string(),
+                    }),
+                };
+            }
             _ => {}
         }
     }
@@ -706,6 +733,7 @@ impl Category {
                 "craft_scheme",
                 "craft_brightness",
                 "craft_density",
+                "craft_ui_font",
             ],
             Self::Plotting => &["pen", "brush", "energy_max", "tabbed_spectrum_view"],
             Self::Importing => &["load_rois", "load_instrument", "load_calibration"],
@@ -1522,6 +1550,7 @@ impl Default for Theme {
             craft_scheme: None,
             craft_brightness: None,
             craft_density: None,
+            craft_ui_font: None,
         }
     }
 }
@@ -2015,6 +2044,25 @@ font_size = 12
             Err(SettingsError::InvalidValue { .. })
         ));
 
+        // craft_ui_font validation, update, and round-trip
+        assert_eq!(reloaded.theme.craft_ui_font, None);
+        reloaded
+            .update(
+                Category::Theme,
+                "craft_ui_font",
+                Value::String("system".into()),
+            )
+            .unwrap();
+        assert_eq!(reloaded.theme.craft_ui_font.as_deref(), Some("system"));
+        assert!(matches!(
+            reloaded.update(
+                Category::Theme,
+                "craft_ui_font",
+                Value::String("comic_sans".into()),
+            ),
+            Err(SettingsError::InvalidValue { .. })
+        ));
+
         // keybindings serde round-trip & omission when empty
         let empty_json = serde_json::to_value(reloaded.to_file()).unwrap();
         assert!(empty_json.get("keybindings").is_none());
@@ -2030,6 +2078,7 @@ font_size = 12
         let mut reloaded2 = Settings::with_paths(reloaded.paths.clone());
         reloaded2.load().unwrap();
         assert_eq!(reloaded2.theme.craft_density.as_deref(), Some("compact"));
+        assert_eq!(reloaded2.theme.craft_ui_font.as_deref(), Some("system"));
         assert_eq!(
             reloaded2.keybindings.get("file.import").map(String::as_str),
             Some("Ctrl+Shift+I")

@@ -6,8 +6,8 @@
 //! Changes are staged in a `SettingsDraft` and committed on Apply via
 //! [`Settings::update`](luracs_core::settings::Settings::update), which emits
 //! `SettingChanged` events, and [`AppCommand::SetTheme`](luracs_core::AppCommand::SetTheme)
-//! when the active theme name changes. All 5 appearance controls (Theme,
-//! Surface Style, Craft Tone, UI Density, and Font Size) live-preview through
+//! when the active theme name changes. All 6 appearance controls (Theme,
+//! Surface Style, Craft Tone, UI Density, UI Font, and Font Size) live-preview through
 //! [`luracs_egui_kit::theme_egui::apply_appearance`] and revert cleanly on Cancel/Discard.
 //!
 //! Fields whose new value only takes effect on next launch
@@ -324,6 +324,15 @@ impl SettingsDialog {
                 );
                 if s.theme.craft_density != density_val {
                     put!(Category::Theme, "craft_density", density_val);
+                }
+                let ui_font_val = Some(
+                    luracs_egui_kit::theme_egui::format_craft_ui_font(
+                        self.draft.appearance.ui_font,
+                    )
+                    .to_owned(),
+                );
+                if s.theme.craft_ui_font != ui_font_val {
+                    put!(Category::Theme, "craft_ui_font", ui_font_val);
                 }
             }
             if s.theme.color_rotator_scheme != self.draft.color_rotator_scheme {

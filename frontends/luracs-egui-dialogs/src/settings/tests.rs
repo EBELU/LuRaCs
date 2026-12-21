@@ -708,6 +708,106 @@ fn test_settings_dialog_density_live_preview_cancel_apply_and_persist() {
 }
 
 #[test]
+fn test_settings_dialog_ui_font_live_preview_cancel_apply_and_persist() {
+    use luracs_egui_kit::theme_egui::{UiFont, apply_startup_theme, installed_ui_font};
+
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_settings_ui_font_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+    let initial_theme_def = app.core.theme_manager().unwrap().current().clone();
+    let mut dlg = SettingsDialog::new();
+    dlg.open_with(&app.core.settings.read_settings());
+
+    struct State {
+        app: TestApp,
+        dlg: SettingsDialog,
+        modals: Vec<Modal>,
+    }
+
+    let mut harness = Harness::builder()
+        .with_context_setup(luracs_egui_kit::install_craft_runtime)
+        .with_size(egui::vec2(820.0, 620.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                let tm = st.app.core.theme_manager().unwrap();
+                st.dlg.render(
+                    ui,
+                    &st.app.core.settings,
+                    tm,
+                    st.app.core.run_manager(),
+                    &mut st.modals,
+                );
+            },
+            State {
+                app,
+                dlg,
+                modals: Vec::new(),
+            },
+        );
+
+    harness.run();
+    assert_eq!(installed_ui_font(&harness.ctx), UiFont::Inter);
+
+    // Click "System" -> live previews UiFont::System and marks dirty.
+    harness.get_by_label("System").click();
+    harness.run();
+    assert_eq!(installed_ui_font(&harness.ctx), UiFont::System);
+    assert!(
+        harness
+            .state()
+            .dlg
+            .is_dirty(&harness.state().app.core.settings.read_settings())
+    );
+
+    // Cancel + OK discard -> reverts ctx back to UiFont::Inter.
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    harness.get_by_label("OK").click();
+    harness.run();
+    assert!(!harness.state().dlg.open);
+    assert_eq!(installed_ui_font(&harness.ctx), UiFont::Inter);
+
+    // Reopen, click "System", and Apply -> commits, persists to config.toml, and startup-restores.
+    {
+        let st = harness.state_mut();
+        st.dlg.open_with(&st.app.core.settings.read_settings());
+    }
+    harness.run();
+    harness.get_by_label("System").click();
+    harness.run();
+    harness.get_by_label("Apply").click();
+    harness.run();
+
+    assert_eq!(installed_ui_font(&harness.ctx), UiFont::System);
+    assert!(
+        !harness
+            .state()
+            .dlg
+            .is_dirty(&harness.state().app.core.settings.read_settings())
+    );
+    {
+        let s = harness.state().app.core.settings.read_settings();
+        assert_eq!(s.theme.craft_ui_font.as_deref(), Some("system"));
+        let paths = s.paths.clone();
+        drop(s);
+        let mut reloaded = Settings::with_paths(paths);
+        reloaded.load().unwrap();
+        assert_eq!(reloaded.theme.craft_ui_font.as_deref(), Some("system"));
+
+        let fresh_ctx = egui::Context::default();
+        luracs_egui_kit::install_craft_runtime(&fresh_ctx);
+        apply_startup_theme(&fresh_ctx, &initial_theme_def, &reloaded.theme);
+        assert_eq!(installed_ui_font(&fresh_ctx), UiFont::System);
+    }
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
 fn test_settings_dialog_kittest_sections_and_helpers() {
     assert_eq!(DrawMode::from_flags(true, false), DrawMode::Pen);
     assert_eq!(DrawMode::from_flags(false, true), DrawMode::Brush);

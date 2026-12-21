@@ -450,6 +450,28 @@ impl SettingsDialog {
             .show(ui);
             ui.end_row();
 
+            ui.label("UI Font");
+            ui.push_id("settings_craft_ui_font", |ui| {
+                let entries = [
+                    craft_ui_contract::contract::Entry::new(
+                        luracs_egui_kit::theme_egui::UiFont::Inter,
+                        luracs_egui_kit::theme_egui::UiFont::Inter.label(),
+                    ),
+                    craft_ui_contract::contract::Entry::new(
+                        luracs_egui_kit::theme_egui::UiFont::System,
+                        luracs_egui_kit::theme_egui::UiFont::System.label(),
+                    ),
+                ];
+                craft_ui_widgets::choice::Segmented::new(
+                    "UI Font",
+                    Bind::bound(&mut self.draft.appearance.ui_font),
+                    &entries,
+                )
+                .layout(craft_ui_widgets::choice::SegmentedLayout::Row)
+                .show(ui);
+            });
+            ui.end_row();
+
             ui.label("Font size");
             ui.horizontal(|ui| {
                 let mut font_size = f64::from(self.draft.font_size);

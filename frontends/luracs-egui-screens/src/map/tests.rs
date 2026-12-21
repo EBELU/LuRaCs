@@ -379,6 +379,7 @@ fn test_map_screen_toolbar_and_gps_status_have_horizontal_inset_in_zero_margin_p
             scheme: Scheme::Quiet,
             brightness: None,
             density: Density::Comfortable,
+            ..Default::default()
         },
         14.0,
     );
