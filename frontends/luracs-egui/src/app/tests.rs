@@ -985,6 +985,7 @@ fn test_app_si_mode_connections_and_shutdown() {
             serial: None,
             product: "UnknownMouse".into(),
             kind: UsbDeviceKind::Auto,
+            use_gps: false,
         },
     );
     assert_eq!(app.gui.modal_stack.len(), 1);

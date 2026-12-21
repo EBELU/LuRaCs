@@ -46,9 +46,39 @@ const ETH_GATE_OPTIONS: &[&str] = &[
 ];
 const ETH_CONV_GAIN_OPTIONS: &[&str] = &["256", "512", "1024", "2048", "4096"];
 
+enum ClientSlot {
+    Open(Arc<digibase::DigiBase>),
+    Closed,
+}
+
+impl ClientSlot {
+    fn seal(&mut self) {
+        *self = Self::Closed;
+    }
+
+    fn replace_if_open(&mut self, new_client: Arc<digibase::DigiBase>) -> Result<(), LinkError> {
+        match self {
+            Self::Closed => Err(LinkError::Disconnected(
+                "digiBASE-E link closed during reconnect".into(),
+            )),
+            Self::Open(slot) => {
+                *slot = new_client;
+                Ok(())
+            }
+        }
+    }
+
+    fn get(&self) -> Option<Arc<digibase::DigiBase>> {
+        match self {
+            Self::Open(client) => Some(Arc::clone(client)),
+            Self::Closed => None,
+        }
+    }
+}
+
 /// ORTEC/AMETEK `digiBASE` / `digiBASE-RH` / `digiBASE-E` protocol driver.
 pub struct DigiBaseDriver {
-    client: Arc<RwLock<Option<Arc<digibase::DigiBase>>>>,
+    client: Arc<RwLock<ClientSlot>>,
     link: Arc<OrtecLifecycleLink>,
     device_name: String,
     model: String,
@@ -83,12 +113,14 @@ impl DigiBaseDriver {
             ),
         };
 
-        let shared_client = Arc::new(RwLock::new(Some(Arc::new(client))));
+        let shared_client = Arc::new(RwLock::new(ClientSlot::Open(Arc::new(client))));
         let close_ref = Arc::downgrade(&shared_client);
         let link = Arc::new(
             OrtecLifecycleLink::new(link_name, policy).with_on_close(move || {
                 if let Some(cell) = close_ref.upgrade() {
-                    *cell.write().unwrap_or_else(PoisonError::into_inner) = None;
+                    cell.write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .seal();
                 }
             }),
         );
@@ -114,7 +146,7 @@ impl DigiBaseDriver {
         link_name: impl Into<String>,
         target: String,
     ) -> Self {
-        let shared_client = Arc::new(RwLock::new(Some(Arc::new(client))));
+        let shared_client = Arc::new(RwLock::new(ClientSlot::Open(Arc::new(client))));
         let close_ref = Arc::downgrade(&shared_client);
         let reconnect_ref = Arc::downgrade(&shared_client);
 
@@ -122,7 +154,9 @@ impl DigiBaseDriver {
             OrtecLifecycleLink::new(link_name, ReconnectPolicy::network_default())
                 .with_on_close(move || {
                     if let Some(cell) = close_ref.upgrade() {
-                        *cell.write().unwrap_or_else(PoisonError::into_inner) = None;
+                        cell.write()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .seal();
                     }
                 })
                 .with_reconnect(move |_cancel| {
@@ -134,14 +168,26 @@ impl DigiBaseDriver {
                                 "digiBASE-E driver dropped".into(),
                             ));
                         };
+                        if cell
+                            .read()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .get()
+                            .is_none()
+                        {
+                            return Err(LinkError::Disconnected(
+                                "digiBASE-E link closed".into(),
+                            ));
+                        }
                         let eth = digibase::DigiBaseE::connect(
                             &addr,
                             digibase::EthernetConfig::default(),
                         )
                         .await
                         .map_err(super::map_digibase_error_to_link)?;
-                        *cell.write().unwrap_or_else(PoisonError::into_inner) =
-                            Some(Arc::new(digibase::DigiBase::from(eth)));
+                        let new_client = Arc::new(digibase::DigiBase::from(eth));
+                        cell.write()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .replace_if_open(new_client)?;
                         Ok(())
                     }
                 }),
@@ -158,6 +204,17 @@ impl DigiBaseDriver {
             cps_estimator: Mutex::new(CpsEstimator::new()),
             hv_ramping: AtomicBool::new(false),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_replace_client(
+        &self,
+        new_client: Arc<digibase::DigiBase>,
+    ) -> Result<(), LinkError> {
+        self.client
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace_if_open(new_client)
     }
 
     /// Returns the shared [`OrtecLifecycleLink`] owned by this driver for supervision by
@@ -177,7 +234,7 @@ impl DigiBaseDriver {
         self.client
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .get()
             .ok_or_else(|| {
                 DeviceError::Link(LinkError::Disconnected(format!(
                     "{} link closed",

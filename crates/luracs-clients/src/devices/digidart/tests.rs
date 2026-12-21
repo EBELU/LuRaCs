@@ -98,9 +98,8 @@ async fn usb_lf_idle_attach_starts_without_clearing_and_reads_crm_status_and_spe
     handle.push_exchange_raw(0, 0, 1_540_i32.to_be_bytes().to_vec());
     handle.push_exchange_raw(0, 0, u32x4_be(900, 1000, 1, 0x0004)); // 10% dead time
 
-    // read_status: SHOW_STATUS, SHOW_HV_ACTUAL, SHOW_HV_TARGET, SHOW_LLD, SHOW_ULD,
+    // read_status: SHOW_HV_ACTUAL, SHOW_HV_TARGET, SHOW_LLD, SHOW_ULD,
     // SHOW_GAIN_FINE, SHOW_DETECTOR_TEMPERATURE, SHOW_MONITOR_MAXIMUM + label + value
-    handle.push_exchange_raw(0, 0, u32x4_be(900, 1000, 1, 0x0004));
     handle.push_exchange_raw(0, 0, u32x2_be(848, 0x0004));
     handle.push_exchange_raw(0, 0, u32x2_be(850, 0x0004));
     handle.push_exchange_raw(0, 0, u32_be(20));

@@ -271,6 +271,7 @@ pub fn connect_usb_device(
                 serial,
                 product,
                 kind,
+                use_gps: request.use_gps,
             },
         )
         .map_err(|(title, msg)| format!("{title}: {msg}"))
@@ -282,7 +283,7 @@ pub fn connect_usb_device(
     Ok(())
 }
 
-/// Connects a networked radiation detector (`DetectiveX` or `IdentiFINDER`) at `request.address`.
+/// Connects a networked radiation detector (`DetectiveX`, `IdentiFINDER`, or `digiBase-E`) at `request.address`.
 ///
 /// # Errors
 ///
@@ -622,5 +623,13 @@ mod tests {
                 Ok(NetworkDeviceKind::DigiBaseE)
             );
         }
+
+        let default_usb: ConnectUsbRequestDto =
+            serde_json::from_str(r#"{"vendorId":2605,"productId":63}"#).unwrap();
+        assert!(!default_usb.use_gps);
+
+        let gps_usb: ConnectUsbRequestDto =
+            serde_json::from_str(r#"{"vendorId":2605,"productId":63,"useGps":true}"#).unwrap();
+        assert!(gps_usb.use_gps);
     }
 }

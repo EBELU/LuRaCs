@@ -989,6 +989,9 @@ pub struct ConnectUsbRequestDto {
     pub product_name: Option<String>,
     /// Optional detector kind override (`"auto"`, `"radiacode"`, `"digibase"`, `"digibase-rh"`, `"digidart"`, `"detective-x"`).
     pub kind: Option<String>,
+    /// Whether to subscribe to the USB detector's onboard GPS stream (supported on Detective X).
+    #[serde(default)]
+    pub use_gps: bool,
 }
 
 /// Request payload for [`crate::commands::devices::connect_network_device`].

@@ -6,8 +6,10 @@ mod tests;
 
 pub use driver::DigiDartDriver;
 
+use digidart::Transport as _;
+
 use crate::device_wrapper_base::ConnectionType;
-use crate::devices::ortec_common::map_digidart_error;
+use crate::devices::ortec_common::{map_digidart_error, usb_hardware_serial};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::LinkError;
 
@@ -74,10 +76,11 @@ async fn open_usb_pid(
     let close_guard = close_guard;
     let device = device;
 
+    let hw_serial = usb_hardware_serial(serial);
     let transport = digidart::UsbTransport::from_device(
         device,
         model,
-        serial.map(str::to_owned),
+        hw_serial.map(str::to_owned),
         digidart::UsbConfig::default(),
         close_guard,
     )
@@ -88,7 +91,8 @@ async fn open_usb_pid(
         digidart::DigiDartModel::DigiDart => "digiDART",
         digidart::DigiDartModel::DigiDartLf => "digiDART-LF",
     };
-    let name = serial.map_or_else(
+    let effective_serial = hw_serial.or_else(|| transport.transport_serial_number());
+    let name = effective_serial.map_or_else(
         || model_label.to_owned(),
         |s| format!("{model_label}-{s}"),
     );

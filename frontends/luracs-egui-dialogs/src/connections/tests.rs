@@ -734,6 +734,10 @@ fn test_kittest_usb_window() {
         .get_by_label("☢ RadiaCode (0483:f123, RC102)")
         .click();
     harness.run();
+    assert!(
+        harness.query_by_label("Use for GPS").is_none(),
+        "RadiaCode USB selection must hide the Use for GPS checkbox"
+    );
     harness.get_by_label("Connect").click();
     harness.run();
     assert_eq!(
@@ -744,9 +748,114 @@ fn test_kittest_usb_window() {
             serial: Some("RC102".into()),
             product: "RadiaCode".into(),
             kind: UsbDeviceKind::Auto,
+            use_gps: false,
         })
     );
     assert!(harness.state().close);
+}
+
+#[test]
+fn test_kittest_usb_window_detective_x_gps_toggle() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use luracs_egui_kit::chrome::render_footer_bar;
+
+    let mut win = UsbWindow::new();
+    win.devices = vec![
+        UsbScannedDevice {
+            vendor_id: 0x0A2D,
+            product_id: 0x003F,
+            serial: Some("DX-99".into()),
+            product: "Detective X".into(),
+            bus_id: "1".into(),
+            device_address: 4,
+            is_priority: true,
+        },
+        UsbScannedDevice {
+            vendor_id: 0x0483,
+            product_id: 0xF123,
+            serial: Some("RC102".into()),
+            product: "RadiaCode".into(),
+            bus_id: "1".into(),
+            device_address: 5,
+            is_priority: true,
+        },
+    ];
+
+    struct State {
+        win: UsbWindow,
+        last_req: Option<ConnectionCommand>,
+    }
+    let mut harness = Harness::builder()
+        .with_context_setup(luracs_egui_kit::install_craft_runtime)
+        .with_size(egui::vec2(480.0, 380.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, st: &mut State| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                let (body_req, _) = st.win.render_body(ui);
+                let mut connect = false;
+                render_footer_bar(
+                    ui,
+                    |ui| {
+                        let _ = st.win.render_footer_left(ui);
+                    },
+                    |ui| {
+                        let (_, conn) = st.win.render_footer_right(ui);
+                        connect = conn;
+                    },
+                );
+                if connect && let Some(cmd) = st.win.selected_command() {
+                    st.last_req = Some(cmd);
+                } else if body_req.is_some() {
+                    st.last_req = body_req;
+                }
+            },
+            State {
+                win,
+                last_req: None,
+            },
+        );
+    harness.run();
+
+    // Before selecting a device in Auto mode, Use for GPS is hidden.
+    assert!(harness.query_by_label("Use for GPS").is_none());
+
+    // Selecting a USB Detective-X reveals Use for GPS; enabling it flows into ConnectionCommand::Usb.
+    harness
+        .get_by_label("☢ Detective X (0a2d:003f, DX-99)")
+        .click();
+    harness.run();
+    harness.get_by_label("Use for GPS").click();
+    harness.run();
+    harness.get_by_label("Connect").click();
+    harness.run();
+    assert_eq!(
+        harness.state().last_req,
+        Some(ConnectionCommand::Usb {
+            vendor_id: 0x0A2D,
+            product_id: 0x003F,
+            serial: Some("DX-99".into()),
+            product: "Detective X".into(),
+            kind: UsbDeviceKind::Auto,
+            use_gps: true,
+        })
+    );
+
+    // Switching selection to RadiaCode hides Use for GPS and resets use_gps to false.
+    harness
+        .get_by_label("☢ RadiaCode (0483:f123, RC102)")
+        .click();
+    harness.run();
+    assert!(harness.query_by_label("Use for GPS").is_none());
+    assert!(!harness.state().win.use_gps);
+
+    // Explicit DetectiveX kind shows Use for GPS even with no device selected.
+    harness.state_mut().win.selected_idx = None;
+    harness.state_mut().win.selected_kind = UsbDeviceKind::DetectiveX;
+    harness.run();
+    assert!(harness.query_by_label("Use for GPS").is_some());
 }
 
 #[test]

@@ -323,6 +323,13 @@ pub fn unix_timestamp_secs() -> f64 {
         .as_secs_f64()
 }
 
+/// Filters out Android USB device node paths (e.g. `"/dev/bus/usb/001/002"`) and empty strings
+/// so only genuine hardware USB serial numbers are passed to transport constructors and device names.
+#[must_use]
+pub fn usb_hardware_serial(serial: Option<&str>) -> Option<&str> {
+    serial.filter(|s| !s.is_empty() && !s.starts_with("/dev/"))
+}
+
 /// Resolves the directory containing ORTEC `digiBase.rbf` / `digiBaseRH.rbf` FPGA bitstreams.
 ///
 /// Resolution order:
@@ -644,6 +651,15 @@ mod tests {
         let ts = unix_timestamp_secs();
         assert!(ts.is_finite());
         assert!(ts > 1_000_000_000.0);
+    }
+
+    #[test]
+    fn usb_hardware_serial_filters_android_dev_paths_and_empty_strings() {
+        assert_eq!(usb_hardware_serial(None), None);
+        assert_eq!(usb_hardware_serial(Some("")), None);
+        assert_eq!(usb_hardware_serial(Some("/dev/bus/usb/001/002")), None);
+        assert_eq!(usb_hardware_serial(Some("/dev/usb0")), None);
+        assert_eq!(usb_hardware_serial(Some("SN-12345")), Some("SN-12345"));
     }
 
     #[test]

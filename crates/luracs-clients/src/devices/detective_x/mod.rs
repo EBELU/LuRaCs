@@ -8,7 +8,7 @@ mod tests;
 pub use crate::link::http::{HttpLink, normalize_base_url};
 pub use driver::DetectiveXDriver;
 
-use crate::devices::ortec_common::map_detective_x_error;
+use crate::devices::ortec_common::{map_detective_x_error, usb_hardware_serial};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::LinkError;
 
@@ -110,10 +110,11 @@ async fn open_usb_pid(
     let close_guard = close_guard;
     let device = device;
 
+    let hw_serial = usb_hardware_serial(serial);
     let transport = detective_x::NusbTransport::from_device(
         device,
         variant,
-        serial.map(str::to_owned),
+        hw_serial.map(str::to_owned),
         detective_x::DEFAULT_USB_TIMEOUT,
         close_guard,
     )
@@ -124,7 +125,7 @@ async fn open_usb_pid(
         .await
         .map_err(map_detective_x_error)?;
 
-    let effective_serial = serial.or_else(|| usb.serial_number());
+    let effective_serial = hw_serial.or_else(|| usb.serial_number());
     let name = effective_serial.map_or_else(
         || variant.model_name().to_owned(),
         |s| format!("{}-{s}", variant.model_name()),

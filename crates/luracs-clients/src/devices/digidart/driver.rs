@@ -820,7 +820,6 @@ impl DeviceDriver for DigiDartDriver {
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
         let dev = self.client()?;
-        let _status = dev.status().await.map_err(map_digidart_error)?;
         let hv_actual = dev
             .hv()
             .actual_voltage()

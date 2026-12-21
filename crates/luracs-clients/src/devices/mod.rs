@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::device_wrapper_base::{ConnectionType, DeviceAddress};
 use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, LinkError, MockLink, ReconnectPolicy};
+use crate::link::{DeviceLink, MockLink, ReconnectPolicy};
 use crate::mock_client::MockDevice;
 
 /// Optional connection parameters for [`connect_device_with_options`].
@@ -210,20 +210,14 @@ pub async fn connect_device_with_options(
         DeviceKind::Radiacode => connect_radiacode(address, conn_type).await,
         DeviceKind::DigiBase => match conn_type {
             ConnectionType::Usb => {
-                let fpga_dir = options.fpga_dir.as_deref();
-                let driver = if let DeviceAddress::Usb {
-                    product_id, serial, ..
-                } = &address
-                {
-                    digibase::open_usb(*product_id, serial.as_deref(), fpga_dir).await?
-                } else {
-                    match digibase::open_usb(digibase::PRODUCT_ID_STD, None, fpga_dir).await {
-                        Err(DeviceError::Link(LinkError::NotFound(_))) => {
-                            digibase::open_usb(digibase::PRODUCT_ID_RH, None, fpga_dir).await?
-                        }
-                        other => other?,
-                    }
+                let (product_id, serial) = match &address {
+                    DeviceAddress::Usb {
+                        product_id, serial, ..
+                    } => (*product_id, serial.as_deref()),
+                    _ => (0, None),
                 };
+                let driver =
+                    digibase::open_usb(product_id, serial, options.fpga_dir.as_deref()).await?;
                 let link = Arc::clone(driver.link());
                 Ok(ConnectedDriver {
                     driver: Box::new(driver),

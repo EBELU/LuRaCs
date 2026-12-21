@@ -10,7 +10,9 @@ use std::time::Duration;
 pub use digibase::DiscoveredDevice as DiscoveredDigiBaseE;
 pub use driver::DigiBaseDriver;
 
-use crate::devices::ortec_common::{map_digibase_error, resolve_digibase_rbf_dir};
+use crate::devices::ortec_common::{
+    map_digibase_error, resolve_digibase_rbf_dir, usb_hardware_serial,
+};
 use crate::driver::{DeviceDriver, DeviceError};
 use crate::link::{LinkError, ReconnectPolicy};
 
@@ -109,6 +111,8 @@ pub(crate) fn parse_ethernet_target(address: &str) -> Result<String, DeviceError
 
 /// Connects to an ORTEC `digiBASE` (`0x000F`) or `digiBASE-RH` (`0x001F`) over USB.
 ///
+/// If `product_id == 0`, probes standard `digiBASE` (`0x000F`) first and falls back to
+/// `digiBASE-RH` (`0x001F`) on [`LinkError::NotFound`], preserving `serial` and `fpga_dir`.
 /// Uses the shared USB device opener in [`crate::link::usb`] so both desktop (`nusb` bus enumeration) and
 /// Android (registered USB FD opener with RAII close guard) work identically. Attaches
 /// non-destructively when the volatile SRAM FPGA is already configured; if unconfigured,
@@ -125,10 +129,43 @@ pub async fn open_usb(
     serial: Option<&str>,
     fpga_dir: Option<&Path>,
 ) -> Result<DigiBaseDriver, DeviceError> {
-    let variant = digibase::DigiBaseUsbVariant::from_pid(product_id).ok_or_else(|| {
-        DeviceError::Protocol(format!("unsupported digiBASE USB product ID 0x{product_id:04x}"))
-    })?;
+    if product_id == 0 {
+        return match open_usb_pid(
+            PRODUCT_ID_STD,
+            digibase::DigiBaseUsbVariant::Standard,
+            serial,
+            fpga_dir,
+        )
+        .await
+        {
+            Err(DeviceError::Link(LinkError::NotFound(_))) => {
+                open_usb_pid(
+                    PRODUCT_ID_RH,
+                    digibase::DigiBaseUsbVariant::RadiationHardened,
+                    serial,
+                    fpga_dir,
+                )
+                .await
+            }
+            other => other,
+        };
+    }
 
+    let variant = digibase::DigiBaseUsbVariant::from_pid(product_id).ok_or_else(|| {
+        DeviceError::Protocol(format!(
+            "unsupported digiBASE USB product ID 0x{product_id:04x}"
+        ))
+    })?;
+    open_usb_pid(product_id, variant, serial, fpga_dir).await
+}
+
+#[cfg_attr(coverage_nightly, coverage(off))]
+async fn open_usb_pid(
+    product_id: u16,
+    variant: digibase::DigiBaseUsbVariant,
+    serial: Option<&str>,
+    fpga_dir: Option<&Path>,
+) -> Result<DigiBaseDriver, DeviceError> {
     let link_name = serial.map_or_else(
         || format!("USB:{VENDOR_ID:04x}:{product_id:04x}"),
         |s| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{s}"),
@@ -140,10 +177,11 @@ pub async fn open_usb(
     let close_guard = close_guard;
     let device = device;
 
+    let hw_serial = usb_hardware_serial(serial);
     let transport = digibase::NusbTransport::from_device(
         device,
         variant,
-        serial.map(str::to_owned),
+        hw_serial.map(str::to_owned),
         digibase::DEFAULT_USB_TIMEOUT,
         close_guard,
     )
@@ -155,7 +193,7 @@ pub async fn open_usb(
         .await
         .map_err(map_digibase_error)?;
 
-    let effective_serial = serial.or_else(|| usb.serial_number());
+    let effective_serial = hw_serial.or_else(|| usb.serial_number());
     let name = effective_serial.map_or_else(
         || variant.model_name().to_string(),
         |s| format!("{}-{s}", variant.model_name()),

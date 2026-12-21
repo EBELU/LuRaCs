@@ -507,48 +507,56 @@ fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
                 let resolved = match kind {
                     CliUsbDeviceKind::Auto => {
                         if let (Some(v), Some(p)) = (vid, pid) {
-                            luracs_clients::usb_scan::identify_usb_device(v, p, "").map(|k| (k, v, p))
+                            luracs_clients::usb_scan::identify_usb_device(v, p, "")
+                                .map(|k| (k, v, p, serial))
                         } else {
-                            luracs_clients::scan_usb_devices()
-                                .into_iter()
-                                .find_map(|d| {
-                                    d.detected_kind.map(|k| (k, d.vendor_id, d.product_id))
-                                })
+                            select_auto_usb_device(
+                                luracs_clients::scan_usb_devices(),
+                                vid,
+                                pid,
+                                serial.as_deref(),
+                            )
+                            .map(|(k, v, p, matched_serial)| (k, v, p, matched_serial.or(serial)))
                         }
                     }
                     CliUsbDeviceKind::Radiacode => Some((
                         DeviceKind::Radiacode,
                         vid.unwrap_or(luracs_clients::devices::radiacode::VENDOR_ID),
                         pid.unwrap_or(luracs_clients::devices::radiacode::PRODUCT_ID),
+                        serial,
                     )),
                     CliUsbDeviceKind::DigiBase => Some((
                         DeviceKind::DigiBase,
                         vid.unwrap_or(luracs_clients::devices::digibase::VENDOR_ID),
                         pid.unwrap_or(luracs_clients::devices::digibase::PRODUCT_ID_STD),
+                        serial,
                     )),
                     CliUsbDeviceKind::DigiBaseRh => Some((
                         DeviceKind::DigiBase,
                         vid.unwrap_or(luracs_clients::devices::digibase::VENDOR_ID),
                         pid.unwrap_or(luracs_clients::devices::digibase::PRODUCT_ID_RH),
+                        serial,
                     )),
                     CliUsbDeviceKind::DigiDart => Some((
                         DeviceKind::DigiDart,
                         vid.unwrap_or(luracs_clients::devices::digidart::VENDOR_ID),
                         pid.unwrap_or(0),
+                        serial,
                     )),
                     CliUsbDeviceKind::DetectiveX => Some((
                         DeviceKind::DetectiveX,
                         vid.unwrap_or(luracs_clients::devices::detective_x::VENDOR_ID),
                         pid.unwrap_or(0),
+                        serial,
                     )),
                 };
-                if let Some((device_kind, vendor_id, product_id)) = resolved {
+                if let Some((device_kind, vendor_id, product_id, resolved_serial)) = resolved {
                     let effective_gps = use_gps && device_kind == DeviceKind::DetectiveX;
                     out.commands.push(AppCommand::ConnectDevice {
                         address: DeviceAddress::Usb {
                             vendor_id,
                             product_id,
-                            serial,
+                            serial: resolved_serial,
                         },
                         kind: device_kind.clone(),
                         connection: ConnectionType::Usb,
@@ -590,6 +598,31 @@ fn handle_device(action: DeviceCmd, out: &mut ScriptOutput) {
             out.line(format!("Disconnecting '{name}'…"));
         }
     }
+}
+
+fn select_auto_usb_device(
+    devices: impl IntoIterator<Item = luracs_clients::usb_scan::UsbDeviceInfo>,
+    vid: Option<u16>,
+    pid: Option<u16>,
+    serial: Option<&str>,
+) -> Option<(DeviceKind, u16, u16, Option<String>)> {
+    let serial_filter = serial.map(str::trim).filter(|s| !s.is_empty());
+    devices.into_iter().find_map(|d| {
+        let kind = d.detected_kind?;
+        if vid.is_some_and(|v| d.vendor_id != v) {
+            return None;
+        }
+        if pid.is_some_and(|p| d.product_id != p) {
+            return None;
+        }
+        if let Some(expected) = serial_filter {
+            let actual = d.serial.as_deref()?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                return None;
+            }
+        }
+        Some((kind, d.vendor_id, d.product_id, d.serial))
+    })
 }
 
 fn handle_gps(action: GpsCmd, out: &mut ScriptOutput) {
@@ -1790,6 +1823,98 @@ mod tests {
 
         core.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_select_auto_usb_device_filters_by_vid_pid_and_case_insensitive_serial() {
+        use luracs_clients::usb_scan::UsbDeviceInfo;
+
+        let devs = vec![
+            UsbDeviceInfo {
+                vendor_id: 0x1111,
+                product_id: 0x2222,
+                serial: Some("MOUSE-1".into()),
+                product: "Mouse".into(),
+                bus_id: "1".into(),
+                device_address: 1,
+                detected_kind: None,
+                is_priority: false,
+            },
+            UsbDeviceInfo {
+                vendor_id: 0x0483,
+                product_id: 0xF123,
+                serial: Some("RC-102".into()),
+                product: "RadiaCode-102".into(),
+                bus_id: "1".into(),
+                device_address: 2,
+                detected_kind: Some(DeviceKind::Radiacode),
+                is_priority: true,
+            },
+            UsbDeviceInfo {
+                vendor_id: 0x0A2D,
+                product_id: 0x001F,
+                serial: None,
+                product: "ORTEC digiBASE-RH".into(),
+                bus_id: "1".into(),
+                device_address: 3,
+                detected_kind: Some(DeviceKind::DigiBase),
+                is_priority: true,
+            },
+            UsbDeviceInfo {
+                vendor_id: 0x0A2D,
+                product_id: 0x003F,
+                serial: Some("DX-0042".into()),
+                product: "ORTEC Detective X".into(),
+                bus_id: "1".into(),
+                device_address: 4,
+                detected_kind: Some(DeviceKind::DetectiveX),
+                is_priority: true,
+            },
+        ];
+
+        // Unfiltered picks the first recognized detector (skipping Mouse).
+        assert_eq!(
+            select_auto_usb_device(devs.clone(), None, None, None),
+            Some((DeviceKind::Radiacode, 0x0483, 0xF123, Some("RC-102".into())))
+        );
+
+        // Filter by VID only picks first ORTEC unit.
+        assert_eq!(
+            select_auto_usb_device(devs.clone(), Some(0x0A2D), None, None),
+            Some((DeviceKind::DigiBase, 0x0A2D, 0x001F, None))
+        );
+
+        // Filter by PID only picks Detective X.
+        assert_eq!(
+            select_auto_usb_device(devs.clone(), None, Some(0x003F), None),
+            Some((
+                DeviceKind::DetectiveX,
+                0x0A2D,
+                0x003F,
+                Some("DX-0042".into())
+            ))
+        );
+
+        // Filter by serial matches case-insensitively and skips devices with serial: None.
+        assert_eq!(
+            select_auto_usb_device(devs.clone(), Some(0x0A2D), None, Some("dx-0042")),
+            Some((
+                DeviceKind::DetectiveX,
+                0x0A2D,
+                0x003F,
+                Some("DX-0042".into())
+            ))
+        );
+
+        // Non-matching filter returns None (even if an unrecognized device has that serial).
+        assert_eq!(
+            select_auto_usb_device(devs.clone(), None, None, Some("MOUSE-1")),
+            None
+        );
+        assert_eq!(
+            select_auto_usb_device(devs, Some(0x0A2D), Some(0x001F), Some("DX-0042")),
+            None
+        );
     }
 
     #[test]

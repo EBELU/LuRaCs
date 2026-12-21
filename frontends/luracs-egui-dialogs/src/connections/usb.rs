@@ -6,8 +6,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
+use craft_ui_widgets::choice::Checkbox;
 use eframe::egui;
 use tokio::runtime::Handle;
 
@@ -37,8 +38,9 @@ pub struct UsbWindow {
     pub(super) scanning: bool,
     pub(super) rx: Option<mpsc::Receiver<Result<Vec<UsbScannedDevice>, String>>>,
     pub(super) devices: Vec<UsbScannedDevice>,
-    selected_idx: Option<usize>,
-    selected_kind: UsbDeviceKind,
+    pub(super) selected_idx: Option<usize>,
+    pub(super) selected_kind: UsbDeviceKind,
+    pub(super) use_gps: bool,
     pub(super) error_message: Option<String>,
 }
 
@@ -135,7 +137,38 @@ impl UsbWindow {
             devices: Vec::new(),
             selected_idx: None,
             selected_kind: UsbDeviceKind::Auto,
+            use_gps: false,
             error_message: None,
+        }
+    }
+
+    fn supports_gps_for_selection(&self) -> bool {
+        if self.selected_kind.supports_gps() {
+            return true;
+        }
+        if self.selected_kind == UsbDeviceKind::Auto
+            && let Some(dev) = self.selected_idx.and_then(|i| self.devices.get(i))
+        {
+            return self
+                .selected_kind
+                .resolve(dev.vendor_id, dev.product_id, &dev.product)
+                .is_some_and(UsbDeviceKind::supports_gps);
+        }
+        false
+    }
+
+    fn build_command_for(&self, dev: &UsbScannedDevice) -> ConnectionCommand {
+        let supports_gps = self
+            .selected_kind
+            .resolve(dev.vendor_id, dev.product_id, &dev.product)
+            .is_some_and(UsbDeviceKind::supports_gps);
+        ConnectionCommand::Usb {
+            vendor_id: dev.vendor_id,
+            product_id: dev.product_id,
+            serial: dev.serial.clone(),
+            product: dev.product.clone(),
+            kind: self.selected_kind,
+            use_gps: self.use_gps && supports_gps,
         }
     }
 
@@ -185,6 +218,14 @@ impl UsbWindow {
             .show(ui);
         });
 
+        if self.supports_gps_for_selection() {
+            Checkbox::new(Bind::bound(&mut self.use_gps))
+                .label("Use for GPS")
+                .show(ui);
+        } else {
+            self.use_gps = false;
+        }
+
         craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         if self.scanning {
@@ -211,13 +252,7 @@ impl UsbWindow {
                 }
                 if resp.double_clicked() {
                     self.selected_idx = Some(idx);
-                    body_request = Some(ConnectionCommand::Usb {
-                        vendor_id: dev.vendor_id,
-                        product_id: dev.product_id,
-                        serial: dev.serial.clone(),
-                        product: dev.product.clone(),
-                        kind: self.selected_kind,
-                    });
+                    body_request = Some(self.build_command_for(dev));
                     body_close = true;
                 }
             }
@@ -253,13 +288,7 @@ impl UsbWindow {
     pub fn selected_command(&self) -> Option<ConnectionCommand> {
         self.selected_idx
             .and_then(|i| self.devices.get(i))
-            .map(|dev| ConnectionCommand::Usb {
-                vendor_id: dev.vendor_id,
-                product_id: dev.product_id,
-                serial: dev.serial.clone(),
-                product: dev.product.clone(),
-                kind: self.selected_kind,
-            })
+            .map(|dev| self.build_command_for(dev))
     }
     /// Spawns a background USB bus scan and requests repaint upon completion.
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {

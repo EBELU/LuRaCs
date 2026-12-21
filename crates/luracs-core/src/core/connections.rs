@@ -45,6 +45,8 @@ pub enum ConnectionCommand {
         product: String,
         /// Explicit driver selection or [`UsbDeviceKind::Auto`].
         kind: UsbDeviceKind,
+        /// Whether to also consume GPS telemetry from the USB detector (supported on Detective X).
+        use_gps: bool,
     },
     /// Connects a network-attached detector.
     Network {
@@ -164,6 +166,7 @@ pub fn resolve_connection_command(
             serial,
             product,
             kind,
+            use_gps,
         } => {
             let Some(resolved) = kind.resolve(vendor_id, product_id, &product) else {
                 tracing::warn!(
@@ -179,6 +182,7 @@ pub fn resolve_connection_command(
                     ),
                 ));
             };
+            let effective_use_gps = use_gps && resolved.supports_gps();
             let kind = match resolved {
                 UsbDeviceKind::Radiacode => DeviceKind::Radiacode,
                 UsbDeviceKind::DigiBase | UsbDeviceKind::DigiBaseRh => DeviceKind::DigiBase,
@@ -194,7 +198,7 @@ pub fn resolve_connection_command(
                 },
                 kind,
                 ConnectionType::Usb,
-                false,
+                effective_use_gps,
             )
         }
         ConnectionCommand::Network {
@@ -352,6 +356,12 @@ impl UsbDeviceKind {
         }
     }
 
+    /// Returns `true` if this USB detector family supports embedded GPS telemetry.
+    #[must_use]
+    pub const fn supports_gps(self) -> bool {
+        matches!(self, Self::DetectiveX)
+    }
+
     /// Resolves [`Self::Auto`] using USB VID/PID first, then product name fallback.
     #[must_use]
     pub fn resolve(self, vendor_id: u16, product_id: u16, product_name: &str) -> Option<Self> {
@@ -487,6 +497,7 @@ mod tests {
                     serial: None,
                     product: "Keyboard".into(),
                     kind: UsbDeviceKind::Auto,
+                    use_gps: false,
                 },
             )
             .is_err()
@@ -618,7 +629,14 @@ mod tests {
     fn resolve_connection_command_handles_ortec_usb_network_and_serial_transports() {
         let (mut core, dir) = test_app_core("resolve_ortec");
 
-        // USB Detective X (auto-detected & explicit)
+        // USB Detective X (auto-detected & explicit) honors use_gps; non-DetectiveX forces false
+        assert!(UsbDeviceKind::DetectiveX.supports_gps());
+        assert!(!UsbDeviceKind::Auto.supports_gps());
+        assert!(!UsbDeviceKind::Radiacode.supports_gps());
+        assert!(!UsbDeviceKind::DigiBase.supports_gps());
+        assert!(!UsbDeviceKind::DigiBaseRh.supports_gps());
+        assert!(!UsbDeviceKind::DigiDart.supports_gps());
+
         let det_usb = resolve_connection_command(
             &core,
             ConnectionCommand::Usb {
@@ -627,6 +645,7 @@ mod tests {
                 serial: Some("DX-42".into()),
                 product: "ORTEC Detective X".into(),
                 kind: UsbDeviceKind::Auto,
+                use_gps: true,
             },
         )
         .unwrap()
@@ -641,8 +660,31 @@ mod tests {
                 },
                 kind: DeviceKind::DetectiveX,
                 connection: ConnectionType::Usb,
-                use_gps: false,
+                use_gps: true,
             } if s == "DX-42"
+        ));
+
+        let rc_usb_gps = resolve_connection_command(
+            &core,
+            ConnectionCommand::Usb {
+                vendor_id: 0x0483,
+                product_id: 0xF123,
+                serial: Some("RC-102".into()),
+                product: "RadiaCode".into(),
+                kind: UsbDeviceKind::Auto,
+                use_gps: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            rc_usb_gps,
+            AppCommand::ConnectDevice {
+                kind: DeviceKind::Radiacode,
+                connection: ConnectionType::Usb,
+                use_gps: false,
+                ..
+            }
         ));
 
         // Bare IP/hostname digiBase-E defaults to TCP port 41598 (not HTTP port 80)

@@ -322,3 +322,50 @@ async fn ethernet_digibase_e_supports_crm_temp_shaping_conversion_gain_and_close
         Err(LinkError::Fatal(_))
     ));
 }
+
+#[tokio::test]
+async fn close_seals_client_slot_against_concurrent_reconnect_replacement() {
+    use std::sync::Arc;
+
+    let initial = DigiBaseE::from_transport(MockEthernetTransport::new());
+    let driver = DigiBaseDriver::from_client(
+        DigiBase::from(initial),
+        "digiBASE-E-race",
+        "NET:192.168.1.50:41598",
+        ReconnectPolicy::network_default(),
+    );
+
+    // While open, a reconnect replacement swaps the slot cleanly.
+    let mut replacement_mock = MockEthernetTransport::new();
+    replacement_mock.set_reg_u32(0x0100, 999);
+    let replacement_open = Arc::new(DigiBase::from(DigiBaseE::from_transport(replacement_mock)));
+    driver
+        .try_replace_client(Arc::clone(&replacement_open))
+        .expect("open slot should accept client replacement");
+    assert_eq!(Arc::strong_count(&replacement_open), 2);
+    drop(replacement_open);
+
+    let rt = driver.read_realtime().await.unwrap();
+    assert!((rt.cps - 999.0).abs() < f64::EPSILON);
+
+    // Closing seals the slot permanently and drops the live client.
+    driver.link().close().await.unwrap();
+
+    // A late reconnect racing with close() must be rejected and must not install its client.
+    let late_client = Arc::new(DigiBase::from(DigiBaseE::from_transport(
+        MockEthernetTransport::new(),
+    )));
+    let late_weak = Arc::downgrade(&late_client);
+    let err = driver.try_replace_client(late_client).unwrap_err();
+    assert!(matches!(err, LinkError::Disconnected(_)));
+    assert!(
+        late_weak.upgrade().is_none(),
+        "rejected replacement client must be dropped immediately"
+    );
+
+    // Subsequent I/O remains disconnected.
+    assert!(matches!(
+        driver.read_status().await,
+        Err(DeviceError::Link(LinkError::Disconnected(_)))
+    ));
+}
