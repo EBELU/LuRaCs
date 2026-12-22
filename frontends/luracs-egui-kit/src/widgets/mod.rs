@@ -20,7 +20,10 @@ pub use file_dialog::{
     build_pick_file_dialog, build_pick_files_dialog,
 };
 pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
-pub use icons::{IconId, icon_rect_in, paint_icon};
+pub use icons::{
+    IconId, LUCIDE_FONT_FAMILY, LucideIcon, icon_rect_in, lucide_font_data, paint_icon,
+    paint_lucide_icon,
+};
 pub use menu_bar::{
     MenuAction, MenuBarSpectrumFlags, MenuBarViewFlags, MenuBarViewState, MenuFileDialog,
     MenuFileResult, build_craft_menu_bar, draw_menu_items, draw_menus,

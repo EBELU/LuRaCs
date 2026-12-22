@@ -985,15 +985,23 @@ pub const fn format_craft_ui_font(ui_font: UiFont) -> &'static str {
 }
 
 /// Installs Craft's [`UiFonts`](craft_ui_contract::fonts::UiFonts) stack configured for `ui_font`
-/// on `ctx` and records `ui_font` as the active font stack for `ctx`.
+/// on `ctx` (including the bundled `lucide` icon font) and records `ui_font` as the active font
+/// stack for `ctx`.
 pub fn install_ui_fonts(ctx: &egui::Context, ui_font: UiFont) {
-    use craft_ui_contract::fonts::{Emoji, I18nScripts, UiFonts, noto_emoji};
+    use craft_ui_contract::fonts::{Emoji, FontRef, I18nScripts, UiFonts, noto_emoji};
     let mut emoji = Emoji::default();
     emoji.monochrome = noto_emoji();
-    UiFonts::new(&I18nScripts)
+    let mut stack = UiFonts::new(&I18nScripts)
         .interface_font(ui_font.to_craft_interface_font())
         .emoji(emoji)
-        .install(ctx);
+        .stack();
+    stack.insert(
+        &FontRef::named(crate::widgets::icons::LUCIDE_FONT_FAMILY),
+        0,
+        crate::widgets::icons::LUCIDE_FONT_FAMILY,
+        crate::widgets::icons::lucide_font_data(),
+    );
+    stack.install(ctx);
     ctx.data_mut(|data| {
         data.insert_temp(installed_ui_font_id(), ui_font);
     });

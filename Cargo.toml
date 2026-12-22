@@ -195,6 +195,7 @@ egui_kittest = "0.38.0"
 flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false }
 jiff = "1.1.1"
+lucide-icons = "1.95.0"
 luracs-clients = { path = "crates/luracs-clients" }
 luracs-core = { path = "crates/luracs-core" }
 luracs-domain = { path = "crates/luracs-domain" }
