@@ -103,7 +103,7 @@ pub(super) fn z_score_waterfall_in_time(
             let v = f64::from(data[(pad_rows + r) * channels + c]);
             if v.is_finite() {
                 let d = v - mean;
-                sq_sum += d * d;
+                sq_sum = d.mul_add(d, sq_sum);
             }
         }
         let std_dev = (sq_sum / (count as f64).min(n)).sqrt();

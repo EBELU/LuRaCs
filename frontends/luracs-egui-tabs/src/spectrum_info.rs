@@ -183,10 +183,10 @@ impl SpectrumInfoTab {
                 luracs_io::xlsx_export::spectrum(spec, &path).map_err(|e| e.to_string())
             }
             _ => {
-                let target = if ext.is_none() {
-                    path.with_extension("n42")
+                let target: std::borrow::Cow<'_, std::path::Path> = if ext.is_none() {
+                    std::borrow::Cow::Owned(path.with_extension("n42"))
                 } else {
-                    path.clone()
+                    std::borrow::Cow::Borrowed(&path)
                 };
                 luracs_io::write_n42_file(spec, &target).map_err(|e| e.to_string())
             }

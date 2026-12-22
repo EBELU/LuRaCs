@@ -301,7 +301,7 @@ impl SpectrumEditWindow {
             Some(PendingBackground::Clear) => String::new(),
             Some(PendingBackground::FromLoaded(n)) => n.clone(),
             Some(PendingBackground::FromLibrary { name, .. }) => name.clone(),
-            _ => current_bkg_name.clone().unwrap_or_default(),
+            _ => current_bkg_name.unwrap_or_default(),
         };
 
         let preview_y: Option<&[f64]> = match self.pending_bkg.as_ref() {
@@ -340,7 +340,7 @@ impl SpectrumEditWindow {
         let displayed_instr_name = match &self.pending_instrument {
             Some(Some(k)) => k.clone(),
             Some(None) => String::new(),
-            None => current_instr_name.clone(),
+            None => current_instr_name,
         };
 
         let mut close_requested = false;
@@ -788,11 +788,11 @@ fn draw_background_preview(ui: &mut egui::Ui, y_data: Option<&[f64]>, width: f32
     // Subtle gridlines
     let grid_stroke = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color.linear_multiply(0.45));
     for i in 1..4 {
-        let y = plot_rect.top() + plot_rect.height() * (i as f32 / 4.0);
+        let y = plot_rect.height().mul_add(i as f32 / 4.0, plot_rect.top());
         painter.line_segment([Pos2::new(plot_rect.left(), y), Pos2::new(plot_rect.right(), y)], grid_stroke);
     }
     for i in 1..5 {
-        let x = plot_rect.left() + plot_rect.width() * (i as f32 / 5.0);
+        let x = plot_rect.width().mul_add(i as f32 / 5.0, plot_rect.left());
         painter.line_segment([Pos2::new(x, plot_rect.top()), Pos2::new(x, plot_rect.bottom())], grid_stroke);
     }
 
@@ -832,9 +832,9 @@ fn draw_background_preview(ui: &mut egui::Ui, y_data: Option<&[f64]>, width: f32
             .fold(0.0_f64, f64::max);
         let frac = (peak / y_max).clamp(0.0, 1.0) as f32;
         if frac > 0.0 {
-            let x0 = plot_rect.left() + col as f32 * col_w;
+            let x0 = (col as f32).mul_add(col_w, plot_rect.left());
             let x1 = (x0 + col_w.max(1.0)).min(plot_rect.right());
-            let top = plot_rect.bottom() - frac * plot_rect.height();
+            let top = frac.mul_add(-plot_rect.height(), plot_rect.bottom());
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x1, plot_rect.bottom())),
                 CornerRadius::ZERO,

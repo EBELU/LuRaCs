@@ -79,8 +79,8 @@ fn load_app_icon() -> Option<Arc<egui::IconData>> {
     let sx = APP_ICON_SIZE as f32 / size.width();
     let sy = APP_ICON_SIZE as f32 / size.height();
     let scale = sx.min(sy);
-    let tx = (APP_ICON_SIZE as f32 - size.width() * scale) * 0.5;
-    let ty = (APP_ICON_SIZE as f32 - size.height() * scale) * 0.5;
+    let tx = size.width().mul_add(-scale, APP_ICON_SIZE as f32) * 0.5;
+    let ty = size.height().mul_add(-scale, APP_ICON_SIZE as f32) * 0.5;
     let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
