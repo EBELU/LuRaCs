@@ -145,6 +145,24 @@ impl Drop for PendingAddGuard {
 }
 
 impl RunManager {
+    /// Spawns stateful in-memory debug mocks for every supported detector client.
+    pub fn add_all_debug_mocks(&mut self) {
+        for &kind in luracs_clients::DebugMockKind::all() {
+            drop(self.add_debug_mock(kind));
+        }
+    }
+
+    /// Spawns a stateful in-memory debug mock detector of the given `kind`.
+    pub fn add_debug_mock(
+        &mut self,
+        kind: luracs_clients::DebugMockKind,
+    ) -> tokio::task::JoinHandle<()> {
+        let shared = Arc::clone(&self.shared);
+        self.shared.handle.spawn(async move {
+            add_debug_mock_async(shared, kind).await;
+        })
+    }
+
     /// Spawns an asynchronous device connection using default [`ConnectOptions`].
     pub fn add_device(
         &mut self,
@@ -1200,6 +1218,47 @@ impl RunManagerShared {
             poisoned.into_inner()
         })
     }
+}
+
+async fn add_debug_mock_async(shared: Arc<RunManagerShared>, kind: luracs_clients::DebugMockKind) {
+    if shared.cancel.is_cancelled() {
+        return;
+    }
+    let address = kind.debug_address();
+    let addr_key = address.display_name();
+    let conn_type = kind.connection_type();
+    {
+        let mut pending = shared.lock_pending_adds();
+        if !pending.insert(addr_key.clone()) {
+            return;
+        }
+    }
+    let mut pending_guard = PendingAddGuard::new(Arc::clone(&shared), addr_key.clone());
+
+    let connected = luracs_clients::connect_debug_mock(kind);
+    let init_res = tokio::select! {
+        biased;
+        () = shared.cancel.cancelled() => {
+            drop(connected.link.close().await);
+            return;
+        }
+        res = connected.driver.on_reconnect() => res,
+    };
+    if let Err(err) = init_res {
+        tracing::error!(kind = %kind, error = %err, "Debug mock initialization failed");
+        drop(connected.link.close().await);
+        return;
+    }
+
+    register_connected_device(
+        &shared,
+        connected,
+        address,
+        &addr_key,
+        conn_type,
+        &mut pending_guard,
+    )
+    .await;
 }
 
 #[expect(

@@ -39,6 +39,7 @@ pub mod theme;
 pub use core::*;
 pub use keymap::{KeyChord, Keymap};
 pub use logging::*;
+pub use luracs_clients::DebugMockKind;
 pub use luracs_numerics::{
     CalibrationCurveFit, CalibrationFitError, ConfidenceBand, ContinuumBaselineConfig,
     ContinuumError, ContinuumMethod, ContinuumShape, FitQuality, FitType, GainDriftAlignment,

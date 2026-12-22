@@ -29,6 +29,7 @@
 //! assert_eq!(dev.info().channels, 1024);
 //! ```
 
+pub mod debug_mocks;
 mod device_wrapper_base;
 pub mod devices;
 pub mod driver;
@@ -41,6 +42,7 @@ pub mod runner;
 pub mod serial_scan;
 pub mod usb_scan;
 
+pub use debug_mocks::{DebugMockKind, connect_debug_mock};
 pub use device_wrapper_base::{
     ConnectionType, DeviceAddress, DeviceState, PollConfig, SettingDescriptor, SettingKind,
     SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,

@@ -23,7 +23,9 @@ use std::time::Duration;
 use clap::Parser;
 
 use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt as _};
-use luracs_core::{IoManager, NewRoi, RunManager, SpectrogramManager, SpectrumManager};
+use luracs_core::{
+    DebugMockKind, IoManager, NewRoi, RunManager, SpectrogramManager, SpectrumManager,
+};
 
 #[derive(Parser, Debug)]
 #[command(name = "LuRaCs", version = env!("CARGO_PKG_VERSION"))]
@@ -36,8 +38,18 @@ struct Cli {
     #[arg(long, alias = "clear_local_cache")]
     clear_local_cache: bool,
 
-    #[arg(long)]
-    debug: bool,
+    /// Connect stateful in-memory mock detector(s) to test settings and UI without hardware.
+    ///
+    /// Defaults to `all` (every supported client: generic mock, RadiaCode-103G, RaySID,
+    /// digiBASE USB, digiBASE-E, digiDART, Detective-X HTTP, Detective-X USB).
+    /// Pass a comma-separated subset such as `--debug radiacode,raysid` or `--debug mock`.
+    #[arg(
+        long,
+        num_args = 0..=1,
+        default_missing_value = "all",
+        value_name = "CLIENTS"
+    )]
+    debug: Option<String>,
 
     #[arg(long)]
     headless: bool,
@@ -110,9 +122,12 @@ fn dispatch_device_flags(
     cli: &Cli,
     run_manager: &mut RunManager,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if cli.debug {
-        run_manager.add_mock_device();
-        tracing::info!("--debug: mock device added");
+    if let Some(spec) = &cli.debug {
+        let kinds = DebugMockKind::parse_list(spec)?;
+        for &kind in &kinds {
+            drop(run_manager.add_debug_mock(kind));
+        }
+        tracing::info!(count = kinds.len(), clients = %spec, "--debug: mock client(s) added");
     }
 
     if let Some(names) = &cli.bluetooth {
@@ -182,7 +197,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
     let cli = Cli::parse();
 
-    let log_buffer = luracs_core::logging::init_logging(cli.debug)?;
+    let log_buffer = luracs_core::logging::init_logging(cli.debug.is_some())?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         headless = cli.headless,
@@ -322,8 +337,11 @@ mod tests {
         ])
         .unwrap();
         assert!(cli.headless);
-        assert!(cli.debug);
+        assert_eq!(cli.debug.as_deref(), Some("all"));
         assert_eq!(cli.roi, Some(vec![10.0_f64, 20.0_f64, 30.0_f64, 40.0_f64]));
+
+        let subset = Cli::try_parse_from(["LuRaCs", "--debug", "radiacode,raysid"]).unwrap();
+        assert_eq!(subset.debug.as_deref(), Some("radiacode,raysid"));
         assert_eq!(cli.bluetooth, Some(vec!["RadiaCode-102".to_owned()]));
         assert_eq!(cli.network, Some(vec!["10.0.0.1".to_owned()]));
         assert_eq!(cli.serial_gps.as_deref(), Some("Mock"));
