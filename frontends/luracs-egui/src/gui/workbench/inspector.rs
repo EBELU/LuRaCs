@@ -132,10 +132,69 @@ fn roi_photofraction_pct(
     (roi_counts.is_finite() && roi_counts > 0.0).then_some(100.0 * roi_counts / total_counts)
 }
 
-fn kv_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    Text::new(label.to_owned()).shade(Shade::Muted).show(ui);
-    ui.add(egui::Label::new(value).wrap());
-    ui.end_row();
+fn format_calibration_summary(calibrated: bool, coeffs: Option<&[f64]>) -> String {
+    if !calibrated {
+        return "Uncalibrated".to_owned();
+    }
+    match coeffs {
+        Some(c) if !c.is_empty() => c
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(power, &val)| {
+                if val != 0.0 && (val.abs() < 1e-4 || val.abs() >= 1e6) {
+                    format!("a{power} = {val:.4e}")
+                } else {
+                    format!("a{power} = {val:.6}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => "Calibrated".to_owned(),
+    }
+}
+
+fn kv_table(ui: &mut egui::Ui, rows: &[(&str, String)]) {
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+    let stripe_fill = if tokens.dark_mode {
+        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 11)
+    };
+    let full_w = ui.available_width().max(120.0);
+    let label_w = (full_w * 0.36).clamp(76.0, 112.0);
+    let value_w = (full_w - label_w - 20.0).max(60.0);
+
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for (idx, (label, value)) in rows.iter().enumerate() {
+        let fill = if idx % 2 == 0 {
+            stripe_fill
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        egui::Frame::NONE
+            .fill(fill)
+            .inner_margin(egui::Margin::symmetric(6, 5))
+            .show(ui, |ui| {
+                ui.set_min_width((full_w - 12.0).max(100.0));
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::Vec2::new(label_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            Text::new((*label).to_owned()).shade(Shade::Muted).show(ui);
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        egui::Vec2::new(value_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.add(egui::Label::new(value.as_str()).wrap());
+                        },
+                    );
+                });
+            });
+    }
 }
 
 fn render_detector_inspector(
@@ -186,18 +245,17 @@ fn render_detector_inspector(
 
     ui.push_id("inspector_detector_stack", |ui| {
         Section::new("Telemetry").show(ui, |ui, _| {
-            egui::Grid::new("inspector_detector_telemetry")
-                .num_columns(2)
-                .striped(true)
-                .spacing([12.0, 4.0])
-                .show(ui, |ui| {
-                    kv_row(ui, "State", &format!("{state:?}"));
-                    kv_row(ui, "Model", &dev.model);
-                    kv_row(ui, "Connection", &format!("{:?}", dev.connection_type));
-                    kv_row(ui, "Voltage", &voltage);
-                    kv_row(ui, "Temperature", &temperature);
-                    kv_row(ui, "Battery", &battery);
-                });
+            kv_table(
+                ui,
+                &[
+                    ("State", format!("{state:?}")),
+                    ("Model", dev.model.clone()),
+                    ("Connection", format!("{:?}", dev.connection_type)),
+                    ("Voltage", voltage.clone()),
+                    ("Temperature", temperature.clone()),
+                    ("Battery", battery.clone()),
+                ],
+            );
         });
 
         Section::new("Actions").show(ui, |ui, _| {
@@ -406,37 +464,33 @@ fn render_map_inspector(ui: &mut egui::Ui, ctx: &mut InspectorContext<'_>) {
                     |(lat, lon)| format!("{lat:.5}, {lon:.5}"),
                 );
 
-            egui::Grid::new("inspector_map_status")
-                .num_columns(2)
-                .striped(true)
-                .spacing([12.0, 4.0])
-                .show(ui, |ui| {
-                    kv_row(ui, "Loaded Map", map_label);
-                    kv_row(ui, "Selected Track", track_label);
-                    kv_row(ui, "Tracks", &ctx.map_screen.track_count().to_string());
-                    kv_row(ui, "GPS", gps_status);
-                    kv_row(ui, "Position", &gps_fix);
-                    if let Some(gps) = latest_gps.as_ref() {
-                        kv_row(
-                            ui,
-                            "Satellites",
-                            &format!("{} / {}", gps.satellites, gps.satellites_in_view),
-                        );
-                        let alt = gps
-                            .altitude
-                            .map_or_else(|| "-".to_owned(), |a| format!("{a:.1} m"));
-                        kv_row(ui, "Altitude", &alt);
-                        let speed = gps
-                            .speed
-                            .map_or_else(|| "-".to_owned(), |s| format!("{s:.2} m/s"));
-                        kv_row(ui, "Speed", &speed);
-                        let hdop = gps
-                            .hdop
-                            .map_or_else(|| "-".to_owned(), |h| format!("{h:.1}"));
-                        kv_row(ui, "HDOP", &hdop);
-                        kv_row(ui, "Rate", &format!("{:.1} Hz", gps.update_rate));
-                    }
-                });
+            let mut map_rows = vec![
+                ("Loaded Map", map_label.to_owned()),
+                ("Selected Track", track_label.to_owned()),
+                ("Tracks", ctx.map_screen.track_count().to_string()),
+                ("GPS", gps_status.to_owned()),
+                ("Position", gps_fix),
+            ];
+            if let Some(gps) = latest_gps.as_ref() {
+                map_rows.push((
+                    "Satellites",
+                    format!("{} / {}", gps.satellites, gps.satellites_in_view),
+                ));
+                let alt = gps
+                    .altitude
+                    .map_or_else(|| "-".to_owned(), |a| format!("{a:.1} m"));
+                map_rows.push(("Altitude", alt));
+                let speed = gps
+                    .speed
+                    .map_or_else(|| "-".to_owned(), |s| format!("{s:.2} m/s"));
+                map_rows.push(("Speed", speed));
+                let hdop = gps
+                    .hdop
+                    .map_or_else(|| "-".to_owned(), |h| format!("{h:.1}"));
+                map_rows.push(("HDOP", hdop));
+                map_rows.push(("Rate", format!("{:.1} Hz", gps.update_rate)));
+            }
+            kv_table(ui, &map_rows);
         });
     });
 }
@@ -487,56 +541,50 @@ fn render_roi_inspector(
 
     ui.push_id("inspector_roi_stack", |ui| {
         Section::new("Fit Metrics").show(ui, |ui, _| {
-            egui::Grid::new("inspector_roi_metrics")
-                .num_columns(2)
-                .striped(true)
-                .spacing([12.0, 4.0])
-                .show(ui, |ui| {
-                    kv_row(
-                        ui,
-                        "Bounds",
-                        &format!("{:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1),
-                    );
-                    let gross = roi
-                        .get_count_data(CountField::RoiCounts, false)
-                        .unwrap_or(roi.roi_counts);
-                    kv_row(ui, "Gross Counts", &format!("{gross:.0}"));
-
-                    if let Some(fit) = &roi.fit {
-                        kv_row(
-                            ui,
-                            "Centroid",
-                            &format!("{:.2} +/- {:.2} keV", fit.mu(), fit.mu_err()),
-                        );
-                        kv_row(
-                            ui,
-                            "FWHM",
-                            &format!("{:.2} +/- {:.2} keV", fit.fwhm(), fit.fwhm_err()),
-                        );
-                        let net_str = format_opt_val_err(
-                            roi.get_count_data(CountField::N, false),
-                            roi.get_count_data(CountField::NErr, false),
-                        );
-                        kv_row(ui, "Net Counts", &net_str);
-                        let bkg_str = format_opt_val_err(
-                            roi.get_count_data(CountField::B, false),
-                            roi.get_count_data(CountField::BErr, false),
-                        );
-                        kv_row(ui, "Background Counts", &bkg_str);
-                    } else {
-                        kv_row(ui, "Centroid", "Not fitted");
-                        kv_row(ui, "FWHM", "-");
-                        kv_row(ui, "Net Counts", "-");
-                        kv_row(ui, "Background Counts", "-");
-                    }
-
-                    let pf_str = roi_photofraction_pct(roi, spec)
-                        .map_or_else(|| "-".to_owned(), |pct| format!("{pct:.2}%"));
-                    kv_row(ui, "Photofraction", &pf_str);
-
-                    let nuclide = format_matched_nuclide(roi);
-                    kv_row(ui, "Matched Nuclide", &nuclide);
-                });
+            let gross = roi
+                .get_count_data(CountField::RoiCounts, false)
+                .unwrap_or(roi.roi_counts);
+            let mut roi_rows = vec![
+                (
+                    "Bounds",
+                    format!("{:.1} - {:.1} keV", roi.roi_bound.0, roi.roi_bound.1),
+                ),
+                ("Gross Counts", format!("{gross:.0}")),
+            ];
+            if let Some(fit) = &roi.fit {
+                roi_rows.push((
+                    "Centroid",
+                    format!("{:.2} +/- {:.2} keV", fit.mu(), fit.mu_err()),
+                ));
+                roi_rows.push((
+                    "FWHM",
+                    format!("{:.2} +/- {:.2} keV", fit.fwhm(), fit.fwhm_err()),
+                ));
+                roi_rows.push((
+                    "Net Counts",
+                    format_opt_val_err(
+                        roi.get_count_data(CountField::N, false),
+                        roi.get_count_data(CountField::NErr, false),
+                    ),
+                ));
+                roi_rows.push((
+                    "Background Counts",
+                    format_opt_val_err(
+                        roi.get_count_data(CountField::B, false),
+                        roi.get_count_data(CountField::BErr, false),
+                    ),
+                ));
+            } else {
+                roi_rows.push(("Centroid", "Not fitted".to_owned()));
+                roi_rows.push(("FWHM", "-".to_owned()));
+                roi_rows.push(("Net Counts", "-".to_owned()));
+                roi_rows.push(("Background Counts", "-".to_owned()));
+            }
+            let pf_str = roi_photofraction_pct(roi, spec)
+                .map_or_else(|| "-".to_owned(), |pct| format!("{pct:.2}%"));
+            roi_rows.push(("Photofraction", pf_str));
+            roi_rows.push(("Matched Nuclide", format_matched_nuclide(roi)));
+            kv_table(ui, &roi_rows);
         });
 
         Section::new("Actions").show(ui, |ui, _| {
@@ -634,19 +682,18 @@ fn render_spectrogram_inspector(ui: &mut egui::Ui, name: &str, ctx: &mut Inspect
 
         Section::new("Run Summary").show(ui, |ui, _| {
             if let Some(data) = ctx.spectrogram_data.get(name) {
-                egui::Grid::new("inspector_spectrogram_summary")
-                    .num_columns(2)
-                    .striped(true)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        kv_row(ui, "Status", &format!("{:?}", data.status));
-                        kv_row(ui, "Instrument", &data.instrument);
-                        kv_row(ui, "Rows", &data.spectrogram.len().to_string());
-                        kv_row(ui, "Channels", &data.spect_channels.to_string());
-                        kv_row(ui, "Interval", &format!("{:.1} s", data.save_interval));
-                        kv_row(ui, "Duration", &format!("{:.1} s", data.duration));
-                        kv_row(ui, "Est. Dose", &format!("{:.3} uSv", data.estimated_dose));
-                    });
+                kv_table(
+                    ui,
+                    &[
+                        ("Status", format!("{:?}", data.status)),
+                        ("Instrument", data.instrument.clone()),
+                        ("Rows", data.spectrogram.len().to_string()),
+                        ("Channels", data.spect_channels.to_string()),
+                        ("Interval", format!("{:.1} s", data.save_interval)),
+                        ("Duration", format!("{:.1} s", data.duration)),
+                        ("Est. Dose", format!("{:.3} uSv", data.estimated_dose)),
+                    ],
+                );
             } else {
                 Text::new("Waiting for spectrogram data...")
                     .shade(Shade::Muted)
@@ -779,16 +826,15 @@ fn render_combined_spectra_inspector(
 
         Section::new("Overview").show(ui, |ui, _| {
             ui.add_space(4.0);
-            egui::Grid::new("inspector_combined_spectra_meta")
-                .num_columns(2)
-                .striped(true)
-                .spacing([16.0, 6.0])
-                .show(ui, |ui| {
-                    kv_row(ui, "Loaded Spectra", &total.to_string());
-                    kv_row(ui, "Visible", &format!("{visible} / {total}"));
-                    kv_row(ui, "Calibrated", &format!("{calibrated} / {total}"));
-                    kv_row(ui, "Total ROIs", &total_rois.to_string());
-                });
+            kv_table(
+                ui,
+                &[
+                    ("Loaded Spectra", total.to_string()),
+                    ("Visible", format!("{visible} / {total}")),
+                    ("Calibrated", format!("{calibrated} / {total}")),
+                    ("Total ROIs", total_rois.to_string()),
+                ],
+            );
         });
 
         Section::new("Inspect Spectrum").show(ui, |ui, _| {
@@ -858,14 +904,8 @@ fn render_spectrum_inspector(
         .foreground
         .as_ref()
         .map_or_else(|| "-".to_owned(), |d| format!("{:.1} s", d.live_time));
-    let cal_summary = if spec.calibrated {
-        spec.calibration_coefficients.as_ref().map_or_else(
-            || "Calibrated".to_owned(),
-            |c| format!("Calibrated ({} coeffs)", c.len()),
-        )
-    } else {
-        "Uncalibrated".to_owned()
-    };
+    let cal_summary =
+        format_calibration_summary(spec.calibrated, spec.calibration_coefficients.as_deref());
 
     let background_label = spec.background.as_ref().map_or_else(
         || "None".to_owned(),
@@ -883,29 +923,26 @@ fn render_spectrum_inspector(
 
         Section::new("Metadata & Calibration").show(ui, |ui, _| {
             ui.add_space(4.0);
-            egui::Grid::new("inspector_spectrum_meta")
-                .num_columns(2)
-                .striped(true)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    kv_row(ui, "Channels", &spec.channels.to_string());
-                    kv_row(ui, "Total Counts", &format!("{fg_counts:.0}"));
-                    kv_row(ui, "Live Time", &live_time);
-                    kv_row(ui, "Background", &background_label);
-                    kv_row(ui, "Calibration", &cal_summary);
-                    kv_row(ui, "ROIs", &spec.rois.len().to_string());
-                    if let Some(model) = spec
-                        .instrument
-                        .as_ref()
-                        .map(|i| i.name.as_str())
-                        .or(spec.instrument_model.as_deref())
-                    {
-                        kv_row(ui, "Instrument", model);
-                    }
-                    if !spec.remark.trim().is_empty() {
-                        kv_row(ui, "Remark", spec.remark.trim());
-                    }
-                });
+            let mut spec_rows = vec![
+                ("Channels", spec.channels.to_string()),
+                ("Total Counts", format!("{fg_counts:.0}")),
+                ("Live Time", live_time.clone()),
+                ("Background", background_label.clone()),
+                ("Calibration", cal_summary.clone()),
+                ("ROIs", spec.rois.len().to_string()),
+            ];
+            if let Some(model) = spec
+                .instrument
+                .as_ref()
+                .map(|i| i.name.as_str())
+                .or(spec.instrument_model.as_deref())
+            {
+                spec_rows.push(("Instrument", model.to_owned()));
+            }
+            if !spec.remark.trim().is_empty() {
+                spec_rows.push(("Remark", spec.remark.trim().to_owned()));
+            }
+            kv_table(ui, &spec_rows);
         });
 
         Section::new("Background").show(ui, |ui, _| {
