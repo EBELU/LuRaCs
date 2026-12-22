@@ -21,6 +21,7 @@ use craft_ui_contract::style::ScrollBarSize;
 use craft_ui_panels::docking::IconGroupSeparator;
 use craft_ui_widgets::buttons::{ActiveLook, OutlineButtonFill, PrimaryButtonLook, TextToggleLook};
 use craft_ui_widgets::choice::{SegmentedLook, SwatchWidth};
+use craft_ui_widgets::display::ProgressLook;
 use craft_ui_widgets::tabs::{DocumentTabLook, TabTitleWidth};
 use craft_ui_widgets::text::NumberKeys;
 use eframe::egui::{
@@ -892,6 +893,7 @@ fn build_root_env(
     root.values.set(OutlineButtonFill::Control);
     root.values.set(SegmentedLook::Framed);
     root.values.set(SwatchWidth::Chip);
+    root.values.set(ProgressLook::Thick);
     root.values.set(StripeStart::First);
     root.values.set(ScrollBarSize::Thin);
     root

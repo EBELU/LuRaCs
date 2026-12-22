@@ -517,11 +517,10 @@ impl DeconvolutionWindow {
             ui.horizontal(|ui| {
                 ui.allocate_ui(egui::vec2(320.0, ui.spacing().interact_size.y), |ui| {
                     Progress::new(frac)
-                        .label(progress_text.clone())
+                        .label(progress_text)
                         .sizing(Sizing::FillWidth)
                         .show(ui);
                 });
-                ui.label(progress_text);
             });
             ui.end_row();
         });

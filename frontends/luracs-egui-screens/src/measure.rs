@@ -1018,8 +1018,10 @@ impl MeasureScreen {
             } else {
                 (0.0, "Remaining: 00:00:00".to_string())
             };
-            Progress::new(fraction).label(text.clone()).show(ui);
-            ui.label(text);
+            Progress::new(fraction)
+                .label(text)
+                .sizing(craft_ui_contract::contract::Sizing::FillWidth)
+                .show(ui);
         });
     }
     /// Stops acquisition and resets both foreground and background measurements.
