@@ -750,7 +750,7 @@ impl SpectrogramScreen {
                 });
             }
             if Button::new("Resume")
-                .variant(Variant::PRIMARY)
+                .variant(Variant::SECONDARY)
                 .enabled(is_paused)
                 .show(ui)
                 .clicked()
