@@ -238,7 +238,7 @@ pub async fn connect_ethernet(address: &str) -> Result<DigiBaseDriver, DeviceErr
     Ok(driver)
 }
 
-pub(crate) fn map_digibase_error_to_link(err: digibase::Error) -> LinkError {
+pub(crate) fn map_digibase_error_to_link(err: digibase::DigiBaseError) -> LinkError {
     match map_digibase_error(err) {
         DeviceError::Link(link_err) => link_err,
         other => LinkError::Disconnected(other.to_string()),

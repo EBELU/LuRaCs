@@ -411,31 +411,33 @@ fn format_http_error(status: Option<u16>, message: &str) -> String {
     )
 }
 
-/// Maps a [`digibase::Error`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
+/// Maps a [`digibase::DigiBaseError`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
 /// retry, disconnect, protocol, and hardware semantics.
 #[must_use]
-pub fn map_digibase_error(err: digibase::Error) -> DeviceError {
+pub fn map_digibase_error(err: digibase::DigiBaseError) -> DeviceError {
     match err {
-        digibase::Error::Timeout(d) => DeviceError::Link(LinkError::Timeout(d)),
-        digibase::Error::Io(io_err) => map_io_error(&io_err),
-        digibase::Error::Usb(msg) => map_transport_message(msg),
-        digibase::Error::DeviceNotFound(msg) => DeviceError::Link(LinkError::NotFound(msg)),
-        digibase::Error::FpgaNotConfigured => DeviceError::Hardware(format!(
+        digibase::DigiBaseError::Timeout(d) => DeviceError::Link(LinkError::Timeout(d)),
+        digibase::DigiBaseError::Io(io_err) => map_io_error(&io_err),
+        digibase::DigiBaseError::Usb(msg) => map_transport_message(msg),
+        digibase::DigiBaseError::DeviceNotFound(msg) => DeviceError::Link(LinkError::NotFound(msg)),
+        digibase::DigiBaseError::FpgaNotConfigured => DeviceError::Hardware(format!(
             "digiBASE FPGA is not configured; place digiBase.rbf or digiBaseRH.rbf in the \
              configured bitstream directory or set the {ORTEC_RBF_DIR_ENV} environment variable"
         )),
-        digibase::Error::FpgaLoadFailed(msg) => {
+        digibase::DigiBaseError::FpgaLoadFailed(msg) => {
             DeviceError::Hardware(format!("digiBASE FPGA bitstream load failed: {msg}"))
         }
-        digibase::Error::Protocol(msg) => DeviceError::Protocol(msg),
-        digibase::Error::InvalidParameter { name, reason } => {
+        digibase::DigiBaseError::Protocol(msg) => DeviceError::Protocol(msg),
+        digibase::DigiBaseError::InvalidParameter { name, reason } => {
             DeviceError::Protocol(format!("invalid parameter `{name}`: {reason}"))
         }
-        digibase::Error::DeviceBusy => {
+        digibase::DigiBaseError::DeviceBusy => {
             DeviceError::Hardware("digiBASE is busy acquiring".to_owned())
         }
-        digibase::Error::UnsupportedFeature { feature, .. } => DeviceError::NotSupported(feature),
-        digibase::Error::CommandRejected {
+        digibase::DigiBaseError::UnsupportedFeature { feature, .. } => {
+            DeviceError::NotSupported(feature)
+        }
+        digibase::DigiBaseError::CommandRejected {
             macro_code,
             micro_code,
         } => DeviceError::Hardware(format!(
@@ -729,56 +731,61 @@ mod tests {
     #[test]
     fn map_digibase_error_preserves_runner_classifications() {
         assert!(matches!(
-            map_digibase_error(digibase::Error::Timeout(Duration::from_secs(2))),
+            map_digibase_error(digibase::DigiBaseError::Timeout(Duration::from_secs(2))),
             DeviceError::Link(LinkError::Timeout(d)) if d == Duration::from_secs(2)
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Io(io::Error::new(
+            map_digibase_error(digibase::DigiBaseError::Io(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "timed out"
             ))),
             DeviceError::Link(LinkError::Timeout(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Io(io::Error::new(
+            map_digibase_error(digibase::DigiBaseError::Io(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "broken"
             ))),
             DeviceError::Link(LinkError::Disconnected(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Io(io::Error::new(
+            map_digibase_error(digibase::DigiBaseError::Io(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "eof"
             ))),
             DeviceError::Link(LinkError::Disconnected(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Usb("USB device disconnected".into())),
+            map_digibase_error(digibase::DigiBaseError::Usb(
+                "USB device disconnected".into()
+            )),
             DeviceError::Link(LinkError::Disconnected(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Usb("permission denied".into())),
+            map_digibase_error(digibase::DigiBaseError::Usb("permission denied".into())),
             DeviceError::Link(LinkError::PermissionDenied(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Usb("device busy".into())),
+            map_digibase_error(digibase::DigiBaseError::Usb("device busy".into())),
             DeviceError::Link(LinkError::Transient(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::DeviceNotFound("SN-1".into())),
+            map_digibase_error(digibase::DigiBaseError::DeviceNotFound("SN-1".into())),
             DeviceError::Link(LinkError::NotFound(_))
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::Protocol("bad crc".into())),
+            map_digibase_error(digibase::DigiBaseError::Protocol("bad crc".into())),
             DeviceError::Protocol(_)
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::invalid_parameter("hv", "out of range")),
+            map_digibase_error(digibase::DigiBaseError::invalid_parameter(
+                "hv",
+                "out of range"
+            )),
             DeviceError::Protocol(_)
         ));
 
-        let fpga_err = map_digibase_error(digibase::Error::FpgaNotConfigured);
+        let fpga_err = map_digibase_error(digibase::DigiBaseError::FpgaNotConfigured);
         match fpga_err {
             DeviceError::Hardware(msg) => {
                 assert!(msg.contains("digiBase.rbf"));
@@ -789,22 +796,22 @@ mod tests {
         }
 
         assert!(matches!(
-            map_digibase_error(digibase::Error::FpgaLoadFailed("bad ack".into())),
+            map_digibase_error(digibase::DigiBaseError::FpgaLoadFailed("bad ack".into())),
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::DeviceBusy),
+            map_digibase_error(digibase::DigiBaseError::DeviceBusy),
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::CommandRejected {
+            map_digibase_error(digibase::DigiBaseError::CommandRejected {
                 macro_code: 131,
                 micro_code: 135
             }),
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_digibase_error(digibase::Error::UnsupportedFeature {
+            map_digibase_error(digibase::DigiBaseError::UnsupportedFeature {
                 model: "digiBASE",
                 feature: "SEU telemetry"
             }),

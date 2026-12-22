@@ -715,12 +715,12 @@ impl DeviceDriver for DigiBaseDriver {
                 self.channels.store(usize::from(ch), Ordering::Relaxed);
             }
         }
-        if !status.running {
+        if !status.is_running() {
             dev.start().await.map_err(map_digibase_error)?;
         }
         tracing::debug!(
             device = %self.device_name,
-            already_running = status.running,
+            already_running = status.is_running(),
             "digiBASE attached non-destructively"
         );
         Ok(())
@@ -777,12 +777,12 @@ impl DeviceDriver for DigiBaseDriver {
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        fn optional<T>(res: Result<T, digibase::Error>) -> Result<Option<T>, DeviceError> {
+        fn optional<T>(res: Result<T, digibase::DigiBaseError>) -> Result<Option<T>, DeviceError> {
             match res {
                 Ok(v) => Ok(Some(v)),
                 Err(
-                    digibase::Error::CommandRejected { .. }
-                    | digibase::Error::UnsupportedFeature { .. },
+                    digibase::DigiBaseError::CommandRejected { .. }
+                    | digibase::DigiBaseError::UnsupportedFeature { .. },
                 ) => Ok(None),
                 Err(err) => Err(map_digibase_error(err)),
             }
@@ -915,8 +915,8 @@ impl DeviceDriver for DigiBaseDriver {
                     Ok(t) if t.is_finite() => t,
                     Ok(_)
                     | Err(
-                        digibase::Error::CommandRejected { .. }
-                        | digibase::Error::UnsupportedFeature { .. },
+                        digibase::DigiBaseError::CommandRejected { .. }
+                        | digibase::DigiBaseError::UnsupportedFeature { .. },
                     ) => f64::NAN,
                     Err(err) => return Err(map_digibase_error(err)),
                 };
