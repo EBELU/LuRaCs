@@ -200,6 +200,14 @@ async fn serial_transport_conversion_gain_updates_channels_settings_roundtrip_an
         ConnectionType::Serial,
     );
     assert_eq!(driver.info().connection_type, ConnectionType::Serial);
+    assert!(
+        !driver
+            .info()
+            .settings_schema
+            .iter()
+            .any(|d| d.id == "zdt_enabled"),
+        "read-only zdt_enabled must not appear in writable settings_schema"
+    );
 
     driver
         .apply_setting("conversion_gain", SettingValue::Choice("4096".into()))

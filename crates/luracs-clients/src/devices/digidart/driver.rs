@@ -498,13 +498,8 @@ impl DeviceDriver for DigiDartDriver {
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
             },
-            SettingDescriptor {
-                id: "zdt_enabled",
-                group: "Acquisition",
-                label: "Zero Dead-Time",
-                kind: SettingKind::Bool,
-                default_value: SettingValue::Bool(false),
-            },
+            // NOTE: `zdt_enabled` (SHOW_ZDT 0x00C0) is read-only on digiDART and intentionally
+            // omitted from `settings_schema` so UIs do not render an unwritable toggle.
             SettingDescriptor {
                 id: "gain_stabilizer",
                 group: "Stabilizer",
