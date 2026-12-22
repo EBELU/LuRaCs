@@ -1,6 +1,7 @@
 # Workspace-wide Clippy configuration for LuRaCs.
 allow-expect-in-tests = true
 allow-unwrap-in-tests = true
+cognitive-complexity-threshold = 17
 doc-valid-idents = [
     "LuRaCs",
     "RadiaCode",
