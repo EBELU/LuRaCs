@@ -23,6 +23,8 @@ use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
 use crate::link::{DeviceLink, LinkError};
 
 const PING_INTERVAL: Duration = Duration::from_secs(10);
+const SPECTRUM_REQUEST_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_INITIAL_SPECTRUM_REQUEST_RETRIES: usize = 5;
 const RX_TIMEOUT: Duration = Duration::from_secs(2);
 /// Minimum spacing between consecutive TX2 writes over `RN487x` Transparent UART so
 /// back-to-back GATT Write Commands do not collide in the BLE/UART FIFO.
@@ -54,6 +56,7 @@ pub struct RaysidDriver {
     latest_realtime: Arc<Mutex<WrappedRealTimePackage>>,
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
     spectrum_acc: Arc<Mutex<SpectrumAccumulator>>,
+    spectrum_synced: Arc<AtomicBool>,
     stream_error: Arc<Mutex<Option<LinkError>>>,
     worker_gen: Arc<AtomicU64>,
     rx_task: Mutex<Option<JoinHandle<()>>>,
@@ -65,6 +68,7 @@ struct RxDispatchContext<'a> {
     rt_cache: &'a Mutex<WrappedRealTimePackage>,
     status_cache: &'a Mutex<WrappedStatusPackage>,
     spec_acc: &'a Mutex<SpectrumAccumulator>,
+    spectrum_synced: &'a AtomicBool,
     settings_cache: &'a Mutex<DecodedSettings>,
     settings_synced: &'a AtomicBool,
     settings_notify: &'a Notify,
@@ -80,6 +84,7 @@ pub fn process_rx_buffer(
 ) {
     let settings_cache = Mutex::new(DecodedSettings::default());
     let settings_synced = AtomicBool::new(false);
+    let spectrum_synced = AtomicBool::new(false);
     let settings_notify = Notify::new();
     let suppress_until = Mutex::new(None);
     let mut delimiter_hits = 0u8;
@@ -88,6 +93,7 @@ pub fn process_rx_buffer(
         rt_cache,
         status_cache,
         spec_acc,
+        spectrum_synced: &spectrum_synced,
         settings_cache: &settings_cache,
         settings_synced: &settings_synced,
         settings_notify: &settings_notify,
@@ -211,13 +217,36 @@ fn dispatch_valid_packet(packet: &[u8], ctx: &RxDispatchContext<'_>) {
             }
         }
         0x30..=0x32 => {
+            if let Some(chunk) = protocol::decode_spectrum_packet(packet) {
+                // Only `0x30..=0x32` replies satisfy the initial `[0x3E]` full-spectrum request
+                // (`Main.java:3514-3525`); sparse `148..=171` single-channel hits must not suppress `[0x3E]`.
+                ctx.spectrum_synced.store(true, Ordering::Release);
+                if ctx.acquiring {
+                    ctx.spec_acc
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(&chunk);
+                }
+            }
+        }
+        0x64..=0x93 => {
             if ctx.acquiring
-                && let Some(chunk) = protocol::decode_spectrum_packet(packet)
+                && let Some(chunk) = protocol::decode_linear_sync_spectrum_packet(packet)
             {
                 ctx.spec_acc
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(&chunk);
+            }
+        }
+        0x94..=0xAB => {
+            if ctx.acquiring
+                && let Some(entries) = protocol::decode_sparse_channel_spectrum_packet(packet)
+            {
+                ctx.spec_acc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert_sparse(&entries);
             }
         }
         0x0A => {
@@ -473,6 +502,7 @@ impl RaysidDriver {
                 ..Default::default()
             })),
             spectrum_acc: Arc::new(Mutex::new(SpectrumAccumulator::new())),
+            spectrum_synced: Arc::new(AtomicBool::new(false)),
             stream_error: Arc::new(Mutex::new(None)),
             worker_gen: Arc::new(AtomicU64::new(0)),
             rx_task: Mutex::new(None),
@@ -517,6 +547,7 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .reset();
+        self.spectrum_synced.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -539,6 +570,7 @@ impl RaysidDriver {
         let rt_cache = self.latest_realtime.clone();
         let status_cache = self.latest_status.clone();
         let spec_acc = self.spectrum_acc.clone();
+        let spec_synced_rx = self.spectrum_synced.clone();
         let settings_cache = self.settings.clone();
         let settings_synced = self.settings_synced.clone();
         let settings_notify = self.settings_notify.clone();
@@ -561,6 +593,7 @@ impl RaysidDriver {
                             rt_cache: &rt_cache,
                             status_cache: &status_cache,
                             spec_acc: &spec_acc,
+                            spectrum_synced: &spec_synced_rx,
                             settings_cache: &settings_cache,
                             settings_synced: &settings_synced,
                             settings_notify: &settings_notify,
@@ -584,28 +617,55 @@ impl RaysidDriver {
         let tx_lock = self.tx_lock.clone();
         let active_tab = self.active_tab.clone();
         let synced_tx = self.settings_synced.clone();
+        let spec_synced_tx = self.spectrum_synced.clone();
         let stream_err_tx = self.stream_error.clone();
         let gen_tx = self.worker_gen.clone();
         let ping_handle = tokio::spawn(async move {
-            let spec_req = protocol::build_spectrum_request(0, (NUM_CHANNELS - 1) as u16);
-            if let Err(DeviceError::Link(err)) = send_tx2_paced(&link_tx, &tx_lock, &spec_req).await
+            // 1. Switch RaySID from idle `activeTab = 9` to `activeTab = 1` (Spectrum mode) first
+            //    so live `100..=171` spectrum updates and `0x3E` sync responses are enabled.
+            let initial_tab = active_tab.load(Ordering::Relaxed);
+            let initial_ping = protocol::build_ping_packet(initial_tab, Self::unix_secs());
+            if let Err(DeviceError::Link(err)) =
+                send_tx2_paced(&link_tx, &tx_lock, &initial_ping).await
                 && !matches!(err, LinkError::Timeout(_))
             {
-                tracing::warn!(error = %err, "RaySID ping_task initial spectrum request failed");
+                tracing::warn!(error = %err, "RaySID ping_task initial active-tab ping failed");
                 record_stream_error(&gen_tx, my_gen, &stream_err_tx, err);
                 return;
             }
 
+            // 2. Request hardware settings snapshot (`1B 01` -> `0x0A`) if not yet synced.
             if !synced_tx.load(Ordering::Acquire) {
                 let settings_req = protocol::build_request_settings_packet();
                 if let Err(DeviceError::Link(err)) =
                     send_tx2_paced(&link_tx, &tx_lock, &settings_req).await
                     && !matches!(err, LinkError::Timeout(_))
                 {
-                    tracing::warn!(error = %err, "RaySID ping_task initial settings sync request failed");
+                    tracing::warn!(
+                        error = %err,
+                        "RaySID ping_task initial settings sync request failed"
+                    );
                     record_stream_error(&gen_tx, my_gen, &stream_err_tx, err);
                     return;
                 }
+            }
+
+            // 3. Request initial full-spectrum dump using official 1-byte `[0x3E]` command
+            //    (`Tab2.java:4304-4320`), retrying until the first spectrum packet arrives.
+            let spec_req = protocol::build_spectrum_request_full();
+            for _ in 0..MAX_INITIAL_SPECTRUM_REQUEST_RETRIES {
+                if spec_synced_tx.load(Ordering::Acquire) {
+                    break;
+                }
+                if let Err(DeviceError::Link(err)) =
+                    send_tx2_paced(&link_tx, &tx_lock, &spec_req).await
+                    && !matches!(err, LinkError::Timeout(_))
+                {
+                    tracing::warn!(error = %err, "RaySID ping_task initial spectrum request failed");
+                    record_stream_error(&gen_tx, my_gen, &stream_err_tx, err);
+                    return;
+                }
+                tokio::time::sleep(SPECTRUM_REQUEST_RETRY_INTERVAL).await;
             }
 
             loop {
@@ -1298,6 +1358,7 @@ impl DeviceDriver for RaysidDriver {
     async fn on_reconnect(&self) -> Result<(), DeviceError> {
         self.stop_workers();
         self.acquiring.store(true, Ordering::Release);
+        self.spectrum_synced.store(false, Ordering::Release);
         self.settings_synced.store(false, Ordering::Release);
         self.post_apply_skip_query.store(false, Ordering::Release);
         *self
@@ -1464,6 +1525,7 @@ impl DeviceDriver for RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .reset();
+        self.spectrum_synced.store(true, Ordering::Release);
         Ok(())
     }
 

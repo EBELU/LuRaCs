@@ -21,6 +21,8 @@ pub const TX_UUID: Uuid = uuid!("49535343-8841-43f4-a8d4-ecbe34729bb3");
 pub const OVERLOAD_MIN_CPS: f64 = 1_000_000.0;
 /// Minimum ambient dose-rate floor (`µSv/h`) surfaced when `RaySID` asserts its radiation overload flag.
 pub const OVERLOAD_MIN_DOSE_USV_H: f64 = 100_000.0;
+/// Maximum plausible single-acquisition uptime (`1` year in seconds); rejects uninitialized or corrupted tick words.
+pub const MAX_PLAUSIBLE_UPTIME_SECS: f64 = 31_536_000.0;
 
 /// Decoded count-rate and dose-rate telemetry from a `0x17` packet.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,7 +48,7 @@ pub struct DecodedMeta {
     pub high_energy_counts: u32,
 }
 
-/// Decoded range of spectrum channels from a `0x30`..=`0x32` compressed packet.
+/// Decoded range of spectrum channels from a `0x30`..=`0x32` or `0x64`..=`0x93` packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedSpectrumChunk {
     /// First channel index (inclusive) covered by `values`.
@@ -55,6 +57,17 @@ pub struct DecodedSpectrumChunk {
     pub end_ch: usize,
     /// Expanded per-channel count values.
     pub values: Vec<f64>,
+}
+
+/// Decoded single-channel (or `div`-grouped) live count update from a `0x94`..=`0xAB` (`148..=171`) packet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SparseSpectrumEntry {
+    /// First channel index updated (`0..NUM_CHANNELS`).
+    pub start_ch: usize,
+    /// Channel grouping width (`1`, `3`, or `9`).
+    pub channel_div: usize,
+    /// Unpacked per-channel count value (`unpack_value(raw) / channel_div`).
+    pub scaled_value: f64,
 }
 
 /// Decoded hardware status from a `0x02` packet.
@@ -436,7 +449,13 @@ pub const fn build_reset_dose_packet() -> [u8; 1] {
     [0x41]
 }
 
-/// Builds a spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
+/// Builds the official 1-byte full-spectrum sync request (`0x3E`, `Tab2.java:4317`).
+#[must_use]
+pub const fn build_spectrum_request_full() -> [u8; 1] {
+    [0x3E]
+}
+
+/// Builds a legacy 5-byte spectrum range request (`0x3E`, inclusive `start_ch..=end_ch`).
 #[must_use]
 pub fn build_spectrum_request(start_ch: u16, end_ch: u16) -> Vec<u8> {
     let end_excl = end_ch.saturating_add(1);
@@ -624,6 +643,9 @@ pub fn decode_meta_packet(data: &[u8]) -> Option<DecodedMeta> {
     let uptime_raw = u32::from_le_bytes([frame[6], frame[7], frame[8], frame[9]]);
     // NOTE: RaySID firmware increments the uptime counter at 12 Hz.
     let uptime_secs = f64::from(uptime_raw) / 12.0;
+    if !uptime_secs.is_finite() || !(0.0..=MAX_PLAUSIBLE_UPTIME_SECS).contains(&uptime_secs) {
+        return None;
+    }
     let energy = u32::from_le_bytes([frame[10], frame[11], frame[12], frame[13]]);
     let high_energy_counts =
         u32::from(frame[14]) | (u32::from(frame[15]) << 8) | (u32::from(frame[16]) << 16);
@@ -706,6 +728,174 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
         end_ch,
         values,
     })
+}
+
+/// Decodes a `100..=147` (`0x64..=0x93`) packed linear spectrum sync packet (`Main.java:4200-4366`).
+#[must_use]
+pub fn decode_linear_sync_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
+    let pkt = strip_optional_delimiter(data).unwrap_or(data);
+    if pkt.len() < 6 {
+        return None;
+    }
+    let (channel_div, offset) = match pkt[1] {
+        100..=115 => (1usize, pkt[1] - 100),
+        116..=131 => (3usize, pkt[1] - 116),
+        132..=147 => (9usize, pkt[1] - 132),
+        _ => return None,
+    };
+    let coord_size = offset / 4;
+    let point_size = offset % 4;
+    let body_end = pkt.len().saturating_sub(3);
+
+    let (start_ch, mut pos) = if coord_size == 1 {
+        if body_end < 4 {
+            return None;
+        }
+        (usize::from(u16::from_le_bytes([pkt[2], pkt[3]])), 4usize)
+    } else {
+        if body_end < 3 {
+            return None;
+        }
+        (usize::from(pkt[2]) * 9, 3usize)
+    };
+    if start_ch >= NUM_CHANNELS {
+        return None;
+    }
+
+    let mut values = Vec::new();
+    let mut ch = start_ch;
+    let push_point = |values: &mut Vec<f64>, ch: &mut usize, raw: u16| -> bool {
+        let scaled = (unpack_value(raw) / (channel_div as f64)).max(0.0);
+        for _ in 0..channel_div {
+            if *ch >= NUM_CHANNELS {
+                return false;
+            }
+            values.push(scaled);
+            *ch += 1;
+        }
+        true
+    };
+
+    while pos < body_end && ch < NUM_CHANNELS {
+        match point_size {
+            0 => {
+                let b = pkt[pos];
+                pos += 1;
+                if !push_point(&mut values, &mut ch, u16::from(b >> 4)) {
+                    break;
+                }
+                if !push_point(&mut values, &mut ch, u16::from(b & 0x0F)) {
+                    break;
+                }
+            }
+            1 => {
+                let b = pkt[pos];
+                pos += 1;
+                if !push_point(&mut values, &mut ch, u16::from(b)) {
+                    break;
+                }
+            }
+            2 => {
+                if pos + 2 >= body_end {
+                    break;
+                }
+                let b0 = pkt[pos];
+                let b1 = pkt[pos + 1];
+                let b2 = pkt[pos + 2];
+                pos += 3;
+                let raw1 = (u16::from(b0) << 4) | u16::from(b2 >> 4);
+                let raw2 = (u16::from(b1) << 4) | u16::from(b2 & 0x0F);
+                if !push_point(&mut values, &mut ch, raw1) {
+                    break;
+                }
+                if !push_point(&mut values, &mut ch, raw2) {
+                    break;
+                }
+            }
+            3 => {
+                if pos + 1 >= body_end {
+                    break;
+                }
+                let raw = u16::from_be_bytes([pkt[pos], pkt[pos + 1]]);
+                pos += 2;
+                if !push_point(&mut values, &mut ch, raw) {
+                    break;
+                }
+            }
+            _ => unreachable!("point_size is offset % 4"),
+        }
+    }
+
+    if values.is_empty() {
+        return None;
+    }
+    Some(DecodedSpectrumChunk {
+        start_ch,
+        end_ch: ch,
+        values,
+    })
+}
+
+/// Decodes a `148..=171` (`0x94..=0xAB`) live single-channel sparse spectrum update packet (`Main.java:4368-4441`).
+#[must_use]
+pub fn decode_sparse_channel_spectrum_packet(data: &[u8]) -> Option<Vec<SparseSpectrumEntry>> {
+    let pkt = strip_optional_delimiter(data).unwrap_or(data);
+    if pkt.len() < 6 {
+        return None;
+    }
+    let (channel_div, offset) = match pkt[1] {
+        148..=155 => (1usize, pkt[1] - 148),
+        156..=163 => (3usize, pkt[1] - 156),
+        164..=171 => (9usize, pkt[1] - 164),
+        _ => return None,
+    };
+    let coord_size = offset / 2;
+    let point_size = offset % 2;
+    let body_end = pkt.len().saturating_sub(3);
+
+    let mut pos = 2usize;
+    let mut entries = Vec::new();
+    while pos < body_end {
+        let start_ch = if coord_size == 1 {
+            if pos + 1 >= body_end {
+                break;
+            }
+            let c = usize::from(u16::from_le_bytes([pkt[pos], pkt[pos + 1]]));
+            pos += 2;
+            c
+        } else {
+            let c = usize::from(pkt[pos]) * 9;
+            pos += 1;
+            c
+        };
+        if pos >= body_end || start_ch + channel_div > NUM_CHANNELS {
+            break;
+        }
+        let raw = if point_size == 0 {
+            let r = u16::from(pkt[pos]);
+            pos += 1;
+            r
+        } else {
+            if pos + 1 >= body_end {
+                break;
+            }
+            let r = u16::from_le_bytes([pkt[pos], pkt[pos + 1]]);
+            pos += 2;
+            r
+        };
+        let scaled_value = (unpack_value(raw) / (channel_div as f64)).max(0.0);
+        entries.push(SparseSpectrumEntry {
+            start_ch,
+            channel_div,
+            scaled_value,
+        });
+    }
+
+    if entries.is_empty() {
+        None
+    } else {
+        Some(entries)
+    }
 }
 
 /// Decodes a `0x02` hardware status packet.
@@ -1094,6 +1284,18 @@ impl SpectrumAccumulator {
         self.spectrum[chunk.start_ch..chunk.start_ch + len].copy_from_slice(&chunk.values[..len]);
     }
 
+    /// Applies sparse live channel updates (`148..=171` packets) into `self.spectrum`.
+    pub fn insert_sparse(&mut self, entries: &[SparseSpectrumEntry]) {
+        for entry in entries {
+            if entry.channel_div > 0
+                && let Some(end) = entry.start_ch.checked_add(entry.channel_div)
+                && end <= self.spectrum.len()
+            {
+                self.spectrum[entry.start_ch..end].fill(entry.scaled_value);
+            }
+        }
+    }
+
     /// Creates a zero-initialized 1,800-channel accumulator.
     #[must_use]
     pub fn new() -> Self {
@@ -1115,8 +1317,12 @@ impl SpectrumAccumulator {
         self.high_energy_counts = 0;
     }
 
-    /// Updates total counts, uptime, and energy metadata from a decoded `0x01` packet.
-    pub const fn update_meta(&mut self, meta: &DecodedMeta) {
+    /// Updates total counts, uptime, and energy metadata from a decoded `0x01` packet,
+    /// clearing stale spectrum bins when a device-initiated spectrum restart is detected.
+    pub fn update_meta(&mut self, meta: &DecodedMeta) {
+        if u64::from(meta.counts) * 2 < u64::from(self.counts) {
+            self.spectrum.fill(0.0);
+        }
         self.counts = meta.counts;
         self.uptime_secs = meta.uptime_secs;
         self.energy = meta.energy;

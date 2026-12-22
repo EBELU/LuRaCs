@@ -1120,3 +1120,125 @@ async fn test_raysid_official_opcodes_for_energy_range_tick_type_and_factory_res
         "factory_reset_settings must send 0x0F 00"
     );
 }
+
+#[tokio::test]
+async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3e_request() {
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-spec-live"));
+    let drv = from_link(mock.clone(), "RaySID-spec-live");
+
+    // 1. Type 105 (`100 + coord_size(1)*4 + point_size(1)` -> div=1, 2-byte LE start_ch, 8-bit packed values):
+    //    start_ch = 100, values = [12, 35, 7] (since < 6000, unpack_value(v) == v)
+    let sync_linear = build_real_firmware_frame(105, &[100, 0, 12, 35, 7], true);
+
+    // 2. Type 106 (`100 + coord_size(1)*4 + point_size(2)` -> div=1, 2-byte LE start_ch, two 12-bit packed values in 3 bytes):
+    //    start_ch = 200, v1 = 0x123 (291), v2 = 0x456 (1110) -> b0=0x12, b1=0x45, b2=0x36
+    let sync_12bit = build_real_firmware_frame(106, &[200, 0, 0x12, 0x45, 0x36], true);
+
+    // 3. Type 151 (`148 + coord_size(1)*2 + point_size(1)` -> div=1, sparse (u16 LE ch, u16 LE packed val)):
+    //    (ch=512, val=6600 -> unpack_value(6600) = 6000.0), (ch=1460, val=42 -> 42.0)
+    let mut sparse_payload = Vec::new();
+    sparse_payload.extend_from_slice(&512u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&6600u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&1460u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&42u16.to_le_bytes());
+    let sparse_live = build_real_firmware_frame(151, &sparse_payload, true);
+
+    // 4. Valid 0x01 metadata packet with counts = 1500, uptime = 240 ticks (20.0 s)
+    let mut valid_meta_body = Vec::new();
+    valid_meta_body.extend_from_slice(&1500u32.to_le_bytes());
+    valid_meta_body.extend_from_slice(&240u32.to_le_bytes()); // 20.0 s
+    valid_meta_body.extend_from_slice(&0u32.to_le_bytes());
+    valid_meta_body.extend_from_slice(&[0, 0, 0]);
+    let valid_meta = build_real_firmware_frame(0x01, &valid_meta_body, true);
+
+    // 5. Bogus 0x01 metadata packet with absurd uninitialized uptime_raw = 3_959_682_337 (~329,973,528.1 s)
+    let mut absurd_meta_body = Vec::new();
+    absurd_meta_body.extend_from_slice(&1500u32.to_le_bytes());
+    absurd_meta_body.extend_from_slice(&3_959_682_337u32.to_le_bytes());
+    absurd_meta_body.extend_from_slice(&0u32.to_le_bytes());
+    absurd_meta_body.extend_from_slice(&[0, 0, 0]);
+    let absurd_meta = build_real_firmware_frame(0x01, &absurd_meta_body, true);
+
+    for pkt in [
+        sync_linear,
+        sync_12bit,
+        sparse_live,
+        valid_meta,
+        absurd_meta,
+    ] {
+        mock.push_incoming(pkt);
+    }
+
+    drv.start_workers();
+
+    let mut ready = false;
+    for _ in 0..40 {
+        let spec = drv.read_spectrum().await.unwrap();
+        if (spec.y_axis[1460] - 42.0).abs() < 1e-6 && (spec.live_time - 20.0).abs() < 1e-6 {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert!(
+        ready,
+        "expected live 100..=147 and 148..=171 spectrum packets to populate spectrum channels"
+    );
+
+    let spec = drv.read_spectrum().await.unwrap();
+    assert!((spec.y_axis[100] - 12.0).abs() < 1e-6);
+    assert!((spec.y_axis[101] - 35.0).abs() < 1e-6);
+    assert!((spec.y_axis[102] - 7.0).abs() < 1e-6);
+    assert!((spec.y_axis[200] - 291.0).abs() < 1e-6);
+    assert!((spec.y_axis[201] - 1110.0).abs() < 1e-6);
+    assert!((spec.y_axis[512] - 6000.0).abs() < 1e-6);
+    assert!((spec.y_axis[1460] - 42.0).abs() < 1e-6);
+    assert!(
+        (spec.live_time - 20.0).abs() < 1e-6,
+        "absurd 329M-second uptime must be rejected, preserving 20.0 s live_time (got {})",
+        spec.live_time
+    );
+
+    // Ping worker must request spectrum using official 1-byte [0x3E] command (`Tab2.java:4317`)
+    let expected_1byte_0x3e = build_tx2_packet(&[0x3E]).unwrap();
+    let mut saw_1byte_req = false;
+    for _ in 0..20 {
+        if mock.sent_packets().contains(&expected_1byte_0x3e) {
+            saw_1byte_req = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        saw_1byte_req,
+        "ping_task must send official 1-byte [0x3E] spectrum sync request"
+    );
+
+    // Device-side spectrum restart (`counts * 2 < prev_counts`, e.g. physical button press) must clear stale bins
+    let mut reset_meta_body = Vec::new();
+    reset_meta_body.extend_from_slice(&5u32.to_le_bytes()); // 5 * 2 < 1500
+    reset_meta_body.extend_from_slice(&12u32.to_le_bytes()); // 1.0 s
+    reset_meta_body.extend_from_slice(&0u32.to_le_bytes());
+    reset_meta_body.extend_from_slice(&[0, 0, 0]);
+    mock.push_incoming(build_real_firmware_frame(0x01, &reset_meta_body, true));
+
+    let mut cleared = false;
+    for _ in 0..30 {
+        let spec_after = drv.read_spectrum().await.unwrap();
+        if (spec_after.live_time - 1.0).abs() < 1e-6 {
+            assert_eq!(
+                spec_after.y_axis[512], 0.0,
+                "device-side spectrum reset must clear old bins"
+            );
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert!(
+        cleared,
+        "expected post-reset 0x01 metadata packet to update live_time to 1.0 s"
+    );
+
+    drv.stop_workers();
+}
