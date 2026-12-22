@@ -1326,6 +1326,7 @@ fn register_commit_entry(
         device_cancel.clone(),
     );
 
+    shared.lock_pending_adds().remove(addr_key);
     devices.insert(
         name,
         DeviceEntry {
@@ -1379,7 +1380,6 @@ async fn register_connected_device(
                 conn_type,
             );
             drop(devices);
-            shared.lock_pending_adds().remove(addr_key);
             (None, displaced, true)
         }
     };
@@ -2026,6 +2026,80 @@ mod tests {
         assert_eq!(rm_blank.ortec_rbf_dir(), None);
         rm_blank.shutdown();
         drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn run_manager_register_connected_device_clears_pending_adds_atomically() {
+        use std::sync::atomic::AtomicBool;
+
+        let mut rm = RunManager::new(
+            8,
+            PollConfig {
+                update_loop_delay: 0.05_f64,
+                spectrum_update_delay: 0.05_f64,
+            },
+        )
+        .unwrap();
+        let addr = DeviceAddress::Other("RegAtomDev".into());
+        let addr_key = "usb:reg-atom-dev".to_owned();
+        let shared = Arc::clone(rm.shared());
+
+        shared.lock_pending_adds().insert(addr_key.clone());
+        let mut pending_guard = PendingAddGuard::new(Arc::clone(&shared), addr_key.clone());
+        assert!(shared.lock_pending_adds().contains(&addr_key));
+
+        let connected = ConnectedDriver {
+            driver: Box::new(TestDriver::new(
+                addr.clone(),
+                ConnectionType::Usb,
+                "RegAtom",
+            )),
+            link: Box::new(MockLink::usb_mock("MOCK:RegAtom")),
+        };
+
+        rm.runtime_handle().block_on(async {
+            let obs_shared = Arc::clone(&shared);
+            let obs_key = addr_key.clone();
+            let stop_obs = Arc::new(AtomicBool::new(false));
+            let stop_flag = Arc::clone(&stop_obs);
+            let observer = std::thread::spawn(move || {
+                while !stop_flag.load(Ordering::Acquire) {
+                    let devices = obs_shared.lock_devices();
+                    if devices.contains_key("RegAtomDev") {
+                        assert!(
+                            !obs_shared.lock_pending_adds().contains(&obs_key),
+                            "pending_adds must be cleared before devices lock is released"
+                        );
+                    }
+                    drop(devices);
+                    std::thread::yield_now();
+                }
+            });
+
+            register_connected_device(
+                &shared,
+                connected,
+                addr,
+                &addr_key,
+                ConnectionType::Usb,
+                &mut pending_guard,
+            )
+            .await;
+
+            stop_obs.store(true, Ordering::Release);
+            observer.join().unwrap();
+        });
+
+        assert!(!shared.lock_pending_adds().contains(&addr_key));
+        assert!(shared.lock_devices().contains_key("RegAtomDev"));
+
+        // Verify pending_guard was disarmed (re-inserting addr_key and dropping guard keeps it).
+        shared.lock_pending_adds().insert(addr_key.clone());
+        drop(pending_guard);
+        assert!(shared.lock_pending_adds().contains(&addr_key));
+        shared.lock_pending_adds().remove(&addr_key);
+
+        rm.shutdown();
     }
 
     #[test]
