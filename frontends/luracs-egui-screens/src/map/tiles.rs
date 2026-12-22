@@ -1,6 +1,7 @@
 //! Online `{z}/{x}/{y}` tile source adapter, offline `.pmtiles` header
 //! inspection, and the online map configuration dialog.
 
+use std::io::Read as _;
 use std::path::Path;
 
 use craft_theme::Variant;
@@ -16,40 +17,21 @@ use luracs_egui_kit::chrome::{ViewportShell, WindowPolicy};
 use luracs_egui_kit::widgets::form_grid::form_grid;
 
 pub(super) struct CustomUrlSource {
-    pub(super) template: String,
     pub(super) is_vector: bool,
+    pub(super) template: String,
 }
 
 /// Modal dialog for entering an online `{z}/{x}/{y}` map tile URL and tile type.
 #[derive(Debug, Clone)]
-pub struct LoadOnlineMapDialog {
-    /// Whether the dialog is currently open.
-    pub open: bool,
-    /// Tile URL template (e.g., `https://tile.openstreetmap.org/{z}/{x}/{y}.png`).
-    pub url: String,
+pub(super) struct LoadOnlineMapDialog {
     /// `true` for vector tiles (`.pbf`/MVT), `false` for raster tiles.
-    pub is_vector: bool,
+    pub(super) is_vector: bool,
+    /// Whether the dialog is currently open.
+    pub(super) open: bool,
     /// Whether to persist the submitted URL in application settings.
-    pub save_url: bool,
-}
-
-pub(super) fn offline_vector_style() -> Style {
-    Style::openfreemap_bright()
-}
-
-/// Returns `true` if `path` has a `PMTiles` v3 header with a vector tile type (MVT/MLT).
-pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut header = [0u8; 100];
-    if file.read_exact(&mut header).is_err() || &header[..8] != b"PMTiles\x03" {
-        return false;
-    }
-    // NOTE: PMTiles v3 spec stores `tile_type` at byte offset 99:
-    // 1 = MVT, 6 = MLT (vector); 2..=5 = PNG/JPEG/WebP/AVIF (raster).
-    matches!(header[99], 1 | 6)
+    pub(super) save_url: bool,
+    /// Tile URL template (e.g., `https://tile.openstreetmap.org/{z}/{x}/{y}.png`).
+    pub(super) url: String,
 }
 
 impl TileSource for CustomUrlSource {
@@ -79,10 +61,10 @@ impl TileSource for CustomUrlSource {
             ("Custom Map", "")
         };
         Attribution {
+            logo_dark: None,
+            logo_light: None,
             text,
             url,
-            logo_light: None,
-            logo_dark: None,
         }
     }
 
@@ -103,16 +85,17 @@ impl TileSource for CustomUrlSource {
 impl LoadOnlineMapDialog {
     /// Opens the dialog, pre-populating `url` from `last_url` (or OpenStreetMap
     /// by default) when the field is currently empty.
-    pub fn open_with_url(&mut self, last_url: &str) {
+    pub(super) fn open_with_url(&mut self, last_url: &str) {
         if self.url.is_empty() {
             if last_url.is_empty() {
                 self.url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into();
             } else {
-                self.url = last_url.to_string();
+                last_url.clone_into(&mut self.url);
             }
         }
         self.open = true;
     }
+
     pub(super) fn render(&mut self, ui: &egui::Ui) -> Option<(String, bool, bool)> {
         if !self.open {
             return None;
@@ -126,7 +109,7 @@ impl LoadOnlineMapDialog {
             "map_load_online_dialog",
             "Load Online Map",
             WindowPolicy::Fixed {
-                base_size: [560.0, 195.0],
+                base_size: [560.0_f32, 195.0_f32],
             },
         )
         .show(
@@ -148,7 +131,7 @@ impl LoadOnlineMapDialog {
                     .show(ui)
                     .clicked()
                 {
-                    submitted = Some((dlg.url.trim().to_string(), dlg.is_vector, dlg.save_url));
+                    submitted = Some((dlg.url.trim().to_owned(), dlg.is_vector, dlg.save_url));
                     close_requested = true;
                 }
             },
@@ -160,10 +143,11 @@ impl LoadOnlineMapDialog {
 
         submitted
     }
+
     fn render_body(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "load_online_map_grid", 2, |ui| {
             ui.label("Source URL (+ API Key):");
-            ui.allocate_ui(egui::vec2(360.0, ui.spacing().interact_size.y), |ui| {
+            ui.allocate_ui(egui::vec2(360.0_f32, ui.spacing().interact_size.y), |ui| {
                 TextField::new("Source URL", Bind::bound(&mut self.url))
                     .placeholder("https://tile.openstreetmap.org/{z}/{x}/{y}.png")
                     .sizing(Sizing::FillWidth)
@@ -188,15 +172,18 @@ impl LoadOnlineMapDialog {
             ui.end_row();
         });
     }
-    /// Renders the dialog form and buttons inline, returning
-    /// `(submitted_payload, close_requested)`.
-    pub fn render_contents(&mut self, ui: &mut egui::Ui) -> (Option<(String, bool, bool)>, bool) {
+
+    #[cfg(test)]
+    pub(super) fn render_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> (Option<(String, bool, bool)>, bool) {
         let mut submitted = None;
         let mut close_requested = false;
 
         self.render_body(ui);
 
-        ui.add_space(10.0);
+        ui.add_space(10.0_f32);
         craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         ui.horizontal(|ui| {
@@ -206,7 +193,7 @@ impl LoadOnlineMapDialog {
                 .show(ui)
                 .clicked()
             {
-                submitted = Some((self.url.trim().to_string(), self.is_vector, self.save_url));
+                submitted = Some((self.url.trim().to_owned(), self.is_vector, self.save_url));
                 close_requested = true;
             }
             if Button::new("Cancel")
@@ -225,10 +212,28 @@ impl LoadOnlineMapDialog {
 impl Default for LoadOnlineMapDialog {
     fn default() -> Self {
         Self {
-            open: false,
-            url: String::new(),
             is_vector: false,
+            open: false,
             save_url: true,
+            url: String::new(),
         }
     }
+}
+
+pub(super) fn offline_vector_style() -> Style {
+    Style::openfreemap_bright()
+}
+
+/// Returns `true` if `path` has a `PMTiles` v3 header with a vector tile type (MVT/MLT).
+pub(super) fn pmtiles_is_vector(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0_u8; 100];
+    if file.read_exact(&mut header).is_err() || header.get(..8) != Some(b"PMTiles\x03") {
+        return false;
+    }
+    // NOTE: PMTiles v3 spec stores `tile_type` at byte offset 99:
+    // 1 = MVT, 6 = MLT (vector); 2..=5 = PNG/JPEG/WebP/AVIF (raster).
+    matches!(header.get(99).copied(), Some(1 | 6))
 }

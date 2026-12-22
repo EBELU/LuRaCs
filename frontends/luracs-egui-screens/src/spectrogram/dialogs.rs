@@ -11,10 +11,10 @@ use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
 
+use luracs_core::{AppCommand, SpectrogramManager};
 use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
 use luracs_egui_kit::events::SpectrogramCommand;
 use luracs_egui_kit::widgets::form_grid::form_grid;
-use luracs_core::{AppCommand, SpectrogramManager};
 
 use super::{ExportDialogState, MIN_SG_ROI_WIDTH, SpectrogramScreen};
 
@@ -24,20 +24,18 @@ impl SpectrogramScreen {
             self.pending_message = Some("No spectrogram to export".into());
             return;
         };
-        let row_range = if use_selection && self.time_selector_enabled {
-            Some(self.normalise_selector(usize::MAX))
-        } else {
-            None
-        };
+        let row_range = (use_selection && self.time_selector_enabled)
+            .then(|| self.normalise_selector(usize::MAX));
         // `normalise_selector(usize::MAX)` above is a hint; the actual range
         // is normalised against the live packet inside the dialog handler.
         self.export_dialog = Some(ExportDialogState {
             db_name: name.clone(),
-            spectrum_name: name,
             remark: String::new(),
             row_range,
+            spectrum_name: name,
         });
     }
+
     pub(super) fn render_add_roi_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
@@ -50,19 +48,19 @@ impl SpectrogramScreen {
         let outcome = ModalShell::new("sg_add_roi_dialog", "Add Spectrogram ROI")
             .primary_label("Add")
             .cancel_label(Some("Cancel"))
-            .show(ui, |ui| {
-                form_grid(ui, "sg_add_roi_grid", 2, |ui| {
-                    ui.label("Low (keV):");
-                    TextField::new("Low (keV)", Bind::bound(&mut dialog.low)).show(ui);
-                    ui.end_row();
+            .show(ui, |modal_ui| {
+                form_grid(modal_ui, "sg_add_roi_grid", 2, |grid_ui| {
+                    grid_ui.label("Low (keV):");
+                    TextField::new("Low (keV)", Bind::bound(&mut dialog.low)).show(grid_ui);
+                    grid_ui.end_row();
 
-                    ui.label("High (keV):");
-                    TextField::new("High (keV)", Bind::bound(&mut dialog.high)).show(ui);
-                    ui.end_row();
+                    grid_ui.label("High (keV):");
+                    TextField::new("High (keV)", Bind::bound(&mut dialog.high)).show(grid_ui);
+                    grid_ui.end_row();
 
-                    ui.label("Alias (optional):");
-                    TextField::new("Alias", Bind::bound(&mut dialog.alias)).show(ui);
-                    ui.end_row();
+                    grid_ui.label("Alias (optional):");
+                    TextField::new("Alias", Bind::bound(&mut dialog.alias)).show(grid_ui);
+                    grid_ui.end_row();
                 });
             });
 
@@ -71,18 +69,20 @@ impl SpectrogramScreen {
                 let low = dialog.low.trim().parse::<f64>();
                 let high = dialog.high.trim().parse::<f64>();
                 match (low, high) {
-                    (Ok(l), Ok(h)) if l.is_finite() && h.is_finite() && (h - l).abs() > 0.0 => {
+                    (Ok(lo), Ok(hi))
+                        if lo.is_finite() && hi.is_finite() && (hi - lo).abs() > 0.0_f64 =>
+                    {
                         let alias = {
-                            let t = dialog.alias.trim();
-                            if t.is_empty() {
+                            let trimmed = dialog.alias.trim();
+                            if trimmed.is_empty() {
                                 None
                             } else {
-                                Some(t.to_string())
+                                Some(trimmed.to_owned())
                             }
                         };
                         commands.push(SpectrogramCommand::AddRoi {
-                            e_region: (l.min(h), l.max(h)),
                             alias,
+                            e_region: (lo.min(hi), lo.max(hi)),
                         });
                         false
                     }
@@ -101,6 +101,7 @@ impl SpectrogramScreen {
             self.add_roi_dialog = Some(dialog);
         }
     }
+
     pub(super) fn render_confirm_clear_rois(
         &mut self,
         _spectrogram_manager: &SpectrogramManager,
@@ -114,8 +115,8 @@ impl SpectrogramScreen {
             .destructive(true)
             .primary_label("Yes")
             .cancel_label(Some("No"))
-            .show(ui, |ui| {
-                ui.label("Clear all spectrogram ROIs?");
+            .show(ui, |modal_ui| {
+                modal_ui.label("Clear all spectrogram ROIs?");
             });
         match outcome {
             ModalOutcome::Confirmed => {
@@ -128,6 +129,7 @@ impl SpectrogramScreen {
             ModalOutcome::None => {}
         }
     }
+
     pub(super) fn render_edit_roi_dialog(&mut self, ui: &mut egui::Ui) {
         let Some(mut dialog) = self.edit_roi_dialog.take() else {
             return;
@@ -139,33 +141,33 @@ impl SpectrogramScreen {
             .cancel_label(Some("Cancel"))
             .show_with_footer_left(
                 ui,
-                |ui| {
-                    ui.weak(&dialog.tag);
-                    form_grid(ui, "sg_edit_roi_grid", 2, |ui| {
-                        ui.label("Alias:");
-                        TextField::new("Alias", Bind::bound(&mut dialog.alias)).show(ui);
-                        ui.end_row();
+                |body_ui| {
+                    body_ui.weak(&dialog.tag);
+                    form_grid(body_ui, "sg_edit_roi_grid", 2, |grid_ui| {
+                        grid_ui.label("Alias:");
+                        TextField::new("Alias", Bind::bound(&mut dialog.alias)).show(grid_ui);
+                        grid_ui.end_row();
 
-                        ui.label("Low (keV):");
-                        TextField::new("Low (keV)", Bind::bound(&mut dialog.low)).show(ui);
-                        ui.end_row();
+                        grid_ui.label("Low (keV):");
+                        TextField::new("Low (keV)", Bind::bound(&mut dialog.low)).show(grid_ui);
+                        grid_ui.end_row();
 
-                        ui.label("High (keV):");
-                        TextField::new("High (keV)", Bind::bound(&mut dialog.high)).show(ui);
-                        ui.end_row();
+                        grid_ui.label("High (keV):");
+                        TextField::new("High (keV)", Bind::bound(&mut dialog.high)).show(grid_ui);
+                        grid_ui.end_row();
                     });
 
                     if let Some(err) = &dialog.error {
                         luracs_egui_kit::chrome::render_status_strip(
-                            ui,
+                            body_ui,
                             luracs_egui_kit::chrome::StatusMessage::error(err),
                         );
                     }
                 },
-                |ui| {
+                |footer_ui| {
                     if Button::new("Delete")
                         .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                        .show(ui)
+                        .show(footer_ui)
                         .clicked()
                     {
                         delete_requested = true;
@@ -187,21 +189,21 @@ impl SpectrogramScreen {
                     let low = dialog.low.trim().parse::<f64>();
                     let high = dialog.high.trim().parse::<f64>();
                     match (low, high) {
-                        (Ok(l), Ok(h))
-                            if l.is_finite()
-                                && h.is_finite()
-                                && (h - l).abs() >= MIN_SG_ROI_WIDTH =>
+                        (Ok(lo), Ok(hi))
+                            if lo.is_finite()
+                                && hi.is_finite()
+                                && (hi - lo).abs() >= MIN_SG_ROI_WIDTH =>
                         {
                             self.gui_actions
                                 .push_cmd(AppCommand::UpdateSpectrogramRoiBounds {
-                                    tag: dialog.tag.clone(),
-                                    e_region: (l.min(h), l.max(h)),
+                                    e_region: (lo.min(hi), lo.max(hi)),
                                     recompute: true,
+                                    tag: dialog.tag.clone(),
                                 });
                             self.gui_actions
                                 .push_cmd(AppCommand::UpdateSpectrogramRoiAlias {
-                                    tag: dialog.tag.clone(),
                                     alias: dialog.alias.clone(),
+                                    tag: dialog.tag.clone(),
                                 });
                             false
                         }
@@ -221,6 +223,7 @@ impl SpectrogramScreen {
             self.edit_roi_dialog = Some(dialog);
         }
     }
+
     pub(super) fn render_export_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
@@ -233,14 +236,14 @@ impl SpectrogramScreen {
         let outcome = ModalShell::new("sg_export_dialog", "Export Spectrum from Spectrogram")
             .primary_label("OK")
             .cancel_label(Some("Cancel"))
-            .show(ui, |ui| {
-                form_grid(ui, "sg_export_grid", 2, |ui| {
-                    ui.label("Name:");
-                    TextField::new("Name", Bind::bound(&mut dialog.spectrum_name)).show(ui);
-                    ui.end_row();
-                    ui.label("Remark:");
-                    TextField::new("Remark", Bind::bound(&mut dialog.remark)).show(ui);
-                    ui.end_row();
+            .show(ui, |modal_ui| {
+                form_grid(modal_ui, "sg_export_grid", 2, |grid_ui| {
+                    grid_ui.label("Name:");
+                    TextField::new("Name", Bind::bound(&mut dialog.spectrum_name)).show(grid_ui);
+                    grid_ui.end_row();
+                    grid_ui.label("Remark:");
+                    TextField::new("Remark", Bind::bound(&mut dialog.remark)).show(grid_ui);
+                    grid_ui.end_row();
                 });
             });
 
@@ -251,15 +254,15 @@ impl SpectrogramScreen {
                 } else if let Some(range) = dialog.row_range {
                     commands.push(SpectrogramCommand::ExportSelection {
                         db_name: dialog.db_name.clone(),
-                        spectrum_name: dialog.spectrum_name.clone(),
                         remark: dialog.remark.clone(),
                         row_range: range,
+                        spectrum_name: dialog.spectrum_name.clone(),
                     });
                 } else {
                     commands.push(SpectrogramCommand::ExportAccumulated {
                         db_name: dialog.db_name.clone(),
-                        spectrum_name: dialog.spectrum_name.clone(),
                         remark: dialog.remark.clone(),
+                        spectrum_name: dialog.spectrum_name.clone(),
                     });
                 }
                 false
@@ -280,13 +283,14 @@ impl SpectrogramScreen {
         let outcome = ModalShell::new("sg_pending_message_modal", "Spectrogram")
             .primary_label("OK")
             .cancel_label(None)
-            .show(ui, |ui| {
-                ui.label(&message);
+            .show(ui, |modal_ui| {
+                modal_ui.label(&message);
             });
         if matches!(outcome, ModalOutcome::Confirmed | ModalOutcome::Cancelled) {
             self.pending_message = None;
         }
     }
+
     pub(super) fn render_start_dialog(
         &mut self,
         commands: &mut Vec<SpectrogramCommand>,
@@ -301,61 +305,64 @@ impl SpectrogramScreen {
         let outcome = ModalShell::new("sg_start_dialog", "Start Spectrogram")
             .primary_label("OK")
             .cancel_label(Some("Cancel"))
-            .show(ui, |ui| {
-                let em =
-                    (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
-                form_grid(ui, "sg_start_grid", 2, |ui| {
-                    ui.label("Instrument:");
+            .show(ui, |modal_ui| {
+                let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(modal_ui.ctx())
+                    .typography
+                    .body
+                    / 13.5_f32)
+                    .max(1.0_f32);
+                form_grid(modal_ui, "sg_start_grid", 2, |grid_ui| {
+                    grid_ui.label("Instrument:");
                     luracs_egui_kit::widgets::CraftSelect::pairs(
                         "sg_start_device",
                         &mut dialog.device,
-                        dialog.devices.iter().map(|d| (d.clone(), d.as_str())),
+                        dialog.devices.iter().map(|dev| (dev.clone(), dev.as_str())),
                     )
                     .a11y_label("Instrument")
-                    .show(ui);
-                    ui.end_row();
+                    .show(grid_ui);
+                    grid_ui.end_row();
 
-                    ui.label("File name:");
-                    TextField::new("File name", Bind::bound(&mut dialog.db_name)).show(ui);
-                    ui.end_row();
+                    grid_ui.label("File name:");
+                    TextField::new("File name", Bind::bound(&mut dialog.db_name)).show(grid_ui);
+                    grid_ui.end_row();
 
-                    ui.label("Interval (s):");
+                    grid_ui.label("Interval (s):");
                     luracs_egui_kit::widgets::NumberField::new(&mut dialog.interval)
                         .id_salt("sg_start_interval")
-                        .speed(0.1)
-                        .range(0.001..=1_000_000.0)
-                        .width(110.0 * em)
-                        .show(ui);
-                    ui.end_row();
+                        .speed(0.1_f64)
+                        .range(0.001_f64..=1_000_000.0_f64)
+                        .width(110.0_f32 * em)
+                        .show(grid_ui);
+                    grid_ui.end_row();
 
-                    ui.label("Channel trunc:");
+                    grid_ui.label("Channel trunc:");
                     RadioGroup::new(
                         "Channel truncation",
                         Bind::bound(&mut dialog.channel_truncation),
                     )
-                    .show(ui, |ui, _cx| {
-                        ui.horizontal(|ui| {
-                            for &v in &[1usize, 2, 4, 8] {
-                                Radio::new(v).label(v.to_string()).show(ui);
+                    .show(grid_ui, |grp_ui, _| {
+                        grp_ui.horizontal(|row_ui| {
+                            for &trunc in &[1_usize, 2, 4, 8] {
+                                Radio::new(trunc).label(trunc.to_string()).show(row_ui);
                             }
                         });
                     });
-                    ui.end_row();
+                    grid_ui.end_row();
                 });
             });
 
         let keep_open = match outcome {
             ModalOutcome::Confirmed => {
-                if !dialog.device.is_empty() {
+                if dialog.device.is_empty() {
+                    true
+                } else {
                     commands.push(SpectrogramCommand::Start {
+                        channel_truncation: dialog.channel_truncation,
                         db_name: dialog.db_name.replace(':', "-"),
                         device: dialog.device.clone(),
                         interval: dialog.interval,
-                        channel_truncation: dialog.channel_truncation,
                     });
                     false
-                } else {
-                    true
                 }
             }
             ModalOutcome::Cancelled => false,

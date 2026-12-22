@@ -4,13 +4,12 @@
 use std::collections::HashMap;
 
 use egui_histogram_lut::HistogramLutState;
-use luracs_domain::datetime;
-use ndarray::Array1;
-
 use luracs_core::SpectrogramRoi;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_domain::Edge;
+use luracs_domain::datetime;
 use luracs_numerics::polyval;
+use ndarray::Array1;
 
 use super::{MIN_SG_ROI_WIDTH, ROI_GRAB_PX, SgRoiInteraction};
 
@@ -31,12 +30,12 @@ pub(super) fn apply_lut_data(
     let vmin = if min_val.is_finite() {
         f64::from(min_val)
     } else {
-        0.0
+        0.0_f64
     };
     let vmax = if max_val.is_finite() {
-        f64::from(max_val).max(vmin + 1.0)
+        f64::from(max_val).max(vmin + 1.0_f64)
     } else {
-        vmin + 1.0
+        vmin + 1.0_f64
     };
     lut_state.set_level_bounds(Some((vmin, vmax)));
     if !*lut_initialized {
@@ -50,95 +49,6 @@ pub(super) fn apply_lut_data(
         lut_state.auto_level();
     }
     false
-}
-
-/// Standardizes each energy channel independently across the time axis (`pad_rows..pad_rows + n_rows`)
-/// in-place: `z[t, c] = (x[t, c] - mean_c) / std_c`.
-///
-/// Channels with fewer than 2 rows or zero variance across time are set to `0.0`.
-/// Returns `(min_val, max_val)` across the standardized real rows.
-pub(super) fn z_score_waterfall_in_time(
-    data: &mut [f32],
-    pad_rows: usize,
-    n_rows: usize,
-    channels: usize,
-) -> (f32, f32) {
-    if n_rows == 0 || channels == 0 {
-        return (0.0, 0.0);
-    }
-    if n_rows < 2 {
-        let start = pad_rows * channels;
-        let end = (pad_rows + n_rows) * channels;
-        if end <= data.len() {
-            data[start..end].fill(0.0);
-        }
-        return (0.0, 0.0);
-    }
-
-    let n = n_rows as f64;
-    let mut min_z = f32::INFINITY;
-    let mut max_z = f32::NEG_INFINITY;
-
-    for c in 0..channels {
-        let mut sum = 0.0f64;
-        let mut count = 0usize;
-        for r in 0..n_rows {
-            let v = f64::from(data[(pad_rows + r) * channels + c]);
-            if v.is_finite() {
-                sum += v;
-                count += 1;
-            }
-        }
-        if count < 2 {
-            for r in 0..n_rows {
-                data[(pad_rows + r) * channels + c] = 0.0;
-            }
-            min_z = min_z.min(0.0);
-            max_z = max_z.max(0.0);
-            continue;
-        }
-        let mean = sum / (count as f64);
-        let mut sq_sum = 0.0f64;
-        for r in 0..n_rows {
-            let v = f64::from(data[(pad_rows + r) * channels + c]);
-            if v.is_finite() {
-                let d = v - mean;
-                sq_sum = d.mul_add(d, sq_sum);
-            }
-        }
-        let std_dev = (sq_sum / (count as f64).min(n)).sqrt();
-        if !std_dev.is_finite() || std_dev <= 0.0 {
-            for r in 0..n_rows {
-                data[(pad_rows + r) * channels + c] = 0.0;
-            }
-            min_z = min_z.min(0.0);
-            max_z = max_z.max(0.0);
-            continue;
-        }
-        let inv_std = 1.0 / std_dev;
-        for r in 0..n_rows {
-            let idx = (pad_rows + r) * channels + c;
-            let v = f64::from(data[idx]);
-            let z = if v.is_finite() {
-                ((v - mean) * inv_std) as f32
-            } else {
-                0.0
-            };
-            data[idx] = z;
-            if z < min_z {
-                min_z = z;
-            }
-            if z > max_z {
-                max_z = z;
-            }
-        }
-    }
-
-    if !min_z.is_finite() || !max_z.is_finite() {
-        (0.0, 0.0)
-    } else {
-        (min_z, max_z)
-    }
 }
 
 /// Compute clamped `(lo, hi)` energy bounds while dragging an edge or translating an ROI.
@@ -173,69 +83,67 @@ pub(super) fn compute_sg_roi_drag_bounds(
     }
 }
 
-pub(super) fn energy_axis(p: &WrappedSpectrogramData) -> Option<Array1<f64>> {
-    let coeffs = &p.calibration_coefficients;
+pub(super) fn energy_axis(packet: &WrappedSpectrogramData) -> Option<Array1<f64>> {
+    let coeffs = &packet.calibration_coefficients;
     if coeffs.is_empty() {
         return None;
     }
-    let concat = p.concat.max(1) as f64;
-    let channels = p.spect_channels;
-    Some(Array1::from_iter(
-        (0..channels).map(|i| polyval(coeffs, i as f64 * concat)),
-    ))
+    let concat = crate::usize_to_f64(packet.concat.max(1));
+    let channels = packet.spect_channels;
+    Some(Array1::from_iter((0..channels).map(|ch_idx| {
+        polyval(coeffs, crate::usize_to_f64(ch_idx) * concat)
+    })))
 }
 
 /// Shared calibrated X-axis extent `(x_origin, x_scale, x_end)` for both the
 /// bar plot and the waterfall image.
-pub(super) fn energy_x_extent(p: &WrappedSpectrogramData) -> (f64, f64, f64) {
-    let channels = p.spect_channels.max(1);
-    if let Some(x_axis) = energy_axis(p)
+pub(super) fn energy_x_extent(packet: &WrappedSpectrogramData) -> (f64, f64, f64) {
+    let channels = packet.spect_channels.max(1);
+    if let Some(x_axis) = energy_axis(packet)
         && x_axis.len() >= 2
+        && let (Some(&e0), Some(&e_last)) = (x_axis.first(), x_axis.last())
     {
-        let e0 = x_axis[0];
-        let e_last = x_axis[x_axis.len() - 1];
-        let step = (e_last - e0) / (x_axis.len() - 1) as f64;
-        if step.is_finite() && step > 0.0 {
+        let step = (e_last - e0) / crate::usize_to_f64(x_axis.len().saturating_sub(1));
+        if step.is_finite() && step > 0.0_f64 {
             // NOTE: half-bin energy padding (`±0.5 * step`) aligns centered
             // histogram bars with waterfall image column edges.
             return (
-                0.5f64.mul_add(-step, e0),
+                0.5_f64.mul_add(-step, e0),
                 step,
-                0.5f64.mul_add(step, e_last),
+                0.5_f64.mul_add(step, e_last),
             );
         }
     }
-    (0.0, 1.0, channels as f64)
+    (0.0_f64, 1.0_f64, crate::usize_to_f64(channels))
 }
 
 pub(super) fn epoch_to_local_string(ts: f64) -> String {
-    datetime::from_unix_secs(ts as i64)
-        .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_default()
+    datetime::from_unix_secs(crate::f64_to_i64_saturating(ts))
+        .map_or_default(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
 }
 
 pub(super) fn format_dose(dose: f64) -> (f64, &'static str) {
-    if dose < 5e-1 {
-        (dose * 1e3, "nSv")
-    } else if dose > 5e2 {
-        (dose * 1e-3, "mSv")
+    if dose < 5e-1_f64 {
+        (dose * 1e3_f64, "nSv")
+    } else if dose > 5e2_f64 {
+        (dose * 1e-3_f64, "mSv")
     } else {
         (dose, "uSv")
     }
 }
 
 pub(super) fn format_duration(seconds: f64) -> String {
-    if seconds <= 0.0 {
+    if seconds <= 0.0_f64 {
         return "0".into();
     }
-    let s = seconds.floor() as i64;
-    let h = s / 3600;
-    let m = (s % 3600) / 60;
-    let sec = s % 60;
-    if h > 0 {
-        format!("{}:{:02}:{:02}", h, m, sec)
+    let total = crate::f64_to_u64_saturating(seconds.floor());
+    let hours = total / 3600;
+    let mins = (total % 3600) / 60;
+    let secs = total % 60;
+    if hours > 0 {
+        format!("{hours}:{mins:02}:{secs:02}")
     } else {
-        format!("{}:{:02}", m, sec)
+        format!("{mins}:{secs:02}")
     }
 }
 
@@ -244,7 +152,7 @@ pub(super) fn format_duration_secs(seconds: f64) -> String {
 }
 
 pub(super) fn format_y_timestamp(ts: f64, show_date: bool) -> String {
-    if ts <= 0.0 || !ts.is_finite() {
+    if ts <= 0.0_f64 || !ts.is_finite() {
         return String::new();
     }
     let fmt = if show_date {
@@ -252,9 +160,8 @@ pub(super) fn format_y_timestamp(ts: f64, show_date: bool) -> String {
     } else {
         "%H:%M:%S"
     };
-    datetime::from_unix_secs(ts as i64)
-        .map(|dt| dt.strftime(fmt).to_string())
-        .unwrap_or_default()
+    datetime::from_unix_secs(crate::f64_to_i64_saturating(ts))
+        .map_or_default(|dt| dt.strftime(fmt).to_string())
 }
 
 /// Hit-test spectrogram ROIs at pixel `px_x`.
@@ -308,11 +215,10 @@ pub(super) fn hit_test_sg_rois(
         }
     }
 
-    if let Some((_, tag, edge)) = best_edge {
-        Some((tag, Some(edge)))
-    } else {
-        best_interior.map(|(_, tag)| (tag, None))
-    }
+    best_edge.map_or_else(
+        || best_interior.map(|(_, tag)| (tag, None)),
+        |(_, tag, edge)| Some((tag, Some(edge))),
+    )
 }
 
 /// Compute the total waterfall texture height in rows so the image is padded
@@ -323,9 +229,18 @@ pub(super) fn padded_waterfall_rows(
     channels: usize,
     plot_size: (f64, f64),
 ) -> usize {
-    let (w, h) = plot_size;
-    let min_rows = if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && channels > 0 {
-        ((channels as f64) * (h / w)).ceil().max(1.0) as usize
+    let (width, height) = plot_size;
+    let min_rows = if width.is_finite()
+        && height.is_finite()
+        && width > 0.0_f64
+        && height > 0.0_f64
+        && channels > 0
+    {
+        crate::f64_to_usize_saturating(
+            (crate::usize_to_f64(channels) * (height / width))
+                .ceil()
+                .max(1.0_f64),
+        )
     } else {
         1
     };
@@ -344,39 +259,164 @@ pub(super) fn square_pixel_y_limits(
     current_y: Option<(f64, f64)>,
     anchor_top: bool,
 ) -> (f64, f64) {
-    let (w, h) = plot_size;
-    if !w.is_finite()
-        || !h.is_finite()
-        || w <= 0.0
-        || h <= 0.0
+    let (width, height) = plot_size;
+    if !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0_f64
+        || height <= 0.0_f64
         || !x_scale.is_finite()
-        || x_scale <= 0.0
+        || x_scale <= 0.0_f64
         || !y_len.is_finite()
-        || y_len <= 0.0
+        || y_len <= 0.0_f64
     {
-        return (0.0, y_len.max(1.0));
+        return (0.0_f64, y_len.max(1.0_f64));
     }
 
-    let vis_cols = ((x_vis.1 - x_vis.0).abs() / x_scale).max(1e-6);
-    let target_y_span = (vis_cols * (h / w)).clamp(1e-6, y_len);
+    let vis_cols = ((x_vis.1 - x_vis.0).abs() / x_scale).max(1e-6_f64);
+    let target_y_span = (vis_cols * (height / width)).clamp(1e-6_f64, y_len);
 
     let pinned_to_top =
-        anchor_top || current_y.is_none_or(|(lo, hi)| (hi.max(lo) - prev_y_len).abs() < 1e-3);
+        anchor_top || current_y.is_none_or(|(lo, hi)| (hi.max(lo) - prev_y_len).abs() < 1e-3_f64);
     if pinned_to_top {
-        return ((y_len - target_y_span).max(0.0), y_len);
+        return ((y_len - target_y_span).max(0.0_f64), y_len);
     }
 
-    let (cur_lo, cur_hi) = current_y.unwrap_or((0.0, y_len));
-    let y_center = 0.5 * (cur_lo + cur_hi);
-    let half_span = 0.5 * target_y_span;
+    let (cur_lo, cur_hi) = current_y.unwrap_or((0.0_f64, y_len));
+    let y_center = f64::midpoint(cur_lo, cur_hi);
+    let half_span = 0.5_f64 * target_y_span;
     let mut new_lo = y_center - half_span;
     let mut new_hi = y_center + half_span;
     if new_hi > y_len {
         new_hi = y_len;
-        new_lo = (y_len - target_y_span).max(0.0);
-    } else if new_lo < 0.0 {
-        new_lo = 0.0;
+        new_lo = (y_len - target_y_span).max(0.0_f64);
+    } else if new_lo < 0.0_f64 {
+        new_lo = 0.0_f64;
         new_hi = target_y_span.min(y_len);
     }
     (new_lo, new_hi)
+}
+
+fn z_score_channel(
+    data: &mut [f32],
+    pad_rows: usize,
+    n_rows: usize,
+    channels: usize,
+    col: usize,
+) -> (f32, f32) {
+    let mut sum = 0.0_f64;
+    let mut count = 0_usize;
+    for row in 0..n_rows {
+        let idx = pad_rows
+            .saturating_add(row)
+            .saturating_mul(channels)
+            .saturating_add(col);
+        if let Some(&raw) = data.get(idx) {
+            let val = f64::from(raw);
+            if val.is_finite() {
+                sum += val;
+                count = count.saturating_add(1);
+            }
+        }
+    }
+    if count < 2 {
+        for row in 0..n_rows {
+            let idx = pad_rows
+                .saturating_add(row)
+                .saturating_mul(channels)
+                .saturating_add(col);
+            if let Some(cell) = data.get_mut(idx) {
+                *cell = 0.0_f32;
+            }
+        }
+        return (0.0_f32, 0.0_f32);
+    }
+    let count_f64 = crate::usize_to_f64(count);
+    let mean = sum / count_f64;
+    let mut sq_sum = 0.0_f64;
+    for row in 0..n_rows {
+        let idx = pad_rows
+            .saturating_add(row)
+            .saturating_mul(channels)
+            .saturating_add(col);
+        if let Some(&raw) = data.get(idx) {
+            let val = f64::from(raw);
+            if val.is_finite() {
+                let diff = val - mean;
+                sq_sum = diff.mul_add(diff, sq_sum);
+            }
+        }
+    }
+    let std_dev = (sq_sum / count_f64.min(crate::usize_to_f64(n_rows))).sqrt();
+    if !std_dev.is_finite() || std_dev <= 0.0_f64 {
+        for row in 0..n_rows {
+            let idx = pad_rows
+                .saturating_add(row)
+                .saturating_mul(channels)
+                .saturating_add(col);
+            if let Some(cell) = data.get_mut(idx) {
+                *cell = 0.0_f32;
+            }
+        }
+        return (0.0_f32, 0.0_f32);
+    }
+    let inv_std = 1.0_f64 / std_dev;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+    for row in 0..n_rows {
+        let idx = pad_rows
+            .saturating_add(row)
+            .saturating_mul(channels)
+            .saturating_add(col);
+        if let Some(cell) = data.get_mut(idx) {
+            let val = f64::from(*cell);
+            let z_val = if val.is_finite() {
+                crate::f64_to_f32((val - mean) * inv_std)
+            } else {
+                0.0_f32
+            };
+            *cell = z_val;
+            min_z = min_z.min(z_val);
+            max_z = max_z.max(z_val);
+        }
+    }
+    (min_z, max_z)
+}
+
+/// Standardizes each energy channel independently across the time axis (`pad_rows..pad_rows + n_rows`)
+/// in-place: `z[t, c] = (x[t, c] - mean_c) / std_c`.
+///
+/// Channels with fewer than 2 rows or zero variance across time are set to `0.0`.
+/// Returns `(min_val, max_val)` across the standardized real rows.
+pub(super) fn z_score_waterfall_in_time(
+    data: &mut [f32],
+    pad_rows: usize,
+    n_rows: usize,
+    channels: usize,
+) -> (f32, f32) {
+    if n_rows == 0 || channels == 0 {
+        return (0.0_f32, 0.0_f32);
+    }
+    if n_rows < 2 {
+        let start = pad_rows.saturating_mul(channels);
+        let end = pad_rows.saturating_add(n_rows).saturating_mul(channels);
+        if let Some(slice) = data.get_mut(start..end) {
+            slice.fill(0.0_f32);
+        }
+        return (0.0_f32, 0.0_f32);
+    }
+
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+
+    for col in 0..channels {
+        let (col_min, col_max) = z_score_channel(data, pad_rows, n_rows, channels, col);
+        min_z = min_z.min(col_min);
+        max_z = max_z.max(col_max);
+    }
+
+    if min_z.is_finite() && max_z.is_finite() {
+        (min_z, max_z)
+    } else {
+        (0.0_f32, 0.0_f32)
+    }
 }
