@@ -424,6 +424,7 @@ impl RadiacodeDriver {
                 label: "Sound Master",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
         }
         if has(IDX_SOUND_CTRL) {
@@ -433,6 +434,7 @@ impl RadiacodeDriver {
                 label: "Particle Clicks",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             });
             schema.push(SettingDescriptor {
                 id: "sound_buttons",
@@ -440,6 +442,7 @@ impl RadiacodeDriver {
                 label: "Button Beeps",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
             schema.push(SettingDescriptor {
                 id: "sound_alarms",
@@ -447,6 +450,7 @@ impl RadiacodeDriver {
                 label: "Alarm Sounds",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
         }
         if has(IDX_VIBRO_ON) {
@@ -456,6 +460,7 @@ impl RadiacodeDriver {
                 label: "Vibration Master",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
         }
         if has(IDX_VIBRO_CTRL) {
@@ -465,6 +470,7 @@ impl RadiacodeDriver {
                 label: "Vibration on Buttons",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             });
             schema.push(SettingDescriptor {
                 id: "vibro_alarms",
@@ -472,6 +478,7 @@ impl RadiacodeDriver {
                 label: "Vibration on Alarms",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
         }
         if has(IDX_LEDS_ON) {
@@ -481,6 +488,7 @@ impl RadiacodeDriver {
                 label: "Status LEDs",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
         }
 
@@ -496,6 +504,7 @@ impl RadiacodeDriver {
                     unit: "",
                 },
                 default_value: SettingValue::Int(5),
+                live_apply: false,
             });
         }
         if has(IDX_DISP_OFF_TIME) {
@@ -512,6 +521,7 @@ impl RadiacodeDriver {
                     ],
                 },
                 default_value: SettingValue::Choice("15 s".to_string()),
+                live_apply: true,
             });
         }
         if has(IDX_DISP_DIR) {
@@ -527,6 +537,7 @@ impl RadiacodeDriver {
                     ],
                 },
                 default_value: SettingValue::Choice("Auto".to_string()),
+                live_apply: true,
             });
         }
         if has(IDX_DEVICE_LANG) {
@@ -538,6 +549,7 @@ impl RadiacodeDriver {
                     options: vec!["English".to_string(), "Russian".to_string()],
                 },
                 default_value: SettingValue::Choice("English".to_string()),
+                live_apply: true,
             });
         }
 
@@ -551,6 +563,7 @@ impl RadiacodeDriver {
                     options: vec!["Sv".to_string(), "R".to_string()],
                 },
                 default_value: SettingValue::Choice("Sv".to_string()),
+                live_apply: true,
             });
         }
         if has(IDX_CR_UNITS) {
@@ -562,6 +575,7 @@ impl RadiacodeDriver {
                     options: vec!["CPS".to_string(), "CPM".to_string()],
                 },
                 default_value: SettingValue::Choice("CPS".to_string()),
+                live_apply: true,
             });
         }
         if has(IDX_USE_NSV_H) {
@@ -571,6 +585,7 @@ impl RadiacodeDriver {
                 label: "Display Dose Rate in nSv/h",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             });
         }
         if has(IDX_DR_LEV1) {
@@ -585,6 +600,7 @@ impl RadiacodeDriver {
                     unit: "µSv/h",
                 },
                 default_value: SettingValue::Float(0.6),
+                live_apply: false,
             });
         }
         if has(IDX_DR_LEV2) {
@@ -599,6 +615,7 @@ impl RadiacodeDriver {
                     unit: "µSv/h",
                 },
                 default_value: SettingValue::Float(1.0),
+                live_apply: false,
             });
         }
         if has(IDX_DS_LEV1) {
@@ -613,6 +630,7 @@ impl RadiacodeDriver {
                     unit: "µSv",
                 },
                 default_value: SettingValue::Float(100.0),
+                live_apply: false,
             });
         }
         if has(IDX_DS_LEV2) {
@@ -627,6 +645,7 @@ impl RadiacodeDriver {
                     unit: "µSv",
                 },
                 default_value: SettingValue::Float(1000.0),
+                live_apply: false,
             });
         }
         if has(IDX_CR_LEV1) {
@@ -641,6 +660,7 @@ impl RadiacodeDriver {
                     unit: "CPS",
                 },
                 default_value: SettingValue::Float(25.0),
+                live_apply: false,
             });
         }
         if has(IDX_CR_LEV2) {
@@ -655,6 +675,7 @@ impl RadiacodeDriver {
                     unit: "CPS",
                 },
                 default_value: SettingValue::Float(100.0),
+                live_apply: false,
             });
         }
 
@@ -666,6 +687,7 @@ impl RadiacodeDriver {
                 label: "Find Device (Beep / Vibrate)",
                 kind: SettingKind::Action,
                 default_value: SettingValue::Action,
+                live_apply: false,
             });
             schema.push(SettingDescriptor {
                 id: "reset_dose",
@@ -673,6 +695,7 @@ impl RadiacodeDriver {
                 label: "Reset Accumulated Dose",
                 kind: SettingKind::Action,
                 default_value: SettingValue::Action,
+                live_apply: false,
             });
             schema.push(SettingDescriptor {
                 id: "power_off",
@@ -680,6 +703,7 @@ impl RadiacodeDriver {
                 label: "Power Off Detector",
                 kind: SettingKind::Action,
                 default_value: SettingValue::Action,
+                live_apply: false,
             });
         }
 

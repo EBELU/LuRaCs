@@ -1143,6 +1143,8 @@ pub struct DeviceSettingDescriptorDto {
     pub kind: DeviceSettingKindDto,
     /// Default value reported by the device driver.
     pub default_value: DeviceSettingValueDto,
+    /// Whether changes apply immediately without an explicit Apply button click.
+    pub live_apply: bool,
 }
 
 /// Result of the most recent [`crate::commands::devices::set_device_setting`] write.

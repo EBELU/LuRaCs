@@ -248,6 +248,18 @@ impl<'a, T: Numeric> NumberField<'a, T> {
 
     /// Renders the numeric field into `ui` via [`craft_ui_widgets::text::NumberField`].
     pub fn show(self, ui: &mut Ui) -> Response {
+        self.show_inner(ui, false).0
+    }
+
+    /// Renders the numeric field with Enter-to-submit enabled, returning `(response, submitted)`.
+    ///
+    /// When the user presses Enter inside the field, the edit commits without triggering an
+    /// enclosing dialog's default button and `submitted` is `true`.
+    pub fn show_with_submit(self, ui: &mut Ui) -> (Response, bool) {
+        self.show_inner(ui, true)
+    }
+
+    fn show_inner(self, ui: &mut Ui, submits: bool) -> (Response, bool) {
         let raw_before = self.value.to_f64();
         let clamped_before = self
             .range
@@ -270,6 +282,9 @@ impl<'a, T: Numeric> NumberField<'a, T> {
 
         let mut field =
             CraftNumberField::new(label, Bind::bound(&mut current)).fit(NumberFit::Value);
+        if submits {
+            field = field.submits();
+        }
         if let Some(range) = self.range.clone() {
             field = field.range(range);
         }
@@ -337,6 +352,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             render(ui)
         };
 
+        let submitted = out.edit.submitted;
         let mut resp = out.edit.response;
         let updated = current.unwrap_or(before);
         let clamped = self
@@ -352,7 +368,7 @@ impl<'a, T: Numeric> NumberField<'a, T> {
             *self.value = next;
             resp.mark_changed();
         }
-        resp
+        (resp, submitted)
     }
 }
 

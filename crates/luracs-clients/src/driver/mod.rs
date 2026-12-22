@@ -292,6 +292,7 @@ pub fn calibration_poly_schema(degree: usize) -> SettingDescriptor {
         label: "Energy Calibration",
         kind: SettingKind::CalibrationPoly { degree },
         default_value: SettingValue::CalibrationPoly(default_coeffs),
+        live_apply: false,
     }
 }
 
@@ -311,6 +312,7 @@ pub fn hv_and_amp_schema(
             label: "HV Power",
             kind: SettingKind::Bool,
             default_value: SettingValue::Bool(false),
+            live_apply: true,
         },
         SettingDescriptor {
             id: "hv_volts",
@@ -323,6 +325,7 @@ pub fn hv_and_amp_schema(
                 unit: "V",
             },
             default_value: SettingValue::Float(0.0),
+            live_apply: false,
         },
         SettingDescriptor {
             id: "fine_gain",
@@ -335,6 +338,7 @@ pub fn hv_and_amp_schema(
                 unit: "",
             },
             default_value: SettingValue::Float(1.0),
+            live_apply: false,
         },
         SettingDescriptor {
             id: "lld",
@@ -346,6 +350,7 @@ pub fn hv_and_amp_schema(
                 unit: "ch",
             },
             default_value: SettingValue::Int(0),
+            live_apply: false,
         },
         SettingDescriptor {
             id: "uld",
@@ -357,6 +362,7 @@ pub fn hv_and_amp_schema(
                 unit: "ch",
             },
             default_value: SettingValue::Int(max_ch),
+            live_apply: false,
         },
     ]
 }

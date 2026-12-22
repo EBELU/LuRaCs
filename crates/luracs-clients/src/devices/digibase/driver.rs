@@ -564,6 +564,7 @@ impl DeviceDriver for DigiBaseDriver {
                 options: gate_options.iter().map(|&s| s.to_owned()).collect(),
             },
             default_value: SettingValue::Choice("Off".to_owned()),
+            live_apply: false,
         });
 
         if self.is_ethernet {
@@ -578,6 +579,7 @@ impl DeviceDriver for DigiBaseDriver {
                         .collect(),
                 },
                 default_value: SettingValue::Choice(channels.to_string()),
+                live_apply: false,
             });
             settings_schema.push(SettingDescriptor {
                 id: "shaping_risetime_us",
@@ -590,6 +592,7 @@ impl DeviceDriver for DigiBaseDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(1.00),
+                live_apply: false,
             });
             settings_schema.push(SettingDescriptor {
                 id: "shaping_flattop_us",
@@ -602,6 +605,7 @@ impl DeviceDriver for DigiBaseDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(0.60),
+                live_apply: false,
             });
         } else {
             settings_schema.push(SettingDescriptor {
@@ -615,6 +619,7 @@ impl DeviceDriver for DigiBaseDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(1.0),
+                live_apply: false,
             });
         }
 
@@ -629,6 +634,7 @@ impl DeviceDriver for DigiBaseDriver {
                     unit: "",
                 },
                 default_value: SettingValue::Int(0),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "pur_enabled",
@@ -636,6 +642,7 @@ impl DeviceDriver for DigiBaseDriver {
                 label: "Pile-Up Rejection",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "gain_stabilizer",
@@ -643,6 +650,7 @@ impl DeviceDriver for DigiBaseDriver {
                 label: "Gain Stabilizer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "zero_stabilizer",
@@ -650,6 +658,7 @@ impl DeviceDriver for DigiBaseDriver {
                 label: "Zero Stabilizer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "live_preset",
@@ -662,6 +671,7 @@ impl DeviceDriver for DigiBaseDriver {
                     unit: "s",
                 },
                 default_value: SettingValue::Float(0.0),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "real_preset",
@@ -674,6 +684,7 @@ impl DeviceDriver for DigiBaseDriver {
                     unit: "s",
                 },
                 default_value: SettingValue::Float(0.0),
+                live_apply: false,
             },
         ]);
 

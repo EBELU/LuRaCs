@@ -126,6 +126,12 @@ pub struct SettingDescriptor {
     pub kind: SettingKind,
     /// Default value used before hardware settings are read back.
     pub default_value: SettingValue,
+    /// Whether changes apply immediately on interaction without an explicit `Set` click.
+    ///
+    /// Typically `true` for safe booleans and non-destructive discrete choices, and `false`
+    /// for numeric fields, calibration polynomials, actions, and disruptive choices (e.g.
+    /// `energy_range`, `hv_polarity`, `conversion_gain`).
+    pub live_apply: bool,
 }
 
 /// UI-agnostic value domain for a hardware setting exposed by a [`DeviceDriver`](crate::driver::DeviceDriver).

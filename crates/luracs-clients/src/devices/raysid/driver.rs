@@ -1099,6 +1099,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         EnergyRange::Mid.as_setting_str().to_string(),
                     ),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "averaging_level",
@@ -1115,6 +1116,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         AveragingLevel::Medium.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "spectrum_detail",
@@ -1131,6 +1133,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         SpectrumDetail::Auto.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "spectrum_auto_reset",
@@ -1146,6 +1149,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         SpectrumAutoReset::Off.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "noise_filter_range",
@@ -1157,6 +1161,7 @@ impl DeviceDriver for RaysidDriver {
                         unit: "",
                     },
                     default_value: SettingValue::Int(30),
+                    live_apply: false,
                 },
                 // --- Count Clicks ---
                 SettingDescriptor {
@@ -1165,6 +1170,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Clicks Enabled",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "ticks_scale",
@@ -1176,6 +1182,7 @@ impl DeviceDriver for RaysidDriver {
                         unit: "cnt",
                     },
                     default_value: SettingValue::Int(20),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "ticks_led",
@@ -1183,6 +1190,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Tick LED Flash",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "led_flash_ms",
@@ -1194,6 +1202,7 @@ impl DeviceDriver for RaysidDriver {
                         unit: "ms",
                     },
                     default_value: SettingValue::Int(20),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "ticks_buzzer",
@@ -1201,6 +1210,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Tick Buzzer Sound",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "tick_sound_type",
@@ -1212,6 +1222,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         TickSoundType::Type3.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 // --- Alarm 1 (CPS) ---
                 SettingDescriptor {
@@ -1220,6 +1231,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Enabled",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm1_cps",
@@ -1231,6 +1243,7 @@ impl DeviceDriver for RaysidDriver {
                         unit: "cps",
                     },
                     default_value: SettingValue::Int(50),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "alarm1_led",
@@ -1238,6 +1251,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Red LED",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(false),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm1_sound",
@@ -1245,6 +1259,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Buzzer Sound",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(false),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm1_vibro",
@@ -1252,6 +1267,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Vibration",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm1_ticks",
@@ -1259,6 +1275,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Alarm Clicks",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(false),
+                    live_apply: true,
                 },
                 // --- Alarm 2 (Dose Rate) ---
                 SettingDescriptor {
@@ -1267,6 +1284,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Enabled",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm2_usv_h",
@@ -1279,6 +1297,7 @@ impl DeviceDriver for RaysidDriver {
                         unit: "µSv/h",
                     },
                     default_value: SettingValue::Float(0.50),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "alarm2_led",
@@ -1286,6 +1305,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Red LED",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm2_sound",
@@ -1293,6 +1313,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Buzzer Sound",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm2_vibro",
@@ -1300,6 +1321,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Vibration",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "alarm2_ticks",
@@ -1307,6 +1329,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Alarm Clicks",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 // --- Hardware & Power ---
                 SettingDescriptor {
@@ -1323,6 +1346,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         BleMode::Medium.as_setting_str().to_string(),
                     ),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "button_single",
@@ -1334,6 +1358,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         ButtonFunction::None.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "button_double",
@@ -1345,6 +1370,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         ButtonFunction::None.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "button_triple",
@@ -1356,6 +1382,7 @@ impl DeviceDriver for RaysidDriver {
                     default_value: SettingValue::Choice(
                         ButtonFunction::None.as_setting_str().to_string(),
                     ),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "reset_dose",
@@ -1363,6 +1390,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Reset Accumulated Dose",
                     kind: SettingKind::Action,
                     default_value: SettingValue::Action,
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "factory_reset_settings",
@@ -1370,6 +1398,7 @@ impl DeviceDriver for RaysidDriver {
                     label: "Factory Reset Settings",
                     kind: SettingKind::Action,
                     default_value: SettingValue::Action,
+                    live_apply: false,
                 },
             ],
         }

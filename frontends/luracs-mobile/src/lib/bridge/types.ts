@@ -545,6 +545,7 @@ export interface DeviceSettingDescriptorDto {
   label: string;
   kind: DeviceSettingKindDto;
   defaultValue: DeviceSettingValueDto;
+  liveApply: boolean;
 }
 
 export interface DeviceSettingFeedbackDto {

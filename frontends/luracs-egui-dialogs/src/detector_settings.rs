@@ -285,13 +285,23 @@ fn render_setting_row(
         (SettingKind::Bool, SettingValue::Bool(flag)) => {
             ui.label(format!("{}:", desc.label));
             let text = if *flag { "Enabled" } else { "Disabled" };
-            if Checkbox::new(Bind::bound(flag))
+            let toggled = Checkbox::new(Bind::bound(flag))
                 .id_salt(("det_setting_bool", device_name, desc.id))
                 .label(text)
                 .show(ui)
                 .value()
-                .is_some()
-            {
+                .is_some();
+            let should_send = if desc.live_apply {
+                ui.label("");
+                toggled
+            } else {
+                Button::new("Set")
+                    .id_salt(("det_setting_set", device_name, desc.id))
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+            };
+            if should_send {
                 let next = *flag;
                 let sent_val = SettingValue::Bool(next);
                 draft.record_pending_write(desc.id, sent_val.clone());
@@ -308,7 +318,6 @@ fn render_setting_row(
                     if next { "On" } else { "Off" }
                 ));
             }
-            ui.label("");
             ui.end_row();
         }
         (
@@ -334,13 +343,13 @@ fn render_setting_row(
             if !unit.is_empty() {
                 nf = nf.suffix(format!(" {unit}"));
             }
-            nf.show(ui);
-            if Button::new("Set")
+            let (_nf_resp, submitted) = nf.show_with_submit(ui);
+            let clicked = Button::new("Set")
                 .id_salt(("det_setting_set", device_name, desc.id))
                 .variant(Variant::SECONDARY)
                 .show(ui)
-                .clicked()
-            {
+                .clicked();
+            if submitted || clicked {
                 let v = *num;
                 let sent_val = SettingValue::Float(v);
                 draft.record_pending_write(desc.id, sent_val.clone());
@@ -374,13 +383,13 @@ fn render_setting_row(
             if !unit.is_empty() {
                 nf = nf.suffix(format!(" {unit}"));
             }
-            nf.show(ui);
-            if Button::new("Set")
+            let (_nf_resp, submitted) = nf.show_with_submit(ui);
+            let clicked = Button::new("Set")
                 .id_salt(("det_setting_set", device_name, desc.id))
                 .variant(Variant::SECONDARY)
                 .show(ui)
-                .clicked()
-            {
+                .clicked();
+            if submitted || clicked {
                 let v = *num;
                 let sent_val = SettingValue::Int(v);
                 draft.record_pending_write(desc.id, sent_val.clone());
@@ -401,19 +410,24 @@ fn render_setting_row(
         }
         (SettingKind::Choice { options }, SettingValue::Choice(selected)) => {
             ui.label(format!("{}:", desc.label));
-            luracs_egui_kit::widgets::CraftSelect::pairs(
+            let select_resp = luracs_egui_kit::widgets::CraftSelect::pairs(
                 ("det_setting_choice", device_name, desc.id),
                 selected,
                 options.iter().map(|opt| (opt.clone(), opt.as_str())),
             )
             .a11y_label(desc.label)
             .show(ui);
-            if Button::new("Set")
-                .id_salt(("det_setting_set", device_name, desc.id))
-                .variant(Variant::SECONDARY)
-                .show(ui)
-                .clicked()
-            {
+            let should_send = if desc.live_apply {
+                ui.label("");
+                select_resp.changed()
+            } else {
+                Button::new("Set")
+                    .id_salt(("det_setting_set", device_name, desc.id))
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+            };
+            if should_send {
                 let chosen = selected.clone();
                 let sent_val = SettingValue::Choice(chosen.clone());
                 draft.record_pending_write(desc.id, sent_val.clone());
@@ -696,6 +710,7 @@ mod tests {
             kind: SettingKind::CalibrationPoly { degree: 2 },
             // Canonical descending order: [a2, a1, a0] = [0.002, 3.1, -5.5]
             default_value: SettingValue::CalibrationPoly(vec![0.002, 3.1, -5.5]),
+            live_apply: false,
         };
         let mut draft = DeviceSettingsDraft::default();
         draft.values.insert(
@@ -776,6 +791,7 @@ mod tests {
             label: "Find Device (Beep / Vibrate)",
             kind: SettingKind::Action,
             default_value: SettingValue::Action,
+            live_apply: false,
         };
         let power_desc = SettingDescriptor {
             id: "power_off",
@@ -783,6 +799,7 @@ mod tests {
             label: "Power Off Detector",
             kind: SettingKind::Action,
             default_value: SettingValue::Action,
+            live_apply: false,
         };
 
         let mut harness = Harness::builder()
@@ -880,6 +897,7 @@ mod tests {
                 unit: "",
             },
             default_value: SettingValue::Int(5),
+            live_apply: false,
         };
         let draft = DeviceSettingsDraft::default();
 
@@ -951,6 +969,7 @@ mod tests {
                     label: "Clicks Enabled",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
                 SettingDescriptor {
                     id: "ticks_led",
@@ -958,6 +977,7 @@ mod tests {
                     label: "Tick LED Flash",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(true),
+                    live_apply: true,
                 },
             ],
         };
@@ -1104,6 +1124,7 @@ mod tests {
                         unit: "us",
                     },
                     default_value: SettingValue::Float(0.98),
+                    live_apply: false,
                 },
                 SettingDescriptor {
                     id: "zdt_enabled",
@@ -1111,6 +1132,7 @@ mod tests {
                     label: "Zero Dead-Time",
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(false),
+                    live_apply: true,
                 },
             ],
         };
@@ -1151,5 +1173,151 @@ mod tests {
             Some(&SettingValue::Bool(false)),
             "rejected write must immediately roll back to last confirmed/default value even when omitted from snapshots"
         );
+    }
+
+    #[test]
+    fn live_apply_choice_hides_set_button_while_non_live_choice_keeps_set_button() {
+        struct State {
+            live_desc: SettingDescriptor,
+            guarded_desc: SettingDescriptor,
+            draft: DeviceSettingsDraft,
+            actions: GuiActionQueue,
+        }
+
+        let live_desc = SettingDescriptor {
+            id: "averaging_level",
+            group: "Acquisition",
+            label: "Sensitivity / Accuracy",
+            kind: SettingKind::Choice {
+                options: vec!["High Sensitivity".into(), "Medium".into()],
+            },
+            default_value: SettingValue::Choice("Medium".into()),
+            live_apply: true,
+        };
+        let guarded_desc = SettingDescriptor {
+            id: "energy_range",
+            group: "Acquisition",
+            label: "Energy Range",
+            kind: SettingKind::Choice {
+                options: vec!["3 MeV".into(), "7 MeV".into()],
+            },
+            default_value: SettingValue::Choice("3 MeV".into()),
+            live_apply: false,
+        };
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(520.0, 220.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Grid::new("choice_live_grid")
+                        .num_columns(3)
+                        .show(ui, |ui| {
+                            render_setting_row(
+                                ui,
+                                "Raysid_09CF",
+                                &st.live_desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                            render_setting_row(
+                                ui,
+                                "Raysid_09CF",
+                                &st.guarded_desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                        });
+                },
+                State {
+                    live_desc,
+                    guarded_desc,
+                    draft: DeviceSettingsDraft::default(),
+                    actions: GuiActionQueue::default(),
+                },
+            );
+
+        harness.run();
+
+        let set_buttons: Vec<_> = harness.query_all_by_label("Set").collect();
+        assert_eq!(
+            set_buttons.len(),
+            1,
+            "only the non-live_apply choice (energy_range) should render a Set button"
+        );
+    }
+
+    #[test]
+    fn numeric_setting_submits_on_enter_key() {
+        struct State {
+            desc: SettingDescriptor,
+            draft: DeviceSettingsDraft,
+            actions: GuiActionQueue,
+        }
+
+        let desc = SettingDescriptor {
+            id: "ticks_scale",
+            group: "Count Clicks",
+            label: "Clicks Divider",
+            kind: SettingKind::Int {
+                min: 1,
+                max: 250,
+                unit: "cnt",
+            },
+            default_value: SettingValue::Int(20),
+            live_apply: false,
+        };
+
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(520.0, 160.0))
+            .build_ui_state(
+                |ui, st: &mut State| {
+                    egui::Grid::new("num_enter_grid")
+                        .num_columns(3)
+                        .show(ui, |ui| {
+                            render_setting_row(
+                                ui,
+                                "Raysid_09CF",
+                                &st.desc,
+                                &mut st.draft,
+                                &mut st.actions,
+                            );
+                        });
+                },
+                State {
+                    desc,
+                    draft: DeviceSettingsDraft::default(),
+                    actions: GuiActionQueue::default(),
+                },
+            );
+
+        harness.run();
+        harness
+            .query_all_by_role(egui::accesskit::Role::SpinButton)
+            .next()
+            .expect("numeric SpinButton")
+            .click();
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+
+        let cmds = harness.state_mut().actions.drain();
+        assert_eq!(
+            cmds.len(),
+            1,
+            "pressing Enter inside a numeric setting field should dispatch SetSetting"
+        );
+        assert!(matches!(
+            &cmds[0],
+            luracs_egui_kit::GuiAction::Command(cmd)
+                if matches!(
+                    cmd.as_ref(),
+                    AppCommand::SendDeviceCommand {
+                        name,
+                        command: DeviceCommand::SetSetting { id, value: SettingValue::Int(20) },
+                    } if name == "Raysid_09CF" && id == "ticks_scale"
+                )
+        ));
     }
 }

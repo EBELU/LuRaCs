@@ -441,6 +441,7 @@ impl DeviceDriver for DigiDartDriver {
                     options: POLARITY_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Positive".to_owned()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "coarse_gain",
@@ -450,6 +451,7 @@ impl DeviceDriver for DigiDartDriver {
                     options: COARSE_GAIN_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("1".to_owned()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "conversion_gain",
@@ -457,6 +459,7 @@ impl DeviceDriver for DigiDartDriver {
                 label: "Conversion Gain (Channels)",
                 kind: SettingKind::Choice { options: conv_opts },
                 default_value: SettingValue::Choice(channels.to_string()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "shaping_risetime_us",
@@ -469,6 +472,7 @@ impl DeviceDriver for DigiDartDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(1.2),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "shaping_flattop_us",
@@ -481,6 +485,7 @@ impl DeviceDriver for DigiDartDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(0.8),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "gate_mode",
@@ -490,6 +495,7 @@ impl DeviceDriver for DigiDartDriver {
                     options: GATE_MODE_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Off".to_owned()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "blr_auto",
@@ -497,6 +503,7 @@ impl DeviceDriver for DigiDartDriver {
                 label: "Auto Baseline Restorer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             },
             // NOTE: `zdt_enabled` (SHOW_ZDT 0x00C0) is read-only on digiDART and intentionally
             // omitted from `settings_schema` so UIs do not render an unwritable toggle.
@@ -506,6 +513,7 @@ impl DeviceDriver for DigiDartDriver {
                 label: "Gain Stabilizer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "zero_stabilizer",
@@ -513,6 +521,7 @@ impl DeviceDriver for DigiDartDriver {
                 label: "Zero Stabilizer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "live_preset",
@@ -525,6 +534,7 @@ impl DeviceDriver for DigiDartDriver {
                     unit: "s",
                 },
                 default_value: SettingValue::Float(0.0),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "real_preset",
@@ -537,6 +547,7 @@ impl DeviceDriver for DigiDartDriver {
                     unit: "s",
                 },
                 default_value: SettingValue::Float(0.0),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "auto_pz",
@@ -544,6 +555,7 @@ impl DeviceDriver for DigiDartDriver {
                 label: "Start Auto Pole-Zero",
                 kind: SettingKind::Action,
                 default_value: SettingValue::Action,
+                live_apply: false,
             },
         ]);
 
@@ -554,6 +566,7 @@ impl DeviceDriver for DigiDartDriver {
                 label: "Pile-Up Rejection",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(true),
+                live_apply: true,
             });
         }
 

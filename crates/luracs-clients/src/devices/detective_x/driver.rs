@@ -643,6 +643,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: POLARITY_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Positive".to_owned()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "coarse_gain",
@@ -652,6 +653,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: COARSE_GAIN_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("1".to_owned()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "conversion_gain",
@@ -661,6 +663,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: CONV_GAIN_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice(channels.to_string()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "shaping_risetime_us",
@@ -673,6 +676,7 @@ impl DeviceDriver for DetectiveXDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(1.2),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "shaping_flattop_us",
@@ -685,6 +689,7 @@ impl DeviceDriver for DetectiveXDriver {
                     unit: "us",
                 },
                 default_value: SettingValue::Float(0.8),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "gate_mode",
@@ -694,6 +699,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: GATE_MODE_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Off".to_owned()),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "cooler_setpoint_k",
@@ -705,6 +711,7 @@ impl DeviceDriver for DetectiveXDriver {
                     unit: "K",
                 },
                 default_value: SettingValue::Int(95),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "headphone_volume",
@@ -714,6 +721,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: AUDIO_VOLUME_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Medium".to_owned()),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "speaker_volume",
@@ -723,6 +731,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: AUDIO_VOLUME_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Medium".to_owned()),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "clicker_sensitivity",
@@ -732,6 +741,7 @@ impl DeviceDriver for DetectiveXDriver {
                     options: CLICKER_SENS_OPTIONS.iter().map(|&s| s.to_owned()).collect(),
                 },
                 default_value: SettingValue::Choice("Medium".to_owned()),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "gain_stabilizer",
@@ -739,6 +749,7 @@ impl DeviceDriver for DetectiveXDriver {
                 label: "Gain Stabilizer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "zero_stabilizer",
@@ -746,6 +757,7 @@ impl DeviceDriver for DetectiveXDriver {
                 label: "Zero Stabilizer",
                 kind: SettingKind::Bool,
                 default_value: SettingValue::Bool(false),
+                live_apply: true,
             },
             SettingDescriptor {
                 id: "live_preset",
@@ -758,6 +770,7 @@ impl DeviceDriver for DetectiveXDriver {
                     unit: "s",
                 },
                 default_value: SettingValue::Float(0.0),
+                live_apply: false,
             },
             SettingDescriptor {
                 id: "real_preset",
@@ -770,6 +783,7 @@ impl DeviceDriver for DetectiveXDriver {
                     unit: "s",
                 },
                 default_value: SettingValue::Float(0.0),
+                live_apply: false,
             },
         ]);
 

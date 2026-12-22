@@ -304,7 +304,7 @@
                       <span>{applyingId === desc.id ? 'Sending…' : 'Trigger'}</span>
                     </button>
                   {/if}
-                {:else}
+                {:else if !desc.liveApply}
                   <button
                     type="button"
                     disabled={applyingId === desc.id}
@@ -324,11 +324,16 @@
                   <input
                     type="checkbox"
                     checked={current.value}
+                    disabled={applyingId === desc.id}
                     onchange={(e) => {
-                      markDraftEdited(desc.id, {
+                      const nextVal: DeviceSettingValueDto = {
                         type: 'bool',
                         value: (e.currentTarget as HTMLInputElement).checked,
-                      });
+                      };
+                      markDraftEdited(desc.id, nextVal);
+                      if (desc.liveApply) {
+                        void applySetting(desc.id, nextVal);
+                      }
                     }}
                     class="h-4 w-4 accent-[var(--accent)]"
                   />
@@ -361,8 +366,13 @@
                   {#each desc.kind.options as opt (opt)}
                     <button
                       type="button"
+                      disabled={applyingId === desc.id}
                       onclick={() => {
-                        markDraftEdited(desc.id, { type: 'choice', value: opt });
+                        const nextVal: DeviceSettingValueDto = { type: 'choice', value: opt };
+                        markDraftEdited(desc.id, nextVal);
+                        if (desc.liveApply) {
+                          void applySetting(desc.id, nextVal);
+                        }
                       }}
                       class="min-h-[32px] rounded-lg border px-2.5 text-xs font-medium {current.value === opt
                         ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'

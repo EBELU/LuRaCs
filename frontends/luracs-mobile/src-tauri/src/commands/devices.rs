@@ -557,6 +557,7 @@ fn read_device_settings_snapshot(
                     SettingKind::Action => DeviceSettingKindDto::Action,
                 },
                 default_value: map_setting_value_to_dto(&d.default_value),
+                live_apply: d.live_apply,
             })
             .collect();
         let values = raw_values
