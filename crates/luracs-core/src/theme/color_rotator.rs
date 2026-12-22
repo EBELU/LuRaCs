@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "palette API used by tests and staged widgets")]
-
 //! Rotating color palettes and HSV hue shifting for spectrum and plot series.
 //!
 //! Provides built-in [`ColorScheme`] palettes (`Matplotlib`, `LibreOffice`, and

@@ -14,11 +14,6 @@
 //! All `D × D` Fisher normal equations and per-channel basis terms are evaluated
 //! in registers / fixed stack arrays without intermediate `Vec` scratch buffers.
 
-#![expect(
-    clippy::suboptimal_flops,
-    reason = "tight inner Jacobian/Fisher accumulation loops avoid scalar libm::fma overhead"
-)]
-
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DoubleFit {
     pub b0: f64,

@@ -9,9 +9,6 @@
 //! - `1920×1080` (large main window)
 //! - `font_size = 24.0` (large-font accessibility scaling)
 
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

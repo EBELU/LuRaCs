@@ -36,10 +36,6 @@
 //! # Ok::<(), String>(())
 //! ```
 
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-#![allow(missing_debug_implementations)]
-
 pub mod script_engine;
 
 pub use script_engine::{CompletionSnapshot, ScriptContext, ScriptEngine, ScriptOutput};

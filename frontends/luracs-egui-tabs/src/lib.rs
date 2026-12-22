@@ -1,16 +1,6 @@
 //! Dockable bottom-panel tabs (console, detectors, isotopics, real-time values,
 //! ROIs, spectrum metadata, and system log).
 
-#![allow(ambiguous_glob_reexports)]
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::len_without_is_empty)]
-#![allow(clippy::multiple_crate_versions)]
-#![allow(clippy::struct_excessive_bools)]
-#![allow(clippy::too_long_first_doc_paragraph)]
-#![allow(clippy::too_many_lines)]
-#![allow(dead_code, reason = "egui tab API used by workbench and tests")]
-#![allow(missing_debug_implementations)]
-
 extern crate craft_ui_contract as craft_ui;
 
 mod console;

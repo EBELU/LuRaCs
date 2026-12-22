@@ -29,11 +29,6 @@
 //! assert_eq!(dev.info().channels, 1024);
 //! ```
 
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-#![allow(missing_debug_implementations)]
-#![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
-
 mod device_wrapper_base;
 pub mod devices;
 pub mod driver;

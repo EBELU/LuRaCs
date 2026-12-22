@@ -36,14 +36,6 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-#![allow(ambiguous_glob_reexports)]
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-#![allow(clippy::too_long_first_doc_paragraph)]
-#![allow(dead_code, reason = "numerics API used by tests and staged UI")]
-#![allow(missing_debug_implementations)]
-#![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
-
 pub mod baseline;
 pub mod bkg_compare;
 pub mod calibration;

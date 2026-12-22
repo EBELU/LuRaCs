@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "core manager API used by tests and staged UI")]
-
 //! Headless application core, event/command dispatcher, and domain managers.
 //!
 //! Coordinates [`AppCore`], [`EventDispatcher`], [`RunManager`], [`SpectrumManager`],

@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 mod bundled {
-    #![allow(missing_docs)]
     include!(concat!(env!("OUT_DIR"), "/bundled_resources.rs"));
 }
 

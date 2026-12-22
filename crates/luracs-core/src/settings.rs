@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "settings API used by tests and staged UI")]
-
 //! Application-wide settings, per-user directory layout, and `config.toml` persistence
 //! via [`craft_settings::SettingsStore`].
 //!

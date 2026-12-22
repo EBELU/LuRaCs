@@ -4,11 +4,6 @@
 //! noise hallucinations, SNIP/smoothing artifacts, hardcoded channel-count priors, or
 //! overly aggressive sub-Sparrow splitting.
 
-#![expect(
-    clippy::suboptimal_flops,
-    reason = "synthetic spectrum generators prioritize readability over fused multiply-add"
-)]
-
 use luracs_numerics::{PeakFinderConfig, find_peaks_with_config};
 
 /// Deterministic `SplitMix64` PRNG so Monte Carlo integrity checks are 100% reproducible.

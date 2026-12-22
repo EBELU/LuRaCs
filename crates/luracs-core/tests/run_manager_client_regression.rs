@@ -1,6 +1,3 @@
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-
 //! Cross-crate integration regression suite for `RunManager` + `luracs-clients`.
 //!
 //! Pins:

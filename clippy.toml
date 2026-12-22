@@ -1,0 +1,19 @@
+# Workspace-wide Clippy configuration for LuRaCs.
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+doc-valid-idents = [
+    "LuRaCs",
+    "RadiaCode",
+    "RaySID",
+    "digiBASE",
+    "digiDART",
+    "DetectiveX",
+    "GeoJSON",
+    "SQLite",
+    "NaI",
+    "LaBr3",
+    "HPGe",
+    "CsI",
+    "CeBr3",
+    "..",
+]

@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "spectrogram API used by tests and staged UI")]
-
 //! Rolling on-disk spectrogram logger backed by per-session SQLite databases.
 //!
 //! Persists compressed differential spectra, summary statistics, and optional

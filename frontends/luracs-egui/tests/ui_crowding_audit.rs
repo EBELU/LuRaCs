@@ -11,9 +11,6 @@
 //! Run with:
 //! `cargo test -p luracs-egui --test ui_crowding_audit -- --nocapture`
 
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

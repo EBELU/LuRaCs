@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "logging API used by tests")]
-
 //! Process-wide `tracing` subscriber setup and bounded in-memory [`LogBuffer`].
 //!
 //! Installs console, optional temp-file, and ring-buffer layers; `RUST_LOG`

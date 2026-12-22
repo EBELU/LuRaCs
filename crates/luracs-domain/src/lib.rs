@@ -46,12 +46,6 @@
 //! assert_eq!(spec.get_foreground(false, true).unwrap()[1], 2.0);
 //! ```
 
-#![allow(clippy::cargo_common_metadata)]
-#![allow(clippy::multiple_crate_versions)]
-#![allow(dead_code, reason = "container API used by tests and staged UI")]
-#![allow(missing_debug_implementations)]
-#![expect(clippy::mod_module_files, reason = "self-imposed: allow mod files")]
-
 mod color;
 mod converters;
 pub mod datetime;
