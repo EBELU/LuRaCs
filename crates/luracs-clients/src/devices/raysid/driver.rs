@@ -1342,48 +1342,8 @@ fn process_rx_buffer_filtered(
         buf.drain(..drop_count);
     }
 
-    'extract: loop {
-        let mut pos = 0_usize;
-        while pos < buf.len() {
-            let first = buf.get(pos).copied().unwrap_or(0);
-            let pkt_len = if first == 0 { 256 } else { usize::from(first) };
-
-            if pkt_len >= 4
-                && let Some(end) = pos.checked_add(pkt_len)
-                && end <= buf.len()
-            {
-                let delimiter_ok = if pos > 0 && *delimiter_hits >= 2 && end < buf.len() {
-                    buf.get(end).copied() == Some(protocol::PACKET_DELIMITER)
-                } else {
-                    true
-                };
-
-                if let Some(candidate) = buf.get(pos..end)
-                    && let Some(opcode) = candidate.get(1).copied()
-                    && delimiter_ok
-                    && protocol::is_known_rx_packet_type(opcode)
-                    && protocol::verify_packet_checksum(candidate)
-                {
-                    let packet = candidate.to_vec();
-                    if let Some(prev_idx) = pos.checked_sub(1)
-                        && buf.get(prev_idx).copied() == Some(protocol::PACKET_DELIMITER)
-                    {
-                        *delimiter_hits = delimiter_hits.saturating_add(1);
-                    }
-                    let mut drain_end = end;
-                    if *delimiter_hits >= 2
-                        && buf.get(drain_end).copied() == Some(protocol::PACKET_DELIMITER)
-                    {
-                        drain_end = drain_end.saturating_add(1);
-                    }
-                    buf.drain(..drain_end);
-                    dispatch_valid_packet(&packet, ctx);
-                    continue 'extract;
-                }
-            }
-            pos = pos.saturating_add(1);
-        }
-        break 'extract;
+    while let Some(packet) = take_next_packet(buf, delimiter_hits) {
+        dispatch_valid_packet(&packet, ctx);
     }
 }
 
@@ -1730,4 +1690,54 @@ async fn send_tx2_paced(
     drop(last_tx);
     res?;
     Ok(())
+}
+
+fn take_next_packet(buf: &mut Vec<u8>, delimiter_hits: &mut u8) -> Option<Vec<u8>> {
+    for pos in 0..buf.len() {
+        if let Some((packet, drain_end)) = try_extract_packet_at(buf, pos, delimiter_hits) {
+            buf.drain(..drain_end);
+            return Some(packet);
+        }
+    }
+    None
+}
+
+fn try_extract_packet_at(
+    buf: &[u8],
+    pos: usize,
+    delimiter_hits: &mut u8,
+) -> Option<(Vec<u8>, usize)> {
+    let first = buf.get(pos).copied().unwrap_or(0);
+    let pkt_len = if first == 0 { 256 } else { usize::from(first) };
+    if pkt_len < 4 {
+        return None;
+    }
+    let end = pos.checked_add(pkt_len)?;
+    if end > buf.len() {
+        return None;
+    }
+    if pos > 0
+        && *delimiter_hits >= 2
+        && end < buf.len()
+        && buf.get(end).copied() != Some(protocol::PACKET_DELIMITER)
+    {
+        return None;
+    }
+    let candidate = buf.get(pos..end)?;
+    let opcode = candidate.get(1).copied()?;
+    if !protocol::is_known_rx_packet_type(opcode) || !protocol::verify_packet_checksum(candidate) {
+        return None;
+    }
+
+    let packet = candidate.to_vec();
+    if let Some(prev_idx) = pos.checked_sub(1)
+        && buf.get(prev_idx).copied() == Some(protocol::PACKET_DELIMITER)
+    {
+        *delimiter_hits = delimiter_hits.saturating_add(1);
+    }
+    let mut drain_end = end;
+    if *delimiter_hits >= 2 && buf.get(drain_end).copied() == Some(protocol::PACKET_DELIMITER) {
+        drain_end = drain_end.saturating_add(1);
+    }
+    Some((packet, drain_end))
 }

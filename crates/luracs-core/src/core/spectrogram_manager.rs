@@ -133,6 +133,26 @@ impl SpectrogramManager {
         self.events.push_back(ev);
     }
 
+    fn for_each_matching_spectrogram_mut(
+        &mut self,
+        connection_key: &str,
+        mut action: impl FnMut(&str, &mut Spectrogram),
+    ) {
+        self.for_each_spectrogram_mut(|db_name, sp| {
+            if sp.connection_key() == connection_key {
+                action(db_name, sp);
+            }
+        });
+    }
+
+    fn for_each_spectrogram_mut(&mut self, mut action: impl FnMut(&str, &mut Spectrogram)) {
+        for db_name in self.sorted_spectrogram_names() {
+            if let Some(sp) = self.spectrograms.get_mut(&db_name) {
+                action(&db_name, sp);
+            }
+        }
+    }
+
     /// Returns the spectrogram ROI registered under `tag`, if present.
     #[must_use]
     pub fn get_roi(&self, tag: &str) -> Option<&SpectrogramRoi> {
@@ -308,49 +328,26 @@ impl SpectrogramManager {
 
     /// Routes live detector and GPS [`AppEvent`]s to matching open spectrograms.
     pub fn handle_event(&mut self, event: &AppEvent) {
-        let mut db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
-        db_names.sort();
         match event {
             AppEvent::Run(RunManagerEvent::GpsUpdated(data)) => {
-                for db_name in db_names {
-                    if let Some(sp) = self.spectrograms.get_mut(&db_name) {
-                        sp.receive_gps(data);
-                    }
-                }
+                self.for_each_spectrogram_mut(|_, sp| sp.receive_gps(data));
             }
             AppEvent::Run(RunManagerEvent::DeviceGpsUpdated { name, data }) => {
-                for db_name in db_names {
-                    if let Some(sp) = self.spectrograms.get_mut(&db_name)
-                        && sp.connection_key() == name
-                    {
-                        sp.receive_gps(data);
-                    }
-                }
+                self.for_each_matching_spectrogram_mut(name, |_, sp| sp.receive_gps(data));
             }
             AppEvent::Run(RunManagerEvent::RealTimeUpdated { name, data }) => {
-                for db_name in db_names {
-                    if let Some(sp) = self.spectrograms.get_mut(&db_name)
-                        && sp.connection_key() == name
-                    {
-                        sp.receive_current(name, data);
-                    }
-                }
+                self.for_each_matching_spectrogram_mut(name, |_, sp| {
+                    sp.receive_current(name, data);
+                });
             }
             AppEvent::Run(RunManagerEvent::StatusUpdated { name, data }) => {
-                for db_name in db_names {
-                    if let Some(sp) = self.spectrograms.get_mut(&db_name)
-                        && sp.connection_key() == name
-                    {
-                        sp.receive_status(name, data);
-                    }
-                }
+                self.for_each_matching_spectrogram_mut(name, |_, sp| {
+                    sp.receive_status(name, data);
+                });
             }
             AppEvent::Run(RunManagerEvent::SpectrumUpdated { name, data }) => {
-                for db_name in db_names {
-                    if let Some(sp) = self.spectrograms.get_mut(&db_name)
-                        && sp.connection_key() == name
-                        && let Err(err) = sp.receive_spectrum(name, data)
-                    {
+                self.for_each_matching_spectrogram_mut(name, |db_name, sp| {
+                    if let Err(err) = sp.receive_spectrum(name, data) {
                         tracing::warn!(
                             spectrogram = %db_name,
                             device = %name,
@@ -358,7 +355,7 @@ impl SpectrogramManager {
                             "Spectrogram receive_spectrum failed"
                         );
                     }
-                }
+                });
             }
             AppEvent::Run(
                 RunManagerEvent::RealTimeBuffersUpdated { .. }
@@ -555,24 +552,12 @@ impl SpectrogramManager {
 
     /// Requests a fresh snapshot from every open spectrogram so ROI counts and map buffers refresh.
     pub fn request_data_all(&mut self) {
-        let mut db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
-        db_names.sort();
-        for db_name in db_names {
-            if let Some(sp) = self.spectrograms.get_mut(&db_name) {
-                sp.request_data();
-            }
-        }
+        self.for_each_spectrogram_mut(|_, sp| sp.request_data());
     }
 
     /// Resizes the rolling view buffers of all open spectrograms to `new_len` rows.
     pub fn resize_spectrogram_deque(&mut self, new_len: usize) {
-        let mut db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
-        db_names.sort();
-        for db_name in db_names {
-            if let Some(sp) = self.spectrograms.get_mut(&db_name) {
-                sp.resize_deque(new_len);
-            }
-        }
+        self.for_each_spectrogram_mut(|_, sp| sp.resize_deque(new_len));
         self.emit(SpectrogramManagerEvent::DequeResized);
     }
 
@@ -598,6 +583,12 @@ impl SpectrogramManager {
             sp.set_paused(paused);
             sp.request_data();
         }
+    }
+
+    fn sorted_spectrogram_names(&self) -> Vec<String> {
+        let mut db_names: Vec<String> = self.spectrograms.keys().cloned().collect();
+        db_names.sort();
+        db_names
     }
 
     /// Removes `name` from `spectrogram_registry` and drops its cached energy axis.

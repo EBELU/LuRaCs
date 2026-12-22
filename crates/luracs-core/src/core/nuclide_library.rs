@@ -128,6 +128,63 @@ impl NuclideLibrary {
         self.insert_internal(nuclide)
     }
 
+    fn collect_embedded_window_emissions(
+        &self,
+        center_kev: f64,
+        half_width_kev: f64,
+        min_intensity_pct: Option<f64>,
+        photons_only: bool,
+        out: &mut Vec<(NuclideId, DataSource, EmissionSummary)>,
+    ) {
+        let Some(db) = self.db else {
+            return;
+        };
+        let filter = EmissionFilter {
+            min_intensity_pct,
+            kinds: photons_only.then_some(EmissionKind::PHOTONS),
+        };
+        for hit in db.emissions_in_window(center_kev, half_width_kev, filter) {
+            if self.overrides.contains_key(&hit.nuclide) {
+                continue;
+            }
+            out.push((
+                hit.nuclide,
+                hit.source,
+                EmissionSummary {
+                    energy_kev: hit.emission.energy_kev,
+                    intensity_pct: hit.emission.intensity_pct,
+                    kind: Some(hit.emission.kind),
+                },
+            ));
+        }
+    }
+
+    fn collect_override_window_emissions(
+        &self,
+        center_kev: f64,
+        half_width_kev: f64,
+        min_intensity_pct: Option<f64>,
+        photons_only: bool,
+        out: &mut Vec<(NuclideId, DataSource, EmissionSummary)>,
+    ) {
+        for id in self.sorted_override_ids() {
+            let Some(custom) = self.overrides.get(&id) else {
+                continue;
+            };
+            for em in custom_emission_summaries(custom) {
+                if emission_matches_window(
+                    em,
+                    center_kev,
+                    half_width_kev,
+                    min_intensity_pct,
+                    photons_only,
+                ) {
+                    out.push((id, DataSource::Ensdf, em));
+                }
+            }
+        }
+    }
+
     /// Resolves a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
     #[must_use]
     pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
@@ -168,48 +225,20 @@ impl NuclideLibrary {
     ) -> Vec<(NuclideId, DataSource, EmissionSummary)> {
         let hw = half_width_kev.abs();
         let mut out = Vec::new();
-        if let Some(db) = self.db {
-            let filter = EmissionFilter {
-                min_intensity_pct,
-                kinds: photons_only.then_some(EmissionKind::PHOTONS),
-            };
-            for hit in db.emissions_in_window(center_kev, hw, filter) {
-                if self.overrides.contains_key(&hit.nuclide) {
-                    continue;
-                }
-                out.push((
-                    hit.nuclide,
-                    hit.source,
-                    EmissionSummary {
-                        energy_kev: hit.emission.energy_kev,
-                        intensity_pct: hit.emission.intensity_pct,
-                        kind: Some(hit.emission.kind),
-                    },
-                ));
-            }
-        }
-        let mut override_ids: Vec<NuclideId> = self.overrides.keys().copied().collect();
-        override_ids.sort_by_key(|id| id.to_name());
-        for id in override_ids {
-            if let Some(custom) = self.overrides.get(&id) {
-                for em in custom_emission_summaries(custom) {
-                    if !em.energy_kev.value.is_finite()
-                        || (em.energy_kev.value - center_kev).abs() > hw
-                    {
-                        continue;
-                    }
-                    if photons_only && !em.is_photon() {
-                        continue;
-                    }
-                    if let Some(min_i) = min_intensity_pct
-                        && em.intensity_pct.value < min_i
-                    {
-                        continue;
-                    }
-                    out.push((id, DataSource::Ensdf, em));
-                }
-            }
-        }
+        self.collect_embedded_window_emissions(
+            center_kev,
+            hw,
+            min_intensity_pct,
+            photons_only,
+            &mut out,
+        );
+        self.collect_override_window_emissions(
+            center_kev,
+            hw,
+            min_intensity_pct,
+            photons_only,
+            &mut out,
+        );
         out
     }
 
@@ -302,6 +331,40 @@ impl NuclideLibrary {
         Ok(lib)
     }
 
+    fn match_embedded_candidates(
+        &self,
+        energy: f64,
+        opts: MatchOptions,
+        best: &mut Option<(f64, NuclideId, EmissionSummary)>,
+    ) {
+        let Some(db) = self.db else {
+            return;
+        };
+        let filter = EmissionFilter {
+            min_intensity_pct: opts
+                .filter_by_intensity_percent
+                .is_finite()
+                .then_some(opts.filter_by_intensity_percent),
+            kinds: opts.photons_only.then_some(EmissionKind::PHOTONS),
+        };
+        for hit in db.emissions_in_window(energy, opts.window, filter) {
+            if self.overrides.contains_key(&hit.nuclide) {
+                continue;
+            }
+            consider_match_candidate(
+                hit.nuclide,
+                EmissionSummary {
+                    energy_kev: hit.emission.energy_kev,
+                    intensity_pct: hit.emission.intensity_pct,
+                    kind: Some(hit.emission.kind),
+                },
+                energy,
+                opts,
+                best,
+            );
+        }
+    }
+
     /// Returns the best matching emission within the default search window of `energy` (`keV`).
     ///
     /// A match within `isclose` tolerance of `511.0 keV` is normalized to
@@ -316,60 +379,11 @@ impl NuclideLibrary {
     pub fn match_energy_with(&self, energy: f64, opts: MatchOptions) -> Option<Emission> {
         let mut best: Option<(f64, NuclideId, EmissionSummary)> = None;
 
-        let mut consider = |parent: NuclideId, em: EmissionSummary| {
-            if !is_eligible(em, energy, opts) {
-                return;
-            }
-            let Some(score) = match_score(em, energy, opts.weight_by_intensity) else {
-                return;
-            };
-            if best.is_none_or(|(best_score, _, _)| score < best_score) {
-                best = Some((score, parent, em));
-            }
-        };
-
         if !opts.match_only_shown || self.selected.is_empty() {
-            if let Some(db) = self.db {
-                let filter = EmissionFilter {
-                    min_intensity_pct: opts
-                        .filter_by_intensity_percent
-                        .is_finite()
-                        .then_some(opts.filter_by_intensity_percent),
-                    kinds: opts.photons_only.then_some(EmissionKind::PHOTONS),
-                };
-                for hit in db.emissions_in_window(energy, opts.window, filter) {
-                    if self.overrides.contains_key(&hit.nuclide) {
-                        continue;
-                    }
-                    consider(
-                        hit.nuclide,
-                        EmissionSummary {
-                            energy_kev: hit.emission.energy_kev,
-                            intensity_pct: hit.emission.intensity_pct,
-                            kind: Some(hit.emission.kind),
-                        },
-                    );
-                }
-            }
-            let mut override_ids: Vec<NuclideId> = self.overrides.keys().copied().collect();
-            override_ids.sort_by_key(|id| id.to_name());
-            for id in override_ids {
-                if let Some(custom) = self.overrides.get(&id) {
-                    for em in custom_emission_summaries(custom) {
-                        consider(id, em);
-                    }
-                }
-            }
+            self.match_embedded_candidates(energy, opts, &mut best);
+            self.match_override_candidates(energy, opts, &mut best);
         } else {
-            let mut selected_ids: Vec<NuclideId> = self.selected.iter().copied().collect();
-            selected_ids.sort_by_key(|id| id.to_name());
-            for id in selected_ids {
-                if let Some(view) = self.get_nuclide(id) {
-                    for em in view.emissions() {
-                        consider(id, em);
-                    }
-                }
-            }
+            self.match_selected_candidates(energy, opts, &mut best);
         }
 
         let (_, parent, closest) = best?;
@@ -378,6 +392,22 @@ impl NuclideLibrary {
             return Some(Emission::annihilation());
         }
         Some(closest.to_emission(parent))
+    }
+
+    fn match_override_candidates(
+        &self,
+        energy: f64,
+        opts: MatchOptions,
+        best: &mut Option<(f64, NuclideId, EmissionSummary)>,
+    ) {
+        for id in self.sorted_override_ids() {
+            let Some(custom) = self.overrides.get(&id) else {
+                continue;
+            };
+            for em in custom_emission_summaries(custom) {
+                consider_match_candidate(id, em, energy, opts, best);
+            }
+        }
     }
 
     /// Matches a group of fitted ROIs to the most common emission across their peak centroids
@@ -416,6 +446,24 @@ impl NuclideLibrary {
             .map(|(emission, _, _)| emission)
     }
 
+    fn match_selected_candidates(
+        &self,
+        energy: f64,
+        opts: MatchOptions,
+        best: &mut Option<(f64, NuclideId, EmissionSummary)>,
+    ) {
+        let mut selected_ids: Vec<NuclideId> = self.selected.iter().copied().collect();
+        selected_ids.sort_by_key(|id| id.to_name());
+        for id in selected_ids {
+            let Some(view) = self.get_nuclide(id) else {
+                continue;
+            };
+            for em in view.emissions() {
+                consider_match_candidate(id, em, energy, opts, best);
+            }
+        }
+    }
+
     /// Returns the set of nuclides currently toggled visible for plot overlays.
     #[must_use]
     pub const fn selected(&self) -> &HashSet<NuclideId> {
@@ -443,9 +491,7 @@ impl NuclideLibrary {
                 }
             }
         }
-        let mut override_ids: Vec<NuclideId> = self.overrides.keys().copied().collect();
-        override_ids.sort_by_key(|id| id.to_name());
-        for id in override_ids {
+        for id in self.sorted_override_ids() {
             if let Some(custom) = self.overrides.get(&id)
                 && (!require_photon_emissions || custom.emissions.iter().any(Emission::is_photon))
             {
@@ -464,6 +510,12 @@ impl NuclideLibrary {
             .into_iter()
             .map(NuclideId::to_name)
             .collect()
+    }
+
+    fn sorted_override_ids(&self) -> Vec<NuclideId> {
+        let mut override_ids: Vec<NuclideId> = self.overrides.keys().copied().collect();
+        override_ids.sort_by_key(|id| id.to_name());
+        override_ids
     }
 
     /// Adds or removes `nuclide` from the visible overlay set and emits
@@ -489,6 +541,24 @@ impl Default for NuclideLibrary {
     }
 }
 
+fn consider_match_candidate(
+    parent: NuclideId,
+    em: EmissionSummary,
+    energy: f64,
+    opts: MatchOptions,
+    best: &mut Option<(f64, NuclideId, EmissionSummary)>,
+) {
+    if !is_eligible(em, energy, opts) {
+        return;
+    }
+    let Some(score) = match_score(em, energy, opts.weight_by_intensity) else {
+        return;
+    };
+    if best.is_none_or(|(best_score, _, _)| score < best_score) {
+        *best = Some((score, parent, em));
+    }
+}
+
 fn custom_emission_summaries(custom: &CustomNuclide) -> impl Iterator<Item = EmissionSummary> + '_ {
     custom.emissions.iter().filter_map(|em| {
         let energy_qty = em.energy_kev.as_ref()?;
@@ -501,6 +571,24 @@ fn custom_emission_summaries(custom: &CustomNuclide) -> impl Iterator<Item = Emi
             kind: em.r#type,
         })
     })
+}
+
+fn emission_matches_window(
+    em: EmissionSummary,
+    center_kev: f64,
+    half_width_kev: f64,
+    min_intensity_pct: Option<f64>,
+    photons_only: bool,
+) -> bool {
+    if !em.energy_kev.value.is_finite()
+        || (em.energy_kev.value - center_kev).abs() > half_width_kev
+    {
+        return false;
+    }
+    if photons_only && !em.is_photon() {
+        return false;
+    }
+    min_intensity_pct.is_none_or(|min_i| em.intensity_pct.value >= min_i)
 }
 
 fn is_eligible(emission: EmissionSummary, energy: f64, opts: MatchOptions) -> bool {
