@@ -74,8 +74,8 @@ impl LiveDetectiveHttpTransport {
         drop(guard);
         self.inner.set_spectrum(
             counts,
-            format!("PT{live_s:.1}S"),
-            format!("PT{:.1}S", live_s * 1.02_f64),
+            format!("PT{live_s:.2}S"),
+            format!("PT{:.2}S", live_s * 1.02_f64),
         );
     }
 }
@@ -107,13 +107,24 @@ impl LiveDetectiveUsbTransport {
     pub(super) fn new(variant: DetectiveUsbVariant, serial: &str, cfg: SamplerConfig) -> Self {
         let mut inner = DetectiveMockUsbTransport::new(variant).with_serial(serial);
         let sampler = NuclideSampler::new(cfg);
+        inner.set_running(true);
         inner.set_pha_view0(sampler.counts());
-        Self { inner, sampler }
+        let mut wrapper = Self { inner, sampler };
+        wrapper.sync_timers();
+        wrapper
     }
 
     fn refresh_channels(&mut self) {
         self.sampler.sample_elapsed();
         self.inner.set_pha_view0(self.sampler.counts());
+        self.sync_timers();
+    }
+
+    fn sync_timers(&mut self) {
+        let live_s = self.sampler.live_time_secs();
+        let live_ticks = f64_to_u32_clamped(live_s * 50.0_f64).max(1);
+        let real_ticks = f64_to_u32_clamped(live_s * 51.0_f64).max(live_ticks);
+        self.inner.set_timers_ticks(live_ticks, real_ticks);
     }
 }
 
@@ -123,6 +134,8 @@ impl DetectiveUsbTransport for LiveDetectiveUsbTransport {
         tx: &'fut [u8],
         expected_rx_len: usize,
     ) -> DetectiveBoxFuture<'fut, Result<Vec<u8>, DetectiveXError>> {
+        self.sampler.sample_elapsed();
+        self.sync_timers();
         self.inner.fs_dialog(tx, expected_rx_len)
     }
 
@@ -162,12 +175,15 @@ impl LiveDigiBaseEthernetTransport {
     pub(super) fn new(cfg: SamplerConfig) -> Self {
         let mut inner = MockEthernetTransport::new();
         let sampler = NuclideSampler::new(cfg);
+        inner.set_reg_u16(0x3002, 0x0001);
         for (ch, &cnt) in sampler.counts().iter().enumerate() {
             if cnt > 0 {
                 inner.set_pha_channel(ch, cnt);
             }
         }
-        Self { inner, sampler }
+        let mut wrapper = Self { inner, sampler };
+        wrapper.sync_timers();
+        wrapper
     }
 
     fn refresh_channels(&mut self) {
@@ -177,6 +193,15 @@ impl LiveDigiBaseEthernetTransport {
                 self.inner.set_pha_channel(ch, cnt);
             }
         }
+        self.sync_timers();
+    }
+
+    fn sync_timers(&mut self) {
+        let live_s = self.sampler.live_time_secs();
+        let live_10ms = f64_to_u32_clamped(live_s * 100.0_f64).max(1);
+        let real_10ms = f64_to_u32_clamped(live_s * 102.0_f64).max(live_10ms);
+        self.inner.set_reg_u32(0x3218, live_10ms);
+        self.inner.set_reg_u32(0x321C, real_10ms);
     }
 }
 
@@ -191,6 +216,9 @@ impl DigiBaseEthernetTransport for LiveDigiBaseEthernetTransport {
     ) -> DigiBaseBoxFuture<'fut, Result<Vec<u8>, DigiBaseError>> {
         if expected_rx_len >= 64 {
             self.refresh_channels();
+        } else if cmd_id == 0x0093 {
+            self.sampler.sample_elapsed();
+            self.sync_timers();
         }
         self.inner
             .mm_cmd(cmd_id, payload, expected_rx_len, retry, timeout_override)
@@ -210,7 +238,9 @@ impl LiveDigiBaseUsbTransport {
                 inner.set_pha_channel(ch, cnt);
             }
         }
-        Self { inner, sampler }
+        let mut wrapper = Self { inner, sampler };
+        wrapper.sync_timers();
+        wrapper
     }
 
     fn refresh_channels(&mut self) {
@@ -219,6 +249,26 @@ impl LiveDigiBaseUsbTransport {
             if cnt > 0 {
                 self.inner.set_pha_channel(ch, cnt);
             }
+        }
+        self.sync_timers();
+    }
+
+    fn sync_timers(&mut self) {
+        let live_s = self.sampler.live_time_secs();
+        let live_20ms = f64_to_u32_clamped(live_s * 50.0_f64).max(1);
+        let real_20ms = f64_to_u32_clamped(live_s * 51.0_f64).max(live_20ms);
+        let hw = self.inner.hardware_state_mut();
+        if let Some(ctrl) = hw.first_mut() {
+            *ctrl |= 0x01;
+        }
+        if let Some(status) = hw.get_mut(1) {
+            *status |= 0x01;
+        }
+        if let Some(slot) = hw.get_mut(28..32) {
+            slot.copy_from_slice(&live_20ms.to_le_bytes());
+        }
+        if let Some(slot) = hw.get_mut(36..40) {
+            slot.copy_from_slice(&real_20ms.to_le_bytes());
         }
     }
 }
@@ -233,6 +283,9 @@ impl DigiBaseUsbTransport for LiveDigiBaseUsbTransport {
     ) -> DigiBaseBoxFuture<'fut, Result<Vec<u8>, DigiBaseError>> {
         if max_rx_len >= 64 {
             self.refresh_channels();
+        } else {
+            self.sampler.sample_elapsed();
+            self.sync_timers();
         }
         self.inner.exchange(pipe, framing, tx, max_rx_len)
     }
@@ -244,4 +297,19 @@ impl DigiBaseUsbTransport for LiveDigiBaseUsbTransport {
     fn variant(&self) -> DigiBaseUsbVariant {
         self.inner.variant()
     }
+}
+
+fn f64_to_u32_clamped(val: f64) -> u32 {
+    if !val.is_finite() || val <= 0.0_f64 {
+        return 0;
+    }
+    let clamped = val.floor().min(f64::from(u32::MAX));
+    let mut out = 0_u32;
+    for bit in (0_u32..32_u32).rev() {
+        let candidate = out | (1_u32 << bit);
+        if f64::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
 }

@@ -169,6 +169,39 @@ impl DeviceLink for MockRadiacodeLink {
     }
 }
 
+fn build_data_buf(sampler: &mut NuclideSampler) -> Vec<u8> {
+    sampler.sample_elapsed();
+    let cps = f64_to_f32_lossy(sampler.latest_cps());
+    // RadiaCode RealTimeData dose_rate is in cSv/h (driver multiplies by 1e4 -> uSv/h).
+    let dose_csv_h = cps * 0.000_000_4_f32;
+    let duration = f64_to_u32_secs(sampler.live_time_secs()).max(1);
+    let mut buf = Vec::with_capacity(43);
+
+    // Record 1: RealTimeData (eid=0, gid=0)
+    buf.push(1);
+    buf.push(0);
+    buf.push(0);
+    buf.extend_from_slice(&100_i32.to_le_bytes());
+    buf.extend_from_slice(&cps.to_le_bytes());
+    buf.extend_from_slice(&dose_csv_h.to_le_bytes());
+    buf.extend_from_slice(&15_u16.to_le_bytes());
+    buf.extend_from_slice(&20_u16.to_le_bytes());
+    buf.extend_from_slice(&0_u16.to_le_bytes());
+    buf.push(0);
+
+    // Record 2: RareData (eid=0, gid=3): temp=4450 -> 24.5 C, charge=8700 -> 87%
+    buf.push(2);
+    buf.push(0);
+    buf.push(3);
+    buf.extend_from_slice(&100_i32.to_le_bytes());
+    buf.extend_from_slice(&duration.to_le_bytes());
+    buf.extend_from_slice(&(dose_csv_h * 0.1_f32).to_le_bytes());
+    buf.extend_from_slice(&4_450_u16.to_le_bytes());
+    buf.extend_from_slice(&8_700_u16.to_le_bytes());
+    buf.extend_from_slice(&0_u16.to_le_bytes());
+    buf
+}
+
 fn build_frame(cmd_id: u16, seq_byte: u8, body: &[u8]) -> Vec<u8> {
     let payload_len = u32::try_from(4_usize.saturating_add(body.len())).unwrap_or(u32::MAX);
     let mut out = Vec::with_capacity(8_usize.saturating_add(body.len()));
@@ -201,6 +234,10 @@ fn build_spectrum_v0(sampler: &mut NuclideSampler, calib: [f32; 3]) -> Vec<u8> {
         out.extend_from_slice(&cnt.to_le_bytes());
     }
     out
+}
+
+fn f64_to_f32_lossy(val: f64) -> f32 {
+    format!("{val:.4}").parse::<f32>().unwrap_or(0.0_f32)
 }
 
 fn f64_to_u32_secs(val: f64) -> u32 {
@@ -255,6 +292,9 @@ fn handle_rd_virt_string(state: &mut RadiacodeMockState, args: &[u8]) -> Vec<u8>
         let mut bytes = state.spec.serial.as_bytes().to_vec();
         bytes.push(0);
         build_ok_vs(&bytes)
+    } else if vs_id == VirtualString::DataBuf as u32 {
+        let data_buf = build_data_buf(&mut state.sampler);
+        build_ok_vs(&data_buf)
     } else if vs_id == VirtualString::Spectrum as u32 || vs_id == VirtualString::SpecAccum as u32 {
         if state.spec.dosimeter_only {
             // Dosimeter-only RC-410 returns retcode=0 for Spectrum.

@@ -117,3 +117,41 @@ async fn every_debug_mock_connects_reads_and_applies_settings() {
     assert_eq!(dx_spec.y_axis.len(), dx_http.driver.info().channels);
     drop(dx_http.link.close().await);
 }
+
+#[tokio::test]
+async fn every_spectrometer_debug_mock_reports_live_time_and_spectrum() {
+    let mut failures = Vec::new();
+    for &kind in DebugMockKind::all() {
+        let connected = connect_debug_mock(kind);
+        connected.driver.on_reconnect().await.unwrap();
+        let info = connected.driver.info();
+        if kind == DebugMockKind::Identifinder400 {
+            tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+        } else if kind == DebugMockKind::Mock || kind == DebugMockKind::Raysid {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        }
+        let rt = connected.driver.read_realtime().await.unwrap();
+        let _status = connected.driver.read_status().await.unwrap();
+        if info.channels > 0 {
+            let spec = connected.driver.read_spectrum().await.unwrap();
+            let total: f64 = spec.y_axis.iter().sum();
+            if spec.y_axis.len() != info.channels {
+                failures.push(format!(
+                    "{kind:?}: ch {} != {}",
+                    spec.y_axis.len(),
+                    info.channels
+                ));
+            }
+            if spec.live_time <= 0.0_f64 {
+                failures.push(format!("{kind:?}: live_time={}", spec.live_time));
+            }
+            if total <= 0.0_f64 {
+                failures.push(format!("{kind:?}: empty spectrum"));
+            }
+        } else if rt.cps <= 0.0_f64 {
+            failures.push(format!("{kind:?}: dosimeter cps={}", rt.cps));
+        }
+        drop(connected.link.close().await);
+    }
+    assert!(failures.is_empty(), "failures: {failures:#?}");
+}

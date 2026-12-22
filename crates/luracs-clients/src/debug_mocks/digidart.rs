@@ -2,7 +2,6 @@
 //! `digiDART-LF`, and RS-232 serial `digiDART`.
 
 use std::pin::Pin;
-use std::time::Instant;
 
 use digidart::error::DigiDartError;
 use digidart::protocol::opcodes;
@@ -32,7 +31,6 @@ pub(super) struct MockDigiDartTransport {
     risetime_raw: u32,
     running: u32,
     sampler: NuclideSampler,
-    started_at: Instant,
     transport_kind: TransportKind,
     uld: u32,
     zdt_enabled: u32,
@@ -80,8 +78,10 @@ impl MockDigiDartTransport {
             opcodes::SHOW_CGAIN_SPECIAL | opcodes::SHOW_MONITOR_MAXIMUM => u32_be(0),
             opcodes::SHOW_VERSION => padded_str("digiDART-DEBUG-1.0", expected_len),
             opcodes::SHOW_STATUS => {
-                let ticks = u32::try_from(self.started_at.elapsed().as_millis() / 20).unwrap_or(50);
-                u32x4_be(ticks, ticks.saturating_add(2), self.running, hv_flags)
+                let live_s = self.sampler.live_time_secs();
+                let live_ticks = f64_to_u32_clamped(live_s * 50.0_f64).max(1);
+                let real_ticks = f64_to_u32_clamped(live_s * 51.0_f64).max(live_ticks);
+                u32x4_be(live_ticks, real_ticks, self.running, hv_flags)
             }
             opcodes::SHOW_CRM => 180_i32.to_be_bytes().to_vec(),
             opcodes::SHOW_HV_ACTUAL | opcodes::SHOW_HV_TARGET => {
@@ -158,7 +158,6 @@ impl MockDigiDartTransport {
             risetime_raw: 16,
             running: 1,
             sampler,
-            started_at: Instant::now(),
             transport_kind,
             uld: conversion_gain.saturating_sub(1),
             zdt_enabled: 0,
@@ -175,6 +174,9 @@ impl Transport for MockDigiDartTransport {
         _retry: RetryPolicy,
     ) -> Pin<Box<dyn Future<Output = Result<RawResponse, DigiDartError>> + Send + '_>> {
         self.apply_write_opcode(opcode, payload);
+        if self.running != 0 {
+            self.sampler.sample_elapsed();
+        }
         let resp_payload = if expected_rx_payload_len == 0 {
             Vec::new()
         } else {
@@ -218,6 +220,21 @@ impl Transport for MockDigiDartTransport {
         }
         Box::pin(async move { Ok(out) })
     }
+}
+
+fn f64_to_u32_clamped(val: f64) -> u32 {
+    if !val.is_finite() || val <= 0.0_f64 {
+        return 0;
+    }
+    let clamped = val.floor().min(f64::from(u32::MAX));
+    let mut out = 0_u32;
+    for bit in (0_u32..32_u32).rev() {
+        let candidate = out | (1_u32 << bit);
+        if f64::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
 }
 
 fn padded_str(text: &str, len: usize) -> Vec<u8> {

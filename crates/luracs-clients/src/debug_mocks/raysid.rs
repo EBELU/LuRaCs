@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use super::synth::{NuclidePreset, NuclideSampler, SamplerConfig};
 use crate::devices::raysid::protocol::{
     AlarmConfig, AlarmFlags, AveragingLevel, BleMode, ButtonFunction, DecodedSettings, EnergyRange,
-    NUM_CHANNELS, SpectrumAutoReset, SpectrumDetail, TickConfig, TickSoundType,
+    NUM_CHANNELS, SpectrumAutoReset, SpectrumDetail, TickConfig, TickSoundType, checksum_decode,
 };
 use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
@@ -147,15 +147,20 @@ impl DeviceLink for MockRaysidLink {
 }
 
 fn append_checksum_and_delim(frame: &mut Vec<u8>) {
-    let mut sum = 0_u32;
-    for &byte in frame.iter() {
-        sum = sum.wrapping_add(u32::from(byte));
+    let total_len = frame.len().saturating_add(3);
+    let len_byte = if total_len == 256 {
+        0_u8
+    } else {
+        u8::try_from(total_len).unwrap_or(0)
+    };
+    if let Some(slot) = frame.first_mut() {
+        *slot = len_byte;
     }
-    let crc = sum.wrapping_mul(1_234_567) & 0x00FF_FFFF;
+    let crc = checksum_decode(frame);
     frame.push(u8::try_from(crc & 0xFF).unwrap_or(0));
     frame.push(u8::try_from((crc >> 8_u32) & 0xFF).unwrap_or(0));
     frame.push(u8::try_from((crc >> 16_u32) & 0xFF).unwrap_or(0));
-    frame.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    frame.push(0x55);
 }
 
 const fn apply_alarm_opcode(settings: &mut DecodedSettings, op: u8, arg0: u8, arg1: u8) {
@@ -246,6 +251,23 @@ const fn default_debug_settings() -> DecodedSettings {
     }
 }
 
+fn encode_cps_packet(cps: f64, dose_usv_h: f64) -> Vec<u8> {
+    let mut pkt = vec![0_u8; 15];
+    put_byte(&mut pkt, 1, 0x17);
+    // Record 0: CPS (type=0, value in 1/100 cps)
+    put_byte(&mut pkt, 2, 0);
+    let cps_raw = u16::try_from(f64_to_u32_clamped(cps * 100.0_f64).min(u32::from(u16::MAX)))
+        .unwrap_or(u16::MAX);
+    put_u16_le(&mut pkt, 3, cps_raw);
+    // Record 1: Dose rate (type=1, value in 1/1000 uSv/h)
+    put_byte(&mut pkt, 5, 1);
+    let dr_raw = u16::try_from(f64_to_u32_clamped(dose_usv_h * 1_000.0_f64).min(u32::from(u16::MAX)))
+        .unwrap_or(u16::MAX);
+    put_u16_le(&mut pkt, 6, dr_raw);
+    append_checksum_and_delim(&mut pkt);
+    pkt
+}
+
 fn encode_meta_packet(total_counts: u32, live_secs: f64) -> Vec<u8> {
     let uptime_12hz = f64_to_u32_clamped(live_secs * 12.0_f64);
     let mut pkt = vec![0_u8; 17];
@@ -256,7 +278,7 @@ fn encode_meta_packet(total_counts: u32, live_secs: f64) -> Vec<u8> {
     if let Some(slot) = pkt.get_mut(6..10) {
         slot.copy_from_slice(&uptime_12hz.to_le_bytes());
     }
-    pkt.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    append_checksum_and_delim(&mut pkt);
     pkt
 }
 
@@ -334,7 +356,7 @@ fn encode_status_packet() -> Vec<u8> {
     // 87.0% battery -> 870 tenths of a percent
     put_u16_le(&mut pkt, 4, 870);
     put_byte(&mut pkt, 11, 0x01); // temp_ok
-    pkt.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    append_checksum_and_delim(&mut pkt);
     pkt
 }
 
@@ -405,10 +427,12 @@ fn push_telemetry_and_spectrum(state: &mut RaysidMockState) {
     state.sampler.sample_elapsed();
     let total = state.sampler.total_counts();
     let live = state.sampler.live_time_secs();
+    let cps = state.sampler.latest_cps();
     state.rx_queue.push_back(encode_status_packet());
+    state.rx_queue.push_back(encode_cps_packet(cps, cps * 0.004_f64));
     state.rx_queue.push_back(encode_meta_packet(total, live));
     let counts = state.sampler.counts();
-    let chunk_size = 90_usize;
+    let chunk_size = 50_usize;
     let mut start = 0_usize;
     while start < counts.len() {
         let end = start.saturating_add(chunk_size).min(counts.len());

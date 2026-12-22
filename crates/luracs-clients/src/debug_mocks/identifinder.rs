@@ -143,7 +143,7 @@ async fn serve_sse_stream(
                         "running": true,
                         "Spectrum": counts,
                         "Misc": {
-                            "CPS": format!("{cps:.1} cps"),
+                            "GammaRate": format!("{cps:.1} cps"),
                             "DoseRate": format!("{dr:.3} uSv/h"),
                             "LiveTime": format!("{live_s:.1} s"),
                             "RealTime": format!("{:.1} s", live_s * 1.02_f64),
