@@ -88,7 +88,7 @@ pub struct RadiacodeDriver {
     channels: AtomicUsize,
     latest_realtime: Mutex<WrappedRealTimePackage>,
     latest_status: Mutex<WrappedStatusPackage>,
-    calib_coeff: Mutex<[f64; 3]>,
+    calib_coeff: Mutex<Option<[f64; 3]>>,
 }
 
 /// Connects to a `RadiaCode` detector over BLE using an optional hardware address for disambiguation.
@@ -149,7 +149,7 @@ impl RadiacodeDriver {
                 timestamp: now,
                 ..Default::default()
             }),
-            calib_coeff: Mutex::new([0.0, 1.0, 0.0]),
+            calib_coeff: Mutex::new(None),
         }
     }
 }
@@ -1086,6 +1086,10 @@ impl DeviceDriver for RadiacodeDriver {
             .vsfr_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = [None; PROBED_VSFRS.len()];
+        *self
+            .calib_coeff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         let dosimeter_by_name = Self::is_dosimeter_only_id(&self.device_name);
         if dosimeter_by_name {
             self.has_spectrum.store(false, Ordering::Relaxed);
@@ -1385,11 +1389,12 @@ impl DeviceDriver for RadiacodeDriver {
             );
         }
 
-        if self.has_spectrum.load(Ordering::Relaxed) {
-            let coeffs = *self
+        if self.has_spectrum.load(Ordering::Relaxed)
+            && let Some(coeffs) = *self
                 .calib_coeff
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+                .unwrap_or_else(PoisonError::into_inner)
+        {
             out.insert(
                 "calibration".to_string(),
                 SettingValue::CalibrationPoly(coeffs.to_vec()),
@@ -1480,7 +1485,7 @@ impl DeviceDriver for RadiacodeDriver {
             *self
                 .calib_coeff
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = calib;
+                .unwrap_or_else(PoisonError::into_inner) = Some(calib);
             Some(calib.to_vec())
         } else {
             None
@@ -1572,7 +1577,8 @@ impl DeviceDriver for RadiacodeDriver {
         *self
             .calib_coeff
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = [coeffs[0], coeffs[1], coeffs[2]];
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some([f64::from(a2), f64::from(a1), f64::from(a0)]);
 
         Ok(())
     }

@@ -47,6 +47,7 @@ struct DeviceEntry {
     settings_values: HashMap<String, luracs_clients::SettingValue>,
     settings_version: u64,
     last_setting_feedback: Option<(String, std::result::Result<(), String>)>,
+    setting_feedback_version: u64,
 }
 
 struct PendingAddGuard {
@@ -219,6 +220,7 @@ async fn add_device_async(
                     settings_values: HashMap::new(),
                     settings_version: 0,
                     last_setting_feedback: None,
+                    setting_feedback_version: 0,
                 },
             );
             shared.lock_pending_adds().remove(&addr_key);
@@ -466,6 +468,17 @@ impl RunManager {
             .lock_devices()
             .get(name)
             .and_then(|e| e.last_setting_feedback.clone())
+    }
+    /// Returns the monotonically versioned `(feedback_version, setting_id, result)` feedback for device `name`, if any.
+    pub fn device_setting_feedback_versioned(
+        &self,
+        name: &str,
+    ) -> Option<(u64, String, std::result::Result<(), String>)> {
+        self.shared.lock_devices().get(name).and_then(|e| {
+            e.last_setting_feedback
+                .as_ref()
+                .map(|(id, res)| (e.setting_feedback_version, id.clone(), res.clone()))
+        })
     }
     /// Returns the cached `(settings_version, values)` snapshot for device `name`, if connected.
     pub fn device_settings(
@@ -812,6 +825,8 @@ impl RunManager {
                     let mut devices = self.shared.lock_devices();
                     if let Some(entry) = devices.get_mut(&name) {
                         entry.last_setting_feedback = Some((id.clone(), result.clone()));
+                        entry.setting_feedback_version =
+                            entry.setting_feedback_version.wrapping_add(1);
                         true
                     } else {
                         false

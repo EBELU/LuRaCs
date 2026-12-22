@@ -27,6 +27,13 @@ use luracs_egui_kit::GuiActionQueue;
 /// against older in-flight `SettingsSnapshot` updates before deferring to hardware readback.
 const PENDING_WRITE_TTL: Duration = Duration::from_millis(2000);
 
+#[derive(Debug, Clone)]
+struct PendingWrite {
+    sent_at: Instant,
+    expected: SettingValue,
+    target_version: u64,
+}
+
 /// Per-connected-device draft state for hardware settings.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceSettingsDraft {
@@ -40,9 +47,16 @@ pub struct DeviceSettingsDraft {
     pub local_note: Option<String>,
     /// Armed destructive action ID awaiting a second confirmation click (e.g. `"power_off"`).
     pub pending_confirm_action: Option<String>,
+    /// Last authoritative hardware/schema values keyed by [`SettingDescriptor::id`],
+    /// used to roll back rejected writes even when omitted from partial snapshots.
+    confirmed_values: HashMap<String, SettingValue>,
+    /// Number of `RefreshSettings` / `SetSetting` snapshots currently queued ahead of `last_synced_version`.
+    in_flight_snapshots: u64,
+    /// Monotonic `setting_feedback_version` last processed by [`render_detector_settings_pane`].
+    last_handled_feedback_version: u64,
     /// Optimistic writes currently in flight, preventing older queued snapshots from
     /// momentarily reverting controls when the user toggles multiple options quickly.
-    pending_writes: HashMap<String, (Instant, SettingValue)>,
+    pending_writes: HashMap<String, PendingWrite>,
 }
 
 fn device_kind_label(kind: &DeviceKind) -> String {
@@ -71,7 +85,13 @@ pub fn render_detector_settings_pane(
         .device_state(&dev.name)
         .or_else(|| status.as_ref().and_then(|s| s.device_state))
         .unwrap_or(DeviceState::Connected);
-    let live_voltage = status.as_ref().map(|s| s.voltage).filter(|v| v.is_finite());
+    let live_voltage = status.as_ref().and_then(|s| {
+        s.desired_voltage
+            .is_finite()
+            .then_some(s.desired_voltage)
+            .filter(|&v| v > 0.0)
+            .or_else(|| s.voltage.is_finite().then_some(s.voltage))
+    });
 
     if !draft.requested_initial_refresh && !dev.settings_schema.is_empty() {
         gui_actions.push_cmd(AppCommand::SendDeviceCommand {
@@ -79,12 +99,19 @@ pub fn render_detector_settings_pane(
             command: DeviceCommand::RefreshSettings,
         });
         draft.requested_initial_refresh = true;
+        draft.note_refresh_dispatched();
     }
 
-    let hw_feedback = run_manager.device_setting_feedback(&dev.name);
-    if let Some((failed_id, Err(_))) = &hw_feedback {
-        draft.clear_pending_write(failed_id);
+    let hw_feedback_versioned = run_manager.device_setting_feedback_versioned(&dev.name);
+    if let Some((fb_ver, failed_id, res)) = &hw_feedback_versioned
+        && *fb_ver > draft.last_handled_feedback_version
+    {
+        draft.last_handled_feedback_version = *fb_ver;
+        if res.is_err() {
+            draft.clear_pending_write(failed_id);
+        }
     }
+    let hw_feedback = hw_feedback_versioned.map(|(_, id, res)| (id, res));
 
     let hw_snapshot = run_manager.device_settings(&dev.name);
     draft.sync_with(
@@ -103,6 +130,7 @@ pub fn render_detector_settings_pane(
                     .clicked()
             {
                 draft.clear_all_pending_writes();
+                draft.note_refresh_dispatched();
                 draft.local_note = Some("Requested hardware settings refresh.".to_string());
                 gui_actions.push_cmd(AppCommand::SendDeviceCommand {
                     name: dev.name.clone(),
@@ -545,16 +573,37 @@ impl DeviceSettingsDraft {
         self.pending_writes.clear();
     }
 
-    /// Releases the optimistic write shield for a single setting (for example, on `Err` feedback).
+    /// Releases the optimistic write shield for a single setting and rolls `self.values`
+    /// back to the last confirmed hardware/default value (for example, on `Err` feedback).
     pub fn clear_pending_write(&mut self, id: &str) {
-        self.pending_writes.remove(id);
+        if self.pending_writes.remove(id).is_some() {
+            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(1);
+        }
+        if let Some(confirmed) = self.confirmed_values.get(id) {
+            self.values.insert(id.to_string(), confirmed.clone());
+        }
+    }
+
+    /// Records that a `RefreshSettings` snapshot has been requested ahead of `last_synced_version`.
+    pub const fn note_refresh_dispatched(&mut self) {
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
     }
 
     /// Records an optimistic in-flight [`SettingValue`] write so older queued hardware snapshots
     /// do not momentarily revert the UI control before the write completes.
     pub fn record_pending_write(&mut self, id: &str, value: SettingValue) {
-        self.pending_writes
-            .insert(id.to_string(), (Instant::now(), value));
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
+        let target_version = self
+            .last_synced_version
+            .saturating_add(self.in_flight_snapshots);
+        self.pending_writes.insert(
+            id.to_string(),
+            PendingWrite {
+                sent_at: Instant::now(),
+                expected: value,
+                target_version,
+            },
+        );
     }
 
     /// Ensures every descriptor in `dev.settings_schema` has an entry in
@@ -569,9 +618,23 @@ impl DeviceSettingsDraft {
             self.values
                 .entry(desc.id.to_string())
                 .or_insert_with(|| desc.default_value.clone());
+            self.confirmed_values
+                .entry(desc.id.to_string())
+                .or_insert_with(|| desc.default_value.clone());
         }
-        self.pending_writes
-            .retain(|_, (sent_at, _)| sent_at.elapsed() < PENDING_WRITE_TTL);
+        let mut expired_keys = Vec::new();
+        self.pending_writes.retain(|k, pw| {
+            let alive = pw.sent_at.elapsed() < PENDING_WRITE_TTL;
+            if !alive {
+                expired_keys.push(k.clone());
+            }
+            alive
+        });
+        for expired in expired_keys {
+            if let Some(confirmed) = self.confirmed_values.get(&expired) {
+                self.values.insert(expired, confirmed.clone());
+            }
+        }
         // INVARIANT: `last_synced_version` increases monotonically so only fresh
         // hardware readback snapshots overwrite `values`, preserving in-progress
         // user edits across frames between refreshes.
@@ -579,9 +642,12 @@ impl DeviceSettingsDraft {
             && version > self.last_synced_version
             && !hw.is_empty()
         {
+            let delta = version - self.last_synced_version;
+            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(delta);
             for (k, v) in hw {
-                if let Some((_, expected)) = self.pending_writes.get(k) {
-                    if setting_values_approx_eq(v, expected) {
+                self.confirmed_values.insert(k.clone(), v.clone());
+                if let Some(pw) = self.pending_writes.get(k) {
+                    if setting_values_approx_eq(v, &pw.expected) || version >= pw.target_version {
                         self.pending_writes.remove(k);
                         self.values.insert(k.clone(), v.clone());
                     }
@@ -1012,6 +1078,78 @@ mod tests {
             harness.state().draft.values.get("ticks_led"),
             Some(&SettingValue::Bool(true)),
             "clearing pending write on hardware error must allow immediate rollback to hardware snapshot"
+        );
+    }
+
+    #[test]
+    fn quantized_hardware_readback_adopts_actual_value_immediately_and_failed_write_rolls_back() {
+        use luracs_clients::ConnectionType;
+
+        let dev = DeviceInfo {
+            name: "digiBASE-1".to_string(),
+            model: "digiBASE".to_string(),
+            kind: DeviceKind::DigiBase,
+            channels: 1024,
+            connection_type: ConnectionType::Usb,
+            supported_settings: Vec::new(),
+            settings_schema: vec![
+                SettingDescriptor {
+                    id: "pulse_width_us",
+                    group: "Shaping",
+                    label: "Pulse Width",
+                    kind: SettingKind::Float {
+                        min: 0.42,
+                        max: 2.58,
+                        step: 0.08,
+                        unit: "us",
+                    },
+                    default_value: SettingValue::Float(0.98),
+                },
+                SettingDescriptor {
+                    id: "zdt_enabled",
+                    group: "Acquisition",
+                    label: "Zero Dead-Time",
+                    kind: SettingKind::Bool,
+                    default_value: SettingValue::Bool(false),
+                },
+            ],
+        };
+
+        let mut draft = DeviceSettingsDraft::default();
+        let mut init_hw = HashMap::new();
+        init_hw.insert("pulse_width_us".to_string(), SettingValue::Float(0.98));
+        draft.sync_with(&dev, Some((1, &init_hw)), None);
+
+        // 1. User writes `1.00 us`; MCB hardware quantizes to nearest 0.08 us step (`0.98 us`)
+        //    and emits post-write SettingsSnapshot version 2.
+        draft
+            .values
+            .insert("pulse_width_us".to_string(), SettingValue::Float(1.00));
+        draft.record_pending_write("pulse_width_us", SettingValue::Float(1.00));
+
+        let mut post_write_hw = HashMap::new();
+        post_write_hw.insert("pulse_width_us".to_string(), SettingValue::Float(0.98));
+        draft.sync_with(&dev, Some((2, &post_write_hw)), None);
+
+        assert_eq!(
+            draft.values.get("pulse_width_us"),
+            Some(&SettingValue::Float(0.98)),
+            "post-write snapshot for quantized setting must adopt hardware value immediately instead of sticking and jumping later"
+        );
+
+        // 2. User toggles read-only/unsupported `zdt_enabled` (`false -> true`), hardware rejects
+        //    with `Err`, and `read_settings()` omits `"zdt_enabled"` from snapshots.
+        //    `clear_pending_write` must immediately roll `values["zdt_enabled"]` back to `false`!
+        draft
+            .values
+            .insert("zdt_enabled".to_string(), SettingValue::Bool(true));
+        draft.record_pending_write("zdt_enabled", SettingValue::Bool(true));
+        draft.clear_pending_write("zdt_enabled");
+
+        assert_eq!(
+            draft.values.get("zdt_enabled"),
+            Some(&SettingValue::Bool(false)),
+            "rejected write must immediately roll back to last confirmed/default value even when omitted from snapshots"
         );
     }
 }

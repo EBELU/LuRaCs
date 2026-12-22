@@ -1567,6 +1567,91 @@ async fn test_radiacode_subword_extraction_omits_sound_vol_and_verifies_language
         .expect("fallback to WR_VIRT_SFR_BATCH must apply language change");
 }
 
+#[tokio::test]
+async fn test_radiacode_read_settings_omits_uninitialized_calibration_and_quantizes_f32_writes() {
+    use crate::device_wrapper_base::SettingValue;
+
+    let make_cmd_ok = |cmd: Command, seq: u8| -> Vec<u8> {
+        let mut r = Vec::new();
+        r.extend_from_slice(&8u32.to_le_bytes());
+        r.extend_from_slice(&(cmd as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r
+    };
+    let make_vs_ok = |seq: u8, payload: &[u8]| -> Vec<u8> {
+        let flen = payload.len() as u32;
+        let mut r = Vec::new();
+        r.extend_from_slice(&(4 + 8 + flen).to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtString as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&1u32.to_le_bytes());
+        r.extend_from_slice(&flen.to_le_bytes());
+        r.extend_from_slice(payload);
+        r
+    };
+    let make_batch_reply = |seq: u8, mask: u32, words: &[u32]| -> Vec<u8> {
+        let body_len = 4 + 4 + (words.len() as u32) * 4;
+        let mut r = Vec::new();
+        r.extend_from_slice(&body_len.to_le_bytes());
+        r.extend_from_slice(&(Command::RdVirtSfrBatch as u16).to_le_bytes());
+        r.push(0x00);
+        r.push(0x80 | seq);
+        r.extend_from_slice(&mask.to_le_bytes());
+        for &w in words {
+            r.extend_from_slice(&w.to_le_bytes());
+        }
+        r
+    };
+
+    let link = Arc::new(MockLink::ble_mock("BLE:RadiaCode-103#RC-103-011143"));
+    let driver = from_link(link.clone(), "RadiaCode-103#RC-103-011143");
+    let mask_sound_only = 1u32 << 1; // SoundOn
+    link.push_incoming(make_cmd_ok(Command::SetExchange, 0));
+    link.push_incoming(make_cmd_ok(Command::SetTime, 1));
+    link.push_incoming(make_cmd_ok(Command::WrVirtSfr, 2));
+    link.push_incoming(make_vs_ok(3, b"SpecFormatVersion=1\nSpecSize=1024\n"));
+    link.push_incoming(make_batch_reply(4, mask_sound_only, &[1]));
+    driver.on_reconnect().await.unwrap();
+
+    // Before `read_spectrum` or `set_calibration` has observed hardware coefficients,
+    // `read_settings` must NOT emit a synthetic `[0.0, 1.0, 0.0]` polynomial that would
+    // later flicker to real `[a2, a1, a0]` after the first spectrum poll.
+    link.push_incoming(make_batch_reply(5, mask_sound_only, &[1]));
+    let initial_settings = driver.read_settings().await.unwrap();
+    assert!(
+        !initial_settings.contains_key("calibration"),
+        "uninitialized calibration must be omitted until read from hardware, got {initial_settings:?}"
+    );
+
+    // Writing high-precision f64 coefficients caches the exact f32-rounded values written to
+    // hardware so `read_settings` and subsequent `read_spectrum` snapshots never drift.
+    let mut wr_cal_ok = Vec::new();
+    wr_cal_ok.extend_from_slice(&8u32.to_le_bytes());
+    wr_cal_ok.extend_from_slice(&(Command::WrVirtString as u16).to_le_bytes());
+    wr_cal_ok.push(0x00);
+    wr_cal_ok.push(0x80 | 6);
+    wr_cal_ok.extend_from_slice(&1u32.to_le_bytes());
+    link.push_incoming(wr_cal_ok);
+
+    let input_coeffs = [0.001_234_567_89, 2.987_654_321, -4.123_456_789];
+    driver.set_calibration(&input_coeffs).await.unwrap();
+
+    link.push_incoming(make_batch_reply(7, mask_sound_only, &[1]));
+    let after_write = driver.read_settings().await.unwrap();
+    let expected_quantized = vec![
+        f64::from(input_coeffs[0] as f32),
+        f64::from(input_coeffs[1] as f32),
+        f64::from(input_coeffs[2] as f32),
+    ];
+    assert_eq!(
+        after_write.get("calibration"),
+        Some(&SettingValue::CalibrationPoly(expected_quantized))
+    );
+}
+
 mod prop_tests {
     use super::super::protocol::{decode_data_buf, decode_spectrum, encode_request};
     use proptest::prelude::*;
