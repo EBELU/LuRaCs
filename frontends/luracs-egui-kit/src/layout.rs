@@ -19,6 +19,13 @@ enum Axis {
     Vertical,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum DividerAction {
+    Drag(f32),
+    None,
+    Reset,
+}
+
 struct Pane<'split> {
     body: Box<dyn FnOnce(&mut egui::Ui) + 'split>,
     scroll: ScrollMode,
@@ -385,6 +392,38 @@ pub fn apply_drag_delta(
     true
 }
 
+fn commit_drag_event(
+    ui: &egui::Ui,
+    geom: &ResizerGeometry,
+    specs: &[SizeSpec],
+    sizes: &[f32],
+    stored_ratios: Option<&[f32]>,
+    drag: (usize, f32),
+) {
+    let (idx, delta_px) = drag;
+    let total: f32 = sizes.iter().sum();
+    let mut next_ratios = if total.is_finite() && total > 0.0 {
+        sizes.iter().map(|&size| size / total).collect()
+    } else {
+        stored_ratios.map_or_else(
+            || vec![1.0 / usize_to_f32(specs.len()); specs.len()],
+            ToOwned::to_owned,
+        )
+    };
+    if apply_drag_delta(
+        &mut next_ratios,
+        specs,
+        geom.available,
+        geom.gap,
+        idx,
+        delta_px,
+    ) {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(geom.split_id, next_ratios));
+        ui.ctx().request_repaint();
+    }
+}
+
 fn compute_usable(available: f32, gap: f32, pane_count: usize) -> f32 {
     if !available.is_finite() || available <= 0.0 || pane_count == 0 {
         return 0.0;
@@ -392,6 +431,29 @@ fn compute_usable(available: f32, gap: f32, pane_count: usize) -> f32 {
     let gap = sanitize_non_neg(gap);
     let total_gap = gap * usize_to_f32(pane_count.saturating_sub(1));
     (available - total_gap).max(0.0)
+}
+
+fn fit_axis_sizes_to_usable(sizes: &mut [f32], specs: &[SizeSpec], usable: f32) {
+    let total: f32 = sizes.iter().sum();
+    if total <= usable {
+        return;
+    }
+
+    let mut deficit = shrink_above_floor(sizes, specs, total - usable, |spec| match spec {
+        SizeSpec::Fill { min } => Some(sanitize_non_neg(min)),
+        SizeSpec::Fixed(_) | SizeSpec::Fraction { .. } => None,
+    });
+
+    if deficit > 1e-6 {
+        deficit = shrink_above_floor(sizes, specs, deficit, |spec| match spec {
+            SizeSpec::Fraction { min, .. } => Some(sanitize_non_neg(min)),
+            SizeSpec::Fixed(_) | SizeSpec::Fill { .. } => None,
+        });
+    }
+
+    if deficit > 1e-6 {
+        scale_to_usable(sizes, usable);
+    }
 }
 
 /// Renders an equal 2x2 proportional grid built on nested resizable [`Split`] containers.
@@ -437,72 +499,16 @@ fn handle_resizers(
     stored_ratios: Option<&[f32]>,
     divider_centers: &[f32],
 ) {
-    let handle_thickness = geom.effective_gap.max(MIN_RESIZABLE_GAP);
-    let half_thickness = 0.5 * handle_thickness;
-    let cursor_icon = match geom.axis {
-        Axis::Horizontal => egui::CursorIcon::ResizeHorizontal,
-        Axis::Vertical => egui::CursorIcon::ResizeVertical,
-    };
     let painter = ui.painter_at(geom.avail_rect.intersect(geom.parent_clip));
 
     let mut reset_requested = false;
     let mut drag_event: Option<(usize, f32)> = None;
 
     for (idx, &center) in divider_centers.iter().enumerate() {
-        let h_min = (center - half_thickness).max(geom.axis_min);
-        let h_max = (center + half_thickness).min(geom.axis_max).max(h_min);
-        let handle_rect = match geom.axis {
-            Axis::Horizontal => egui::Rect::from_min_max(
-                egui::pos2(h_min, geom.cross_min),
-                egui::pos2(h_max, geom.cross_max),
-            ),
-            Axis::Vertical => egui::Rect::from_min_max(
-                egui::pos2(geom.cross_min, h_min),
-                egui::pos2(geom.cross_max, h_max),
-            ),
-        };
-
-        let response = ui.interact(
-            handle_rect,
-            geom.split_id.with(("divider", idx)),
-            egui::Sense::click_and_drag(),
-        );
-        if response.hovered() || response.dragged() {
-            ui.ctx().set_cursor_icon(cursor_icon);
-        }
-
-        let stroke_color = if response.dragged() {
-            Some(ui.visuals().widgets.active.bg_stroke.color)
-        } else if response.hovered() {
-            Some(ui.visuals().widgets.hovered.bg_stroke.color)
-        } else {
-            None
-        };
-        if let Some(color) = stroke_color {
-            let line = match geom.axis {
-                Axis::Horizontal => [
-                    egui::pos2(center, geom.cross_min),
-                    egui::pos2(center, geom.cross_max),
-                ],
-                Axis::Vertical => [
-                    egui::pos2(geom.cross_min, center),
-                    egui::pos2(geom.cross_max, center),
-                ],
-            };
-            painter.line_segment(line, egui::Stroke::new(2.0, color));
-        }
-
-        if response.double_clicked() {
-            reset_requested = true;
-        } else if response.dragged() {
-            let delta_vec = response.drag_delta();
-            let axis_delta = match geom.axis {
-                Axis::Horizontal => delta_vec.x,
-                Axis::Vertical => delta_vec.y,
-            };
-            if axis_delta.is_finite() && axis_delta != 0.0 {
-                drag_event = Some((idx, axis_delta));
-            }
+        match interact_divider(ui, &painter, geom, idx, center) {
+            DividerAction::Reset => reset_requested = true,
+            DividerAction::Drag(delta_px) => drag_event = Some((idx, delta_px)),
+            DividerAction::None => {}
         }
     }
 
@@ -510,28 +516,8 @@ fn handle_resizers(
         ui.ctx()
             .data_mut(|data| data.remove_temp::<Vec<f32>>(geom.split_id));
         ui.ctx().request_repaint();
-    } else if let Some((idx, delta_px)) = drag_event {
-        let total: f32 = sizes.iter().sum();
-        let mut next_ratios = if total.is_finite() && total > 0.0 {
-            sizes.iter().map(|&size| size / total).collect()
-        } else {
-            stored_ratios.map_or_else(
-                || vec![1.0 / usize_to_f32(specs.len()); specs.len()],
-                ToOwned::to_owned,
-            )
-        };
-        if apply_drag_delta(
-            &mut next_ratios,
-            specs,
-            geom.available,
-            geom.gap,
-            idx,
-            delta_px,
-        ) {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(geom.split_id, next_ratios));
-            ui.ctx().request_repaint();
-        }
+    } else if let Some(drag) = drag_event {
+        commit_drag_event(ui, geom, specs, sizes, stored_ratios, drag);
     }
 }
 
@@ -539,6 +525,94 @@ fn hash_id<Id: Hash>(id: Id) -> u64 {
     let mut hasher = DefaultHasher::new();
     id.hash(&mut hasher);
     hasher.finish()
+}
+
+fn initial_pane_size(spec: SizeSpec, usable: f32) -> Option<f32> {
+    match spec {
+        SizeSpec::Fixed(px) => Some(sanitize_non_neg(px)),
+        SizeSpec::Fraction { ratio, min, max } => {
+            let ratio = sanitize_non_neg(ratio);
+            let min = sanitize_non_neg(min);
+            let mut size = (usable * ratio).max(min);
+            if let Some(max_px) = max {
+                let max_px = sanitize_non_neg(max_px).max(min);
+                size = size.min(max_px);
+            }
+            Some(size)
+        }
+        SizeSpec::Fill { .. } => None,
+    }
+}
+
+fn interact_divider(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    geom: &ResizerGeometry,
+    idx: usize,
+    center: f32,
+) -> DividerAction {
+    let half_thickness = 0.5 * geom.effective_gap.max(MIN_RESIZABLE_GAP);
+    let h_min = (center - half_thickness).max(geom.axis_min);
+    let h_max = (center + half_thickness).min(geom.axis_max).max(h_min);
+    let (handle_rect, cursor_icon, line) = match geom.axis {
+        Axis::Horizontal => (
+            egui::Rect::from_min_max(
+                egui::pos2(h_min, geom.cross_min),
+                egui::pos2(h_max, geom.cross_max),
+            ),
+            egui::CursorIcon::ResizeHorizontal,
+            [
+                egui::pos2(center, geom.cross_min),
+                egui::pos2(center, geom.cross_max),
+            ],
+        ),
+        Axis::Vertical => (
+            egui::Rect::from_min_max(
+                egui::pos2(geom.cross_min, h_min),
+                egui::pos2(geom.cross_max, h_max),
+            ),
+            egui::CursorIcon::ResizeVertical,
+            [
+                egui::pos2(geom.cross_min, center),
+                egui::pos2(geom.cross_max, center),
+            ],
+        ),
+    };
+
+    let response = ui.interact(
+        handle_rect,
+        geom.split_id.with(("divider", idx)),
+        egui::Sense::click_and_drag(),
+    );
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(cursor_icon);
+    }
+
+    let stroke_color = if response.dragged() {
+        Some(ui.visuals().widgets.active.bg_stroke.color)
+    } else if response.hovered() {
+        Some(ui.visuals().widgets.hovered.bg_stroke.color)
+    } else {
+        None
+    };
+    if let Some(color) = stroke_color {
+        painter.line_segment(line, egui::Stroke::new(2.0, color));
+    }
+
+    if response.double_clicked() {
+        return DividerAction::Reset;
+    }
+    if response.dragged() {
+        let delta_vec = response.drag_delta();
+        let axis_delta = match geom.axis {
+            Axis::Horizontal => delta_vec.x,
+            Axis::Vertical => delta_vec.y,
+        };
+        if axis_delta.is_finite() && axis_delta != 0.0 {
+            return DividerAction::Drag(axis_delta);
+        }
+    }
+    DividerAction::None
 }
 
 const fn min_floor_for_spec(spec: SizeSpec) -> f32 {
@@ -700,66 +774,26 @@ pub fn solve_axis(available: f32, gap: f32, specs: &[SizeSpec]) -> Vec<f32> {
     let mut fill_count = 0_usize;
     let mut non_fill_sum = 0.0_f32;
 
-    for (idx, &spec) in specs.iter().enumerate() {
-        match spec {
-            SizeSpec::Fixed(px) => {
-                let size = sanitize_non_neg(px);
-                if let Some(slot) = sizes.get_mut(idx) {
-                    *slot = size;
-                }
-                non_fill_sum += size;
-            }
-            SizeSpec::Fraction { ratio, min, max } => {
-                let ratio = sanitize_non_neg(ratio);
-                let min = sanitize_non_neg(min);
-                let mut size = (usable * ratio).max(min);
-                if let Some(max_px) = max {
-                    let max_px = sanitize_non_neg(max_px).max(min);
-                    size = size.min(max_px);
-                }
-                if let Some(slot) = sizes.get_mut(idx) {
-                    *slot = size;
-                }
-                non_fill_sum += size;
-            }
-            SizeSpec::Fill { .. } => {
-                fill_count = fill_count.saturating_add(1);
-            }
+    for (slot, &spec) in sizes.iter_mut().zip(specs.iter()) {
+        if let Some(size) = initial_pane_size(spec, usable) {
+            *slot = size;
+            non_fill_sum += size;
+        } else {
+            fill_count = fill_count.saturating_add(1);
         }
     }
 
     if fill_count > 0 {
         let remaining = (usable - non_fill_sum).max(0.0);
         let share = remaining / usize_to_f32(fill_count);
-        for (idx, &spec) in specs.iter().enumerate() {
-            if let SizeSpec::Fill { min } = spec
-                && let Some(slot) = sizes.get_mut(idx)
-            {
+        for (slot, &spec) in sizes.iter_mut().zip(specs.iter()) {
+            if let SizeSpec::Fill { min } = spec {
                 *slot = share.max(sanitize_non_neg(min));
             }
         }
     }
 
-    let total: f32 = sizes.iter().sum();
-    if total > usable {
-        let mut deficit = total - usable;
-
-        deficit = shrink_above_floor(&mut sizes, specs, deficit, |spec| match spec {
-            SizeSpec::Fill { min } => Some(sanitize_non_neg(min)),
-            SizeSpec::Fixed(_) | SizeSpec::Fraction { .. } => None,
-        });
-
-        if deficit > 1e-6 {
-            deficit = shrink_above_floor(&mut sizes, specs, deficit, |spec| match spec {
-                SizeSpec::Fraction { min, .. } => Some(sanitize_non_neg(min)),
-                SizeSpec::Fixed(_) | SizeSpec::Fill { .. } => None,
-            });
-        }
-
-        if deficit > 1e-6 {
-            scale_to_usable(&mut sizes, usable);
-        }
-    }
+    fit_axis_sizes_to_usable(&mut sizes, specs, usable);
 
     sizes
 }

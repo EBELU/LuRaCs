@@ -516,6 +516,70 @@ impl SpectrumEditWindow {
         }
     }
 
+    fn render_instrument_buttons(
+        &mut self,
+        ui: &mut egui::Ui,
+        displayed_instr_name: &str,
+        instruments: &[String],
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            let can_select = self
+                .selected_instrument_row
+                .is_some_and(|idx| idx < instruments.len());
+            if Button::new("Select")
+                .variant(Variant::SECONDARY)
+                .enabled(can_select)
+                .show(ui)
+                .clicked()
+                && let Some(idx) = self.selected_instrument_row
+                && let Some(instr) = instruments.get(idx)
+            {
+                self.pending_instrument = Some(PendingInstrument::Set(instr.clone()));
+            }
+            if Button::new("Clear Instrument")
+                .variant(Variant::SECONDARY)
+                .enabled(!displayed_instr_name.is_empty())
+                .show(ui)
+                .clicked()
+            {
+                self.pending_instrument = Some(PendingInstrument::Clear);
+                self.selected_instrument_row = None;
+            }
+        });
+    }
+
+    fn render_instrument_list(&mut self, ui: &mut egui::Ui, field_w: f32, instruments: &[String]) {
+        egui::Frame::group(ui.style())
+            .inner_margin(egui::Margin::same(4))
+            .show(ui, |ui| {
+                ui.set_min_width((field_w - 10.0).max(120.0));
+                egui::ScrollArea::vertical()
+                    .id_salt("spectrum_edit_instrument_list")
+                    .max_height(128.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if instruments.is_empty() {
+                            Text::new("No instruments in library.")
+                                .shade(Shade::Muted)
+                                .show(ui);
+                            return;
+                        }
+                        for (idx, instr) in instruments.iter().enumerate() {
+                            let selected = self.selected_instrument_row == Some(idx);
+                            let resp = ui.selectable_label(selected, instr);
+                            if resp.clicked() {
+                                self.selected_instrument_row = Some(idx);
+                            }
+                            if resp.double_clicked() {
+                                self.selected_instrument_row = Some(idx);
+                                self.pending_instrument =
+                                    Some(PendingInstrument::Set(instr.clone()));
+                            }
+                        }
+                    });
+            });
+    }
+
     fn render_instrument_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -537,61 +601,9 @@ impl SpectrumEditWindow {
                 );
                 ui.add_space(4.0);
 
-                ui.horizontal_wrapped(|ui| {
-                    let can_select = self
-                        .selected_instrument_row
-                        .is_some_and(|idx| idx < instruments.len());
-                    if Button::new("Select")
-                        .variant(Variant::SECONDARY)
-                        .enabled(can_select)
-                        .show(ui)
-                        .clicked()
-                        && let Some(idx) = self.selected_instrument_row
-                        && let Some(instr) = instruments.get(idx)
-                    {
-                        self.pending_instrument = Some(PendingInstrument::Set(instr.clone()));
-                    }
-                    if Button::new("Clear Instrument")
-                        .variant(Variant::SECONDARY)
-                        .enabled(!displayed_instr_name.is_empty())
-                        .show(ui)
-                        .clicked()
-                    {
-                        self.pending_instrument = Some(PendingInstrument::Clear);
-                        self.selected_instrument_row = None;
-                    }
-                });
+                self.render_instrument_buttons(ui, displayed_instr_name, instruments);
                 ui.add_space(4.0);
-
-                egui::Frame::group(ui.style())
-                    .inner_margin(egui::Margin::same(4))
-                    .show(ui, |ui| {
-                        ui.set_min_width((layout.field_w - 10.0).max(120.0));
-                        egui::ScrollArea::vertical()
-                            .id_salt("spectrum_edit_instrument_list")
-                            .max_height(128.0)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                if instruments.is_empty() {
-                                    Text::new("No instruments in library.")
-                                        .shade(Shade::Muted)
-                                        .show(ui);
-                                } else {
-                                    for (idx, instr) in instruments.iter().enumerate() {
-                                        let selected = self.selected_instrument_row == Some(idx);
-                                        let resp = ui.selectable_label(selected, instr);
-                                        if resp.clicked() {
-                                            self.selected_instrument_row = Some(idx);
-                                        }
-                                        if resp.double_clicked() {
-                                            self.selected_instrument_row = Some(idx);
-                                            self.pending_instrument =
-                                                Some(PendingInstrument::Set(instr.clone()));
-                                        }
-                                    }
-                                }
-                            });
-                    });
+                self.render_instrument_list(ui, layout.field_w, instruments);
             });
         });
     }

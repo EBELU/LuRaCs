@@ -172,40 +172,49 @@ impl NetworkWindow {
             ui.add_space(metrics.gap.y);
             Divider::horizontal().show(ui);
             ui.label("Discovered digiBase-E Units:");
-
-            if self.scanning {
-                ui.label("Scanning LAN for digiBase-E units...");
-            } else if self.discovered.is_empty() {
-                ui.weak("No digiBase-E units found. Click Scan LAN to search.");
-            } else {
-                for (idx, dev) in self.discovered.iter().enumerate() {
-                    let display_name = if dev.name.trim().is_empty() {
-                        "digiBase-E"
-                    } else {
-                        dev.name.as_str()
-                    };
-                    let label = format!("☢ {display_name} ({}, {})", dev.address, dev.mac);
-                    let resp = Button::new(label)
-                        .variant(if self.selected_discovered_idx == Some(idx) {
-                            Variant::look(Emphasis::Soft, Tone::Accent)
-                        } else {
-                            Variant::GHOST
-                        })
-                        .show(ui);
-                    if resp.clicked() {
-                        self.selected_discovered_idx = Some(idx);
-                        dev.address.clone_into(&mut self.address);
-                    }
-                    if resp.double_clicked() {
-                        self.selected_discovered_idx = Some(idx);
-                        dev.address.clone_into(&mut self.address);
-                        body_request = self.build_command();
-                        body_close = body_request.is_some();
-                    }
-                }
-            }
+            (body_request, body_close) = self.render_discovered_units(ui);
         }
 
+        (body_request, body_close)
+    }
+
+    fn render_discovered_units(&mut self, ui: &mut egui::Ui) -> (Option<ConnectionCommand>, bool) {
+        if self.scanning {
+            ui.label("Scanning LAN for digiBase-E units...");
+            return (None, false);
+        }
+        if self.discovered.is_empty() {
+            ui.weak("No digiBase-E units found. Click Scan LAN to search.");
+            return (None, false);
+        }
+
+        let mut body_request = None;
+        let mut body_close = false;
+        for (idx, dev) in self.discovered.iter().enumerate() {
+            let display_name = if dev.name.trim().is_empty() {
+                "digiBase-E"
+            } else {
+                dev.name.as_str()
+            };
+            let label = format!("☢ {display_name} ({}, {})", dev.address, dev.mac);
+            let resp = Button::new(label)
+                .variant(if self.selected_discovered_idx == Some(idx) {
+                    Variant::look(Emphasis::Soft, Tone::Accent)
+                } else {
+                    Variant::GHOST
+                })
+                .show(ui);
+            if resp.clicked() {
+                self.selected_discovered_idx = Some(idx);
+                dev.address.clone_into(&mut self.address);
+            }
+            if resp.double_clicked() {
+                self.selected_discovered_idx = Some(idx);
+                dev.address.clone_into(&mut self.address);
+                body_request = self.build_command();
+                body_close = body_request.is_some();
+            }
+        }
         (body_request, body_close)
     }
 

@@ -203,7 +203,6 @@ fn build_catalog(
     active_is_builtin: bool,
     is_mac: bool,
 ) -> Vec<HelpEntry> {
-    let si_mode = availability.si_mode;
     let capacity = CommandRegistry::all()
         .len()
         .saturating_add(presets.len())
@@ -212,55 +211,10 @@ fn build_catalog(
     let mut entries = Vec::with_capacity(capacity);
 
     // 1. Canonical static catalog from CommandRegistry, filtered by live AvailabilityContext.
-    for spec in CommandRegistry::all() {
-        // Intentionally omitted inside the palette itself (it is already open).
-        if spec.id == "options.command_palette.open" {
-            continue;
-        }
-        if spec.id == "workspace.preset.reset" && !active_is_builtin {
-            continue;
-        }
-        if !CommandRegistry::is_enabled(spec, &availability) {
-            continue;
-        }
-        let (label, badge, tie_order) = match spec.category {
-            CommandCategory::Panel => (format!("Panel: {}", spec.label), "Panel", 0),
-            CommandCategory::Workspace => (spec.label.to_owned(), "Preset", 1),
-            CommandCategory::File
-            | CommandCategory::View
-            | CommandCategory::Detector
-            | CommandCategory::Devices
-            | CommandCategory::GammaTools
-            | CommandCategory::Tools
-            | CommandCategory::Options
-            | CommandCategory::Help => {
-                let text = if spec.id == "options.si_mode.toggle" {
-                    if si_mode {
-                        "Options: Exit SI Mode".to_owned()
-                    } else {
-                        "Options: Enter SI Mode".to_owned()
-                    }
-                } else {
-                    format!("{}: {}", spec.category.label(), spec.label)
-                };
-                (text, "Menu", 2)
-            }
-        };
-        let cmd = CommandRef::with_params(
-            PALETTE_EXEC_CMD,
-            serde_json::json!({ "kind": "command", "id": spec.id }),
-        );
-        let mut entry = HelpEntry::new(cmd, label)
-            .with_path([badge])
-            .with_tie_order(tie_order);
-        if let Some(shortcut) = keymap.effective_label(spec.id, is_mac) {
-            entry = entry.with_home(format!("{badge} · {shortcut}"));
-        }
-        entries.push(entry);
-    }
+    push_registry_entries(&mut entries, availability, keymap, active_is_builtin, is_mac);
 
     // 2. Dynamic user-created workspace presets (omitted in locked SI Mode).
-    if !si_mode {
+    if !availability.si_mode {
         for preset in presets
             .iter()
             .filter(|preset| !preset.locked && !preset.built_in)
@@ -278,6 +232,33 @@ fn build_catalog(
     }
 
     // 3. Dynamic recent files & recent BLE connections.
+    push_recent_entries(&mut entries, recent_files, recent_connections);
+
+    entries
+}
+
+fn format_menu_label(
+    spec_id: &str,
+    category_label: &str,
+    spec_label: &str,
+    si_mode: bool,
+) -> String {
+    if spec_id == "options.si_mode.toggle" {
+        if si_mode {
+            "Options: Exit SI Mode".to_owned()
+        } else {
+            "Options: Enter SI Mode".to_owned()
+        }
+    } else {
+        format!("{category_label}: {spec_label}")
+    }
+}
+
+fn push_recent_entries(
+    entries: &mut Vec<HelpEntry>,
+    recent_files: &[PathBuf],
+    recent_connections: &[String],
+) {
     for (idx, path) in recent_files.iter().enumerate() {
         let name = path
             .file_name()
@@ -304,8 +285,54 @@ fn build_catalog(
                 .with_tie_order(2),
         );
     }
+}
 
-    entries
+fn push_registry_entries(
+    entries: &mut Vec<HelpEntry>,
+    availability: AvailabilityContext,
+    keymap: &luracs_core::Keymap,
+    active_is_builtin: bool,
+    is_mac: bool,
+) {
+    for spec in CommandRegistry::all() {
+        // Intentionally omitted inside the palette itself (it is already open).
+        if spec.id == "options.command_palette.open" {
+            continue;
+        }
+        if spec.id == "workspace.preset.reset" && !active_is_builtin {
+            continue;
+        }
+        if !CommandRegistry::is_enabled(spec, &availability) {
+            continue;
+        }
+        let (label, badge, tie_order) = match spec.category {
+            CommandCategory::Panel => (format!("Panel: {}", spec.label), "Panel", 0),
+            CommandCategory::Workspace => (spec.label.to_owned(), "Preset", 1),
+            CommandCategory::File
+            | CommandCategory::View
+            | CommandCategory::Detector
+            | CommandCategory::Devices
+            | CommandCategory::GammaTools
+            | CommandCategory::Tools
+            | CommandCategory::Options
+            | CommandCategory::Help => (
+                format_menu_label(spec.id, spec.category.label(), spec.label, availability.si_mode),
+                "Menu",
+                2,
+            ),
+        };
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "command", "id": spec.id }),
+        );
+        let mut entry = HelpEntry::new(cmd, label)
+            .with_path([badge])
+            .with_tie_order(tie_order);
+        if let Some(shortcut) = keymap.effective_label(spec.id, is_mac) {
+            entry = entry.with_home(format!("{badge} · {shortcut}"));
+        }
+        entries.push(entry);
+    }
 }
 
 fn palette_command_for_ref(

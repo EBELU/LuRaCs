@@ -25,6 +25,17 @@ const MAX_FIXED_WIDTH: f32 = 1600.0;
 const MIN_MODAL_WIDTH: f32 = 160.0;
 const MODAL_VIEWPORT_MARGIN: f32 = 48.0;
 
+#[derive(Clone, Copy)]
+struct FooterRightLayout {
+    aligned_min_x: f32,
+    has_left: bool,
+    max_rect: egui::Rect,
+    remaining_w: f32,
+    right_avail_w: f32,
+    right_min_x: f32,
+    same_row: bool,
+}
+
 /// Result returned by [`ModalShell::show`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModalOutcome {
@@ -475,6 +486,70 @@ fn body_font_size(ui: &egui::Ui) -> f32 {
         .map_or(BASE_FONT_SIZE, |font| font.size)
 }
 
+fn compute_footer_right_layout(
+    avail_rect: egui::Rect,
+    left_rect: egui::Rect,
+    has_left: bool,
+    metrics: UiMetrics,
+    cached_right_w: Option<f32>,
+) -> FooterRightLayout {
+    let avail_w = avail_rect.width().max(0.0);
+    let gap_x = metrics.gap.x;
+    let gap_y = metrics.gap.y;
+    let left_wrapped = has_left && left_rect.height() > metrics.row_h * 1.6;
+
+    let remaining_w = if has_left {
+        (avail_w - left_rect.width() - gap_x).max(0.0)
+    } else {
+        avail_w
+    };
+
+    let same_row = if !has_left {
+        true
+    } else if left_wrapped {
+        false
+    } else {
+        cached_right_w.map_or(remaining_w >= avail_w * 0.45, |rw| rw <= remaining_w + 0.5)
+    };
+
+    let (right_min_x, right_min_y, right_avail_w) = if same_row {
+        let min_x = if has_left {
+            (left_rect.max.x + gap_x).min(avail_rect.max.x)
+        } else {
+            avail_rect.min.x
+        };
+        (min_x, avail_rect.min.y, (avail_rect.max.x - min_x).max(0.0))
+    } else {
+        (avail_rect.min.x, left_rect.max.y + gap_y, avail_w)
+    };
+
+    let aligned_min_x = cached_right_w.map_or(right_min_x, |rw| {
+        if rw + 1.0 < right_avail_w {
+            (avail_rect.max.x - rw - 1.0).max(right_min_x)
+        } else {
+            right_min_x
+        }
+    });
+
+    let max_rect = egui::Rect::from_min_max(
+        egui::pos2(aligned_min_x, right_min_y),
+        egui::pos2(
+            avail_rect.max.x,
+            avail_rect.max.y.max(right_min_y + metrics.row_h),
+        ),
+    );
+
+    FooterRightLayout {
+        aligned_min_x,
+        has_left,
+        max_rect,
+        remaining_w,
+        right_avail_w,
+        right_min_x,
+        same_row,
+    }
+}
+
 /// Consumes a non-repeating `Escape` key press once per pass, bridging both raw `egui`
 /// input and `craft-ui-contract`'s input filter.
 #[must_use]
@@ -538,9 +613,6 @@ pub fn render_footer_bar<L: FnOnce(&mut egui::Ui), R: FnOnce(&mut egui::Ui)>(
 ) {
     let metrics = UiMetrics::from_ui(ui);
     let avail_rect = ui.available_rect_before_wrap();
-    let avail_w = avail_rect.width().max(0.0);
-    let gap_x = metrics.gap.x;
-    let gap_y = metrics.gap.y;
 
     let right_w_id = ui.scope_id().with("luracs_chrome_footer_right_w");
     let cached_right_w: Option<f32> = ui.data(|data| data.get_temp(right_w_id));
@@ -554,85 +626,28 @@ pub fn render_footer_bar<L: FnOnce(&mut egui::Ui), R: FnOnce(&mut egui::Ui)>(
     );
     let left_rect = left_resp.response.rect;
     let has_left = left_rect.width() > 0.5 && left_rect.height() > 0.5;
-    let left_wrapped = has_left && left_rect.height() > metrics.row_h * 1.6;
-
-    let remaining_w = if has_left {
-        (avail_w - left_rect.width() - gap_x).max(0.0)
-    } else {
-        avail_w
-    };
-
-    let same_row = if !has_left {
-        true
-    } else if left_wrapped {
-        false
-    } else {
-        cached_right_w.map_or(remaining_w >= avail_w * 0.45, |rw| rw <= remaining_w + 0.5)
-    };
-
-    let (right_min_x, right_min_y, right_avail_w) = if same_row {
-        let min_x = if has_left {
-            (left_rect.max.x + gap_x).min(avail_rect.max.x)
-        } else {
-            avail_rect.min.x
-        };
-        (min_x, avail_rect.min.y, (avail_rect.max.x - min_x).max(0.0))
-    } else {
-        (avail_rect.min.x, left_rect.max.y + gap_y, avail_w)
-    };
-
-    let aligned_min_x = cached_right_w.map_or(right_min_x, |rw| {
-        if rw + 1.0 < right_avail_w {
-            (avail_rect.max.x - rw - 1.0).max(right_min_x)
-        } else {
-            right_min_x
-        }
-    });
-
-    let right_max_rect = egui::Rect::from_min_max(
-        egui::pos2(aligned_min_x, right_min_y),
-        egui::pos2(
-            avail_rect.max.x,
-            avail_rect.max.y.max(right_min_y + metrics.row_h),
-        ),
-    );
+    let right_layout =
+        compute_footer_right_layout(avail_rect, left_rect, has_left, metrics, cached_right_w);
 
     let right_resp = ui.scope_builder(
         egui::UiBuilder::new()
             .id_salt("footer_right")
-            .max_rect(right_max_rect)
+            .max_rect(right_layout.max_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true)),
         right,
     );
     let right_rect = right_resp.response.rect;
     let has_right = right_rect.width() > 0.5 && right_rect.height() > 0.5;
-    let right_wrapped = has_right && right_rect.height() > metrics.row_h * 1.6;
 
     if has_right && !ui.is_sizing_pass() {
-        if right_wrapped && aligned_min_x > right_min_x {
-            // Right wrapped inside a narrowed rect based on a stale cached width;
-            // clear the cache so the next frame measures its unwrapped width across
-            // the full `right_avail_w`.
-            ui.data_mut(|data| data.remove_temp::<f32>(right_w_id));
-            ui.ctx().request_repaint();
-        } else {
-            let measured_w = if right_wrapped && same_row && has_left {
-                // Right wrapped inside the cramped remaining width: mark it wider than
-                // `remaining_w` so the next frame promotes it to its own row.
-                remaining_w + metrics.em(4.0)
-            } else if right_wrapped {
-                // Right still wrapped across the full available width; cache `right_avail_w`
-                // so it stays left-aligned instead of oscillating between narrowed and full widths.
-                right_avail_w
-            } else {
-                right_rect.width()
-            };
-            let changed = cached_right_w.is_none_or(|prev| (prev - measured_w).abs() > 0.5);
-            ui.data_mut(|data| data.insert_temp(right_w_id, measured_w));
-            if changed {
-                ui.ctx().request_repaint();
-            }
-        }
+        update_footer_right_width_cache(
+            ui,
+            right_w_id,
+            cached_right_w,
+            right_layout,
+            right_rect,
+            metrics,
+        );
     }
 
     let used_rect = match (has_left, has_right) {
@@ -668,6 +683,42 @@ const fn sanitize_dim(value: f32) -> f32 {
         value.max(0.0)
     } else {
         0.0
+    }
+}
+
+fn update_footer_right_width_cache(
+    ui: &egui::Ui,
+    right_w_id: egui::Id,
+    cached_right_w: Option<f32>,
+    layout: FooterRightLayout,
+    right_rect: egui::Rect,
+    metrics: UiMetrics,
+) {
+    let right_wrapped = right_rect.height() > metrics.row_h * 1.6;
+    if right_wrapped && layout.aligned_min_x > layout.right_min_x {
+        // Right wrapped inside a narrowed rect based on a stale cached width;
+        // clear the cache so the next frame measures its unwrapped width across
+        // the full `right_avail_w`.
+        ui.data_mut(|data| data.remove_temp::<f32>(right_w_id));
+        ui.ctx().request_repaint();
+        return;
+    }
+
+    let measured_w = if right_wrapped && layout.same_row && layout.has_left {
+        // Right wrapped inside the cramped remaining width: mark it wider than
+        // `remaining_w` so the next frame promotes it to its own row.
+        layout.remaining_w + metrics.em(4.0)
+    } else if right_wrapped {
+        // Right still wrapped across the full available width; cache `right_avail_w`
+        // so it stays left-aligned instead of oscillating between narrowed and full widths.
+        layout.right_avail_w
+    } else {
+        right_rect.width()
+    };
+    let changed = cached_right_w.is_none_or(|prev| (prev - measured_w).abs() > 0.5);
+    ui.data_mut(|data| data.insert_temp(right_w_id, measured_w));
+    if changed {
+        ui.ctx().request_repaint();
     }
 }
 
