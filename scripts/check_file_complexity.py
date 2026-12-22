@@ -3,7 +3,8 @@
 
 Measures SonarSource Cognitive Complexity on production Rust code (excluding
 `tests/`, `tests.rs`, `*_tests.rs`, and inline `#[cfg(test)]` blocks by default)
-and exits non-zero when any file exceeds `--max-cog-sum` (default: 150).
+and exits non-zero when any file exceeds `--max-cog-sum` (default: 150) or
+`--max-cog-max` (default: 25).
 """
 
 from __future__ import annotations
@@ -215,15 +216,12 @@ def parse_args() -> argparse.Namespace:
         help="Maximum allowed file cognitive complexity sum (default: 150).",
     )
     parser.add_argument(
+        "--max-cog-max",
         "--warn-cog-max",
+        dest="max_cog_max",
         type=float,
         default=25.0,
-        help="Advisory threshold for max single-function cognitive complexity (default: 25; 0 to disable).",
-    )
-    parser.add_argument(
-        "--strict-cog-max",
-        action="store_true",
-        help="Also fail (exit 1) when any file exceeds --warn-cog-max.",
+        help="Maximum allowed single-function cognitive complexity (default: 25; 0 to disable).",
     )
     parser.add_argument(
         "--include-tests",
@@ -263,20 +261,20 @@ def main() -> int:
     rows = collect_metrics(paths, include_tests=args.include_tests)
     over_sum = [r for r in rows if float(r["cog_sum"]) > args.max_cog_sum]
     over_max = (
-        [r for r in rows if float(r["cog_max"]) > args.warn_cog_max]
-        if args.warn_cog_max > 0
+        [r for r in rows if float(r["cog_max"]) > args.max_cog_max]
+        if args.max_cog_max > 0
         else []
     )
 
-    failed = bool(over_sum) or (args.strict_cog_max and bool(over_max))
+    failed = bool(over_sum) or bool(over_max)
 
     if args.json:
         payload = {
             "files_analyzed": len(rows),
             "max_cog_sum": args.max_cog_sum,
-            "warn_cog_max": args.warn_cog_max,
-            "violations": over_sum,
-            "cog_max_warnings": over_max,
+            "max_cog_max": args.max_cog_max,
+            "cog_sum_violations": over_sum,
+            "cog_max_violations": over_max,
             "top": rows[: args.top] if args.top > 0 else [],
             "passed": not failed,
         }
@@ -286,8 +284,8 @@ def main() -> int:
     mode = "all code" if args.include_tests else "prod-only"
     print(
         f"Analyzed {len(rows)} Rust files ({mode}); "
-        f"cap: CogSum <= {args.max_cog_sum:.0f}"
-        + (f", advisory: CogMax <= {args.warn_cog_max:.0f}" if args.warn_cog_max > 0 else "")
+        f"caps: CogSum <= {args.max_cog_sum:.0f}"
+        + (f", CogMax <= {args.max_cog_max:.0f}" if args.max_cog_max > 0 else "")
     )
 
     if args.top > 0:
@@ -297,20 +295,21 @@ def main() -> int:
     if over_sum:
         print(f"\nFAIL: {len(over_sum)} file(s) exceed CogSum > {args.max_cog_sum:.0f}:")
         print_table(over_sum)
-    else:
-        print(f"\nPASS: all files have CogSum <= {args.max_cog_sum:.0f}.")
 
     if over_max:
-        label = "FAIL" if args.strict_cog_max else "WARN"
         only_max = [r for r in over_max if r not in over_sum]
-        if only_max or args.strict_cog_max:
-            print(
-                f"\n{label}: {len(over_max)} file(s) have a function with "
-                f"CogMax > {args.warn_cog_max:.0f}"
-                + (f" ({len(only_max)} not already listed above):" if only_max else ":")
-            )
-            if only_max:
-                print_table(only_max)
+        print(
+            f"\nFAIL: {len(over_max)} file(s) exceed CogMax > {args.max_cog_max:.0f}"
+            + (f" ({len(only_max)} not already listed above):" if only_max else " (all listed above).")
+        )
+        if only_max:
+            print_table(only_max)
+
+    if not failed:
+        print(
+            f"\nPASS: all files satisfy CogSum <= {args.max_cog_sum:.0f}"
+            + (f" and CogMax <= {args.max_cog_max:.0f}." if args.max_cog_max > 0 else ".")
+        )
 
     return 1 if failed else 0
 
