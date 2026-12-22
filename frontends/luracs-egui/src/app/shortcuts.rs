@@ -1,10 +1,9 @@
 //! Global keyboard shortcut mapping and key-chord matching for the egui shell,
 //! powered by [`craft_keymap::egui`].
 
-use craft_keymap::Key;
 use eframe::egui;
 
-pub(super) fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyChord) -> bool {
+pub(super) fn consume_exact_chord(ctx: &egui::Context, chord: luracs_core::KeyChord) -> bool {
     let platform = craft_keymap::egui::platform(ctx);
     let craft_chord = chord.as_craft();
     // INVARIANT: Require exact chord/modifier matching via `craft_keymap::egui::matches`
@@ -27,23 +26,14 @@ pub(super) fn consume_exact_chord(ctx: &egui::Context, chord: &luracs_core::KeyC
     })
 }
 
-/// Converts an `egui` key press and modifier set into a canonical [`luracs_core::KeyChord`]
-/// using [`craft_keymap::egui`].
-/// Maps an `egui::Key` to its canonical `luracs_core::KeyChord` key name via [`craft_keymap::Key::from_egui`].
-#[must_use]
-pub fn egui_key_to_chord_name(key: egui::Key) -> Option<&'static str> {
-    let craft_key = Key::from_egui(key)?;
-    (craft_key != Key::Escape).then(|| craft_key.name())
-}
-
-pub(super) const fn is_chord_function_key(chord: &luracs_core::KeyChord) -> bool {
+pub(super) const fn is_chord_function_key(chord: luracs_core::KeyChord) -> bool {
     chord.is_function_key()
 }
 
 pub(super) fn poll_global_shortcut_command_id(
     ctx: &egui::Context,
     keymap: &luracs_core::Keymap,
-    availability: &luracs_core::command_registry::AvailabilityContext,
+    availability: luracs_core::command_registry::AvailabilityContext,
 ) -> Option<&'static str> {
     use luracs_core::command_registry::CommandRegistry;
 
@@ -58,11 +48,11 @@ pub(super) fn poll_global_shortcut_command_id(
             if keymap.is_overridden(spec.id) != overridden_pass {
                 continue;
             }
-            if !CommandRegistry::is_enabled(spec, availability) {
+            if !CommandRegistry::is_enabled(spec, &availability) {
                 continue;
             }
             if let Some(chord) = keymap.effective_chord(spec.id)
-                && consume_exact_chord(ctx, &chord)
+                && consume_exact_chord(ctx, chord)
             {
                 return Some(spec.id);
             }

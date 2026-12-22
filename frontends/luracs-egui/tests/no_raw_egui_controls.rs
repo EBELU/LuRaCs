@@ -1,464 +1,450 @@
 //! Regression guard ensuring all `frontends/luracs-egui*/src/` crates contain zero raw
 //! `egui` interactive controls that have `craft-ui-widgets` equivalents.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
-/// Raw `egui` interactive control patterns banned in non-test frontend code.
-const FORBIDDEN_PATTERNS: &[&str] = &[
-    "ui.button(",
-    "egui::Button::new(",
-    "ui.small_button(",
-    "ui.selectable_label(",
-    "ui.toggle_value(",
-    "ui.selectable_value(",
-    "ui.checkbox(",
-    "egui::Checkbox::",
-    "ui.radio_value(",
-    "ui.radio(",
-    "TextEdit::singleline(",
-    "TextEdit::multiline(",
-    "ui.text_edit_singleline(",
-    "ui.text_edit_multiline(",
-    "egui::Slider::new(",
-    "egui::ProgressBar::new(",
-];
+    /// Raw `egui` interactive control patterns banned in non-test frontend code.
+    const FORBIDDEN_PATTERNS: &[&str] = &[
+        "ui.button(",
+        "egui::Button::new(",
+        "ui.small_button(",
+        "ui.selectable_label(",
+        "ui.toggle_value(",
+        "ui.selectable_value(",
+        "ui.checkbox(",
+        "egui::Checkbox::",
+        "ui.radio_value(",
+        "ui.radio(",
+        "TextEdit::singleline(",
+        "TextEdit::multiline(",
+        "ui.text_edit_singleline(",
+        "ui.text_edit_multiline(",
+        "egui::Slider::new(",
+        "egui::ProgressBar::new(",
+    ];
 
-/// Collects all non-test `.rs` files recursively under `dir`.
-fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        panic!("failed to read directory: {}", dir.display());
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .map(|entry| entry.expect("failed to read dir entry").path())
-        .collect();
-    paths.sort();
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum CfgTestState {
+        InBlock {
+            brace_depth: usize,
+        },
+        None,
+        PendingItem {
+            angle_depth: usize,
+            bracket_depth: usize,
+            paren_depth: usize,
+        },
+    }
 
-    for path in paths {
-        if path.is_dir() {
-            if path.file_name().is_some_and(|name| name == "tests") {
-                continue;
-            }
-            collect_rs_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            if path.file_name().is_some_and(|name| name == "tests.rs") {
-                continue;
-            }
-            out.push(path);
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CfgTestState {
-    None,
-    PendingItem {
-        bracket_depth: usize,
-        paren_depth: usize,
-        angle_depth: usize,
-    },
-    InBlock {
-        brace_depth: usize,
-    },
-}
-
-/// Returns `true` if `bytes[pos..]` starts with `#[cfg(test)]` (allowing ASCII
-/// whitespace around tokens), returning the end byte index after `]`.
-fn match_cfg_test_attr(bytes: &[u8], pos: usize) -> Option<usize> {
-    let mut i = pos;
-    if bytes.get(i) != Some(&b'#') {
-        return None;
-    }
-    i += 1;
-    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b'[') {
-        return None;
-    }
-    i += 1;
-    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if !bytes.get(i..)?.starts_with(b"cfg") {
-        return None;
-    }
-    i += 3;
-    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b'(') {
-        return None;
-    }
-    i += 1;
-    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if !bytes.get(i..)?.starts_with(b"test") {
-        return None;
-    }
-    i += 4;
-    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b')') {
-        return None;
-    }
-    i += 1;
-    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b']') {
-        return None;
-    }
-    Some(i + 1)
-}
-
-/// Attempts to parse a Rust raw string literal starting at `bytes[pos..]`
-/// (`r"..."`, `r#"..."#`, `br"..."`, `br#"..."#`, `cr"..."`, `cr#"..."#`).
-/// Returns the index immediately after the closing delimiter if matched.
-fn consume_raw_string(bytes: &[u8], pos: usize) -> Option<usize> {
-    let mut i = pos;
-    if matches!(bytes.get(i), Some(b'b' | b'c')) && bytes.get(i + 1) == Some(&b'r') {
-        i += 2;
-    } else if bytes.get(i) == Some(&b'r') {
-        i += 1;
-    } else {
-        return None;
-    }
-    let mut hashes = 0usize;
-    while bytes.get(i) == Some(&b'#') {
-        hashes += 1;
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b'"') {
-        return None;
-    }
-    i += 1;
-    while i < bytes.len() {
-        if bytes[i] == b'"' {
-            let mut end = i + 1;
-            let mut matched = 0usize;
-            while matched < hashes && bytes.get(end) == Some(&b'#') {
-                matched += 1;
-                end += 1;
-            }
-            if matched == hashes {
-                return Some(end);
-            }
-        }
-        i += 1;
-    }
-    Some(bytes.len())
-}
-
-/// Strips comments and `#[cfg(test)]`-annotated items (using brace-depth
-/// tracking rather than truncating the remainder of the file) while preserving
-/// newline positions so reported line numbers match the original source.
-fn strip_comments_and_cfg_test(src: &str) -> String {
-    let bytes = src.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    let mut cfg_state = CfgTestState::None;
-
-    let push_blank = |out: &mut Vec<u8>, slice: &[u8]| {
-        for &b in slice {
-            out.push(if b == b'\n' { b'\n' } else { b' ' });
-        }
-    };
-
-    while i < bytes.len() {
-        // Line comment: // ... \n
-        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            let start = i;
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            push_blank(&mut out, &bytes[start..i]);
-            continue;
-        }
-
-        // Nested block comment: /* ... */
-        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let start = i;
-            i += 2;
-            let mut depth = 1usize;
-            while i < bytes.len() && depth > 0 {
-                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            push_blank(&mut out, &bytes[start..i]);
-            continue;
-        }
-
-        // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
-        if let Some(end) = consume_raw_string(bytes, i) {
-            push_blank(&mut out, &bytes[i..end]);
-            i = end;
-            continue;
-        }
-
-        // Regular string literal: "..."
-        if bytes[i] == b'"' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(bytes.len());
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            push_blank(&mut out, &bytes[start..i]);
-            continue;
-        }
-
-        // Character literal: 'a', '\'', '\u{7FFF}' (distinguished from lifetimes like `'a`)
-        if bytes[i] == b'\'' {
-            let start = i;
-            if bytes.get(i + 1) == Some(&b'\\') {
-                // Escaped char literal: find closing `'`
-                let mut j = i + 2;
-                if j < bytes.len() {
-                    j += 1;
-                }
-                while j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' {
-                    j += 1;
-                }
-                if bytes.get(j) == Some(&b'\'') {
-                    i = j + 1;
-                    if cfg_state == CfgTestState::None {
-                        out.extend_from_slice(&bytes[start..i]);
-                    } else {
-                        push_blank(&mut out, &bytes[start..i]);
-                    }
-                    continue;
-                }
-            } else if let Some(ch) = src[i + 1..].chars().next() {
-                let close = i + 1 + ch.len_utf8();
-                if bytes.get(close) == Some(&b'\'') {
-                    i = close + 1;
-                    if cfg_state == CfgTestState::None {
-                        out.extend_from_slice(&bytes[start..i]);
-                    } else {
-                        push_blank(&mut out, &bytes[start..i]);
-                    }
-                    continue;
-                }
-            }
-        }
-
-        // Detect `#[cfg(test)]` attribute outside an already-active skip block.
-        if cfg_state == CfgTestState::None
-            && let Some(end) = match_cfg_test_attr(bytes, i)
-        {
-            push_blank(&mut out, &bytes[i..end]);
-            cfg_state = CfgTestState::PendingItem {
-                bracket_depth: 0,
-                paren_depth: 0,
-                angle_depth: 0,
-            };
-            i = end;
-            continue;
-        }
-
-        let b = bytes[i];
-        match cfg_state {
+    fn advance_cfg_state(
+        cfg_state: &mut CfgTestState,
+        bytes: &[u8],
+        pos: usize,
+        byte: u8,
+        out: &mut Vec<u8>,
+    ) {
+        match *cfg_state {
             CfgTestState::None => {
-                out.push(b);
+                out.push(byte);
             }
             CfgTestState::PendingItem {
+                mut angle_depth,
                 mut bracket_depth,
                 mut paren_depth,
-                mut angle_depth,
             } => {
-                out.push(if b == b'\n' { b'\n' } else { b' ' });
-                match b {
-                    b'[' => bracket_depth += 1,
+                out.push(if byte == b'\n' { b'\n' } else { b' ' });
+                let prev_byte = pos.checked_sub(1).and_then(|idx| bytes.get(idx).copied());
+                match byte {
+                    b'[' => bracket_depth = bracket_depth.saturating_add(1),
                     b']' => bracket_depth = bracket_depth.saturating_sub(1),
-                    b'(' => paren_depth += 1,
+                    b'(' => paren_depth = paren_depth.saturating_add(1),
                     b')' => paren_depth = paren_depth.saturating_sub(1),
-                    b'<' => angle_depth += 1,
-                    b'>' if i == 0 || !matches!(bytes[i - 1], b'-' | b'=') => {
+                    b'<' => angle_depth = angle_depth.saturating_add(1),
+                    b'>' if !matches!(prev_byte, Some(b'-' | b'=')) => {
                         angle_depth = angle_depth.saturating_sub(1);
                     }
                     b';' | b',' | b'}'
                         if bracket_depth == 0 && paren_depth == 0 && angle_depth == 0 =>
                     {
-                        cfg_state = CfgTestState::None;
-                        i += 1;
-                        continue;
+                        *cfg_state = CfgTestState::None;
+                        return;
                     }
                     b'{' if bracket_depth == 0 && paren_depth == 0 && angle_depth == 0 => {
-                        cfg_state = CfgTestState::InBlock { brace_depth: 1 };
-                        i += 1;
-                        continue;
+                        *cfg_state = CfgTestState::InBlock { brace_depth: 1 };
+                        return;
                     }
                     _ => {}
                 }
-                cfg_state = CfgTestState::PendingItem {
+                *cfg_state = CfgTestState::PendingItem {
+                    angle_depth,
                     bracket_depth,
                     paren_depth,
-                    angle_depth,
                 };
             }
             CfgTestState::InBlock { mut brace_depth } => {
-                out.push(if b == b'\n' { b'\n' } else { b' ' });
-                match b {
-                    b'{' => brace_depth += 1,
+                out.push(if byte == b'\n' { b'\n' } else { b' ' });
+                match byte {
+                    b'{' => brace_depth = brace_depth.saturating_add(1),
                     b'}' => brace_depth = brace_depth.saturating_sub(1),
                     _ => {}
                 }
-                cfg_state = if brace_depth == 0 {
+                *cfg_state = if brace_depth == 0 {
                     CfgTestState::None
                 } else {
                     CfgTestState::InBlock { brace_depth }
                 };
             }
         }
-        i += 1;
     }
 
-    String::from_utf8(out).expect("stripped source remains valid UTF-8")
-}
+    /// Collects all non-test `.rs` files recursively under `dir`.
+    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let entries = fs::read_dir(dir).expect("failed to read directory");
+        let mut paths: Vec<PathBuf> = entries
+            .map(|entry| entry.expect("failed to read dir entry").path())
+            .collect();
+        paths.sort();
 
-/// Normalizes ASCII whitespace around `.` and `::` across newlines so
-/// multiline-wrapped method/path calls (e.g. `ui\n    .button(` or
-/// `egui::TextEdit\n    ::singleline(`) match `FORBIDDEN_PATTERNS`, while
-/// returning a per-byte 1-based original line number map.
-fn normalize_for_scan(cleaned: &str) -> (String, Vec<usize>) {
-    let bytes = cleaned.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut line_map = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    let mut line_no = 1usize;
-
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            let ws_start_line = line_no;
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                if bytes[i] == b'\n' {
-                    line_no += 1;
+        for path in paths {
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name == "tests") {
+                    continue;
                 }
-                i += 1;
+                collect_rs_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                if path.file_name().is_some_and(|name| name == "tests.rs") {
+                    continue;
+                }
+                out.push(path);
             }
-            let prev_is_joiner = out.last() == Some(&b'.') || out.ends_with(b"::");
-            let next_is_joiner = bytes.get(i) == Some(&b'.')
-                || bytes.get(i..).is_some_and(|rest| rest.starts_with(b"::"));
-            if !prev_is_joiner && !next_is_joiner {
-                out.push(b' ');
-                line_map.push(ws_start_line);
+        }
+    }
+
+    fn consume_block_comment(bytes: &[u8], pos: usize) -> Option<usize> {
+        if !bytes.get(pos..)?.starts_with(b"/*") {
+            return None;
+        }
+        let mut idx = pos.saturating_add(2);
+        let mut depth = 1_usize;
+        while idx < bytes.len() && depth > 0 {
+            let rest = bytes.get(idx..).unwrap_or_default();
+            if rest.starts_with(b"/*") {
+                depth = depth.saturating_add(1);
+                idx = idx.saturating_add(2);
+            } else if rest.starts_with(b"*/") {
+                depth = depth.saturating_sub(1);
+                idx = idx.saturating_add(2);
+            } else {
+                idx = idx.saturating_add(1);
             }
-        } else {
-            out.push(bytes[i]);
-            line_map.push(line_no);
-            i += 1;
+        }
+        Some(idx)
+    }
+
+    fn consume_char_literal(src: &str, bytes: &[u8], pos: usize) -> Option<usize> {
+        if bytes.get(pos).copied() != Some(b'\'') {
+            return None;
+        }
+        let next = pos.saturating_add(1);
+        if bytes.get(next).copied() == Some(b'\\') {
+            let mut idx = pos.saturating_add(3);
+            while let Some(&byte) = bytes.get(idx) {
+                if byte == b'\'' || byte == b'\n' {
+                    break;
+                }
+                idx = idx.saturating_add(1);
+            }
+            if bytes.get(idx).copied() == Some(b'\'') {
+                return Some(idx.saturating_add(1));
+            }
+            return None;
+        }
+        let ch = src.get(next..)?.chars().next()?;
+        let close = next.saturating_add(ch.len_utf8());
+        (bytes.get(close).copied() == Some(b'\'')).then_some(close.saturating_add(1))
+    }
+
+    fn consume_line_comment(bytes: &[u8], pos: usize) -> Option<usize> {
+        if !bytes.get(pos..)?.starts_with(b"//") {
+            return None;
+        }
+        let mut idx = pos.saturating_add(2);
+        while let Some(&byte) = bytes.get(idx) {
+            if byte == b'\n' {
+                break;
+            }
+            idx = idx.saturating_add(1);
+        }
+        Some(idx)
+    }
+
+    /// Attempts to parse a Rust raw string literal starting at `bytes[pos..]`
+    /// (`r"..."`, `r#"..."#`, `br"..."`, `br#"..."#`, `cr"..."`, `cr#"..."#`).
+    /// Returns the index immediately after the closing delimiter if matched.
+    fn consume_raw_string(bytes: &[u8], pos: usize) -> Option<usize> {
+        let rest = bytes.get(pos..)?;
+        let after_prefix = rest
+            .strip_prefix(b"br")
+            .or_else(|| rest.strip_prefix(b"cr"))
+            .or_else(|| rest.strip_prefix(b"r"))?;
+        let hashes = after_prefix
+            .iter()
+            .take_while(|&&byte| byte == b'#')
+            .count();
+        let after_hashes = after_prefix.get(hashes..)?.strip_prefix(b"\"")?;
+
+        let mut search_idx = 0_usize;
+        while let Some(rel_quote) = after_hashes
+            .get(search_idx..)
+            .and_then(|tail| tail.iter().position(|&byte| byte == b'"'))
+        {
+            let after_quote = search_idx.saturating_add(rel_quote).saturating_add(1);
+            let matched = after_hashes
+                .get(after_quote..)
+                .unwrap_or_default()
+                .iter()
+                .take(hashes)
+                .take_while(|&&byte| byte == b'#')
+                .count();
+            if matched == hashes {
+                let consumed = bytes
+                    .len()
+                    .saturating_sub(after_hashes.len())
+                    .saturating_add(after_quote)
+                    .saturating_add(hashes);
+                return Some(consumed);
+            }
+            search_idx = after_quote;
+        }
+        Some(bytes.len())
+    }
+
+    fn consume_regular_string(bytes: &[u8], pos: usize) -> Option<usize> {
+        if bytes.get(pos).copied() != Some(b'"') {
+            return None;
+        }
+        let mut idx = pos.saturating_add(1);
+        while let Some(&byte) = bytes.get(idx) {
+            if byte == b'\\' {
+                idx = idx.saturating_add(2).min(bytes.len());
+            } else if byte == b'"' {
+                return Some(idx.saturating_add(1));
+            } else {
+                idx = idx.saturating_add(1);
+            }
+        }
+        Some(idx)
+    }
+
+    /// Returns the end byte index after `]` if `bytes[pos..]` starts with
+    /// `#[cfg(test)]` (allowing ASCII whitespace around tokens).
+    fn match_cfg_test_attr(bytes: &[u8], pos: usize) -> Option<usize> {
+        let rest = bytes
+            .get(pos..)?
+            .strip_prefix(b"#")?
+            .trim_ascii_start()
+            .strip_prefix(b"[")?
+            .trim_ascii_start()
+            .strip_prefix(b"cfg")?
+            .trim_ascii_start()
+            .strip_prefix(b"(")?
+            .trim_ascii_start()
+            .strip_prefix(b"test")?
+            .trim_ascii_start()
+            .strip_prefix(b")")?
+            .trim_ascii_start()
+            .strip_prefix(b"]")?;
+        Some(bytes.len().saturating_sub(rest.len()))
+    }
+
+    /// Normalizes ASCII whitespace around `.` and `::` across newlines so
+    /// multiline-wrapped method/path calls (e.g. `ui\n    .button(` or
+    /// `egui::TextEdit\n    ::singleline(`) match `FORBIDDEN_PATTERNS`, while
+    /// returning a per-byte 1-based original line number map.
+    fn normalize_for_scan(cleaned: &str) -> (String, Vec<usize>) {
+        let bytes = cleaned.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut line_map = Vec::with_capacity(bytes.len());
+        let mut idx = 0_usize;
+        let mut line_no = 1_usize;
+
+        while let Some(&byte) = bytes.get(idx) {
+            if byte.is_ascii_whitespace() {
+                let ws_start_line = line_no;
+                while let Some(&ws_byte) = bytes.get(idx) {
+                    if !ws_byte.is_ascii_whitespace() {
+                        break;
+                    }
+                    if ws_byte == b'\n' {
+                        line_no = line_no.saturating_add(1);
+                    }
+                    idx = idx.saturating_add(1);
+                }
+                let prev_is_joiner = out.last() == Some(&b'.') || out.ends_with(b"::");
+                let next_is_joiner = bytes.get(idx) == Some(&b'.')
+                    || bytes.get(idx..).is_some_and(|rest| rest.starts_with(b"::"));
+                if !prev_is_joiner && !next_is_joiner {
+                    out.push(b' ');
+                    line_map.push(ws_start_line);
+                }
+            } else {
+                out.push(byte);
+                line_map.push(line_no);
+                idx = idx.saturating_add(1);
+            }
+        }
+
+        (
+            String::from_utf8(out).expect("normalized source remains valid UTF-8"),
+            line_map,
+        )
+    }
+
+    fn push_blank(out: &mut Vec<u8>, slice: &[u8]) {
+        for &byte in slice {
+            out.push(if byte == b'\n' { b'\n' } else { b' ' });
         }
     }
 
-    (
-        String::from_utf8(out).expect("normalized source remains valid UTF-8"),
-        line_map,
-    )
-}
+    /// Scans a single source string and returns `(line_number, pattern, trimmed_snippet)`
+    /// for every forbidden raw `egui` control occurrence outside comments and
+    /// `#[cfg(test)]` items, including multiline-wrapped calls.
+    fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
+        let cleaned = strip_comments_and_cfg_test(src);
+        let orig_lines: Vec<&str> = src.lines().collect();
+        let (normalized, line_map) = normalize_for_scan(&cleaned);
+        let mut violations = Vec::new();
 
-/// Scans a single source string and returns `(line_number, pattern, trimmed_snippet)`
-/// for every forbidden raw `egui` control occurrence outside comments and
-/// `#[cfg(test)]` items, including multiline-wrapped calls.
-fn scan_source(src: &str) -> Vec<(usize, &'static str, String)> {
-    let cleaned = strip_comments_and_cfg_test(src);
-    let orig_lines: Vec<&str> = src.lines().collect();
-    let (normalized, line_map) = normalize_for_scan(&cleaned);
-    let mut violations = Vec::new();
-
-    for &pattern in FORBIDDEN_PATTERNS {
-        for (byte_idx, _) in normalized.match_indices(pattern) {
-            let start_line = line_map[byte_idx];
-            let end_line = line_map[byte_idx + pattern.len() - 1];
-            let snippet = orig_lines
-                .get(start_line.saturating_sub(1)..end_line.min(orig_lines.len()))
-                .map(|slice| {
-                    slice
-                        .iter()
-                        .map(|l| l.trim())
-                        .filter(|l| !l.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .unwrap_or_default();
-            violations.push((start_line, pattern, snippet));
+        for &pattern in FORBIDDEN_PATTERNS {
+            for (byte_idx, _) in normalized.match_indices(pattern) {
+                let start_line = line_map.get(byte_idx).copied().unwrap_or(1);
+                let end_idx = byte_idx.saturating_add(pattern.len()).saturating_sub(1);
+                let end_line = line_map.get(end_idx).copied().unwrap_or(start_line);
+                let snippet = orig_lines
+                    .get(start_line.saturating_sub(1)..end_line.min(orig_lines.len()))
+                    .map_or_else(String::new, |slice| {
+                        slice
+                            .iter()
+                            .map(|line| line.trim())
+                            .filter(|line| !line.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    });
+                violations.push((start_line, pattern, snippet));
+            }
         }
+
+        violations.sort_by_key(|(line_no, pattern, _)| (*line_no, *pattern));
+        violations
     }
 
-    violations.sort_by_key(|(line_no, pattern, _)| (*line_no, *pattern));
-    violations
-}
+    /// Strips comments and `#[cfg(test)]`-annotated items (using brace-depth
+    /// tracking rather than truncating the remainder of the file) while preserving
+    /// newline positions so reported line numbers match the original source.
+    fn strip_comments_and_cfg_test(src: &str) -> String {
+        let bytes = src.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut idx = 0_usize;
+        let mut cfg_state = CfgTestState::None;
 
-#[test]
-fn no_raw_egui_controls_in_src() {
-    let frontends_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("luracs-egui must live under frontends/");
-    let expected_crates = [
-        "luracs-egui",
-        "luracs-egui-kit",
-        "luracs-egui-screens",
-        "luracs-egui-tabs",
-        "luracs-egui-tools",
-        "luracs-egui-dialogs",
-    ];
-    let mut files = Vec::new();
-    for crate_name in expected_crates {
-        let src_root = frontends_root.join(crate_name).join("src");
+        while let Some(&byte) = bytes.get(idx) {
+            if let Some(end) = consume_line_comment(bytes, idx)
+                .or_else(|| consume_block_comment(bytes, idx))
+                .or_else(|| consume_raw_string(bytes, idx))
+                .or_else(|| consume_regular_string(bytes, idx))
+            {
+                push_blank(&mut out, bytes.get(idx..end).unwrap_or_default());
+                idx = end;
+                continue;
+            }
+
+            if let Some(end) = consume_char_literal(src, bytes, idx) {
+                let slice = bytes.get(idx..end).unwrap_or_default();
+                if cfg_state == CfgTestState::None {
+                    out.extend_from_slice(slice);
+                } else {
+                    push_blank(&mut out, slice);
+                }
+                idx = end;
+                continue;
+            }
+
+            if cfg_state == CfgTestState::None
+                && let Some(end) = match_cfg_test_attr(bytes, idx)
+            {
+                push_blank(&mut out, bytes.get(idx..end).unwrap_or_default());
+                cfg_state = CfgTestState::PendingItem {
+                    angle_depth: 0,
+                    bracket_depth: 0,
+                    paren_depth: 0,
+                };
+                idx = end;
+                continue;
+            }
+
+            advance_cfg_state(&mut cfg_state, bytes, idx, byte, &mut out);
+            idx = idx.saturating_add(1);
+        }
+
+        String::from_utf8(out).expect("stripped source remains valid UTF-8")
+    }
+
+    #[test]
+    fn no_raw_egui_controls_in_src() {
+        let frontends_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("luracs-egui must live under frontends/");
+        let expected_crates = [
+            "luracs-egui",
+            "luracs-egui-kit",
+            "luracs-egui-screens",
+            "luracs-egui-tabs",
+            "luracs-egui-tools",
+            "luracs-egui-dialogs",
+        ];
+        let mut files = Vec::new();
+        for crate_name in expected_crates {
+            let src_root = frontends_root.join(crate_name).join("src");
+            assert!(
+                src_root.is_dir(),
+                "expected crate source directory {}",
+                src_root.display()
+            );
+            let before = files.len();
+            collect_rs_files(&src_root, &mut files);
+            assert!(
+                files.len() > before,
+                "expected non-empty list of .rs files under {}",
+                src_root.display()
+            );
+        }
+
+        let mut violations = Vec::new();
+        for path in files {
+            let content = fs::read_to_string(&path).expect("failed to read frontend source file");
+            let rel = path.strip_prefix(frontends_root).unwrap_or(&path);
+            for (line_no, pattern, snippet) in scan_source(&content) {
+                violations.push(format!(
+                    "{}:{line_no}: forbidden `{pattern}` -> {snippet}",
+                    rel.display()
+                ));
+            }
+        }
+
         assert!(
-            src_root.is_dir(),
-            "expected crate source directory {}",
-            src_root.display()
-        );
-        let before = files.len();
-        collect_rs_files(&src_root, &mut files);
-        assert!(
-            files.len() > before,
-            "expected non-empty list of .rs files under {}",
-            src_root.display()
+            violations.is_empty(),
+            "Found {} raw egui interactive control(s) in frontends/luracs-egui*/src/:\n{}",
+            violations.len(),
+            violations.join("\n")
         );
     }
 
-    let mut violations = Vec::new();
-    for path in files {
-        let content = fs::read_to_string(&path)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
-        let rel = path.strip_prefix(frontends_root).unwrap_or(&path);
-        for (line_no, pattern, snippet) in scan_source(&content) {
-            violations.push(format!(
-                "{}:{line_no}: forbidden `{pattern}` -> {snippet}",
-                rel.display()
-            ));
-        }
-    }
-
-    assert!(
-        violations.is_empty(),
-        "Found {} raw egui interactive control(s) in frontends/luracs-egui*/src/:\n{}",
-        violations.len(),
-        violations.join("\n")
-    );
-}
-
-#[test]
-fn scanner_catches_violation_and_skips_cfg_test_blocks() {
-    let synthetic = r#"
+    #[test]
+    fn scanner_catches_violation_and_skips_cfg_test_blocks() {
+        let synthetic = r#"
 fn production_before(ui: &mut egui::Ui) {
     // Comments mentioning ui.button("ignored") must not trigger.
     /* Block comments with ui.checkbox(&mut x, "ignored") and { braces } are ignored. */
@@ -466,7 +452,7 @@ fn production_before(ui: &mut egui::Ui) {
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
+#[doc(hidden)]
 mod tests {
     fn helper(ui: &mut egui::Ui, flag: &mut bool, text: &mut String) {
         let brace_in_str = "}";
@@ -486,23 +472,24 @@ fn production_after(ui: &mut egui::Ui) {
 }
 "#;
 
-    let findings = scan_source(synthetic);
-    assert_eq!(
-        findings.len(),
-        1,
-        "expected exactly 1 violation after cfg(test), got: {findings:?}"
-    );
-    assert_eq!(findings[0].1, "ui.button(");
-    assert!(
-        findings[0].2.contains("must be caught after cfg(test)"),
-        "unexpected snippet: {}",
-        findings[0].2
-    );
-}
+        let findings = scan_source(synthetic);
+        assert_eq!(
+            findings.len(),
+            1,
+            "expected exactly 1 violation after cfg(test), got: {findings:?}"
+        );
+        let first = findings.first().expect("expected 1 finding");
+        assert_eq!(first.1, "ui.button(");
+        assert!(
+            first.2.contains("must be caught after cfg(test)"),
+            "unexpected snippet: {}",
+            first.2
+        );
+    }
 
-#[test]
-fn scanner_catches_multiline_wrapped_calls() {
-    let synthetic = r#"
+    #[test]
+    fn scanner_catches_multiline_wrapped_calls() {
+        let synthetic = r#"
 fn wrapped_controls(ui: &mut egui::Ui, flag: &mut bool, text: &mut String) {
     if ui
         .button("x")
@@ -515,18 +502,18 @@ fn wrapped_controls(ui: &mut egui::Ui, flag: &mut bool, text: &mut String) {
 }
 "#;
 
-    let findings = scan_source(synthetic);
-    let patterns: Vec<&str> = findings.iter().map(|(_, p, _)| *p).collect();
-    assert_eq!(
-        patterns,
-        vec!["ui.button(", "ui.checkbox(", "TextEdit::singleline("],
-        "expected all three multiline-wrapped calls to be caught, got: {findings:?}"
-    );
-}
+        let findings = scan_source(synthetic);
+        let patterns: Vec<&str> = findings.iter().map(|&(_, pattern, _)| pattern).collect();
+        assert_eq!(
+            patterns,
+            vec!["ui.button(", "ui.checkbox(", "TextEdit::singleline("],
+            "expected all three multiline-wrapped calls to be caught, got: {findings:?}"
+        );
+    }
 
-#[test]
-fn scanner_exits_cfg_test_on_struct_field_and_catches_following_production_fn() {
-    let synthetic = r#"
+    #[test]
+    fn scanner_exits_cfg_test_on_struct_field_and_catches_following_production_fn() {
+        let synthetic = r#"
 struct State {
     #[cfg(test)]
     test_only_flag: bool,
@@ -541,33 +528,33 @@ fn production_after_struct(ui: &mut egui::Ui) {
 }
 "#;
 
-    let findings = scan_source(synthetic);
-    assert_eq!(
-        findings.len(),
-        1,
-        "expected production function after #[cfg(test)] struct fields to be caught, got: {findings:?}"
-    );
-    assert_eq!(findings[0].1, "ui.button(");
-    assert!(
-        findings[0]
-            .2
-            .contains("must not be swallowed by cfg(test) field"),
-        "unexpected snippet: {}",
-        findings[0].2
-    );
-}
+        let findings = scan_source(synthetic);
+        assert_eq!(
+            findings.len(),
+            1,
+            "expected production function after #[cfg(test)] struct fields to be caught, got: {findings:?}"
+        );
+        let first = findings.first().expect("expected 1 finding");
+        assert_eq!(first.1, "ui.button(");
+        assert!(
+            first.2.contains("must not be swallowed by cfg(test) field"),
+            "unexpected snippet: {}",
+            first.2
+        );
+    }
 
-#[test]
-fn scanner_ignores_banned_patterns_inside_production_string_literals() {
-    let synthetic = r##"
+    #[test]
+    fn scanner_ignores_banned_patterns_inside_production_string_literals() {
+        let synthetic = r##"
 fn docs_helper() -> (&'static str, &'static str) {
     ("Do not call ui.button() here", r#"or egui::Button::new("x")"#)
 }
 "##;
 
-    let findings = scan_source(synthetic);
-    assert!(
-        findings.is_empty(),
-        "string literals in production code must not trigger false positives, got: {findings:?}"
-    );
+        let findings = scan_source(synthetic);
+        assert!(
+            findings.is_empty(),
+            "string literals in production code must not trigger false positives, got: {findings:?}"
+        );
+    }
 }

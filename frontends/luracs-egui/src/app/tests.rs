@@ -1,5 +1,5 @@
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use luracs_clients::{DeviceCommand, PollConfig};
 use luracs_core::settings::{PathOverrides, Paths, Settings};
 use luracs_core::{BleDeviceKind, NetworkDeviceKind, UsbDeviceKind};
@@ -7,6 +7,200 @@ use luracs_core::{BleDeviceKind, NetworkDeviceKind, UsbDeviceKind};
 use super::*;
 use crate::gui::workbench::RibbonAction;
 use crate::gui::{ConfirmAction, ConfirmModal};
+
+struct ShortcutTestState {
+    app: EguiApp,
+    close_cmd_count: usize,
+}
+
+fn build_app_harness(app: EguiApp, size: egui::Vec2) -> Harness<'static, EguiApp> {
+    Harness::builder()
+        .with_context_setup(install_craft_runtime)
+        .with_size(size)
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, egui_app: &mut EguiApp| {
+                ui.ctx()
+                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                egui_app.render_ui(ui);
+            },
+            app,
+        )
+}
+
+fn assert_command_palette_and_modal_blocking(harness: &mut Harness<'static, EguiApp>) {
+    // 1. Ctrl+K opens and toggles Command Palette.
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(harness.state().gui.command_palette.is_open());
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(!harness.state().gui.command_palette.is_open());
+
+    // 2. Ctrl+K is blocked when a root ModalShell is open.
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Notice",
+            "Blocking modal",
+        ))));
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    assert!(
+        !harness.state().gui.command_palette.is_open(),
+        "Ctrl+K must be blocked while a ModalShell is open"
+    );
+    harness.state_mut().gui.modal_stack.clear();
+    harness.run();
+}
+
+fn assert_connections_hub_routing_and_escape(
+    harness: &mut Harness<'static, EguiApp>,
+    ctx: &egui::Context,
+) {
+    // 3. Connection commands and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
+    for (cmd_id, expected_tab) in [
+        ("devices.usb.open", ConnectionTab::Usb),
+        ("devices.ble.open", ConnectionTab::Ble),
+        ("devices.network.open", ConnectionTab::Network),
+        ("devices.serial.open", ConnectionTab::Serial),
+        ("devices.serial_gps.open", ConnectionTab::SerialGps),
+        ("file.drivers.open", ConnectionTab::Drivers),
+    ] {
+        let egui_app = harness.state_mut();
+        assert!(egui_app.gui.execute_command_id(ctx, &egui_app.core, cmd_id));
+        assert!(egui_app.gui.connections_hub.is_open());
+        assert_eq!(egui_app.gui.connections_hub.active_tab(), expected_tab);
+    }
+    assert_eq!(harness.state().gui.network_window.address, "10.1.2.3");
+
+    // RibbonAction::ToggleConnectionsHub closes when open, opens when closed.
+    {
+        let egui_app = harness.state_mut();
+        egui_app
+            .gui
+            .handle_ribbon_action(ctx, &egui_app.core, RibbonAction::ToggleConnectionsHub);
+        assert!(!egui_app.gui.connections_hub.is_open());
+        egui_app
+            .gui
+            .handle_ribbon_action(ctx, &egui_app.core, RibbonAction::ToggleConnectionsHub);
+        assert!(egui_app.gui.connections_hub.is_open());
+    }
+
+    // GuiAction::OpenUsbConnect switches to USB tab.
+    {
+        let egui_app = harness.state_mut();
+        egui_app
+            .gui
+            .handle_gui_actions(ctx, &egui_app.core, vec![GuiAction::OpenUsbConnect]);
+        assert!(egui_app.gui.connections_hub.is_open());
+        assert_eq!(
+            egui_app.gui.connections_hub.active_tab(),
+            ConnectionTab::Usb
+        );
+    }
+
+    // RibbonAction::Command("options.command_palette.open") opens palette and closes hub.
+    {
+        let egui_app = harness.state_mut();
+        egui_app.gui.handle_ribbon_action(
+            ctx,
+            &egui_app.core,
+            RibbonAction::Command("options.command_palette.open"),
+        );
+        assert!(egui_app.gui.command_palette.is_open());
+        assert!(!egui_app.gui.connections_hub.is_open());
+    }
+
+    // 4. Foreground root ModalShell takes Escape priority over Command Palette & Connections Hub.
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Error",
+            "Modal above palette",
+        ))));
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(
+        harness.state().gui.modal_stack.is_empty(),
+        "Escape must dismiss foreground root ModalShell first"
+    );
+    assert!(
+        harness.state().gui.command_palette.is_open(),
+        "Command Palette behind a root ModalShell must remain open after first Escape"
+    );
+
+    harness.state_mut().gui.command_palette.close();
+    {
+        let egui_app = harness.state_mut();
+        assert!(
+            egui_app
+                .gui
+                .execute_command_id(ctx, &egui_app.core, "devices.network.open")
+        );
+    }
+    harness
+        .state_mut()
+        .gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Error",
+            "Modal above connections hub",
+        ))));
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(harness.state().gui.modal_stack.is_empty());
+    assert!(
+        harness.state().gui.connections_hub.is_open(),
+        "Connections Hub behind a root ModalShell must remain open after first Escape"
+    );
+}
+
+fn assert_driver_import_refreshes_hub(
+    harness: &mut Harness<'static, EguiApp>,
+    ctx: &egui::Context,
+    dir: &Path,
+) {
+    // 5. Drivers tab refreshes on the frame after ImportDriverFiles executes.
+    let src_driver = dir.join("imported_new_driver.so");
+    std::fs::write(&src_driver, b"driver_bytes").expect("write source driver");
+    {
+        let egui_app = harness.state_mut();
+        assert!(
+            egui_app
+                .gui
+                .execute_command_id(ctx, &egui_app.core, "file.drivers.open")
+        );
+    }
+    harness.run();
+    assert!(harness.query_by_label("imported_new_driver.so").is_none());
+
+    harness
+        .state_mut()
+        .gui
+        .menu_file_dialog
+        .slot
+        .set_ready_for_test(MenuFileResult::ImportDrivers(Some(vec![src_driver])));
+    for _ in 0..20_u8 {
+        harness.step();
+        if harness.query_by_label("imported_new_driver.so").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        harness.query_by_label("imported_new_driver.so").is_some(),
+        "Drivers list in open Connections Hub must reload after ImportDriverFiles tick"
+    );
+}
 
 #[test]
 fn add_calc_roi_opens_spectrogram_rois_in_dock_leaf_while_spectrum_focused() {
@@ -61,176 +255,13 @@ fn command_palette_shortcut_and_connections_hub_routing() {
     let app = make_headless_app(&dir);
     app.core.settings.write_settings().session.last_network_ip = "10.1.2.3".to_owned();
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let mut harness = build_app_harness(app, egui::vec2(1280.0, 800.0));
     harness.run();
 
-    // 1. Ctrl+K opens and toggles Command Palette.
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
-    harness.step();
-    assert!(harness.state().gui.command_palette.is_open());
-
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
-    harness.step();
-    assert!(!harness.state().gui.command_palette.is_open());
-
-    // 2. Ctrl+K is blocked when a root ModalShell is open.
-    harness
-        .state_mut()
-        .gui
-        .modal_stack
-        .push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Notice",
-            "Blocking modal",
-        ))));
-    harness.run();
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
-    harness.step();
-    assert!(
-        !harness.state().gui.command_palette.is_open(),
-        "Ctrl+K must be blocked while a ModalShell is open"
-    );
-    harness.state_mut().gui.modal_stack.clear();
-    harness.run();
-
-    // 3. Connection commands and GuiAction::OpenUsbConnect route to ConnectionsHubState::open_tab.
+    assert_command_palette_and_modal_blocking(&mut harness);
     let ctx = harness.ctx.clone();
-    for (cmd_id, expected_tab) in [
-        ("devices.usb.open", ConnectionTab::Usb),
-        ("devices.ble.open", ConnectionTab::Ble),
-        ("devices.network.open", ConnectionTab::Network),
-        ("devices.serial.open", ConnectionTab::Serial),
-        ("devices.serial_gps.open", ConnectionTab::SerialGps),
-        ("file.drivers.open", ConnectionTab::Drivers),
-    ] {
-        let app = harness.state_mut();
-        assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
-        assert!(app.gui.connections_hub.is_open());
-        assert_eq!(app.gui.connections_hub.active_tab(), expected_tab);
-    }
-    assert_eq!(harness.state().gui.network_window.address, "10.1.2.3");
-
-    // RibbonAction::ToggleConnectionsHub closes when open, opens when closed.
-    {
-        let app = harness.state_mut();
-        app.gui
-            .handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
-        assert!(!app.gui.connections_hub.is_open());
-        app.gui
-            .handle_ribbon_action(&ctx, &app.core, RibbonAction::ToggleConnectionsHub);
-        assert!(app.gui.connections_hub.is_open());
-    }
-
-    // GuiAction::OpenUsbConnect switches to USB tab.
-    {
-        let app = harness.state_mut();
-        app.gui
-            .handle_gui_actions(&ctx, &app.core, vec![GuiAction::OpenUsbConnect]);
-        assert!(app.gui.connections_hub.is_open());
-        assert_eq!(app.gui.connections_hub.active_tab(), ConnectionTab::Usb);
-    }
-
-    // RibbonAction::Command("options.command_palette.open") opens palette and closes hub.
-    {
-        let app = harness.state_mut();
-        app.gui.handle_ribbon_action(
-            &ctx,
-            &app.core,
-            RibbonAction::Command("options.command_palette.open"),
-        );
-        assert!(app.gui.command_palette.is_open());
-        assert!(!app.gui.connections_hub.is_open());
-    }
-
-    // 4. Foreground root ModalShell takes Escape priority over Command Palette & Connections Hub.
-    harness
-        .state_mut()
-        .gui
-        .modal_stack
-        .push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Error",
-            "Modal above palette",
-        ))));
-    harness.run();
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    assert!(
-        harness.state().gui.modal_stack.is_empty(),
-        "Escape must dismiss foreground root ModalShell first"
-    );
-    assert!(
-        harness.state().gui.command_palette.is_open(),
-        "Command Palette behind a root ModalShell must remain open after first Escape"
-    );
-
-    harness.state_mut().gui.command_palette.close();
-    {
-        let app = harness.state_mut();
-        assert!(
-            app.gui
-                .execute_command_id(&ctx, &app.core, "devices.network.open")
-        );
-    }
-    harness
-        .state_mut()
-        .gui
-        .modal_stack
-        .push(Modal::root(ModalKind::Info(InfoModal::new(
-            "Error",
-            "Modal above connections hub",
-        ))));
-    harness.run();
-    harness.key_press(egui::Key::Escape);
-    harness.step();
-    assert!(harness.state().gui.modal_stack.is_empty());
-    assert!(
-        harness.state().gui.connections_hub.is_open(),
-        "Connections Hub behind a root ModalShell must remain open after first Escape"
-    );
-
-    // 5. Drivers tab refreshes on the frame after ImportDriverFiles executes.
-    let src_driver = dir.join("imported_new_driver.so");
-    std::fs::write(&src_driver, b"driver_bytes").expect("write source driver");
-    {
-        let app = harness.state_mut();
-        assert!(
-            app.gui
-                .execute_command_id(&ctx, &app.core, "file.drivers.open")
-        );
-    }
-    harness.run();
-    assert!(harness.query_by_label("imported_new_driver.so").is_none());
-
-    // Simulate MenuFileResult::ImportDrivers arriving during render_top_chrome:
-    // push ImportDriverFiles + arm pending_driver_refresh; post-render tick copies
-    // the file, and the next frame's Gui::render invalidates & reloads the list.
-    harness
-        .state_mut()
-        .gui
-        .menu_file_dialog
-        .slot
-        .set_ready_for_test(MenuFileResult::ImportDrivers(Some(vec![src_driver])));
-    // Wait briefly for the spawned thread to populate the slot, then run two frames.
-    for _ in 0..20 {
-        harness.step();
-        if harness.query_by_label("imported_new_driver.so").is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    assert!(
-        harness.query_by_label("imported_new_driver.so").is_some(),
-        "Drivers list in open Connections Hub must reload after ImportDriverFiles tick"
-    );
+    assert_connections_hub_routing_and_escape(&mut harness, &ctx);
+    assert_driver_import_refreshes_hub(&mut harness, &ctx, &dir);
 
     drop(std::fs::remove_dir_all(&dir));
 }
@@ -340,10 +371,7 @@ fn execute_command_id_handles_all_67_registry_commands_and_view_toggles() {
 
 #[test]
 fn external_theme_version_bump_preserves_settings_live_preview_and_updates_revert_target() {
-    use crate::theme_egui::apply_startup_theme;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    use crate::theme_egui::{Density, tokens_from_ctx};
+    use crate::theme_egui::{Density, apply_startup_theme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_external_theme_live_preview_{}",
@@ -357,13 +385,14 @@ fn external_theme_version_bump_preserves_settings_live_preview_and_updates_rever
         .settings_dialog
         .open_with(&app.core.settings.read_settings());
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder()
+        .with_context_setup(install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                app.render_ui(ui);
+            |ui, egui_app: &mut EguiApp| {
+                egui_app.render_ui(ui);
             },
             app,
         );
@@ -416,17 +445,7 @@ fn main_shell_dock_si_mode_roundtrip_preserves_preset_and_rects() {
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1280.0, 900.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let mut harness = build_app_harness(app, egui::vec2(1280.0, 900.0));
 
     assert!(harness.state_mut().gui.workbench.select_preset("survey"));
     harness.run();
@@ -483,7 +502,7 @@ fn main_shell_dock_si_mode_roundtrip_preserves_preset_and_rects() {
             .gui
             .last_panel_rects
             .get(&PanelId::Map)
-            .is_some_and(|r| r.height() > 0.0),
+            .is_some_and(|rect| rect.height() > 0.0),
         "primary height must be non-zero after exiting si_mode"
     );
 
@@ -496,17 +515,7 @@ fn main_shell_proportional_split_ignores_persisted_top_area_height() {
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1280.0, 1200.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let mut harness = build_app_harness(app, egui::vec2(1280.0, 1200.0));
 
     // Seed stale persisted Panel::top("top_area") height into egui::Memory.
     let seed_input = egui::RawInput {
@@ -530,8 +539,20 @@ fn main_shell_proportional_split_ignores_persisted_top_area_height() {
     harness.run();
 
     let central_h = harness.state().gui.last_central_rect.height();
-    let top_h = harness.state().gui.last_panel_rects[&PanelId::Spectrum].height();
-    let bottom_h = harness.state().gui.last_panel_rects[&PanelId::SpectrumInfo].height();
+    let top_h = harness
+        .state()
+        .gui
+        .last_panel_rects
+        .get(&PanelId::Spectrum)
+        .expect("Spectrum panel rect")
+        .height();
+    let bottom_h = harness
+        .state()
+        .gui
+        .last_panel_rects
+        .get(&PanelId::SpectrumInfo)
+        .expect("SpectrumInfo panel rect")
+        .height();
 
     assert!(
         top_h >= central_h * 0.50,
@@ -545,7 +566,7 @@ fn main_shell_proportional_split_ignores_persisted_top_area_height() {
     drop(std::fs::remove_dir_all(&dir));
 }
 
-pub fn make_headless_app(dir: &Path) -> EguiApp {
+pub(crate) fn make_headless_app(dir: &Path) -> EguiApp {
     drop(std::fs::create_dir_all(dir));
     let paths = Paths::with_overrides(
         PathOverrides::default()
@@ -573,12 +594,53 @@ pub fn make_headless_app(dir: &Path) -> EguiApp {
     EguiApp::new_headless(settings, rm, sm, sg, io, log_buffer)
 }
 
+fn assert_rail_doc_and_settings_toggles(
+    app: &mut EguiApp,
+    ctx: &egui::Context,
+    settings_vp: egui::ViewportId,
+) {
+    // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
+    app.gui.settings_dialog.open = false;
+    app.gui
+        .handle_rail_command(ctx, &app.core, "help.documentation.open");
+    assert!(app.gui.documentation_dialog.open);
+    app.gui
+        .handle_rail_command(ctx, &app.core, "help.documentation.open");
+    assert!(!app.gui.documentation_dialog.open);
+
+    app.gui
+        .handle_rail_command(ctx, &app.core, "options.settings.open");
+    assert!(app.gui.settings_dialog.open);
+    // Clean settings closes immediately on second toggle.
+    app.gui
+        .handle_rail_command(ctx, &app.core, "options.settings.open");
+    assert!(!app.gui.settings_dialog.open);
+
+    // Dirty settings pushes DiscardSettingsChanges modal instead of silently closing.
+    app.gui
+        .handle_rail_command(ctx, &app.core, "options.settings.open");
+    assert!(app.gui.settings_dialog.open);
+    app.core
+        .settings
+        .write_settings()
+        .plotting
+        .tabbed_spectrum_view ^= true;
+    app.gui
+        .handle_rail_command(ctx, &app.core, "options.settings.open");
+    assert!(
+        app.gui.settings_dialog.open,
+        "dirty Settings dialog must remain open pending DiscardSettingsChanges confirmation"
+    );
+    assert_eq!(app.gui.modal_stack.len(), 1);
+    assert_eq!(
+        app.gui.modal_stack.first().expect("discard modal").target,
+        settings_vp
+    );
+}
+
 #[test]
 fn rail_toggle_settings_reverts_active_craft_live_preview() {
-    use crate::theme_egui::apply_startup_theme;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    use crate::theme_egui::{Density, tokens_from_ctx};
+    use crate::theme_egui::{Density, apply_startup_theme, tokens_from_ctx};
 
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_rail_toggle_settings_revert_{}",
@@ -592,13 +654,14 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
         .settings_dialog
         .open_with(&app.core.settings.read_settings());
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder()
+        .with_context_setup(install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(10)
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                app.render_ui(ui);
+            |ui, egui_app: &mut EguiApp| {
+                egui_app.render_ui(ui);
             },
             app,
         );
@@ -616,9 +679,10 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     // Toggle Settings from the activity rail -> pushes DiscardSettingsChanges modal.
     {
         let ctx = harness.ctx.clone();
-        let app = harness.state_mut();
-        app.gui
-            .handle_rail_command(&ctx, &app.core, "options.settings.open");
+        let egui_app = harness.state_mut();
+        egui_app
+            .gui
+            .handle_rail_command(&ctx, &egui_app.core, "options.settings.open");
     }
     harness.run();
     assert!(harness.state().gui.settings_dialog.open);
@@ -632,10 +696,11 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
 
     // Also verify handle_confirm_action(DiscardSettingsChanges) fallback arm reverts live preview.
     {
-        let app = harness.state_mut();
-        app.gui
+        let egui_app = harness.state_mut();
+        egui_app
+            .gui
             .settings_dialog
-            .open_with(&app.core.settings.read_settings());
+            .open_with(&egui_app.core.settings.read_settings());
     }
     harness.run();
     harness.get_by_label("Compact").click();
@@ -643,9 +708,12 @@ fn rail_toggle_settings_reverts_active_craft_live_preview() {
     assert_eq!(tokens_from_ctx(&harness.ctx).density, Density::Compact);
     {
         let ctx = harness.ctx.clone();
-        let app = harness.state_mut();
-        app.gui
-            .handle_confirm_action(&ctx, &app.core, ConfirmAction::DiscardSettingsChanges);
+        let egui_app = harness.state_mut();
+        egui_app.gui.handle_confirm_action(
+            &ctx,
+            &egui_app.core,
+            ConfirmAction::DiscardSettingsChanges,
+        );
     }
     assert!(!harness.state().gui.settings_dialog.open);
     assert!(!harness.state().gui.settings_dialog.has_live_preview());
@@ -701,7 +769,8 @@ fn ribbon_rename_rail_toggles_acquiring_sync_and_settings_viewport_error_modal()
     let settings_vp = egui::ViewportId::from_hash_of(SettingsDialog::VIEWPORT_ID);
     assert_eq!(app.gui.modal_stack.len(), 1);
     assert_eq!(
-        app.gui.modal_stack[0].target, settings_vp,
+        app.gui.modal_stack.first().expect("import modal").target,
+        settings_vp,
         "layout import error modal must target Settings viewport when Settings is open"
     );
     app.gui.modal_stack.clear();
@@ -736,56 +805,17 @@ fn ribbon_rename_rail_toggles_acquiring_sync_and_settings_viewport_error_modal()
         .handle_confirm_action(&ctx, &app.core, ConfirmAction::DisconnectAll);
     assert!(app.gui.acquiring_devices.is_empty());
 
-    // 4. Activity rail Doc & Cfg toggle open/close cleanly (including dirty Settings confirmation).
-    app.gui.settings_dialog.open = false;
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "help.documentation.open");
-    assert!(app.gui.documentation_dialog.open);
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "help.documentation.open");
-    assert!(!app.gui.documentation_dialog.open);
-
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(app.gui.settings_dialog.open);
-    // Clean settings closes immediately on second toggle.
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(!app.gui.settings_dialog.open);
-
-    // Dirty settings pushes DiscardSettingsChanges modal instead of silently closing.
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(app.gui.settings_dialog.open);
-    app.core
-        .settings
-        .write_settings()
-        .plotting
-        .tabbed_spectrum_view ^= true;
-    app.gui
-        .handle_rail_command(&ctx, &app.core, "options.settings.open");
-    assert!(
-        app.gui.settings_dialog.open,
-        "dirty Settings dialog must remain open pending DiscardSettingsChanges confirmation"
-    );
-    assert_eq!(app.gui.modal_stack.len(), 1);
-    assert_eq!(app.gui.modal_stack[0].target, settings_vp);
+    assert_rail_doc_and_settings_toggles(&mut app, &ctx, settings_vp);
 
     drop(std::fs::remove_dir_all(&dir));
 }
 
-#[test]
-fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_app_modal_shortcuts_test_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
+fn seed_modal_shortcut_harness(dir: &Path) -> (Harness<'static, EguiApp>, String, String) {
     // Seed a spectrum ROI and a spectrogram ROI via AppCommands.
     let mut sm = SpectrumManager::new(
         ColorScheme::default(),
         dir.join("app").join("unique_instrument_library"),
-        std::path::Path::new(concat!(
+        Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../resources/nuclide_data"
         )),
@@ -793,24 +823,24 @@ fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
     .expect("spectrum manager");
     sm.create_spectrum("Spec1", 1024, None, false)
         .expect("create spectrum");
-    let paths = luracs_core::settings::Paths::with_overrides(
-        luracs_core::settings::PathOverrides::default()
+    let paths = Paths::with_overrides(
+        PathOverrides::default()
             .config(dir.join("cfg"))
             .appdata(dir.join("app"))
-            .last_opened_dir(dir.clone()),
+            .last_opened_dir(dir.to_path_buf()),
     )
     .expect("build test paths");
     let settings = Arc::new(std::sync::RwLock::new(
-        luracs_core::settings::Settings::builder()
+        Settings::builder()
             .paths(paths)
             .build()
             .expect("build settings"),
     ));
     let io = IoManager::from_settings(&settings.read_settings());
-    let rm = RunManager::new(16, luracs_clients::PollConfig::default()).expect("run manager");
+    let rm = RunManager::new(16, PollConfig::default()).expect("run manager");
     let mut sg = SpectrogramManager::new();
     let sg_roi_tag = sg.add_roi(luracs_core::NewSpectrogramRoi {
-        e_region: (100.0, 200.0),
+        e_region: (100.0_f64, 200.0_f64),
         alias: Some("SgROI".into()),
         emission: None,
     });
@@ -820,7 +850,7 @@ fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
     app.gui
         .pending_commands
         .push(AppCommand::AddRoi(Box::new(luracs_core::NewRoi::new(
-            100.0, 200.0,
+            100.0_f64, 200.0_f64,
         ))));
     app.core.tick(&mut app.gui);
     let roi_tag = app
@@ -837,17 +867,18 @@ fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
     app.core.tick(&mut app.gui);
     app.gui.spectrogram_screen.selected_roi = Some(sg_roi_tag.clone());
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1280.0, 900.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let harness = build_app_harness(app, egui::vec2(1280.0, 900.0));
+    (harness, roi_tag, sg_roi_tag)
+}
+
+#[test]
+fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_app_modal_shortcuts_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let (mut harness, roi_tag, sg_roi_tag) = seed_modal_shortcut_harness(&dir);
 
     // --- Spectrum screen with open root modal ---
     harness
@@ -953,7 +984,7 @@ fn root_modal_blocks_spectrum_and_spectrogram_delete_and_escape_shortcuts() {
 }
 
 #[test]
-fn test_app_si_mode_connections_and_shutdown() {
+fn app_si_mode_connections_and_shutdown() {
     let dir = std::env::temp_dir().join("luracs_app_unit_test");
     drop(std::fs::remove_dir_all(&dir));
     let mut app = make_headless_app(&dir);
@@ -1017,22 +1048,12 @@ fn test_app_si_mode_connections_and_shutdown() {
 }
 
 #[test]
-fn test_kittest_app_render_ui_all_tabs() {
+fn kittest_app_render_ui_all_tabs() {
     let dir = std::env::temp_dir().join("luracs_app_kittest");
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1200.0, 800.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let mut harness = build_app_harness(app, egui::vec2(1200.0, 800.0));
     harness.run();
 
     for panel in [
@@ -1066,24 +1087,25 @@ fn test_kittest_app_render_ui_all_tabs() {
 }
 
 #[test]
-fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
+fn kittest_craft_toast_renders_and_dismisses_on_close_click() {
     let dir = std::env::temp_dir().join(format!("luracs_test_craft_toasts_{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     let mut app = make_headless_app(&dir);
     app.gui
         .toast_with_tone(ToastTone::Success, "Saved layout cleanly");
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder()
+        .with_context_setup(install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
-            |ui, app: &mut EguiApp| {
+            |ui, egui_app: &mut EguiApp| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
+                egui_app.render_ui(ui);
             },
             app,
         );
-    super::install_craft_runtime(&harness.ctx);
+    install_craft_runtime(&harness.ctx);
     harness.step();
     assert_eq!(harness.state().gui.toasts.len(), 1);
     assert!(harness.query_by_label("Saved layout cleanly").is_some());
@@ -1138,15 +1160,7 @@ fn test_kittest_craft_toast_renders_and_dismisses_on_close_click() {
     drop(std::fs::remove_dir_all(&dir));
 }
 
-#[test]
-fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
-    let dir = std::env::temp_dir().join(format!(
-        "luracs_test_global_shortcuts_{}",
-        std::process::id()
-    ));
-    drop(std::fs::remove_dir_all(&dir));
-    let app = make_headless_app(&dir);
-
+fn assert_pure_global_shortcut_polling() {
     // 1. Pure shortcut polling verifies Ctrl+O, Ctrl+Q, Ctrl+,, and F1 dispatch directly to CommandRegistry IDs.
     let avail = luracs_core::command_registry::AvailabilityContext::default();
     let default_keymap = luracs_core::Keymap::new();
@@ -1176,7 +1190,7 @@ fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
             ..Default::default()
         };
         ctx.begin_pass(raw);
-        let got = poll_global_shortcut_command_id(&ctx, &default_keymap, &avail);
+        let got = poll_global_shortcut_command_id(&ctx, &default_keymap, avail);
         let mut out = ctx.end_pass();
         out.textures_delta.clear();
         assert_eq!(got, Some(expected));
@@ -1197,30 +1211,40 @@ fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
             ..Default::default()
         };
         ctx.begin_pass(raw);
-        let got = poll_global_shortcut_command_id(&ctx, &default_keymap, &avail);
+        let got = poll_global_shortcut_command_id(&ctx, &default_keymap, avail);
         let mut out = ctx.end_pass();
         out.textures_delta.clear();
         assert_eq!(got, None, "Ctrl+Shift+O must not trigger Ctrl+O");
     }
+}
+
+#[test]
+fn kittest_global_shortcuts_dispatch_and_modal_blocking() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_test_global_shortcuts_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let app = make_headless_app(&dir);
+
+    assert_pure_global_shortcut_polling();
 
     // 2. End-to-end EguiApp harness: Ctrl+, opens Settings, F1 opens Documentation,
     //    Ctrl+Q emits ViewportCommand::Close, and all are blocked while a ModalShell is open.
-    struct ShortcutTestState {
-        app: EguiApp,
-        close_cmd_count: usize,
-    }
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+    let mut harness = Harness::builder()
+        .with_context_setup(install_craft_runtime)
         .with_size(egui::vec2(1280.0, 800.0))
         .build_ui_state(
             |ui, st: &mut ShortcutTestState| {
                 st.app.render_ui(ui);
-                let saw_close = ui.ctx().viewport(|v| {
-                    v.commands
+                let saw_close = ui.ctx().viewport(|viewport| {
+                    viewport
+                        .commands
                         .iter()
-                        .any(|c| matches!(c, egui::ViewportCommand::Close))
+                        .any(|cmd| matches!(cmd, egui::ViewportCommand::Close))
                 });
                 if saw_close {
-                    st.close_cmd_count += 1;
+                    st.close_cmd_count = st.close_cmd_count.saturating_add(1);
                 }
             },
             ShortcutTestState {
@@ -1306,8 +1330,38 @@ fn test_kittest_global_shortcuts_dispatch_and_modal_blocking() {
     drop(std::fs::remove_dir_all(&dir));
 }
 
+fn assert_conflict_override_wins_over_default() {
+    // Overridden binding wins over unedited default on conflict.
+    let mut conflict_km = luracs_core::Keymap::new();
+    conflict_km.set_override(
+        "panel.console.focus",
+        luracs_core::KeyChord::parse("Ctrl+O"),
+    );
+    let avail = luracs_core::command_registry::AvailabilityContext::default();
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::O,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw, |_ui| {
+        let winner = poll_global_shortcut_command_id(&ctx, &conflict_km, avail);
+        assert_eq!(
+            winner,
+            Some("panel.console.focus"),
+            "explicit user override must win over unedited default on conflict"
+        );
+    });
+    out.textures_delta.clear();
+}
+
 #[test]
-fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_palette() {
+fn kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_palette() {
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_remapped_keymap_{}",
         std::process::id()
@@ -1329,17 +1383,7 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         .keymap
         .set_override("panel.console.focus", luracs_core::KeyChord::parse("Alt+9"));
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let mut harness = build_app_harness(app, egui::vec2(1280.0, 800.0));
     harness.step();
 
     // Old default F1 must no longer open Documentation.
@@ -1376,7 +1420,6 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
     );
 
     // File menu reflects live remapped shortcut for Import via AccessKit keyboard_shortcut.
-    use egui_kittest::kittest::NodeT;
     harness.get_by_label("File").click();
     harness.run_steps(2);
     let expected_import_hint = harness
@@ -1434,41 +1477,34 @@ fn test_kittest_remapped_keymap_dispatches_dynamically_and_updates_menu_and_pale
         "Ribbon Search button tooltip must reflect remapped Command Palette shortcut"
     );
 
-    // Overridden binding wins over unedited default on conflict.
-    let mut conflict_km = luracs_core::Keymap::new();
-    conflict_km.set_override(
-        "panel.console.focus",
-        luracs_core::KeyChord::parse("Ctrl+O"),
-    );
-    let avail = luracs_core::command_registry::AvailabilityContext::default();
-    let ctx = egui::Context::default();
-    let raw = egui::RawInput {
-        events: vec![egui::Event::Key {
-            key: egui::Key::O,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::COMMAND,
-        }],
-        ..Default::default()
-    };
-    let mut out = ctx.run_ui(raw, |_ui| {
-        let winner = poll_global_shortcut_command_id(&ctx, &conflict_km, &avail);
-        assert_eq!(
-            winner,
-            Some("panel.console.focus"),
-            "explicit user override must win over unedited default on conflict"
-        );
-    });
-    out.textures_delta.clear();
+    assert_conflict_override_wins_over_default();
 
     drop(std::fs::remove_dir_all(&dir));
 }
 
-#[test]
-fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_state() {
-    use egui_kittest::kittest::NodeT;
+fn assert_view_submenu_checkbox_state(
+    harness: &mut Harness<'static, EguiApp>,
+    submenu: &str,
+    item: &str,
+    expected: egui::accesskit::Toggled,
+) {
+    if harness.query_by_label(item).is_none() {
+        harness.get_by_label("View").click();
+        harness.run_steps(2);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::MenuItem, submenu)
+            .click();
+        harness.run_steps(2);
+    }
+    assert_eq!(
+        harness.get_by_label(item).accesskit_node().toggled(),
+        Some(expected),
+        "MenuBarViewState must reflect {expected:?} for View -> {submenu} -> {item}"
+    );
+}
 
+#[test]
+fn kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_state() {
     let dir = std::env::temp_dir().join(format!(
         "luracs_test_view_checkbox_roundtrip_{}",
         std::process::id()
@@ -1476,33 +1512,16 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
     drop(std::fs::remove_dir_all(&dir));
     let app = make_headless_app(&dir);
 
-    let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut EguiApp| {
-                ui.ctx()
-                    .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                app.render_ui(ui);
-            },
-            app,
-        );
+    let mut harness = build_app_harness(app, egui::vec2(1280.0, 800.0));
     harness.run();
 
     // 1. Toggle View -> Spectrogram ROIs -> Compact View (false -> true -> false).
     assert!(!harness.state().gui.view_spectrogram_rois_compact);
-    harness.get_by_label("View").click();
-    harness.run_steps(2);
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrogram ROIs")
-        .click();
-    harness.run_steps(2);
-    assert_eq!(
-        harness
-            .get_by_label("Compact View")
-            .accesskit_node()
-            .toggled(),
-        Some(egui::accesskit::Toggled::False)
+    assert_view_submenu_checkbox_state(
+        &mut harness,
+        "Spectrogram ROIs",
+        "Compact View",
+        egui::accesskit::Toggled::False,
     );
     harness.get_by_label("Compact View").click();
     harness.run_steps(2);
@@ -1510,23 +1529,11 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
         harness.state().gui.view_spectrogram_rois_compact,
         "clicking View -> Spectrogram ROIs -> Compact View must toggle live state via execute_command_id"
     );
-
-    // Re-open the submenu on the next frame and verify MenuBarViewState reflects true.
-    if harness.query_by_label("Compact View").is_none() {
-        harness.get_by_label("View").click();
-        harness.run_steps(2);
-        harness
-        .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrogram ROIs")
-        .click();
-        harness.run_steps(2);
-    }
-    assert_eq!(
-        harness
-            .get_by_label("Compact View")
-            .accesskit_node()
-            .toggled(),
-        Some(egui::accesskit::Toggled::True),
-        "next frame's MenuBarViewState must render Compact View checkbox as checked"
+    assert_view_submenu_checkbox_state(
+        &mut harness,
+        "Spectrogram ROIs",
+        "Compact View",
+        egui::accesskit::Toggled::True,
     );
 
     // 2. Toggle View -> Spectrum -> Show ROI Labels (true -> false) persisted in settings.temp.
@@ -1562,22 +1569,11 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
             .spectrum_view_show_roi_labels,
         "clicking View -> Spectrum -> Show ROI Labels must toggle settings.temp.spectrum_view_show_roi_labels"
     );
-
-    if harness.query_by_label("Show ROI Labels").is_none() {
-        harness.get_by_label("View").click();
-        harness.run_steps(2);
-        harness
-            .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrum")
-            .click();
-        harness.run_steps(2);
-    }
-    assert_eq!(
-        harness
-            .get_by_label("Show ROI Labels")
-            .accesskit_node()
-            .toggled(),
-        Some(egui::accesskit::Toggled::False),
-        "next frame's MenuBarViewState must render Show ROI Labels checkbox as unchecked"
+    assert_view_submenu_checkbox_state(
+        &mut harness,
+        "Spectrum",
+        "Show ROI Labels",
+        egui::accesskit::Toggled::False,
     );
 
     drop(std::fs::remove_dir_all(&dir));
@@ -1607,15 +1603,19 @@ fn device_error_and_connection_lost_events_surface_error_toasts() {
     );
 
     assert!(
-        app.gui.toasts.iter().any(|t| {
-            t.tone == ToastTone::Error && t.text.contains("RC-410") && t.text.contains("BLE link lost")
+        app.gui.toasts.iter().any(|toast| {
+            toast.tone == ToastTone::Error
+                && toast.text.contains("RC-410")
+                && toast.text.contains("BLE link lost")
         }),
         "DeviceError event must push an Error toast visible to the user, got: {:?}",
         app.gui.toasts
     );
     assert!(
-        app.gui.toasts.iter().any(|t| {
-            t.tone == ToastTone::Error && t.text.contains("RC-410") && t.text.contains("Connection lost")
+        app.gui.toasts.iter().any(|toast| {
+            toast.tone == ToastTone::Error
+                && toast.text.contains("RC-410")
+                && toast.text.contains("Connection lost")
         }),
         "DeviceState::ConnectionLost must push an Error toast, got: {:?}",
         app.gui.toasts

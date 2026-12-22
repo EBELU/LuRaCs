@@ -43,11 +43,12 @@ use std::sync::Arc;
 
 use eframe::egui;
 use luracs_core::logging::LogBuffer;
-use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::settings::{SharedSettings, SharedSettingsExt as _};
 use luracs_core::{IoManager, RunManager, SpectrogramManager, SpectrumManager};
 
+const APP_ICON_SIZE_PX: u16 = 256;
+const APP_ICON_SIZE: u32 = APP_ICON_SIZE_PX as u32;
 const APP_LOGO_SVG: &[u8] = include_bytes!("../../../main_icon_green.svg");
-const APP_ICON_SIZE: u32 = 256;
 
 /// Rasterizes the embedded `LuRaCs` SVG logo into RGBA window icon data.
 fn load_app_icon() -> Option<Arc<egui::IconData>> {
@@ -65,11 +66,12 @@ fn load_app_icon() -> Option<Arc<egui::IconData>> {
 
     let mut pixmap = tiny_skia::Pixmap::new(APP_ICON_SIZE, APP_ICON_SIZE)?;
     let size = tree.size();
-    let sx = APP_ICON_SIZE as f32 / size.width();
-    let sy = APP_ICON_SIZE as f32 / size.height();
+    let icon_size_f32 = f32::from(APP_ICON_SIZE_PX);
+    let sx = icon_size_f32 / size.width();
+    let sy = icon_size_f32 / size.height();
     let scale = sx.min(sy);
-    let tx = size.width().mul_add(-scale, APP_ICON_SIZE as f32) * 0.5;
-    let ty = size.height().mul_add(-scale, APP_ICON_SIZE as f32) * 0.5;
+    let tx = size.width().mul_add(-scale, icon_size_f32) * 0.5;
+    let ty = size.height().mul_add(-scale, icon_size_f32) * 0.5;
     let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
@@ -175,6 +177,8 @@ pub fn run_gui(
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use super::*;
 
     #[test]
@@ -189,6 +193,23 @@ mod tests {
         // Verify non-transparent content is rendered (center of icon is opaque dark fill)
         let center_offset =
             (((APP_ICON_SIZE / 2) * APP_ICON_SIZE + (APP_ICON_SIZE / 2)) as usize) * 4;
-        assert_eq!(icon.rgba[center_offset + 3], 255);
+        assert_eq!(icon.rgba.get(center_offset + 3).copied(), Some(255));
+    }
+
+    #[test]
+    fn run_gui_entrypoint_signature_matches_contract() {
+        type Entry = fn(
+            SharedSettings,
+            RunManager,
+            SpectrumManager,
+            luracs_core::RoiManager,
+            SpectrogramManager,
+            IoManager,
+            Arc<LogBuffer>,
+            Option<String>,
+            Option<PathBuf>,
+        ) -> Result<(), Box<dyn Error>>;
+        let entrypoint: Entry = run_gui;
+        assert_eq!(size_of_val(&entrypoint), size_of::<usize>());
     }
 }

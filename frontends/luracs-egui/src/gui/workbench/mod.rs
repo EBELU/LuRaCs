@@ -3,7 +3,6 @@
 pub mod command_palette;
 pub mod connections_hub;
 pub mod inspector;
-pub use luracs_egui_kit::layouts;
 pub mod ribbon;
 pub mod viewer;
 
@@ -23,6 +22,7 @@ pub use layouts::{
     workspace_remove_panel,
 };
 pub use luracs_egui_kit::SelectionContext;
+pub use luracs_egui_kit::layouts;
 pub use ribbon::{
     RibbonAction, RibbonState, RibbonTelemetry, StatusStripInfo, render_menu_bar,
     render_options_bar, render_status_strip,
@@ -32,26 +32,20 @@ pub use viewer::{DockModalState, WorkbenchPanelSpecs, WorkbenchTabViewer};
 /// Runtime workbench state owning the active [`LayoutStore`] and persistence lifecycle.
 #[derive(Debug)]
 pub struct WorkbenchState {
-    /// Active and user-saved workspace presets persisted in `layouts.json`.
-    pub store: LayoutStore,
+    /// `true` when the dock tree or preset list has unsaved changes.
+    pub dirty: bool,
+    /// Panel currently holding focus in the active dock area.
+    pub focused_panel: Option<PanelId>,
     /// On-disk path to `layouts.json` derived from `persistence_file`.
     pub layouts_path: PathBuf,
+    /// Tracked [`WorkbenchPanelSpecs`] shared with `craft_ui_patterns::patterns::dock::DockArea`.
+    pub panel_specs: Tracked<WorkbenchPanelSpecs>,
     /// Preset ID remembered before entering locked SI Mode so exiting restores it.
     pub pre_si_preset_id: Option<String>,
     /// Currently inspected entity driving [`PanelId::Inspector`].
     pub selection: SelectionContext,
-    /// Panel currently holding focus in the active dock area.
-    pub focused_panel: Option<PanelId>,
-    /// Tracked [`WorkbenchPanelSpecs`] shared with `craft_ui_patterns::patterns::dock::DockArea`.
-    pub panel_specs: Tracked<WorkbenchPanelSpecs>,
-    /// `true` when the dock tree or preset list has unsaved changes.
-    pub dirty: bool,
-}
-
-/// Returns `true` if `panel` is currently the active tab of its group in `dock_state`.
-#[must_use]
-pub fn is_panel_active_in_dock(dock_state: &Workspace<PanelId>, panel: PanelId) -> bool {
-    workspace_is_panel_active(dock_state, panel)
+    /// Active and user-saved workspace presets persisted in `layouts.json`.
+    pub store: LayoutStore,
 }
 
 impl WorkbenchState {
@@ -128,7 +122,7 @@ impl WorkbenchState {
     pub fn focused_tab(&self) -> Option<PanelId> {
         let ws = &self.store.active_preset().dock_state;
         self.focused_panel
-            .filter(|p| workspace_is_panel_open(ws, *p))
+            .filter(|panel| workspace_is_panel_open(ws, *panel))
             .or_else(|| {
                 ws.layout()
                     .root
@@ -247,6 +241,12 @@ impl WorkbenchState {
     }
 }
 
+/// Returns `true` if `panel` is currently the active tab of its group in `dock_state`.
+#[must_use]
+pub fn is_panel_active_in_dock(dock_state: &Workspace<PanelId>, panel: PanelId) -> bool {
+    workspace_is_panel_active(dock_state, panel)
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui;
@@ -257,6 +257,24 @@ mod tests {
     use crate::app::tests::make_headless_app;
 
     struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_state_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
 
     #[test]
     fn dock_shell_renders_all_presets_without_panic() {
@@ -295,14 +313,14 @@ mod tests {
         // Spectrum is already open in the default analysis preset.
         let before_count = workspace_panels(&wb.store.active_preset().dock_state)
             .into_iter()
-            .filter(|&p| p == PanelId::Spectrum)
+            .filter(|&panel| panel == PanelId::Spectrum)
             .count();
         assert_eq!(before_count, 1);
 
         wb.focus_or_open(PanelId::Spectrum);
         let after_existing = workspace_panels(&wb.store.active_preset().dock_state)
             .into_iter()
-            .filter(|&p| p == PanelId::Spectrum)
+            .filter(|&panel| panel == PanelId::Spectrum)
             .count();
         assert_eq!(after_existing, 1);
 
@@ -311,7 +329,7 @@ mod tests {
         wb.focus_or_open(PanelId::SpectrumDerivatives);
         let deriv_count = workspace_panels(&wb.store.active_preset().dock_state)
             .into_iter()
-            .filter(|&p| p == PanelId::SpectrumDerivatives)
+            .filter(|&panel| panel == PanelId::SpectrumDerivatives)
             .count();
         assert_eq!(deriv_count, 1);
         assert!(wb.dirty);
@@ -321,6 +339,15 @@ mod tests {
         assert!(!wb.is_panel_open(PanelId::SpectrumDerivatives));
         wb.toggle_panel(PanelId::SpectrumDerivatives);
         assert!(wb.is_panel_open(PanelId::SpectrumDerivatives));
+    }
+
+    #[test]
+    fn is_panel_active_in_dock_reflects_active_tab() {
+        let dir = TempDirGuard::new("active_in_dock");
+        let wb = WorkbenchState::load(dir.0.join("layouts.json"));
+        let dock_state = &wb.store.active_preset().dock_state;
+        assert!(is_panel_active_in_dock(dock_state, PanelId::Spectrum));
+        assert!(!is_panel_active_in_dock(dock_state, PanelId::Calibration));
     }
 
     #[test]
@@ -349,23 +376,5 @@ mod tests {
         assert_eq!(wb.store.active_preset_id(), "survey");
         assert!(!wb.store.active_preset().locked);
         assert!(wb.pre_si_preset_id.is_none());
-    }
-
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_workbench_state_{label}_{}",
-                std::process::id()
-            ));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).expect("create temp test directory");
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
     }
 }

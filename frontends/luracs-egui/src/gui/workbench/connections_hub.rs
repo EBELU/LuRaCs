@@ -25,55 +25,71 @@ use crate::theme_egui::tokens_from_ctx;
 
 const BACKDROP_ALPHA: u8 = 120;
 const HUB_BODY_HEIGHT: f32 = 300.0;
-
 const HUB_MAX_WIDTH: f32 = 620.0;
+
+#[derive(Clone, Copy)]
+enum HubRescanAction {
+    Ble,
+    DriverDelete,
+    Gps,
+    NetworkLan,
+    Serial,
+    Usb,
+}
+
+struct HubCardOut<'out> {
+    close_requested: &'out mut bool,
+    outcome: &'out mut ConnectionsHubOutcome,
+    rescan_action: &'out mut Option<HubRescanAction>,
+    switched_tab: &'out mut Option<ConnectionTab>,
+}
 
 /// Active tab inside [`ConnectionsHubState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConnectionTab {
-    /// USB detector discovery and connection tab.
-    #[default]
-    Usb,
     /// Bluetooth Low Energy detector scan and connection tab.
     Ble,
+    /// Third-party hardware driver library management tab.
+    Drivers,
     /// TCP/network detector connection tab.
     Network,
     /// RS-232 serial detector discovery and connection tab.
     Serial,
     /// Serial port GPS discovery and connection tab.
     SerialGps,
-    /// Third-party hardware driver library management tab.
-    Drivers,
+    /// USB detector discovery and connection tab.
+    #[default]
+    Usb,
 }
 
 /// Borrowed state required to render [`ConnectionsHubState::show`].
-pub struct ConnectionsHubContext<'a> {
-    /// USB scanner and selection state.
-    pub usb: &'a mut UsbWindow,
+pub struct ConnectionsHubContext<'ctx> {
     /// BLE scanner and selection state.
-    pub ble: &'a mut BluetoothWindow,
-    /// Network IP/port connection form state.
-    pub network: &'a mut NetworkWindow,
-    /// RS-232 serial detector port list and connection form state.
-    pub serial_detector: &'a mut SerialDetectorWindow,
-    /// Serial GPS port list and connection form state.
-    pub serial_gps: &'a mut SerialGpsWindow,
-    /// Third-party driver library list and delete confirmation state.
-    pub drivers: &'a mut DriverLibraryDialog,
-    /// Tokio runtime handle used to spawn asynchronous USB/BLE scans.
-    pub runtime_handle: &'a Handle,
-    /// Directory containing installed third-party driver libraries.
-    pub drivers_dir: &'a Path,
-    /// Whether a GPS source is currently connected.
-    pub gps_connected: bool,
-    /// Currently connected detector `(name, address)` pairs used for scan filtering and disconnect.
-    pub connected_devices: &'a [(String, luracs_clients::DeviceAddress)],
-    /// Recently connected BLE detector names offered as one-click retry buttons.
-    pub recent_ble: &'a [String],
-    /// Last-used network detector IP address for pre-filling the Network tab.
-    pub last_network_ip: &'a str,
+    pub ble: &'ctx mut BluetoothWindow,
     /// `true` when a foreground root modal is open above the hub and owns input.
     pub blocked_by_modal: bool,
+    /// Currently connected detector `(name, address)` pairs used for scan filtering and disconnect.
+    pub connected_devices: &'ctx [(String, luracs_clients::DeviceAddress)],
+    /// Third-party driver library list and delete confirmation state.
+    pub drivers: &'ctx mut DriverLibraryDialog,
+    /// Directory containing installed third-party driver libraries.
+    pub drivers_dir: &'ctx Path,
+    /// Whether a GPS source is currently connected.
+    pub gps_connected: bool,
+    /// Last-used network detector IP address for pre-filling the Network tab.
+    pub last_network_ip: &'ctx str,
+    /// Network IP/port connection form state.
+    pub network: &'ctx mut NetworkWindow,
+    /// Recently connected BLE detector names offered as one-click retry buttons.
+    pub recent_ble: &'ctx [String],
+    /// Tokio runtime handle used to spawn asynchronous USB/BLE scans.
+    pub runtime_handle: &'ctx Handle,
+    /// RS-232 serial detector port list and connection form state.
+    pub serial_detector: &'ctx mut SerialDetectorWindow,
+    /// Serial GPS port list and connection form state.
+    pub serial_gps: &'ctx mut SerialGpsWindow,
+    /// USB scanner and selection state.
+    pub usb: &'ctx mut UsbWindow,
 }
 
 /// Actions emitted by [`ConnectionsHubState::show`] during a frame.
@@ -83,17 +99,17 @@ pub struct ConnectionsHubOutcome {
     pub connection: Option<ConnectionCommand>,
     /// Connected detector name to disconnect, if clicked.
     pub disconnect_device: Option<String>,
-    /// Recent Bluetooth device name to retry connecting to, if clicked.
-    pub retry_bluetooth: Option<String>,
     /// `true` when the user clicked `Import Drivers`.
     pub import_drivers: bool,
+    /// Recent Bluetooth device name to retry connecting to, if clicked.
+    pub retry_bluetooth: Option<String>,
 }
 
 /// Runtime state for the unified 6-tab Connections Hub modal/overlay.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ConnectionsHubState {
-    open: bool,
     active_tab: ConnectionTab,
+    open: bool,
 }
 
 impl ConnectionTab {
@@ -152,6 +168,43 @@ impl ConnectionsHubState {
         self.active_tab
     }
 
+    fn apply_switched_tab(
+        &mut self,
+        ctx: &egui::Context,
+        ctx_data: &mut ConnectionsHubContext<'_>,
+        next_tab: ConnectionTab,
+    ) {
+        self.active_tab = next_tab;
+        match next_tab {
+            ConnectionTab::Usb => {
+                if !ctx_data.usb.is_scanning() && ctx_data.usb.is_empty() {
+                    ctx_data.usb.start_scan(ctx_data.runtime_handle, ctx);
+                }
+            }
+            ConnectionTab::Ble => {
+                if !ctx_data.ble.is_scanning() && ctx_data.ble.is_empty() {
+                    ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx);
+                }
+            }
+            ConnectionTab::Network => {
+                ctx_data.network.init_last_ip(ctx_data.last_network_ip);
+            }
+            ConnectionTab::Serial => {
+                if ctx_data.serial_detector.is_ports_empty() {
+                    ctx_data.serial_detector.refresh_ports();
+                }
+            }
+            ConnectionTab::SerialGps => {
+                if ctx_data.serial_gps.is_ports_empty() {
+                    ctx_data.serial_gps.refresh_ports();
+                }
+            }
+            ConnectionTab::Drivers => {
+                ctx_data.drivers.ensure_loaded(ctx_data.drivers_dir);
+            }
+        }
+    }
+
     /// Closes the Connections Hub overlay.
     pub const fn close(&mut self) {
         self.open = false;
@@ -167,8 +220,8 @@ impl ConnectionsHubState {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            open: false,
             active_tab: ConnectionTab::Usb,
+            open: false,
         }
     }
 
@@ -178,29 +231,89 @@ impl ConnectionsHubState {
         self.open = true;
     }
 
+    fn render_card(
+        self,
+        ctx: &egui::Context,
+        viewport_rect: egui::Rect,
+        interaction_blocked: bool,
+        ctx_data: &mut ConnectionsHubContext<'_>,
+        card_out: &mut HubCardOut<'_>,
+    ) -> egui::InnerResponse<()> {
+        let card_width = (viewport_rect.width() - 48.0).clamp(320.0, HUB_MAX_WIDTH);
+        let tokens = tokens_from_ctx(ctx);
+        let floating_cr = egui::CornerRadius::same(f32_to_u8_clamped(tokens.shape.floating_radius));
+
+        egui::Area::new(egui::Id::unique("connections_hub_card"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .interactable(true)
+            .show(ctx, |card_ui| {
+                let frame = egui::Frame::NONE
+                    .fill(tokens.colors.surface.panel)
+                    .stroke(egui::Stroke::new(
+                        tokens.shape.stroke_width,
+                        tokens.colors.line.border,
+                    ))
+                    .corner_radius(floating_cr)
+                    .inner_margin(egui::Margin::same(14));
+                frame.show(card_ui, |inner_ui| {
+                    inner_ui.set_width(card_width - 28.0);
+                    inner_ui.add_enabled_ui(!interaction_blocked, |content_ui| {
+                        render_card_header(content_ui, card_out.close_requested);
+                        *card_out.switched_tab =
+                            render_tab_selector(content_ui, self.active_tab, interaction_blocked);
+
+                        let body_height =
+                            (viewport_rect.height() - 220.0).clamp(160.0, HUB_BODY_HEIGHT);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("connections_hub_body_scroll", self.active_tab as u8))
+                            .min_scrolled_height(body_height)
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(content_ui, |scroll_ui| {
+                                render_tab_body(
+                                    scroll_ui,
+                                    self.active_tab,
+                                    ctx_data,
+                                    card_out.outcome,
+                                    card_out.close_requested,
+                                );
+                            });
+
+                        if let Some(err) = active_tab_error(self.active_tab, ctx_data) {
+                            content_ui.add_space(4.0);
+                            render_status_strip(content_ui, StatusMessage::error(err));
+                        }
+
+                        content_ui.add_space(4.0);
+                        Divider::horizontal().show(content_ui);
+                        content_ui.add_space(4.0);
+
+                        render_tab_footer(
+                            content_ui,
+                            self.active_tab,
+                            ctx_data,
+                            card_out.outcome,
+                            card_out.close_requested,
+                            card_out.rescan_action,
+                        );
+                    });
+                });
+            })
+    }
+
     /// Renders the unified Connections Hub overlay when open.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        ctx_data: ConnectionsHubContext<'_>,
+        ctx_data: &mut ConnectionsHubContext<'_>,
     ) -> ConnectionsHubOutcome {
         let mut outcome = ConnectionsHubOutcome::default();
         if !self.open {
             return outcome;
         }
 
-        // Always poll active scans while open and hide devices that are already connected.
-        ctx_data.usb.poll_scan();
-        ctx_data.ble.poll_scan();
-        ctx_data.network.poll_scan();
-        ctx_data.usb.prune_connected(ctx_data.connected_devices);
-        ctx_data.ble.prune_connected(ctx_data.connected_devices);
-        if ctx_data.ble.is_scanning() || ctx_data.network.is_scanning() {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-        }
-        if self.active_tab == ConnectionTab::Drivers {
-            ctx_data.drivers.ensure_loaded(ctx_data.drivers_dir);
-        }
+        poll_active_scans(ui.ctx(), self.active_tab, ctx_data);
 
         let driver_modal_open =
             self.active_tab == ConnectionTab::Drivers && ctx_data.drivers.has_open_modal();
@@ -222,400 +335,29 @@ impl ConnectionsHubState {
         let mut close_requested = false;
         let mut switched_tab: Option<ConnectionTab> = None;
 
-        // 1. Dimmed backdrop (click outside closes hub unless a modal is open above it).
-        let mut backdrop_interacted = false;
-        let backdrop_resp = egui::Area::new(egui::Id::unique("connections_hub_backdrop"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(viewport_rect.min)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
-                backdrop_interacted =
-                    resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on();
-                ui.painter().rect_filled(
-                    rect,
-                    egui::CornerRadius::ZERO,
-                    egui::Color32::from_black_alpha(BACKDROP_ALPHA),
-                );
-                if !interaction_blocked && resp.clicked() {
-                    close_requested = true;
-                }
-            });
-        backdrop_interacted |= backdrop_resp.response.clicked()
-            || backdrop_resp.response.drag_started()
-            || backdrop_resp.response.is_pointer_button_down_on();
+        let (backdrop_layer_id, backdrop_interacted) = render_backdrop(
+            ctx,
+            viewport_rect,
+            interaction_blocked,
+            &mut close_requested,
+        );
 
-        // 2. Centered Connections Hub card.
-        let card_width = (viewport_rect.width() - 48.0).clamp(320.0, HUB_MAX_WIDTH);
-        let mut usb_rescan = false;
-        let mut ble_rescan = false;
-        let mut network_lan_scan = false;
-        let mut serial_rescan = false;
-        let mut gps_rescan = false;
-        let mut driver_delete = false;
-
-        let tokens = tokens_from_ctx(ctx);
-        let floating_cr =
-            egui::CornerRadius::same(tokens.shape.floating_radius.round().clamp(0.0, 255.0) as u8);
-
-        let card_resp = egui::Area::new(egui::Id::unique("connections_hub_card"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let frame = egui::Frame::NONE
-                    .fill(tokens.colors.surface.panel)
-                    .stroke(egui::Stroke::new(
-                        tokens.shape.stroke_width,
-                        tokens.colors.line.border,
-                    ))
-                    .corner_radius(floating_cr)
-                    .inner_margin(egui::Margin::same(14));
-                frame.show(ui, |ui| {
-                    ui.set_width(card_width - 28.0);
-                    ui.add_enabled_ui(!interaction_blocked, |ui| {
-                        // Header row + Close button
-                        ui.horizontal(|ui| {
-                            ui.heading("Connections");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if IconButton::new(IconId::Close)
-                                        .size(24.0)
-                                        .tooltip("Close (Esc)")
-                                        .show(ui)
-                                        .clicked()
-                                    {
-                                        close_requested = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.add_space(4.0);
-
-                        // 6-tab Craft segmented tab bar
-                        let tab_entries: [Entry<ConnectionTab>; 6] =
-                            ConnectionTab::ALL.map(|tab| Entry::new(tab, tab.label()));
-                        let mut current_tab = self.active_tab;
-                        let _tab_out = ui
-                            .add_enabled_ui(!interaction_blocked, |ui| {
-                                CraftSegmented::new(
-                                    "Connections",
-                                    Bind::bound(&mut current_tab),
-                                    &tab_entries,
-                                )
-                                .layout(SegmentedLayout::Wrap)
-                                .show(ui)
-                            })
-                            .inner;
-                        if current_tab != self.active_tab {
-                            switched_tab = Some(current_tab);
-                        }
-                        ui.add_space(6.0);
-
-                        // Active tab body
-                        let body_height =
-                            (viewport_rect.height() - 220.0).clamp(160.0, HUB_BODY_HEIGHT);
-                        egui::ScrollArea::vertical()
-                            .id_salt(("connections_hub_body_scroll", self.active_tab as u8))
-                            .min_scrolled_height(body_height)
-                            .max_height(body_height)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match self.active_tab {
-                                ConnectionTab::Usb => {
-                                    let (req, close) = ctx_data.usb.render_body(ui);
-                                    if req.is_some() {
-                                        outcome.connection = req;
-                                    }
-                                    close_requested |= close;
-                                    if let Some(dev) = render_connected_devices_section(
-                                        ui,
-                                        ctx_data.connected_devices,
-                                    ) {
-                                        outcome.disconnect_device = Some(dev);
-                                    }
-                                }
-                                ConnectionTab::Ble => {
-                                    let (req, close) = ctx_data.ble.render_body(ui);
-                                    if req.is_some() {
-                                        outcome.connection = req;
-                                    }
-                                    close_requested |= close;
-
-                                    let available_recent: Vec<&String> = ctx_data
-                                        .recent_ble
-                                        .iter()
-                                        .filter(|name| {
-                                            !ctx_data.connected_devices.iter().any(|(n, addr)| {
-                                                n.eq_ignore_ascii_case(name)
-                                                    || matches!(
-                                                        addr,
-                                                        luracs_clients::DeviceAddress::Ble {
-                                                            name: ble_name,
-                                                            ..
-                                                        } if ble_name.eq_ignore_ascii_case(name)
-                                                    )
-                                            })
-                                        })
-                                        .collect();
-                                    if !available_recent.is_empty() {
-                                        ui.add_space(8.0);
-                                        Divider::horizontal().show(ui);
-                                        ui.label(
-                                            egui::RichText::new("Recent BLE Connections")
-                                                .small()
-                                                .weak(),
-                                        );
-                                        ui.horizontal_wrapped(|ui| {
-                                            for name in available_recent {
-                                                if Button::new(name.clone())
-                                                    .variant(Variant::SECONDARY)
-                                                    .show(ui)
-                                                    .clicked()
-                                                {
-                                                    outcome.retry_bluetooth = Some(name.clone());
-                                                    close_requested = true;
-                                                }
-                                            }
-                                        });
-                                    }
-                                    if let Some(dev) = render_connected_devices_section(
-                                        ui,
-                                        ctx_data.connected_devices,
-                                    ) {
-                                        outcome.disconnect_device = Some(dev);
-                                    }
-                                }
-                                ConnectionTab::Network => {
-                                    let (req, close) = ctx_data.network.render_body(ui);
-                                    if req.is_some() {
-                                        outcome.connection = req;
-                                    }
-                                    close_requested |= close;
-                                    if let Some(dev) = render_connected_devices_section(
-                                        ui,
-                                        ctx_data.connected_devices,
-                                    ) {
-                                        outcome.disconnect_device = Some(dev);
-                                    }
-                                }
-                                ConnectionTab::Serial => {
-                                    let (req, close) = ctx_data.serial_detector.render_body(ui);
-                                    if req.is_some() {
-                                        outcome.connection = req;
-                                    }
-                                    close_requested |= close;
-                                    if let Some(dev) = render_connected_devices_section(
-                                        ui,
-                                        ctx_data.connected_devices,
-                                    ) {
-                                        outcome.disconnect_device = Some(dev);
-                                    }
-                                }
-                                ConnectionTab::SerialGps => {
-                                    let (req, close) = ctx_data.serial_gps.render_body(ui);
-                                    if req.is_some() {
-                                        outcome.connection = req;
-                                    }
-                                    close_requested |= close;
-                                }
-                                ConnectionTab::Drivers => {
-                                    ctx_data.drivers.render_body_list(ui);
-                                }
-                            });
-
-                        // Optional error status line
-                        let status_error = match self.active_tab {
-                            ConnectionTab::Usb => ctx_data.usb.error_message(),
-                            ConnectionTab::Ble => ctx_data.ble.error_message(),
-                            ConnectionTab::Network => ctx_data.network.error_message(),
-                            ConnectionTab::Serial => ctx_data.serial_detector.error_message(),
-                            ConnectionTab::SerialGps => ctx_data.serial_gps.error_message(),
-                            ConnectionTab::Drivers => ctx_data.drivers.error_message(),
-                        };
-                        if let Some(err) = status_error {
-                            ui.add_space(4.0);
-                            render_status_strip(ui, StatusMessage::error(err));
-                        }
-
-                        ui.add_space(4.0);
-                        Divider::horizontal().show(ui);
-                        ui.add_space(4.0);
-
-                        // Standardized two-sided footer bar per tab
-                        match self.active_tab {
-                            ConnectionTab::Usb => {
-                                render_footer_bar(
-                                    ui,
-                                    |ui| {
-                                        if ctx_data.usb.render_footer_left(ui) {
-                                            usb_rescan = true;
-                                        }
-                                    },
-                                    |ui| {
-                                        let (cancel, connect) =
-                                            ctx_data.usb.render_footer_right(ui);
-                                        if cancel {
-                                            close_requested = true;
-                                        }
-                                        if connect
-                                            && let Some(cmd) = ctx_data.usb.selected_command()
-                                        {
-                                            outcome.connection = Some(cmd);
-                                            close_requested = true;
-                                        }
-                                    },
-                                );
-                            }
-                            ConnectionTab::Ble => {
-                                render_footer_bar(
-                                    ui,
-                                    |ui| {
-                                        if ctx_data.ble.render_footer_left(ui) {
-                                            ble_rescan = true;
-                                        }
-                                    },
-                                    |ui| {
-                                        let (cancel, connect) =
-                                            ctx_data.ble.render_footer_right(ui);
-                                        if cancel {
-                                            close_requested = true;
-                                        }
-                                        if connect
-                                            && let Some(cmd) = ctx_data.ble.selected_command()
-                                        {
-                                            outcome.connection = Some(cmd);
-                                            close_requested = true;
-                                        }
-                                    },
-                                );
-                            }
-                            ConnectionTab::Network => {
-                                render_footer_bar(
-                                    ui,
-                                    |ui| {
-                                        if ctx_data.network.render_footer_left(ui) {
-                                            network_lan_scan = true;
-                                        }
-                                    },
-                                    |ui| {
-                                        let (cancel, connect) =
-                                            ctx_data.network.render_footer_right(ui);
-                                        if cancel {
-                                            close_requested = true;
-                                        }
-                                        if connect
-                                            && let Some(cmd) = ctx_data.network.build_command()
-                                        {
-                                            outcome.connection = Some(cmd);
-                                            close_requested = true;
-                                        }
-                                    },
-                                );
-                            }
-                            ConnectionTab::Serial => {
-                                render_footer_bar(
-                                    ui,
-                                    |ui| {
-                                        if ctx_data.serial_detector.render_footer_left(ui) {
-                                            serial_rescan = true;
-                                        }
-                                    },
-                                    |ui| {
-                                        let (cancel, connect) =
-                                            ctx_data.serial_detector.render_footer_right(ui);
-                                        if cancel {
-                                            close_requested = true;
-                                        }
-                                        if connect
-                                            && let Some(cmd) =
-                                                ctx_data.serial_detector.build_command()
-                                        {
-                                            outcome.connection = Some(cmd);
-                                            close_requested = true;
-                                        }
-                                    },
-                                );
-                            }
-                            ConnectionTab::SerialGps => {
-                                let mut mock_gps_clicked = false;
-                                let mut disconnect_clicked = false;
-                                let mut cancel_clicked = false;
-                                let mut connect_clicked = false;
-                                render_footer_bar(
-                                    ui,
-                                    |ui| {
-                                        let (rescan, mock_gps, disconnect) = ctx_data
-                                            .serial_gps
-                                            .render_footer_left(ui, ctx_data.gps_connected);
-                                        if rescan {
-                                            gps_rescan = true;
-                                        }
-                                        mock_gps_clicked |= mock_gps;
-                                        disconnect_clicked |= disconnect;
-                                    },
-                                    |ui| {
-                                        let (cancel, connect) =
-                                            ctx_data.serial_gps.render_footer_right(ui);
-                                        cancel_clicked |= cancel;
-                                        connect_clicked |= connect;
-                                    },
-                                );
-                                if mock_gps_clicked {
-                                    outcome.connection = Some(ConnectionCommand::MockGps);
-                                    close_requested = true;
-                                } else if disconnect_clicked {
-                                    outcome.connection = Some(ConnectionCommand::DisconnectGps);
-                                    close_requested = true;
-                                } else if connect_clicked
-                                    && let Some(cmd) = ctx_data.serial_gps.build_command()
-                                {
-                                    outcome.connection = Some(cmd);
-                                    close_requested = true;
-                                } else if cancel_clicked {
-                                    close_requested = true;
-                                }
-                            }
-                            ConnectionTab::Drivers => {
-                                let can_delete = ctx_data.drivers.can_delete();
-                                render_footer_bar(
-                                    ui,
-                                    |ui| {
-                                        if Button::new("Import Drivers")
-                                            .variant(Variant::PRIMARY)
-                                            .show(ui)
-                                            .clicked()
-                                        {
-                                            outcome.import_drivers = true;
-                                        }
-                                        if Button::new("Delete Selected")
-                                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                                            .enabled(can_delete)
-                                            .show(ui)
-                                            .clicked()
-                                        {
-                                            driver_delete = true;
-                                        }
-                                    },
-                                    |ui| {
-                                        if Button::new("Close")
-                                            .variant(Variant::SECONDARY)
-                                            .show(ui)
-                                            .clicked()
-                                        {
-                                            close_requested = true;
-                                        }
-                                    },
-                                );
-                            }
-                        }
-                    });
-                });
-            });
+        let mut rescan_action: Option<HubRescanAction> = None;
+        let card_resp = self.render_card(
+            ctx,
+            viewport_rect,
+            interaction_blocked,
+            ctx_data,
+            &mut HubCardOut {
+                close_requested: &mut close_requested,
+                outcome: &mut outcome,
+                rescan_action: &mut rescan_action,
+                switched_tab: &mut switched_tab,
+            },
+        );
 
         // Keep the hub card above its backdrop in Order::Foreground even on drag/click.
-        if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_resp.response.layer_id) {
+        if backdrop_interacted || ctx.top_layer_id() == Some(backdrop_layer_id) {
             ctx.move_to_top(card_resp.response.layer_id);
         }
 
@@ -628,58 +370,11 @@ impl ConnectionsHubState {
         }
 
         if let Some(next_tab) = switched_tab {
-            self.active_tab = next_tab;
-            match next_tab {
-                ConnectionTab::Usb => {
-                    if !ctx_data.usb.is_scanning() && ctx_data.usb.is_empty() {
-                        ctx_data.usb.start_scan(ctx_data.runtime_handle, ctx);
-                    }
-                }
-                ConnectionTab::Ble => {
-                    if !ctx_data.ble.is_scanning() && ctx_data.ble.is_empty() {
-                        ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx);
-                    }
-                }
-                ConnectionTab::Network => {
-                    ctx_data.network.init_last_ip(ctx_data.last_network_ip);
-                }
-                ConnectionTab::Serial => {
-                    if ctx_data.serial_detector.is_ports_empty() {
-                        ctx_data.serial_detector.refresh_ports();
-                    }
-                }
-                ConnectionTab::SerialGps => {
-                    if ctx_data.serial_gps.is_ports_empty() {
-                        ctx_data.serial_gps.refresh_ports();
-                    }
-                }
-                ConnectionTab::Drivers => {
-                    ctx_data.drivers.ensure_loaded(ctx_data.drivers_dir);
-                }
-            }
+            self.apply_switched_tab(ctx, ctx_data, next_tab);
         }
-
-        if usb_rescan {
-            ctx_data.usb.start_scan(ctx_data.runtime_handle, ctx);
+        if let Some(action) = rescan_action {
+            apply_rescan_action(ctx, ctx_data, action);
         }
-        if ble_rescan {
-            ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx);
-        }
-        if network_lan_scan {
-            ctx_data
-                .network
-                .start_lan_scan(ctx_data.runtime_handle, ctx);
-        }
-        if serial_rescan {
-            ctx_data.serial_detector.refresh_ports();
-        }
-        if gps_rescan {
-            ctx_data.serial_gps.refresh_ports();
-        }
-        if driver_delete {
-            ctx_data.drivers.request_delete_selected();
-        }
-
         if close_requested {
             ctx_data.ble.cancel_scan();
             ctx_data.drivers.clear_pending_delete();
@@ -695,6 +390,159 @@ impl ConnectionsHubState {
     }
 }
 
+fn active_tab_error<'ctx>(
+    tab: ConnectionTab,
+    ctx_data: &'ctx ConnectionsHubContext<'_>,
+) -> Option<&'ctx str> {
+    match tab {
+        ConnectionTab::Usb => ctx_data.usb.error_message(),
+        ConnectionTab::Ble => ctx_data.ble.error_message(),
+        ConnectionTab::Network => ctx_data.network.error_message(),
+        ConnectionTab::Serial => ctx_data.serial_detector.error_message(),
+        ConnectionTab::SerialGps => ctx_data.serial_gps.error_message(),
+        ConnectionTab::Drivers => ctx_data.drivers.error_message(),
+    }
+}
+
+fn apply_rescan_action(
+    ctx: &egui::Context,
+    ctx_data: &mut ConnectionsHubContext<'_>,
+    action: HubRescanAction,
+) {
+    match action {
+        HubRescanAction::Usb => ctx_data.usb.start_scan(ctx_data.runtime_handle, ctx),
+        HubRescanAction::Ble => ctx_data.ble.start_scan(ctx_data.runtime_handle, ctx),
+        HubRescanAction::NetworkLan => ctx_data
+            .network
+            .start_lan_scan(ctx_data.runtime_handle, ctx),
+        HubRescanAction::Serial => ctx_data.serial_detector.refresh_ports(),
+        HubRescanAction::Gps => ctx_data.serial_gps.refresh_ports(),
+        HubRescanAction::DriverDelete => ctx_data.drivers.request_delete_selected(),
+    }
+}
+
+fn f32_to_u8_clamped(val: f32) -> u8 {
+    let clamped = val.round().clamp(0.0_f32, 255.0_f32);
+    let mut out = 0_u8;
+    for bit in (0_u8..8_u8).rev() {
+        let candidate = out | (1_u8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
+
+fn poll_active_scans(
+    ctx: &egui::Context,
+    active_tab: ConnectionTab,
+    ctx_data: &mut ConnectionsHubContext<'_>,
+) {
+    // Always poll active scans while open and hide devices that are already connected.
+    ctx_data.usb.poll_scan();
+    ctx_data.ble.poll_scan();
+    ctx_data.network.poll_scan();
+    ctx_data.usb.prune_connected(ctx_data.connected_devices);
+    ctx_data.ble.prune_connected(ctx_data.connected_devices);
+    if ctx_data.ble.is_scanning() || ctx_data.network.is_scanning() {
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+    if active_tab == ConnectionTab::Drivers {
+        ctx_data.drivers.ensure_loaded(ctx_data.drivers_dir);
+    }
+}
+
+fn render_backdrop(
+    ctx: &egui::Context,
+    viewport_rect: egui::Rect,
+    interaction_blocked: bool,
+    close_requested: &mut bool,
+) -> (egui::LayerId, bool) {
+    let mut backdrop_interacted = false;
+    let backdrop_resp = egui::Area::new(egui::Id::unique("connections_hub_backdrop"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(viewport_rect.min)
+        .interactable(true)
+        .show(ctx, |backdrop_ui| {
+            let (rect, resp) = backdrop_ui
+                .allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
+            backdrop_interacted =
+                resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on();
+            backdrop_ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_black_alpha(BACKDROP_ALPHA),
+            );
+            if !interaction_blocked && resp.clicked() {
+                *close_requested = true;
+            }
+        });
+    let interacted = backdrop_interacted
+        || backdrop_resp.response.clicked()
+        || backdrop_resp.response.drag_started()
+        || backdrop_resp.response.is_pointer_button_down_on();
+    (backdrop_resp.response.layer_id, interacted)
+}
+
+fn render_ble_recent_connections(
+    ui: &mut egui::Ui,
+    ctx_data: &ConnectionsHubContext<'_>,
+    outcome: &mut ConnectionsHubOutcome,
+    close_requested: &mut bool,
+) {
+    let available_recent: Vec<&String> = ctx_data
+        .recent_ble
+        .iter()
+        .filter(|name| {
+            !ctx_data.connected_devices.iter().any(|(dev_name, addr)| {
+                dev_name.eq_ignore_ascii_case(name)
+                    || matches!(
+                        addr,
+                        luracs_clients::DeviceAddress::Ble {
+                            name: ble_name,
+                            ..
+                        } if ble_name.eq_ignore_ascii_case(name)
+                    )
+            })
+        })
+        .collect();
+    if available_recent.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    Divider::horizontal().show(ui);
+    ui.label(egui::RichText::new("Recent BLE Connections").small().weak());
+    ui.horizontal_wrapped(|ui| {
+        for name in available_recent {
+            if Button::new(name.clone())
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                outcome.retry_bluetooth = Some(name.clone());
+                *close_requested = true;
+            }
+        }
+    });
+}
+
+fn render_card_header(ui: &mut egui::Ui, close_requested: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.heading("Connections");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if IconButton::new(IconId::Close)
+                .size(24.0)
+                .tooltip("Close (Esc)")
+                .show(ui)
+                .clicked()
+            {
+                *close_requested = true;
+            }
+        });
+    });
+    ui.add_space(4.0);
+}
+
 fn render_connected_devices_section(
     ui: &mut egui::Ui,
     connected_devices: &[(String, luracs_clients::DeviceAddress)],
@@ -702,7 +550,10 @@ fn render_connected_devices_section(
     if connected_devices.is_empty() {
         return None;
     }
-    let mut names: Vec<&str> = connected_devices.iter().map(|(n, _)| n.as_str()).collect();
+    let mut names: Vec<&str> = connected_devices
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
     names.sort_unstable();
 
     let mut disconnect_target = None;
@@ -726,131 +577,353 @@ fn render_connected_devices_section(
     disconnect_target
 }
 
+fn render_drivers_footer(
+    ui: &mut egui::Ui,
+    can_delete: bool,
+    outcome: &mut ConnectionsHubOutcome,
+    close_requested: &mut bool,
+    rescan_action: &mut Option<HubRescanAction>,
+) {
+    render_footer_bar(
+        ui,
+        |ui| {
+            if Button::new("Import Drivers")
+                .variant(Variant::PRIMARY)
+                .show(ui)
+                .clicked()
+            {
+                outcome.import_drivers = true;
+            }
+            if Button::new("Delete Selected")
+                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .enabled(can_delete)
+                .show(ui)
+                .clicked()
+            {
+                *rescan_action = Some(HubRescanAction::DriverDelete);
+            }
+        },
+        |ui| {
+            if Button::new("Close")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                *close_requested = true;
+            }
+        },
+    );
+}
+
+fn render_serial_gps_footer(
+    ui: &mut egui::Ui,
+    ctx_data: &ConnectionsHubContext<'_>,
+    outcome: &mut ConnectionsHubOutcome,
+    close_requested: &mut bool,
+    rescan_action: &mut Option<HubRescanAction>,
+) {
+    let mut mock_gps_clicked = false;
+    let mut disconnect_clicked = false;
+    let mut cancel_clicked = false;
+    let mut connect_clicked = false;
+    render_footer_bar(
+        ui,
+        |ui| {
+            let (rescan, mock_gps, disconnect) = ctx_data
+                .serial_gps
+                .render_footer_left(ui, ctx_data.gps_connected);
+            if rescan {
+                *rescan_action = Some(HubRescanAction::Gps);
+            }
+            mock_gps_clicked |= mock_gps;
+            disconnect_clicked |= disconnect;
+        },
+        |ui| {
+            let (cancel, connect) = ctx_data.serial_gps.render_footer_right(ui);
+            cancel_clicked |= cancel;
+            connect_clicked |= connect;
+        },
+    );
+    if mock_gps_clicked {
+        outcome.connection = Some(ConnectionCommand::MockGps);
+        *close_requested = true;
+    } else if disconnect_clicked {
+        outcome.connection = Some(ConnectionCommand::DisconnectGps);
+        *close_requested = true;
+    } else if connect_clicked && let Some(cmd) = ctx_data.serial_gps.build_command() {
+        outcome.connection = Some(cmd);
+        *close_requested = true;
+    } else if cancel_clicked {
+        *close_requested = true;
+    }
+}
+
+fn render_tab_body(
+    ui: &mut egui::Ui,
+    active_tab: ConnectionTab,
+    ctx_data: &mut ConnectionsHubContext<'_>,
+    outcome: &mut ConnectionsHubOutcome,
+    close_requested: &mut bool,
+) {
+    match active_tab {
+        ConnectionTab::Usb => {
+            let (req, close) = ctx_data.usb.render_body(ui);
+            if req.is_some() {
+                outcome.connection = req;
+            }
+            *close_requested |= close;
+            if let Some(dev) = render_connected_devices_section(ui, ctx_data.connected_devices) {
+                outcome.disconnect_device = Some(dev);
+            }
+        }
+        ConnectionTab::Ble => {
+            let (req, close) = ctx_data.ble.render_body(ui);
+            if req.is_some() {
+                outcome.connection = req;
+            }
+            *close_requested |= close;
+            render_ble_recent_connections(ui, ctx_data, outcome, close_requested);
+            if let Some(dev) = render_connected_devices_section(ui, ctx_data.connected_devices) {
+                outcome.disconnect_device = Some(dev);
+            }
+        }
+        ConnectionTab::Network => {
+            let (req, close) = ctx_data.network.render_body(ui);
+            if req.is_some() {
+                outcome.connection = req;
+            }
+            *close_requested |= close;
+            if let Some(dev) = render_connected_devices_section(ui, ctx_data.connected_devices) {
+                outcome.disconnect_device = Some(dev);
+            }
+        }
+        ConnectionTab::Serial => {
+            let (req, close) = ctx_data.serial_detector.render_body(ui);
+            if req.is_some() {
+                outcome.connection = req;
+            }
+            *close_requested |= close;
+            if let Some(dev) = render_connected_devices_section(ui, ctx_data.connected_devices) {
+                outcome.disconnect_device = Some(dev);
+            }
+        }
+        ConnectionTab::SerialGps => {
+            let (req, close) = ctx_data.serial_gps.render_body(ui);
+            if req.is_some() {
+                outcome.connection = req;
+            }
+            *close_requested |= close;
+        }
+        ConnectionTab::Drivers => {
+            ctx_data.drivers.render_body_list(ui);
+        }
+    }
+}
+
+fn render_tab_footer(
+    ui: &mut egui::Ui,
+    active_tab: ConnectionTab,
+    ctx_data: &ConnectionsHubContext<'_>,
+    outcome: &mut ConnectionsHubOutcome,
+    close_requested: &mut bool,
+    rescan_action: &mut Option<HubRescanAction>,
+) {
+    match active_tab {
+        ConnectionTab::Usb => {
+            render_footer_bar(
+                ui,
+                |ui| {
+                    if ctx_data.usb.render_footer_left(ui) {
+                        *rescan_action = Some(HubRescanAction::Usb);
+                    }
+                },
+                |ui| {
+                    let (cancel, connect) = ctx_data.usb.render_footer_right(ui);
+                    if cancel {
+                        *close_requested = true;
+                    }
+                    if connect && let Some(cmd) = ctx_data.usb.selected_command() {
+                        outcome.connection = Some(cmd);
+                        *close_requested = true;
+                    }
+                },
+            );
+        }
+        ConnectionTab::Ble => {
+            render_footer_bar(
+                ui,
+                |ui| {
+                    if ctx_data.ble.render_footer_left(ui) {
+                        *rescan_action = Some(HubRescanAction::Ble);
+                    }
+                },
+                |ui| {
+                    let (cancel, connect) = ctx_data.ble.render_footer_right(ui);
+                    if cancel {
+                        *close_requested = true;
+                    }
+                    if connect && let Some(cmd) = ctx_data.ble.selected_command() {
+                        outcome.connection = Some(cmd);
+                        *close_requested = true;
+                    }
+                },
+            );
+        }
+        ConnectionTab::Network => {
+            render_footer_bar(
+                ui,
+                |ui| {
+                    if ctx_data.network.render_footer_left(ui) {
+                        *rescan_action = Some(HubRescanAction::NetworkLan);
+                    }
+                },
+                |ui| {
+                    let (cancel, connect) = ctx_data.network.render_footer_right(ui);
+                    if cancel {
+                        *close_requested = true;
+                    }
+                    if connect && let Some(cmd) = ctx_data.network.build_command() {
+                        outcome.connection = Some(cmd);
+                        *close_requested = true;
+                    }
+                },
+            );
+        }
+        ConnectionTab::Serial => {
+            render_footer_bar(
+                ui,
+                |ui| {
+                    if ctx_data.serial_detector.render_footer_left(ui) {
+                        *rescan_action = Some(HubRescanAction::Serial);
+                    }
+                },
+                |ui| {
+                    let (cancel, connect) = ctx_data.serial_detector.render_footer_right(ui);
+                    if cancel {
+                        *close_requested = true;
+                    }
+                    if connect && let Some(cmd) = ctx_data.serial_detector.build_command() {
+                        outcome.connection = Some(cmd);
+                        *close_requested = true;
+                    }
+                },
+            );
+        }
+        ConnectionTab::SerialGps => {
+            render_serial_gps_footer(ui, ctx_data, outcome, close_requested, rescan_action);
+        }
+        ConnectionTab::Drivers => {
+            render_drivers_footer(
+                ui,
+                ctx_data.drivers.can_delete(),
+                outcome,
+                close_requested,
+                rescan_action,
+            );
+        }
+    }
+}
+
+fn render_tab_selector(
+    ui: &mut egui::Ui,
+    active_tab: ConnectionTab,
+    interaction_blocked: bool,
+) -> Option<ConnectionTab> {
+    let tab_entries: [Entry<ConnectionTab>; 6] =
+        ConnectionTab::ALL.map(|tab| Entry::new(tab, tab.label()));
+    let mut current_tab = active_tab;
+    let _tab_out = ui
+        .add_enabled_ui(!interaction_blocked, |ui| {
+            CraftSegmented::new("Connections", Bind::bound(&mut current_tab), &tab_entries)
+                .layout(SegmentedLayout::Wrap)
+                .show(ui)
+        })
+        .inner;
+    ui.add_space(6.0);
+    (current_tab != active_tab).then_some(current_tab)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::Queryable as _;
 
     use super::*;
 
-    #[test]
-    fn connections_hub_craft_tabs_render_cleanly_at_800x600_font_24() {
-        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_connections_hub_24pt_test_{}",
-            std::process::id()
-        ));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-
-        struct State {
-            hub: ConnectionsHubState,
-            usb: UsbWindow,
-            ble: BluetoothWindow,
-            net: NetworkWindow,
-            serial_detector: SerialDetectorWindow,
-            gps: SerialGpsWindow,
-            drivers: DriverLibraryDialog,
-            handle: tokio::runtime::Handle,
-            drivers_dir: PathBuf,
-        }
-
-        let mut hub = ConnectionsHubState::new();
-        hub.open_tab(ConnectionTab::Usb);
-
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-            .with_size(egui::vec2(800.0, 600.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    let tokens = crate::theme_egui::resolve_tokens(
-                        crate::theme_egui::Scheme::Flat,
-                        crate::theme_egui::Brightness::MediumDark,
-                    );
-                    crate::theme_egui::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
-                    st.hub.show(
-                        ui,
-                        ConnectionsHubContext {
-                            usb: &mut st.usb,
-                            ble: &mut st.ble,
-                            network: &mut st.net,
-                            serial_detector: &mut st.serial_detector,
-                            serial_gps: &mut st.gps,
-                            drivers: &mut st.drivers,
-                            runtime_handle: &st.handle,
-                            drivers_dir: &st.drivers_dir,
-                            gps_connected: false,
-                            connected_devices: &[],
-                            recent_ble: &[],
-                            last_network_ip: "",
-                            blocked_by_modal: false,
-                        },
-                    );
-                },
-                State {
-                    hub,
-                    usb: UsbWindow::new(),
-                    ble: BluetoothWindow::new(),
-                    net: NetworkWindow::new(),
-                    serial_detector: SerialDetectorWindow::new(),
-                    gps: SerialGpsWindow::new(),
-                    drivers: DriverLibraryDialog::new(),
-                    handle: rt.handle().clone(),
-                    drivers_dir: dir.clone(),
-                },
-            );
-
-        harness.run();
-        assert!(harness.state().hub.is_open());
-        assert!(harness.query_by_label("USB").is_some());
-        assert!(harness.query_by_label("BLE").is_some());
-        harness.get_by_label("BLE").click();
-        harness.run();
-        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Ble);
-
-        drop(std::fs::remove_dir_all(&dir));
+    struct HubTestState {
+        ble: BluetoothWindow,
+        connected: Vec<(String, luracs_clients::DeviceAddress)>,
+        disconnected: Vec<String>,
+        drivers: DriverLibraryDialog,
+        drivers_dir: PathBuf,
+        gps: SerialGpsWindow,
+        gps_connected: bool,
+        handle: Handle,
+        hub: ConnectionsHubState,
+        last_network_ip: &'static str,
+        net: NetworkWindow,
+        outcomes: Vec<ConnectionsHubOutcome>,
+        recent_ble: Vec<String>,
+        serial_detector: SerialDetectorWindow,
+        usb: UsbWindow,
     }
 
-    #[test]
-    fn connections_hub_renders_all_five_tabs_and_preserves_controls() {
-        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_connections_hub_test_{}",
-            std::process::id()
-        ));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        std::fs::write(dir.join("test_driver.so"), b"drv").expect("write dummy driver");
-
-        struct State {
-            hub: ConnectionsHubState,
-            usb: UsbWindow,
-            ble: BluetoothWindow,
-            net: NetworkWindow,
-            serial_detector: SerialDetectorWindow,
-            gps: SerialGpsWindow,
-            drivers: DriverLibraryDialog,
-            handle: tokio::runtime::Handle,
+    impl HubTestState {
+        fn new(
+            handle: Handle,
             drivers_dir: PathBuf,
-            recent_ble: Vec<String>,
-            outcomes: Vec<ConnectionsHubOutcome>,
+            active_tab: ConnectionTab,
+            gps_connected: bool,
+            last_network_ip: &'static str,
+        ) -> Self {
+            let mut hub = ConnectionsHubState::new();
+            hub.open_tab(active_tab);
+            Self {
+                ble: BluetoothWindow::new(),
+                connected: Vec::new(),
+                disconnected: Vec::new(),
+                drivers: DriverLibraryDialog::new(),
+                drivers_dir,
+                gps: SerialGpsWindow::new(),
+                gps_connected,
+                handle,
+                hub,
+                last_network_ip,
+                net: NetworkWindow::new(),
+                outcomes: Vec::new(),
+                recent_ble: Vec::new(),
+                serial_detector: SerialDetectorWindow::new(),
+                usb: UsbWindow::new(),
+            }
         }
+    }
 
-        let mut hub = ConnectionsHubState::new();
-        hub.open_tab(ConnectionTab::Usb);
-
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
-            .with_size(egui::vec2(960.0, 680.0))
+    fn build_hub_harness(
+        size: egui::Vec2,
+        apply_24pt_theme: bool,
+        state: HubTestState,
+    ) -> Harness<'static, HubTestState> {
+        Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
+            .with_size(size)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, st: &mut State| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                move |ui, st: &mut HubTestState| {
+                    if apply_24pt_theme {
+                        let tokens = crate::theme_egui::resolve_tokens(
+                            crate::theme_egui::Scheme::Flat,
+                            crate::theme_egui::Brightness::MediumDark,
+                        );
+                        crate::theme_egui::apply_tokens_to_ctx(ui.ctx(), &tokens, 24.0);
+                    } else {
+                        ui.ctx()
+                            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+                    }
                     let outcome = st.hub.show(
                         ui,
-                        ConnectionsHubContext {
+                        &mut ConnectionsHubContext {
                             usb: &mut st.usb,
                             ble: &mut st.ble,
                             network: &mut st.net,
@@ -859,13 +932,16 @@ mod tests {
                             drivers: &mut st.drivers,
                             runtime_handle: &st.handle,
                             drivers_dir: &st.drivers_dir,
-                            gps_connected: true,
-                            connected_devices: &[],
+                            gps_connected: st.gps_connected,
+                            connected_devices: &st.connected,
                             recent_ble: &st.recent_ble,
-                            last_network_ip: "192.168.1.50",
+                            last_network_ip: st.last_network_ip,
                             blocked_by_modal: false,
                         },
                     );
+                    if let Some(dev) = outcome.disconnect_device.as_ref() {
+                        st.disconnected.push(dev.clone());
+                    }
                     if outcome.connection.is_some()
                         || outcome.retry_bluetooth.is_some()
                         || outcome.import_drivers
@@ -873,21 +949,18 @@ mod tests {
                         st.outcomes.push(outcome);
                     }
                 },
-                State {
-                    hub,
-                    usb: UsbWindow::new(),
-                    ble: BluetoothWindow::new(),
-                    net: NetworkWindow::new(),
-                    serial_detector: SerialDetectorWindow::new(),
-                    gps: SerialGpsWindow::new(),
-                    drivers: DriverLibraryDialog::new(),
-                    handle: rt.handle().clone(),
-                    drivers_dir: dir.clone(),
-                    recent_ble: vec!["RadiaCode-102".to_owned()],
-                    outcomes: Vec::new(),
-                },
-            );
+                state,
+            )
+    }
 
+    fn setup_temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn assert_hub_tabs_navigation(harness: &mut Harness<'static, HubTestState>) {
         // 1. USB tab
         harness.run();
         assert!(harness.query_by_label("Rescan").is_some());
@@ -919,8 +992,10 @@ mod tests {
         assert_eq!(harness.state().hub.active_tab(), ConnectionTab::SerialGps);
         assert!(harness.query_by_label("Mock GPS").is_some());
         assert!(harness.query_by_label("Disconnect").is_some());
+    }
 
-        // 5. Drivers tab (with Import Drivers + Delete Selected confirm modal)
+    fn assert_hub_drivers_tab_and_escape(harness: &mut Harness<'static, HubTestState>) {
+        // 6. Drivers tab (with Import Drivers + Delete Selected confirm modal)
         harness.get_by_label("Drivers").click();
         harness.run();
         assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Drivers);
@@ -943,6 +1018,32 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.step();
         assert!(!harness.state().hub.is_open());
+    }
+
+    fn write_dummy_driver(dir: &Path) {
+        std::fs::write(dir.join("test_driver.so"), b"drv").expect("write dummy driver");
+    }
+
+    #[test]
+    fn connections_hub_craft_tabs_render_cleanly_at_800x600_font_24() {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let dir = setup_temp_dir("luracs_connections_hub_24pt_test");
+        let state = HubTestState::new(
+            rt.handle().clone(),
+            dir.clone(),
+            ConnectionTab::Usb,
+            false,
+            "",
+        );
+        let mut harness = build_hub_harness(egui::vec2(800.0, 600.0), true, state);
+
+        harness.run();
+        assert!(harness.state().hub.is_open());
+        assert!(harness.query_by_label("USB").is_some());
+        assert!(harness.query_by_label("BLE").is_some());
+        harness.get_by_label("BLE").click();
+        harness.run();
+        assert_eq!(harness.state().hub.active_tab(), ConnectionTab::Ble);
 
         drop(std::fs::remove_dir_all(&dir));
     }
@@ -950,82 +1051,24 @@ mod tests {
     #[test]
     fn connections_hub_lists_connected_devices_for_disconnect_and_hides_them_from_recent_ble() {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_connections_hub_disconnect_test_{}",
-            std::process::id()
-        ));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let dir = setup_temp_dir("luracs_connections_hub_disconnect_test");
+        let mut state = HubTestState::new(
+            rt.handle().clone(),
+            dir.clone(),
+            ConnectionTab::Ble,
+            false,
+            "",
+        );
+        state.connected = vec![(
+            "RadiaCode-103".to_owned(),
+            luracs_clients::DeviceAddress::Ble {
+                name: "RadiaCode-103".to_owned(),
+                address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
+            },
+        )];
+        state.recent_ble = vec!["RadiaCode-103".to_owned(), "RaySID-999".to_owned()];
 
-        struct State {
-            hub: ConnectionsHubState,
-            usb: UsbWindow,
-            ble: BluetoothWindow,
-            net: NetworkWindow,
-            serial_detector: SerialDetectorWindow,
-            gps: SerialGpsWindow,
-            drivers: DriverLibraryDialog,
-            handle: tokio::runtime::Handle,
-            drivers_dir: PathBuf,
-            connected: Vec<(String, luracs_clients::DeviceAddress)>,
-            recent_ble: Vec<String>,
-            disconnected: Vec<String>,
-        }
-
-        let mut hub = ConnectionsHubState::new();
-        hub.open_tab(ConnectionTab::Ble);
-
-        let mut harness = Harness::builder()
-            .with_context_setup(crate::app::install_craft_runtime)
-            .with_size(egui::vec2(960.0, 680.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, st: &mut State| {
-                    ui.ctx()
-                        .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-                    let outcome = st.hub.show(
-                        ui,
-                        ConnectionsHubContext {
-                            usb: &mut st.usb,
-                            ble: &mut st.ble,
-                            network: &mut st.net,
-                            serial_detector: &mut st.serial_detector,
-                            serial_gps: &mut st.gps,
-                            drivers: &mut st.drivers,
-                            runtime_handle: &st.handle,
-                            drivers_dir: &st.drivers_dir,
-                            gps_connected: false,
-                            connected_devices: &st.connected,
-                            recent_ble: &st.recent_ble,
-                            last_network_ip: "",
-                            blocked_by_modal: false,
-                        },
-                    );
-                    if let Some(dev) = outcome.disconnect_device {
-                        st.disconnected.push(dev);
-                    }
-                },
-                State {
-                    hub,
-                    usb: UsbWindow::new(),
-                    ble: BluetoothWindow::new(),
-                    net: NetworkWindow::new(),
-                    serial_detector: SerialDetectorWindow::new(),
-                    gps: SerialGpsWindow::new(),
-                    drivers: DriverLibraryDialog::new(),
-                    handle: rt.handle().clone(),
-                    drivers_dir: dir.clone(),
-                    connected: vec![(
-                        "RadiaCode-103".to_owned(),
-                        luracs_clients::DeviceAddress::Ble {
-                            name: "RadiaCode-103".to_owned(),
-                            address: Some("AA:BB:CC:DD:EE:FF".to_owned()),
-                        },
-                    )],
-                    recent_ble: vec!["RadiaCode-103".to_owned(), "RaySID-999".to_owned()],
-                    disconnected: Vec::new(),
-                },
-            );
+        let mut harness = build_hub_harness(egui::vec2(960.0, 680.0), false, state);
 
         harness.run();
         // Connected device must appear under Connected Devices with a Disconnect button,
@@ -1034,7 +1077,31 @@ mod tests {
         assert!(harness.query_by_label("RaySID-999").is_some());
         harness.get_by_label("Disconnect").click();
         harness.run();
-        assert_eq!(harness.state().disconnected, vec!["RadiaCode-103".to_owned()]);
+        assert_eq!(
+            harness.state().disconnected,
+            vec!["RadiaCode-103".to_owned()]
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn connections_hub_renders_all_five_tabs_and_preserves_controls() {
+        let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let dir = setup_temp_dir("luracs_connections_hub_test");
+        write_dummy_driver(&dir);
+        let mut state = HubTestState::new(
+            rt.handle().clone(),
+            dir.clone(),
+            ConnectionTab::Usb,
+            true,
+            "192.168.1.50",
+        );
+        state.recent_ble = vec!["RadiaCode-102".to_owned()];
+
+        let mut harness = build_hub_harness(egui::vec2(960.0, 680.0), false, state);
+        assert_hub_tabs_navigation(&mut harness);
+        assert_hub_drivers_tab_and_escape(&mut harness);
 
         drop(std::fs::remove_dir_all(&dir));
     }

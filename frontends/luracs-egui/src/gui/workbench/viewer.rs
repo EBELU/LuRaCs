@@ -9,15 +9,14 @@ use craft_ui_panels::docking::{DockPanels, PanelSpec, PanelSpecs};
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_core::AppCore;
-use luracs_core::settings::SharedSettingsExt;
+use luracs_core::settings::SharedSettingsExt as _;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 
 use crate::gui::{
     CalibrationWindow, ConsoleTab, DataLibraryWindow, DeconvolutionWindow, DetectorsTab,
     EfficiencyWindow, GuiAction, IsotopicsTab, MapScreen, MeasureScreen, Modal, PeakFeaturesWindow,
     RealTimeValuesTab, ResolutionWindow, SnipWindow, SpectrogramRoisTab, SpectrogramScreen,
-    SpectrumEditWindow,
-    SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
+    SpectrumEditWindow, SpectrumInfoTab, SpectrumRoisTab, SpectrumScreen, SystemLogTab,
 };
 
 use super::{InspectorContext, PanelId, SelectionContext, render_inspector};
@@ -25,10 +24,10 @@ use super::{InspectorContext, PanelId, SelectionContext, render_inspector};
 /// Per-frame modal interaction state forwarded into [`WorkbenchTabViewer`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DockModalState {
-    /// `true` when a root-viewport modal or foreground overlay (Command Palette / Connections Hub) is open.
-    pub root_modal_open: bool,
     /// Panel that currently owns an active in-panel `ModalShell`, if any.
     pub active_modal_panel: Option<PanelId>,
+    /// `true` when a root-viewport modal or foreground overlay (Command Palette / Connections Hub) is open.
+    pub root_modal_open: bool,
 }
 
 /// [`PanelSpecs`] model supplying panel titles, vector icons, `host_body` flags, and lock permissions.
@@ -38,94 +37,72 @@ pub struct WorkbenchPanelSpecs {
     pub locked: bool,
 }
 
-impl PanelSpecs<PanelId> for WorkbenchPanelSpecs {
-    fn spec(&self, panel: &PanelId) -> PanelSpec {
-        let mut spec = PanelSpec::new(panel.title());
-        spec.icon = Some(panel.icon().spec());
-        spec.host_body = true;
-        spec
-    }
-
-    fn permissions(&self, _panel: &PanelId) -> Permissions {
-        if self.locked {
-            Permissions::PROTECTED
-        } else {
-            Permissions::ALL
-        }
-    }
-}
-
 /// [`DockPanels`] rendering all `LuRaCs` workbench panels.
-pub struct WorkbenchTabViewer<'a> {
-    /// Core managers, settings, theme registry, and log buffer.
-    pub core: &'a AppCore,
-    /// Shared `wgpu` render state for retained `rsplot` plot widgets.
-    pub render_state: Option<&'a RenderState>,
-    /// Root-viewport modal stack shared with screens and tabs.
-    pub modal_stack: &'a mut Vec<Modal>,
-
-    /// Primary 1D spectrum screen state.
-    pub spectrum_screen: &'a mut SpectrumScreen,
-    /// 2D spectrogram waterfall screen state.
-    pub spectrogram_screen: &'a mut SpectrogramScreen,
-    /// Geospatial map screen state.
-    pub map_screen: &'a mut MapScreen,
-    /// Guided timed-measurement screen state.
-    pub measure_screen: &'a mut MeasureScreen,
-
-    /// Spectrum metadata summary tab state.
-    pub spectrum_info_tab: &'a mut SpectrumInfoTab,
-    /// Spectrum ROIs table tab state.
-    pub spectrum_roi_tab: &'a mut SpectrumRoisTab,
-    /// Spectrogram ROIs table tab state.
-    pub spectrogram_roi_tab: &'a mut SpectrogramRoisTab,
-    /// Real-time CPS and dose-rate strip-chart tab state.
-    pub real_time_values_tab: &'a mut RealTimeValuesTab,
-    /// Connected detectors telemetry tab state.
-    pub devices_tab: &'a mut DetectorsTab,
-    /// Nuclide identification and derivatives tab state.
-    pub isotopics_tab: &'a mut IsotopicsTab,
-    /// Interactive command console tab state.
-    pub console_tab: &'a mut ConsoleTab,
-    /// Application log viewer tab state.
-    pub log_tab: &'a mut SystemLogTab,
-
-    /// Dockable Data Library panel state.
-    pub data_library: &'a mut DataLibraryWindow,
+pub struct WorkbenchTabViewer<'viewer> {
     /// Dockable Energy Calibration panel state.
-    pub calibration_window: &'a mut CalibrationWindow,
-    /// Dockable Energy Resolution panel state.
-    pub resolution_window: &'a mut ResolutionWindow,
-    /// Dockable Efficiency Calibration panel state.
-    pub efficiency_window: &'a mut EfficiencyWindow,
+    pub calibration_window: &'viewer mut CalibrationWindow,
+    /// Panels whose in-body footer `Close` button was clicked this frame.
+    pub close_requested_panels: Vec<PanelId>,
+    /// Interactive command console tab state.
+    pub console_tab: &'viewer mut ConsoleTab,
+    /// Core managers, settings, theme registry, and log buffer.
+    pub core: &'viewer AppCore,
+    /// Dockable Data Library panel state.
+    pub data_library: &'viewer mut DataLibraryWindow,
     /// Dockable Spectrum Deconvolution panel state.
-    pub deconvolution_window: &'a mut DeconvolutionWindow,
+    pub deconvolution_window: &'viewer mut DeconvolutionWindow,
+    /// Connected detectors telemetry tab state.
+    pub devices_tab: &'viewer mut DetectorsTab,
+    /// Dockable Efficiency Calibration panel state.
+    pub efficiency_window: &'viewer mut EfficiencyWindow,
+    /// Actions emitted by [`PanelId::Inspector`] during this frame.
+    pub inspector_actions: Vec<GuiAction>,
+    /// Nuclide identification and derivatives tab state.
+    pub isotopics_tab: &'viewer mut IsotopicsTab,
+    /// `true` when the active workspace preset is locked (disables tab closing).
+    pub locked: bool,
+    /// Application log viewer tab state.
+    pub log_tab: &'viewer mut SystemLogTab,
+    /// Geospatial map screen state.
+    pub map_screen: &'viewer mut MapScreen,
+    /// Guided timed-measurement screen state.
+    pub measure_screen: &'viewer mut MeasureScreen,
+    /// Root-viewport modal stack shared with screens and tabs.
+    pub modal_stack: &'viewer mut Vec<Modal>,
+    /// Per-frame modal blocking state gating sibling panels.
+    pub modals: DockModalState,
+    /// Recorded rendered screen rects per [`PanelId`] for layout diagnostics and tests.
+    pub panel_rects: &'viewer mut HashMap<PanelId, egui::Rect>,
     /// Dockable Peak Features panel state.
-    pub peak_features_window: &'a mut PeakFeaturesWindow,
+    pub peak_features_window: &'viewer mut PeakFeaturesWindow,
+    /// Real-time CPS and dose-rate strip-chart tab state.
+    pub real_time_values_tab: &'viewer mut RealTimeValuesTab,
+    /// Shared `wgpu` render state for retained `rsplot` plot widgets.
+    pub render_state: Option<&'viewer RenderState>,
+    /// Dockable Energy Resolution panel state.
+    pub resolution_window: &'viewer mut ResolutionWindow,
+    /// Current selection context rendered by [`PanelId::Inspector`].
+    pub selection: &'viewer SelectionContext,
     /// Dockable SNIP continuum estimation panel state.
-    pub snip_window: &'a mut SnipWindow,
-    /// Dockable Spectrum Edit panel.
-    pub spectrum_edit_window: &'a mut SpectrumEditWindow,
-
+    pub snip_window: &'viewer mut SnipWindow,
     /// Latest immutable spectrogram payloads keyed by logger name.
-    pub spectrogram_data: &'a HashMap<String, Arc<WrappedSpectrogramData>>,
+    pub spectrogram_data: &'viewer HashMap<String, Arc<WrappedSpectrogramData>>,
+    /// Spectrogram ROIs table tab state.
+    pub spectrogram_roi_tab: &'viewer mut SpectrogramRoisTab,
+    /// 2D spectrogram waterfall screen state.
+    pub spectrogram_screen: &'viewer mut SpectrogramScreen,
+    /// Dockable Spectrum Edit panel.
+    pub spectrum_edit_window: &'viewer mut SpectrumEditWindow,
+    /// Spectrum metadata summary tab state.
+    pub spectrum_info_tab: &'viewer mut SpectrumInfoTab,
+    /// Spectrum ROIs table tab state.
+    pub spectrum_roi_tab: &'viewer mut SpectrumRoisTab,
+    /// Primary 1D spectrum screen state.
+    pub spectrum_screen: &'viewer mut SpectrumScreen,
     /// Whether the Real-Time Values chart displays running mean lines.
     pub view_realtime_avg_line: bool,
     /// Whether the Spectrogram ROIs table uses compact row layout.
     pub view_spectrogram_rois_compact: bool,
-
-    /// `true` when the active workspace preset is locked (disables tab closing).
-    pub locked: bool,
-    /// Per-frame modal blocking state gating sibling panels.
-    pub modals: DockModalState,
-    /// Current selection context rendered by [`PanelId::Inspector`].
-    pub selection: &'a SelectionContext,
-    /// Actions emitted by [`PanelId::Inspector`] during this frame.
-    pub inspector_actions: Vec<GuiAction>,
-    /// Panels whose in-body footer `Close` button was clicked this frame.
-    pub close_requested_panels: Vec<PanelId>,
-    /// Recorded rendered screen rects per [`PanelId`] for layout diagnostics and tests.
-    pub panel_rects: &'a mut HashMap<PanelId, egui::Rect>,
 }
 
 impl DockModalState {
@@ -147,18 +124,36 @@ impl DockModalState {
     }
 }
 
-impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
-    fn body(&mut self, tab: &PanelId, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
-        self.panel_rects.insert(*tab, ui.max_rect());
+impl PanelSpecs<PanelId> for WorkbenchPanelSpecs {
+    fn permissions(&self, _panel: &PanelId) -> Permissions {
+        if self.locked {
+            Permissions::PROTECTED
+        } else {
+            Permissions::ALL
+        }
+    }
 
-        let enabled = !self.modals.is_panel_blocked(*tab);
+    fn spec(&self, panel: &PanelId) -> PanelSpec {
+        let mut spec = PanelSpec::new(panel.title());
+        spec.icon = Some(panel.icon().spec());
+        spec.host_body = true;
+        spec
+    }
+}
+
+impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
+    fn body(&mut self, panel: &PanelId, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
+        let tab = *panel;
+        self.panel_rects.insert(tab, ui.max_rect());
+
+        let enabled = !self.modals.is_panel_blocked(tab);
         // INVARIANT: `spec.host_body = true` gives raw `egui` bodies zero inner padding; apply a
         // compact, density-aware inset for non-map panels so toolbars and headers never touch
         // dock dividers without leaving an airy dead band above table headers.
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-        let pad_x = tokens.size.pad_sm.round().clamp(0.0, 127.0) as i8;
-        let pad_y = (tokens.size.pad_sm * 0.5).round().clamp(1.0, 127.0) as i8;
-        let margin = match *tab {
+        let pad_x = f32_to_i8_clamped(tokens.size.pad_sm, 0.0_f32);
+        let pad_y = f32_to_i8_clamped(tokens.size.pad_sm * 0.5_f32, 1.0_f32);
+        let margin = match tab {
             PanelId::Map | PanelId::Console => egui::Margin::ZERO,
             PanelId::SpectrumInfo
             | PanelId::Detectors
@@ -169,7 +164,22 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
                 top: 0,
                 bottom: pad_y.min(2),
             },
-            _ => egui::Margin::symmetric(pad_x, pad_y),
+            PanelId::Spectrum
+            | PanelId::Spectrogram
+            | PanelId::Measure
+            | PanelId::Isotopics
+            | PanelId::SpectrumDerivatives
+            | PanelId::RealTimeValues
+            | PanelId::SystemLog
+            | PanelId::DataLibrary
+            | PanelId::Calibration
+            | PanelId::Resolution
+            | PanelId::Efficiency
+            | PanelId::Deconvolution
+            | PanelId::PeakFeatures
+            | PanelId::Snip
+            | PanelId::SpectrumEdit
+            | PanelId::Inspector => egui::Margin::symmetric(pad_x, pad_y),
         };
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             self.render_panel_body(tab, ui, enabled);
@@ -178,232 +188,81 @@ impl DockPanels<PanelId> for WorkbenchTabViewer<'_> {
 }
 
 impl WorkbenchTabViewer<'_> {
-    fn render_panel_body(&mut self, tab: &PanelId, ui: &mut egui::Ui, enabled: bool) {
-        match *tab {
-            PanelId::Spectrum => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let settings_guard = self.core.settings.read_settings();
-                    self.spectrum_screen.render(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.roi_manager(),
-                        &settings_guard,
-                        self.render_state,
-                    );
-                });
-            }
-            PanelId::Spectrogram => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let devices = self.core.run_manager().list_devices();
-                    let settings_guard = self.core.settings.read_settings();
-                    self.spectrogram_screen.render(
-                        ui,
-                        self.core.spectrogram_manager(),
-                        self.spectrogram_data,
-                        &settings_guard,
-                        &devices,
-                    );
-                });
-            }
-            PanelId::Map => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.map_screen
-                        .render(ui, &self.core.settings, self.modal_stack);
-                });
-            }
-            PanelId::Measure => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.measure_screen
-                        .render(ui, &self.core.settings, self.modal_stack);
-                });
-            }
-            PanelId::Isotopics => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let settings_guard = self.core.settings.read_settings();
-                    let active_tab = self.spectrum_screen.current_owner();
-                    self.isotopics_tab.render(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.roi_manager(),
-                        &settings_guard,
-                        active_tab,
-                    );
-                });
-            }
-            PanelId::SpectrumDerivatives => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.isotopics_tab.render_derivatives(ui);
-                });
-            }
-            PanelId::SpectrumRois => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let use_chi2 = self.core.settings.read_settings().optimizer.use_chi2_weight;
-                    self.spectrum_roi_tab.render(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.roi_manager(),
-                        self.modal_stack,
-                        use_chi2,
-                    );
-                });
-            }
-            PanelId::SpectrogramRois => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let settings_guard = self.core.settings.read_settings();
-                    self.spectrogram_roi_tab.render_impl(
-                        ui,
-                        self.core.spectrogram_manager(),
-                        &settings_guard,
-                        self.render_state,
-                        self.view_spectrogram_rois_compact,
-                    );
-                });
-            }
-            PanelId::SpectrumInfo => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.spectrum_info_tab.render(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.run_manager(),
-                    );
-                });
-            }
-            PanelId::RealTimeValues => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    let settings_guard = self.core.settings.read_settings();
-                    self.real_time_values_tab.render(
-                        ui,
-                        self.view_realtime_avg_line,
-                        &settings_guard,
-                    );
-                });
-            }
-            PanelId::Detectors => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.devices_tab.render(ui, self.core.run_manager());
-                });
-            }
-            PanelId::Console => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.console_tab.render(ui, self.core);
-                });
-            }
-            PanelId::SystemLog => {
-                ui.add_enabled_ui(enabled, |ui| {
-                    self.log_tab.render(ui, &self.core.log_buffer);
-                });
-            }
-            PanelId::DataLibrary => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.data_library.render_contents(
-                        ui,
-                        self.core.io_manager(),
-                        self.core.spectrum_manager(),
-                        self.core.spectrogram_manager(),
-                        &self.core.settings,
-                        !self.locked,
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::DataLibrary);
-                }
-            }
-            PanelId::Calibration => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.calibration_window.render_contents(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.io_manager(),
-                        !self.locked,
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::Calibration);
-                }
-            }
-            PanelId::Resolution => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.resolution_window.render_contents(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.io_manager(),
-                        !self.locked,
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::Resolution);
-                }
-            }
-            PanelId::Snip => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.snip_window.render(ui, self.core.spectrum_manager());
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::Snip);
-                }
-            }
-            PanelId::SpectrumEdit => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.spectrum_edit_window.render(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.io_manager(),
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::SpectrumEdit);
-                }
-            }
-            PanelId::Efficiency => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.efficiency_window.render_contents(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.io_manager(),
-                        !self.locked,
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::Efficiency);
-                }
-            }
-            PanelId::Deconvolution => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.deconvolution_window.render_contents(
-                        ui,
-                        self.core.spectrum_manager(),
-                        self.core.io_manager(),
-                        &self.core.settings,
-                        !self.locked,
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::Deconvolution);
-                }
-            }
-            PanelId::PeakFeatures => {
-                let mut close_req = false;
-                ui.add_enabled_ui(enabled, |ui| {
-                    close_req = self.peak_features_window.render_contents_with(
-                        ui,
-                        !self.locked,
-                        |label, line_enabled, val, color| {
-                            self.spectrum_screen
-                                .set_feature_line(label, line_enabled, val, color);
-                        },
-                    );
-                });
-                if close_req {
-                    self.close_requested_panels.push(PanelId::PeakFeatures);
-                }
-            }
+    fn render_dock_tab_panel(&mut self, tab: PanelId, ui: &mut egui::Ui, enabled: bool) {
+        if tab == PanelId::SpectrumRois {
+            ui.add_enabled_ui(enabled, |ui| {
+                let use_chi2 = self.core.settings.read_settings().optimizer.use_chi2_weight;
+                self.spectrum_roi_tab.render(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.roi_manager(),
+                    self.modal_stack,
+                    use_chi2,
+                );
+            });
+        } else if tab == PanelId::SpectrogramRois {
+            ui.add_enabled_ui(enabled, |ui| {
+                let settings_guard = self.core.settings.read_settings();
+                self.spectrogram_roi_tab.render_impl(
+                    ui,
+                    self.core.spectrogram_manager(),
+                    &settings_guard,
+                    self.render_state,
+                    self.view_spectrogram_rois_compact,
+                );
+            });
+        } else if tab == PanelId::SpectrumInfo {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.spectrum_info_tab.render(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.run_manager(),
+                );
+            });
+        } else if tab == PanelId::RealTimeValues {
+            ui.add_enabled_ui(enabled, |ui| {
+                let settings_guard = self.core.settings.read_settings();
+                self.real_time_values_tab
+                    .render(ui, self.view_realtime_avg_line, &settings_guard);
+            });
+        } else if tab == PanelId::Detectors {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.devices_tab.render(ui, self.core.run_manager());
+            });
+        } else if tab == PanelId::Console {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.console_tab.render(ui, self.core);
+            });
+        } else if tab == PanelId::SystemLog {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.log_tab.render(ui, &self.core.log_buffer);
+            });
+        }
+    }
+
+    fn render_panel_body(&mut self, tab: PanelId, ui: &mut egui::Ui, enabled: bool) {
+        match tab {
+            PanelId::Spectrum
+            | PanelId::Spectrogram
+            | PanelId::Map
+            | PanelId::Measure
+            | PanelId::Isotopics
+            | PanelId::SpectrumDerivatives => self.render_screen_panel(tab, ui, enabled),
+            PanelId::SpectrumRois
+            | PanelId::SpectrogramRois
+            | PanelId::SpectrumInfo
+            | PanelId::RealTimeValues
+            | PanelId::Detectors
+            | PanelId::Console
+            | PanelId::SystemLog => self.render_dock_tab_panel(tab, ui, enabled),
+            PanelId::DataLibrary
+            | PanelId::Calibration
+            | PanelId::Resolution
+            | PanelId::Snip
+            | PanelId::SpectrumEdit
+            | PanelId::Efficiency
+            | PanelId::Deconvolution
+            | PanelId::PeakFeatures => self.render_tool_panel(tab, ui, enabled),
             PanelId::Inspector => {
                 ui.add_enabled_ui(enabled, |ui| {
                     let mut inspector_ctx = InspectorContext {
@@ -420,6 +279,138 @@ impl WorkbenchTabViewer<'_> {
             }
         }
     }
+
+    fn render_screen_panel(&mut self, tab: PanelId, ui: &mut egui::Ui, enabled: bool) {
+        if tab == PanelId::Spectrum {
+            ui.add_enabled_ui(enabled, |ui| {
+                let settings_guard = self.core.settings.read_settings();
+                self.spectrum_screen.render(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.roi_manager(),
+                    &settings_guard,
+                    self.render_state,
+                );
+            });
+        } else if tab == PanelId::Spectrogram {
+            ui.add_enabled_ui(enabled, |ui| {
+                let devices = self.core.run_manager().list_devices();
+                let settings_guard = self.core.settings.read_settings();
+                self.spectrogram_screen.render(
+                    ui,
+                    self.core.spectrogram_manager(),
+                    self.spectrogram_data,
+                    &settings_guard,
+                    &devices,
+                );
+            });
+        } else if tab == PanelId::Map {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.map_screen
+                    .render(ui, &self.core.settings, self.modal_stack);
+            });
+        } else if tab == PanelId::Measure {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.measure_screen
+                    .render(ui, &self.core.settings, self.modal_stack);
+            });
+        } else if tab == PanelId::Isotopics {
+            ui.add_enabled_ui(enabled, |ui| {
+                let settings_guard = self.core.settings.read_settings();
+                let active_tab = self.spectrum_screen.current_owner();
+                self.isotopics_tab.render(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.roi_manager(),
+                    &settings_guard,
+                    active_tab,
+                );
+            });
+        } else if tab == PanelId::SpectrumDerivatives {
+            ui.add_enabled_ui(enabled, |ui| {
+                self.isotopics_tab.render_derivatives(ui);
+            });
+        }
+    }
+
+    fn render_tool_panel(&mut self, tab: PanelId, ui: &mut egui::Ui, enabled: bool) {
+        let mut close_req = false;
+        if tab == PanelId::DataLibrary {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.data_library.render_contents(
+                    ui,
+                    self.core.io_manager(),
+                    self.core.spectrum_manager(),
+                    self.core.spectrogram_manager(),
+                    &self.core.settings,
+                    !self.locked,
+                );
+            });
+        } else if tab == PanelId::Calibration {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.calibration_window.render_contents(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.io_manager(),
+                    !self.locked,
+                );
+            });
+        } else if tab == PanelId::Resolution {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.resolution_window.render_contents(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.io_manager(),
+                    !self.locked,
+                );
+            });
+        } else if tab == PanelId::Snip {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.snip_window.render(ui, self.core.spectrum_manager());
+            });
+        } else if tab == PanelId::SpectrumEdit {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.spectrum_edit_window.render(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.io_manager(),
+                );
+            });
+        } else if tab == PanelId::Efficiency {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.efficiency_window.render_contents(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.io_manager(),
+                    !self.locked,
+                );
+            });
+        } else if tab == PanelId::Deconvolution {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.deconvolution_window.render_contents(
+                    ui,
+                    self.core.spectrum_manager(),
+                    self.core.io_manager(),
+                    &self.core.settings,
+                    !self.locked,
+                );
+            });
+        } else if tab == PanelId::PeakFeatures {
+            ui.add_enabled_ui(enabled, |ui| {
+                close_req = self.peak_features_window.render_contents_with(
+                    ui,
+                    !self.locked,
+                    |label, line_enabled, val, color| {
+                        self.spectrum_screen
+                            .set_feature_line(label, line_enabled, val, color);
+                    },
+                );
+            });
+        }
+        if close_req {
+            self.close_requested_panels.push(tab);
+        }
+    }
 }
 
 impl std::fmt::Debug for WorkbenchTabViewer<'_> {
@@ -431,12 +422,24 @@ impl std::fmt::Debug for WorkbenchTabViewer<'_> {
     }
 }
 
+fn f32_to_i8_clamped(val: f32, min_val: f32) -> i8 {
+    let clamped = val.round().clamp(min_val, 127.0_f32);
+    let mut out = 0_i8;
+    for bit in (0_u8..7_u8).rev() {
+        let candidate = out | (1_i8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
     use super::*;
     use crate::app::EguiApp;
@@ -444,12 +447,31 @@ mod tests {
 
     struct TempDirGuard(PathBuf);
 
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_viewer_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
     #[test]
     fn analysis_preset_inspector_closes_and_focus_or_open_reveals_it() {
         let dir = TempDirGuard::new("analysis_collapse_inspector");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .with_context_setup(crate::app::install_craft_runtime)
@@ -643,7 +665,8 @@ mod tests {
         let dir = TempDirGuard::new("footer_close_lock");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -701,7 +724,8 @@ mod tests {
         let dir = TempDirGuard::new("menu_routing");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -725,10 +749,14 @@ mod tests {
             ("gamma.snip.open", PanelId::Snip),
             ("tools.spectrum_edit.open", PanelId::SpectrumEdit),
         ] {
-            let app = harness.state_mut();
-            assert!(app.gui.execute_command_id(&ctx, &app.core, cmd_id));
+            let egui_app = harness.state_mut();
             assert!(
-                app.gui.workbench.is_panel_open(expected_panel),
+                egui_app
+                    .gui
+                    .execute_command_id(&ctx, &egui_app.core, cmd_id)
+            );
+            assert!(
+                egui_app.gui.workbench.is_panel_open(expected_panel),
                 "{expected_panel:?} should be open after command {cmd_id}"
             );
         }
@@ -747,10 +775,11 @@ mod tests {
 
         // Re-invoking gamma.efficiency.open on an already-open tab must not re-arm needs_init.
         {
-            let app = harness.state_mut();
+            let egui_app = harness.state_mut();
             assert!(
-                app.gui
-                    .execute_command_id(&ctx, &app.core, "gamma.efficiency.open")
+                egui_app
+                    .gui
+                    .execute_command_id(&ctx, &egui_app.core, "gamma.efficiency.open")
             );
         }
         assert!(
@@ -760,10 +789,10 @@ mod tests {
 
         // GuiAction::OpenDataLibrary(Some(tab)) selects the requested tab and focuses DataLibrary.
         {
-            let app = harness.state_mut();
-            app.gui.handle_gui_actions(
+            let egui_app = harness.state_mut();
+            egui_app.gui.handle_gui_actions(
                 &ctx,
-                &app.core,
+                &egui_app.core,
                 vec![GuiAction::OpenDataLibrary(Some(DataLibraryTab::Roi))],
             );
         }
@@ -798,7 +827,8 @@ mod tests {
             let dir = TempDirGuard::new(&format!("promoted_{size_label}"));
             let app = make_headless_app(&dir.0);
 
-            let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+            let mut harness = Harness::builder()
+                .with_context_setup(crate::app::install_craft_runtime)
                 .with_size(size)
                 .with_accessibility_check(false)
                 .build_ui_state(
@@ -838,7 +868,8 @@ mod tests {
         let dir = TempDirGuard::new("promoted_modals");
         let app = make_headless_app(&dir.0);
 
-        let mut harness = Harness::builder().with_context_setup(crate::app::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -909,23 +940,5 @@ mod tests {
         harness.get_by_label("OK").click();
         harness.run();
         assert!(!harness.state().gui.deconvolution_window.has_open_modal());
-    }
-
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_workbench_viewer_{label}_{}",
-                std::process::id()
-            ));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).expect("create temp test directory");
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
     }
 }

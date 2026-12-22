@@ -20,8 +20,8 @@ const PALETTE_EXEC_CMD: &str = "palette.exec";
 #[derive(Debug, Default)]
 pub struct CommandPaletteState {
     open: bool,
-    state: PaletteState,
     recents: Vec<CommandRef>,
+    state: PaletteState,
 }
 
 /// Action emitted when the user selects an item in [`CommandPaletteState`].
@@ -32,175 +32,34 @@ pub struct CommandPaletteState {
 pub enum PaletteCommand {
     /// Static command ID from [`CommandRegistry`].
     Command(&'static str),
-    /// Activates a user-created workspace preset by its ID.
-    SelectUserPreset(String),
     /// Imports a previously opened file path from recent history.
     OpenRecentFile(PathBuf),
     /// Retries connecting to a recently paired Bluetooth detector by name.
     RetryBluetooth(String),
+    /// Activates a user-created workspace preset by its ID.
+    SelectUserPreset(String),
 }
 
 /// Contextual inputs required to render [`CommandPaletteState`].
 #[derive(Debug, Clone, Copy)]
-pub struct PaletteContext<'a> {
-    /// All built-in and user-saved workspace presets.
-    pub presets: &'a [WorkspacePreset],
-    /// Recently opened file paths shown as quick-open entries.
-    pub recent_files: &'a [PathBuf],
-    /// Recently connected Bluetooth detector names shown as retry entries.
-    pub recent_connections: &'a [String],
-    /// Live availability flags gating static [`CommandRegistry`] entries.
-    pub availability: AvailabilityContext,
-    /// Active keymap used to format shortcut hints alongside each entry.
-    pub keymap: &'a luracs_core::Keymap,
+pub struct PaletteContext<'ctx> {
     /// `true` when the active preset is built-in (enables `workspace.preset.reset`).
     pub active_is_builtin: bool,
+    /// Live availability flags gating static [`CommandRegistry`] entries.
+    pub availability: AvailabilityContext,
     /// `true` when a foreground root modal is open above the palette and owns keyboard input.
     pub blocked_by_modal: bool,
-}
-
-fn build_catalog(
-    presets: &[WorkspacePreset],
-    recent_files: &[PathBuf],
-    recent_connections: &[String],
-    availability: AvailabilityContext,
-    keymap: &luracs_core::Keymap,
-    active_is_builtin: bool,
-    is_mac: bool,
-) -> Vec<HelpEntry> {
-    let si_mode = availability.si_mode;
-    let mut entries = Vec::with_capacity(
-        CommandRegistry::all().len()
-            + presets.len()
-            + recent_files.len()
-            + recent_connections.len(),
-    );
-
-    // 1. Canonical static catalog from CommandRegistry, filtered by live AvailabilityContext.
-    for spec in CommandRegistry::all() {
-        // Intentionally omitted inside the palette itself (it is already open).
-        if spec.id == "options.command_palette.open" {
-            continue;
-        }
-        if spec.id == "workspace.preset.reset" && !active_is_builtin {
-            continue;
-        }
-        if !CommandRegistry::is_enabled(spec, &availability) {
-            continue;
-        }
-        let (label, badge, tie_order) = match spec.category {
-            CommandCategory::Panel => (format!("Panel: {}", spec.label), "Panel", 0),
-            CommandCategory::Workspace => (spec.label.to_owned(), "Preset", 1),
-            _ => {
-                let text = if spec.id == "options.si_mode.toggle" {
-                    if si_mode {
-                        "Options: Exit SI Mode".to_owned()
-                    } else {
-                        "Options: Enter SI Mode".to_owned()
-                    }
-                } else {
-                    format!("{}: {}", spec.category.label(), spec.label)
-                };
-                (text, "Menu", 2)
-            }
-        };
-        let cmd = CommandRef::with_params(
-            PALETTE_EXEC_CMD,
-            serde_json::json!({ "kind": "command", "id": spec.id }),
-        );
-        let mut entry = HelpEntry::new(cmd, label)
-            .with_path([badge])
-            .with_tie_order(tie_order);
-        if let Some(shortcut) = keymap.effective_label(spec.id, is_mac) {
-            entry = entry.with_home(format!("{badge} · {shortcut}"));
-        }
-        entries.push(entry);
-    }
-
-    // 2. Dynamic user-created workspace presets (omitted in locked SI Mode).
-    if !si_mode {
-        for preset in presets.iter().filter(|p| !p.locked && !p.built_in) {
-            let cmd = CommandRef::with_params(
-                PALETTE_EXEC_CMD,
-                serde_json::json!({ "kind": "preset", "id": preset.id }),
-            );
-            entries.push(
-                HelpEntry::new(cmd, format!("Preset: {}", preset.name))
-                    .with_path(["Preset"])
-                    .with_tie_order(1),
-            );
-        }
-    }
-
-    // 3. Dynamic recent files & recent BLE connections.
-    for (idx, path) in recent_files.iter().enumerate() {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map_or_else(|| path.display().to_string(), str::to_owned);
-        let cmd = CommandRef::with_params(
-            PALETTE_EXEC_CMD,
-            serde_json::json!({ "kind": "recent_file", "index": idx }),
-        );
-        entries.push(
-            HelpEntry::new(cmd, format!("File: Open Recent - {name}"))
-                .with_path(["Menu"])
-                .with_tie_order(2),
-        );
-    }
-    for name in recent_connections {
-        let cmd = CommandRef::with_params(
-            PALETTE_EXEC_CMD,
-            serde_json::json!({ "kind": "retry_ble", "name": name }),
-        );
-        entries.push(
-            HelpEntry::new(cmd, format!("Devices: Retry Bluetooth - {name}"))
-                .with_path(["Menu"])
-                .with_tie_order(2),
-        );
-    }
-
-    entries
-}
-
-fn palette_command_for_ref(
-    command: &CommandRef,
-    recent_files: &[PathBuf],
-) -> Option<PaletteCommand> {
-    if command.id != PALETTE_EXEC_CMD {
-        return CommandRegistry::find(&command.id).map(|spec| PaletteCommand::Command(spec.id));
-    }
-    match command.params.get("kind")?.as_str()? {
-        "command" => {
-            let id = command.params.get("id")?.as_str()?;
-            CommandRegistry::find(id).map(|spec| PaletteCommand::Command(spec.id))
-        }
-        "preset" => {
-            let id = command.params.get("id")?.as_str()?.to_owned();
-            Some(PaletteCommand::SelectUserPreset(id))
-        }
-        "recent_file" => {
-            let idx = command.params.get("index")?.as_u64()? as usize;
-            recent_files
-                .get(idx)
-                .cloned()
-                .map(PaletteCommand::OpenRecentFile)
-        }
-        "retry_ble" => {
-            let name = command.params.get("name")?.as_str()?.to_owned();
-            Some(PaletteCommand::RetryBluetooth(name))
-        }
-        _ => None,
-    }
+    /// Active keymap used to format shortcut hints alongside each entry.
+    pub keymap: &'ctx luracs_core::Keymap,
+    /// All built-in and user-saved workspace presets.
+    pub presets: &'ctx [WorkspacePreset],
+    /// Recently connected Bluetooth detector names shown as retry entries.
+    pub recent_connections: &'ctx [String],
+    /// Recently opened file paths shown as quick-open entries.
+    pub recent_files: &'ctx [PathBuf],
 }
 
 impl CommandPaletteState {
-    /// Creates a closed [`CommandPaletteState`].
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Closes the command palette overlay.
     pub const fn close(&mut self) {
         self.open = false;
@@ -210,27 +69,6 @@ impl CommandPaletteState {
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
-    }
-
-    /// Opens the palette, clearing the previous query and selection.
-    pub fn open(&mut self) {
-        self.open = true;
-        self.state = PaletteState::default();
-    }
-
-    /// Toggles the command palette between open and closed states.
-    pub fn toggle(&mut self) {
-        if self.open {
-            self.close();
-        } else {
-            self.open();
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_query_for_test(&mut self, query: &str) {
-        self.state.query = query.to_owned();
-        self.state.selected = None;
     }
 
     #[cfg(test)]
@@ -256,7 +94,7 @@ impl CommandPaletteState {
         if query.is_empty() {
             return entries
                 .iter()
-                .map(|e| e.label().as_str().to_owned())
+                .map(|entry| entry.label().as_str().to_owned())
                 .collect();
         }
         let mut labels = Vec::new();
@@ -271,12 +109,30 @@ impl CommandPaletteState {
                 labels = craft_ui_widgets::menu::rank(&index, &query, &[], &|_| 0)
                     .into_iter()
                     .filter_map(|at| entries.get(at))
-                    .map(|e| e.label().as_str().to_owned())
+                    .map(|entry| entry.label().as_str().to_owned())
                     .collect();
             });
         harness.step();
         drop(harness);
         labels
+    }
+
+    /// Creates a closed [`CommandPaletteState`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Opens the palette, clearing the previous query and selection.
+    pub fn open(&mut self) {
+        self.open = true;
+        self.state = PaletteState::default();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_query_for_test(&mut self, query: &str) {
+        self.state.query = query.to_owned();
+        self.state.selected = None;
     }
 
     /// Renders the command palette overlay when open via
@@ -327,41 +183,200 @@ impl CommandPaletteState {
             .picked
             .and_then(|cmd| palette_command_for_ref(&cmd, input.recent_files))
     }
+
+    /// Toggles the command palette between open and closed states.
+    pub fn toggle(&mut self) {
+        if self.open {
+            self.close();
+        } else {
+            self.open();
+        }
+    }
+}
+
+fn build_catalog(
+    presets: &[WorkspacePreset],
+    recent_files: &[PathBuf],
+    recent_connections: &[String],
+    availability: AvailabilityContext,
+    keymap: &luracs_core::Keymap,
+    active_is_builtin: bool,
+    is_mac: bool,
+) -> Vec<HelpEntry> {
+    let si_mode = availability.si_mode;
+    let capacity = CommandRegistry::all()
+        .len()
+        .saturating_add(presets.len())
+        .saturating_add(recent_files.len())
+        .saturating_add(recent_connections.len());
+    let mut entries = Vec::with_capacity(capacity);
+
+    // 1. Canonical static catalog from CommandRegistry, filtered by live AvailabilityContext.
+    for spec in CommandRegistry::all() {
+        // Intentionally omitted inside the palette itself (it is already open).
+        if spec.id == "options.command_palette.open" {
+            continue;
+        }
+        if spec.id == "workspace.preset.reset" && !active_is_builtin {
+            continue;
+        }
+        if !CommandRegistry::is_enabled(spec, &availability) {
+            continue;
+        }
+        let (label, badge, tie_order) = match spec.category {
+            CommandCategory::Panel => (format!("Panel: {}", spec.label), "Panel", 0),
+            CommandCategory::Workspace => (spec.label.to_owned(), "Preset", 1),
+            CommandCategory::File
+            | CommandCategory::View
+            | CommandCategory::Detector
+            | CommandCategory::Devices
+            | CommandCategory::GammaTools
+            | CommandCategory::Tools
+            | CommandCategory::Options
+            | CommandCategory::Help => {
+                let text = if spec.id == "options.si_mode.toggle" {
+                    if si_mode {
+                        "Options: Exit SI Mode".to_owned()
+                    } else {
+                        "Options: Enter SI Mode".to_owned()
+                    }
+                } else {
+                    format!("{}: {}", spec.category.label(), spec.label)
+                };
+                (text, "Menu", 2)
+            }
+        };
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "command", "id": spec.id }),
+        );
+        let mut entry = HelpEntry::new(cmd, label)
+            .with_path([badge])
+            .with_tie_order(tie_order);
+        if let Some(shortcut) = keymap.effective_label(spec.id, is_mac) {
+            entry = entry.with_home(format!("{badge} · {shortcut}"));
+        }
+        entries.push(entry);
+    }
+
+    // 2. Dynamic user-created workspace presets (omitted in locked SI Mode).
+    if !si_mode {
+        for preset in presets
+            .iter()
+            .filter(|preset| !preset.locked && !preset.built_in)
+        {
+            let cmd = CommandRef::with_params(
+                PALETTE_EXEC_CMD,
+                serde_json::json!({ "kind": "preset", "id": preset.id }),
+            );
+            entries.push(
+                HelpEntry::new(cmd, format!("Preset: {}", preset.name))
+                    .with_path(["Preset"])
+                    .with_tie_order(1),
+            );
+        }
+    }
+
+    // 3. Dynamic recent files & recent BLE connections.
+    for (idx, path) in recent_files.iter().enumerate() {
+        let name = path
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .map_or_else(|| path.display().to_string(), str::to_owned);
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "recent_file", "index": idx }),
+        );
+        entries.push(
+            HelpEntry::new(cmd, format!("File: Open Recent - {name}"))
+                .with_path(["Menu"])
+                .with_tie_order(2),
+        );
+    }
+    for name in recent_connections {
+        let cmd = CommandRef::with_params(
+            PALETTE_EXEC_CMD,
+            serde_json::json!({ "kind": "retry_ble", "name": name }),
+        );
+        entries.push(
+            HelpEntry::new(cmd, format!("Devices: Retry Bluetooth - {name}"))
+                .with_path(["Menu"])
+                .with_tie_order(2),
+        );
+    }
+
+    entries
+}
+
+fn palette_command_for_ref(
+    command: &CommandRef,
+    recent_files: &[PathBuf],
+) -> Option<PaletteCommand> {
+    if command.id != PALETTE_EXEC_CMD {
+        return CommandRegistry::find(&command.id).map(|spec| PaletteCommand::Command(spec.id));
+    }
+    match command.params.get("kind")?.as_str()? {
+        "command" => {
+            let id = command.params.get("id")?.as_str()?;
+            CommandRegistry::find(id).map(|spec| PaletteCommand::Command(spec.id))
+        }
+        "preset" => {
+            let id = command.params.get("id")?.as_str()?.to_owned();
+            Some(PaletteCommand::SelectUserPreset(id))
+        }
+        "recent_file" => {
+            let idx = usize::try_from(command.params.get("index")?.as_u64()?).ok()?;
+            recent_files
+                .get(idx)
+                .cloned()
+                .map(PaletteCommand::OpenRecentFile)
+        }
+        "retry_ble" => {
+            let name = command.params.get("name")?.as_str()?.to_owned();
+            Some(PaletteCommand::RetryBluetooth(name))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::Queryable as _;
 
     use super::*;
     use crate::gui::workbench::LayoutStore;
 
-    #[test]
-    fn command_palette_fuzzy_matches_and_selects_with_keyboard() {
+    struct MenuBarTestState {
+        menu: crate::gui::MenuBarViewState,
+        palette: CommandPaletteState,
+        presets: Vec<WorkspacePreset>,
+    }
+
+    struct PaletteTestState {
+        executed: Vec<PaletteCommand>,
+        palette: CommandPaletteState,
+        presets: Vec<WorkspacePreset>,
+        recent_connections: Vec<String>,
+        recent_files: Vec<PathBuf>,
+    }
+
+    fn build_palette_harness() -> Harness<'static, PaletteTestState> {
         let store = LayoutStore::default();
         let presets = store.presets().to_vec();
         let recent_files = vec![PathBuf::from("/tmp/example.spe")];
         let recent_connections = vec!["RadiaCode-102".to_owned()];
 
-        struct State {
-            palette: CommandPaletteState,
-            presets: Vec<WorkspacePreset>,
-            recent_files: Vec<PathBuf>,
-            recent_connections: Vec<String>,
-            executed: Vec<PaletteCommand>,
-        }
-
         let mut palette = CommandPaletteState::new();
         palette.open();
         assert!(palette.is_open());
 
-        let mut harness = Harness::builder()
+        Harness::builder()
             .with_context_setup(crate::app::install_craft_runtime)
             .with_size(egui::vec2(1000.0, 700.0))
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, st: &mut State| {
+                |ui, st: &mut PaletteTestState| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     if let Some(cmd) = st.palette.show(
@@ -383,15 +398,19 @@ mod tests {
                         st.executed.push(cmd);
                     }
                 },
-                State {
+                PaletteTestState {
+                    executed: Vec::new(),
                     palette,
                     presets,
-                    recent_files,
                     recent_connections,
-                    executed: Vec::new(),
+                    recent_files,
                 },
-            );
+            )
+    }
 
+    #[test]
+    fn command_palette_fuzzy_matches_and_selects_with_keyboard() {
+        let mut harness = build_palette_harness();
         harness.run();
 
         // Query "cal" and assert Panel: Calibration and Preset: Calibration & QA rank at top.
@@ -474,8 +493,9 @@ mod tests {
                 "CommandRegistry spec {:?} must be handled in Gui::execute_command_id",
                 spec.id
             );
-            let in_palette = entries.iter().any(|e| {
-                palette_command_for_ref(e.command(), &[]) == Some(PaletteCommand::Command(spec.id))
+            let in_palette = entries.iter().any(|entry| {
+                palette_command_for_ref(entry.command(), &[])
+                    == Some(PaletteCommand::Command(spec.id))
             });
             if spec.id == "options.command_palette.open" {
                 assert!(!in_palette);
@@ -505,11 +525,13 @@ mod tests {
         assert!(
             !no_dev_labels
                 .iter()
-                .any(|l| l == "Detector: Start Acquisition"),
+                .any(|label| label == "Detector: Start Acquisition"),
             "Start Acquisition must be omitted when no detector is connected"
         );
         assert!(
-            no_dev_labels.iter().any(|l| l == "Reset Active Layout"),
+            no_dev_labels
+                .iter()
+                .any(|label| label == "Reset Active Layout"),
             "workspace.preset.reset must appear in the palette when unlocked and active preset is built-in"
         );
 
@@ -528,7 +550,7 @@ mod tests {
         assert!(
             !user_preset_labels
                 .iter()
-                .any(|l| l == "Reset Active Layout"),
+                .any(|label| label == "Reset Active Layout"),
             "workspace.preset.reset must be omitted when active preset is a user preset"
         );
 
@@ -547,7 +569,7 @@ mod tests {
         assert!(
             with_dev_labels
                 .iter()
-                .any(|l| l == "Detector: Start Acquisition"),
+                .any(|label| label == "Detector: Start Acquisition"),
             "Start Acquisition must be available when a detector is connected"
         );
     }
@@ -557,12 +579,6 @@ mod tests {
         let store = LayoutStore::default();
         let presets = store.presets().to_vec();
 
-        struct State {
-            palette: CommandPaletteState,
-            presets: Vec<WorkspacePreset>,
-            menu_state: crate::gui::MenuBarViewState,
-        }
-
         let mut palette = CommandPaletteState::new();
         palette.open();
 
@@ -571,7 +587,7 @@ mod tests {
             .with_size(egui::vec2(1000.0, 700.0))
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, st: &mut State| {
+                |ui, st: &mut MenuBarTestState| {
                     ui.ctx()
                         .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                     egui::Panel::top("menu_bar")
@@ -579,7 +595,7 @@ mod tests {
                         .frame(egui::Frame::NONE)
                         .show(ui, |ui| {
                             ui.add_enabled_ui(!st.palette.is_open(), |ui| {
-                                drop(crate::gui::workbench::render_menu_bar(ui, &st.menu_state));
+                                drop(crate::gui::workbench::render_menu_bar(ui, &st.menu));
                             });
                         });
                     drop(st.palette.show(
@@ -599,10 +615,8 @@ mod tests {
                         },
                     ));
                 },
-                State {
-                    palette,
-                    presets,
-                    menu_state: crate::gui::MenuBarViewState {
+                MenuBarTestState {
+                    menu: crate::gui::MenuBarViewState {
                         availability: AvailabilityContext {
                             has_spectrum: true,
                             has_detector: true,
@@ -610,6 +624,8 @@ mod tests {
                         },
                         ..Default::default()
                     },
+                    palette,
+                    presets,
                 },
             );
 
