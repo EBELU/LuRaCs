@@ -695,8 +695,11 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     };
 
     let start_ch = usize::from(u16::from_le_bytes([pkt[2], pkt[3]]));
-    let initial_value: i32 =
+    let mut initial_value: i32 =
         i32::from(pkt[4]) | (i32::from(pkt[5]) << 8) | (i32::from(pkt[6]) << 16);
+    if initial_value > 0x7F_FFFF {
+        initial_value -= 0x100_0000;
+    }
 
     let mut values = Vec::new();
     let mut state = SpectrumDecodeState {
@@ -707,9 +710,10 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
         values: &mut values,
     };
 
-    if !state.push_div() {
+    if start_ch >= NUM_CHANNELS {
         return None;
     }
+    state.push_div();
 
     // Exclude trailing 3-byte checksum before delta decoding, and stop when fewer than 2 bytes
     // remain (`pos < pkt.len() - 4`, matching `Main.java` `while (i11 < bArr.length - 4)`) so a
@@ -724,13 +728,24 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
         let (point_type, point_amount) = if header == 0 {
             (4u8, 1usize)
         } else {
-            (header >> 6, usize::from(header & 0x3F))
+            let raw_amount = usize::from(header & 0x3F);
+            // Bottom 6 bits encode 1..=63, with 0 meaning 64 (`API.md` §4.4.2).
+            let amount = if raw_amount == 0 { 64 } else { raw_amount };
+            (header >> 6, amount)
         };
 
-        state.decode_delta_block(body, point_type, point_amount)?;
+        if state
+            .decode_delta_block(body, point_type, point_amount)
+            .is_none()
+        {
+            break;
+        }
     }
 
-    let end_ch = state.x;
+    let end_ch = state.x.min(NUM_CHANNELS);
+    if values.is_empty() {
+        return None;
+    }
     Some(DecodedSpectrumChunk {
         start_ch,
         end_ch,
@@ -910,27 +925,37 @@ pub fn decode_sparse_channel_spectrum_packet(data: &[u8]) -> Option<Vec<SparseSp
 #[must_use]
 pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
     let frame = strip_optional_delimiter(data).unwrap_or(data);
-    if frame.len() < 14 {
+    if frame.len() < 7 {
         return None;
     }
     let temp_raw = u16::from_le_bytes([frame[2], frame[3]]);
     let temperature = f64::from(temp_raw) / 10.0 - 100.0;
-    let battery = (u16::from_le_bytes([frame[4], frame[5]]) & 0xFF) as u8;
+    // RaySID encodes battery in tenths of a percent (`0..=1000` -> `0.0..=100.0%`, little-endian).
+    let battery_raw = u16::from_le_bytes([frame[4], frame[5]]);
+    let battery = ((f64::from(battery_raw) / 10.0).round() as u16).min(100) as u8;
     let charging = (frame[6] & 0x01) != 0;
-    let th_raw = i16::from_le_bytes([frame[7], frame[8]]);
-    let th_avg_raw = i16::from_le_bytes([frame[9], frame[10]]);
-    let channel_th_avg = if th_raw == 0 && th_avg_raw == 0 {
-        None
+    let channel_th_avg = if frame.len() >= 11 {
+        let th_raw = i16::from_le_bytes([frame[7], frame[8]]);
+        let th_avg_raw = i16::from_le_bytes([frame[9], frame[10]]);
+        if th_raw == 0 && th_avg_raw == 0 {
+            None
+        } else {
+            Some(
+                (f64::from(th_avg_raw) / 100.0 + 700.0)
+                    .clamp(MIN_CHANNEL_TH_AVG, MAX_CHANNEL_TH_AVG),
+            )
+        }
     } else {
-        Some(
-            (f64::from(th_avg_raw) / 100.0 + 700.0)
-                .clamp(MIN_CHANNEL_TH_AVG, MAX_CHANNEL_TH_AVG),
-        )
+        None
     };
-    let state = frame[11];
+    let state = frame.get(11).copied().unwrap_or(0);
     let temp_ok = (state & 0x01) != 0;
     let channel_full = (state & 0x02) != 0;
-    let uart_errors = u16::from_le_bytes([frame[12], frame[13]]);
+    let uart_errors = if frame.len() >= 14 {
+        u16::from_le_bytes([frame[12], frame[13]])
+    } else {
+        0
+    };
 
     Some(DecodedStatus {
         battery,
@@ -1466,10 +1491,9 @@ impl SpectrumDecodeState<'_> {
     fn push_div(&mut self) -> bool {
         let scaled = (f64::from(self.current_value) / (self.channel_div as f64)).max(0.0);
         for _ in 0..self.channel_div {
-            if self.x >= NUM_CHANNELS {
-                return false;
+            if self.x < NUM_CHANNELS {
+                self.values.push(scaled);
             }
-            self.values.push(scaled);
             self.x += 1;
         }
         true

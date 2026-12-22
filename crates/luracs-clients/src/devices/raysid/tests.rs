@@ -68,10 +68,10 @@ fn test_decode_cps_and_spectrum_packets() {
 fn test_decode_status_and_meta() {
     // Status packet (0x02), 14+ bytes
     // temp = 1235 -> 123.5 - 100.0 = 23.5 C
-    // battery = 88, charging = 1, uart_errors = 0
+    // battery = 880 -> 88.0%, charging = 1, uart_errors = 0
     let mut status_pkt = vec![13, 0x02];
     status_pkt.extend_from_slice(&1235u16.to_le_bytes());
-    status_pkt.extend_from_slice(&88u16.to_le_bytes());
+    status_pkt.extend_from_slice(&880u16.to_le_bytes());
     status_pkt.push(0x01); // charging
     status_pkt.extend_from_slice(&0u16.to_le_bytes());
     status_pkt.extend_from_slice(&0u16.to_le_bytes());
@@ -231,7 +231,7 @@ async fn test_raysid_driver_active_tab_and_keepalive_packets() {
 
     let mut status_pkt = vec![0, 0x02];
     status_pkt.extend_from_slice(&1215u16.to_le_bytes()); // 21.5 C
-    status_pkt.extend_from_slice(&77u16.to_le_bytes()); // 77% battery
+    status_pkt.extend_from_slice(&770u16.to_le_bytes()); // 77.0% battery
     status_pkt.push(0x01); // charging
     status_pkt.extend_from_slice(&[0u8; 7]);
     append_frame_checksum(&mut status_pkt);
@@ -274,7 +274,7 @@ async fn test_raysid_driver_stream_integration() {
     // Queue status, meta, CPS, and spectrum packets
     let mut status_pkt = vec![0, 0x02];
     status_pkt.extend_from_slice(&1250u16.to_le_bytes()); // 25.0 C
-    status_pkt.extend_from_slice(&95u16.to_le_bytes());
+    status_pkt.extend_from_slice(&950u16.to_le_bytes());
     status_pkt.push(0x00);
     status_pkt.extend_from_slice(&[0u8; 7]);
     append_frame_checksum(&mut status_pkt);
@@ -563,7 +563,7 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
 
     let mut status_with_uart_err = vec![0, 0x02];
     status_with_uart_err.extend_from_slice(&1260u16.to_le_bytes()); // 26.0 C
-    status_with_uart_err.extend_from_slice(&64u16.to_le_bytes()); // 64% battery
+    status_with_uart_err.extend_from_slice(&640u16.to_le_bytes()); // 64.0% battery
     status_with_uart_err.push(0x01); // charging
     status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
     status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
@@ -1293,7 +1293,7 @@ async fn test_raysid_default_kev_calibration_tracks_energy_range_and_channel_th_
     //    and switch energy_range to Low (`8..1000 keV`).
     let mut status_body = Vec::new();
     status_body.extend_from_slice(&1235u16.to_le_bytes()); // 23.5 C
-    status_body.extend_from_slice(&90u16.to_le_bytes()); // 90% battery
+    status_body.extend_from_slice(&900u16.to_le_bytes()); // 90.0% battery
     status_body.push(0); // not charging
     status_body.extend_from_slice(&125i16.to_le_bytes()); // channelTh - 700
     status_body.extend_from_slice(&12_500i16.to_le_bytes()); // (channelThAvg - 700) * 100 -> 825.0
@@ -1351,4 +1351,60 @@ async fn test_raysid_default_kev_calibration_tracks_energy_range_and_channel_th_
     );
 
     drv.stop_workers();
+}
+
+#[test]
+fn test_decode_status_tenths_percent_and_short_frame() {
+    // 768 = 76.8% (previously `768 & 0xFF == 0`!) in a short 10-byte frame (no uart_errors).
+    let mut short_pkt = vec![10, 0x02];
+    short_pkt.extend_from_slice(&1220u16.to_le_bytes()); // 22.0 C
+    short_pkt.extend_from_slice(&768u16.to_le_bytes()); // 76.8% -> 77%
+    short_pkt.push(0x00); // not charging
+    short_pkt.extend_from_slice(&[0xAA, 0xBB, 0xCC]); // 3-byte checksum placeholder
+    let st = decode_status_packet(&short_pkt).expect("short 0x02 status frame must decode");
+    assert_eq!(st.battery, 77);
+    assert!((st.temperature - 22.0).abs() < 1e-4);
+    assert!(!st.charging);
+    assert_eq!(st.uart_errors, 0);
+
+    // 1000 = 100.0%
+    let mut full_pkt = vec![10, 0x02];
+    full_pkt.extend_from_slice(&1250u16.to_le_bytes());
+    full_pkt.extend_from_slice(&1000u16.to_le_bytes());
+    full_pkt.push(0x01);
+    full_pkt.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+    let st_full = decode_status_packet(&full_pkt).expect("100% status must decode");
+    assert_eq!(st_full.battery, 100);
+    assert!(st_full.charging);
+}
+
+#[test]
+fn test_decode_spectrum_64_point_block_and_end_of_range_clipping() {
+    // 1. Control byte 0x40 => point_type = 1 (1-byte deltas), raw_amount = 0 => 64 points.
+    let mut pkt = vec![0, 0x30];
+    pkt.extend_from_slice(&1000u16.to_le_bytes()); // start_ch = 1000
+    pkt.extend_from_slice(&[10, 0, 0]); // initial_value = 10
+    pkt.push(0x40); // point_type=1, amount=64
+    pkt.extend(std::iter::repeat_n(1u8, 64)); // +1 each channel
+    append_frame_checksum(&mut pkt);
+
+    let chunk = decode_spectrum_packet(&pkt).expect("64-point block must decode");
+    assert_eq!(chunk.start_ch, 1000);
+    assert_eq!(chunk.end_ch, 1065);
+    assert_eq!(chunk.values.len(), 65);
+    assert!((chunk.values[0] - 10.0).abs() < 1e-9);
+    assert!((chunk.values[64] - 74.0).abs() < 1e-9);
+
+    // 2. Final chunk whose trailing deltas step past channel 1799 must clip cleanly, not return None.
+    let mut tail = vec![0, 0x30];
+    tail.extend_from_slice(&1795u16.to_le_bytes()); // 5 channels left (1795..1800)
+    tail.extend_from_slice(&[20, 0, 0]); // initial_value at ch 1795
+    tail.push(0x40 | 6); // 6 deltas -> reaches ch 1801 (past 1799)
+    tail.extend_from_slice(&[1, 1, 1, 1, 1, 1]);
+    append_frame_checksum(&mut tail);
+
+    let tail_chunk = decode_spectrum_packet(&tail).expect("tail chunk past 1799 must not be dropped");
+    assert_eq!(tail_chunk.start_ch, 1795);
+    assert_eq!(tail_chunk.end_ch, 1800);
+    assert_eq!(tail_chunk.values.len(), 5);
 }
