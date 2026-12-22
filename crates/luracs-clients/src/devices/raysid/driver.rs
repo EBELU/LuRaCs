@@ -3,15 +3,16 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use ndarray::Array1;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::protocol::{
     self, AveragingLevel, BleMode, ButtonFunction, DecodedSettings, EnergyRange, NUM_CHANNELS,
-    SpectrumAccumulator, SpectrumAutoReset, SpectrumDetail,
+    SpectrumAccumulator, SpectrumAutoReset, SpectrumDetail, TickSoundType,
 };
 use crate::device_wrapper_base::{
     ConnectionType, SettingDescriptor, SettingKind, SettingValue, WrappedRealTimePackage,
@@ -22,8 +23,21 @@ use crate::driver::{DeviceDriver, DeviceError, DeviceInfo};
 use crate::link::{DeviceLink, LinkError};
 
 const PING_INTERVAL: Duration = Duration::from_secs(10);
-
 const RX_TIMEOUT: Duration = Duration::from_secs(2);
+/// Minimum spacing between consecutive TX2 writes over `RN487x` Transparent UART so
+/// back-to-back GATT Write Commands do not collide in the BLE/UART FIFO.
+const TX_MIN_GAP: Duration = Duration::from_millis(35);
+/// How long an initial `1B 01` settings sync waits for the `0x0A` reply over BLE.
+const INITIAL_SETTINGS_SYNC_TIMEOUT: Duration = Duration::from_millis(1200);
+/// How long an explicit `RefreshSettings` request waits for a fresh `0x0A` reply.
+const REFRESH_SETTINGS_SYNC_TIMEOUT: Duration = Duration::from_millis(800);
+/// Retry interval for `1B 01` while awaiting a `0x0A` settings response (`BLEservice.java` uses `500 ms`).
+const SETTINGS_SYNC_RETRY_INTERVAL: Duration = Duration::from_millis(450);
+/// Window after a local `apply_setting` during which stale in-flight `0x0A` frames are ignored.
+const STALE_SETTINGS_GUARD_WINDOW: Duration = Duration::from_millis(400);
+/// Upper bound on queued raw RX bytes before trimming oldest unframed noise.
+const MAX_RX_BUFFER_BYTES: usize = 4096;
+const TRIM_RX_BUFFER_TO: usize = 2048;
 
 /// `RaySID` BLE gamma spectrometer driver.
 pub struct RaysidDriver {
@@ -33,6 +47,10 @@ pub struct RaysidDriver {
     acquiring: Arc<AtomicBool>,
     settings: Arc<Mutex<DecodedSettings>>,
     settings_synced: Arc<AtomicBool>,
+    settings_notify: Arc<Notify>,
+    post_apply_skip_query: AtomicBool,
+    suppress_rx_settings_until: Arc<Mutex<Option<Instant>>>,
+    tx_lock: Arc<tokio::sync::Mutex<Option<Instant>>>,
     latest_realtime: Arc<Mutex<WrappedRealTimePackage>>,
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
     spectrum_acc: Arc<Mutex<SpectrumAccumulator>>,
@@ -42,7 +60,18 @@ pub struct RaysidDriver {
     ping_task: Mutex<Option<JoinHandle<()>>>,
 }
 
-/// Extracts and dispatches all complete `[len][type][...]` packets currently buffered in `buf`.
+struct RxDispatchContext<'a> {
+    acquiring: bool,
+    rt_cache: &'a Mutex<WrappedRealTimePackage>,
+    status_cache: &'a Mutex<WrappedStatusPackage>,
+    spec_acc: &'a Mutex<SpectrumAccumulator>,
+    settings_cache: &'a Mutex<DecodedSettings>,
+    settings_synced: &'a AtomicBool,
+    settings_notify: &'a Notify,
+    suppress_rx_settings_until: &'a Mutex<Option<Instant>>,
+}
+
+/// Extracts and dispatches all complete, checksum-verified `[len][type][...][chk3]` packets in `buf`.
 pub fn process_rx_buffer(
     buf: &mut Vec<u8>,
     rt_cache: &Mutex<WrappedRealTimePackage>,
@@ -51,141 +80,185 @@ pub fn process_rx_buffer(
 ) {
     let settings_cache = Mutex::new(DecodedSettings::default());
     let settings_synced = AtomicBool::new(false);
-    process_rx_buffer_filtered(
-        buf,
-        true,
+    let settings_notify = Notify::new();
+    let suppress_until = Mutex::new(None);
+    let mut delimiter_hits = 0u8;
+    let ctx = RxDispatchContext {
+        acquiring: true,
         rt_cache,
         status_cache,
         spec_acc,
-        &settings_cache,
-        &settings_synced,
-    );
+        settings_cache: &settings_cache,
+        settings_synced: &settings_synced,
+        settings_notify: &settings_notify,
+        suppress_rx_settings_until: &suppress_until,
+    };
+    process_rx_buffer_filtered(buf, &mut delimiter_hits, &ctx);
 }
 
 fn process_rx_buffer_filtered(
     buf: &mut Vec<u8>,
-    acquiring: bool,
-    rt_cache: &Mutex<WrappedRealTimePackage>,
-    status_cache: &Mutex<WrappedStatusPackage>,
-    spec_acc: &Mutex<SpectrumAccumulator>,
-    settings_cache: &Mutex<DecodedSettings>,
-    settings_synced: &AtomicBool,
+    delimiter_hits: &mut u8,
+    ctx: &RxDispatchContext<'_>,
 ) {
-    while buf.len() >= 2 {
-        let pkt_type = buf[1];
-        if !matches!(
-            pkt_type,
-            0x01 | 0x02
-                | 0x03
-                | 0x06
-                | 0x09
-                | 0x0A
-                | 0x11
-                | 0x17
-                | 0x18
-                | 0x22
-                | 0x23
-                | 0x28
-                | 0x2B
-                | 0x30..=0x32
-        ) {
-            // NOTE: Framing has no sync header; clear on unknown packet type to resynchronize.
-            buf.clear();
-            break;
-        }
+    if buf.len() > MAX_RX_BUFFER_BYTES {
+        let drop_count = buf.len() - TRIM_RX_BUFFER_TO;
+        buf.drain(..drop_count);
+    }
 
-        // NOTE: A leading length byte of `0` encodes a 256-byte payload.
-        let expected_len = if buf[0] == 0 {
-            256
-        } else {
-            usize::from(buf[0])
-        };
+    'extract: loop {
+        let mut pos = 0usize;
+        while pos < buf.len() {
+            let pkt_len = if buf[pos] == 0 {
+                256
+            } else {
+                usize::from(buf[pos])
+            };
 
-        // Full packet is `expected_len + 1` bytes (length byte + payload/checksum)
-        if buf.len() < expected_len + 1 {
-            break;
-        }
+            if pkt_len >= 4 && pos + pkt_len <= buf.len() {
+                // Once `0x55` packet delimiters are confirmed on this stream, require a non-zero
+                // resync offset (`pos > 0`) to also match the trailing delimiter when available
+                // so mid-packet bytes cannot prematurely match an incomplete large frame.
+                let delimiter_ok = if pos > 0 && *delimiter_hits >= 2 && pos + pkt_len < buf.len() {
+                    buf[pos + pkt_len] == protocol::PACKET_DELIMITER
+                } else {
+                    true
+                };
 
-        let packet: Vec<u8> = buf.drain(..=expected_len).collect();
-        let now = RaysidDriver::current_timestamp();
-
-        match pkt_type {
-            0x01 => {
-                if acquiring && let Some(meta) = protocol::decode_meta_packet(&packet) {
-                    spec_acc
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .update_meta(&meta);
-                }
-            }
-            0x02 => {
-                if let Some(st) = protocol::decode_status_packet(&packet) {
-                    if st.uart_errors > 0 {
-                        tracing::debug!(
-                            uart_errors = st.uart_errors,
-                            "RaySID reported non-zero internal UART error counter"
-                        );
-                    }
-                    *status_cache.lock().unwrap_or_else(PoisonError::into_inner) =
-                        WrappedStatusPackage {
-                            battery: Some(st.battery.min(100)),
-                            temperature: st.temperature,
-                            charging: st.charging,
-                            connection_type: Some(ConnectionType::Ble),
-                            timestamp: now,
-                            ..Default::default()
-                        };
-                }
-            }
-            0x17 => {
-                if acquiring
-                    && protocol::verify_cps_checksum(&packet)
-                    && let Some(cps) = protocol::decode_cps_packet(&packet)
-                    && cps.cps.is_finite()
-                    && cps.dose_rate.is_finite()
-                    && cps.cps >= 0.0
-                    && cps.dose_rate >= 0.0
+                let candidate = &buf[pos..pos + pkt_len];
+                if delimiter_ok
+                    && protocol::is_known_rx_packet_type(candidate[1])
+                    && protocol::verify_packet_checksum(candidate)
                 {
-                    if cps.overloaded {
-                        tracing::warn!(
-                            cps = cps.cps,
-                            dose_rate_usv_h = cps.dose_rate,
-                            "RaySID radiation detector overload / saturation active"
-                        );
+                    let packet = candidate.to_vec();
+                    if pos >= 1 && buf[pos - 1] == protocol::PACKET_DELIMITER {
+                        *delimiter_hits = delimiter_hits.saturating_add(1);
                     }
-                    *rt_cache.lock().unwrap_or_else(PoisonError::into_inner) =
-                        WrappedRealTimePackage {
-                            cps: cps.cps,
-                            dr: cps.dose_rate,
-                            dead_time: if cps.overloaded { 100.0 } else { f64::NAN },
-                            timestamp: now,
-                            ..Default::default()
-                        };
+                    let mut drain_end = pos + pkt_len;
+                    if *delimiter_hits >= 2
+                        && drain_end < buf.len()
+                        && buf[drain_end] == protocol::PACKET_DELIMITER
+                    {
+                        drain_end += 1;
+                    }
+                    buf.drain(..drain_end);
+                    dispatch_valid_packet(&packet, ctx);
+                    continue 'extract;
                 }
             }
-            0x30..=0x32 => {
-                if acquiring
-                    && protocol::verify_spectrum_checksum(&packet)
-                    && let Some(chunk) = protocol::decode_spectrum_packet(&packet)
-                {
-                    spec_acc
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(&chunk);
+            pos += 1;
+        }
+        break 'extract;
+    }
+}
+
+fn dispatch_valid_packet(packet: &[u8], ctx: &RxDispatchContext<'_>) {
+    let now = RaysidDriver::current_timestamp();
+    match packet[1] {
+        0x01 => {
+            if ctx.acquiring
+                && let Some(meta) = protocol::decode_meta_packet(packet)
+            {
+                ctx.spec_acc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .update_meta(&meta);
+            }
+        }
+        0x02 => {
+            if let Some(st) = protocol::decode_status_packet(packet) {
+                if st.uart_errors > 0 {
+                    tracing::debug!(
+                        uart_errors = st.uart_errors,
+                        "RaySID reported non-zero internal UART error counter"
+                    );
                 }
+                *ctx.status_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = WrappedStatusPackage {
+                    battery: Some(st.battery.min(100)),
+                    temperature: st.temperature,
+                    charging: st.charging,
+                    connection_type: Some(ConnectionType::Ble),
+                    timestamp: now,
+                    ..Default::default()
+                };
             }
-            0x0A => {
-                if let Some(decoded) = protocol::decode_settings_packet(&packet) {
-                    *settings_cache
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner) = decoded;
-                    settings_synced.store(true, Ordering::Release);
+        }
+        0x17 => {
+            if ctx.acquiring
+                && let Some(cps) = protocol::decode_cps_packet(packet)
+                && cps.cps.is_finite()
+                && cps.dose_rate.is_finite()
+                && cps.cps >= 0.0
+                && cps.dose_rate >= 0.0
+            {
+                if cps.overloaded {
+                    tracing::warn!(
+                        cps = cps.cps,
+                        dose_rate_usv_h = cps.dose_rate,
+                        "RaySID radiation detector overload / saturation active"
+                    );
                 }
+                *ctx.rt_cache.lock().unwrap_or_else(PoisonError::into_inner) =
+                    WrappedRealTimePackage {
+                        cps: cps.cps,
+                        dr: cps.dose_rate,
+                        dead_time: if cps.overloaded { 100.0 } else { f64::NAN },
+                        timestamp: now,
+                        ..Default::default()
+                    };
             }
-            0x03 | 0x06 | 0x09 | 0x11 | 0x18 | 0x22 | 0x23 | 0x28 | 0x2B => {
-                // Known telemetry/ack/event packets
+        }
+        0x30..=0x32 => {
+            if ctx.acquiring
+                && let Some(chunk) = protocol::decode_spectrum_packet(packet)
+            {
+                ctx.spec_acc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(&chunk);
             }
-            _ => unreachable!("pkt_type already validated above"),
+        }
+        0x0A => {
+            let suppressed = ctx
+                .suppress_rx_settings_until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some_and(|until| Instant::now() < until);
+            if !suppressed && let Some(decoded) = protocol::decode_settings_packet(packet) {
+                *ctx.settings_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = decoded;
+                ctx.settings_synced.store(true, Ordering::Release);
+                ctx.settings_notify.notify_waiters();
+            }
+        }
+        0x18 if packet.len() >= 7 => {
+            // Physical button push notification (`Main.java:3713-3758`)
+            let mut s = ctx
+                .settings_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match packet[2] {
+                2 => s.ticks_buzzer = packet[3] == 1,
+                3 => {
+                    let on = packet[3] == 1;
+                    s.alarm1_enabled = on;
+                    s.alarm2_enabled = on;
+                }
+                _ => {}
+            }
+        }
+        0x28 if packet.len() >= 6 => {
+            // Auto-reset mode update notification (`BLEservice.java:5814-5819`)
+            ctx.settings_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .spectrum_auto_reset = SpectrumAutoReset::from_wire(packet[2]);
+        }
+        _ => {
+            // Validated telemetry / command ACK / diagnostic packet; frame consumed cleanly.
         }
     }
 }
@@ -203,6 +276,26 @@ pub(super) fn record_stream_error(
     }
 }
 
+async fn send_tx2_paced(
+    link: &Arc<dyn DeviceLink>,
+    tx_lock: &tokio::sync::Mutex<Option<Instant>>,
+    payload: &[u8],
+) -> Result<(), DeviceError> {
+    let pkt = protocol::build_tx2_packet(payload)?;
+    let mut last_tx = tx_lock.lock().await;
+    if let Some(prev) = *last_tx {
+        let elapsed = prev.elapsed();
+        if elapsed < TX_MIN_GAP {
+            tokio::time::sleep(TX_MIN_GAP - elapsed).await;
+        }
+    }
+    let res = link.send(&pkt).await;
+    *last_tx = Some(Instant::now());
+    drop(last_tx);
+    res?;
+    Ok(())
+}
+
 impl RaysidDriver {
     fn check_stream_health(&self) -> Result<(), DeviceError> {
         let err = self
@@ -215,12 +308,142 @@ impl RaysidDriver {
         }
         Ok(())
     }
+
     fn current_timestamp() -> f64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f64()
     }
+
+    fn is_rx_worker_running(&self) -> bool {
+        self.rx_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|h| !h.is_finished())
+    }
+
+    fn mark_local_setting_applied(&self) {
+        self.post_apply_skip_query.store(true, Ordering::Release);
+        if self.settings_synced.load(Ordering::Acquire) {
+            *self
+                .suppress_rx_settings_until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some(Instant::now() + STALE_SETTINGS_GUARD_WINDOW);
+        }
+    }
+
+    fn snapshot_settings_map(&self) -> HashMap<String, SettingValue> {
+        let s = self
+            .settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut out = HashMap::with_capacity(26);
+        out.insert(
+            "energy_range".to_string(),
+            SettingValue::Choice(s.energy_range.as_setting_str().to_string()),
+        );
+        out.insert(
+            "averaging_level".to_string(),
+            SettingValue::Choice(s.averaging_level.as_setting_str().to_string()),
+        );
+        out.insert(
+            "spectrum_detail".to_string(),
+            SettingValue::Choice(s.spectrum_detail.as_setting_str().to_string()),
+        );
+        out.insert(
+            "spectrum_auto_reset".to_string(),
+            SettingValue::Choice(s.spectrum_auto_reset.as_setting_str().to_string()),
+        );
+        out.insert(
+            "noise_filter_range".to_string(),
+            SettingValue::Int(i64::from(s.noise_filter_range)),
+        );
+        out.insert(
+            "ticks_enabled".to_string(),
+            SettingValue::Bool(s.ticks_enabled),
+        );
+        out.insert(
+            "ticks_scale".to_string(),
+            SettingValue::Int(i64::from(s.ticks_scale)),
+        );
+        out.insert("ticks_led".to_string(), SettingValue::Bool(s.ticks_led));
+        out.insert(
+            "led_flash_ms".to_string(),
+            SettingValue::Int(i64::from(s.led_flash_10ms) * 10),
+        );
+        out.insert(
+            "ticks_buzzer".to_string(),
+            SettingValue::Bool(s.ticks_buzzer),
+        );
+        out.insert(
+            "tick_sound_type".to_string(),
+            SettingValue::Choice(s.tick_sound_type.as_setting_str().to_string()),
+        );
+        out.insert(
+            "alarm1_enabled".to_string(),
+            SettingValue::Bool(s.alarm1_enabled),
+        );
+        out.insert(
+            "alarm1_cps".to_string(),
+            SettingValue::Int(i64::from(s.alarm1_cps)),
+        );
+        out.insert("alarm1_led".to_string(), SettingValue::Bool(s.alarm1_led));
+        out.insert(
+            "alarm1_sound".to_string(),
+            SettingValue::Bool(s.alarm1_sound),
+        );
+        out.insert(
+            "alarm1_vibro".to_string(),
+            SettingValue::Bool(s.alarm1_vibro),
+        );
+        out.insert(
+            "alarm1_ticks".to_string(),
+            SettingValue::Bool(s.alarm1_ticks),
+        );
+        out.insert(
+            "alarm2_enabled".to_string(),
+            SettingValue::Bool(s.alarm2_enabled),
+        );
+        out.insert(
+            "alarm2_usv_h".to_string(),
+            SettingValue::Float(f64::from(s.alarm2_ur_h) / 100.0),
+        );
+        out.insert("alarm2_led".to_string(), SettingValue::Bool(s.alarm2_led));
+        out.insert(
+            "alarm2_sound".to_string(),
+            SettingValue::Bool(s.alarm2_sound),
+        );
+        out.insert(
+            "alarm2_vibro".to_string(),
+            SettingValue::Bool(s.alarm2_vibro),
+        );
+        out.insert(
+            "alarm2_ticks".to_string(),
+            SettingValue::Bool(s.alarm2_ticks),
+        );
+        out.insert(
+            "ble_mode".to_string(),
+            SettingValue::Choice(s.ble_mode.as_setting_str().to_string()),
+        );
+        out.insert(
+            "button_single".to_string(),
+            SettingValue::Choice(s.button_single.as_setting_str().to_string()),
+        );
+        out.insert(
+            "button_double".to_string(),
+            SettingValue::Choice(s.button_double.as_setting_str().to_string()),
+        );
+        out.insert(
+            "button_triple".to_string(),
+            SettingValue::Choice(s.button_triple.as_setting_str().to_string()),
+        );
+        out
+    }
+
     /// Returns the shared [`DeviceLink`] owned by this driver.
     #[must_use]
     pub fn link(&self) -> &Arc<dyn DeviceLink> {
@@ -236,6 +459,10 @@ impl RaysidDriver {
             acquiring: Arc::new(AtomicBool::new(true)),
             settings: Arc::new(Mutex::new(DecodedSettings::default())),
             settings_synced: Arc::new(AtomicBool::new(false)),
+            settings_notify: Arc::new(Notify::new()),
+            post_apply_skip_query: AtomicBool::new(false),
+            suppress_rx_settings_until: Arc::new(Mutex::new(None)),
+            tx_lock: Arc::new(tokio::sync::Mutex::new(None)),
             latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: 0.0,
@@ -252,17 +479,17 @@ impl RaysidDriver {
             ping_task: Mutex::new(None),
         }
     }
-    /// Sends a raw `RaySID` command payload wrapped in TX2 framing.
+
+    /// Sends a raw `RaySID` command payload wrapped in TX2 framing with inter-command pacing.
     ///
     /// # Errors
     ///
     /// Returns [`DeviceError::Protocol`] if `payload` exceeds [`protocol::MAX_TX2_PAYLOAD_LEN`],
     /// or [`DeviceError::Link`] if transmitting over the link fails.
     pub async fn send_command(&self, payload: &[u8]) -> Result<(), DeviceError> {
-        let pkt = protocol::build_tx2_packet(payload)?;
-        self.link.send(&pkt).await?;
-        Ok(())
+        send_tx2_paced(&self.link, &self.tx_lock, payload).await
     }
+
     /// Notifies the device of the active UI tab (controls telemetry streaming priority on `RaySID`).
     ///
     /// # Errors
@@ -273,13 +500,14 @@ impl RaysidDriver {
         let ping = protocol::build_ping_packet(tab, Self::unix_secs());
         self.send_command(&ping).await
     }
-    /// Switches the `RaySID` energy range and resets the accumulated spectrum.
+
+    /// Switches the `RaySID` energy range (`TX 0x1E`) and resets the accumulated spectrum.
     ///
     /// # Errors
     ///
     /// Propagates any error from [`Self::send_command`].
     pub async fn set_energy_range(&self, range: EnergyRange) -> Result<(), DeviceError> {
-        let cmd = protocol::build_reset_packet(range);
+        let cmd = protocol::build_energy_range_packet(range);
         self.send_command(&cmd).await?;
         self.settings
             .lock()
@@ -291,6 +519,7 @@ impl RaysidDriver {
             .reset();
         Ok(())
     }
+
     /// Spawns background RX notification decoder and keepalive ping workers.
     pub fn start_workers(&self) {
         self.stop_workers();
@@ -312,11 +541,14 @@ impl RaysidDriver {
         let spec_acc = self.spectrum_acc.clone();
         let settings_cache = self.settings.clone();
         let settings_synced = self.settings_synced.clone();
+        let settings_notify = self.settings_notify.clone();
+        let suppress_until = self.suppress_rx_settings_until.clone();
         let stream_err_rx = self.stream_error.clone();
         let gen_rx = self.worker_gen.clone();
 
         let rx_handle = tokio::spawn(async move {
             let mut buf: Vec<u8> = Vec::new();
+            let mut delimiter_hits = 0u8;
             loop {
                 match link_rx.recv(RX_TIMEOUT).await {
                     Ok(chunk) => {
@@ -324,15 +556,17 @@ impl RaysidDriver {
                             continue;
                         }
                         buf.extend_from_slice(&chunk);
-                        process_rx_buffer_filtered(
-                            &mut buf,
-                            acquiring_rx.load(Ordering::Acquire),
-                            &rt_cache,
-                            &status_cache,
-                            &spec_acc,
-                            &settings_cache,
-                            &settings_synced,
-                        );
+                        let ctx = RxDispatchContext {
+                            acquiring: acquiring_rx.load(Ordering::Acquire),
+                            rt_cache: &rt_cache,
+                            status_cache: &status_cache,
+                            spec_acc: &spec_acc,
+                            settings_cache: &settings_cache,
+                            settings_synced: &settings_synced,
+                            settings_notify: &settings_notify,
+                            suppress_rx_settings_until: &suppress_until,
+                        };
+                        process_rx_buffer_filtered(&mut buf, &mut delimiter_hits, &ctx);
                     }
                     Err(LinkError::Timeout(_)) => {
                         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -347,14 +581,14 @@ impl RaysidDriver {
         });
 
         let link_tx = self.link.clone();
+        let tx_lock = self.tx_lock.clone();
         let active_tab = self.active_tab.clone();
+        let synced_tx = self.settings_synced.clone();
         let stream_err_tx = self.stream_error.clone();
         let gen_tx = self.worker_gen.clone();
         let ping_handle = tokio::spawn(async move {
-            if let Ok(spec_req) = protocol::build_tx2_packet(&protocol::build_spectrum_request(
-                0,
-                (NUM_CHANNELS - 1) as u16,
-            )) && let Err(err) = link_tx.send(&spec_req).await
+            let spec_req = protocol::build_spectrum_request(0, (NUM_CHANNELS - 1) as u16);
+            if let Err(DeviceError::Link(err)) = send_tx2_paced(&link_tx, &tx_lock, &spec_req).await
                 && !matches!(err, LinkError::Timeout(_))
             {
                 tracing::warn!(error = %err, "RaySID ping_task initial spectrum request failed");
@@ -362,11 +596,22 @@ impl RaysidDriver {
                 return;
             }
 
+            if !synced_tx.load(Ordering::Acquire) {
+                let settings_req = protocol::build_request_settings_packet();
+                if let Err(DeviceError::Link(err)) =
+                    send_tx2_paced(&link_tx, &tx_lock, &settings_req).await
+                    && !matches!(err, LinkError::Timeout(_))
+                {
+                    tracing::warn!(error = %err, "RaySID ping_task initial settings sync request failed");
+                    record_stream_error(&gen_tx, my_gen, &stream_err_tx, err);
+                    return;
+                }
+            }
+
             loop {
                 let tab = active_tab.load(Ordering::Relaxed);
-                if let Ok(ping) =
-                    protocol::build_tx2_packet(&protocol::build_ping_packet(tab, Self::unix_secs()))
-                    && let Err(err) = link_tx.send(&ping).await
+                let ping = protocol::build_ping_packet(tab, Self::unix_secs());
+                if let Err(DeviceError::Link(err)) = send_tx2_paced(&link_tx, &tx_lock, &ping).await
                     && !matches!(err, LinkError::Timeout(_))
                 {
                     tracing::warn!(error = %err, "RaySID ping_task stopped due to link error");
@@ -383,6 +628,7 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(ping_handle);
     }
+
     /// Stops and aborts the background RX decoder and keepalive ping tasks.
     pub fn stop_workers(&self) {
         self.worker_gen.fetch_add(1, Ordering::SeqCst);
@@ -403,6 +649,7 @@ impl RaysidDriver {
             h.abort();
         }
     }
+
     fn unix_secs() -> u32 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -419,7 +666,9 @@ impl DeviceDriver for RaysidDriver {
                 let range = EnergyRange::from_setting_str(&choice).ok_or_else(|| {
                     DeviceError::Protocol(format!("unknown energy_range choice: {choice}"))
                 })?;
-                self.set_energy_range(range).await
+                self.set_energy_range(range).await?;
+                self.mark_local_setting_applied();
+                Ok(())
             }
             ("averaging_level", SettingValue::Choice(choice)) => {
                 let level = AveragingLevel::from_setting_str(&choice).ok_or_else(|| {
@@ -431,6 +680,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .averaging_level = level;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("spectrum_detail", SettingValue::Choice(choice)) => {
@@ -443,6 +693,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .spectrum_detail = detail;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("spectrum_auto_reset", SettingValue::Choice(choice)) => {
@@ -455,6 +706,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .spectrum_auto_reset = mode;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("noise_filter_range", SettingValue::Int(val)) => {
@@ -465,6 +717,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .noise_filter_range = clamped;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("ticks_enabled", SettingValue::Bool(on)) => {
@@ -474,6 +727,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .ticks_enabled = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("ticks_scale", SettingValue::Int(val)) => {
@@ -484,6 +738,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .ticks_scale = clamped;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("ticks_led", SettingValue::Bool(on)) => {
@@ -493,54 +748,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .ticks_led = on;
-                Ok(())
-            }
-            ("ticks_buzzer", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x03, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ticks_buzzer = on;
-                Ok(())
-            }
-            ("ticks_vibro", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x04, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ticks_vibro = on;
-                Ok(())
-            }
-            ("tick_length_us", SettingValue::Int(val)) => {
-                let len_units = (val.clamp(50, 12_750) / 50) as u8;
-                let freq_units = self
-                    .settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .tick_freq_20hz;
-                self.send_command(&protocol::build_tick_tone_packet(len_units, freq_units))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .tick_length_50us = len_units;
-                Ok(())
-            }
-            ("tick_freq_hz", SettingValue::Int(val)) => {
-                let freq_units = (val.clamp(20, 5_100) / 20) as u8;
-                let len_units = self
-                    .settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .tick_length_50us;
-                self.send_command(&protocol::build_tick_tone_packet(len_units, freq_units))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .tick_freq_20hz = freq_units;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("led_flash_ms", SettingValue::Int(val)) => {
@@ -551,6 +759,30 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .led_flash_10ms = units_10ms;
+                self.mark_local_setting_applied();
+                Ok(())
+            }
+            ("ticks_buzzer", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x03, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ticks_buzzer = on;
+                self.mark_local_setting_applied();
+                Ok(())
+            }
+            ("tick_sound_type", SettingValue::Choice(choice)) => {
+                let kind = TickSoundType::from_setting_str(&choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown tick_sound_type choice: {choice}"))
+                })?;
+                self.send_command(&protocol::build_tick_sound_type_packet(kind))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .tick_sound_type = kind;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm1_enabled", SettingValue::Bool(on)) => {
@@ -560,6 +792,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm1_enabled = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm1_cps", SettingValue::Int(val)) => {
@@ -570,6 +803,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm1_cps = cps;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm1_led", SettingValue::Bool(on)) => {
@@ -579,6 +813,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm1_led = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm1_sound", SettingValue::Bool(on)) => {
@@ -588,6 +823,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm1_sound = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm1_vibro", SettingValue::Bool(on)) => {
@@ -597,6 +833,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm1_vibro = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm1_ticks", SettingValue::Bool(on)) => {
@@ -606,11 +843,8 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm1_ticks = on;
+                self.mark_local_setting_applied();
                 Ok(())
-            }
-            ("test_alarm1", SettingValue::Action) => {
-                self.send_command(&protocol::build_test_alarm_packet(1))
-                    .await
             }
             ("alarm2_enabled", SettingValue::Bool(on)) => {
                 self.send_command(&protocol::build_bool_command(0x18, on))
@@ -619,6 +853,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm2_enabled = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm2_usv_h", SettingValue::Float(val)) => {
@@ -629,6 +864,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm2_ur_h = ur_h;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm2_led", SettingValue::Bool(on)) => {
@@ -638,6 +874,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm2_led = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm2_sound", SettingValue::Bool(on)) => {
@@ -647,6 +884,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm2_sound = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm2_vibro", SettingValue::Bool(on)) => {
@@ -656,6 +894,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm2_vibro = on;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("alarm2_ticks", SettingValue::Bool(on)) => {
@@ -665,11 +904,8 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .alarm2_ticks = on;
+                self.mark_local_setting_applied();
                 Ok(())
-            }
-            ("test_alarm2", SettingValue::Action) => {
-                self.send_command(&protocol::build_test_alarm_packet(2))
-                    .await
             }
             ("ble_mode", SettingValue::Choice(choice)) => {
                 let mode = BleMode::from_setting_str(&choice).ok_or_else(|| {
@@ -681,6 +917,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .ble_mode = mode;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("button_single", SettingValue::Choice(choice)) => {
@@ -693,6 +930,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .button_single = func;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("button_double", SettingValue::Choice(choice)) => {
@@ -705,6 +943,7 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .button_double = func;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("button_triple", SettingValue::Choice(choice)) => {
@@ -717,17 +956,25 @@ impl DeviceDriver for RaysidDriver {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .button_triple = func;
+                self.mark_local_setting_applied();
                 Ok(())
             }
             ("reset_dose", SettingValue::Action) => {
                 self.send_command(&protocol::build_reset_dose_packet())
-                    .await
+                    .await?;
+                self.mark_local_setting_applied();
+                Ok(())
             }
             ("factory_reset_settings", SettingValue::Action) => {
                 self.send_command(&protocol::build_factory_reset_settings_packet())
                     .await?;
                 *self.settings.lock().unwrap_or_else(PoisonError::into_inner) =
                     DecodedSettings::default();
+                *self
+                    .suppress_rx_settings_until
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+                self.post_apply_skip_query.store(false, Ordering::Release);
                 self.settings_synced.store(false, Ordering::Release);
                 Ok(())
             }
@@ -745,6 +992,10 @@ impl DeviceDriver for RaysidDriver {
                 ButtonFunction::RebootBt.as_setting_str().to_string(),
             ]
         };
+        let tick_sound_options: Vec<String> = TickSoundType::ALL
+            .iter()
+            .map(|t| t.as_setting_str().to_string())
+            .collect();
         DeviceInfo {
             name: self.device_name.clone(),
             model: "RaySID".into(),
@@ -833,7 +1084,7 @@ impl DeviceDriver for RaysidDriver {
                     group: "Count Clicks",
                     label: "Clicks Enabled",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
+                    default_value: SettingValue::Bool(true),
                 },
                 SettingDescriptor {
                     id: "ticks_scale",
@@ -851,43 +1102,7 @@ impl DeviceDriver for RaysidDriver {
                     group: "Count Clicks",
                     label: "Tick LED Flash",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                },
-                SettingDescriptor {
-                    id: "ticks_buzzer",
-                    group: "Count Clicks",
-                    label: "Tick Buzzer Sound",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                },
-                SettingDescriptor {
-                    id: "ticks_vibro",
-                    group: "Count Clicks",
-                    label: "Tick Vibration",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                },
-                SettingDescriptor {
-                    id: "tick_length_us",
-                    group: "Count Clicks",
-                    label: "Tick Pulse Length",
-                    kind: SettingKind::Int {
-                        min: 50,
-                        max: 12_750,
-                        unit: "µs",
-                    },
-                    default_value: SettingValue::Int(5_000),
-                },
-                SettingDescriptor {
-                    id: "tick_freq_hz",
-                    group: "Count Clicks",
-                    label: "Tick Tone Frequency",
-                    kind: SettingKind::Int {
-                        min: 20,
-                        max: 5_100,
-                        unit: "Hz",
-                    },
-                    default_value: SettingValue::Int(3_000),
+                    default_value: SettingValue::Bool(true),
                 },
                 SettingDescriptor {
                     id: "led_flash_ms",
@@ -900,13 +1115,31 @@ impl DeviceDriver for RaysidDriver {
                     },
                     default_value: SettingValue::Int(20),
                 },
+                SettingDescriptor {
+                    id: "ticks_buzzer",
+                    group: "Count Clicks",
+                    label: "Tick Buzzer Sound",
+                    kind: SettingKind::Bool,
+                    default_value: SettingValue::Bool(true),
+                },
+                SettingDescriptor {
+                    id: "tick_sound_type",
+                    group: "Count Clicks",
+                    label: "Sound Clicks Type",
+                    kind: SettingKind::Choice {
+                        options: tick_sound_options,
+                    },
+                    default_value: SettingValue::Choice(
+                        TickSoundType::Type3.as_setting_str().to_string(),
+                    ),
+                },
                 // --- Alarm 1 (CPS) ---
                 SettingDescriptor {
                     id: "alarm1_enabled",
                     group: "Alarm 1 (CPS)",
                     label: "Enabled",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
+                    default_value: SettingValue::Bool(true),
                 },
                 SettingDescriptor {
                     id: "alarm1_cps",
@@ -924,14 +1157,14 @@ impl DeviceDriver for RaysidDriver {
                     group: "Alarm 1 (CPS)",
                     label: "Red LED",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
+                    default_value: SettingValue::Bool(false),
                 },
                 SettingDescriptor {
                     id: "alarm1_sound",
                     group: "Alarm 1 (CPS)",
                     label: "Buzzer Sound",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
+                    default_value: SettingValue::Bool(false),
                 },
                 SettingDescriptor {
                     id: "alarm1_vibro",
@@ -947,20 +1180,13 @@ impl DeviceDriver for RaysidDriver {
                     kind: SettingKind::Bool,
                     default_value: SettingValue::Bool(false),
                 },
-                SettingDescriptor {
-                    id: "test_alarm1",
-                    group: "Alarm 1 (CPS)",
-                    label: "Test Alarm 1",
-                    kind: SettingKind::Action,
-                    default_value: SettingValue::Action,
-                },
                 // --- Alarm 2 (Dose Rate) ---
                 SettingDescriptor {
                     id: "alarm2_enabled",
                     group: "Alarm 2 (Dose Rate)",
                     label: "Enabled",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
+                    default_value: SettingValue::Bool(true),
                 },
                 SettingDescriptor {
                     id: "alarm2_usv_h",
@@ -1000,14 +1226,7 @@ impl DeviceDriver for RaysidDriver {
                     group: "Alarm 2 (Dose Rate)",
                     label: "Alarm Clicks",
                     kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                },
-                SettingDescriptor {
-                    id: "test_alarm2",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Test Alarm 2",
-                    kind: SettingKind::Action,
-                    default_value: SettingValue::Action,
+                    default_value: SettingValue::Bool(true),
                 },
                 // --- Hardware & Power ---
                 SettingDescriptor {
@@ -1021,7 +1240,9 @@ impl DeviceDriver for RaysidDriver {
                             BleMode::BatterySaving.as_setting_str().to_string(),
                         ],
                     },
-                    default_value: SettingValue::Choice(BleMode::Medium.as_setting_str().to_string()),
+                    default_value: SettingValue::Choice(
+                        BleMode::Medium.as_setting_str().to_string(),
+                    ),
                 },
                 SettingDescriptor {
                     id: "button_single",
@@ -1078,6 +1299,11 @@ impl DeviceDriver for RaysidDriver {
         self.stop_workers();
         self.acquiring.store(true, Ordering::Release);
         self.settings_synced.store(false, Ordering::Release);
+        self.post_apply_skip_query.store(false, Ordering::Release);
+        *self
+            .suppress_rx_settings_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         *self
             .latest_realtime
             .lock()
@@ -1103,7 +1329,7 @@ impl DeviceDriver for RaysidDriver {
             .unwrap_or_else(PoisonError::into_inner)
             .energy_range;
         if configured_range != EnergyRange::Mid {
-            let cmd = protocol::build_reset_packet(configured_range);
+            let cmd = protocol::build_energy_range_packet(configured_range);
             self.send_command(&cmd).await?;
         }
         self.start_workers();
@@ -1120,133 +1346,84 @@ impl DeviceDriver for RaysidDriver {
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
-        self.settings_synced.store(false, Ordering::Release);
-        if let Err(err) = self
-            .send_command(&protocol::build_request_settings_packet())
-            .await
-        {
-            tracing::debug!(
-                error = %err,
-                "RaySID 1B 01 settings request failed; returning cached settings"
-            );
+        let was_synced = self.settings_synced.load(Ordering::Acquire);
+        if was_synced && self.post_apply_skip_query.swap(false, Ordering::AcqRel) {
+            return Ok(self.snapshot_settings_map());
         }
-        for _ in 0..10 {
+        self.post_apply_skip_query.store(false, Ordering::Release);
+        *self
+            .suppress_rx_settings_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+
+        if !self.is_rx_worker_running() {
+            if let Err(err) = self
+                .send_command(&protocol::build_request_settings_packet())
+                .await
+            {
+                tracing::debug!(
+                    error = %err,
+                    "RaySID 1B 01 settings request failed without active rx_task; returning cached settings"
+                );
+            }
+            return Ok(self.snapshot_settings_map());
+        }
+
+        let wait_budget = if was_synced {
+            // If an explicit RefreshSettings was requested (as opposed to a `0x0A` packet that was
+            // pre-queued before `start_workers()`), request a fresh hardware snapshot.
+            REFRESH_SETTINGS_SYNC_TIMEOUT
+        } else {
+            INITIAL_SETTINGS_SYNC_TIMEOUT
+        };
+
+        let deadline = Instant::now() + wait_budget;
+        self.settings_synced.store(false, Ordering::Release);
+
+        loop {
+            let notified = self.settings_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
             if self.settings_synced.load(Ordering::Acquire) {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(15)).await;
+
+            if let Err(err) = self
+                .send_command(&protocol::build_request_settings_packet())
+                .await
+            {
+                tracing::debug!(
+                    error = %err,
+                    "RaySID 1B 01 settings request failed; returning cached settings"
+                );
+                break;
+            }
+
+            if self.settings_synced.load(Ordering::Acquire) {
+                break;
+            }
+
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let step = (deadline - now).min(SETTINGS_SYNC_RETRY_INTERVAL);
+            if tokio::time::timeout(step, notified).await.is_ok()
+                || self.settings_synced.load(Ordering::Acquire)
+            {
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
         }
-        let s = self
-            .settings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let mut out = HashMap::with_capacity(28);
-        out.insert(
-            "energy_range".to_string(),
-            SettingValue::Choice(s.energy_range.as_setting_str().to_string()),
-        );
-        out.insert(
-            "averaging_level".to_string(),
-            SettingValue::Choice(s.averaging_level.as_setting_str().to_string()),
-        );
-        out.insert(
-            "spectrum_detail".to_string(),
-            SettingValue::Choice(s.spectrum_detail.as_setting_str().to_string()),
-        );
-        out.insert(
-            "spectrum_auto_reset".to_string(),
-            SettingValue::Choice(s.spectrum_auto_reset.as_setting_str().to_string()),
-        );
-        out.insert(
-            "noise_filter_range".to_string(),
-            SettingValue::Int(i64::from(s.noise_filter_range)),
-        );
-        out.insert(
-            "ticks_enabled".to_string(),
-            SettingValue::Bool(s.ticks_enabled),
-        );
-        out.insert(
-            "ticks_scale".to_string(),
-            SettingValue::Int(i64::from(s.ticks_scale)),
-        );
-        out.insert("ticks_led".to_string(), SettingValue::Bool(s.ticks_led));
-        out.insert(
-            "ticks_buzzer".to_string(),
-            SettingValue::Bool(s.ticks_buzzer),
-        );
-        out.insert("ticks_vibro".to_string(), SettingValue::Bool(s.ticks_vibro));
-        out.insert(
-            "tick_length_us".to_string(),
-            SettingValue::Int(i64::from(s.tick_length_50us) * 50),
-        );
-        out.insert(
-            "tick_freq_hz".to_string(),
-            SettingValue::Int(i64::from(s.tick_freq_20hz) * 20),
-        );
-        out.insert(
-            "led_flash_ms".to_string(),
-            SettingValue::Int(i64::from(s.led_flash_10ms) * 10),
-        );
-        out.insert(
-            "alarm1_enabled".to_string(),
-            SettingValue::Bool(s.alarm1_enabled),
-        );
-        out.insert(
-            "alarm1_cps".to_string(),
-            SettingValue::Int(i64::from(s.alarm1_cps)),
-        );
-        out.insert("alarm1_led".to_string(), SettingValue::Bool(s.alarm1_led));
-        out.insert(
-            "alarm1_sound".to_string(),
-            SettingValue::Bool(s.alarm1_sound),
-        );
-        out.insert(
-            "alarm1_vibro".to_string(),
-            SettingValue::Bool(s.alarm1_vibro),
-        );
-        out.insert(
-            "alarm1_ticks".to_string(),
-            SettingValue::Bool(s.alarm1_ticks),
-        );
-        out.insert(
-            "alarm2_enabled".to_string(),
-            SettingValue::Bool(s.alarm2_enabled),
-        );
-        out.insert(
-            "alarm2_usv_h".to_string(),
-            SettingValue::Float(f64::from(s.alarm2_ur_h) / 100.0),
-        );
-        out.insert("alarm2_led".to_string(), SettingValue::Bool(s.alarm2_led));
-        out.insert(
-            "alarm2_sound".to_string(),
-            SettingValue::Bool(s.alarm2_sound),
-        );
-        out.insert(
-            "alarm2_vibro".to_string(),
-            SettingValue::Bool(s.alarm2_vibro),
-        );
-        out.insert(
-            "alarm2_ticks".to_string(),
-            SettingValue::Bool(s.alarm2_ticks),
-        );
-        out.insert(
-            "ble_mode".to_string(),
-            SettingValue::Choice(s.ble_mode.as_setting_str().to_string()),
-        );
-        out.insert(
-            "button_single".to_string(),
-            SettingValue::Choice(s.button_single.as_setting_str().to_string()),
-        );
-        out.insert(
-            "button_double".to_string(),
-            SettingValue::Choice(s.button_double.as_setting_str().to_string()),
-        );
-        out.insert(
-            "button_triple".to_string(),
-            SettingValue::Choice(s.button_triple.as_setting_str().to_string()),
-        );
-        Ok(out)
+
+        if was_synced {
+            self.settings_synced.store(true, Ordering::Release);
+        }
+
+        Ok(self.snapshot_settings_map())
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
@@ -1281,18 +1458,19 @@ impl DeviceDriver for RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .energy_range;
-        self.set_energy_range(range).await
+        let cmd = protocol::build_reset_packet(range);
+        self.send_command(&cmd).await?;
+        self.spectrum_acc
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reset();
+        Ok(())
     }
 
     async fn start_acquisition(&self) -> Result<(), DeviceError> {
         self.acquiring.store(true, Ordering::Release);
         let workers_running = {
-            let rx_ok = self
-                .rx_task
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .is_some_and(|h| !h.is_finished());
+            let rx_ok = self.is_rx_worker_running();
             let ping_ok = self
                 .ping_task
                 .lock()

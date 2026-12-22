@@ -10,26 +10,22 @@ use super::protocol::{
 use crate::driver::DeviceDriver;
 use crate::link::MockLink;
 
-fn append_cps_checksum(pkt: &mut Vec<u8>) {
-    let chk = checksum_decode(&pkt[1..]);
-    let b0 = ((chk >> 16) & 0xFF) as u8;
-    let b1 = ((chk >> 8) & 0xFF) as u8;
-    // Python stores exp_byte1 at -4 (len-4) and exp_byte0 at -3 (len-3), then 2 trailing bytes
-    pkt.push(b1);
-    pkt.push(b0);
-    pkt.push(0x00);
-    pkt.push(0x00);
-    pkt[0] = (pkt.len() - 1) as u8;
-}
-
-fn append_spectrum_checksum(pkt: &mut Vec<u8>) {
-    // Set length byte (payload_len + 3 checksum bytes) before computing checksum over the whole packet
-    let len_byte = pkt.len() + 2;
-    pkt[0] = if len_byte == 256 { 0 } else { len_byte as u8 };
+fn append_frame_checksum(pkt: &mut Vec<u8>) {
+    let total_len = pkt.len() + 3;
+    assert!((4..=256).contains(&total_len));
+    pkt[0] = if total_len == 256 { 0 } else { total_len as u8 };
     let chk = checksum_decode(pkt);
     pkt.push((chk & 0xFF) as u8);
     pkt.push(((chk >> 8) & 0xFF) as u8);
     pkt.push(((chk >> 16) & 0xFF) as u8);
+}
+
+fn append_cps_checksum(pkt: &mut Vec<u8>) {
+    append_frame_checksum(pkt);
+}
+
+fn append_spectrum_checksum(pkt: &mut Vec<u8>) {
+    append_frame_checksum(pkt);
 }
 
 #[test]
@@ -194,13 +190,13 @@ fn test_raysid_decode_spectrum_packet_variants_and_errors() {
     pkt.extend_from_slice(&(-300i16).to_le_bytes());
     pkt.push(0x00); // type 4 (24-bit), 1 val
     pkt.extend_from_slice(&[0xFF, 0xFF, 0xFE]); // -2
-    pkt.extend_from_slice(&[0, 0, 0]);
-    pkt[0] = (pkt.len() - 1) as u8;
+    append_frame_checksum(&mut pkt);
     let decoded = decode_spectrum_packet(&pkt).unwrap();
     assert!(!decoded.values.is_empty());
 
     // 0x32 (div 9)
-    let pkt9 = vec![6, 0x32, 0x00, 0x00, 9, 0, 0];
+    let mut pkt9 = vec![0, 0x32, 0x00, 0x00, 9, 0, 0];
+    append_frame_checksum(&mut pkt9);
     let d9 = decode_spectrum_packet(&pkt9).unwrap();
     assert_eq!(d9.values.len(), 9);
 }
@@ -223,17 +219,22 @@ async fn test_raysid_driver_active_tab_and_keepalive_packets() {
 
     drv.start_workers();
 
-    // Keepalive/ack (0x03, 0x06), invalid length=0 + unknown type 0xFF (resyncs immediately),
-    // followed by a valid status packet (0x02) that must be parsed.
-    link.push_incoming(vec![1, 0x03]);
-    link.push_incoming(vec![1, 0x06]);
-    link.push_incoming(vec![0, 0xFF]); // unknown type 0xFF -> immediate buf.clear()
+    // Keepalive/ack (0x03, 0x06), misaligned/unknown garbage bytes (0x00, 0xFF),
+    // followed by a valid checksummed status packet (0x02) that must be parsed.
+    link.push_incoming(build_real_firmware_frame(
+        0x03,
+        &[0x01, 0x02, 0x03, 0x04],
+        true,
+    ));
+    link.push_incoming(build_real_firmware_frame(0x06, &[0u8; 10], true));
+    link.push_incoming(vec![0x00, 0xFF, 0xAB, 0xCD]);
 
-    let mut status_pkt = vec![13, 0x02];
+    let mut status_pkt = vec![0, 0x02];
     status_pkt.extend_from_slice(&1215u16.to_le_bytes()); // 21.5 C
     status_pkt.extend_from_slice(&77u16.to_le_bytes()); // 77% battery
     status_pkt.push(0x01); // charging
     status_pkt.extend_from_slice(&[0u8; 7]);
+    append_frame_checksum(&mut status_pkt);
     link.push_incoming(status_pkt);
 
     let mut parsed = false;
@@ -271,17 +272,19 @@ async fn test_raysid_driver_stream_integration() {
     let driver = from_link(mock.clone(), "RaySID-test");
 
     // Queue status, meta, CPS, and spectrum packets
-    let mut status_pkt = vec![13, 0x02];
+    let mut status_pkt = vec![0, 0x02];
     status_pkt.extend_from_slice(&1250u16.to_le_bytes()); // 25.0 C
     status_pkt.extend_from_slice(&95u16.to_le_bytes());
     status_pkt.push(0x00);
     status_pkt.extend_from_slice(&[0u8; 7]);
+    append_frame_checksum(&mut status_pkt);
 
-    let mut meta_pkt = vec![16, 0x01];
+    let mut meta_pkt = vec![0, 0x01];
     meta_pkt.extend_from_slice(&1000u32.to_le_bytes());
     meta_pkt.extend_from_slice(&360u32.to_le_bytes()); // 30.0 s
     meta_pkt.extend_from_slice(&0u32.to_le_bytes());
     meta_pkt.extend_from_slice(&[0, 0, 0]);
+    append_frame_checksum(&mut meta_pkt);
 
     let mut cps_pkt = vec![0u8; 15];
     cps_pkt[1] = 0x17;
@@ -399,14 +402,14 @@ async fn test_raysid_settings_and_reset_preserve_energy_range() {
     driver
         .apply_setting(
             "energy_range",
-            SettingValue::Choice("High (40-3500 keV)".to_string()),
+            SettingValue::Choice("High (45-3500 keV)".to_string()),
         )
         .await
         .unwrap();
     let s1 = driver.read_settings().await.unwrap();
     assert_eq!(
         s1.get("energy_range"),
-        Some(&SettingValue::Choice("High (40-3500 keV)".to_string()))
+        Some(&SettingValue::Choice("High (45-3500 keV)".to_string()))
     );
 
     // reset_spectrum must preserve High (0x10, 0x02), not reset to Mid (0x10, 0x04)
@@ -418,7 +421,7 @@ async fn test_raysid_settings_and_reset_preserve_energy_range() {
     let s2 = driver.read_settings().await.unwrap();
     assert_eq!(
         s2.get("energy_range"),
-        Some(&SettingValue::Choice("High (40-3500 keV)".to_string()))
+        Some(&SettingValue::Choice("High (45-3500 keV)".to_string()))
     );
 }
 
@@ -482,23 +485,29 @@ fn test_raysid_stale_worker_generation_does_not_overwrite_stream_error() {
 
 #[test]
 fn test_raysid_verify_cps_checksum_non_multiple_of_three_lengths() {
-    // Test packet lengths where (len - 4) % 3 != 0, including len == 20 and len > 20 (e.g. 23, 42)
-    for raw_len in [16usize, 19, 38] {
-        // append_cps_checksum appends 4 bytes, so final lengths are 20, 23, 42
+    // Test packet lengths where (len - 3) % 3 != 0, including delimited (+ 0x55) frames
+    for raw_len in [15usize, 19, 39] {
+        // append_cps_checksum appends 3 checksum bytes -> 18, 22, 42 bytes
         let mut pkt = vec![0u8; raw_len];
         pkt[1] = 0x17;
         pkt[2] = 0; // CPS
         pkt[3..5].copy_from_slice(&3000u16.to_le_bytes());
         pkt[5] = 1; // Dose
         pkt[6..8].copy_from_slice(&6600u16.to_le_bytes());
-        // Put non-zero data in byte 15 so exp_b1 is non-zero and tests the slice boundary
         pkt[raw_len - 1] = 0xAB;
         append_cps_checksum(&mut pkt);
-        assert_eq!(pkt.len(), raw_len + 4);
+        assert_eq!(pkt.len(), raw_len + 3);
         assert!(
             verify_cps_checksum(&pkt),
             "verify_cps_checksum failed for packet len={}",
             pkt.len()
+        );
+        let mut delimited = pkt.clone();
+        delimited.push(0x55);
+        assert!(
+            verify_cps_checksum(&delimited),
+            "verify_cps_checksum failed for 0x55-delimited packet len={}",
+            delimited.len()
         );
     }
 }
@@ -552,7 +561,7 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
 
     drv.set_energy_range(EnergyRange::High).await.unwrap();
 
-    let mut status_with_uart_err = vec![13, 0x02];
+    let mut status_with_uart_err = vec![0, 0x02];
     status_with_uart_err.extend_from_slice(&1260u16.to_le_bytes()); // 26.0 C
     status_with_uart_err.extend_from_slice(&64u16.to_le_bytes()); // 64% battery
     status_with_uart_err.push(0x01); // charging
@@ -560,6 +569,7 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
     status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
     status_with_uart_err.push(0x01);
     status_with_uart_err.extend_from_slice(&3u16.to_le_bytes()); // uart_errors = 3 (> 0!)
+    append_frame_checksum(&mut status_with_uart_err);
 
     mock.push_incoming(status_with_uart_err);
     mock.push_incoming(overload_pkt);
@@ -567,11 +577,14 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
     let sent_before_reconnect = mock.sent_packets().len();
     drv.on_reconnect().await.unwrap();
 
-    let expected_high_reset = build_tx2_packet(&build_reset_packet(EnergyRange::High)).unwrap();
+    let expected_high_range = build_tx2_packet(&super::protocol::build_energy_range_packet(
+        EnergyRange::High,
+    ))
+    .unwrap();
     assert!(
         mock.sent_packets()[sent_before_reconnect..]
             .iter()
-            .any(|p| p == &expected_high_reset),
+            .any(|p| p == &expected_high_range),
         "on_reconnect must restore non-default High energy range"
     );
 
@@ -597,31 +610,28 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
 #[test]
 fn test_decode_settings_packet_0x0a_and_command_builders() {
     use super::protocol::{
-        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail,
+        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail, TickSoundType,
         build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
         build_ble_mode_packet, build_bool_command, build_button_function_packet,
-        build_factory_reset_settings_packet, build_led_flash_duration_packet,
-        build_noise_filter_packet, build_request_settings_packet, build_reset_dose_packet,
-        build_spectrum_auto_reset_packet, build_spectrum_detail_packet, build_test_alarm_packet,
-        build_tick_tone_packet, build_ticks_scale_packet, decode_settings_packet,
+        build_energy_range_packet, build_factory_reset_settings_packet,
+        build_led_flash_duration_packet, build_noise_filter_packet, build_request_settings_packet,
+        build_reset_dose_packet, build_spectrum_auto_reset_packet, build_spectrum_detail_packet,
+        build_tick_sound_type_packet, build_ticks_scale_packet, decode_settings_packet,
     };
 
-    let mut pkt = vec![0u8; 33];
-    pkt[0] = 32; // expected_len = 32 (33 bytes total with length byte)
+    let mut pkt = vec![0u8; 29];
     pkt[1] = 0x0A;
     pkt[2] = 3; // spectrum mode
     pkt[3] = 0x01 | (2 << 1); // ticksEnabled=true, autoReset=OnWithBeep (2)
     pkt[4] = 10; // ticksScale = 10
     pkt[5] = 1; // ticksLed
     pkt[6] = 1; // ticksBuzzer
-    pkt[7] = 0; // ticksVibro
-    pkt[8] = 80; // tickLength = 80 * 50 = 4000 us
-    pkt[9] = 125; // tickFreq = 125 * 20 = 2500 Hz
+    pkt[8..10].copy_from_slice(&12u16.to_le_bytes()); // Type 7 (12)
     pkt[10] = 0b1011_0101; // alarm1: en=1,led=0,snd=1,vib=0; alarm2: en=1,led=1,snd=0,vib=1
     pkt[11] = 3; // 600 ch
     pkt[15] = 3; // BatterySaving
     pkt[16..18].copy_from_slice(&5u16.to_le_bytes()); // 50 ms
-    pkt[18] = 2; // High (40-3500 keV)
+    pkt[18] = 2; // High (45-3500 keV)
     pkt[19..21].copy_from_slice(&250u16.to_le_bytes()); // 250 cps
     pkt[21..23].copy_from_slice(&125u16.to_le_bytes()); // 125 uR/h = 1.25 uSv/h
     pkt[23] = 16; // LowSens
@@ -630,16 +640,15 @@ fn test_decode_settings_packet_0x0a_and_command_builders() {
     pkt[26] = 3; // RestartSpectrum
     pkt[27] = 0b11; // alarm1_ticks + alarm2_ticks
     pkt[28] = 45; // noiseFilterRange = 45
+    append_frame_checksum(&mut pkt);
 
-    let s = decode_settings_packet(&pkt).expect("valid 0x0A packet");
+    let s = decode_settings_packet(&pkt).expect("valid checksummed 0x0A packet");
     assert!(s.ticks_enabled);
     assert_eq!(s.spectrum_auto_reset, SpectrumAutoReset::OnWithBeep);
     assert_eq!(s.ticks_scale, 10);
     assert!(s.ticks_led);
     assert!(s.ticks_buzzer);
-    assert!(!s.ticks_vibro);
-    assert_eq!(s.tick_length_50us, 80);
-    assert_eq!(s.tick_freq_20hz, 125);
+    assert_eq!(s.tick_sound_type, TickSoundType::Type7);
     assert!(s.alarm1_enabled);
     assert!(!s.alarm1_led);
     assert!(s.alarm1_sound);
@@ -662,17 +671,24 @@ fn test_decode_settings_packet_0x0a_and_command_builders() {
     assert_eq!(s.button_triple, ButtonFunction::RestartSpectrum);
     assert_eq!(s.noise_filter_range, 45);
 
+    // Corrupted checksum must be rejected
+    let mut bad = pkt.clone();
+    *bad.last_mut().unwrap() ^= 0x01;
+    assert!(decode_settings_packet(&bad).is_none());
+
     assert_eq!(build_request_settings_packet(), [0x1B, 0x01]);
-    assert_eq!(build_factory_reset_settings_packet(), [0x0F]);
+    assert_eq!(build_energy_range_packet(EnergyRange::High), [0x1E, 2]);
+    assert_eq!(build_factory_reset_settings_packet(), [0x0F, 0x00]);
     assert_eq!(build_bool_command(0x15, true), [0x15, 1]);
     assert_eq!(build_ticks_scale_packet(0), [0x16, 1]);
     assert_eq!(build_ticks_scale_packet(255), [0x16, 250]);
-    assert_eq!(build_tick_tone_packet(100, 150), [0x19, 150, 100]);
+    assert_eq!(
+        build_tick_sound_type_packet(TickSoundType::Type6),
+        [0x19, 0x00, 11]
+    );
     assert_eq!(build_led_flash_duration_packet(2), [0x32, 0x00, 0x02]);
     assert_eq!(build_alarm1_level_packet(5000), [0x13, 0x13, 0x88]);
     assert_eq!(build_alarm2_level_packet(20), [0x14, 0x00, 0x14]);
-    assert_eq!(build_test_alarm_packet(1), [0x51]);
-    assert_eq!(build_test_alarm_packet(2), [0x52]);
     assert_eq!(
         build_averaging_level_packet(AveragingLevel::LowSens),
         [0x39, 16]
@@ -697,25 +713,25 @@ fn test_decode_settings_packet_0x0a_and_command_builders() {
 #[tokio::test]
 async fn test_raysid_settings_sync_and_apply_all_controls() {
     use super::protocol::{
-        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail,
+        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail, TickSoundType,
         build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
         build_ble_mode_packet, build_bool_command, build_button_function_packet,
         build_factory_reset_settings_packet, build_led_flash_duration_packet,
         build_noise_filter_packet, build_request_settings_packet, build_reset_dose_packet,
-        build_spectrum_auto_reset_packet, build_spectrum_detail_packet, build_test_alarm_packet,
-        build_ticks_scale_packet,
+        build_spectrum_auto_reset_packet, build_spectrum_detail_packet,
+        build_tick_sound_type_packet, build_ticks_scale_packet,
     };
     use crate::device_wrapper_base::SettingValue;
 
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-settings"));
     let drv = from_link(mock.clone(), "RaySID-settings");
 
-    // Push a 0x0A settings packet into the RX stream before reading settings.
-    let mut pkt = vec![0u8; 33];
-    pkt[0] = 32;
+    // Push a checksummed 0x0A settings packet into the RX stream before reading settings.
+    let mut pkt = vec![0u8; 29];
     pkt[1] = 0x0A;
     pkt[3] = 0x01; // ticks_enabled = true
     pkt[4] = 5; // ticks_scale = 5
+    pkt[8..10].copy_from_slice(&5u16.to_le_bytes()); // Type 5
     pkt[10] = 0b0001_0001; // alarm1 + alarm2 enabled
     pkt[11] = 1; // Full1800
     pkt[15] = 1; // Fast
@@ -726,12 +742,17 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
     pkt[23] = 1; // HighSens
     pkt[24] = 3; // RestartSpectrum
     pkt[28] = 60; // noise filter
+    append_frame_checksum(&mut pkt);
     mock.push_incoming(pkt);
     drv.start_workers();
 
     let map = drv.read_settings().await.unwrap();
     assert_eq!(map.get("ticks_enabled"), Some(&SettingValue::Bool(true)));
     assert_eq!(map.get("ticks_scale"), Some(&SettingValue::Int(5)));
+    assert_eq!(
+        map.get("tick_sound_type"),
+        Some(&SettingValue::Choice("Type 5".to_string()))
+    );
     assert_eq!(map.get("alarm1_cps"), Some(&SettingValue::Int(100)));
     assert_eq!(map.get("alarm2_usv_h"), Some(&SettingValue::Float(2.0)));
     assert_eq!(map.get("led_flash_ms"), Some(&SettingValue::Int(100)));
@@ -793,6 +814,12 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
     drv.apply_setting("led_flash_ms", SettingValue::Int(50))
         .await
         .unwrap();
+    drv.apply_setting(
+        "tick_sound_type",
+        SettingValue::Choice(TickSoundType::Type8.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
     drv.apply_setting("alarm1_enabled", SettingValue::Bool(true))
         .await
         .unwrap();
@@ -800,12 +827,6 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
         .await
         .unwrap();
     drv.apply_setting("alarm2_usv_h", SettingValue::Float(1.5))
-        .await
-        .unwrap();
-    drv.apply_setting("test_alarm1", SettingValue::Action)
-        .await
-        .unwrap();
-    drv.apply_setting("test_alarm2", SettingValue::Action)
         .await
         .unwrap();
     drv.apply_setting(
@@ -836,18 +857,266 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
         build_tx2_packet(&build_bool_command(0x15, false)).unwrap(),
         build_tx2_packet(&build_ticks_scale_packet(15)).unwrap(),
         build_tx2_packet(&build_led_flash_duration_packet(5)).unwrap(),
+        build_tx2_packet(&build_tick_sound_type_packet(TickSoundType::Type8)).unwrap(),
         build_tx2_packet(&build_bool_command(0x17, true)).unwrap(),
         build_tx2_packet(&build_alarm1_level_packet(500)).unwrap(),
         build_tx2_packet(&build_alarm2_level_packet(150)).unwrap(),
-        build_tx2_packet(&build_test_alarm_packet(1)).unwrap(),
-        build_tx2_packet(&build_test_alarm_packet(2)).unwrap(),
         build_tx2_packet(&build_ble_mode_packet(BleMode::BatterySaving)).unwrap(),
-        build_tx2_packet(&build_button_function_packet(2, ButtonFunction::AlarmsToggle)).unwrap(),
+        build_tx2_packet(&build_button_function_packet(
+            2,
+            ButtonFunction::AlarmsToggle,
+        ))
+        .unwrap(),
         build_tx2_packet(&build_reset_dose_packet()).unwrap(),
         build_tx2_packet(&build_factory_reset_settings_packet()).unwrap(),
     ] {
-        assert!(sent.contains(&expected), "missing expected TX2 command {expected:02X?}");
+        assert!(
+            sent.contains(&expected),
+            "missing expected TX2 command {expected:02X?}"
+        );
     }
 
     drv.stop_workers();
+}
+
+fn build_real_firmware_frame(
+    pkt_type: u8,
+    payload_after_type: &[u8],
+    with_delimiter: bool,
+) -> Vec<u8> {
+    let total_len = 2 + payload_after_type.len() + 3;
+    assert!((4..=256).contains(&total_len));
+    let mut frame = Vec::with_capacity(total_len + usize::from(with_delimiter));
+    frame.push(if total_len == 256 { 0 } else { total_len as u8 });
+    frame.push(pkt_type);
+    frame.extend_from_slice(payload_after_type);
+    let chk = checksum_decode(&frame);
+    frame.push((chk & 0xFF) as u8);
+    frame.push(((chk >> 8) & 0xFF) as u8);
+    frame.push(((chk >> 16) & 0xFF) as u8);
+    if with_delimiter {
+        frame.push(0x55);
+    }
+    frame
+}
+
+#[tokio::test]
+async fn test_raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_settings() {
+    use crate::device_wrapper_base::SettingValue;
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-framing"));
+    let drv = from_link(mock.clone(), "RaySID-framing");
+
+    // 1. Valid 32-byte 0x0A settings packet (+ 0x55 delimiter) with all alarm enables OFF
+    let mut settings_body = vec![0u8; 27]; // bytes [2..=28] -> 2 + 27 + 3 = 32 bytes
+    settings_body[0] = 3; // data[2]: mode
+    settings_body[1] = 0x01; // data[3]: ticks_enabled = true, auto_reset = Off
+    settings_body[2] = 20; // data[4]: ticks_scale = 20
+    settings_body[3] = 1; // data[5]: ticks_led = true
+    settings_body[4] = 0; // data[6]: ticks_buzzer = false
+    settings_body[6..8].copy_from_slice(&11u16.to_le_bytes()); // data[8..10]: Type 6 (11)
+    settings_body[8] = 0x00; // data[10]: ALL alarm checkboxes OFF
+    settings_body[9] = 1; // data[11]: Full1800
+    settings_body[13] = 2; // data[15]: BleMode::Medium
+    settings_body[14..16].copy_from_slice(&2u16.to_le_bytes()); // data[16..18]: 20 ms
+    settings_body[16] = 4; // data[18]: Mid
+    settings_body[17..19].copy_from_slice(&50u16.to_le_bytes()); // data[19..21]: 50 cps
+    settings_body[19..21].copy_from_slice(&50u16.to_le_bytes()); // data[21..23]: 0.50 uSv/h
+    settings_body[21] = 4; // data[23]: Medium
+    settings_body[25] = 0; // data[27]: alarm ticks OFF
+    settings_body[26] = 30; // data[28]: noise filter = 30
+    let valid_0x0a = build_real_firmware_frame(0x0A, &settings_body, true);
+
+    // 2. Real-firmware 0x1F (31) TX command ACK packet (+ 0x55 delimiter)
+    let ack_0x1f = build_real_firmware_frame(0x1F, &[0x01], true);
+
+    // 3. Corrupted / misaligned 0x0A bytes (bad checksum) with 0xFF trying to turn ALL checkboxes ON
+    let mut bogus_0x0a = vec![0xFFu8; 33];
+    bogus_0x0a[0] = 32;
+    bogus_0x0a[1] = 0x0A;
+    bogus_0x0a[32] = 0x55;
+
+    // 4. Delimited 0x30 spectrum chunk (+ trailing 0x00 pad byte before 3-byte checksum + 0x55 delimiter)
+    //    start_ch=4, init=25, delta +5 -> [25, 30], plus 1 pad byte 0x00 at bArr[L-4]
+    let spec_0x30 = build_real_firmware_frame(0x30, &[4, 0, 25, 0, 0, 0x41, 5, 0x00], true);
+
+    // 5. Delimited 18-byte 0x17 CPS packet (+ 0x55 delimiter)
+    let mut cps_body = vec![0u8; 13]; // bytes [2..=14] -> 2 + 13 + 3 = 18 bytes
+    cps_body[0] = 0;
+    cps_body[1..3].copy_from_slice(&6600u16.to_le_bytes()); // 600 * 10 / 600.0 = 10.0 CPS
+    cps_body[3] = 1;
+    cps_body[4..6].copy_from_slice(&6600u16.to_le_bytes()); // 0.10 uSv/h
+    cps_body[12] = 0; // data[14]: no overload
+    let cps_0x17 = build_real_firmware_frame(0x17, &cps_body, true);
+
+    let mut wire_stream = Vec::new();
+    wire_stream.extend_from_slice(&valid_0x0a);
+    wire_stream.extend_from_slice(&ack_0x1f);
+    wire_stream.extend_from_slice(&bogus_0x0a);
+    wire_stream.extend_from_slice(&spec_0x30);
+    wire_stream.extend_from_slice(&cps_0x17);
+
+    // Fragment into 20-byte BLE ATT notifications
+    for chunk in wire_stream.chunks(20) {
+        mock.push_incoming(chunk.to_vec());
+    }
+
+    drv.start_workers();
+
+    let mut got_cps = false;
+    for _ in 0..40 {
+        let rt = drv.read_realtime().await.unwrap();
+        if (rt.cps - 10.0).abs() < 1e-6 {
+            got_cps = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert!(
+        got_cps,
+        "delimited 0x17 CPS packet after 0x1F ACK and bogus 0x0A must decode"
+    );
+
+    let spec = drv.read_spectrum().await.unwrap();
+    assert!(
+        (spec.y_axis[4] - 25.0).abs() < 1e-6,
+        "delimited 0x30 ch4 must decode"
+    );
+    assert!(
+        (spec.y_axis[5] - 30.0).abs() < 1e-6,
+        "delimited 0x30 ch5 must decode"
+    );
+
+    // Bogus 0x0A with bad checksum must NOT have turned all alarm checkboxes ON!
+    // Apply one unrelated setting and read back cached settings snapshot:
+    drv.apply_setting("ticks_led", SettingValue::Bool(false))
+        .await
+        .unwrap();
+    let snap = drv.read_settings().await.unwrap();
+    assert_eq!(snap.get("alarm1_enabled"), Some(&SettingValue::Bool(false)));
+    assert_eq!(snap.get("alarm1_led"), Some(&SettingValue::Bool(false)));
+    assert_eq!(snap.get("alarm2_enabled"), Some(&SettingValue::Bool(false)));
+    assert_eq!(snap.get("ticks_buzzer"), Some(&SettingValue::Bool(false)));
+    assert_eq!(snap.get("ticks_led"), Some(&SettingValue::Bool(false)));
+    assert_eq!(
+        snap.get("tick_sound_type"),
+        Some(&SettingValue::Choice("Type 6".to_string()))
+    );
+
+    drv.stop_workers();
+}
+
+#[tokio::test]
+async fn test_raysid_initial_read_settings_waits_for_ble_reply_and_post_apply_skips_1b01_race() {
+    use super::protocol::build_request_settings_packet;
+    use crate::device_wrapper_base::SettingValue;
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-race"));
+    let drv = from_link(mock.clone(), "RaySID-race");
+    drv.start_workers();
+
+    // Simulate realistic 260 ms BLE round-trip (> old 150 ms timeout) for initial 0x0A response
+    let mock_delayed = mock.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        let mut settings_body = vec![0u8; 27];
+        settings_body[0] = 3;
+        settings_body[1] = 0x01; // ticks_enabled = true
+        settings_body[2] = 50; // ticks_scale = 50
+        settings_body[3] = 1; // ticks_led = true
+        settings_body[4] = 1; // ticks_buzzer = true
+        settings_body[6..8].copy_from_slice(&4u16.to_le_bytes()); // Type 4
+        settings_body[8] = 0b1111_1111; // all alarms ON on hardware
+        settings_body[13] = 2;
+        settings_body[14..16].copy_from_slice(&2u16.to_le_bytes());
+        settings_body[16] = 4;
+        settings_body[21] = 4;
+        settings_body[26] = 30;
+        mock_delayed.push_incoming(build_real_firmware_frame(0x0A, &settings_body, true));
+    });
+
+    let initial = drv.read_settings().await.unwrap();
+    assert_eq!(
+        initial.get("ticks_scale"),
+        Some(&SettingValue::Int(50)),
+        "initial read_settings must wait beyond 150 ms for real BLE 0x0A response"
+    );
+    assert_eq!(
+        initial.get("alarm1_enabled"),
+        Some(&SettingValue::Bool(true))
+    );
+
+    // Clear sent log, toggle one checkbox (`alarm1_enabled` -> false), then call `read_settings()`
+    // immediately as `DeviceRunner` does after `SetSetting`.
+    let sent_before_toggle = mock.sent_packets().len();
+    drv.apply_setting("alarm1_enabled", SettingValue::Bool(false))
+        .await
+        .unwrap();
+    let after_toggle = drv.read_settings().await.unwrap();
+    assert_eq!(
+        after_toggle.get("alarm1_enabled"),
+        Some(&SettingValue::Bool(false))
+    );
+    let req_1b01 = build_tx2_packet(&build_request_settings_packet()).unwrap();
+    let sent_during_toggle = &mock.sent_packets()[sent_before_toggle..];
+    assert!(
+        !sent_during_toggle.contains(&req_1b01),
+        "post-apply_setting read_settings must not blast a competing 1B 01 over RN487x UART once synced"
+    );
+
+    drv.stop_workers();
+}
+
+#[tokio::test]
+async fn test_raysid_official_opcodes_for_energy_range_tick_type_and_factory_reset() {
+    use crate::device_wrapper_base::SettingValue;
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-opcodes"));
+    let drv = from_link(mock.clone(), "RaySID-opcodes");
+
+    let schema_ids: Vec<&str> = drv.info().settings_schema.iter().map(|d| d.id).collect();
+    assert!(!schema_ids.contains(&"ticks_vibro"));
+    assert!(!schema_ids.contains(&"test_alarm1"));
+    assert!(!schema_ids.contains(&"test_alarm2"));
+    assert!(schema_ids.contains(&"tick_sound_type"));
+
+    let start = mock.sent_packets().len();
+    drv.apply_setting(
+        "energy_range",
+        SettingValue::Choice("High (45-3500 keV)".to_string()),
+    )
+    .await
+    .unwrap();
+    drv.reset_spectrum().await.unwrap();
+    drv.apply_setting(
+        "tick_sound_type",
+        SettingValue::Choice("Type 6".to_string()),
+    )
+    .await
+    .unwrap();
+    drv.apply_setting("factory_reset_settings", SettingValue::Action)
+        .await
+        .unwrap();
+
+    let sent = &mock.sent_packets()[start..];
+    assert_eq!(
+        sent[0],
+        build_tx2_packet(&[0x1E, 2]).unwrap(),
+        "energy_range setting must use 0x1E"
+    );
+    assert_eq!(
+        sent[1],
+        build_tx2_packet(&[0x10, 2]).unwrap(),
+        "reset_spectrum must use 0x10"
+    );
+    assert_eq!(
+        sent[2],
+        build_tx2_packet(&[0x19, 0x00, 11]).unwrap(),
+        "Type 6 must send 0x19 00 0B"
+    );
+    assert_eq!(
+        sent[3],
+        build_tx2_packet(&[0x0F, 0x00]).unwrap(),
+        "factory_reset_settings must send 0x0F 00"
+    );
 }

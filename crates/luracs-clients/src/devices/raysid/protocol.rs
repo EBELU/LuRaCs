@@ -8,6 +8,8 @@ use crate::driver::DeviceError;
 pub const MAX_TX2_PAYLOAD_LEN: usize = 247;
 /// Number of MCA channels in a `RaySID` spectrum (`1800`).
 pub const NUM_CHANNELS: usize = 1800;
+/// Optional trailing frame delimiter byte emitted after `checksum3` by modern `RaySID` firmware.
+pub const PACKET_DELIMITER: u8 = 0x55;
 /// BLE GATT notify characteristic UUID (`RX` from peripheral).
 pub const RX_UUID: Uuid = uuid!("49535343-1e4d-4bd9-ba61-23c647249616");
 /// BLE Microchip Transparent UART service UUID.
@@ -27,7 +29,7 @@ pub struct DecodedCps {
     pub cps: f64,
     /// Ambient dose rate in `uSv/h`.
     pub dose_rate: f64,
-    /// Whether the hardware radiation overload / saturation flag (`data[14] > 1`) is active.
+    /// Whether the hardware radiation overload / saturation flag (`data[len - 4] > 1`) is active.
     pub overloaded: bool,
 }
 
@@ -72,7 +74,7 @@ pub struct DecodedStatus {
     pub uart_errors: u16,
 }
 
-/// `RaySID` spectrum energy range presets sent with the `0x10` reset command.
+/// `RaySID` spectrum energy range presets (`TX 0x1E` to change range, `TX 0x10` to clear spectrum).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EnergyRange {
@@ -80,7 +82,7 @@ pub enum EnergyRange {
     Low = 8,
     /// Mid range (`30..2000 keV`).
     Mid = 4,
-    /// High range (`40..3500 keV`).
+    /// High range (`45..3500 keV`).
     High = 2,
 }
 
@@ -122,6 +124,32 @@ pub enum SpectrumAutoReset {
     On = 1,
     /// Auto-reset enabled with audible beep (`2`).
     OnWithBeep = 2,
+}
+
+/// `RaySID` buzzer sound click preset (`TX 0x19 MSB LSB`, `0x0A` bytes `8..10` LE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum TickSoundType {
+    /// Sound click preset 1 (`1`).
+    Type1 = 1,
+    /// Sound click preset 2 (`2`).
+    Type2 = 2,
+    /// Sound click preset 3 (`3`, default).
+    Type3 = 3,
+    /// Sound click preset 4 (`4`).
+    Type4 = 4,
+    /// Sound click preset 5 (`5`).
+    Type5 = 5,
+    /// Sound click preset 6 (`11`).
+    Type6 = 11,
+    /// Sound click preset 7 (`12`).
+    Type7 = 12,
+    /// Sound click preset 8 (`13`).
+    Type8 = 13,
+    /// Sound click preset 9 (`14`).
+    Type9 = 14,
+    /// Sound click preset 10 (`15`).
+    Type10 = 15,
 }
 
 /// `RaySID` BLE advertising interval / power mode (`TX 0x5C`).
@@ -167,12 +195,8 @@ pub struct DecodedSettings {
     pub ticks_led: bool,
     /// Sound buzzer on count ticks (`TX 0x03`).
     pub ticks_buzzer: bool,
-    /// Vibrate on count ticks (`TX 0x04`).
-    pub ticks_vibro: bool,
-    /// Buzzer tick pulse length in `50 µs` units (`byte 8`, default `100` = 5 ms).
-    pub tick_length_50us: u8,
-    /// Buzzer tick frequency in `20 Hz` units (`byte 9`, default `150` = 3000 Hz).
-    pub tick_freq_20hz: u8,
+    /// Buzzer sound click preset (`TX 0x19`).
+    pub tick_sound_type: TickSoundType,
     /// Alarm 1 (CPS) enabled (`TX 0x17`).
     pub alarm1_enabled: bool,
     /// Alarm 1 Red LED indicator (`TX 0x05`).
@@ -201,9 +225,9 @@ pub struct DecodedSettings {
     pub spectrum_detail: SpectrumDetail,
     /// BLE connection / advertising interval mode (`TX 0x5C`).
     pub ble_mode: BleMode,
-    /// Count tick LED flash duration in `10 ms` UI units (`TX 0x32`).
+    /// Count tick LED flash duration in `10 ms` UI units (`1..=20`, `TX 0x32`).
     pub led_flash_10ms: u16,
-    /// Analog opamp gain / energy range (`TX 0x10`).
+    /// Analog opamp gain / energy range (`TX 0x1E`).
     pub energy_range: EnergyRange,
     /// CPS/dose smoothing ("Sensitivity / Accuracy", `TX 0x39`).
     pub averaging_level: AveragingLevel,
@@ -221,25 +245,23 @@ impl Default for DecodedSettings {
     fn default() -> Self {
         Self {
             current_mode: 3,
-            ticks_enabled: false,
+            ticks_enabled: true,
             spectrum_auto_reset: SpectrumAutoReset::Off,
             ticks_scale: 20,
-            ticks_led: false,
-            ticks_buzzer: false,
-            ticks_vibro: false,
-            tick_length_50us: 100,
-            tick_freq_20hz: 150,
-            alarm1_enabled: false,
-            alarm1_led: true,
-            alarm1_sound: true,
+            ticks_led: true,
+            ticks_buzzer: true,
+            tick_sound_type: TickSoundType::Type3,
+            alarm1_enabled: true,
+            alarm1_led: false,
+            alarm1_sound: false,
             alarm1_vibro: true,
             alarm1_ticks: false,
             alarm1_cps: 50,
-            alarm2_enabled: false,
+            alarm2_enabled: true,
             alarm2_led: true,
             alarm2_sound: true,
             alarm2_vibro: true,
-            alarm2_ticks: false,
+            alarm2_ticks: true,
             alarm2_ur_h: 50,
             spectrum_detail: SpectrumDetail::Auto,
             ble_mode: BleMode::Medium,
@@ -287,7 +309,13 @@ pub fn build_ping_packet(active_tab: u8, unix_secs: u32) -> Vec<u8> {
     data
 }
 
-/// Builds a spectrum reset and energy-range selection command (`0x10`).
+/// Builds a persistent energy-range selection command (`0x1E`, also clears the device spectrum).
+#[must_use]
+pub const fn build_energy_range_packet(range: EnergyRange) -> [u8; 2] {
+    [0x1E, range as u8]
+}
+
+/// Builds a spectrum clear command (`0x10`) for the specified [`EnergyRange`].
 #[must_use]
 pub const fn build_reset_packet(range: EnergyRange) -> [u8; 2] {
     [0x10, range as u8]
@@ -299,10 +327,10 @@ pub const fn build_request_settings_packet() -> [u8; 2] {
     [0x1B, 0x01]
 }
 
-/// Builds a factory-reset-settings command (`0x0F`).
+/// Builds a factory-reset-settings command (`0x0F 0x00`).
 #[must_use]
-pub const fn build_factory_reset_settings_packet() -> [u8; 1] {
-    [0x0F]
+pub const fn build_factory_reset_settings_packet() -> [u8; 2] {
+    [0x0F, 0x00]
 }
 
 /// Builds a single-byte boolean command (`[opcode, 0|1]`).
@@ -324,10 +352,11 @@ pub const fn build_ticks_scale_packet(scale: u8) -> [u8; 2] {
     [0x16, clamped]
 }
 
-/// Builds a buzzer tick tone command (`0x19 MSB LSB`: `freq_20hz` MSB, `len_50us` LSB).
+/// Builds a buzzer sound click type command (`0x19 MSB LSB`).
 #[must_use]
-pub const fn build_tick_tone_packet(len_50us: u8, freq_20hz: u8) -> [u8; 3] {
-    [0x19, freq_20hz, len_50us]
+pub const fn build_tick_sound_type_packet(kind: TickSoundType) -> [u8; 3] {
+    let [msb, lsb] = (kind as u16).to_be_bytes();
+    [0x19, msb, lsb]
 }
 
 /// Builds an LED flash duration command (`0x32 MSB LSB`, units of `10 ms`).
@@ -349,12 +378,6 @@ pub const fn build_alarm1_level_packet(cps: u16) -> [u8; 3] {
 pub const fn build_alarm2_level_packet(ur_h: u16) -> [u8; 3] {
     let [msb, lsb] = ur_h.to_be_bytes();
     [0x14, msb, lsb]
-}
-
-/// Builds a test-trigger command for Alarm 1 (`0x51`) or Alarm 2 (`0x52`).
-#[must_use]
-pub const fn build_test_alarm_packet(alarm_num: u8) -> [u8; 1] {
-    [if alarm_num == 2 { 0x52 } else { 0x51 }]
 }
 
 /// Builds a CPS/dose smoothing ("Sensitivity / Accuracy") command (`0x39`).
@@ -483,22 +506,88 @@ fn crc2(data: &[u8]) -> u8 {
     data.iter().fold(0u8, |acc, &b| acc ^ b)
 }
 
-/// Decodes a `0x17` CPS and dose-rate packet, surfacing high saturation values when overloaded (`data[14] > 1`).
+/// Returns `true` if `pkt_type` (`frame[1]`) is a known `RaySID` firmware RX packet opcode.
+#[must_use]
+pub const fn is_known_rx_packet_type(pkt_type: u8) -> bool {
+    matches!(
+        pkt_type,
+        0x01..=0x03
+            | 0x05..=0x0A
+            | 0x0E
+            | 0x0F
+            | 0x11..=0x23
+            | 0x25..=0x2D
+            | 0x30..=0x32
+            | 0x34
+            | 0x54..=0x5C
+            | 0x60
+            | 0x64..=0xAB
+    )
+}
+
+fn strip_optional_delimiter(packet: &[u8]) -> Option<&[u8]> {
+    if packet.len() < 4 {
+        return None;
+    }
+    let expected_len = if packet[0] == 0 {
+        256
+    } else {
+        usize::from(packet[0])
+    };
+    if expected_len < 4 {
+        return None;
+    }
+    if packet.len() == expected_len {
+        Some(packet)
+    } else if packet.len() == expected_len + 1 && packet[expected_len] == PACKET_DELIMITER {
+        Some(&packet[..expected_len])
+    } else {
+        None
+    }
+}
+
+/// Verifies the 24-bit `checksum3` stored little-endian in the final 3 bytes of a `RaySID` RX frame.
+///
+/// Accepts either an exact `L`-byte frame (`L == packet[0]`, or `256` when `0`) or an `L + 1`-byte
+/// slice that still includes the trailing `0x55` [`PACKET_DELIMITER`].
+#[must_use]
+pub fn verify_packet_checksum(packet: &[u8]) -> bool {
+    let Some(frame) = strip_optional_delimiter(packet) else {
+        return false;
+    };
+    let payload = &frame[..frame.len() - 3];
+    let chk = &frame[frame.len() - 3..];
+    let calc = checksum_decode(payload);
+    let expected = u32::from(chk[0]) | (u32::from(chk[1]) << 8) | (u32::from(chk[2]) << 16);
+    calc > 0 && calc == expected
+}
+
+/// Decodes a `0x17` CPS and dose-rate packet, surfacing high saturation values when overloaded (`frame[len - 4] > 1`).
 #[must_use]
 pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
-    let overloaded = data.len() >= 15 && data[14] > 1;
+    let frame = strip_optional_delimiter(data).unwrap_or(data);
+    if frame.len() < 8 {
+        return None;
+    }
+    let overload_idx = frame.len().saturating_sub(4);
+    let overloaded = frame.len() >= 18 && frame[overload_idx] > 1;
 
     let mut cps = None;
     let mut dose = None;
-    let sets = if data.len() > 20 { 12 } else { 2 };
+    let sets = if frame.len() > 20 { 12 } else { 2 };
+    let entries_end = if frame.len() >= 18 {
+        overload_idx
+    } else {
+        frame.len()
+    };
 
     for k in 0..sets {
         let base = k * 3 + 2;
-        if base + 2 >= data.len() {
+        if base + 2 >= entries_end {
             break;
         }
-        let dtype = data[base];
-        let raw_u16 = u16::from_le_bytes([data[base + 1], data[base + 2]]);
+        let dtype = frame[base];
+        let raw_u16 = u16::from_le_bytes([frame[base + 1], frame[base + 2]]);
         let value = unpack_value(raw_u16) / 600.0;
         if dtype == 0 {
             cps = Some(value);
@@ -527,16 +616,17 @@ pub fn decode_cps_packet(data: &[u8]) -> Option<DecodedCps> {
 /// Decodes a `0x01` spectrum metadata packet.
 #[must_use]
 pub fn decode_meta_packet(data: &[u8]) -> Option<DecodedMeta> {
-    if data.len() < 17 {
+    let frame = strip_optional_delimiter(data).unwrap_or(data);
+    if frame.len() < 17 {
         return None;
     }
-    let counts = u32::from_le_bytes([data[2], data[3], data[4], data[5]]);
-    let uptime_raw = u32::from_le_bytes([data[6], data[7], data[8], data[9]]);
+    let counts = u32::from_le_bytes([frame[2], frame[3], frame[4], frame[5]]);
+    let uptime_raw = u32::from_le_bytes([frame[6], frame[7], frame[8], frame[9]]);
     // NOTE: RaySID firmware increments the uptime counter at 12 Hz.
     let uptime_secs = f64::from(uptime_raw) / 12.0;
-    let energy = u32::from_le_bytes([data[10], data[11], data[12], data[13]]);
+    let energy = u32::from_le_bytes([frame[10], frame[11], frame[12], frame[13]]);
     let high_energy_counts =
-        u32::from(data[14]) | (u32::from(data[15]) << 8) | (u32::from(data[16]) << 16);
+        u32::from(frame[14]) | (u32::from(frame[15]) << 8) | (u32::from(frame[16]) << 16);
 
     Some(DecodedMeta {
         counts,
@@ -551,16 +641,18 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
     if data.len() < 7 {
         return None;
     }
-    let total_bytes = if data[0] == 0 {
-        256
-    } else {
-        usize::from(data[0])
-    };
-    let pkt = if data.len() > total_bytes + 1 {
-        &data[..=total_bytes]
-    } else {
-        data
-    };
+    let pkt = strip_optional_delimiter(data).unwrap_or_else(|| {
+        let total_bytes = if data[0] == 0 {
+            256
+        } else {
+            usize::from(data[0])
+        };
+        if total_bytes >= 7 && data.len() > total_bytes {
+            &data[..total_bytes]
+        } else {
+            data
+        }
+    });
     if pkt.len() < 7 {
         return None;
     }
@@ -589,11 +681,13 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
         return None;
     }
 
-    // Exclude trailing 3-byte checksum before delta decoding
+    // Exclude trailing 3-byte checksum before delta decoding, and stop when fewer than 2 bytes
+    // remain (`pos < pkt.len() - 4`, matching `Main.java` `while (i11 < bArr.length - 4)`) so a
+    // trailing 1-byte pad before the checksum is never misinterpreted as a 24-bit delta header.
     let body_end = pkt.len().saturating_sub(3).max(7);
     let body = &pkt[..body_end];
 
-    while state.pos < body.len() {
+    while state.pos + 1 < body.len() {
         let header = body[state.pos];
         state.pos += 1;
 
@@ -617,17 +711,18 @@ pub fn decode_spectrum_packet(data: &[u8]) -> Option<DecodedSpectrumChunk> {
 /// Decodes a `0x02` hardware status packet.
 #[must_use]
 pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
-    if data.len() < 14 {
+    let frame = strip_optional_delimiter(data).unwrap_or(data);
+    if frame.len() < 14 {
         return None;
     }
-    let temp_raw = u16::from_le_bytes([data[2], data[3]]);
+    let temp_raw = u16::from_le_bytes([frame[2], frame[3]]);
     let temperature = f64::from(temp_raw) / 10.0 - 100.0;
-    let battery = (u16::from_le_bytes([data[4], data[5]]) & 0xFF) as u8;
-    let charging = (data[6] & 0x01) != 0;
-    let state = data[11];
+    let battery = (u16::from_le_bytes([frame[4], frame[5]]) & 0xFF) as u8;
+    let charging = (frame[6] & 0x01) != 0;
+    let state = frame[11];
     let temp_ok = (state & 0x01) != 0;
     let channel_full = (state & 0x02) != 0;
-    let uart_errors = u16::from_le_bytes([data[12], data[13]]);
+    let uart_errors = u16::from_le_bytes([frame[12], frame[13]]);
 
     Some(DecodedStatus {
         battery,
@@ -639,25 +734,25 @@ pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
     })
 }
 
-/// Decodes a `0x0A` hardware settings snapshot packet (reply to `TX 1B 01`).
+/// Decodes a checksum-verified `0x0A` hardware settings snapshot packet (reply to `TX 1B 01`).
 #[must_use]
 pub fn decode_settings_packet(data: &[u8]) -> Option<DecodedSettings> {
-    if data.len() < 29 || data[1] != 0x0A {
+    let frame = strip_optional_delimiter(data)?;
+    if frame.len() < 32 || frame[1] != 0x0A || !verify_packet_checksum(frame) {
         return None;
     }
-    let ticks_byte = data[3];
-    let alarm_bits = data[10];
-    let alarm_ticks = data[27];
+    let ticks_byte = frame[3];
+    let alarm_bits = frame[10];
+    let alarm_ticks = frame[27];
+    let tick_sound_wire = u16::from_le_bytes([frame[8], frame[9]]);
     Some(DecodedSettings {
-        current_mode: data[2],
+        current_mode: frame[2],
         ticks_enabled: (ticks_byte & 0x01) != 0,
         spectrum_auto_reset: SpectrumAutoReset::from_wire((ticks_byte >> 1) & 0x03),
-        ticks_scale: data[4].clamp(1, 250),
-        ticks_led: data[5] != 0,
-        ticks_buzzer: data[6] != 0,
-        ticks_vibro: data[7] != 0,
-        tick_length_50us: data[8],
-        tick_freq_20hz: data[9],
+        ticks_scale: frame[4].clamp(1, 250),
+        ticks_led: frame[5] != 0,
+        ticks_buzzer: frame[6] != 0,
+        tick_sound_type: TickSoundType::from_wire(tick_sound_wire),
         alarm1_enabled: (alarm_bits & 0x01) != 0,
         alarm1_led: (alarm_bits & 0x02) != 0,
         alarm1_sound: (alarm_bits & 0x04) != 0,
@@ -666,19 +761,19 @@ pub fn decode_settings_packet(data: &[u8]) -> Option<DecodedSettings> {
         alarm2_led: (alarm_bits & 0x20) != 0,
         alarm2_sound: (alarm_bits & 0x40) != 0,
         alarm2_vibro: (alarm_bits & 0x80) != 0,
-        spectrum_detail: SpectrumDetail::from_wire(data[11]),
-        ble_mode: BleMode::from_wire(data[15]),
-        led_flash_10ms: u16::from_le_bytes([data[16], data[17]]),
-        energy_range: EnergyRange::from_wire(data[18]).unwrap_or(EnergyRange::Mid),
-        alarm1_cps: u16::from_le_bytes([data[19], data[20]]),
-        alarm2_ur_h: u16::from_le_bytes([data[21], data[22]]),
-        averaging_level: AveragingLevel::from_wire(data[23]),
-        button_single: ButtonFunction::from_wire(data[24]),
-        button_double: ButtonFunction::from_wire(data[25]),
-        button_triple: ButtonFunction::from_wire(data[26]),
+        spectrum_detail: SpectrumDetail::from_wire(frame[11]),
+        ble_mode: BleMode::from_wire(frame[15]),
+        led_flash_10ms: u16::from_le_bytes([frame[16], frame[17]]).clamp(1, 20),
+        energy_range: EnergyRange::from_wire(frame[18]).unwrap_or(EnergyRange::Mid),
+        alarm1_cps: u16::from_le_bytes([frame[19], frame[20]]),
+        alarm2_ur_h: u16::from_le_bytes([frame[21], frame[22]]),
+        averaging_level: AveragingLevel::from_wire(frame[23]),
+        button_single: ButtonFunction::from_wire(frame[24]),
+        button_double: ButtonFunction::from_wire(frame[25]),
+        button_triple: ButtonFunction::from_wire(frame[26]),
         alarm1_ticks: (alarm_ticks & 0x01) != 0,
         alarm2_ticks: (alarm_ticks & 0x02) != 0,
-        noise_filter_range: data[28].clamp(20, 100),
+        noise_filter_range: frame[28].clamp(20, 100),
     })
 }
 
@@ -689,33 +784,24 @@ fn unpack_value(v: u16) -> f64 {
     res * 10.0_f64.powi(mult10 as i32)
 }
 
-/// Verifies a `0x17` CPS packet checksum (`packet[1..len-4]` top 16 bits match `[len-3, len-4]`).
+/// Verifies a `0x17` CPS packet 24-bit `checksum3`.
 #[must_use]
 pub fn verify_cps_checksum(packet: &[u8]) -> bool {
-    if packet.len() < 6 {
+    let Some(frame) = strip_optional_delimiter(packet) else {
         return false;
-    }
-    let payload = &packet[1..packet.len() - 4];
-    let calc = checksum_decode(payload);
-    let calc_b0 = ((calc >> 16) & 0xFF) as u8;
-    let calc_b1 = ((calc >> 8) & 0xFF) as u8;
-    let exp_b1 = packet[packet.len() - 4];
-    let exp_b0 = packet[packet.len() - 3];
-    calc_b0 == exp_b0 && calc_b1 == exp_b1
+    };
+    frame.len() >= 8 && frame[1] == 0x17 && verify_packet_checksum(frame)
 }
 
-/// Verifies a 24-bit spectrum packet checksum stored in the last 3 bytes (little-endian).
+/// Verifies a 24-bit spectrum packet (`0x30..=0x32`) `checksum3` stored in the last 3 frame bytes.
 ///
-/// Requires at least 10 bytes (7-byte spectrum header + 3-byte checksum).
+/// Requires at least 10 frame bytes (7-byte spectrum header + 3-byte checksum).
 #[must_use]
 pub fn verify_spectrum_checksum(packet: &[u8]) -> bool {
-    if packet.len() < 10 {
+    let Some(frame) = strip_optional_delimiter(packet) else {
         return false;
-    }
-    let payload = &packet[..packet.len() - 3];
-    let chk = &packet[packet.len() - 3..];
-    let expected = u32::from(chk[0]) | (u32::from(chk[1]) << 8) | (u32::from(chk[2]) << 16);
-    checksum_decode(payload) == expected
+    };
+    frame.len() >= 10 && matches!(frame[1], 0x30..=0x32) && verify_packet_checksum(frame)
 }
 
 impl EnergyRange {
@@ -725,7 +811,7 @@ impl EnergyRange {
         match self {
             Self::Low => "Low (25-1000 keV)",
             Self::Mid => "Mid (30-2000 keV)",
-            Self::High => "High (40-3500 keV)",
+            Self::High => "High (45-3500 keV)",
         }
     }
 
@@ -735,7 +821,7 @@ impl EnergyRange {
         match s {
             "Low (25-1000 keV)" | "Low" => Some(Self::Low),
             "Mid (30-2000 keV)" | "Mid" => Some(Self::Mid),
-            "High (40-3500 keV)" | "High" => Some(Self::High),
+            "High (45-3500 keV)" | "High (40-3500 keV)" | "High" => Some(Self::High),
             _ => None,
         }
     }
@@ -852,6 +938,74 @@ impl SpectrumAutoReset {
             "Off" => Some(Self::Off),
             "On" => Some(Self::On),
             "On + Beep" => Some(Self::OnWithBeep),
+            _ => None,
+        }
+    }
+}
+
+impl TickSoundType {
+    /// Ordered list of all 10 official `RaySID` click sound presets.
+    pub const ALL: [Self; 10] = [
+        Self::Type1,
+        Self::Type2,
+        Self::Type3,
+        Self::Type4,
+        Self::Type5,
+        Self::Type6,
+        Self::Type7,
+        Self::Type8,
+        Self::Type9,
+        Self::Type10,
+    ];
+
+    /// Decodes the 16-bit wire `tick_length` preset (`1..=5`, `11..=15`).
+    #[must_use]
+    pub const fn from_wire(v: u16) -> Self {
+        match v {
+            1 => Self::Type1,
+            2 => Self::Type2,
+            4 => Self::Type4,
+            5 => Self::Type5,
+            11 => Self::Type6,
+            12 => Self::Type7,
+            13 => Self::Type8,
+            14 => Self::Type9,
+            15 => Self::Type10,
+            _ => Self::Type3,
+        }
+    }
+
+    /// Returns the canonical UI choice label matching the official `RaySID` app.
+    #[must_use]
+    pub const fn as_setting_str(self) -> &'static str {
+        match self {
+            Self::Type1 => "Type 1",
+            Self::Type2 => "Type 2",
+            Self::Type3 => "Type 3",
+            Self::Type4 => "Type 4",
+            Self::Type5 => "Type 5",
+            Self::Type6 => "Type 6",
+            Self::Type7 => "Type 7",
+            Self::Type8 => "Type 8",
+            Self::Type9 => "Type 9",
+            Self::Type10 => "Type 10",
+        }
+    }
+
+    /// Parses a UI choice label into a [`TickSoundType`].
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Option<Self> {
+        match s {
+            "Type 1" => Some(Self::Type1),
+            "Type 2" => Some(Self::Type2),
+            "Type 3" => Some(Self::Type3),
+            "Type 4" => Some(Self::Type4),
+            "Type 5" => Some(Self::Type5),
+            "Type 6" => Some(Self::Type6),
+            "Type 7" => Some(Self::Type7),
+            "Type 8" => Some(Self::Type8),
+            "Type 9" => Some(Self::Type9),
+            "Type 10" => Some(Self::Type10),
             _ => None,
         }
     }
