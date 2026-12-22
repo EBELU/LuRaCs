@@ -19,26 +19,30 @@ use craft_ui_widgets::table::Table;
 use eframe::egui::{self, Color32};
 
 use luracs_egui_kit::chrome::render_footer_bar;
+use luracs_egui_kit::theme_egui::{color32_to_srgba, srgba_to_color32};
 use luracs_egui_kit::widgets::form_grid::MISSING_VALUE;
 
-const COL_SHOW: ColumnKey = ColumnKey::new("show");
-const COL_FEATURE: ColumnKey = ColumnKey::new("feature");
-const COL_ENERGY: ColumnKey = ColumnKey::new("energy");
 const COL_COLOR: ColumnKey = ColumnKey::new("color");
+const COL_ENERGY: ColumnKey = ColumnKey::new("energy");
+const COL_FEATURE: ColumnKey = ColumnKey::new("feature");
+const COL_SHOW: ColumnKey = ColumnKey::new("show");
 
-struct PeakFeaturesSource<'a>(&'a [PeakFeatureRow; 5]);
+const ELECTRON_REST_MASS_KEV: f64 = 511.0;
+const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
+
+struct PeakFeaturesSource<'src>(&'src [PeakFeatureRow; 5]);
 
 impl DisplayOrder<usize> for PeakFeaturesSource<'_> {
-    fn len(&self) -> usize {
-        self.0.len()
+    fn index_of(&self, key: &usize) -> Option<usize> {
+        (*key < self.0.len()).then_some(*key)
     }
 
     fn key(&self, at: usize) -> usize {
         at
     }
 
-    fn index_of(&self, key: &usize) -> Option<usize> {
-        (*key < self.0.len()).then_some(*key)
+    fn len(&self) -> usize {
+        self.0.len()
     }
 
     fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
@@ -50,27 +54,21 @@ impl DisplayOrder<usize> for PeakFeaturesSource<'_> {
 
 impl ItemSource<usize> for PeakFeaturesSource<'_> {
     fn toggled(&self, at: usize, column: &ColumnKey) -> bool {
-        *column == COL_SHOW && self.0[at].enabled
+        *column == COL_SHOW && self.0.get(at).is_some_and(|row| row.enabled)
     }
 }
 
-use luracs_egui_kit::theme_egui::{color32_to_srgba, srgba_to_color32};
-
-const ELECTRON_REST_MASS_KEV: f64 = 511.0;
-
-const PAIR_PRODUCTION_THRESHOLD_KEV: f64 = 1022.0;
-
 /// Single calculated gamma-ray interaction feature row.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct PeakFeatureRow {
-    /// Feature display name (e.g., `"Compton Edge"`).
-    pub label: &'static str,
+    /// Line color used when displaying this feature on spectrum plots.
+    pub color: Color32,
     /// Whether this feature's vertical reference line should be shown on plots.
     pub enabled: bool,
     /// Computed feature energy in keV (`None` when below physical threshold, e.g., escape peaks < 1022 keV).
     pub energy_kev: Option<f64>,
-    /// Line color used when displaying this feature on spectrum plots.
-    pub color: Color32,
+    /// Feature display name (e.g., `"Compton Edge"`).
+    pub label: &'static str,
 }
 
 /// Dockable panel computing gamma-ray peak features from an input photopeak energy.
@@ -78,21 +76,21 @@ pub struct PeakFeatureRow {
 pub struct PeakFeaturesWindow {
     /// Input photopeak energy in keV (`0..=10_000`).
     pub input_energy: f64,
+    open_color: Option<(usize, PickedColor)>,
     /// Calculated feature rows: Backscatter, Compton Edge, Photopeak, 1st Escape, 2nd Escape.
     pub rows: [PeakFeatureRow; 5],
-    open_color: Option<(usize, PickedColor)>,
 }
 
 impl PeakFeaturesWindow {
     /// Invokes `set_line` for each feature row, disabling rows with no valid energy.
-    pub fn apply_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
+    pub fn apply_with<F: FnMut(&'static str, bool, f64, Color32)>(&self, mut set_line: F) {
         for row in &self.rows {
             if let Some(val) = row.energy_kev
-                && val > 0.0
+                && val > 0.0_f64
             {
                 set_line(row.label, row.enabled, val, row.color);
             } else {
-                set_line(row.label, false, 0.0, row.color);
+                set_line(row.label, false, 0.0_f64, row.color);
             }
         }
     }
@@ -100,13 +98,13 @@ impl PeakFeaturesWindow {
     /// Recomputes Backscatter, Compton Edge, Photopeak, and Escape Peak energies
     /// from [`Self::input_energy`].
     pub fn calculate(&mut self) {
-        let photopeak = self.input_energy.clamp(0.0, 10_000.0);
-        let backscatter = photopeak / (1.0 + 2.0 * photopeak / ELECTRON_REST_MASS_KEV);
+        let photopeak = self.input_energy.clamp(0.0_f64, 10_000.0_f64);
+        let backscatter = photopeak / (1.0_f64 + 2.0_f64 * photopeak / ELECTRON_REST_MASS_KEV);
         let compton_edge = photopeak - backscatter;
         let (first_escape, second_escape) = if photopeak > PAIR_PRODUCTION_THRESHOLD_KEV {
             (
                 Some(photopeak - ELECTRON_REST_MASS_KEV),
-                Some(ELECTRON_REST_MASS_KEV.mul_add(-2.0, photopeak)),
+                Some(ELECTRON_REST_MASS_KEV.mul_add(-2.0_f64, photopeak)),
             )
         } else {
             (None, None)
@@ -120,9 +118,47 @@ impl PeakFeaturesWindow {
     }
 
     /// Invokes `set_line` with `enabled = false` for every feature row.
-    pub fn clear_lines_with(&self, mut set_line: impl FnMut(&'static str, bool, f64, Color32)) {
+    pub fn clear_lines_with<F: FnMut(&'static str, bool, f64, Color32)>(&self, mut set_line: F) {
         for row in &self.rows {
-            set_line(row.label, false, 0.0, row.color);
+            set_line(row.label, false, 0.0_f64, row.color);
+        }
+    }
+
+    fn handle_color_popover(
+        &mut self,
+        ui: &mut egui::Ui,
+        clicked_color_idx: Option<usize>,
+        color_anchors: &[(usize, egui::Response)],
+    ) {
+        if let Some(idx) = clicked_color_idx {
+            self.open_color = if self.open_color.is_some_and(|(open_idx, _)| open_idx == idx) {
+                None
+            } else {
+                self.rows
+                    .get(idx)
+                    .map(|row| (idx, PickedColor::rgb(color32_to_srgba(row.color))))
+            };
+        }
+
+        if let Some((active_idx, mut picked)) = self.open_color {
+            if let Some((_, anchor)) = color_anchors
+                .iter()
+                .find(|(anchor_idx, _)| *anchor_idx == active_idx)
+                && let Some(row) = self.rows.get_mut(active_idx)
+            {
+                let mut open = true;
+                let popover_out =
+                    ColorPopover::new(format!("{} color", row.label), Bind::bound(&mut picked))
+                        .picker(|picker| picker.alpha(true))
+                        .anchor(anchor, Bind::bound(&mut open))
+                        .show(ui);
+                if !popover_out.events.is_empty() {
+                    row.color = srgba_to_color32(picked.color);
+                }
+                self.open_color = open.then_some((active_idx, picked));
+            } else {
+                self.open_color = None;
+            }
         }
     }
 
@@ -175,12 +211,16 @@ impl PeakFeaturesWindow {
     }
 
     fn render_body(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .typography
+            .body
+            / 13.5)
+            .max(1.0);
         ui.horizontal(|ui| {
             ui.label("Input Energy:");
             if luracs_egui_kit::widgets::NumberField::new(&mut self.input_energy)
                 .id_salt("peak_features_input_energy")
-                .range(0.0..=10_000.0)
+                .range(0.0_f64..=10_000.0_f64)
                 .speed(1.0)
                 .decimals(2)
                 .suffix(" keV")
@@ -216,15 +256,19 @@ impl PeakFeaturesWindow {
             std::cell::RefCell::new(Vec::new());
 
         let source = PeakFeaturesSource(&self.rows);
-        let out = Table::<usize>::new("Peak Features", columns)
+        let table_out = Table::<usize>::new("Peak Features", columns)
             .select(SelectMode::None)
             .striped(true)
             .show_items(ui, &source, &mut |&idx, icx| {
                 let row_state = icx.row.clone();
-                let row = &self.rows[idx];
+                let Some(row) = self.rows.get(idx) else {
+                    return ListRow::new(MISSING_VALUE)
+                        .cells(icx.cells())
+                        .state(row_state);
+                };
                 let energy_text = row
                     .energy_kev
-                    .map_or_else(|| MISSING_VALUE.to_string(), |v| format!("{v:.2} keV"));
+                    .map_or_else(|| MISSING_VALUE.to_owned(), |val| format!("{val:.2} keV"));
                 let clicked_ref = &clicked_color_idx;
                 let anchors_ref = &color_anchors;
                 ListRow::new(row.label)
@@ -240,16 +284,16 @@ impl PeakFeaturesWindow {
                         COL_COLOR,
                         Swatch::new(format!("{} color", row.label), color32_to_srgba(row.color))
                             .size(ControlSize::Sm),
-                        move |out| {
-                            if out.clicked {
+                        move |swatch_out| {
+                            if swatch_out.clicked {
                                 *clicked_ref.borrow_mut() = Some(idx);
                             }
-                            anchors_ref.borrow_mut().push((idx, out.response));
+                            anchors_ref.borrow_mut().push((idx, swatch_out.response));
                         },
                     )
             });
 
-        for event in out.events {
+        for event in table_out.events {
             if let CollectionEvent::Toggle(EditEvent::Commit { after: toggle, .. }) = event
                 && toggle.column == COL_SHOW
                 && let Some(row) = self.rows.get_mut(toggle.key)
@@ -258,43 +302,20 @@ impl PeakFeaturesWindow {
             }
         }
 
-        if let Some(idx) = clicked_color_idx.into_inner() {
-            self.open_color = if self.open_color.is_some_and(|(i, _)| i == idx) {
-                None
-            } else {
-                self.rows
-                    .get(idx)
-                    .map(|row| (idx, PickedColor::rgb(color32_to_srgba(row.color))))
-            };
-        }
-
-        let color_anchors = color_anchors.into_inner();
-        if let Some((active_idx, mut picked)) = self.open_color {
-            if let Some((_, anchor)) = color_anchors.iter().find(|(i, _)| *i == active_idx) {
-                let row = &mut self.rows[active_idx];
-                let mut open = true;
-                let out =
-                    ColorPopover::new(format!("{} color", row.label), Bind::bound(&mut picked))
-                        .picker(|p| p.alpha(true))
-                        .anchor(anchor, Bind::bound(&mut open))
-                        .show(ui);
-                if !out.events.is_empty() {
-                    row.color = srgba_to_color32(picked.color);
-                }
-                self.open_color = open.then_some((active_idx, picked));
-            } else {
-                self.open_color = None;
-            }
-        }
+        self.handle_color_popover(
+            ui,
+            clicked_color_idx.into_inner(),
+            &color_anchors.into_inner(),
+        );
     }
 
     /// Renders the peak-features form and footer, forwarding line updates to
     /// `set_line` and returning `true` when Cancel or OK is clicked.
-    pub fn render_contents_with(
+    pub fn render_contents_with<F: FnMut(&'static str, bool, f64, Color32)>(
         &mut self,
         ui: &mut egui::Ui,
         allow_close: bool,
-        mut set_line: impl FnMut(&'static str, bool, f64, Color32),
+        mut set_line: F,
     ) -> bool {
         let mut close_requested = false;
         let mut apply_requested = false;
@@ -347,7 +368,11 @@ impl PeakFeaturesWindow {
                 );
             });
 
-        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
+        let pad_sm = crate::f32_to_i8_clamped(
+            luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+                .size
+                .pad_sm,
+        );
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
@@ -375,39 +400,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_peak_features_cs137_and_k40() {
+    fn peak_features_cs137_and_k40() {
         let mut win = PeakFeaturesWindow::new();
-        win.input_energy = 661.66;
+        win.input_energy = 661.66_f64;
         win.calculate();
 
         let bs = win.rows[0].energy_kev.unwrap();
         let ce = win.rows[1].energy_kev.unwrap();
         let pp = win.rows[2].energy_kev.unwrap();
-        assert!((pp - 661.66).abs() < 1e-6);
-        assert!((bs - 184.33).abs() < 0.05);
-        assert!((ce - 477.33).abs() < 0.05);
+        assert!((pp - 661.66_f64).abs() < 1e-6_f64);
+        assert!((bs - 184.33_f64).abs() < 0.05_f64);
+        assert!((ce - 477.33_f64).abs() < 0.05_f64);
         assert!(win.rows[3].energy_kev.is_none());
         assert!(win.rows[4].energy_kev.is_none());
 
-        win.input_energy = 1460.8;
+        win.input_energy = 1_460.8_f64;
         win.calculate();
-        assert!((win.rows[3].energy_kev.unwrap() - 949.8).abs() < 1e-6);
-        assert!((win.rows[4].energy_kev.unwrap() - 438.8).abs() < 1e-6);
+        assert!((win.rows[3].energy_kev.unwrap() - 949.8_f64).abs() < 1e-6_f64);
+        assert!((win.rows[4].energy_kev.unwrap() - 438.8_f64).abs() < 1e-6_f64);
     }
 
     #[test]
-    fn test_peak_features_window_kittest_ui_actions() {
+    fn peak_features_window_kittest_ui_actions() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::Queryable as _;
 
         #[derive(Default)]
         struct State {
-            win: PeakFeaturesWindow,
             calls: Vec<(&'static str, bool, f64)>,
             closed: bool,
+            win: PeakFeaturesWindow,
         }
 
-        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, st: &mut State| {
@@ -442,8 +468,8 @@ mod tests {
         harness.get_by_label("Apply").click();
         harness.run();
         assert_eq!(harness.state().calls.len(), 5);
-        assert!(harness.state().calls[2].1);
-        assert!(!harness.state().calls[3].1);
+        assert!(harness.state().calls.get(2).is_some_and(|row| row.1));
+        assert!(harness.state().calls.get(3).is_some_and(|row| !row.1));
 
         // Click Remove Lines -> 5 disabled calls
         harness.state_mut().calls.clear();
@@ -466,14 +492,14 @@ mod tests {
         harness.run();
         harness.get_by_label("Cancel").click();
         harness.run();
-        assert!(harness.state().calls.is_empty());
+        assert_eq!(harness.state().calls.len(), 0);
         assert!(harness.state().closed);
     }
 
     #[test]
-    fn test_peak_features_color_popover_pick_and_close() {
+    fn peak_features_color_popover_pick_and_close() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::Queryable as _;
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
@@ -505,7 +531,10 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::COMMAND,
         });
-        harness.input_mut().events.push(egui::Event::Text("ff3366".into()));
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::Text("ff3366".into()));
         harness.input_mut().events.push(egui::Event::Key {
             key: egui::Key::Enter,
             physical_key: None,

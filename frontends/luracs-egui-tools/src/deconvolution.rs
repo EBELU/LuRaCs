@@ -16,242 +16,97 @@ use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::display::Progress;
 use craft_ui_widgets::text::TextField;
 use eframe::egui;
-use ndarray::{Array1, Array2};
-use ndarray_npy::NpzReader;
-
-use luracs_core::settings::{SharedSettings, SharedSettingsExt};
+use luracs_core::settings::{SharedSettings, SharedSettingsExt as _};
 use luracs_core::{IoManager, SpectrumManager};
-use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
-
 use luracs_egui_kit::chrome::{ModalOutcome, ModalShell, render_footer_bar};
 use luracs_egui_kit::widgets::form_grid::{MISSING_VALUE, form_grid};
+use luracs_numerics::{MlEmOptions, ml_em, process_matrix, richardson_lucy};
+use ndarray::{Array1, Array2};
+use ndarray_npy::NpzReader;
 
 /// Persistent viewport identifier for the deconvolution panel.
 pub const VIEWPORT_ID: &str = luracs_egui_kit::chrome::DECONVOLUTION_VIEWPORT_ID;
 
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Algorithm {
-    Rl,
     Mlem,
+    Rl,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RlPriors {
+    use_efficiency: bool,
+    use_resolution: bool,
 }
 
 /// Dockable panel configuring and running Richardson-Lucy or ML-EM spectrum
 /// deconvolution on background threads.
 pub struct DeconvolutionWindow {
     algorithm: Algorithm,
-
-    rl_iterations: i32,
-    rl_use_resolution: bool,
-    rl_use_efficiency: bool,
-
-    mlem_iterations: i32,
-    mlem_response_path: String,
-    response_file_slot: luracs_egui_kit::PendingFileSlot<Option<std::path::PathBuf>>,
-
-    instruments: Vec<(String, String)>,
-    spectra: Vec<(String, String)>,
-    selected_instrument: Option<String>,
-    selected_spectrum: Option<String>,
-
-    subtract_background: bool,
-
-    progress_percent: u8,
-    progress_message: String,
-
-    rx: Option<Receiver<WorkerEvent>>,
-    pending_source_key: Option<String>,
-    is_calculating: bool,
-    /// Outbound UI actions and core commands queued when deconvolution completes.
-    pub gui_actions: luracs_egui_kit::GuiActionQueue,
-
     calculate_requested: bool,
     confirmed_algorithm: Option<Algorithm>,
-
-    pending_confirmation: Option<PendingConfirmation>,
     error_message: Option<String>,
+    /// Outbound UI actions and core commands queued when deconvolution completes.
+    pub gui_actions: luracs_egui_kit::GuiActionQueue,
+    instruments: Vec<(String, String)>,
+    is_calculating: bool,
+    mlem_iterations: i32,
+    mlem_response_path: String,
+    pending_confirmation: Option<PendingConfirmation>,
+    pending_source_key: Option<String>,
+    progress_message: String,
+    progress_percent: u8,
+    response_file_slot: luracs_egui_kit::PendingFileSlot<Option<std::path::PathBuf>>,
+    rl_iterations: i32,
+    rl_priors: RlPriors,
+    rx: Option<Receiver<WorkerEvent>>,
+    selected_instrument: Option<String>,
+    selected_spectrum: Option<String>,
+    spectra: Vec<(String, String)>,
+    subtract_background: bool,
 }
 
+impl std::fmt::Debug for DeconvolutionWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeconvolutionWindow")
+            .field("algorithm", &self.algorithm)
+            .field("rl_iterations", &self.rl_iterations)
+            .field("rl_priors", &self.rl_priors)
+            .field("mlem_iterations", &self.mlem_iterations)
+            .field("mlem_response_path", &self.mlem_response_path)
+            .field("selected_instrument", &self.selected_instrument)
+            .field("selected_spectrum", &self.selected_spectrum)
+            .field("subtract_background", &self.subtract_background)
+            .field("progress_percent", &self.progress_percent)
+            .field("is_calculating", &self.is_calculating)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug)]
 struct PendingConfirmation {
     algorithm: Algorithm,
     channels: usize,
 }
 
-type ResponseData = (Array2<f64>, Array1<f64>, Array1<f64>);
-
 #[derive(Debug)]
 enum WorkerEvent {
-    Progress { percent: u8, message: String },
     Done(Array1<f64>),
     Error(String),
+    Progress { message: String, percent: u8 },
 }
 
-fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -> Array1<f64> {
-    let arr = if subtract_background {
-        // Falls back to foreground CPS when background is absent.
-        spec.get_bkg_sub(false)
-            .unwrap_or_else(|| Array1::zeros(spec.channels))
-    } else {
-        spec.get_foreground(false, false)
-            .unwrap_or_else(|| Array1::zeros(spec.channels))
-    };
-
-    Array1::from_iter(arr.iter().copied())
-}
-
-/// Load + validate the `.npz` response matrix on the calling thread.
-fn load_response_npz(path: &str) -> Result<ResponseData, String> {
-    use std::fs::File;
-    let file = File::open(path).map_err(|e| format!("open {path}: {e}"))?;
-    let mut npz = NpzReader::new(file).map_err(|e| format!("parse npz: {e}"))?;
-
-    let names: Vec<String> = npz.names().map_err(|e| format!("list names: {e}"))?;
-    for req in ["response_matrix", "indices", "bin_centres"] {
-        if !names.iter().any(|n| n == req) {
-            return Err(format!("Missing array in response matrix: {req}"));
-        }
-    }
-
-    let response_matrix = read_npz_array2_f64(&mut npz, "response_matrix")?;
-    let indices = read_npz_array1_f64(&mut npz, "indices")?;
-    let bin_centres = read_npz_array1_f64(&mut npz, "bin_centres")?;
-
-    Ok((response_matrix, indices, bin_centres))
-}
-
-/// Read a 1D numeric array from an `.npz` archive, accepting `f64`, `f32`, and
-/// common integer dtypes (`i64`, `i32`, `u64`, `u32`) and widening to `f64`.
-fn read_npz_array1_f64<R: std::io::Read + std::io::Seek>(
-    npz: &mut NpzReader<R>,
-    name: &str,
-) -> Result<Array1<f64>, String> {
-    match npz.by_name::<ndarray::OwnedRepr<f64>, ndarray::Ix1>(name) {
-        Ok(arr) => Ok(arr),
-        Err(first_err) => {
-            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<f32>, ndarray::Ix1>(name) {
-                return Ok(arr.mapv(f64::from));
-            }
-            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<i64>, ndarray::Ix1>(name) {
-                return Ok(arr.mapv(|v| v as f64));
-            }
-            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<i32>, ndarray::Ix1>(name) {
-                return Ok(arr.mapv(f64::from));
-            }
-            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<u64>, ndarray::Ix1>(name) {
-                return Ok(arr.mapv(|v| v as f64));
-            }
-            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<u32>, ndarray::Ix1>(name) {
-                return Ok(arr.mapv(f64::from));
-            }
-            Err(format!("{name}: {first_err}"))
-        }
-    }
-}
-
-/// Read a 2D numeric array from an `.npz` archive, accepting both `f64` (`<f8`)
-/// and `f32` (`<f4`) dtypes and widening `f32` to `f64`.
-fn read_npz_array2_f64<R: std::io::Read + std::io::Seek>(
-    npz: &mut NpzReader<R>,
-    name: &str,
-) -> Result<Array2<f64>, String> {
-    match npz.by_name::<ndarray::OwnedRepr<f64>, ndarray::Ix2>(name) {
-        Ok(arr) => Ok(arr),
-        Err(first_err) => {
-            if let Ok(arr32) = npz.by_name::<ndarray::OwnedRepr<f32>, ndarray::Ix2>(name) {
-                return Ok(arr32.mapv(f64::from));
-            }
-            Err(format!("{name}: {first_err}"))
-        }
-    }
-}
-
-/// MLEM worker: process the response matrix, then run `ml_em`.
-fn run_mlem_worker(
-    tx: Sender<WorkerEvent>,
-    y_axis: Array1<f64>,
-    response_matrix: Array2<f64>,
-    indices: Array1<f64>,
-    bin_centres: Array1<f64>,
-    x_axis: Array1<f64>,
-    iterations: usize,
-) {
-    drop(tx.send(WorkerEvent::Progress {
-        percent: 0,
-        message: "Processing response matrix…".into(),
-    }));
-
-    let idx_slice = indices.as_slice().unwrap_or(&[]);
-    let bin_slice = bin_centres.as_slice().unwrap_or(&[]);
-    let x_slice = x_axis.as_slice().unwrap_or(&[]);
-
-    let csr = process_matrix(&response_matrix, idx_slice, bin_slice, x_slice, x_slice);
-
-    drop(tx.send(WorkerEvent::Progress {
-        percent: 50,
-        message: "Running ML-EM…".into(),
-    }));
-
-    let n = y_axis.len();
-    let sensitivity = Array1::ones(n);
-    let opts = MlEmOptions { iterations };
-
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ml_em(&y_axis, &csr, &sensitivity, &opts)
-    })) {
-        Ok(result) => {
-            drop(tx.send(WorkerEvent::Progress {
-                percent: 100,
-                message: "Done!".into(),
-            }));
-            drop(tx.send(WorkerEvent::Done(result)));
-        }
-        Err(_) => {
-            drop(tx.send(WorkerEvent::Error("ML-EM calculation panicked".into())));
-        }
-    }
-}
-
-/// RL worker: build a Gaussian PSF and run ML-EM iterations.
-fn run_rl_worker(
-    tx: Sender<WorkerEvent>,
-    x_axis: Array1<f64>,
-    y_axis: Array1<f64>,
-    k: f64,
-    iterations: usize,
-) {
-    drop(tx.send(WorkerEvent::Progress {
-        percent: 0,
-        message: "Running RL…".into(),
-    }));
-
-    let n = y_axis.len();
-    let sensitivity = Array1::ones(n);
-    let opts = MlEmOptions { iterations };
-
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        richardson_lucy(&x_axis, &y_axis, k, &sensitivity, &opts)
-    })) {
-        Ok(result) => {
-            drop(tx.send(WorkerEvent::Progress {
-                percent: 100,
-                message: "Done!".into(),
-            }));
-            drop(tx.send(WorkerEvent::Done(result)));
-        }
-        Err(_) => {
-            drop(tx.send(WorkerEvent::Error("RL calculation panicked".into())));
-        }
-    }
-}
+type ResponseData = (Array2<f64>, Array1<f64>, Array1<f64>);
 
 impl DeconvolutionWindow {
     /// Fixed viewport base size at [`BASE_FONT_SIZE`](luracs_egui_kit::chrome::BASE_FONT_SIZE).
     pub const BASE_SIZE: [f32; 2] = [620.0, 340.0];
 
     /// Pre-fills the last-used response-matrix path from persisted settings.
-    #[allow(dead_code)]
     pub fn apply_settings(&mut self, settings: &SharedSettings) {
         let settings = settings.read_settings();
-        self.mlem_response_path = settings.session.last_deconv_response_file.clone();
+        self.mlem_response_path
+            .clone_from(&settings.session.last_deconv_response_file);
     }
 
     fn calculate_mlem(
@@ -260,7 +115,7 @@ impl DeconvolutionWindow {
         settings: &SharedSettings,
         ctx: &egui::Context,
     ) {
-        let path = self.mlem_response_path.trim().to_string();
+        let path = self.mlem_response_path.trim().to_owned();
         if path.is_empty() {
             self.set_error("No response matrix path set");
             return;
@@ -270,38 +125,28 @@ impl DeconvolutionWindow {
             return;
         }
 
-        let source_key = match self.selected_spectrum.clone() {
-            Some(k) => k,
-            None => return,
+        let Some(source_key) = self.selected_spectrum.clone() else {
+            return;
         };
 
-        let (y_axis, x_axis) = match spectrum_manager.spectrum_registry.get(&source_key) {
-            Some(spec) => (
-                effective_y_axis(spec, self.subtract_background),
-                spec.x_axis.clone(),
-            ),
-            None => return,
+        let Some(spec) = spectrum_manager.spectrum_registry.get(&source_key) else {
+            return;
         };
+        let y_axis = effective_y_axis(spec, self.subtract_background);
+        let x_axis = spec.x_axis.clone();
 
         let (resp, idx, bin) = match load_response_npz(&path) {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(path = %path, error = %e, "Failed to load deconvolution response matrix");
-                self.set_error(e);
+            Ok(loaded) => loaded,
+            Err(err) => {
+                tracing::error!(path = %path, error = %err, "Failed to load deconvolution response matrix");
+                self.set_error(err);
                 return;
             }
         };
 
-        // Persist the last-used path.
-        {
-            let mut settings = settings.write_settings();
-            settings.session.last_deconv_response_file = path.clone();
-            if let Err(e) = settings.save() {
-                tracing::warn!(error = %e, "Failed to save settings after updating response matrix path");
-            }
-        }
+        persist_response_path(settings, &path);
 
-        let iterations = self.mlem_iterations as usize;
+        let iterations = usize::try_from(self.mlem_iterations.max(1_i32)).unwrap_or(1);
         tracing::info!(
             spectrum = %source_key,
             response_file = %path,
@@ -309,7 +154,9 @@ impl DeconvolutionWindow {
             "Starting ML-EM deconvolution worker"
         );
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || run_mlem_worker(tx, y_axis, resp, idx, bin, x_axis, iterations));
+        std::thread::spawn(move || {
+            run_mlem_worker(&tx, &y_axis, &resp, &idx, &bin, &x_axis, iterations);
+        });
 
         self.rx = Some(rx);
         self.pending_source_key = Some(source_key);
@@ -325,57 +172,48 @@ impl DeconvolutionWindow {
         io_manager: &IoManager,
         ctx: &egui::Context,
     ) {
-        let source_key = match self.selected_spectrum.clone() {
-            Some(k) => k,
-            None => return,
+        let Some(source_key) = self.selected_spectrum.clone() else {
+            return;
         };
-        let instrument_key = match self.selected_instrument.clone() {
-            Some(k) => k,
-            None => {
-                self.set_error("No instrument selected");
-                return;
-            }
+        let Some(instrument_key) = self.selected_instrument.clone() else {
+            self.set_error("No instrument selected");
+            return;
         };
 
         // Extract the resolution k parameter (first element of resolution_params).
         // Try the unique library first, fall back to the generic one.
-        let k = {
+        let res_k = {
             let from_unique = io_manager
                 .unique_instrument_library
                 .get(&instrument_key)
                 .and_then(|inst| inst.as_unique())
-                .and_then(|u| u.resolution_params.as_ref())
-                .and_then(|p| p.first().copied());
+                .and_then(|unique| unique.resolution_params.as_ref())
+                .and_then(|params| params.first().copied());
 
             from_unique.or_else(|| {
                 io_manager
                     .generic_instrument_library
                     .get(&instrument_key)
                     .and_then(|inst| inst.as_generic())
-                    .and_then(|g| g.resolution_params.as_ref())
-                    .and_then(|p| p.first().copied())
+                    .and_then(|generic| generic.resolution_params.as_ref())
+                    .and_then(|params| params.first().copied())
             })
         };
 
-        let k = match k {
-            Some(v) => v,
-            None => {
-                self.set_error("Selected instrument has no resolution parameters");
-                return;
-            }
+        let Some(res_k) = res_k else {
+            self.set_error("Selected instrument has no resolution parameters");
+            return;
         };
 
-        let (y_axis, x_axis) = match spectrum_manager.spectrum_registry.get(&source_key) {
-            Some(spec) => (
-                effective_y_axis(spec, self.subtract_background),
-                spec.x_axis.clone(),
-            ),
-            None => return,
+        let Some(spec) = spectrum_manager.spectrum_registry.get(&source_key) else {
+            return;
         };
+        let y_axis = effective_y_axis(spec, self.subtract_background);
+        let x_axis = spec.x_axis.clone();
 
-        let iterations = self.rl_iterations as usize;
+        let iterations = usize::try_from(self.rl_iterations.max(1_i32)).unwrap_or(1);
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || run_rl_worker(tx, x_axis, y_axis, k, iterations));
+        std::thread::spawn(move || run_rl_worker(&tx, &x_axis, &y_axis, res_k, iterations));
 
         self.rx = Some(rx);
         self.pending_source_key = Some(source_key);
@@ -389,31 +227,34 @@ impl DeconvolutionWindow {
         &mut self,
         spectrum_manager: &SpectrumManager,
         source_key: &str,
-        data: Array1<f64>,
+        data: &Array1<f64>,
     ) {
         use luracs_domain::SpectrumData;
 
         let deconv_name = format!("{source_key}_deconvolved");
-        let n = data.len();
+        let len = data.len();
 
         let y_array: Array1<f64> = Array1::from_iter(data.iter().copied());
 
         let source = spectrum_manager.spectrum_registry.get(source_key);
-        let (channels, x_axis) = source
-            .map(|s| (s.channels, s.x_axis.clone()))
-            .unwrap_or_else(|| (n, Array1::from_iter((0..n).map(|i| i as f64))));
-        let source_fg = source.and_then(|s| s.foreground.as_ref());
-        let total_counts = y_array
-            .iter()
-            .filter(|v| v.is_finite() && **v > 0.0)
-            .sum::<f64>()
-            .round() as u64;
+        let (channels, x_axis) = source.map_or_else(
+            || (len, Array1::from_iter((0..len).map(crate::usize_to_f64))),
+            |spec| (spec.channels, spec.x_axis.clone()),
+        );
+        let source_fg = source.and_then(|spec| spec.foreground.as_ref());
+        let total_counts = crate::f64_to_u64_saturating(
+            y_array
+                .iter()
+                .filter(|val| val.is_finite() && **val > 0.0_f64)
+                .sum::<f64>()
+                .round(),
+        );
 
         let sd = SpectrumData {
             y_axis: y_array,
             channels,
             total_counts,
-            live_time: source_fg.map_or(1.0, |fg| fg.live_time),
+            live_time: source_fg.map_or(1.0_f64, |fg| fg.live_time),
             real_time: source_fg.and_then(|fg| fg.real_time),
             avg_dose_rate: None,
             avg_cps: None,
@@ -448,7 +289,11 @@ impl DeconvolutionWindow {
     }
 
     fn draw_instrument_combo(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .typography
+            .body
+            / 13.5)
+            .max(1.0);
         let instr_entries: Vec<_> = self
             .instruments
             .iter()
@@ -467,9 +312,12 @@ impl DeconvolutionWindow {
 
     fn draw_main_ui(&mut self, ui: &mut egui::Ui) {
         form_grid(ui, "deconv_form", 2, |ui| {
-            // Algorithm selector
             ui.label("Algorithm");
-            let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+            let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+                .typography
+                .body
+                / 13.5)
+                .max(1.0);
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "deconv_algorithm_combo",
                 &mut self.algorithm,
@@ -483,32 +331,27 @@ impl DeconvolutionWindow {
             .show(ui);
             ui.end_row();
 
-            // Algorithm-specific parameters flattened into the outer 2-col form grid
             match self.algorithm {
                 Algorithm::Rl => self.draw_rl_rows(ui),
                 Algorithm::Mlem => self.draw_mlem_rows(ui),
             }
 
-            // Instrument
             ui.label("Instrument");
             self.draw_instrument_combo(ui);
             ui.end_row();
 
-            // Spectrum
             ui.label("Spectrum");
             self.draw_spectrum_combo(ui);
             ui.end_row();
 
-            // Background subtraction toggle
             ui.label("");
             Checkbox::new(Bind::bound(&mut self.subtract_background))
                 .label("Subtract Background")
                 .show(ui);
             ui.end_row();
 
-            // Progress bar
             ui.label("Progress");
-            let frac = self.progress_percent as f32 / 100.0;
+            let frac = f32::from(self.progress_percent) / 100.0;
             let progress_text = if self.progress_message.is_empty() {
                 format!("{}%", self.progress_percent)
             } else {
@@ -530,11 +373,15 @@ impl DeconvolutionWindow {
         if let Some(Some(path)) = self.response_file_slot.take_ready() {
             self.mlem_response_path = path.display().to_string();
         }
-        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .typography
+            .body
+            / 13.5)
+            .max(1.0);
         ui.label("Iterations");
         luracs_egui_kit::widgets::NumberField::new(&mut self.mlem_iterations)
             .id_salt("deconv_mlem_iterations")
-            .range(1..=100_000)
+            .range(1_i32..=100_000_i32)
             .width(110.0 * em)
             .show(ui);
         ui.end_row();
@@ -564,7 +411,6 @@ impl DeconvolutionWindow {
             return;
         }
 
-        // Error modal
         if let Some(msg) = self.error_message.clone() {
             let outcome = ModalShell::new("deconv_error_modal", "⚠ Error")
                 .primary_label("OK")
@@ -582,7 +428,6 @@ impl DeconvolutionWindow {
             }
         }
 
-        // Confirmation modal (large spectrum warning)
         if let Some(pending) = self.pending_confirmation.take() {
             let outcome = ModalShell::new("deconv_confirm_modal", "Proceed?")
                 .primary_label("Yes")
@@ -606,11 +451,15 @@ impl DeconvolutionWindow {
     }
 
     fn draw_rl_rows(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .typography
+            .body
+            / 13.5)
+            .max(1.0);
         ui.label("Iterations");
         luracs_egui_kit::widgets::NumberField::new(&mut self.rl_iterations)
             .id_salt("deconv_rl_iterations")
-            .range(1..=100_000)
+            .range(1_i32..=100_000_i32)
             .width(110.0 * em)
             .show(ui);
         ui.end_row();
@@ -619,11 +468,11 @@ impl DeconvolutionWindow {
         ui.horizontal(|ui| {
             // NOTE: resolution prior is always active in RL; kept as a disabled
             // checked box to communicate that it cannot be turned off.
-            Checkbox::new(Bind::bound(&mut self.rl_use_resolution))
+            Checkbox::new(Bind::bound(&mut self.rl_priors.use_resolution))
                 .label("Use Resolution")
                 .enabled(false)
                 .show(ui);
-            Checkbox::new(Bind::bound(&mut self.rl_use_efficiency))
+            Checkbox::new(Bind::bound(&mut self.rl_priors.use_efficiency))
                 .label("Use Efficiency")
                 .show(ui);
         });
@@ -631,7 +480,11 @@ impl DeconvolutionWindow {
     }
 
     fn draw_spectrum_combo(&mut self, ui: &mut egui::Ui) {
-        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).typography.body / 13.5).max(1.0);
+        let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .typography
+            .body
+            / 13.5)
+            .max(1.0);
         let spec_entries: Vec<_> = self
             .spectra
             .iter()
@@ -655,12 +508,15 @@ impl DeconvolutionWindow {
     }
 
     /// Creates a new deconvolution panel with default RL/ML-EM iteration counts.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             algorithm: Algorithm::Mlem,
             rl_iterations: 30,
-            rl_use_resolution: true,
-            rl_use_efficiency: false,
+            rl_priors: RlPriors {
+                use_resolution: true,
+                use_efficiency: false,
+            },
             mlem_iterations: 150,
             mlem_response_path: String::new(),
             instruments: Vec::new(),
@@ -689,9 +545,8 @@ impl DeconvolutionWindow {
         settings: &SharedSettings,
         ctx: &egui::Context,
     ) {
-        let (_, channels) = match self.validate_spectrum(spectrum_manager) {
-            Some(v) => v,
-            None => return,
+        let Some((_, channels)) = self.validate_spectrum(spectrum_manager) else {
+            return;
         };
         // NOTE: response/PSF matrices scale quadratically with channel count,
         // so spectra with >5000 channels require confirmation before allocating.
@@ -722,7 +577,7 @@ impl DeconvolutionWindow {
                     self.is_calculating = false;
                     keep = false;
                     if let Some(key) = key {
-                        self.catch_result(spectrum_manager, &key, result);
+                        self.catch_result(spectrum_manager, &key, &result);
                     }
                 }
                 WorkerEvent::Error(msg) => {
@@ -749,38 +604,40 @@ impl DeconvolutionWindow {
         let mut instruments: Vec<(String, String)> = io_manager
             .generic_instrument_library
             .iter()
-            .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string()))
+            .map(|(key, inst)| (key.clone(), inst.name_or_model().to_owned()))
             .collect();
         instruments.extend(
             io_manager
                 .unique_instrument_library
                 .iter()
-                .map(|(k, inst)| (k.clone(), inst.name_or_model().to_string())),
+                .map(|(key, inst)| (key.clone(), inst.name_or_model().to_owned())),
         );
-        instruments.sort_by(|(ka, la), (kb, lb)| la.cmp(lb).then_with(|| ka.cmp(kb)));
+        instruments.sort_by(|(key_a, label_a), (key_b, label_b)| {
+            label_a.cmp(label_b).then_with(|| key_a.cmp(key_b))
+        });
         self.instruments = instruments;
 
         let mut spectra: Vec<(String, String)> = spectrum_manager
             .spectrum_registry
             .keys()
-            .map(|k| (k.clone(), k.clone()))
+            .map(|key| (key.clone(), key.clone()))
             .collect();
-        spectra.sort_by(|(a, _), (b, _)| a.cmp(b));
+        spectra.sort_by(|(lhs, _), (rhs, _)| lhs.cmp(rhs));
         self.spectra = spectra;
 
         if self
             .selected_spectrum
             .as_ref()
-            .is_none_or(|sel| !self.spectra.iter().any(|(k, _)| k == sel))
+            .is_none_or(|sel| !self.spectra.iter().any(|(key, _)| key == sel))
         {
-            self.selected_spectrum = self.spectra.first().map(|(k, _)| k.clone());
+            self.selected_spectrum = self.spectra.first().map(|(key, _)| key.clone());
         }
         if self
             .selected_instrument
             .as_ref()
-            .is_none_or(|sel| !self.instruments.iter().any(|(k, _)| k == sel))
+            .is_none_or(|sel| !self.instruments.iter().any(|(key, _)| key == sel))
         {
-            self.selected_instrument = self.instruments.first().map(|(k, _)| k.clone());
+            self.selected_instrument = self.instruments.first().map(|(key, _)| key.clone());
         }
     }
 
@@ -830,7 +687,11 @@ impl DeconvolutionWindow {
                 });
             });
 
-        let pad_sm = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx()).size.pad_sm as i8;
+        let pad_sm = crate::f32_to_i8_clamped(
+            luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+                .size
+                .pad_sm,
+        );
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(pad_sm)))
             .show(ui, |ui| {
@@ -859,7 +720,7 @@ impl DeconvolutionWindow {
     }
 
     #[doc(hidden)]
-    pub fn set_error_for_test(&mut self, message: impl Into<String>) {
+    pub fn set_error_for_test<S: Into<String>>(&mut self, message: S) {
         self.error_message = Some(message.into());
     }
 
@@ -915,12 +776,179 @@ impl Default for DeconvolutionWindow {
     }
 }
 
+fn effective_y_axis(spec: &luracs_domain::Spectrum, subtract_background: bool) -> Array1<f64> {
+    let arr = if subtract_background {
+        // Falls back to foreground CPS when background is absent.
+        spec.get_bkg_sub(false)
+            .unwrap_or_else(|| Array1::zeros(spec.channels))
+    } else {
+        spec.get_foreground(false, false)
+            .unwrap_or_else(|| Array1::zeros(spec.channels))
+    };
+
+    Array1::from_iter(arr.iter().copied())
+}
+
+/// Load + validate the `.npz` response matrix on the calling thread.
+fn load_response_npz(path: &str) -> Result<ResponseData, String> {
+    use std::fs::File;
+    let file = File::open(path).map_err(|err| format!("open {path}: {err}"))?;
+    let mut npz = NpzReader::new(file).map_err(|err| format!("parse npz: {err}"))?;
+
+    let names: Vec<String> = npz.names().map_err(|err| format!("list names: {err}"))?;
+    for req in ["response_matrix", "indices", "bin_centres"] {
+        if !names.iter().any(|name| name == req) {
+            return Err(format!("Missing array in response matrix: {req}"));
+        }
+    }
+
+    let response_matrix = read_npz_array2_f64(&mut npz, "response_matrix")?;
+    let indices = read_npz_array1_f64(&mut npz, "indices")?;
+    let bin_centres = read_npz_array1_f64(&mut npz, "bin_centres")?;
+
+    Ok((response_matrix, indices, bin_centres))
+}
+
+fn persist_response_path(settings: &SharedSettings, path: &str) {
+    let mut guard = settings.write_settings();
+    path.clone_into(&mut guard.session.last_deconv_response_file);
+    if let Err(err) = guard.save() {
+        tracing::warn!(error = %err, "Failed to save settings after updating response matrix path");
+    }
+}
+
+/// Read a 1D numeric array from an `.npz` archive, accepting `f64`, `f32`, and
+/// common integer dtypes (`i64`, `i32`, `u64`, `u32`) and widening to `f64`.
+fn read_npz_array1_f64<R: std::io::Read + std::io::Seek>(
+    npz: &mut NpzReader<R>,
+    name: &str,
+) -> Result<Array1<f64>, String> {
+    match npz.by_name::<ndarray::OwnedRepr<f64>, ndarray::Ix1>(name) {
+        Ok(arr) => Ok(arr),
+        Err(first_err) => {
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<f32>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(f64::from));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<i64>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(crate::i64_to_f64));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<i32>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(f64::from));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<u64>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(crate::u64_to_f64));
+            }
+            if let Ok(arr) = npz.by_name::<ndarray::OwnedRepr<u32>, ndarray::Ix1>(name) {
+                return Ok(arr.mapv(f64::from));
+            }
+            Err(format!("{name}: {first_err}"))
+        }
+    }
+}
+
+/// Read a 2D numeric array from an `.npz` archive, accepting both `f64` (`<f8`)
+/// and `f32` (`<f4`) dtypes and widening `f32` to `f64`.
+fn read_npz_array2_f64<R: std::io::Read + std::io::Seek>(
+    npz: &mut NpzReader<R>,
+    name: &str,
+) -> Result<Array2<f64>, String> {
+    match npz.by_name::<ndarray::OwnedRepr<f64>, ndarray::Ix2>(name) {
+        Ok(arr) => Ok(arr),
+        Err(first_err) => {
+            if let Ok(arr32) = npz.by_name::<ndarray::OwnedRepr<f32>, ndarray::Ix2>(name) {
+                return Ok(arr32.mapv(f64::from));
+            }
+            Err(format!("{name}: {first_err}"))
+        }
+    }
+}
+
+/// MLEM worker: process the response matrix, then run `ml_em`.
+fn run_mlem_worker(
+    tx: &Sender<WorkerEvent>,
+    y_axis: &Array1<f64>,
+    response_matrix: &Array2<f64>,
+    indices: &Array1<f64>,
+    bin_centres: &Array1<f64>,
+    x_axis: &Array1<f64>,
+    iterations: usize,
+) {
+    drop(tx.send(WorkerEvent::Progress {
+        percent: 0,
+        message: "Processing response matrix…".into(),
+    }));
+
+    let idx_slice = indices.as_slice().unwrap_or(&[]);
+    let bin_slice = bin_centres.as_slice().unwrap_or(&[]);
+    let x_slice = x_axis.as_slice().unwrap_or(&[]);
+
+    let csr = process_matrix(response_matrix, idx_slice, bin_slice, x_slice, x_slice);
+
+    drop(tx.send(WorkerEvent::Progress {
+        percent: 50,
+        message: "Running ML-EM…".into(),
+    }));
+
+    let len = y_axis.len();
+    let sensitivity = Array1::ones(len);
+    let opts = MlEmOptions { iterations };
+
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ml_em(y_axis, &csr, &sensitivity, &opts)
+    })) {
+        Ok(result) => {
+            drop(tx.send(WorkerEvent::Progress {
+                percent: 100,
+                message: "Done!".into(),
+            }));
+            drop(tx.send(WorkerEvent::Done(result)));
+        }
+        Err(_) => {
+            drop(tx.send(WorkerEvent::Error("ML-EM calculation panicked".into())));
+        }
+    }
+}
+
+/// RL worker: build a Gaussian PSF and run ML-EM iterations.
+fn run_rl_worker(
+    tx: &Sender<WorkerEvent>,
+    x_axis: &Array1<f64>,
+    y_axis: &Array1<f64>,
+    res_k: f64,
+    iterations: usize,
+) {
+    drop(tx.send(WorkerEvent::Progress {
+        percent: 0,
+        message: "Running RL…".into(),
+    }));
+
+    let len = y_axis.len();
+    let sensitivity = Array1::ones(len);
+    let opts = MlEmOptions { iterations };
+
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        richardson_lucy(x_axis, y_axis, res_k, &sensitivity, &opts)
+    })) {
+        Ok(result) => {
+            drop(tx.send(WorkerEvent::Progress {
+                percent: 100,
+                message: "Done!".into(),
+            }));
+            drop(tx.send(WorkerEvent::Done(result)));
+        }
+        Err(_) => {
+            drop(tx.send(WorkerEvent::Error("RL calculation panicked".into())));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::Queryable as _;
     use luracs_domain::{Spectrum, SpectrumData};
+
+    use super::*;
 
     #[test]
     fn deconvolution_has_close_button_and_bounded_error_modal() {
@@ -950,10 +978,12 @@ mod tests {
         let io_manager = IoManager::new(&dir, dir.clone(), false, noop(), noop(), noop(), noop());
         let settings: SharedSettings =
             Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
+        win.apply_settings(&settings);
 
         let viewport_w = 620.0;
         let viewport_h = 340.0;
-        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(viewport_w, viewport_h))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1034,7 +1064,7 @@ mod tests {
 
         // Frame 1: no spectra loaded yet.
         win.step_frame(&ctx, &spectrum_manager, &io_manager, &settings);
-        assert!(win.spectra.is_empty());
+        assert_eq!(win.spectra.len(), 0);
         assert!(win.selected_spectrum.is_none());
 
         // Frame 2: spectrum loaded dynamically -> immediately visible & auto-selected.
@@ -1074,16 +1104,16 @@ mod tests {
         let (mat, idx, bins) =
             load_response_npz(npz_path.to_str().expect("utf8 path")).expect("load f32 npz");
         assert_eq!(mat.shape(), &[2, 2]);
-        assert!((mat[[0, 1]] - 0.25).abs() < 1e-6);
-        assert!((mat[[1, 1]] - 2.0).abs() < 1e-6);
-        assert_eq!(idx.to_vec(), vec![10.0, 20.0]);
-        assert_eq!(bins.to_vec(), vec![100.5, 200.5]);
+        assert!((mat.get((0, 1)).copied().unwrap() - 0.25_f64).abs() < 1e-6_f64);
+        assert!((mat.get((1, 1)).copied().unwrap() - 2.0_f64).abs() < 1e-6_f64);
+        assert_eq!(idx.to_vec(), vec![10.0_f64, 20.0_f64]);
+        assert_eq!(bins.to_vec(), vec![100.5_f64, 200.5_f64]);
 
         drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
-    fn test_deconvolution_window_kittest_ui_and_modals() {
+    fn deconvolution_window_kittest_ui_and_modals() {
         use std::sync::{Arc, RwLock};
 
         let mut win = DeconvolutionWindow::new();
@@ -1110,7 +1140,8 @@ mod tests {
         let settings: SharedSettings =
             Arc::new(RwLock::new(luracs_core::settings::Settings::new().unwrap()));
 
-        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_size(egui::vec2(620.0, 340.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1188,14 +1219,14 @@ mod tests {
     }
 
     #[test]
-    fn test_deconvolution_workers_and_helpers() {
+    fn deconvolution_workers_and_helpers() {
         let mut spec = Spectrum::new(32, "D");
         spec.set_foreground(
             SpectrumData {
-                y_axis: Array1::from_elem(32, 10.0),
+                y_axis: Array1::from_elem(32, 10.0_f64),
                 channels: 32,
                 total_counts: 320,
-                live_time: 10.0,
+                live_time: 10.0_f64,
                 real_time: None,
                 avg_dose_rate: None,
                 avg_cps: None,
@@ -1209,13 +1240,14 @@ mod tests {
         assert_eq!(effective_y_axis(&spec, false).len(), 32);
         assert_eq!(effective_y_axis(&spec, true).len(), 32);
 
-        assert!(load_response_npz("/nonexistent/deconv_matrix.npz").is_err());
+        assert_eq!(VIEWPORT_ID, "deconvolution_window");
+        drop(load_response_npz("/nonexistent/deconv_matrix.npz").unwrap_err());
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let x = Array1::from_iter((0..32).map(|i| i as f64 * 10.0));
-        let y = Array1::from_elem(32, 5.0);
-        run_rl_worker(tx, x, y, 1.0, 2);
+        let x_axis = Array1::from_iter((0_u32..32_u32).map(|idx| f64::from(idx) * 10.0_f64));
+        let y_axis = Array1::from_elem(32, 5.0_f64);
+        run_rl_worker(&tx, &x_axis, &y_axis, 1.0_f64, 2);
         let events: Vec<WorkerEvent> = rx.try_iter().collect();
-        assert!(events.iter().any(|e| matches!(e, WorkerEvent::Done(_))));
+        assert!(events.iter().any(|ev| matches!(ev, WorkerEvent::Done(_))));
     }
 }
