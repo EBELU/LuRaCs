@@ -4,6 +4,8 @@
 //! HTTP ([`HttpLink`]), TCP ([`TcpLink`]), and in-memory test harnesses ([`MockLink`]).
 
 pub mod ble;
+#[cfg(target_os = "linux")]
+mod ble_linux_att;
 pub mod http;
 pub mod mock;
 pub mod policy;

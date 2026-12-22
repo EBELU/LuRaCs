@@ -14,7 +14,7 @@ flowchart TD
     subgraph LINK_SUB["Transport & Lifecycle Layer (link/ & ortec_common.rs)"]
         LT["link/mod.rs (DeviceLink trait · LinkError · LinkStatus)"]
         POL["link/policy.rs (ReconnectPolicy · NaN-safe BackoffStrategy · ReconnectLimit)"]
-        BLE["link/ble.rs (BleLink · pre-reconnect teardown · serialized GATT writes · 25s connect bound)"]
+        BLE["link/ble.rs + ble_linux_att.rs (BleLink · Linux L2CAP ATT CID=4 fallback · pre-reconnect teardown · serialized GATT writes · 25s connect bound)"]
         USB["link/usb.rs (UsbLink persistent nusb bulk endpoints + URB cancel · shared open_usb_device Android FD / desktop bridge · UsbFdOpener)"]
         TCP["link/tcp.rs (TcpLink · pre-reconnect close · policy backoff + dual-half timeout drop)"]
         HTTP["link/http.rs (shared HttpLink · normalize_base_url · no_proxy LAN client · network_default + health probe)"]
@@ -121,6 +121,6 @@ flowchart TD
 | **ORTEC `digiDART`** (`DigiDart`) | USB `digiDART` (`0x0A2D:0x0005`), `digiDART-LF` (`0x0A2D:0x0021`); Desktop RS-232 (`38400` 8N1 default) | `Usb`, `Serial` (`DeviceAddress::Serial`) | `OrtecLifecycleLink` + vendored `digidart` ([crate-map.md](../../vendor/ortec/docs/architecture/crate-map.md)) via `open_usb_device` / `tokio-serial` `SerialTransport` | Non-destructive attach; RS-232 desktop-only (`NotSupported` on Android); full HV & amp controls |
 | **ORTEC `Detective-X`** (`DetectiveX`) | Network HTTP `/remote/v1/...` (default port `80`); USB `Detective-X` (`0x0A2D:0x003F`) + 6 legacy `Detective` PIDs (`0x0010`, `0x001A`, `0x0022`, `0x0023`, `0x0031`, `0x003E`) | `Network`, `Usb` | `OrtecLifecycleLink` + vendored `detective_x` ([detective-x-crate-map.md](../../vendor/ortec/docs/architecture/detective-x-crate-map.md)) via `open_usb_device` / `reqwest` | Non-destructive attach (starts only if idle); embedded GPS support; USB `HvControl` + amp/gate/audio settings |
 | **RadiaCode** (`Radiacode`) | `101`/`102`/`103`/`110`/`410` (`0x0483:0xF123`, BLE `RadiaCode`/`RC-10x`/`RC-11x`/`RC-41x`) | `Usb`, `Ble` | `UsbLink` / `BleLink` | Serialized `io_lock`, 19-VSFR batch controls & `Action` triggers, RC-410 dosimeter mode (`channels == 0`) |
-| **RaySID** (`Raysid`) | BLE `RaySID` | `Ble` | `BleLink` | Pause-safe RX/ping workers, overload floor, `worker_gen` `StreamHealth` |
+| **RaySID** (`Raysid`) | BLE `RaySID` | `Ble` | `BleLink` (+ Linux `L2CAP` `ATT` `CID=4` fallback) | Pause-safe RX/ping workers, overload floor, `worker_gen` `StreamHealth`, survives `RN487x` pipelined `ATT` connect burst on Linux |
 | **FLIR `identiFINDER R400`** (`Identifinder400`) | Network HTTP + SSE / SignalR | `Network` | Shared `link/http.rs` (`HttpLink`, `normalize_base_url`) | Latin-1/UTF-8 SSE stream, separate dose & count units, 15s idle / 1 MiB cap |
 | **Mock & GPS** (`Mock`, `Gps`) | Built-in `MockDevice`; NMEA serial GPS (`tokio_serial::SerialStream`) & `MockGps` | `Usb`, `Ble`, `Network`, `Serial` | `MockLink` / `Gps::open_with_handle` | Synthetic testing + multi-GNSS NMEA/XOR parsing |

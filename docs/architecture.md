@@ -211,7 +211,7 @@ flowchart TD
     subgraph DISCOVERY["Discovery & Links"]
         USBS["usb_scan.rs (scan_usb_devices · exact PID -> name -> VID heuristics · RC-10x/11x/41x BLE) & serial_scan.rs (tokio-serial port enumeration)"]
         POL["ReconnectPolicy & BackoffStrategy (Linear · Exponential)"]
-        BLE["BleLink (BtleplugBackend / KotlinBleBackend · pre-reconnect teardown · serialized GATT writes)"]
+        BLE["BleLink (BtleplugBackend + Linux L2CAP ATT CID=4 fallback / KotlinBleBackend · pre-reconnect teardown · serialized GATT writes)"]
         USB["link/usb.rs (UsbLink persistent nusb bulk endpoints + shared open_usb_device Android FD / desktop bridge)"]
         TCP["TcpLink (pre-reconnect close · policy backoff + write timeout)"]
         HTTP["link/http.rs (shared HttpLink · normalize_base_url · no_proxy LAN client + health probe)"]

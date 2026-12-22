@@ -26,6 +26,9 @@ btleplug = "0.13.5"
 digidart = { workspace = true, default-features = false, features = ["usb", "serial"] }
 tokio-serial = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 proptest = { workspace = true }
 

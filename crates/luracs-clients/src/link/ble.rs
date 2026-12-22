@@ -271,16 +271,18 @@ pub async fn scan_ble_peripherals(
 /// or [`LinkError::Fatal`] when services were discovered but the expected UUID is absent.
 #[cfg(any(not(target_os = "android"), test))]
 #[must_use]
-fn missing_characteristic_error(role: &str, expected: Uuid, discovered: &[Uuid]) -> LinkError {
+pub(super) fn missing_characteristic_error(
+    role: &str,
+    expected: Uuid,
+    discovered: &[Uuid],
+) -> LinkError {
     if discovered.is_empty() {
         tracing::warn!(
             role,
             expected = %expected,
             "BLE peripheral returned zero GATT characteristics (transient service-discovery failure)"
         );
-        return LinkError::Disconnected(
-            "BLE peripheral returned zero GATT characteristics".into(),
-        );
+        return LinkError::Disconnected("BLE peripheral returned zero GATT characteristics".into());
     }
     tracing::warn!(
         role,
@@ -752,7 +754,10 @@ impl BtleplugBackend {
             .await
             .map_err(|e| LinkError::Transient(format!("BLE scan start failed: {e}")))?;
         let mut scan_guard = StopScanOnDrop(Some(adapter));
-        let adapter_ref = scan_guard.0.as_ref().expect("invariant: adapter just wrapped");
+        let adapter_ref = scan_guard
+            .0
+            .as_ref()
+            .expect("invariant: adapter just wrapped");
 
         let scan_result =
             Self::discover_peripheral(adapter_ref, target_name, target_address, cancel).await;
@@ -761,7 +766,53 @@ impl BtleplugBackend {
         if let Err(e) = adapter.stop_scan().await {
             tracing::debug!(target = %target_name, error = %e, "BLE stop_scan returned error");
         }
+        #[cfg(target_os = "linux")]
+        if matches!(scan_result, Err(LinkError::NotFound(_)))
+            && !cancel.is_some_and(CancelToken::is_cancelled)
+            && let Some(addr) =
+                target_address.filter(|a| super::ble_linux_att::prefers_direct_att(a))
+        {
+            tracing::debug!(
+                target = %target_name,
+                address = %addr,
+                "Connecting directly via Linux L2CAP ATT channel after scan miss (cached preference)"
+            );
+            return super::ble_linux_att::connect_l2cap_att(
+                addr,
+                None,
+                write_uuid,
+                notify_uuid,
+                BLE_CONNECT_TIMEOUT,
+                cancel,
+            )
+            .await;
+        }
         let peripheral = scan_result?;
+
+        #[cfg(target_os = "linux")]
+        let (resolved_addr, resolved_addr_type) =
+            peripheral.properties().await.ok().flatten().map_or_else(
+                || (target_address.unwrap_or_default().to_string(), None),
+                |props| (props.address.to_string(), props.address_type),
+            );
+
+        #[cfg(target_os = "linux")]
+        if !resolved_addr.is_empty() && super::ble_linux_att::prefers_direct_att(&resolved_addr) {
+            tracing::debug!(
+                target = %target_name,
+                address = %resolved_addr,
+                "Connecting directly via Linux L2CAP ATT channel (cached preference)"
+            );
+            return super::ble_linux_att::connect_l2cap_att(
+                &resolved_addr,
+                resolved_addr_type,
+                write_uuid,
+                notify_uuid,
+                BLE_CONNECT_TIMEOUT,
+                cancel,
+            )
+            .await;
+        }
 
         let cancel_wait = async {
             match cancel {
@@ -788,8 +839,8 @@ impl BtleplugBackend {
             res = tokio::time::timeout(BLE_CONNECT_TIMEOUT, connect_and_setup) => res,
         };
 
-        match setup_res {
-            Ok(Ok(connected)) => Ok(connected),
+        let primary_err = match setup_res {
+            Ok(Ok(connected)) => return Ok(connected),
             Ok(Err(err)) => {
                 tracing::warn!(
                     target = %target_name,
@@ -797,7 +848,7 @@ impl BtleplugBackend {
                     "BLE setup failed after connect; disconnecting peripheral"
                 );
                 drop(peripheral.disconnect().await);
-                Err(err)
+                err
             }
             Err(_) => {
                 tracing::warn!(
@@ -806,9 +857,35 @@ impl BtleplugBackend {
                     "BLE connect/setup timed out; disconnecting peripheral"
                 );
                 drop(peripheral.disconnect().await);
-                Err(LinkError::Timeout(BLE_CONNECT_TIMEOUT))
+                LinkError::Timeout(BLE_CONNECT_TIMEOUT)
             }
+        };
+
+        #[cfg(target_os = "linux")]
+        if primary_err.is_recoverable()
+            && !cancel.is_some_and(CancelToken::is_cancelled)
+            && !resolved_addr.is_empty()
+        {
+            tracing::info!(
+                target = %target_name,
+                address = %resolved_addr,
+                primary_error = %primary_err,
+                "BlueZ GATT setup failed; falling back to direct Linux L2CAP ATT channel"
+            );
+            let connected = super::ble_linux_att::connect_l2cap_att(
+                &resolved_addr,
+                resolved_addr_type,
+                write_uuid,
+                notify_uuid,
+                BLE_CONNECT_TIMEOUT,
+                cancel,
+            )
+            .await?;
+            super::ble_linux_att::mark_prefers_direct_att(&resolved_addr);
+            return Ok(connected);
         }
+
+        Err(primary_err)
     }
 
     async fn discover_peripheral(
@@ -893,7 +970,9 @@ impl BtleplugBackend {
             .iter()
             .find(|c| c.uuid == write_uuid)
             .cloned()
-            .ok_or_else(|| missing_characteristic_error("write", write_uuid, &discovered_uuids()))?;
+            .ok_or_else(|| {
+                missing_characteristic_error("write", write_uuid, &discovered_uuids())
+            })?;
 
         let notify_char = chars
             .iter()
@@ -903,20 +982,14 @@ impl BtleplugBackend {
                 missing_characteristic_error("notify", notify_uuid, &discovered_uuids())
             })?;
 
-        peripheral
-            .subscribe(&notify_char)
-            .await
-            .map_err(|e| {
-                LinkError::Disconnected(format!("failed to subscribe to notification: {e}"))
-            })?;
+        peripheral.subscribe(&notify_char).await.map_err(|e| {
+            LinkError::Disconnected(format!("failed to subscribe to notification: {e}"))
+        })?;
         tracing::debug!(notify_uuid = %notify_uuid, "BLE notification subscription active");
 
-        let mut stream = peripheral
-            .notifications()
-            .await
-            .map_err(|e| {
-                LinkError::Disconnected(format!("failed to get notification stream: {e}"))
-            })?;
+        let mut stream = peripheral.notifications().await.map_err(|e| {
+            LinkError::Disconnected(format!("failed to get notification stream: {e}"))
+        })?;
 
         let (tx, rx) = mpsc::channel(128);
 
@@ -1612,7 +1685,10 @@ mod tests {
             }
         }
 
-        struct SinglePeripheralBackend(Arc<YieldingPeripheral>, StdMutex<Option<mpsc::Receiver<Vec<u8>>>>);
+        struct SinglePeripheralBackend(
+            Arc<YieldingPeripheral>,
+            StdMutex<Option<mpsc::Receiver<Vec<u8>>>>,
+        );
 
         #[async_trait]
         impl BleBackend for SinglePeripheralBackend {
@@ -1643,7 +1719,10 @@ mod tests {
                 Uuid::nil(),
                 Uuid::nil(),
                 fast_policy(2),
-                Arc::new(SinglePeripheralBackend(Arc::clone(&periph), StdMutex::new(Some(rx)))),
+                Arc::new(SinglePeripheralBackend(
+                    Arc::clone(&periph),
+                    StdMutex::new(Some(rx)),
+                )),
             )
             .with_chunk_size(4),
         );
@@ -1660,8 +1739,12 @@ mod tests {
         let first_val = recorded[0][0];
         let second_val = if first_val == 1 { 2 } else { 1 };
         assert!(
-            recorded[0..3].iter().all(|c| c.iter().all(|&b| b == first_val))
-                && recorded[3..6].iter().all(|c| c.iter().all(|&b| b == second_val)),
+            recorded[0..3]
+                .iter()
+                .all(|c| c.iter().all(|&b| b == first_val))
+                && recorded[3..6]
+                    .iter()
+                    .all(|c| c.iter().all(|&b| b == second_val)),
             "multi-chunk GATT frames interleaved: {recorded:?}"
         );
 
@@ -1689,7 +1772,10 @@ mod tests {
                 _write_uuid: Uuid,
                 _notify_uuid: Uuid,
             ) -> Result<BleConnected, LinkError> {
-                self.seen_targets.lock().unwrap().push(target_name.to_string());
+                self.seen_targets
+                    .lock()
+                    .unwrap()
+                    .push(target_name.to_string());
                 let (_tx, rx) = mpsc::channel(2);
                 Ok(BleConnected {
                     peripheral: Arc::new(MockBlePeripheral::default()),
