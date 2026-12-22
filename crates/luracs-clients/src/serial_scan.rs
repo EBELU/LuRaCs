@@ -3,18 +3,18 @@
 /// Metadata for a discovered operating-system serial port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialPortInfo {
-    /// OS device path or port identifier (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
-    pub port_name: String,
     /// Human-readable transport or USB product description.
     pub description: String,
-    /// USB Vendor ID if this port is backed by a USB-to-serial bridge.
-    pub usb_vid: Option<u16>,
+    /// OS device path or port identifier (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
+    pub port_name: String,
+    /// USB manufacturer string, if reported by the OS.
+    pub usb_manufacturer: Option<String>,
     /// USB Product ID if this port is backed by a USB-to-serial bridge.
     pub usb_pid: Option<u16>,
     /// USB serial number string, if reported by the OS.
     pub usb_serial: Option<String>,
-    /// USB manufacturer string, if reported by the OS.
-    pub usb_manufacturer: Option<String>,
+    /// USB Vendor ID if this port is backed by a USB-to-serial bridge.
+    pub usb_vid: Option<u16>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -23,40 +23,40 @@ fn from_tokio_port(port: tokio_serial::SerialPortInfo) -> SerialPortInfo {
         tokio_serial::SerialPortType::UsbPort(info) => {
             let description = info
                 .product
-                .filter(|s| !s.trim().is_empty())
+                .filter(|prod| !prod.trim().is_empty())
                 .unwrap_or_else(|| format!("USB {:04x}:{:04x}", info.vid, info.pid));
             SerialPortInfo {
-                port_name: port.port_name,
                 description,
-                usb_vid: Some(info.vid),
+                port_name: port.port_name,
+                usb_manufacturer: info.manufacturer,
                 usb_pid: Some(info.pid),
                 usb_serial: info.serial_number,
-                usb_manufacturer: info.manufacturer,
+                usb_vid: Some(info.vid),
             }
         }
         tokio_serial::SerialPortType::BluetoothPort => SerialPortInfo {
-            port_name: port.port_name,
             description: "Bluetooth".into(),
-            usb_vid: None,
+            port_name: port.port_name,
+            usb_manufacturer: None,
             usb_pid: None,
             usb_serial: None,
-            usb_manufacturer: None,
+            usb_vid: None,
         },
         tokio_serial::SerialPortType::PciPort => SerialPortInfo {
-            port_name: port.port_name,
             description: "PCI".into(),
-            usb_vid: None,
+            port_name: port.port_name,
+            usb_manufacturer: None,
             usb_pid: None,
             usb_serial: None,
-            usb_manufacturer: None,
+            usb_vid: None,
         },
         tokio_serial::SerialPortType::Unknown => SerialPortInfo {
-            port_name: port.port_name,
             description: "Serial".into(),
-            usb_vid: None,
+            port_name: port.port_name,
+            usb_manufacturer: None,
             usb_pid: None,
             usb_serial: None,
-            usb_manufacturer: None,
+            usb_vid: None,
         },
     }
 }
@@ -85,7 +85,7 @@ pub fn try_scan_serial_ports() -> Result<Vec<SerialPortInfo>, String> {
     #[cfg(not(target_os = "android"))]
     {
         let ports = tokio_serial::available_ports()
-            .map_err(|e| format!("serial port enumeration failed: {e}"))?;
+            .map_err(|err| format!("serial port enumeration failed: {err}"))?;
         let out: Vec<SerialPortInfo> = ports.into_iter().map(from_tokio_port).collect();
         tracing::debug!(count = out.len(), "Enumerated serial ports");
         Ok(out)
@@ -93,14 +93,16 @@ pub fn try_scan_serial_ports() -> Result<Vec<SerialPortInfo>, String> {
 
     #[cfg(target_os = "android")]
     {
+        tracing::debug!("Serial port enumeration is unavailable on Android");
         Ok(Vec::new())
     }
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn maps_tokio_serial_port_types_cleanly() {
         let usb_named = from_tokio_port(tokio_serial::SerialPortInfo {
@@ -150,5 +152,15 @@ mod tests {
             port_type: tokio_serial::SerialPortType::Unknown,
         });
         assert_eq!(unknown.description, "Serial");
+    }
+
+    #[test]
+    fn scan_serial_ports_matches_try_scan() {
+        let scanned = scan_serial_ports();
+        if let Ok(ports) = try_scan_serial_ports() {
+            assert_eq!(scanned.len(), ports.len());
+        } else {
+            assert_eq!(scanned, []);
+        }
     }
 }

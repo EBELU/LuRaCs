@@ -17,19 +17,19 @@ use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
 
 /// Environment variable overriding the search directory for `digiBase.rbf` / `digiBaseRH.rbf`.
-pub const ORTEC_RBF_DIR_ENV: &str = "LURACS_ORTEC_RBF_DIR";
+pub(crate) const ORTEC_RBF_DIR_ENV: &str = "LURACS_ORTEC_RBF_DIR";
 
 /// Default timeout duration reported when an underlying transport error does not carry one.
 const DEFAULT_OP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Boxed, pinned, `Send` future returned by [`OrtecLifecycleLink`] lifecycle hooks.
-pub type LifecycleFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+type LifecycleFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
 /// Async close hook invoked at most once when [`OrtecLifecycleLink::close`] runs.
-pub type CloseHook = Box<dyn FnOnce() -> LifecycleFuture<Result<(), LinkError>> + Send + Sync>;
+type CloseHook = Box<dyn FnOnce() -> LifecycleFuture<Result<(), LinkError>> + Send + Sync>;
 
 /// Async reconnect hook invoked on each retry attempt inside [`OrtecLifecycleLink::reconnect`].
-pub type ReconnectHook =
+type ReconnectHook =
     Arc<dyn Fn(CancelToken) -> LifecycleFuture<Result<(), LinkError>> + Send + Sync>;
 
 /// Lifecycle-only [`DeviceLink`] adapter for ORTEC drivers whose physical I/O is owned directly
@@ -38,13 +38,13 @@ pub type ReconnectHook =
 /// Coordinates [`LinkStatus`], [`ReconnectPolicy`], idempotent teardown hooks, and optional
 /// policy-driven reconnection loops with [`DeviceRunner`](crate::runner::DeviceRunner).
 pub struct OrtecLifecycleLink {
-    name: String,
-    policy: ReconnectPolicy,
-    status: RwLock<LinkStatus>,
-    closed: AtomicBool,
     close_token: CancelToken,
+    closed: AtomicBool,
+    name: String,
     on_close: AsyncMutex<Option<CloseHook>>,
     on_reconnect: Option<ReconnectHook>,
+    policy: ReconnectPolicy,
+    status: RwLock<LinkStatus>,
 }
 
 impl fmt::Debug for OrtecLifecycleLink {
@@ -60,27 +60,121 @@ impl fmt::Debug for OrtecLifecycleLink {
 }
 
 impl OrtecLifecycleLink {
+    /// Returns the cancellation token tripped when [`DeviceLink::close`] is called.
+    #[must_use]
+    pub const fn close_token(&self) -> &CancelToken {
+        &self.close_token
+    }
+
+    fn disconnected_if_closed_or_cancelled(
+        &self,
+        cancel: &CancelToken,
+    ) -> Option<Result<(), LinkError>> {
+        if self.is_closed() {
+            self.set_status(LinkStatus::Disconnected);
+            return Some(Err(LinkError::Disconnected(format!(
+                "{} link closed",
+                self.name
+            ))));
+        }
+        if cancel.is_cancelled() {
+            self.set_status(LinkStatus::Disconnected);
+            return Some(Err(LinkError::Disconnected(format!(
+                "{} reconnect cancelled",
+                self.name
+            ))));
+        }
+        None
+    }
+
+    /// Returns `true` once [`DeviceLink::close`] has been invoked.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled()
+    }
+
+    /// Marks the link as [`LinkStatus::Disconnected`].
+    pub fn mark_disconnected(&self) {
+        self.set_status(LinkStatus::Disconnected);
+    }
+
+    /// Marks the link as [`LinkStatus::Failed`] with a diagnostic message.
+    pub fn mark_failed<S: Into<String>>(&self, reason: S) {
+        self.set_status(LinkStatus::Failed(reason.into()));
+    }
+
     /// Creates a new connected [`OrtecLifecycleLink`] with the given descriptor and policy.
     #[must_use]
-    pub fn new(name: impl Into<String>, policy: ReconnectPolicy) -> Self {
+    pub fn new<S: Into<String>>(name: S, policy: ReconnectPolicy) -> Self {
         Self {
-            name: name.into(),
-            policy,
-            status: RwLock::new(LinkStatus::Connected),
-            closed: AtomicBool::new(false),
             close_token: CancelToken::new(),
+            closed: AtomicBool::new(false),
+            name: name.into(),
             on_close: AsyncMutex::new(None),
             on_reconnect: None,
+            policy,
+            status: RwLock::new(LinkStatus::Connected),
         }
     }
 
-    /// Registers a synchronous teardown callback run once when [`DeviceLink::close`] is invoked.
-    #[must_use]
-    pub fn with_on_close(self, hook: impl FnOnce() + Send + Sync + 'static) -> Self {
-        self.with_async_on_close(move || {
-            hook();
-            std::future::ready(Ok(()))
-        })
+    async fn run_reconnect_attempt(
+        &self,
+        hook: &ReconnectHook,
+        cancel: &CancelToken,
+        attempt: u32,
+        delay: Duration,
+    ) -> Result<(), LinkError> {
+        self.set_status(LinkStatus::Reconnecting {
+            attempt,
+            next_retry: delay,
+        });
+        tracing::debug!(
+            name = %self.name,
+            attempt,
+            delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+            "Waiting before ORTEC reconnect attempt"
+        );
+
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                self.set_status(LinkStatus::Disconnected);
+                return Err(LinkError::Disconnected(format!(
+                    "{} reconnect cancelled",
+                    self.name
+                )));
+            }
+            () = self.close_token.cancelled() => {
+                self.set_status(LinkStatus::Disconnected);
+                return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
+            }
+            () = tokio::time::sleep(delay) => {}
+        }
+
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                self.set_status(LinkStatus::Disconnected);
+                Err(LinkError::Disconnected(format!(
+                    "{} reconnect cancelled",
+                    self.name
+                )))
+            }
+            () = self.close_token.cancelled() => {
+                self.set_status(LinkStatus::Disconnected);
+                Err(LinkError::Disconnected(format!("{} link closed", self.name)))
+            }
+            res = hook(cancel.clone()) => res,
+        }
+    }
+
+    /// Updates the reported [`LinkStatus`].
+    pub fn set_status(&self, new_status: LinkStatus) {
+        let mut guard = self.status.write().unwrap_or_else(|err| {
+            tracing::error!(name = %self.name, "ORTEC lifecycle status lock poisoned, recovering");
+            err.into_inner()
+        });
+        *guard = new_status;
     }
 
     /// Registers an asynchronous teardown hook run once when [`DeviceLink::close`] is invoked.
@@ -94,6 +188,15 @@ impl OrtecLifecycleLink {
         self
     }
 
+    /// Registers a synchronous teardown callback run once when [`DeviceLink::close`] is invoked.
+    #[must_use]
+    pub fn with_on_close<F: FnOnce() + Send + Sync + 'static>(self, hook: F) -> Self {
+        self.with_async_on_close(move || {
+            hook();
+            std::future::ready(Ok(()))
+        })
+    }
+
     /// Registers an asynchronous reconnection attempt hook executed by [`DeviceLink::reconnect`]
     /// according to the configured [`ReconnectPolicy`].
     #[must_use]
@@ -104,37 +207,6 @@ impl OrtecLifecycleLink {
     {
         self.on_reconnect = Some(Arc::new(move |cancel| Box::pin(hook(cancel))));
         self
-    }
-
-    /// Returns the cancellation token tripped when [`DeviceLink::close`] is called.
-    #[must_use]
-    pub const fn close_token(&self) -> &CancelToken {
-        &self.close_token
-    }
-
-    /// Returns `true` once [`DeviceLink::close`] has been invoked.
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire) || self.close_token.is_cancelled()
-    }
-
-    /// Updates the reported [`LinkStatus`].
-    pub fn set_status(&self, new_status: LinkStatus) {
-        let mut guard = self.status.write().unwrap_or_else(|e| {
-            tracing::error!(name = %self.name, "ORTEC lifecycle status lock poisoned, recovering");
-            e.into_inner()
-        });
-        *guard = new_status;
-    }
-
-    /// Marks the link as [`LinkStatus::Disconnected`].
-    pub fn mark_disconnected(&self) {
-        self.set_status(LinkStatus::Disconnected);
-    }
-
-    /// Marks the link as [`LinkStatus::Failed`] with a diagnostic message.
-    pub fn mark_failed(&self, reason: impl Into<String>) {
-        self.set_status(LinkStatus::Failed(reason.into()));
     }
 }
 
@@ -157,9 +229,8 @@ impl DeviceLink for OrtecLifecycleLink {
     }
 
     async fn reconnect(&self, cancel: &CancelToken) -> Result<(), LinkError> {
-        if self.is_closed() {
-            self.set_status(LinkStatus::Disconnected);
-            return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
+        if let Some(early) = self.disconnected_if_closed_or_cancelled(cancel) {
+            return early;
         }
 
         if !self.policy.is_reconnectable() {
@@ -184,16 +255,8 @@ impl DeviceLink for OrtecLifecycleLink {
         let mut attempt = 0_u32;
 
         loop {
-            if self.is_closed() {
-                self.set_status(LinkStatus::Disconnected);
-                return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
-            }
-            if cancel.is_cancelled() {
-                self.set_status(LinkStatus::Disconnected);
-                return Err(LinkError::Disconnected(format!(
-                    "{} reconnect cancelled",
-                    self.name
-                )));
+            if let Some(early) = self.disconnected_if_closed_or_cancelled(cancel) {
+                return early;
             }
 
             let elapsed = start_time.elapsed();
@@ -205,70 +268,21 @@ impl DeviceLink for OrtecLifecycleLink {
                 )));
             };
 
-            self.set_status(LinkStatus::Reconnecting {
-                attempt,
-                next_retry: delay,
-            });
-            tracing::debug!(
-                name = %self.name,
-                attempt,
-                delay_ms = delay.as_millis() as u64,
-                "Waiting before ORTEC reconnect attempt"
-            );
-
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected(format!(
-                        "{} reconnect cancelled",
-                        self.name
-                    )));
-                }
-                () = self.close_token.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
-                }
-                () = tokio::time::sleep(delay) => {}
-            }
-
-            let attempt_res = tokio::select! {
-                biased;
-                () = cancel.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected(format!(
-                        "{} reconnect cancelled",
-                        self.name
-                    )));
-                }
-                () = self.close_token.cancelled() => {
-                    self.set_status(LinkStatus::Disconnected);
-                    return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
-                }
-                res = hook(cancel.clone()) => res,
-            };
-
-            match attempt_res {
+            match self
+                .run_reconnect_attempt(&hook, cancel, attempt, delay)
+                .await
+            {
                 Ok(()) => {
-                    if self.is_closed() {
-                        self.set_status(LinkStatus::Disconnected);
-                        return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
+                    if let Some(early) = self.disconnected_if_closed_or_cancelled(cancel) {
+                        return early;
                     }
                     self.set_status(LinkStatus::Connected);
                     tracing::info!(name = %self.name, attempt, "Reconnected ORTEC link");
                     return Ok(());
                 }
                 Err(err) => {
-                    if self.is_closed() {
-                        self.set_status(LinkStatus::Disconnected);
-                        return Err(LinkError::Disconnected(format!("{} link closed", self.name)));
-                    }
-                    if cancel.is_cancelled() {
-                        self.set_status(LinkStatus::Disconnected);
-                        return Err(LinkError::Disconnected(format!(
-                            "{} reconnect cancelled",
-                            self.name
-                        )));
+                    if let Some(early) = self.disconnected_if_closed_or_cancelled(cancel) {
+                        return early;
                     }
                     if err.is_recoverable() {
                         tracing::debug!(
@@ -306,9 +320,9 @@ impl DeviceLink for OrtecLifecycleLink {
     fn status(&self) -> LinkStatus {
         self.status
             .read()
-            .unwrap_or_else(|e| {
+            .unwrap_or_else(|err| {
                 tracing::error!(name = %self.name, "ORTEC lifecycle status lock poisoned, recovering");
-                e.into_inner()
+                err.into_inner()
             })
             .clone()
     }
@@ -316,18 +330,75 @@ impl DeviceLink for OrtecLifecycleLink {
 
 /// Returns the current Unix epoch timestamp in seconds (`0.0` if the clock precedes `UNIX_EPOCH`).
 #[must_use]
-pub fn unix_timestamp_secs() -> f64 {
+pub(crate) fn unix_timestamp_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
 }
 
+/// Returns the current Unix epoch timestamp in whole seconds (`0` if the clock precedes `UNIX_EPOCH`).
+#[must_use]
+pub(crate) fn unix_timestamp_u64() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Converts an `i64` to `f64` without lossy `as` casts by splitting into 32-bit chunks.
+#[must_use]
+pub(crate) fn i64_to_f64(value: i64) -> f64 {
+    const TWO_POW_32: i64 = 0x1_0000_0000;
+    let high = i32::try_from(value.div_euclid(TWO_POW_32)).unwrap_or(0_i32);
+    let low = u32::try_from(value.rem_euclid(TWO_POW_32)).unwrap_or(0_u32);
+    f64::mul_add(f64::from(high), 4_294_967_296.0_f64, f64::from(low))
+}
+
+/// Rounds a finite non-negative `f64` to `u32`, returning `None` if negative, non-finite, or out of range.
+#[must_use]
+pub(crate) fn rounded_f64_to_u32(value: f64) -> Option<u32> {
+    if !value.is_finite() || value < 0.0_f64 {
+        return None;
+    }
+    let rounded = value.round();
+    if rounded == 0.0_f64 {
+        return Some(0);
+    }
+    format!("{rounded:.0}").parse::<u32>().ok()
+}
+
+/// Rounds a finite non-negative `f64` to `u16`, returning `None` if negative, non-finite, or out of range.
+#[must_use]
+pub(crate) fn rounded_f64_to_u16(value: f64) -> Option<u16> {
+    rounded_f64_to_u32(value).and_then(|val| u16::try_from(val).ok())
+}
+
+/// Rounds a finite `f64` to `i16`, returning `None` if non-finite or out of range.
+#[must_use]
+pub(crate) fn rounded_f64_to_i16(value: f64) -> Option<i16> {
+    if !value.is_finite() {
+        return None;
+    }
+    let rounded = value.round();
+    if rounded == 0.0_f64 {
+        return Some(0);
+    }
+    if rounded < 0.0_f64 {
+        let magnitude = rounded_f64_to_u32(-rounded).and_then(|val| i32::try_from(val).ok())?;
+        magnitude
+            .checked_neg()
+            .and_then(|val| i16::try_from(val).ok())
+    } else {
+        rounded_f64_to_u32(rounded).and_then(|val| i16::try_from(val).ok())
+    }
+}
+
 /// Filters out Android USB device node paths (e.g. `"/dev/bus/usb/001/002"`) and empty strings
 /// so only genuine hardware USB serial numbers are passed to transport constructors and device names.
 #[must_use]
-pub fn usb_hardware_serial(serial: Option<&str>) -> Option<&str> {
-    serial.filter(|s| !s.is_empty() && !s.starts_with("/dev/"))
+pub(crate) fn usb_hardware_serial(serial: Option<&str>) -> Option<&str> {
+    serial.filter(|serial_str| !serial_str.is_empty() && !serial_str.starts_with("/dev/"))
 }
 
 /// Resolves the directory containing ORTEC `digiBase.rbf` / `digiBaseRH.rbf` FPGA bitstreams.
@@ -338,7 +409,7 @@ pub fn usb_hardware_serial(serial: Option<&str>) -> Option<&str> {
 ///    non-empty, and referencing an existing directory.
 /// 3. `None` otherwise.
 #[must_use]
-pub fn resolve_digibase_rbf_dir(explicit: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_digibase_rbf_dir(explicit: Option<&Path>) -> Option<PathBuf> {
     resolve_digibase_rbf_dir_with_env(explicit, std::env::var_os(ORTEC_RBF_DIR_ENV))
 }
 
@@ -368,22 +439,27 @@ fn resolve_digibase_rbf_dir_with_env(
 fn map_io_error(err: &std::io::Error) -> DeviceError {
     use std::io::ErrorKind;
 
-    match err.kind() {
-        ErrorKind::TimedOut => DeviceError::Link(LinkError::Timeout(DEFAULT_OP_TIMEOUT)),
-        ErrorKind::PermissionDenied => {
-            DeviceError::Link(LinkError::PermissionDenied(err.to_string()))
-        }
-        ErrorKind::NotFound => DeviceError::Link(LinkError::NotFound(err.to_string())),
-        ErrorKind::Interrupted | ErrorKind::WouldBlock => {
-            DeviceError::Link(LinkError::Transient(err.to_string()))
-        }
+    let kind = err.kind();
+    if kind == ErrorKind::TimedOut {
+        DeviceError::Link(LinkError::Timeout(DEFAULT_OP_TIMEOUT))
+    } else if kind == ErrorKind::PermissionDenied {
+        DeviceError::Link(LinkError::PermissionDenied(err.to_string()))
+    } else if kind == ErrorKind::NotFound {
+        DeviceError::Link(LinkError::NotFound(err.to_string()))
+    } else if matches!(kind, ErrorKind::Interrupted | ErrorKind::WouldBlock) {
+        DeviceError::Link(LinkError::Transient(err.to_string()))
+    } else if matches!(
+        kind,
         ErrorKind::UnexpectedEof
-        | ErrorKind::BrokenPipe
-        | ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::ConnectionRefused
-        | ErrorKind::NotConnected => DeviceError::Link(LinkError::Disconnected(err.to_string())),
-        _ => DeviceError::Link(LinkError::Transient(err.to_string())),
+            | ErrorKind::BrokenPipe
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::ConnectionRefused
+            | ErrorKind::NotConnected
+    ) {
+        DeviceError::Link(LinkError::Disconnected(err.to_string()))
+    } else {
+        DeviceError::Link(LinkError::Transient(err.to_string()))
     }
 }
 
@@ -414,9 +490,11 @@ fn format_http_error(status: Option<u16>, message: &str) -> String {
 /// Maps a [`digibase::DigiBaseError`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
 /// retry, disconnect, protocol, and hardware semantics.
 #[must_use]
-pub fn map_digibase_error(err: digibase::DigiBaseError) -> DeviceError {
+pub(crate) fn map_digibase_error(err: digibase::DigiBaseError) -> DeviceError {
     match err {
-        digibase::DigiBaseError::Timeout(d) => DeviceError::Link(LinkError::Timeout(d)),
+        digibase::DigiBaseError::Timeout(duration) => {
+            DeviceError::Link(LinkError::Timeout(duration))
+        }
         digibase::DigiBaseError::Io(io_err) => map_io_error(&io_err),
         digibase::DigiBaseError::Usb(msg) => map_transport_message(msg),
         digibase::DigiBaseError::DeviceNotFound(msg) => DeviceError::Link(LinkError::NotFound(msg)),
@@ -449,14 +527,14 @@ pub fn map_digibase_error(err: digibase::DigiBaseError) -> DeviceError {
 /// Maps a [`digidart::DigiDartError`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
 /// retry, disconnect, protocol, and hardware semantics.
 #[must_use]
-pub fn map_digidart_error(err: digidart::DigiDartError) -> DeviceError {
+pub(crate) fn map_digidart_error(err: digidart::DigiDartError) -> DeviceError {
     match err {
         digidart::DigiDartError::Timeout => {
             DeviceError::Link(LinkError::Timeout(DEFAULT_OP_TIMEOUT))
         }
-        digidart::DigiDartError::Cancelled => {
-            DeviceError::Link(LinkError::Disconnected("digiDART operation cancelled".into()))
-        }
+        digidart::DigiDartError::Cancelled => DeviceError::Link(LinkError::Disconnected(
+            "digiDART operation cancelled".into(),
+        )),
         digidart::DigiDartError::Transport(msg) => map_transport_message(msg),
         digidart::DigiDartError::Desync(msg) => {
             DeviceError::Protocol(format!("digiDART protocol desynchronized: {msg}"))
@@ -479,9 +557,11 @@ pub fn map_digidart_error(err: digidart::DigiDartError) -> DeviceError {
 /// Maps a [`detective_x::DetectiveXError`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
 /// retry, disconnect, protocol, and hardware semantics.
 #[must_use]
-pub fn map_detective_x_error(err: detective_x::DetectiveXError) -> DeviceError {
+pub(crate) fn map_detective_x_error(err: detective_x::DetectiveXError) -> DeviceError {
     match err {
-        detective_x::DetectiveXError::Timeout(d) => DeviceError::Link(LinkError::Timeout(d)),
+        detective_x::DetectiveXError::Timeout(duration) => {
+            DeviceError::Link(LinkError::Timeout(duration))
+        }
         detective_x::DetectiveXError::Io(io_err) => map_io_error(&io_err),
         detective_x::DetectiveXError::Usb(msg) => map_transport_message(msg),
         detective_x::DetectiveXError::Http {
@@ -624,11 +704,11 @@ mod tests {
             ReconnectPolicy::constant(Duration::from_millis(1)).with_max_attempts(2),
         )
         .with_reconnect(|_| std::future::ready(Err(LinkError::Disconnected("offline".into()))));
-        let err = exhausted_link
+        let exhausted_err = exhausted_link
             .reconnect(&CancelToken::new())
             .await
             .unwrap_err();
-        assert!(matches!(err, LinkError::Disconnected(_)));
+        assert!(matches!(exhausted_err, LinkError::Disconnected(_)));
         assert_eq!(exhausted_link.status(), LinkStatus::Disconnected);
 
         // Cancellation interrupts backoff sleep promptly.
@@ -654,7 +734,7 @@ mod tests {
     fn unix_timestamp_secs_is_positive_and_finite() {
         let ts = unix_timestamp_secs();
         assert!(ts.is_finite());
-        assert!(ts > 1_000_000_000.0);
+        assert!(ts > 1_000_000_000.0_f64);
     }
 
     #[test]
@@ -731,10 +811,10 @@ mod tests {
     }
 
     #[test]
-    fn map_digibase_error_preserves_runner_classifications() {
+    fn map_digibase_error_preserves_io_link_classifications() {
         assert!(matches!(
             map_digibase_error(digibase::DigiBaseError::Timeout(Duration::from_secs(2))),
-            DeviceError::Link(LinkError::Timeout(d)) if d == Duration::from_secs(2)
+            DeviceError::Link(LinkError::Timeout(duration)) if duration == Duration::from_secs(2)
         ));
         assert!(matches!(
             map_digibase_error(digibase::DigiBaseError::Io(io::Error::new(
@@ -757,6 +837,10 @@ mod tests {
             ))),
             DeviceError::Link(LinkError::Disconnected(_))
         ));
+    }
+
+    #[test]
+    fn map_digibase_error_preserves_usb_link_classifications() {
         assert!(matches!(
             map_digibase_error(digibase::DigiBaseError::Usb(
                 "USB device disconnected".into()
@@ -775,6 +859,10 @@ mod tests {
             map_digibase_error(digibase::DigiBaseError::DeviceNotFound("SN-1".into())),
             DeviceError::Link(LinkError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn map_digibase_error_preserves_protocol_and_fpga_classifications() {
         assert!(matches!(
             map_digibase_error(digibase::DigiBaseError::Protocol("bad crc".into())),
             DeviceError::Protocol(_)
@@ -788,19 +876,24 @@ mod tests {
         ));
 
         let fpga_err = map_digibase_error(digibase::DigiBaseError::FpgaNotConfigured);
-        match fpga_err {
-            DeviceError::Hardware(msg) => {
-                assert!(msg.contains("digiBase.rbf"));
-                assert!(msg.contains("digiBaseRH.rbf"));
-                assert!(msg.contains(ORTEC_RBF_DIR_ENV));
-            }
-            other => panic!("expected Hardware error for FpgaNotConfigured, got {other:?}"),
+        assert!(
+            matches!(fpga_err, DeviceError::Hardware(_)),
+            "expected Hardware error for FpgaNotConfigured, got {fpga_err:?}"
+        );
+        if let DeviceError::Hardware(msg) = fpga_err {
+            assert!(msg.contains("digiBase.rbf"));
+            assert!(msg.contains("digiBaseRH.rbf"));
+            assert!(msg.contains(ORTEC_RBF_DIR_ENV));
         }
 
         assert!(matches!(
             map_digibase_error(digibase::DigiBaseError::FpgaLoadFailed("bad ack".into())),
             DeviceError::Hardware(_)
         ));
+    }
+
+    #[test]
+    fn map_digibase_error_preserves_hardware_and_unsupported_classifications() {
         assert!(matches!(
             map_digibase_error(digibase::DigiBaseError::DeviceBusy),
             DeviceError::Hardware(_)
@@ -822,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn map_digidart_error_preserves_runner_classifications() {
+    fn map_digidart_error_preserves_link_classifications() {
         assert!(matches!(
             map_digidart_error(digidart::DigiDartError::Timeout),
             DeviceError::Link(LinkError::Timeout(_))
@@ -847,6 +940,10 @@ mod tests {
             map_digidart_error(digidart::DigiDartError::DeviceNotFound),
             DeviceError::Link(LinkError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn map_digidart_error_preserves_protocol_and_hardware_classifications() {
         assert!(matches!(
             map_digidart_error(digidart::DigiDartError::Desync("stale frame".into())),
             DeviceError::Protocol(_)
@@ -874,10 +971,10 @@ mod tests {
     }
 
     #[test]
-    fn map_detective_x_error_preserves_runner_classifications() {
+    fn map_detective_x_error_preserves_link_classifications() {
         assert!(matches!(
             map_detective_x_error(detective_x::DetectiveXError::Timeout(Duration::from_secs(5))),
-            DeviceError::Link(LinkError::Timeout(d)) if d == Duration::from_secs(5)
+            DeviceError::Link(LinkError::Timeout(duration)) if duration == Duration::from_secs(5)
         ));
         assert!(matches!(
             map_detective_x_error(detective_x::DetectiveXError::Io(io::Error::new(
@@ -909,16 +1006,20 @@ mod tests {
             DeviceError::Link(LinkError::Transient(_))
         ));
         assert!(matches!(
+            map_detective_x_error(detective_x::DetectiveXError::DeviceNotFound("DX-1".into())),
+            DeviceError::Link(LinkError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn map_detective_x_error_preserves_protocol_and_hardware_classifications() {
+        assert!(matches!(
             map_detective_x_error(detective_x::DetectiveXError::Http {
                 status: Some(400),
                 message: "bad request".into(),
                 retryable: false,
             }),
             DeviceError::Hardware(_)
-        ));
-        assert!(matches!(
-            map_detective_x_error(detective_x::DetectiveXError::DeviceNotFound("DX-1".into())),
-            DeviceError::Link(LinkError::NotFound(_))
         ));
         assert!(matches!(
             map_detective_x_error(detective_x::DetectiveXError::Protocol("bad json".into())),

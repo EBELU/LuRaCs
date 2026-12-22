@@ -26,99 +26,36 @@ const MAX_SSE_LINE_BUF_BYTES: usize = 1024 * 1024;
 const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// FLIR `identiFINDER` R400 protocol driver backed by [`HttpLink`] and a `SignalR` SSE stream.
+#[derive(Debug)]
 pub struct IdentifinderDriver {
-    link: Arc<HttpLink>,
-    stream_client: reqwest::Client,
     device_name: String,
-    sse_idle_timeout: Duration,
-    locked_channels: Arc<AtomicUsize>,
-    latest_times: Arc<Mutex<(f64, f64)>>,
     latest_realtime: Arc<Mutex<WrappedRealTimePackage>>,
-    latest_status: Arc<Mutex<WrappedStatusPackage>>,
     latest_spectrum: Arc<Mutex<Option<WrappedSpectrumPackage>>>,
+    latest_status: Arc<Mutex<WrappedStatusPackage>>,
+    latest_times: Arc<Mutex<(f64, f64)>>,
+    link: Arc<HttpLink>,
+    locked_channels: Arc<AtomicUsize>,
+    sse_idle_timeout: Duration,
+    stream_client: reqwest::Client,
     stream_error: Arc<Mutex<Option<LinkError>>>,
     stream_gen: Arc<AtomicU64>,
     stream_task: Mutex<Option<JoinHandle<()>>>,
 }
 
-fn decode_sse_line_lossy_latin1(raw_line: &[u8]) -> std::borrow::Cow<'_, str> {
-    // Embedded SignalR firmware may emit raw ISO-8859-1 `0xB5` (`µ`) inside JSON strings.
-    std::str::from_utf8(raw_line).map_or_else(
-        |_| std::borrow::Cow::Owned(raw_line.iter().map(|&b| char::from(b)).collect()),
-        std::borrow::Cow::Borrowed,
-    )
-}
-
-fn apply_payload(
-    payload: &SignalRPayload,
-    locked_channels: &AtomicUsize,
-    times_cache: &Mutex<(f64, f64)>,
-    rt_cache: &Mutex<WrappedRealTimePackage>,
-    status_cache: &Mutex<WrappedStatusPackage>,
-    spec_cache: &Mutex<Option<WrappedSpectrumPackage>>,
-) {
-    let now = IdentifinderDriver::current_timestamp();
-
-    {
-        let mut guard = status_cache.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.connection_type = Some(ConnectionType::Network);
-        guard.timestamp = now;
-        drop(guard);
-    }
-
-    let misc = payload.misc.as_ref();
-    if let Some(m) = misc {
-        let mut times_guard = times_cache.lock().unwrap_or_else(PoisonError::into_inner);
-        let has_time_update = m.live_time.is_some() || m.real_time.is_some();
-        if m.live_time.is_some() {
-            times_guard.0 = protocol::parse_seconds(m.live_time.as_ref());
-        }
-        if m.real_time.is_some() {
-            times_guard.1 = protocol::parse_seconds(m.real_time.as_ref());
-        }
-        let (live_time, real_time) = *times_guard;
-        drop(times_guard);
-
-        let mut rt_guard = rt_cache.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(cps) = protocol::parse_count_rate_cps(m.gamma_rate.as_ref()) {
-            rt_guard.cps = cps;
-        }
-        if let Some(dr) = protocol::parse_dose_rate_usv_h(m.dose_rate.as_ref()) {
-            rt_guard.dr = dr;
-        }
-        if has_time_update {
-            rt_guard.dead_time = compute_dead_time_pct(live_time, real_time);
-        }
-        rt_guard.timestamp = now;
-        drop(rt_guard);
-    }
-
-    if let Some(counts) = payload.spectrum.as_ref()
-        && !counts.is_empty()
-        && counts.iter().all(|v| v.is_finite() && *v >= 0.0)
-    {
-        let len = counts.len();
-        let channel_ok = match locked_channels.compare_exchange(
-            0,
-            len,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => true,
-            Err(prev) => prev == len,
-        };
-        if channel_ok {
-            let (live_time, real_time) = *times_cache.lock().unwrap_or_else(PoisonError::into_inner);
-            *spec_cache.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(WrappedSpectrumPackage {
-                    y_axis: Array1::from_vec(counts.clone()),
-                    live_time,
-                    real_time: Some(real_time),
-                    calib_coeff: None,
-                    timestamp: now,
-                });
-        }
-    }
+#[derive(Debug)]
+struct SseStreamContext {
+    client: reqwest::Client,
+    close_token: crate::runner::CancelToken,
+    idle_timeout: Duration,
+    locked_channels: Arc<AtomicUsize>,
+    my_gen: u64,
+    rt_cache: Arc<Mutex<WrappedRealTimePackage>>,
+    spec_cache: Arc<Mutex<Option<WrappedSpectrumPackage>>>,
+    status_cache: Arc<Mutex<WrappedStatusPackage>>,
+    stream_error: Arc<Mutex<Option<LinkError>>>,
+    stream_gen: Arc<AtomicU64>,
+    times_cache: Arc<Mutex<(f64, f64)>>,
+    url: String,
 }
 
 impl IdentifinderDriver {
@@ -163,14 +100,14 @@ impl IdentifinderDriver {
             .get(url)
             .send()
             .await
-            .map_err(Self::map_reqwest_err)?
+            .map_err(|err| Self::map_reqwest_err(&err))?
             .error_for_status()
-            .map_err(Self::map_reqwest_err)?;
+            .map_err(|err| Self::map_reqwest_err(&err))?;
 
         let json = resp
             .json::<serde_json::Value>()
             .await
-            .map_err(Self::map_reqwest_err)?;
+            .map_err(|err| Self::map_reqwest_err(&err))?;
 
         if json.get("success").and_then(serde_json::Value::as_bool) == Some(false) {
             return Err(DeviceError::Hardware(format!(
@@ -180,12 +117,14 @@ impl IdentifinderDriver {
 
         Ok(json)
     }
+
     fn current_timestamp() -> f64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f64()
     }
+
     /// Triggers onboard nuclide identification via `action=Identify`.
     ///
     /// # Errors
@@ -200,7 +139,8 @@ impl IdentifinderDriver {
     pub const fn link(&self) -> &Arc<HttpLink> {
         &self.link
     }
-    fn map_reqwest_err(err: reqwest::Error) -> DeviceError {
+
+    fn map_reqwest_err(err: &reqwest::Error) -> DeviceError {
         if err.is_timeout() {
             DeviceError::Link(LinkError::Timeout(COMMAND_TIMEOUT))
         } else if err.is_connect() {
@@ -223,9 +163,9 @@ impl IdentifinderDriver {
     /// # Errors
     ///
     /// Returns [`DeviceError::Link`] if constructing either HTTP client fails.
-    pub fn new(
-        base_url: impl Into<String>,
-        device_name: impl Into<String>,
+    pub fn new<S1: Into<String>, S2: Into<String>>(
+        base_url: S1,
+        device_name: S2,
     ) -> Result<Self, DeviceError> {
         let base_url = base_url.into();
         let link = Arc::new(HttpLink::new_with_probe(
@@ -235,6 +175,7 @@ impl IdentifinderDriver {
         )?);
         Self::with_link(link, device_name)
     }
+
     /// Saves the current spectrum on the instrument via `action=Save`.
     ///
     /// # Errors
@@ -243,6 +184,7 @@ impl IdentifinderDriver {
     pub async fn save_spectrum(&self) -> Result<serde_json::Value, DeviceError> {
         self.command("Save").await
     }
+
     /// Starts the background SSE/SignalR stream task if not already running cleanly.
     pub fn start_stream(&self) {
         let mut guard = self
@@ -275,125 +217,27 @@ impl IdentifinderDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
 
-        let client = self.stream_client.clone();
-        let url = format!("{}{}", self.link.base_url(), endpoints::SIGNALR);
-        let idle_timeout = self.sse_idle_timeout;
-        let close_token = self.link.close_token().clone();
-        let locked_channels = self.locked_channels.clone();
-        let times_cache = self.latest_times.clone();
-        let rt_cache = self.latest_realtime.clone();
-        let status_cache = self.latest_status.clone();
-        let spec_cache = self.latest_spectrum.clone();
-        let stream_error = self.stream_error.clone();
-        let stream_gen = self.stream_gen.clone();
+        let ctx = SseStreamContext {
+            client: self.stream_client.clone(),
+            close_token: self.link.close_token().clone(),
+            idle_timeout: self.sse_idle_timeout,
+            locked_channels: Arc::clone(&self.locked_channels),
+            my_gen,
+            rt_cache: Arc::clone(&self.latest_realtime),
+            spec_cache: Arc::clone(&self.latest_spectrum),
+            status_cache: Arc::clone(&self.latest_status),
+            stream_error: Arc::clone(&self.stream_error),
+            stream_gen: Arc::clone(&self.stream_gen),
+            times_cache: Arc::clone(&self.latest_times),
+            url: format!("{}{}", self.link.base_url(), endpoints::SIGNALR),
+        };
 
-        let handle = tokio::spawn(async move {
-            let record_error = |err: LinkError| {
-                let mut err_guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
-                if stream_gen.load(Ordering::SeqCst) == my_gen {
-                    tracing::warn!(url = %url, error = %err, "IdentiFINDER SSE stream terminated");
-                    *err_guard = Some(err);
-                }
-                drop(err_guard);
-            };
-
-            let resp = tokio::select! {
-                biased;
-                () = close_token.cancelled() => return,
-                res = client
-                    .get(&url)
-                    .header("Accept", "text/event-stream")
-                    .header("Cache-Control", "no-cache")
-                    .header("Connection", "keep-alive")
-                    .send() => res,
-            };
-
-            let mut resp = match resp {
-                Ok(r) => r,
-                Err(e) => {
-                    record_error(LinkError::Disconnected(format!(
-                        "IdentiFINDER SSE connect failed: {e}"
-                    )));
-                    return;
-                }
-            };
-
-            if let Err(e) = resp.error_for_status_ref() {
-                record_error(LinkError::Disconnected(format!(
-                    "IdentiFINDER SSE HTTP error: {e}"
-                )));
-                return;
-            }
-
-            let mut line_buf: Vec<u8> = Vec::new();
-            loop {
-                let chunk_res = tokio::select! {
-                    biased;
-                    () = close_token.cancelled() => return,
-                    res = tokio::time::timeout(idle_timeout, resp.chunk()) => res,
-                };
-                match chunk_res {
-                    Ok(Ok(Some(chunk))) => {
-                        if line_buf.len().saturating_add(chunk.len()) > MAX_SSE_LINE_BUF_BYTES {
-                            record_error(LinkError::Disconnected(format!(
-                                "IdentiFINDER SSE line buffer exceeded {MAX_SSE_LINE_BUF_BYTES} bytes without newline"
-                            )));
-                            return;
-                        }
-                        line_buf.extend_from_slice(&chunk);
-                        while let Some(newline_pos) = line_buf.iter().position(|&b| b == b'\n') {
-                            let raw_line: Vec<u8> = line_buf.drain(..=newline_pos).collect();
-                            let line = decode_sse_line_lossy_latin1(&raw_line);
-                            for payload in protocol::parse_stream_line(&line) {
-                                apply_payload(
-                                    &payload,
-                                    &locked_channels,
-                                    &times_cache,
-                                    &rt_cache,
-                                    &status_cache,
-                                    &spec_cache,
-                                );
-                            }
-                        }
-                    }
-                    Ok(Ok(None)) => {
-                        if !line_buf.is_empty() {
-                            let line = decode_sse_line_lossy_latin1(&line_buf);
-                            for payload in protocol::parse_stream_line(&line) {
-                                apply_payload(
-                                    &payload,
-                                    &locked_channels,
-                                    &times_cache,
-                                    &rt_cache,
-                                    &status_cache,
-                                    &spec_cache,
-                                );
-                            }
-                        }
-                        record_error(LinkError::Disconnected(
-                            "IdentiFINDER SSE stream ended (EOF)".into(),
-                        ));
-                        return;
-                    }
-                    Ok(Err(e)) => {
-                        record_error(LinkError::Disconnected(format!(
-                            "IdentiFINDER SSE stream read error: {e}"
-                        )));
-                        return;
-                    }
-                    Err(_elapsed) => {
-                        record_error(LinkError::Disconnected(format!(
-                            "IdentiFINDER SSE stream idle timeout after {idle_timeout:?}"
-                        )));
-                        return;
-                    }
-                }
-            }
-        });
+        let handle = tokio::spawn(run_sse_stream(ctx));
 
         *guard = Some(handle);
         drop(guard);
     }
+
     /// Stops and aborts the background SSE/SignalR stream task.
     pub fn stop_stream(&self) {
         self.stream_gen.fetch_add(1, Ordering::SeqCst);
@@ -412,38 +256,38 @@ impl IdentifinderDriver {
     /// # Errors
     ///
     /// Returns [`DeviceError::Link`] if building the long-lived SSE `reqwest::Client` fails.
-    pub fn with_link(
+    pub fn with_link<S: Into<String>>(
         link: Arc<HttpLink>,
-        device_name: impl Into<String>,
+        device_name: S,
     ) -> Result<Self, DeviceError> {
         drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
         let stream_client = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(COMMAND_TIMEOUT)
             .build()
-            .map_err(|e| {
+            .map_err(|err| {
                 DeviceError::Link(LinkError::Fatal(format!(
-                    "failed to build stream HTTP client: {e}"
+                    "failed to build stream HTTP client: {err}"
                 )))
             })?;
 
         Ok(Self {
-            link,
-            stream_client,
             device_name: device_name.into(),
-            sse_idle_timeout: SSE_IDLE_TIMEOUT,
-            locked_channels: Arc::new(AtomicUsize::new(0)),
-            latest_times: Arc::new(Mutex::new((0.0, 0.0))),
             latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
                 cps: 0.0,
                 dr: 0.0,
                 ..Default::default()
             })),
+            latest_spectrum: Arc::new(Mutex::new(None)),
             latest_status: Arc::new(Mutex::new(WrappedStatusPackage {
                 connection_type: Some(ConnectionType::Network),
                 ..Default::default()
             })),
-            latest_spectrum: Arc::new(Mutex::new(None)),
+            latest_times: Arc::new(Mutex::new((0.0, 0.0))),
+            link,
+            locked_channels: Arc::new(AtomicUsize::new(0)),
+            sse_idle_timeout: SSE_IDLE_TIMEOUT,
+            stream_client,
             stream_error: Arc::new(Mutex::new(None)),
             stream_gen: Arc::new(AtomicU64::new(0)),
             stream_task: Mutex::new(None),
@@ -484,7 +328,7 @@ impl DeviceDriver for IdentifinderDriver {
         *self
             .latest_times
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = (0.0, 0.0);
+            .unwrap_or_else(PoisonError::into_inner) = (0.0_f64, 0.0_f64);
         *self
             .latest_realtime
             .lock()
@@ -500,11 +344,10 @@ impl DeviceDriver for IdentifinderDriver {
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
         self.check_stream_health()?;
-        Ok(self
+        Ok(*self
             .latest_realtime
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
+            .unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
@@ -525,7 +368,7 @@ impl DeviceDriver for IdentifinderDriver {
             .unwrap_or_else(|| WrappedSpectrumPackage {
                 y_axis: Array1::zeros(fallback_channels),
                 live_time: 0.0,
-                real_time: Some(0.0),
+                real_time: Some(0.0_f64),
                 calib_coeff: None,
                 timestamp: Self::current_timestamp(),
             }))
@@ -533,11 +376,10 @@ impl DeviceDriver for IdentifinderDriver {
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
         self.check_stream_health()?;
-        Ok(self
+        Ok(*self
             .latest_status
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
+            .unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
@@ -545,7 +387,7 @@ impl DeviceDriver for IdentifinderDriver {
         *self
             .latest_times
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = (0.0, 0.0);
+            .unwrap_or_else(PoisonError::into_inner) = (0.0_f64, 0.0_f64);
         *self
             .latest_spectrum
             .lock()
@@ -570,5 +412,194 @@ impl DeviceDriver for IdentifinderDriver {
 impl Drop for IdentifinderDriver {
     fn drop(&mut self) {
         self.stop_stream();
+    }
+}
+
+fn apply_payload(
+    payload: &SignalRPayload,
+    locked_channels: &AtomicUsize,
+    times_cache: &Mutex<(f64, f64)>,
+    rt_cache: &Mutex<WrappedRealTimePackage>,
+    status_cache: &Mutex<WrappedStatusPackage>,
+    spec_cache: &Mutex<Option<WrappedSpectrumPackage>>,
+) {
+    let now = IdentifinderDriver::current_timestamp();
+
+    {
+        let mut guard = status_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.connection_type = Some(ConnectionType::Network);
+        guard.timestamp = now;
+        drop(guard);
+    }
+
+    let misc = payload.misc.as_ref();
+    if let Some(misc_dto) = misc {
+        let mut times_guard = times_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let has_time_update = misc_dto.live_time.is_some() || misc_dto.real_time.is_some();
+        if misc_dto.live_time.is_some() {
+            times_guard.0 = protocol::parse_seconds(misc_dto.live_time.as_ref());
+        }
+        if misc_dto.real_time.is_some() {
+            times_guard.1 = protocol::parse_seconds(misc_dto.real_time.as_ref());
+        }
+        let (live_time, real_time) = *times_guard;
+        drop(times_guard);
+
+        let mut rt_guard = rt_cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cps) = protocol::parse_count_rate_cps(misc_dto.gamma_rate.as_ref()) {
+            rt_guard.cps = cps;
+        }
+        if let Some(dr) = protocol::parse_dose_rate_usv_h(misc_dto.dose_rate.as_ref()) {
+            rt_guard.dr = dr;
+        }
+        if has_time_update {
+            rt_guard.dead_time = compute_dead_time_pct(live_time, real_time);
+        }
+        rt_guard.timestamp = now;
+        drop(rt_guard);
+    }
+
+    if let Some(counts) = payload.spectrum.as_ref()
+        && !counts.is_empty()
+        && counts.iter().all(|cnt| cnt.is_finite() && *cnt >= 0.0_f64)
+    {
+        let len = counts.len();
+        let channel_ok =
+            match locked_channels.compare_exchange(0, len, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => true,
+                Err(prev) => prev == len,
+            };
+        if channel_ok {
+            let (live_time, real_time) =
+                *times_cache.lock().unwrap_or_else(PoisonError::into_inner);
+            *spec_cache.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(WrappedSpectrumPackage {
+                    y_axis: Array1::from_vec(counts.clone()),
+                    live_time,
+                    real_time: Some(real_time),
+                    calib_coeff: None,
+                    timestamp: now,
+                });
+        }
+    }
+}
+
+fn apply_sse_line(raw_line: &[u8], ctx: &SseStreamContext) {
+    let line = decode_sse_line_lossy_latin1(raw_line);
+    for payload in protocol::parse_stream_line(&line) {
+        apply_payload(
+            &payload,
+            &ctx.locked_channels,
+            &ctx.times_cache,
+            &ctx.rt_cache,
+            &ctx.status_cache,
+            &ctx.spec_cache,
+        );
+    }
+}
+
+fn decode_sse_line_lossy_latin1(raw_line: &[u8]) -> std::borrow::Cow<'_, str> {
+    // Embedded SignalR firmware may emit raw ISO-8859-1 `0xB5` (`µ`) inside JSON strings.
+    std::str::from_utf8(raw_line).map_or_else(
+        |_| std::borrow::Cow::Owned(raw_line.iter().map(|&byte| char::from(byte)).collect()),
+        std::borrow::Cow::Borrowed,
+    )
+}
+
+fn record_stream_error(ctx: &SseStreamContext, err: LinkError) {
+    let mut err_guard = ctx
+        .stream_error
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if ctx.stream_gen.load(Ordering::SeqCst) == ctx.my_gen {
+        tracing::warn!(url = %ctx.url, error = %err, "IdentiFINDER SSE stream terminated");
+        *err_guard = Some(err);
+    }
+    drop(err_guard);
+}
+
+async fn run_sse_stream(ctx: SseStreamContext) {
+    let resp = tokio::select! {
+        biased;
+        () = ctx.close_token.cancelled() => return,
+        res = ctx.client
+            .get(&ctx.url)
+            .header("Accept", "text/event-stream")
+            .header("Cache-Control", "no-cache")
+            .header("Connection", "keep-alive")
+            .send() => res,
+    };
+
+    let mut resp = match resp {
+        Ok(response) => response,
+        Err(err) => {
+            record_stream_error(
+                &ctx,
+                LinkError::Disconnected(format!("IdentiFINDER SSE connect failed: {err}")),
+            );
+            return;
+        }
+    };
+
+    if let Err(err) = resp.error_for_status_ref() {
+        record_stream_error(
+            &ctx,
+            LinkError::Disconnected(format!("IdentiFINDER SSE HTTP error: {err}")),
+        );
+        return;
+    }
+
+    let mut line_buf: Vec<u8> = Vec::new();
+    loop {
+        let chunk_res = tokio::select! {
+            biased;
+            () = ctx.close_token.cancelled() => return,
+            res = tokio::time::timeout(ctx.idle_timeout, resp.chunk()) => res,
+        };
+        match chunk_res {
+            Ok(Ok(Some(chunk))) => {
+                if line_buf.len().saturating_add(chunk.len()) > MAX_SSE_LINE_BUF_BYTES {
+                    record_stream_error(
+                        &ctx,
+                        LinkError::Disconnected(format!(
+                            "IdentiFINDER SSE line buffer exceeded {MAX_SSE_LINE_BUF_BYTES} bytes without newline"
+                        )),
+                    );
+                    return;
+                }
+                line_buf.extend_from_slice(&chunk);
+                while let Some(newline_pos) = line_buf.iter().position(|&byte| byte == b'\n') {
+                    let raw_line: Vec<u8> = line_buf.drain(..=newline_pos).collect();
+                    apply_sse_line(&raw_line, &ctx);
+                }
+            }
+            Ok(Ok(None)) => {
+                if !line_buf.is_empty() {
+                    apply_sse_line(&line_buf, &ctx);
+                }
+                record_stream_error(
+                    &ctx,
+                    LinkError::Disconnected("IdentiFINDER SSE stream ended (EOF)".into()),
+                );
+                return;
+            }
+            Ok(Err(err)) => {
+                record_stream_error(
+                    &ctx,
+                    LinkError::Disconnected(format!("IdentiFINDER SSE stream read error: {err}")),
+                );
+                return;
+            }
+            Err(_elapsed) => {
+                record_stream_error(
+                    &ctx,
+                    LinkError::Disconnected(format!(
+                        "IdentiFINDER SSE stream idle timeout after {:?}",
+                        ctx.idle_timeout
+                    )),
+                );
+                return;
+            }
+        }
     }
 }

@@ -10,7 +10,7 @@ use digidart::Transport as _;
 
 use crate::device_wrapper_base::ConnectionType;
 use crate::devices::ortec_common::{map_digidart_error, usb_hardware_serial};
-use crate::driver::{DeviceDriver, DeviceError};
+use crate::driver::{DeviceDriver as _, DeviceError};
 use crate::link::LinkError;
 
 /// ORTEC USB Vendor ID (`0x0A2D`).
@@ -67,14 +67,14 @@ async fn open_usb_pid(
 ) -> Result<DigiDartDriver, DeviceError> {
     let link_name = serial.map_or_else(
         || format!("USB:{VENDOR_ID:04x}:{product_id:04x}"),
-        |s| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{s}"),
+        |serial_str| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{serial_str}"),
     );
 
-    let (device, close_guard) =
+    let (raw_device, raw_close_guard) =
         crate::link::usb::open_usb_device(VENDOR_ID, product_id, serial, &link_name).await?;
     // Bind `close_guard` before `device` so LIFO drops release `device` first on any early error.
-    let close_guard = close_guard;
-    let device = device;
+    let close_guard = raw_close_guard;
+    let device = raw_device;
 
     let hw_serial = usb_hardware_serial(serial);
     let transport = digidart::UsbTransport::from_device(
@@ -94,7 +94,7 @@ async fn open_usb_pid(
     let effective_serial = hw_serial.or_else(|| transport.transport_serial_number());
     let name = effective_serial.map_or_else(
         || model_label.to_owned(),
-        |s| format!("{model_label}-{s}"),
+        |serial_str| format!("{model_label}-{serial_str}"),
     );
 
     let driver = DigiDartDriver::from_transport(transport, name, link_name, ConnectionType::Usb);
@@ -117,9 +117,10 @@ pub async fn open_serial(port: &str, baud_rate: u32) -> Result<DigiDartDriver, D
     #[cfg(target_os = "android")]
     {
         let _ = (port, baud_rate);
-        Err(DeviceError::NotSupported(
+        std::future::ready(Err(DeviceError::NotSupported(
             "RS-232 serial is not supported on Android",
-        ))
+        )))
+        .await
     }
 
     #[cfg(not(target_os = "android"))]

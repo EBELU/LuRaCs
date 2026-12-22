@@ -144,7 +144,7 @@ impl DetectorsTab {
         if let Some(st) = status.device_state {
             entry.state = Some(st);
         }
-        entry.status = Some(status.clone());
+        entry.status = Some(*status);
     }
 
     /// Renders the sortable connected-detectors table and per-device action menus.

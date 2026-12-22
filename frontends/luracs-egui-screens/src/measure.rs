@@ -431,7 +431,7 @@ impl MeasureScreen {
         if !self.measuring || name != self.selected_detector {
             return;
         }
-        self.buffer_real_time = Some(rt.clone());
+        self.buffer_real_time = Some(*rt);
     }
 
     /// Integrates an incoming detector spectrum packet into the active measurement.
@@ -479,7 +479,7 @@ impl MeasureScreen {
             }
         }
 
-        let rt_buf = self.buffer_real_time.clone();
+        let rt_buf = self.buffer_real_time;
         let meas = self.active_measurement_mut();
         if meas.live_time == 0.0_f64 && meas.start_time.is_none() {
             meas.start_time = Some(datetime::now());

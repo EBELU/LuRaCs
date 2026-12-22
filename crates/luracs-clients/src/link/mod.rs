@@ -20,12 +20,9 @@ use thiserror::Error;
 use crate::runner::CancelToken;
 
 pub use ble::BleLink;
-#[allow(unused_imports)]
 pub use http::{HttpLink, normalize_base_url};
 pub use mock::MockLink;
-#[allow(unused_imports)]
 pub use policy::{BackoffStrategy, ReconnectLimit, ReconnectPolicy};
-#[allow(unused_imports)]
 pub use tcp::TcpLink;
 pub use usb::UsbLink;
 
@@ -85,17 +82,13 @@ pub trait DeviceLink: Send + Sync {
 /// Errors occurring at the transport / link layer.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum LinkError {
-    /// Read or write operation exceeded its deadline.
-    #[error("timeout waiting for response after {0:?}")]
-    Timeout(Duration),
-
-    /// Temporary transport error that may succeed on retry.
-    #[error("transient transport I/O error: {0}")]
-    Transient(String),
-
     /// Underlying connection was closed or dropped by the peer/OS.
     #[error("connection lost / disconnected: {0}")]
     Disconnected(String),
+
+    /// Unrecoverable transport or configuration error.
+    #[error("fatal unrecoverable transport failure: {0}")]
+    Fatal(String),
 
     /// Target device or GATT characteristic could not be located.
     #[error("device not found on bus: {0}")]
@@ -105,9 +98,13 @@ pub enum LinkError {
     #[error("permission denied accessing device: {0}")]
     PermissionDenied(String),
 
-    /// Unrecoverable transport or configuration error.
-    #[error("fatal unrecoverable transport failure: {0}")]
-    Fatal(String),
+    /// Read or write operation exceeded its deadline.
+    #[error("timeout waiting for response after {0:?}")]
+    Timeout(Duration),
+
+    /// Temporary transport error that may succeed on retry.
+    #[error("transient transport I/O error: {0}")]
+    Transient(String),
 }
 
 /// Current lifecycle status of a [`DeviceLink`].
@@ -117,6 +114,10 @@ pub enum LinkStatus {
     Connected,
     /// Establishing the initial connection.
     Connecting,
+    /// Link has been cleanly closed or disconnected.
+    Disconnected,
+    /// Link terminated due to an unrecoverable failure.
+    Failed(String),
     /// Actively attempting reconnection after a link drop.
     Reconnecting {
         /// Zero-based index of the current reconnection attempt.
@@ -124,10 +125,6 @@ pub enum LinkStatus {
         /// Backoff delay before the next attempt.
         next_retry: Duration,
     },
-    /// Link has been cleanly closed or disconnected.
-    Disconnected,
-    /// Link terminated due to an unrecoverable failure.
-    Failed(String),
 }
 
 #[async_trait]
@@ -186,29 +183,9 @@ mod tests {
         sent: Mutex<Vec<Vec<u8>>>,
     }
 
-    #[tokio::test]
-    async fn test_default_transaction_and_link_error_recoverable() {
-        let link = DummyTransactionLink {
-            policy: ReconnectPolicy::never(),
-            sent: Mutex::new(Vec::new()),
-        };
-        let resp = link
-            .transaction(b"ping", Duration::from_millis(10))
-            .await
-            .unwrap();
-        assert_eq!(resp, b"pong");
-        assert_eq!(*link.sent.lock().unwrap(), vec![b"ping".to_vec()]);
-        assert!(LinkError::Timeout(Duration::from_millis(1)).is_recoverable());
-        assert!(LinkError::Transient("x".into()).is_recoverable());
-        assert!(LinkError::Disconnected("x".into()).is_recoverable());
-        assert!(!LinkError::NotFound("x".into()).is_recoverable());
-        assert!(!LinkError::PermissionDenied("x".into()).is_recoverable());
-        assert!(!LinkError::Fatal("x".into()).is_recoverable());
-    }
-
     #[async_trait]
     impl DeviceLink for DummyTransactionLink {
-        fn address_name(&self) -> &str {
+        fn address_name(&self) -> &'static str {
             "dummy"
         }
         async fn close(&self) -> Result<(), LinkError> {
@@ -230,5 +207,25 @@ mod tests {
         fn status(&self) -> LinkStatus {
             LinkStatus::Connected
         }
+    }
+
+    #[tokio::test]
+    async fn default_transaction_and_link_error_recoverable() {
+        let link = DummyTransactionLink {
+            policy: ReconnectPolicy::never(),
+            sent: Mutex::new(Vec::new()),
+        };
+        let resp = link
+            .transaction(b"ping", Duration::from_millis(10))
+            .await
+            .unwrap();
+        assert_eq!(resp, b"pong");
+        assert_eq!(*link.sent.lock().unwrap(), vec![b"ping".to_vec()]);
+        assert!(LinkError::Timeout(Duration::from_millis(1)).is_recoverable());
+        assert!(LinkError::Transient("x".into()).is_recoverable());
+        assert!(LinkError::Disconnected("x".into()).is_recoverable());
+        assert!(!LinkError::NotFound("x".into()).is_recoverable());
+        assert!(!LinkError::PermissionDenied("x".into()).is_recoverable());
+        assert!(!LinkError::Fatal("x".into()).is_recoverable());
     }
 }

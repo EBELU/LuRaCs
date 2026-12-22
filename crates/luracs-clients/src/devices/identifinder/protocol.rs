@@ -1,5 +1,13 @@
 //! FLIR `identiFINDER` R400 HTTP/SignalR DTOs and SSE stream line parser.
 
+/// HTTP endpoint paths for the `identiFINDER` R400 virtual PHA interface.
+pub mod endpoints {
+    /// Command endpoint accepting `?action=<Start|Stop|Clear|Identify|Save>`.
+    pub const API: &str = "/virtualPha/api/";
+    /// Server-Sent Events / `SignalR` telemetry stream endpoint.
+    pub const SIGNALR: &str = "/virtualPha/signalR";
+}
+
 use serde::Deserialize;
 
 /// Default MCA channel count for the `identiFINDER` R400.
@@ -11,21 +19,21 @@ pub struct MiscDto {
     /// Current acquisition mode string (e.g. `"Finder"`, `"Ident"`).
     #[serde(rename = "AcquisitionMode")]
     pub acquisition_mode: Option<String>,
-    /// Optional instrument location label.
-    #[serde(rename = "Location")]
-    pub location: Option<String>,
-    /// Live acquisition time as a JSON number or unit-suffixed string (e.g. `"54.0 s"`).
-    #[serde(rename = "LiveTime")]
-    pub live_time: Option<serde_json::Value>,
-    /// Real acquisition time as a JSON number or unit-suffixed string.
-    #[serde(rename = "RealTime")]
-    pub real_time: Option<serde_json::Value>,
     /// Dose rate as a JSON number or unit-suffixed string (e.g. `"0.12 µSv/h"`).
     #[serde(rename = "DoseRate")]
     pub dose_rate: Option<serde_json::Value>,
     /// Gamma count rate as a JSON number or unit-suffixed string (e.g. `"1.5 kcps"`).
     #[serde(rename = "GammaRate")]
     pub gamma_rate: Option<serde_json::Value>,
+    /// Live acquisition time as a JSON number or unit-suffixed string (e.g. `"54.0 s"`).
+    #[serde(rename = "LiveTime")]
+    pub live_time: Option<serde_json::Value>,
+    /// Optional instrument location label.
+    #[serde(rename = "Location")]
+    pub location: Option<String>,
+    /// Real acquisition time as a JSON number or unit-suffixed string.
+    #[serde(rename = "RealTime")]
+    pub real_time: Option<serde_json::Value>,
 }
 
 /// `SignalR` message envelope containing zero or more [`SignalRPayload`] entries.
@@ -39,45 +47,48 @@ pub struct SignalRMessage {
 /// Single telemetry/spectrum payload inside a [`SignalRMessage`].
 #[derive(Debug, Deserialize)]
 pub struct SignalRPayload {
-    /// Whether the instrument marked this payload as valid.
-    #[serde(default)]
-    pub success: bool,
-    /// Whether spectrum acquisition is currently running.
-    #[serde(default)]
-    pub running: bool,
     /// Optional real-time and timing metadata.
     #[serde(rename = "Misc")]
     pub misc: Option<MiscDto>,
+    /// Whether spectrum acquisition is currently running.
+    #[serde(default)]
+    pub running: bool,
     /// Optional 1024-channel gamma spectrum counts.
     #[serde(rename = "Spectrum")]
     pub spectrum: Option<Vec<f64>>,
+    /// Whether the instrument marked this payload as valid.
+    #[serde(default)]
+    pub success: bool,
 }
 
 /// Extract a leading floating-point value (including scientific notation) and the trimmed unit suffix.
 fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
-    let s = raw.trim();
-    if s.is_empty() {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return None;
     }
 
-    let bytes = s.as_bytes();
-    let mut i = 0;
+    let bytes = trimmed.as_bytes();
+    let mut idx = 0_usize;
 
-    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
-        i += 1;
+    if bytes
+        .get(idx)
+        .is_some_and(|byte| matches!(byte, b'+' | b'-'))
+    {
+        idx = idx.saturating_add(1);
     }
 
     let mut saw_digit = false;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
+    while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
         saw_digit = true;
-        i += 1;
+        idx = idx.saturating_add(1);
     }
 
-    if i < bytes.len() && bytes[i] == b'.' {
-        i += 1;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
+    if bytes.get(idx).copied() == Some(b'.') {
+        idx = idx.saturating_add(1);
+        while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
             saw_digit = true;
-            i += 1;
+            idx = idx.saturating_add(1);
         }
     }
 
@@ -86,26 +97,32 @@ fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
     }
 
     // Optional exponent (`e`/`E` followed by optional sign and at least one digit).
-    if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-        let mut exp_i = i + 1;
-        if exp_i < bytes.len() && matches!(bytes[exp_i], b'+' | b'-') {
-            exp_i += 1;
+    if bytes
+        .get(idx)
+        .is_some_and(|byte| matches!(byte, b'e' | b'E'))
+    {
+        let mut exp_idx = idx.saturating_add(1);
+        if bytes
+            .get(exp_idx)
+            .is_some_and(|byte| matches!(byte, b'+' | b'-'))
+        {
+            exp_idx = exp_idx.saturating_add(1);
         }
-        let exp_digits_start = exp_i;
-        while exp_i < bytes.len() && bytes[exp_i].is_ascii_digit() {
-            exp_i += 1;
+        let exp_digits_start = exp_idx;
+        while bytes.get(exp_idx).is_some_and(u8::is_ascii_digit) {
+            exp_idx = exp_idx.saturating_add(1);
         }
-        if exp_i > exp_digits_start {
-            i = exp_i;
+        if exp_idx > exp_digits_start {
+            idx = exp_idx;
         }
     }
 
-    let val: f64 = s[..i].parse().ok()?;
+    let (num_str, unit_raw) = trimmed.split_at_checked(idx)?;
+    let val: f64 = num_str.parse().ok()?;
     if !val.is_finite() {
         return None;
     }
-    let unit = s[i..].trim();
-    Some((val, unit))
+    Some((val, unit_raw.trim()))
 }
 
 /// Parses an optional dose-rate field into `µSv/h`, supporting `Sv/h`, `rem/h`, `Gy/h`, and `R/h`.
@@ -116,16 +133,16 @@ fn extract_float_and_unit(raw: &str) -> Option<(f64, &str)> {
 pub fn parse_dose_rate_usv_h(val: Option<&serde_json::Value>) -> Option<f64> {
     match val {
         None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::Number(n)) => Some(
-            n.as_f64()
-                .filter(|v| v.is_finite() && *v >= 0.0)
+        Some(serde_json::Value::Number(num)) => Some(
+            num.as_f64()
+                .filter(|rate| rate.is_finite() && *rate >= 0.0_f64)
                 .unwrap_or(f64::NAN),
         ),
-        Some(serde_json::Value::String(s)) => {
-            let Some((num, unit)) = extract_float_and_unit(s) else {
+        Some(serde_json::Value::String(text)) => {
+            let Some((num, unit)) = extract_float_and_unit(text) else {
                 return Some(f64::NAN);
             };
-            if num < 0.0 {
+            if num < 0.0_f64 {
                 return Some(f64::NAN);
             }
             if unit.is_empty() {
@@ -163,13 +180,12 @@ pub fn parse_dose_rate_usv_h(val: Option<&serde_json::Value>) -> Option<f64> {
 #[must_use]
 pub fn parse_count_rate_cps(val: Option<&serde_json::Value>) -> Option<f64> {
     match val {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::Number(n)) => {
-            n.as_f64().filter(|v| v.is_finite() && *v >= 0.0)
-        }
-        Some(serde_json::Value::String(s)) => {
-            let (num, unit) = extract_float_and_unit(s)?;
-            if num < 0.0 {
+        Some(serde_json::Value::Number(num)) => num
+            .as_f64()
+            .filter(|rate| rate.is_finite() && *rate >= 0.0_f64),
+        Some(serde_json::Value::String(text)) => {
+            let (num, unit) = extract_float_and_unit(text)?;
+            if num < 0.0_f64 {
                 return None;
             }
             let cleaned = unit.trim().replace(['Â', ' '], "");
@@ -191,7 +207,7 @@ pub fn parse_count_rate_cps(val: Option<&serde_json::Value>) -> Option<f64> {
             let result = num * factor;
             result.is_finite().then_some(result)
         }
-        Some(_) => None,
+        None | Some(_) => None,
     }
 }
 
@@ -203,7 +219,7 @@ pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
         return cps;
     }
     parse_dose_rate_usv_h(val)
-        .filter(|v| v.is_finite())
+        .filter(|rate| rate.is_finite())
         .unwrap_or(0.0)
 }
 
@@ -211,14 +227,14 @@ pub fn parse_leading_number(val: Option<&serde_json::Value>) -> f64 {
 #[must_use]
 pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
     match val {
-        None | Some(serde_json::Value::Null) => 0.0,
-        Some(serde_json::Value::Number(n)) => n.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0),
-        Some(serde_json::Value::String(s)) => {
-            let Some((num, unit)) = extract_float_and_unit(s) else {
+        Some(serde_json::Value::Number(num)) => {
+            num.as_f64().filter(|secs| secs.is_finite()).unwrap_or(0.0)
+        }
+        Some(serde_json::Value::String(text)) => {
+            let Some((num, unit)) = extract_float_and_unit(text) else {
                 return 0.0;
             };
             let factor = match unit.to_ascii_lowercase().as_str() {
-                "" | "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
                 "ms" | "msec" | "msecs" | "millisecond" | "milliseconds" => 1e-3,
                 "min" | "mins" | "minute" | "minutes" | "m" => 60.0,
                 "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
@@ -227,7 +243,7 @@ pub fn parse_seconds(val: Option<&serde_json::Value>) -> f64 {
             let result = num * factor;
             if result.is_finite() { result } else { 0.0 }
         }
-        Some(_) => 0.0,
+        None | Some(_) => 0.0,
     }
 }
 
@@ -254,14 +270,6 @@ pub fn parse_stream_line(line: &str) -> Vec<SignalRPayload> {
     msg.messages
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| p.success)
+        .filter(|payload| payload.success)
         .collect()
-}
-
-/// HTTP endpoint paths for the `identiFINDER` R400 virtual PHA interface.
-pub mod endpoints {
-    /// Command endpoint accepting `?action=<Start|Stop|Clear|Identify|Save>`.
-    pub const API: &str = "/virtualPha/api/";
-    /// Server-Sent Events / `SignalR` telemetry stream endpoint.
-    pub const SIGNALR: &str = "/virtualPha/signalR";
 }

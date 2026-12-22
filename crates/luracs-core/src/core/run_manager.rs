@@ -344,7 +344,7 @@ impl RunManager {
         self.shared
             .lock_devices()
             .get(name)
-            .and_then(|entry| entry.latest_status.clone())
+            .and_then(|entry| entry.latest_status)
     }
 
     /// Closes any active standalone GPS transport and emits `GpsConnection(false)`.
@@ -779,7 +779,7 @@ impl RunManager {
                 if let Some(st) = data.device_state {
                     entry.latest_state = Some(st);
                 }
-                entry.latest_status = Some(data.clone());
+                entry.latest_status = Some(data);
                 true
             } else {
                 false

@@ -1,6 +1,7 @@
 //! Async unit tests for [`DigiBaseDriver`] across USB (`digiBASE` & `digiBASE-RH`)
 //! and Ethernet (`digiBASE-E`) mock transports.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use digibase::{
@@ -9,12 +10,34 @@ use digibase::{
 
 use super::{
     DEFAULT_ETHERNET_PORT, DigiBaseDriver, PRODUCT_ID_RH, PRODUCT_ID_STD, VENDOR_ID,
-    parse_ethernet_target,
+    discover_ethernet, parse_ethernet_target,
 };
 use crate::device_wrapper_base::{ConnectionType, SettingValue};
 use crate::devices::ortec_common::ORTEC_RBF_DIR_ENV;
-use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
+use crate::driver::{DeviceDriver as _, DeviceError};
+use crate::link::{DeviceLink as _, LinkError, LinkStatus, ReconnectPolicy};
+
+fn assert_float_setting(
+    settings: &HashMap<String, SettingValue>,
+    key: &str,
+    expected: f64,
+    tol: f64,
+) {
+    let val = match settings.get(key) {
+        Some(SettingValue::Float(num)) => *num,
+        other => {
+            assert!(
+                matches!(other, Some(SettingValue::Float(_))),
+                "unexpected {key}: {other:?}"
+            );
+            return;
+        }
+    };
+    assert!(
+        (val - expected).abs() < tol,
+        "expected {key} ~= {expected}, got {val}"
+    );
+}
 
 #[test]
 fn exported_usb_and_ethernet_constants_match_ortec_spec() {
@@ -22,6 +45,9 @@ fn exported_usb_and_ethernet_constants_match_ortec_spec() {
     assert_eq!(PRODUCT_ID_STD, 0x000F);
     assert_eq!(PRODUCT_ID_RH, 0x001F);
     assert_eq!(DEFAULT_ETHERNET_PORT, 41_598);
+
+    let discover_fn = discover_ethernet;
+    assert_eq!(size_of_val(&discover_fn), 0);
 
     assert_eq!(
         parse_ethernet_target("192.168.1.50").unwrap(),
@@ -40,7 +66,7 @@ fn exported_usb_and_ethernet_constants_match_ortec_spec() {
         parse_ethernet_target("[2001:db8::1]:42000").unwrap(),
         "[2001:db8::1]:42000"
     );
-    assert!(parse_ethernet_target("   ").is_err());
+    drop(parse_ethernet_target("   ").unwrap_err());
 }
 
 #[tokio::test]
@@ -70,13 +96,13 @@ async fn usb_standard_and_rh_non_destructive_attach_preserves_running_spectrum()
 
         let spec = driver.read_spectrum().await.unwrap();
         assert_eq!(spec.y_axis.len(), 1024);
-        assert!((spec.y_axis[100] - 420.0).abs() < f64::EPSILON);
-        assert!((spec.y_axis[200] - 880.0).abs() < f64::EPSILON);
+        assert!((spec.y_axis.get(100).copied().unwrap() - 420.0_f64).abs() < f64::EPSILON);
+        assert!((spec.y_axis.get(200).copied().unwrap() - 880.0_f64).abs() < f64::EPSILON);
 
         // Explicit reset clears the spectrum.
         driver.reset_spectrum().await.unwrap();
         let cleared = driver.read_spectrum().await.unwrap();
-        assert!((cleared.y_axis[100] - 0.0).abs() < f64::EPSILON);
+        assert!((cleared.y_axis.get(100).copied().unwrap() - 0.0_f64).abs() < f64::EPSILON);
     }
 }
 
@@ -95,75 +121,34 @@ async fn usb_idle_attach_starts_acquisition_and_roundtrips_hv_amp_settings() {
     // Idle device starts acquisition without wiping pre-existing channel counts.
     driver.on_reconnect().await.unwrap();
     let spec = driver.read_spectrum().await.unwrap();
-    assert!((spec.y_axis[10] - 50.0).abs() < f64::EPSILON);
+    assert!((spec.y_axis.get(10).copied().unwrap() - 50.0_f64).abs() < f64::EPSILON);
 
     // Stop so preset updates are accepted (hardware rejects preset changes while running).
     driver.stop_acquisition().await.unwrap();
 
     // Round-trip HV, amp, shaping, stabilizer, gate, and presets.
-    driver
-        .apply_setting("hv_volts", SettingValue::Float(750.0))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("hv_enabled", SettingValue::Bool(true))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("fine_gain", SettingValue::Float(0.85))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("lld", SettingValue::Int(24))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("uld", SettingValue::Int(980))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("ext_gate_mode", SettingValue::Choice("Coincidence".into()))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("pulse_width_us", SettingValue::Float(1.5))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("zero_offset", SettingValue::Int(-120))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("pur_enabled", SettingValue::Bool(true))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("gain_stabilizer", SettingValue::Bool(true))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("zero_stabilizer", SettingValue::Bool(true))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("live_preset", SettingValue::Float(15.0))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("real_preset", SettingValue::Float(30.0))
-        .await
-        .unwrap();
+    for (id, value) in [
+        ("hv_volts", SettingValue::Float(750.0)),
+        ("hv_enabled", SettingValue::Bool(true)),
+        ("fine_gain", SettingValue::Float(0.85)),
+        ("lld", SettingValue::Int(24)),
+        ("uld", SettingValue::Int(980)),
+        ("ext_gate_mode", SettingValue::Choice("Coincidence".into())),
+        ("pulse_width_us", SettingValue::Float(1.5)),
+        ("zero_offset", SettingValue::Int(-120)),
+        ("pur_enabled", SettingValue::Bool(true)),
+        ("gain_stabilizer", SettingValue::Bool(true)),
+        ("zero_stabilizer", SettingValue::Bool(true)),
+        ("live_preset", SettingValue::Float(15.0)),
+        ("real_preset", SettingValue::Float(30.0)),
+    ] {
+        driver.apply_setting(id, value).await.unwrap();
+    }
 
     let settings = driver.read_settings().await.unwrap();
     assert_eq!(settings.get("hv_enabled"), Some(&SettingValue::Bool(true)));
-    match settings.get("hv_volts") {
-        Some(SettingValue::Float(v)) => assert!((*v - 750.0).abs() < 2.0),
-        other => panic!("unexpected hv_volts: {other:?}"),
-    }
-    match settings.get("fine_gain") {
-        Some(SettingValue::Float(g)) => assert!((*g - 0.85).abs() < 0.01),
-        other => panic!("unexpected fine_gain: {other:?}"),
-    }
+    assert_float_setting(&settings, "hv_volts", 750.0_f64, 2.0_f64);
+    assert_float_setting(&settings, "fine_gain", 0.85_f64, 0.01_f64);
     assert_eq!(settings.get("lld"), Some(&SettingValue::Int(24)));
     assert_eq!(settings.get("uld"), Some(&SettingValue::Int(980)));
     assert_eq!(
@@ -191,9 +176,9 @@ async fn usb_idle_attach_starts_acquisition_and_roundtrips_hv_amp_settings() {
 
     let st = driver.read_status().await.unwrap();
     assert_eq!(st.connection_type, Some(ConnectionType::Usb));
-    assert!((st.desired_voltage - 750.0).abs() < 2.0);
-    assert!((st.lower_level_discriminator - 24.0).abs() < f64::EPSILON);
-    assert!((st.upper_level_discriminator - 980.0).abs() < f64::EPSILON);
+    assert!((st.desired_voltage - 750.0_f64).abs() < 2.0_f64);
+    assert!((st.lower_level_discriminator - 24.0_f64).abs() < f64::EPSILON);
+    assert!((st.upper_level_discriminator - 980.0_f64).abs() < f64::EPSILON);
     assert!(st.temperature.is_nan());
 
     let rt = driver.read_realtime().await.unwrap();
@@ -213,12 +198,13 @@ async fn usb_unconfigured_fpga_maps_to_actionable_hardware_error() {
     );
 
     let err = driver.on_reconnect().await.unwrap_err();
-    match err {
-        DeviceError::Hardware(msg) => {
-            assert!(msg.contains("digiBase.rbf"));
-            assert!(msg.contains(ORTEC_RBF_DIR_ENV));
-        }
-        other => panic!("expected actionable Hardware error, got {other:?}"),
+    assert!(
+        matches!(err, DeviceError::Hardware(_)),
+        "expected actionable Hardware error, got {err:?}"
+    );
+    if let DeviceError::Hardware(msg) = err {
+        assert!(msg.contains("digiBase.rbf"));
+        assert!(msg.contains(ORTEC_RBF_DIR_ENV));
     }
 }
 
@@ -244,15 +230,15 @@ async fn ethernet_digibase_e_supports_crm_temp_shaping_conversion_gain_and_close
 
     // Realtime uses hardware CRM + dead-time computation from 10 ms ticks.
     let rt = driver.read_realtime().await.unwrap();
-    assert!((rt.cps - 4321.0).abs() < f64::EPSILON);
-    assert!((rt.dead_time - 10.0).abs() < 1e-6);
+    assert!((rt.cps - 4321.0_f64).abs() < f64::EPSILON);
+    assert!((rt.dead_time - 10.0_f64).abs() < 1e-6_f64);
 
     // Spectrum preserves counts and durations.
     let spec = driver.read_spectrum().await.unwrap();
     assert_eq!(spec.y_axis.len(), 2048);
-    assert!((spec.y_axis[50] - 1234.0).abs() < f64::EPSILON);
-    assert!((spec.live_time - 9.0).abs() < 1e-6);
-    assert!((spec.real_time.unwrap() - 10.0).abs() < 1e-6);
+    assert!((spec.y_axis.get(50).copied().unwrap() - 1234.0_f64).abs() < f64::EPSILON);
+    assert!((spec.live_time - 9.0_f64).abs() < 1e-6_f64);
+    assert!((spec.real_time.unwrap() - 10.0_f64).abs() < 1e-6_f64);
 
     // Stop to change conversion gain and presets.
     driver.stop_acquisition().await.unwrap();
@@ -262,40 +248,23 @@ async fn ethernet_digibase_e_supports_crm_temp_shaping_conversion_gain_and_close
         .unwrap();
     assert_eq!(driver.info().channels, 1024);
 
-    driver
-        .apply_setting("shaping_risetime_us", SettingValue::Float(1.20))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("shaping_flattop_us", SettingValue::Float(0.80))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("ext_gate_mode", SettingValue::Choice("Coincidence".into()))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("pur_enabled", SettingValue::Bool(true))
-        .await
-        .unwrap();
-    driver
-        .apply_setting("live_preset", SettingValue::Float(60.0))
-        .await
-        .unwrap();
+    for (id, value) in [
+        ("shaping_risetime_us", SettingValue::Float(1.20)),
+        ("shaping_flattop_us", SettingValue::Float(0.80)),
+        ("ext_gate_mode", SettingValue::Choice("Coincidence".into())),
+        ("pur_enabled", SettingValue::Bool(true)),
+        ("live_preset", SettingValue::Float(60.0)),
+    ] {
+        driver.apply_setting(id, value).await.unwrap();
+    }
 
     let settings = driver.read_settings().await.unwrap();
     assert_eq!(
         settings.get("conversion_gain"),
         Some(&SettingValue::Choice("1024".into()))
     );
-    match settings.get("shaping_risetime_us") {
-        Some(SettingValue::Float(v)) => assert!((*v - 1.20).abs() < 0.05),
-        other => panic!("unexpected shaping_risetime_us: {other:?}"),
-    }
-    match settings.get("shaping_flattop_us") {
-        Some(SettingValue::Float(v)) => assert!((*v - 0.80).abs() < 0.05),
-        other => panic!("unexpected shaping_flattop_us: {other:?}"),
-    }
+    assert_float_setting(&settings, "shaping_risetime_us", 1.20_f64, 0.05_f64);
+    assert_float_setting(&settings, "shaping_flattop_us", 0.80_f64, 0.05_f64);
     assert_eq!(
         settings.get("ext_gate_mode"),
         Some(&SettingValue::Choice("Coincidence".into()))

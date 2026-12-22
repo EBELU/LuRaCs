@@ -43,302 +43,46 @@ const MAX_RX_BUFFER_BYTES: usize = 4096;
 const TRIM_RX_BUFFER_TO: usize = 2048;
 
 struct CachedCalib {
+    coeffs: Vec<f64>,
     range: EnergyRange,
     th_rounded: u16,
-    coeffs: Vec<f64>,
 }
 
 /// `RaySID` BLE gamma spectrometer driver.
 pub struct RaysidDriver {
-    link: Arc<dyn DeviceLink>,
-    device_name: String,
-    active_tab: Arc<AtomicU8>,
     acquiring: Arc<AtomicBool>,
-    settings: Arc<Mutex<DecodedSettings>>,
-    settings_synced: Arc<AtomicBool>,
-    settings_notify: Arc<Notify>,
-    post_apply_skip_query: AtomicBool,
-    suppress_rx_settings_until: Arc<Mutex<Option<Instant>>>,
-    tx_lock: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    active_tab: Arc<AtomicU8>,
+    cached_calib: Mutex<Option<CachedCalib>>,
+    channel_th_avg_rounded: Arc<AtomicU16>,
+    device_name: String,
     latest_realtime: Arc<Mutex<WrappedRealTimePackage>>,
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
+    link: Arc<dyn DeviceLink>,
+    ping_task: Mutex<Option<JoinHandle<()>>>,
+    post_apply_skip_query: AtomicBool,
+    rx_task: Mutex<Option<JoinHandle<()>>>,
+    settings: Arc<Mutex<DecodedSettings>>,
+    settings_notify: Arc<Notify>,
+    settings_synced: Arc<AtomicBool>,
     spectrum_acc: Arc<Mutex<SpectrumAccumulator>>,
     spectrum_synced: Arc<AtomicBool>,
-    channel_th_avg_rounded: Arc<AtomicU16>,
-    cached_calib: Mutex<Option<CachedCalib>>,
     stream_error: Arc<Mutex<Option<LinkError>>>,
+    suppress_rx_settings_until: Arc<Mutex<Option<Instant>>>,
+    tx_lock: Arc<tokio::sync::Mutex<Option<Instant>>>,
     worker_gen: Arc<AtomicU64>,
-    rx_task: Mutex<Option<JoinHandle<()>>>,
-    ping_task: Mutex<Option<JoinHandle<()>>>,
 }
 
-struct RxDispatchContext<'a> {
+struct RxDispatchContext<'ctx> {
     acquiring: bool,
-    rt_cache: &'a Mutex<WrappedRealTimePackage>,
-    status_cache: &'a Mutex<WrappedStatusPackage>,
-    spec_acc: &'a Mutex<SpectrumAccumulator>,
-    spectrum_synced: &'a AtomicBool,
-    channel_th_avg_rounded: &'a AtomicU16,
-    settings_cache: &'a Mutex<DecodedSettings>,
-    settings_synced: &'a AtomicBool,
-    settings_notify: &'a Notify,
-    suppress_rx_settings_until: &'a Mutex<Option<Instant>>,
-}
-
-/// Extracts and dispatches all complete, checksum-verified `[len][type][...][chk3]` packets in `buf`.
-pub fn process_rx_buffer(
-    buf: &mut Vec<u8>,
-    rt_cache: &Mutex<WrappedRealTimePackage>,
-    status_cache: &Mutex<WrappedStatusPackage>,
-    spec_acc: &Mutex<SpectrumAccumulator>,
-) {
-    let settings_cache = Mutex::new(DecodedSettings::default());
-    let settings_synced = AtomicBool::new(false);
-    let spectrum_synced = AtomicBool::new(false);
-    let channel_th_avg_rounded = AtomicU16::new(DEFAULT_CHANNEL_TH_AVG as u16);
-    let settings_notify = Notify::new();
-    let suppress_until = Mutex::new(None);
-    let mut delimiter_hits = 0u8;
-    let ctx = RxDispatchContext {
-        acquiring: true,
-        rt_cache,
-        status_cache,
-        spec_acc,
-        spectrum_synced: &spectrum_synced,
-        channel_th_avg_rounded: &channel_th_avg_rounded,
-        settings_cache: &settings_cache,
-        settings_synced: &settings_synced,
-        settings_notify: &settings_notify,
-        suppress_rx_settings_until: &suppress_until,
-    };
-    process_rx_buffer_filtered(buf, &mut delimiter_hits, &ctx);
-}
-
-fn process_rx_buffer_filtered(
-    buf: &mut Vec<u8>,
-    delimiter_hits: &mut u8,
-    ctx: &RxDispatchContext<'_>,
-) {
-    if buf.len() > MAX_RX_BUFFER_BYTES {
-        let drop_count = buf.len() - TRIM_RX_BUFFER_TO;
-        buf.drain(..drop_count);
-    }
-
-    'extract: loop {
-        let mut pos = 0usize;
-        while pos < buf.len() {
-            let pkt_len = if buf[pos] == 0 {
-                256
-            } else {
-                usize::from(buf[pos])
-            };
-
-            if pkt_len >= 4 && pos + pkt_len <= buf.len() {
-                // Once `0x55` packet delimiters are confirmed on this stream, require a non-zero
-                // resync offset (`pos > 0`) to also match the trailing delimiter when available
-                // so mid-packet bytes cannot prematurely match an incomplete large frame.
-                let delimiter_ok = if pos > 0 && *delimiter_hits >= 2 && pos + pkt_len < buf.len() {
-                    buf[pos + pkt_len] == protocol::PACKET_DELIMITER
-                } else {
-                    true
-                };
-
-                let candidate = &buf[pos..pos + pkt_len];
-                if delimiter_ok
-                    && protocol::is_known_rx_packet_type(candidate[1])
-                    && protocol::verify_packet_checksum(candidate)
-                {
-                    let packet = candidate.to_vec();
-                    if pos >= 1 && buf[pos - 1] == protocol::PACKET_DELIMITER {
-                        *delimiter_hits = delimiter_hits.saturating_add(1);
-                    }
-                    let mut drain_end = pos + pkt_len;
-                    if *delimiter_hits >= 2
-                        && drain_end < buf.len()
-                        && buf[drain_end] == protocol::PACKET_DELIMITER
-                    {
-                        drain_end += 1;
-                    }
-                    buf.drain(..drain_end);
-                    dispatch_valid_packet(&packet, ctx);
-                    continue 'extract;
-                }
-            }
-            pos += 1;
-        }
-        break 'extract;
-    }
-}
-
-fn dispatch_valid_packet(packet: &[u8], ctx: &RxDispatchContext<'_>) {
-    let now = RaysidDriver::current_timestamp();
-    match packet[1] {
-        0x01 => {
-            if ctx.acquiring
-                && let Some(meta) = protocol::decode_meta_packet(packet)
-            {
-                ctx.spec_acc
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .update_meta(&meta);
-            }
-        }
-        0x02 => {
-            if let Some(st) = protocol::decode_status_packet(packet) {
-                if st.uart_errors > 0 {
-                    tracing::debug!(
-                        uart_errors = st.uart_errors,
-                        "RaySID reported non-zero internal UART error counter"
-                    );
-                }
-                if let Some(th_avg) = st.channel_th_avg {
-                    ctx.channel_th_avg_rounded
-                        .store(th_avg.round() as u16, Ordering::Relaxed);
-                }
-                *ctx.status_cache
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = WrappedStatusPackage {
-                    battery: Some(st.battery.min(100)),
-                    temperature: st.temperature,
-                    charging: st.charging,
-                    connection_type: Some(ConnectionType::Ble),
-                    timestamp: now,
-                    ..Default::default()
-                };
-            }
-        }
-        0x17 => {
-            if ctx.acquiring
-                && let Some(cps) = protocol::decode_cps_packet(packet)
-                && cps.cps.is_finite()
-                && cps.dose_rate.is_finite()
-                && cps.cps >= 0.0
-                && cps.dose_rate >= 0.0
-            {
-                if cps.overloaded {
-                    tracing::warn!(
-                        cps = cps.cps,
-                        dose_rate_usv_h = cps.dose_rate,
-                        "RaySID radiation detector overload / saturation active"
-                    );
-                }
-                *ctx.rt_cache.lock().unwrap_or_else(PoisonError::into_inner) =
-                    WrappedRealTimePackage {
-                        cps: cps.cps,
-                        dr: cps.dose_rate,
-                        dead_time: if cps.overloaded { 100.0 } else { f64::NAN },
-                        timestamp: now,
-                        ..Default::default()
-                    };
-            }
-        }
-        0x30..=0x32 => {
-            if let Some(chunk) = protocol::decode_spectrum_packet(packet) {
-                // Only `0x30..=0x32` replies satisfy the initial `[0x3E]` full-spectrum request
-                // (`Main.java:3514-3525`); sparse `148..=171` single-channel hits must not suppress `[0x3E]`.
-                ctx.spectrum_synced.store(true, Ordering::Release);
-                if ctx.acquiring {
-                    ctx.spec_acc
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(&chunk);
-                }
-            }
-        }
-        0x64..=0x93 => {
-            if ctx.acquiring
-                && let Some(chunk) = protocol::decode_linear_sync_spectrum_packet(packet)
-            {
-                ctx.spec_acc
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(&chunk);
-            }
-        }
-        0x94..=0xAB => {
-            if ctx.acquiring
-                && let Some(entries) = protocol::decode_sparse_channel_spectrum_packet(packet)
-            {
-                ctx.spec_acc
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert_sparse(&entries);
-            }
-        }
-        0x0A => {
-            let suppressed = ctx
-                .suppress_rx_settings_until
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some_and(|until| Instant::now() < until);
-            if !suppressed && let Some(decoded) = protocol::decode_settings_packet(packet) {
-                *ctx.settings_cache
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = decoded;
-                ctx.settings_synced.store(true, Ordering::Release);
-                ctx.settings_notify.notify_waiters();
-            }
-        }
-        0x18 if packet.len() >= 7 => {
-            // Physical button push notification (`Main.java:3713-3758`)
-            let mut s = ctx
-                .settings_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            match packet[2] {
-                2 => s.ticks_buzzer = packet[3] == 1,
-                3 => {
-                    let on = packet[3] == 1;
-                    s.alarm1_enabled = on;
-                    s.alarm2_enabled = on;
-                }
-                _ => {}
-            }
-        }
-        0x28 if packet.len() >= 6 => {
-            // Auto-reset mode update notification (`BLEservice.java:5814-5819`)
-            ctx.settings_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .spectrum_auto_reset = SpectrumAutoReset::from_wire(packet[2]);
-        }
-        _ => {
-            // Validated telemetry / command ACK / diagnostic packet; frame consumed cleanly.
-        }
-    }
-}
-
-/// Record a worker link error only if `my_gen` still matches the active worker generation.
-pub(super) fn record_stream_error(
-    current_gen: &AtomicU64,
-    my_gen: u64,
-    stream_error: &Mutex<Option<LinkError>>,
-    err: LinkError,
-) {
-    let mut guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
-    if current_gen.load(Ordering::SeqCst) == my_gen {
-        *guard = Some(err);
-    }
-}
-
-async fn send_tx2_paced(
-    link: &Arc<dyn DeviceLink>,
-    tx_lock: &tokio::sync::Mutex<Option<Instant>>,
-    payload: &[u8],
-) -> Result<(), DeviceError> {
-    let pkt = protocol::build_tx2_packet(payload)?;
-    let mut last_tx = tx_lock.lock().await;
-    if let Some(prev) = *last_tx {
-        let elapsed = prev.elapsed();
-        if elapsed < TX_MIN_GAP {
-            tokio::time::sleep(TX_MIN_GAP - elapsed).await;
-        }
-    }
-    let res = link.send(&pkt).await;
-    *last_tx = Some(Instant::now());
-    drop(last_tx);
-    res?;
-    Ok(())
+    channel_th_avg_rounded: &'ctx AtomicU16,
+    rt_cache: &'ctx Mutex<WrappedRealTimePackage>,
+    settings_cache: &'ctx Mutex<DecodedSettings>,
+    settings_notify: &'ctx Notify,
+    settings_synced: &'ctx AtomicBool,
+    spec_acc: &'ctx Mutex<SpectrumAccumulator>,
+    spectrum_synced: &'ctx AtomicBool,
+    status_cache: &'ctx Mutex<WrappedStatusPackage>,
+    suppress_rx_settings_until: &'ctx Mutex<Option<Instant>>,
 }
 
 impl RaysidDriver {
@@ -366,7 +110,13 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_some_and(|h| !h.is_finished())
+            .is_some_and(|handle| !handle.is_finished())
+    }
+
+    /// Returns the shared [`DeviceLink`] owned by this driver.
+    #[must_use]
+    pub fn link(&self) -> &Arc<dyn DeviceLink> {
+        &self.link
     }
 
     fn mark_local_setting_applied(&self) {
@@ -376,155 +126,42 @@ impl RaysidDriver {
                 .suppress_rx_settings_until
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) =
-                Some(Instant::now() + STALE_SETTINGS_GUARD_WINDOW);
+                Instant::now().checked_add(STALE_SETTINGS_GUARD_WINDOW);
         }
     }
 
-    fn snapshot_settings_map(&self) -> HashMap<String, SettingValue> {
-        let s = self
-            .settings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let mut out = HashMap::with_capacity(26);
-        out.insert(
-            "energy_range".to_string(),
-            SettingValue::Choice(s.energy_range.as_setting_str().to_string()),
-        );
-        out.insert(
-            "averaging_level".to_string(),
-            SettingValue::Choice(s.averaging_level.as_setting_str().to_string()),
-        );
-        out.insert(
-            "spectrum_detail".to_string(),
-            SettingValue::Choice(s.spectrum_detail.as_setting_str().to_string()),
-        );
-        out.insert(
-            "spectrum_auto_reset".to_string(),
-            SettingValue::Choice(s.spectrum_auto_reset.as_setting_str().to_string()),
-        );
-        out.insert(
-            "noise_filter_range".to_string(),
-            SettingValue::Int(i64::from(s.noise_filter_range)),
-        );
-        out.insert(
-            "ticks_enabled".to_string(),
-            SettingValue::Bool(s.ticks_enabled),
-        );
-        out.insert(
-            "ticks_scale".to_string(),
-            SettingValue::Int(i64::from(s.ticks_scale)),
-        );
-        out.insert("ticks_led".to_string(), SettingValue::Bool(s.ticks_led));
-        out.insert(
-            "led_flash_ms".to_string(),
-            SettingValue::Int(i64::from(s.led_flash_10ms) * 10),
-        );
-        out.insert(
-            "ticks_buzzer".to_string(),
-            SettingValue::Bool(s.ticks_buzzer),
-        );
-        out.insert(
-            "tick_sound_type".to_string(),
-            SettingValue::Choice(s.tick_sound_type.as_setting_str().to_string()),
-        );
-        out.insert(
-            "alarm1_enabled".to_string(),
-            SettingValue::Bool(s.alarm1_enabled),
-        );
-        out.insert(
-            "alarm1_cps".to_string(),
-            SettingValue::Int(i64::from(s.alarm1_cps)),
-        );
-        out.insert("alarm1_led".to_string(), SettingValue::Bool(s.alarm1_led));
-        out.insert(
-            "alarm1_sound".to_string(),
-            SettingValue::Bool(s.alarm1_sound),
-        );
-        out.insert(
-            "alarm1_vibro".to_string(),
-            SettingValue::Bool(s.alarm1_vibro),
-        );
-        out.insert(
-            "alarm1_ticks".to_string(),
-            SettingValue::Bool(s.alarm1_ticks),
-        );
-        out.insert(
-            "alarm2_enabled".to_string(),
-            SettingValue::Bool(s.alarm2_enabled),
-        );
-        out.insert(
-            "alarm2_usv_h".to_string(),
-            SettingValue::Float(f64::from(s.alarm2_ur_h) / 100.0),
-        );
-        out.insert("alarm2_led".to_string(), SettingValue::Bool(s.alarm2_led));
-        out.insert(
-            "alarm2_sound".to_string(),
-            SettingValue::Bool(s.alarm2_sound),
-        );
-        out.insert(
-            "alarm2_vibro".to_string(),
-            SettingValue::Bool(s.alarm2_vibro),
-        );
-        out.insert(
-            "alarm2_ticks".to_string(),
-            SettingValue::Bool(s.alarm2_ticks),
-        );
-        out.insert(
-            "ble_mode".to_string(),
-            SettingValue::Choice(s.ble_mode.as_setting_str().to_string()),
-        );
-        out.insert(
-            "button_single".to_string(),
-            SettingValue::Choice(s.button_single.as_setting_str().to_string()),
-        );
-        out.insert(
-            "button_double".to_string(),
-            SettingValue::Choice(s.button_double.as_setting_str().to_string()),
-        );
-        out.insert(
-            "button_triple".to_string(),
-            SettingValue::Choice(s.button_triple.as_setting_str().to_string()),
-        );
-        out
-    }
-
-    /// Returns the shared [`DeviceLink`] owned by this driver.
-    #[must_use]
-    pub fn link(&self) -> &Arc<dyn DeviceLink> {
-        &self.link
-    }
-
     /// Constructs a new `RaySID` driver wrapping a [`DeviceLink`] (typically [`BleLink`](crate::link::BleLink) or [`MockLink`](crate::link::MockLink)).
-    pub fn new(link: Arc<dyn DeviceLink>, device_name: impl Into<String>) -> Self {
+    pub fn new<S: Into<String>>(link: Arc<dyn DeviceLink>, device_name: S) -> Self {
         Self {
-            link,
-            device_name: device_name.into(),
-            active_tab: Arc::new(AtomicU8::new(1)),
             acquiring: Arc::new(AtomicBool::new(true)),
-            settings: Arc::new(Mutex::new(DecodedSettings::default())),
-            settings_synced: Arc::new(AtomicBool::new(false)),
-            settings_notify: Arc::new(Notify::new()),
-            post_apply_skip_query: AtomicBool::new(false),
-            suppress_rx_settings_until: Arc::new(Mutex::new(None)),
-            tx_lock: Arc::new(tokio::sync::Mutex::new(None)),
+            active_tab: Arc::new(AtomicU8::new(1)),
+            cached_calib: Mutex::new(None),
+            channel_th_avg_rounded: Arc::new(AtomicU16::new(f64_to_u16_saturating(
+                DEFAULT_CHANNEL_TH_AVG.round(),
+            ))),
+            device_name: device_name.into(),
             latest_realtime: Arc::new(Mutex::new(WrappedRealTimePackage {
-                cps: 0.0,
-                dr: 0.0,
+                cps: 0.0_f64,
+                dr: 0.0_f64,
                 ..Default::default()
             })),
             latest_status: Arc::new(Mutex::new(WrappedStatusPackage {
                 connection_type: Some(ConnectionType::Ble),
                 ..Default::default()
             })),
+            link,
+            ping_task: Mutex::new(None),
+            post_apply_skip_query: AtomicBool::new(false),
+            rx_task: Mutex::new(None),
+            settings: Arc::new(Mutex::new(DecodedSettings::default())),
+            settings_notify: Arc::new(Notify::new()),
+            settings_synced: Arc::new(AtomicBool::new(false)),
             spectrum_acc: Arc::new(Mutex::new(SpectrumAccumulator::new())),
             spectrum_synced: Arc::new(AtomicBool::new(false)),
-            channel_th_avg_rounded: Arc::new(AtomicU16::new(DEFAULT_CHANNEL_TH_AVG as u16)),
-            cached_calib: Mutex::new(None),
             stream_error: Arc::new(Mutex::new(None)),
+            suppress_rx_settings_until: Arc::new(Mutex::new(None)),
+            tx_lock: Arc::new(tokio::sync::Mutex::new(None)),
             worker_gen: Arc::new(AtomicU64::new(0)),
-            rx_task: Mutex::new(None),
-            ping_task: Mutex::new(None),
         }
     }
 
@@ -569,80 +206,59 @@ impl RaysidDriver {
         Ok(())
     }
 
-    /// Spawns background RX notification decoder and keepalive ping workers.
-    pub fn start_workers(&self) {
-        self.stop_workers();
-        // INVARIANT: Increment `worker_gen` on every restart/stop so aborted RX/ping tasks
-        // from a previous generation cannot record stale errors into `stream_error`.
-        let my_gen = self
-            .worker_gen
-            .fetch_add(1, Ordering::SeqCst)
-            .wrapping_add(1);
-        *self
-            .stream_error
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+    fn snapshot_settings_map(&self) -> HashMap<String, SettingValue> {
+        let settings = *self.settings.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut out = HashMap::with_capacity(26);
+        out.insert(
+            "energy_range".to_owned(),
+            SettingValue::Choice(settings.energy_range.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "averaging_level".to_owned(),
+            SettingValue::Choice(settings.averaging_level.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "spectrum_detail".to_owned(),
+            SettingValue::Choice(settings.spectrum_detail.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "spectrum_auto_reset".to_owned(),
+            SettingValue::Choice(settings.spectrum_auto_reset.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "noise_filter_range".to_owned(),
+            SettingValue::Int(i64::from(settings.noise_filter_range)),
+        );
+        out.insert(
+            "ble_mode".to_owned(),
+            SettingValue::Choice(settings.ble_mode.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "button_single".to_owned(),
+            SettingValue::Choice(settings.button_single.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "button_double".to_owned(),
+            SettingValue::Choice(settings.button_double.as_setting_str().to_owned()),
+        );
+        out.insert(
+            "button_triple".to_owned(),
+            SettingValue::Choice(settings.button_triple.as_setting_str().to_owned()),
+        );
+        insert_tick_and_alarm_settings(&settings, &mut out);
+        out
+    }
 
-        let link_rx = self.link.clone();
-        let acquiring_rx = self.acquiring.clone();
-        let rt_cache = self.latest_realtime.clone();
-        let status_cache = self.latest_status.clone();
-        let spec_acc = self.spectrum_acc.clone();
-        let spec_synced_rx = self.spectrum_synced.clone();
-        let th_avg_rx = self.channel_th_avg_rounded.clone();
-        let settings_cache = self.settings.clone();
-        let settings_synced = self.settings_synced.clone();
-        let settings_notify = self.settings_notify.clone();
-        let suppress_until = self.suppress_rx_settings_until.clone();
-        let stream_err_rx = self.stream_error.clone();
-        let gen_rx = self.worker_gen.clone();
+    fn spawn_ping_worker(&self, my_gen: u64) -> JoinHandle<()> {
+        let link_tx = Arc::clone(&self.link);
+        let tx_lock = Arc::clone(&self.tx_lock);
+        let active_tab = Arc::clone(&self.active_tab);
+        let synced_tx = Arc::clone(&self.settings_synced);
+        let spec_synced_tx = Arc::clone(&self.spectrum_synced);
+        let stream_err_tx = Arc::clone(&self.stream_error);
+        let gen_tx = Arc::clone(&self.worker_gen);
 
-        let rx_handle = tokio::spawn(async move {
-            let mut buf: Vec<u8> = Vec::new();
-            let mut delimiter_hits = 0u8;
-            loop {
-                match link_rx.recv(RX_TIMEOUT).await {
-                    Ok(chunk) => {
-                        if chunk.is_empty() {
-                            continue;
-                        }
-                        buf.extend_from_slice(&chunk);
-                        let ctx = RxDispatchContext {
-                            acquiring: acquiring_rx.load(Ordering::Acquire),
-                            rt_cache: &rt_cache,
-                            status_cache: &status_cache,
-                            spec_acc: &spec_acc,
-                            spectrum_synced: &spec_synced_rx,
-                            channel_th_avg_rounded: &th_avg_rx,
-                            settings_cache: &settings_cache,
-                            settings_synced: &settings_synced,
-                            settings_notify: &settings_notify,
-                            suppress_rx_settings_until: &suppress_until,
-                        };
-                        process_rx_buffer_filtered(&mut buf, &mut delimiter_hits, &ctx);
-                    }
-                    Err(LinkError::Timeout(_)) => {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                    Err(err) => {
-                        tracing::warn!(error = %err, "RaySID rx_task stopped due to link error");
-                        record_stream_error(&gen_rx, my_gen, &stream_err_rx, err);
-                        break;
-                    }
-                }
-            }
-        });
-
-        let link_tx = self.link.clone();
-        let tx_lock = self.tx_lock.clone();
-        let active_tab = self.active_tab.clone();
-        let synced_tx = self.settings_synced.clone();
-        let spec_synced_tx = self.spectrum_synced.clone();
-        let stream_err_tx = self.stream_error.clone();
-        let gen_tx = self.worker_gen.clone();
-        let ping_handle = tokio::spawn(async move {
-            // 1. Switch RaySID from idle `activeTab = 9` to `activeTab = 1` (Spectrum mode) first
-            //    so live `100..=171` spectrum updates and `0x3E` sync responses are enabled.
+        tokio::spawn(async move {
             let initial_tab = active_tab.load(Ordering::Relaxed);
             let initial_ping = protocol::build_ping_packet(initial_tab, Self::unix_secs());
             if let Err(DeviceError::Link(err)) =
@@ -654,7 +270,6 @@ impl RaysidDriver {
                 return;
             }
 
-            // 2. Request hardware settings snapshot (`1B 01` -> `0x0A`) if not yet synced.
             if !synced_tx.load(Ordering::Acquire) {
                 let settings_req = protocol::build_request_settings_packet();
                 if let Err(DeviceError::Link(err)) =
@@ -670,8 +285,6 @@ impl RaysidDriver {
                 }
             }
 
-            // 3. Request initial full-spectrum dump using official 1-byte `[0x3E]` command
-            //    (`Tab2.java:4304-4320`), retrying until the first spectrum packet arrives.
             let spec_req = protocol::build_spectrum_request_full();
             for _ in 0..MAX_INITIAL_SPECTRUM_REQUEST_RETRIES {
                 if spec_synced_tx.load(Ordering::Acquire) {
@@ -700,7 +313,77 @@ impl RaysidDriver {
                 }
                 tokio::time::sleep(PING_INTERVAL).await;
             }
-        });
+        })
+    }
+
+    fn spawn_rx_worker(&self, my_gen: u64) -> JoinHandle<()> {
+        let link_rx = Arc::clone(&self.link);
+        let acquiring_rx = Arc::clone(&self.acquiring);
+        let rt_cache = Arc::clone(&self.latest_realtime);
+        let status_cache = Arc::clone(&self.latest_status);
+        let spec_acc = Arc::clone(&self.spectrum_acc);
+        let spec_synced_rx = Arc::clone(&self.spectrum_synced);
+        let th_avg_rx = Arc::clone(&self.channel_th_avg_rounded);
+        let settings_cache = Arc::clone(&self.settings);
+        let settings_synced = Arc::clone(&self.settings_synced);
+        let settings_notify = Arc::clone(&self.settings_notify);
+        let suppress_until = Arc::clone(&self.suppress_rx_settings_until);
+        let stream_err_rx = Arc::clone(&self.stream_error);
+        let gen_rx = Arc::clone(&self.worker_gen);
+
+        tokio::spawn(async move {
+            let mut buf: Vec<u8> = Vec::new();
+            let mut delimiter_hits = 0_u8;
+            loop {
+                match link_rx.recv(RX_TIMEOUT).await {
+                    Ok(chunk) => {
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        buf.extend_from_slice(&chunk);
+                        let ctx = RxDispatchContext {
+                            acquiring: acquiring_rx.load(Ordering::Acquire),
+                            channel_th_avg_rounded: &th_avg_rx,
+                            rt_cache: &rt_cache,
+                            settings_cache: &settings_cache,
+                            settings_notify: &settings_notify,
+                            settings_synced: &settings_synced,
+                            spec_acc: &spec_acc,
+                            spectrum_synced: &spec_synced_rx,
+                            status_cache: &status_cache,
+                            suppress_rx_settings_until: &suppress_until,
+                        };
+                        process_rx_buffer_filtered(&mut buf, &mut delimiter_hits, &ctx);
+                    }
+                    Err(LinkError::Timeout(_)) => {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "RaySID rx_task stopped due to link error");
+                        record_stream_error(&gen_rx, my_gen, &stream_err_rx, err);
+                        break;
+                    }
+                }
+            }
+        })
+    }
+
+    /// Spawns background RX notification decoder and keepalive ping workers.
+    pub fn start_workers(&self) {
+        self.stop_workers();
+        // INVARIANT: Increment `worker_gen` on every restart/stop so aborted RX/ping tasks
+        // from a previous generation cannot record stale errors into `stream_error`.
+        let my_gen = self
+            .worker_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        *self
+            .stream_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+
+        let rx_handle = self.spawn_rx_worker(my_gen);
+        let ping_handle = self.spawn_ping_worker(my_gen);
 
         *self.rx_task.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx_handle);
         *self
@@ -717,365 +400,92 @@ impl RaysidDriver {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(h) = rx {
-            h.abort();
+        if let Some(handle) = rx {
+            handle.abort();
         }
         let ping = self
             .ping_task
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(h) = ping {
-            h.abort();
+        if let Some(handle) = ping {
+            handle.abort();
         }
     }
 
     fn unix_secs() -> u32 {
-        SystemTime::now()
+        let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs() as u32
+            .as_secs();
+        u32::try_from(secs).unwrap_or(u32::MAX)
     }
 }
 
 #[async_trait]
 impl DeviceDriver for RaysidDriver {
     async fn apply_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
-        match (id, value) {
-            ("energy_range", SettingValue::Choice(choice)) => {
-                let range = EnergyRange::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown energy_range choice: {choice}"))
-                })?;
-                self.set_energy_range(range).await?;
-                self.mark_local_setting_applied();
-                Ok(())
+        match id {
+            "energy_range"
+            | "averaging_level"
+            | "spectrum_detail"
+            | "spectrum_auto_reset"
+            | "tick_sound_type"
+            | "ble_mode"
+            | "button_single"
+            | "button_double"
+            | "button_triple" => {
+                if let SettingValue::Choice(choice) = value {
+                    self.apply_choice_setting(id, &choice).await
+                } else {
+                    Err(DeviceError::NotSupported("unknown or incompatible setting"))
+                }
             }
-            ("averaging_level", SettingValue::Choice(choice)) => {
-                let level = AveragingLevel::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown averaging_level choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_averaging_level_packet(level))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .averaging_level = level;
-                self.mark_local_setting_applied();
-                Ok(())
+            "noise_filter_range" | "ticks_scale" | "led_flash_ms" | "ticks_enabled"
+            | "ticks_led" | "ticks_buzzer" => self.apply_tick_or_filter_setting(id, value).await,
+            "alarm1_enabled" | "alarm1_cps" | "alarm1_led" | "alarm1_sound" | "alarm1_vibro"
+            | "alarm1_ticks" | "alarm2_enabled" | "alarm2_usv_h" | "alarm2_led"
+            | "alarm2_sound" | "alarm2_vibro" | "alarm2_ticks" => {
+                self.apply_alarm_setting(id, value).await
             }
-            ("spectrum_detail", SettingValue::Choice(choice)) => {
-                let detail = SpectrumDetail::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown spectrum_detail choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_spectrum_detail_packet(detail))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .spectrum_detail = detail;
-                self.mark_local_setting_applied();
-                Ok(())
+            "reset_dose" => {
+                if matches!(value, SettingValue::Action) {
+                    self.send_command(&protocol::build_reset_dose_packet())
+                        .await?;
+                    self.mark_local_setting_applied();
+                    Ok(())
+                } else {
+                    Err(DeviceError::NotSupported("unknown or incompatible setting"))
+                }
             }
-            ("spectrum_auto_reset", SettingValue::Choice(choice)) => {
-                let mode = SpectrumAutoReset::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown spectrum_auto_reset choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_spectrum_auto_reset_packet(mode))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .spectrum_auto_reset = mode;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("noise_filter_range", SettingValue::Int(val)) => {
-                let clamped = val.clamp(20, 100) as u8;
-                self.send_command(&protocol::build_noise_filter_packet(clamped))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .noise_filter_range = clamped;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("ticks_enabled", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x15, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ticks_enabled = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("ticks_scale", SettingValue::Int(val)) => {
-                let clamped = val.clamp(1, 250) as u8;
-                self.send_command(&protocol::build_ticks_scale_packet(clamped))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ticks_scale = clamped;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("ticks_led", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x02, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ticks_led = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("led_flash_ms", SettingValue::Int(val)) => {
-                let units_10ms = (val.clamp(10, 200) / 10) as u16;
-                self.send_command(&protocol::build_led_flash_duration_packet(units_10ms))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .led_flash_10ms = units_10ms;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("ticks_buzzer", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x03, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ticks_buzzer = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("tick_sound_type", SettingValue::Choice(choice)) => {
-                let kind = TickSoundType::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown tick_sound_type choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_tick_sound_type_packet(kind))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .tick_sound_type = kind;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm1_enabled", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x17, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm1_enabled = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm1_cps", SettingValue::Int(val)) => {
-                let cps = val.clamp(0, 5_000) as u16;
-                self.send_command(&protocol::build_alarm1_level_packet(cps))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm1_cps = cps;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm1_led", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x05, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm1_led = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm1_sound", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x06, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm1_sound = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm1_vibro", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x07, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm1_vibro = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm1_ticks", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x3B, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm1_ticks = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm2_enabled", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x18, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm2_enabled = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm2_usv_h", SettingValue::Float(val)) => {
-                let ur_h = (val.clamp(0.0, 50.0) * 100.0).round() as u16;
-                self.send_command(&protocol::build_alarm2_level_packet(ur_h))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm2_ur_h = ur_h;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm2_led", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x08, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm2_led = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm2_sound", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x09, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm2_sound = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm2_vibro", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x0A, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm2_vibro = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("alarm2_ticks", SettingValue::Bool(on)) => {
-                self.send_command(&protocol::build_bool_command(0x3C, on))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .alarm2_ticks = on;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("ble_mode", SettingValue::Choice(choice)) => {
-                let mode = BleMode::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown ble_mode choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_ble_mode_packet(mode))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ble_mode = mode;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("button_single", SettingValue::Choice(choice)) => {
-                let func = ButtonFunction::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown button_single choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_button_function_packet(1, func))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .button_single = func;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("button_double", SettingValue::Choice(choice)) => {
-                let func = ButtonFunction::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown button_double choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_button_function_packet(2, func))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .button_double = func;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("button_triple", SettingValue::Choice(choice)) => {
-                let func = ButtonFunction::from_setting_str(&choice).ok_or_else(|| {
-                    DeviceError::Protocol(format!("unknown button_triple choice: {choice}"))
-                })?;
-                self.send_command(&protocol::build_button_function_packet(3, func))
-                    .await?;
-                self.settings
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .button_triple = func;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("reset_dose", SettingValue::Action) => {
-                self.send_command(&protocol::build_reset_dose_packet())
-                    .await?;
-                self.mark_local_setting_applied();
-                Ok(())
-            }
-            ("factory_reset_settings", SettingValue::Action) => {
-                self.send_command(&protocol::build_factory_reset_settings_packet())
-                    .await?;
-                *self.settings.lock().unwrap_or_else(PoisonError::into_inner) =
-                    DecodedSettings::default();
-                *self
-                    .suppress_rx_settings_until
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = None;
-                self.post_apply_skip_query.store(false, Ordering::Release);
-                self.settings_synced.store(false, Ordering::Release);
-                Ok(())
+            "factory_reset_settings" => {
+                if matches!(value, SettingValue::Action) {
+                    self.send_command(&protocol::build_factory_reset_settings_packet())
+                        .await?;
+                    *self.settings.lock().unwrap_or_else(PoisonError::into_inner) =
+                        DecodedSettings::default();
+                    *self
+                        .suppress_rx_settings_until
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = None;
+                    self.post_apply_skip_query.store(false, Ordering::Release);
+                    self.settings_synced.store(false, Ordering::Release);
+                    Ok(())
+                } else {
+                    Err(DeviceError::NotSupported("unknown or incompatible setting"))
+                }
             }
             _ => Err(DeviceError::NotSupported("unknown or incompatible setting")),
         }
     }
 
     fn info(&self) -> DeviceInfo {
-        let button_options = || {
-            vec![
-                ButtonFunction::None.as_setting_str().to_string(),
-                ButtonFunction::ClicksSound.as_setting_str().to_string(),
-                ButtonFunction::AlarmsToggle.as_setting_str().to_string(),
-                ButtonFunction::RestartSpectrum.as_setting_str().to_string(),
-                ButtonFunction::RebootBt.as_setting_str().to_string(),
-            ]
-        };
-        let tick_sound_options: Vec<String> = TickSoundType::ALL
-            .iter()
-            .map(|t| t.as_setting_str().to_string())
-            .collect();
+        let mut settings_schema = Vec::with_capacity(28);
+        push_acquisition_schema(&mut settings_schema);
+        push_clicks_schema(&mut settings_schema);
+        push_alarm1_schema(&mut settings_schema);
+        push_alarm2_schema(&mut settings_schema);
+        push_hardware_schema(&mut settings_schema);
         DeviceInfo {
             name: self.device_name.clone(),
             model: "RaySID".into(),
@@ -1083,324 +493,7 @@ impl DeviceDriver for RaysidDriver {
             channels: NUM_CHANNELS,
             connection_type: ConnectionType::Ble,
             supported_settings: Vec::new(),
-            settings_schema: vec![
-                // --- Acquisition ---
-                SettingDescriptor {
-                    id: "energy_range",
-                    group: "Acquisition",
-                    label: "Energy Range",
-                    kind: SettingKind::Choice {
-                        options: vec![
-                            EnergyRange::Low.as_setting_str().to_string(),
-                            EnergyRange::Mid.as_setting_str().to_string(),
-                            EnergyRange::High.as_setting_str().to_string(),
-                        ],
-                    },
-                    default_value: SettingValue::Choice(
-                        EnergyRange::Mid.as_setting_str().to_string(),
-                    ),
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "averaging_level",
-                    group: "Acquisition",
-                    label: "Sensitivity / Accuracy",
-                    kind: SettingKind::Choice {
-                        options: vec![
-                            AveragingLevel::HighSens.as_setting_str().to_string(),
-                            AveragingLevel::Medium.as_setting_str().to_string(),
-                            AveragingLevel::LowSens.as_setting_str().to_string(),
-                            AveragingLevel::VeryHighAcc.as_setting_str().to_string(),
-                        ],
-                    },
-                    default_value: SettingValue::Choice(
-                        AveragingLevel::Medium.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "spectrum_detail",
-                    group: "Acquisition",
-                    label: "Spectrum Resolution",
-                    kind: SettingKind::Choice {
-                        options: vec![
-                            SpectrumDetail::Auto.as_setting_str().to_string(),
-                            SpectrumDetail::Full1800.as_setting_str().to_string(),
-                            SpectrumDetail::Medium600.as_setting_str().to_string(),
-                            SpectrumDetail::Coarse200.as_setting_str().to_string(),
-                        ],
-                    },
-                    default_value: SettingValue::Choice(
-                        SpectrumDetail::Auto.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "spectrum_auto_reset",
-                    group: "Acquisition",
-                    label: "Spectrum Auto-Reset",
-                    kind: SettingKind::Choice {
-                        options: vec![
-                            SpectrumAutoReset::Off.as_setting_str().to_string(),
-                            SpectrumAutoReset::On.as_setting_str().to_string(),
-                            SpectrumAutoReset::OnWithBeep.as_setting_str().to_string(),
-                        ],
-                    },
-                    default_value: SettingValue::Choice(
-                        SpectrumAutoReset::Off.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "noise_filter_range",
-                    group: "Acquisition",
-                    label: "Noise Filter Range",
-                    kind: SettingKind::Int {
-                        min: 20,
-                        max: 100,
-                        unit: "",
-                    },
-                    default_value: SettingValue::Int(30),
-                    live_apply: false,
-                },
-                // --- Count Clicks ---
-                SettingDescriptor {
-                    id: "ticks_enabled",
-                    group: "Count Clicks",
-                    label: "Clicks Enabled",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "ticks_scale",
-                    group: "Count Clicks",
-                    label: "Clicks Divider (1 per N)",
-                    kind: SettingKind::Int {
-                        min: 1,
-                        max: 250,
-                        unit: "cnt",
-                    },
-                    default_value: SettingValue::Int(20),
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "ticks_led",
-                    group: "Count Clicks",
-                    label: "Tick LED Flash",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "led_flash_ms",
-                    group: "Count Clicks",
-                    label: "LED Flash Duration",
-                    kind: SettingKind::Int {
-                        min: 10,
-                        max: 200,
-                        unit: "ms",
-                    },
-                    default_value: SettingValue::Int(20),
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "ticks_buzzer",
-                    group: "Count Clicks",
-                    label: "Tick Buzzer Sound",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "tick_sound_type",
-                    group: "Count Clicks",
-                    label: "Sound Clicks Type",
-                    kind: SettingKind::Choice {
-                        options: tick_sound_options,
-                    },
-                    default_value: SettingValue::Choice(
-                        TickSoundType::Type3.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                // --- Alarm 1 (CPS) ---
-                SettingDescriptor {
-                    id: "alarm1_enabled",
-                    group: "Alarm 1 (CPS)",
-                    label: "Enabled",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm1_cps",
-                    group: "Alarm 1 (CPS)",
-                    label: "Threshold (0 = Dynamic)",
-                    kind: SettingKind::Int {
-                        min: 0,
-                        max: 5_000,
-                        unit: "cps",
-                    },
-                    default_value: SettingValue::Int(50),
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "alarm1_led",
-                    group: "Alarm 1 (CPS)",
-                    label: "Red LED",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm1_sound",
-                    group: "Alarm 1 (CPS)",
-                    label: "Buzzer Sound",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm1_vibro",
-                    group: "Alarm 1 (CPS)",
-                    label: "Vibration",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm1_ticks",
-                    group: "Alarm 1 (CPS)",
-                    label: "Alarm Clicks",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(false),
-                    live_apply: true,
-                },
-                // --- Alarm 2 (Dose Rate) ---
-                SettingDescriptor {
-                    id: "alarm2_enabled",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Enabled",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm2_usv_h",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Threshold (0 = Dynamic)",
-                    kind: SettingKind::Float {
-                        min: 0.0,
-                        max: 50.0,
-                        step: 0.05,
-                        unit: "µSv/h",
-                    },
-                    default_value: SettingValue::Float(0.50),
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "alarm2_led",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Red LED",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm2_sound",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Buzzer Sound",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm2_vibro",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Vibration",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "alarm2_ticks",
-                    group: "Alarm 2 (Dose Rate)",
-                    label: "Alarm Clicks",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                // --- Hardware & Power ---
-                SettingDescriptor {
-                    id: "ble_mode",
-                    group: "Hardware & Power",
-                    label: "Bluetooth Mode",
-                    kind: SettingKind::Choice {
-                        options: vec![
-                            BleMode::Fast.as_setting_str().to_string(),
-                            BleMode::Medium.as_setting_str().to_string(),
-                            BleMode::BatterySaving.as_setting_str().to_string(),
-                        ],
-                    },
-                    default_value: SettingValue::Choice(
-                        BleMode::Medium.as_setting_str().to_string(),
-                    ),
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "button_single",
-                    group: "Hardware & Power",
-                    label: "Button Single Press",
-                    kind: SettingKind::Choice {
-                        options: button_options(),
-                    },
-                    default_value: SettingValue::Choice(
-                        ButtonFunction::None.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "button_double",
-                    group: "Hardware & Power",
-                    label: "Button Double Press",
-                    kind: SettingKind::Choice {
-                        options: button_options(),
-                    },
-                    default_value: SettingValue::Choice(
-                        ButtonFunction::None.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "button_triple",
-                    group: "Hardware & Power",
-                    label: "Button Triple Press",
-                    kind: SettingKind::Choice {
-                        options: button_options(),
-                    },
-                    default_value: SettingValue::Choice(
-                        ButtonFunction::None.as_setting_str().to_string(),
-                    ),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "reset_dose",
-                    group: "Hardware & Power",
-                    label: "Reset Accumulated Dose",
-                    kind: SettingKind::Action,
-                    default_value: SettingValue::Action,
-                    live_apply: false,
-                },
-                SettingDescriptor {
-                    id: "factory_reset_settings",
-                    group: "Hardware & Power",
-                    label: "Factory Reset Settings",
-                    kind: SettingKind::Action,
-                    default_value: SettingValue::Action,
-                    live_apply: false,
-                },
-            ],
+            settings_schema,
         }
     }
 
@@ -1408,8 +501,10 @@ impl DeviceDriver for RaysidDriver {
         self.stop_workers();
         self.acquiring.store(true, Ordering::Release);
         self.spectrum_synced.store(false, Ordering::Release);
-        self.channel_th_avg_rounded
-            .store(DEFAULT_CHANNEL_TH_AVG as u16, Ordering::Relaxed);
+        self.channel_th_avg_rounded.store(
+            f64_to_u16_saturating(DEFAULT_CHANNEL_TH_AVG.round()),
+            Ordering::Relaxed,
+        );
         *self
             .cached_calib
             .lock()
@@ -1424,8 +519,8 @@ impl DeviceDriver for RaysidDriver {
             .latest_realtime
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage {
-            cps: 0.0,
-            dr: 0.0,
+            cps: 0.0_f64,
+            dr: 0.0_f64,
             ..Default::default()
         };
         *self
@@ -1454,11 +549,10 @@ impl DeviceDriver for RaysidDriver {
 
     async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
         self.check_stream_health()?;
-        Ok(self
+        Ok(*self
             .latest_realtime
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
+            .unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
@@ -1493,7 +587,9 @@ impl DeviceDriver for RaysidDriver {
             INITIAL_SETTINGS_SYNC_TIMEOUT
         };
 
-        let deadline = Instant::now() + wait_budget;
+        let Some(deadline) = Instant::now().checked_add(wait_budget) else {
+            return Ok(self.snapshot_settings_map());
+        };
         self.settings_synced.store(false, Ordering::Release);
 
         loop {
@@ -1524,7 +620,9 @@ impl DeviceDriver for RaysidDriver {
             if now >= deadline {
                 break;
             }
-            let step = (deadline - now).min(SETTINGS_SYNC_RETRY_INTERVAL);
+            let step = deadline
+                .saturating_duration_since(now)
+                .min(SETTINGS_SYNC_RETRY_INTERVAL);
             if tokio::time::timeout(step, notified).await.is_ok()
                 || self.settings_synced.load(Ordering::Acquire)
             {
@@ -1564,9 +662,9 @@ impl DeviceDriver for RaysidDriver {
                 let coeffs =
                     protocol::default_calibration_coefficients(range, f64::from(th_rounded));
                 *cache = Some(CachedCalib {
+                    coeffs: coeffs.clone(),
                     range,
                     th_rounded,
-                    coeffs: coeffs.clone(),
                 });
                 coeffs
             }
@@ -1588,11 +686,10 @@ impl DeviceDriver for RaysidDriver {
 
     async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
         self.check_stream_health()?;
-        Ok(self
+        Ok(*self
             .latest_status
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone())
+            .unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
@@ -1620,7 +717,7 @@ impl DeviceDriver for RaysidDriver {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
-                .is_some_and(|h| !h.is_finished());
+                .is_some_and(|handle| !handle.is_finished());
             let has_err = self
                 .stream_error
                 .lock()
@@ -1642,8 +739,995 @@ impl DeviceDriver for RaysidDriver {
     }
 }
 
+impl std::fmt::Debug for RaysidDriver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RaysidDriver")
+            .field("device_name", &self.device_name)
+            .field("acquiring", &self.acquiring.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
 impl Drop for RaysidDriver {
     fn drop(&mut self) {
         self.stop_workers();
     }
+}
+
+impl RaysidDriver {
+    async fn apply_alarm2_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("alarm2_enabled", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x18, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm2
+                    .enabled = on;
+            }
+            ("alarm2_usv_h", SettingValue::Float(val)) => {
+                let ur_h =
+                    f64_to_u16_saturating((val.clamp(0.0_f64, 50.0_f64) * 100.0_f64).round());
+                self.send_command(&protocol::build_alarm2_level_packet(ur_h))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm2
+                    .threshold = ur_h;
+            }
+            ("alarm2_led", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x08, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm2
+                    .flags
+                    .set_led(on);
+            }
+            ("alarm2_sound", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x09, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm2
+                    .flags
+                    .set_sound(on);
+            }
+            ("alarm2_vibro", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x0A, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm2
+                    .flags
+                    .set_vibro(on);
+            }
+            ("alarm2_ticks", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x3C, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm2
+                    .flags
+                    .set_ticks(on);
+            }
+            _ => return Err(DeviceError::NotSupported("unknown or incompatible setting")),
+        }
+        self.mark_local_setting_applied();
+        Ok(())
+    }
+
+    async fn apply_alarm_setting(&self, id: &str, value: SettingValue) -> Result<(), DeviceError> {
+        match (id, &value) {
+            ("alarm1_enabled", &SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x17, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm1
+                    .enabled = on;
+            }
+            ("alarm1_cps", &SettingValue::Int(val)) => {
+                let cps = u16::try_from(val.clamp(0, 5_000)).unwrap_or(0);
+                self.send_command(&protocol::build_alarm1_level_packet(cps))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm1
+                    .threshold = cps;
+            }
+            ("alarm1_led", &SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x05, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm1
+                    .flags
+                    .set_led(on);
+            }
+            ("alarm1_sound", &SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x06, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm1
+                    .flags
+                    .set_sound(on);
+            }
+            ("alarm1_vibro", &SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x07, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm1
+                    .flags
+                    .set_vibro(on);
+            }
+            ("alarm1_ticks", &SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x3B, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .alarm1
+                    .flags
+                    .set_ticks(on);
+            }
+            _ => return self.apply_alarm2_setting(id, value).await,
+        }
+        self.mark_local_setting_applied();
+        Ok(())
+    }
+
+    async fn apply_button_choice_setting(&self, id: &str, choice: &str) -> Result<(), DeviceError> {
+        let press_count = match id {
+            "button_single" => 1_u8,
+            "button_double" => 2_u8,
+            _ => 3_u8,
+        };
+        let func = ButtonFunction::from_setting_str(choice)
+            .ok_or_else(|| DeviceError::Protocol(format!("unknown {id} choice: {choice}")))?;
+        self.send_command(&protocol::build_button_function_packet(press_count, func))
+            .await?;
+        let mut guard = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
+        match press_count {
+            1 => guard.button_single = func,
+            2 => guard.button_double = func,
+            _ => guard.button_triple = func,
+        }
+        drop(guard);
+        self.mark_local_setting_applied();
+        Ok(())
+    }
+
+    async fn apply_choice_setting(&self, id: &str, choice: &str) -> Result<(), DeviceError> {
+        match id {
+            "energy_range" => {
+                let range = EnergyRange::from_setting_str(choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown energy_range choice: {choice}"))
+                })?;
+                self.set_energy_range(range).await?;
+            }
+            "averaging_level" => {
+                let level = AveragingLevel::from_setting_str(choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown averaging_level choice: {choice}"))
+                })?;
+                self.send_command(&protocol::build_averaging_level_packet(level))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .averaging_level = level;
+            }
+            "spectrum_detail" => {
+                let detail = SpectrumDetail::from_setting_str(choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown spectrum_detail choice: {choice}"))
+                })?;
+                self.send_command(&protocol::build_spectrum_detail_packet(detail))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .spectrum_detail = detail;
+            }
+            "spectrum_auto_reset" => {
+                let mode = SpectrumAutoReset::from_setting_str(choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown spectrum_auto_reset choice: {choice}"))
+                })?;
+                self.send_command(&protocol::build_spectrum_auto_reset_packet(mode))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .spectrum_auto_reset = mode;
+            }
+            "tick_sound_type" => {
+                let kind = TickSoundType::from_setting_str(choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown tick_sound_type choice: {choice}"))
+                })?;
+                self.send_command(&protocol::build_tick_sound_type_packet(kind))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ticks
+                    .sound_type = kind;
+            }
+            "ble_mode" => {
+                let mode = BleMode::from_setting_str(choice).ok_or_else(|| {
+                    DeviceError::Protocol(format!("unknown ble_mode choice: {choice}"))
+                })?;
+                self.send_command(&protocol::build_ble_mode_packet(mode))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ble_mode = mode;
+            }
+            "button_single" | "button_double" | "button_triple" => {
+                return self.apply_button_choice_setting(id, choice).await;
+            }
+            _ => return Err(DeviceError::NotSupported("unknown or incompatible setting")),
+        }
+        self.mark_local_setting_applied();
+        Ok(())
+    }
+
+    async fn apply_tick_or_filter_setting(
+        &self,
+        id: &str,
+        value: SettingValue,
+    ) -> Result<(), DeviceError> {
+        match (id, value) {
+            ("noise_filter_range", SettingValue::Int(val)) => {
+                let clamped = u8::try_from(val.clamp(20, 100)).unwrap_or(30);
+                self.send_command(&protocol::build_noise_filter_packet(clamped))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .noise_filter_range = clamped;
+            }
+            ("ticks_enabled", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x15, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ticks
+                    .enabled = on;
+            }
+            ("ticks_scale", SettingValue::Int(val)) => {
+                let clamped = u8::try_from(val.clamp(1, 250)).unwrap_or(20);
+                self.send_command(&protocol::build_ticks_scale_packet(clamped))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ticks
+                    .scale = clamped;
+            }
+            ("ticks_led", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x02, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ticks
+                    .led = on;
+            }
+            ("led_flash_ms", SettingValue::Int(val)) => {
+                let units_10ms = u16::try_from(val.clamp(10, 200) / 10).unwrap_or(2);
+                self.send_command(&protocol::build_led_flash_duration_packet(units_10ms))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .led_flash_10ms = units_10ms;
+            }
+            ("ticks_buzzer", SettingValue::Bool(on)) => {
+                self.send_command(&protocol::build_bool_command(0x03, on))
+                    .await?;
+                self.settings
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ticks
+                    .buzzer = on;
+            }
+            _ => return Err(DeviceError::NotSupported("unknown or incompatible setting")),
+        }
+        self.mark_local_setting_applied();
+        Ok(())
+    }
+}
+
+fn button_options() -> Vec<String> {
+    vec![
+        ButtonFunction::None.as_setting_str().to_owned(),
+        ButtonFunction::ClicksSound.as_setting_str().to_owned(),
+        ButtonFunction::AlarmsToggle.as_setting_str().to_owned(),
+        ButtonFunction::RestartSpectrum.as_setting_str().to_owned(),
+        ButtonFunction::RebootBt.as_setting_str().to_owned(),
+    ]
+}
+
+fn dispatch_cps_packet(packet: &[u8], now: f64, ctx: &RxDispatchContext<'_>) {
+    if ctx.acquiring
+        && let Some(cps) = protocol::decode_cps_packet(packet)
+        && cps.cps.is_finite()
+        && cps.dose_rate.is_finite()
+        && cps.cps >= 0.0_f64
+        && cps.dose_rate >= 0.0_f64
+    {
+        if cps.overloaded {
+            tracing::warn!(
+                cps = cps.cps,
+                dose_rate_usv_h = cps.dose_rate,
+                "RaySID radiation detector overload / saturation active"
+            );
+        }
+        *ctx.rt_cache.lock().unwrap_or_else(PoisonError::into_inner) = WrappedRealTimePackage {
+            cps: cps.cps,
+            dr: cps.dose_rate,
+            dead_time: if cps.overloaded { 100.0_f64 } else { f64::NAN },
+            timestamp: now,
+            ..Default::default()
+        };
+    }
+}
+
+fn dispatch_settings_packet(packet: &[u8], ctx: &RxDispatchContext<'_>) {
+    let suppressed = ctx
+        .suppress_rx_settings_until
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|until| Instant::now() < until);
+    if !suppressed && let Some(decoded) = protocol::decode_settings_packet(packet) {
+        *ctx.settings_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = decoded;
+        ctx.settings_synced.store(true, Ordering::Release);
+        ctx.settings_notify.notify_waiters();
+    }
+}
+
+fn dispatch_status_packet(packet: &[u8], now: f64, ctx: &RxDispatchContext<'_>) {
+    if let Some(st) = protocol::decode_status_packet(packet) {
+        if st.uart_errors > 0 {
+            tracing::debug!(
+                uart_errors = st.uart_errors,
+                "RaySID reported non-zero internal UART error counter"
+            );
+        }
+        if let Some(th_avg) = st.channel_th_avg {
+            ctx.channel_th_avg_rounded
+                .store(f64_to_u16_saturating(th_avg.round()), Ordering::Relaxed);
+        }
+        *ctx.status_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = WrappedStatusPackage {
+            battery: Some(st.battery.min(100)),
+            temperature: st.temperature,
+            charging: st.charging,
+            connection_type: Some(ConnectionType::Ble),
+            timestamp: now,
+            ..Default::default()
+        };
+    }
+}
+
+fn dispatch_valid_packet(packet: &[u8], ctx: &RxDispatchContext<'_>) {
+    let Some(opcode) = packet.get(1).copied() else {
+        return;
+    };
+    let now = RaysidDriver::current_timestamp();
+    match opcode {
+        0x01 if ctx.acquiring => {
+            if let Some(meta) = protocol::decode_meta_packet(packet) {
+                ctx.spec_acc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .update_meta(&meta);
+            }
+        }
+        0x02 => dispatch_status_packet(packet, now, ctx),
+        0x17 => dispatch_cps_packet(packet, now, ctx),
+        0x30..=0x32 => {
+            if let Some(chunk) = protocol::decode_spectrum_packet(packet) {
+                ctx.spectrum_synced.store(true, Ordering::Release);
+                if ctx.acquiring {
+                    ctx.spec_acc
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(&chunk);
+                }
+            }
+        }
+        0x64..=0x93 if ctx.acquiring => {
+            if let Some(chunk) = protocol::decode_linear_sync_spectrum_packet(packet) {
+                ctx.spec_acc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(&chunk);
+            }
+        }
+        0x94..=0xAB if ctx.acquiring => {
+            if let Some(entries) = protocol::decode_sparse_channel_spectrum_packet(packet) {
+                ctx.spec_acc
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert_sparse(&entries);
+            }
+        }
+        0x0A => dispatch_settings_packet(packet, ctx),
+        0x18 if packet.len() >= 7 => {
+            // Physical button push notification (`Main.java:3713-3758`)
+            let mut settings = ctx
+                .settings_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let on = packet.get(3).copied() == Some(1);
+            match packet.get(2).copied() {
+                Some(2) => settings.ticks.buzzer = on,
+                Some(3) => {
+                    settings.alarm1.enabled = on;
+                    settings.alarm2.enabled = on;
+                }
+                _ => {}
+            }
+        }
+        0x28 if packet.len() >= 6 => {
+            // Auto-reset mode update notification (`BLEservice.java:5814-5819`)
+            if let Some(mode_byte) = packet.get(2).copied() {
+                ctx.settings_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .spectrum_auto_reset = SpectrumAutoReset::from_wire(mode_byte);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn f64_to_u16_saturating(val: f64) -> u16 {
+    if !val.is_finite() || val <= 0.0_f64 {
+        return 0;
+    }
+    let truncated = val.trunc();
+    if truncated >= f64::from(u16::MAX) {
+        return u16::MAX;
+    }
+    let bits = truncated.to_bits();
+    let exp_raw = i32::try_from((bits >> 52_u32) & 0x7FF_u64).unwrap_or(0_i32);
+    let exp = exp_raw.saturating_sub(1023_i32);
+    if exp < 0_i32 {
+        return 0;
+    }
+    let mantissa = (bits & 0x000F_FFFF_FFFF_FFFF_u64) | 0x0010_0000_0000_0000_u64;
+    let shift = 52_i32.saturating_sub(exp);
+    let mag = if shift >= 0_i32 {
+        mantissa >> u32::try_from(shift).unwrap_or(0_u32)
+    } else {
+        mantissa << u32::try_from(shift.saturating_neg()).unwrap_or(0_u32)
+    };
+    u16::try_from(mag).unwrap_or(u16::MAX)
+}
+
+fn insert_tick_and_alarm_settings(
+    settings: &DecodedSettings,
+    out: &mut HashMap<String, SettingValue>,
+) {
+    out.insert(
+        "ticks_enabled".to_owned(),
+        SettingValue::Bool(settings.ticks.enabled),
+    );
+    out.insert(
+        "ticks_scale".to_owned(),
+        SettingValue::Int(i64::from(settings.ticks.scale)),
+    );
+    out.insert(
+        "ticks_led".to_owned(),
+        SettingValue::Bool(settings.ticks.led),
+    );
+    out.insert(
+        "led_flash_ms".to_owned(),
+        SettingValue::Int(i64::from(settings.led_flash_10ms).saturating_mul(10)),
+    );
+    out.insert(
+        "ticks_buzzer".to_owned(),
+        SettingValue::Bool(settings.ticks.buzzer),
+    );
+    out.insert(
+        "tick_sound_type".to_owned(),
+        SettingValue::Choice(settings.ticks.sound_type.as_setting_str().to_owned()),
+    );
+    out.insert(
+        "alarm1_enabled".to_owned(),
+        SettingValue::Bool(settings.alarm1.enabled),
+    );
+    out.insert(
+        "alarm1_cps".to_owned(),
+        SettingValue::Int(i64::from(settings.alarm1.threshold)),
+    );
+    out.insert(
+        "alarm1_led".to_owned(),
+        SettingValue::Bool(settings.alarm1.flags.led()),
+    );
+    out.insert(
+        "alarm1_sound".to_owned(),
+        SettingValue::Bool(settings.alarm1.flags.sound()),
+    );
+    out.insert(
+        "alarm1_vibro".to_owned(),
+        SettingValue::Bool(settings.alarm1.flags.vibro()),
+    );
+    out.insert(
+        "alarm1_ticks".to_owned(),
+        SettingValue::Bool(settings.alarm1.flags.ticks()),
+    );
+    out.insert(
+        "alarm2_enabled".to_owned(),
+        SettingValue::Bool(settings.alarm2.enabled),
+    );
+    out.insert(
+        "alarm2_usv_h".to_owned(),
+        SettingValue::Float(f64::from(settings.alarm2.threshold) / 100.0_f64),
+    );
+    out.insert(
+        "alarm2_led".to_owned(),
+        SettingValue::Bool(settings.alarm2.flags.led()),
+    );
+    out.insert(
+        "alarm2_sound".to_owned(),
+        SettingValue::Bool(settings.alarm2.flags.sound()),
+    );
+    out.insert(
+        "alarm2_vibro".to_owned(),
+        SettingValue::Bool(settings.alarm2.flags.vibro()),
+    );
+    out.insert(
+        "alarm2_ticks".to_owned(),
+        SettingValue::Bool(settings.alarm2.flags.ticks()),
+    );
+}
+
+/// Extracts and dispatches all complete, checksum-verified `[len][type][...][chk3]` packets in `buf`.
+pub fn process_rx_buffer(
+    buf: &mut Vec<u8>,
+    rt_cache: &Mutex<WrappedRealTimePackage>,
+    status_cache: &Mutex<WrappedStatusPackage>,
+    spec_acc: &Mutex<SpectrumAccumulator>,
+) {
+    let settings_cache = Mutex::new(DecodedSettings::default());
+    let settings_synced = AtomicBool::new(false);
+    let spectrum_synced = AtomicBool::new(false);
+    let channel_th_avg_rounded =
+        AtomicU16::new(f64_to_u16_saturating(DEFAULT_CHANNEL_TH_AVG.round()));
+    let settings_notify = Notify::new();
+    let suppress_until = Mutex::new(None);
+    let mut delimiter_hits = 0_u8;
+    let ctx = RxDispatchContext {
+        acquiring: true,
+        channel_th_avg_rounded: &channel_th_avg_rounded,
+        rt_cache,
+        settings_cache: &settings_cache,
+        settings_notify: &settings_notify,
+        settings_synced: &settings_synced,
+        spec_acc,
+        spectrum_synced: &spectrum_synced,
+        status_cache,
+        suppress_rx_settings_until: &suppress_until,
+    };
+    process_rx_buffer_filtered(buf, &mut delimiter_hits, &ctx);
+}
+
+fn process_rx_buffer_filtered(
+    buf: &mut Vec<u8>,
+    delimiter_hits: &mut u8,
+    ctx: &RxDispatchContext<'_>,
+) {
+    if buf.len() > MAX_RX_BUFFER_BYTES {
+        let drop_count = buf.len().saturating_sub(TRIM_RX_BUFFER_TO);
+        buf.drain(..drop_count);
+    }
+
+    'extract: loop {
+        let mut pos = 0_usize;
+        while pos < buf.len() {
+            let first = buf.get(pos).copied().unwrap_or(0);
+            let pkt_len = if first == 0 { 256 } else { usize::from(first) };
+
+            if pkt_len >= 4
+                && let Some(end) = pos.checked_add(pkt_len)
+                && end <= buf.len()
+            {
+                let delimiter_ok = if pos > 0 && *delimiter_hits >= 2 && end < buf.len() {
+                    buf.get(end).copied() == Some(protocol::PACKET_DELIMITER)
+                } else {
+                    true
+                };
+
+                if let Some(candidate) = buf.get(pos..end)
+                    && let Some(opcode) = candidate.get(1).copied()
+                    && delimiter_ok
+                    && protocol::is_known_rx_packet_type(opcode)
+                    && protocol::verify_packet_checksum(candidate)
+                {
+                    let packet = candidate.to_vec();
+                    if let Some(prev_idx) = pos.checked_sub(1)
+                        && buf.get(prev_idx).copied() == Some(protocol::PACKET_DELIMITER)
+                    {
+                        *delimiter_hits = delimiter_hits.saturating_add(1);
+                    }
+                    let mut drain_end = end;
+                    if *delimiter_hits >= 2
+                        && buf.get(drain_end).copied() == Some(protocol::PACKET_DELIMITER)
+                    {
+                        drain_end = drain_end.saturating_add(1);
+                    }
+                    buf.drain(..drain_end);
+                    dispatch_valid_packet(&packet, ctx);
+                    continue 'extract;
+                }
+            }
+            pos = pos.saturating_add(1);
+        }
+        break 'extract;
+    }
+}
+
+fn push_acquisition_schema(schema: &mut Vec<SettingDescriptor>) {
+    schema.push(SettingDescriptor {
+        id: "energy_range",
+        group: "Acquisition",
+        label: "Energy Range",
+        kind: SettingKind::Choice {
+            options: vec![
+                EnergyRange::Low.as_setting_str().to_owned(),
+                EnergyRange::Mid.as_setting_str().to_owned(),
+                EnergyRange::High.as_setting_str().to_owned(),
+            ],
+        },
+        default_value: SettingValue::Choice(EnergyRange::Mid.as_setting_str().to_owned()),
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "averaging_level",
+        group: "Acquisition",
+        label: "Sensitivity / Accuracy",
+        kind: SettingKind::Choice {
+            options: vec![
+                AveragingLevel::HighSens.as_setting_str().to_owned(),
+                AveragingLevel::Medium.as_setting_str().to_owned(),
+                AveragingLevel::LowSens.as_setting_str().to_owned(),
+                AveragingLevel::VeryHighAcc.as_setting_str().to_owned(),
+            ],
+        },
+        default_value: SettingValue::Choice(AveragingLevel::Medium.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "spectrum_detail",
+        group: "Acquisition",
+        label: "Spectrum Resolution",
+        kind: SettingKind::Choice {
+            options: vec![
+                SpectrumDetail::Auto.as_setting_str().to_owned(),
+                SpectrumDetail::Full1800.as_setting_str().to_owned(),
+                SpectrumDetail::Medium600.as_setting_str().to_owned(),
+                SpectrumDetail::Coarse200.as_setting_str().to_owned(),
+            ],
+        },
+        default_value: SettingValue::Choice(SpectrumDetail::Auto.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "spectrum_auto_reset",
+        group: "Acquisition",
+        label: "Spectrum Auto-Reset",
+        kind: SettingKind::Choice {
+            options: vec![
+                SpectrumAutoReset::Off.as_setting_str().to_owned(),
+                SpectrumAutoReset::On.as_setting_str().to_owned(),
+                SpectrumAutoReset::OnWithBeep.as_setting_str().to_owned(),
+            ],
+        },
+        default_value: SettingValue::Choice(SpectrumAutoReset::Off.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "noise_filter_range",
+        group: "Acquisition",
+        label: "Noise Filter Range",
+        kind: SettingKind::Int {
+            min: 20,
+            max: 100,
+            unit: "",
+        },
+        default_value: SettingValue::Int(30),
+        live_apply: false,
+    });
+}
+
+fn push_alarm1_schema(schema: &mut Vec<SettingDescriptor>) {
+    schema.push(SettingDescriptor {
+        id: "alarm1_enabled",
+        group: "Alarm 1 (CPS)",
+        label: "Enabled",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm1_cps",
+        group: "Alarm 1 (CPS)",
+        label: "Threshold (0 = Dynamic)",
+        kind: SettingKind::Int {
+            min: 0,
+            max: 5_000,
+            unit: "cps",
+        },
+        default_value: SettingValue::Int(50),
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm1_led",
+        group: "Alarm 1 (CPS)",
+        label: "Red LED",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(false),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm1_sound",
+        group: "Alarm 1 (CPS)",
+        label: "Buzzer Sound",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(false),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm1_vibro",
+        group: "Alarm 1 (CPS)",
+        label: "Vibration",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm1_ticks",
+        group: "Alarm 1 (CPS)",
+        label: "Alarm Clicks",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(false),
+        live_apply: true,
+    });
+}
+
+fn push_alarm2_schema(schema: &mut Vec<SettingDescriptor>) {
+    schema.push(SettingDescriptor {
+        id: "alarm2_enabled",
+        group: "Alarm 2 (Dose Rate)",
+        label: "Enabled",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm2_usv_h",
+        group: "Alarm 2 (Dose Rate)",
+        label: "Threshold (0 = Dynamic)",
+        kind: SettingKind::Float {
+            min: 0.0_f64,
+            max: 50.0_f64,
+            step: 0.05_f64,
+            unit: "µSv/h",
+        },
+        default_value: SettingValue::Float(0.50_f64),
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm2_led",
+        group: "Alarm 2 (Dose Rate)",
+        label: "Red LED",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm2_sound",
+        group: "Alarm 2 (Dose Rate)",
+        label: "Buzzer Sound",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm2_vibro",
+        group: "Alarm 2 (Dose Rate)",
+        label: "Vibration",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "alarm2_ticks",
+        group: "Alarm 2 (Dose Rate)",
+        label: "Alarm Clicks",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+}
+
+fn push_clicks_schema(schema: &mut Vec<SettingDescriptor>) {
+    let tick_sound_options: Vec<String> = TickSoundType::ALL
+        .iter()
+        .map(|preset| preset.as_setting_str().to_owned())
+        .collect();
+    schema.push(SettingDescriptor {
+        id: "ticks_enabled",
+        group: "Count Clicks",
+        label: "Clicks Enabled",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "ticks_scale",
+        group: "Count Clicks",
+        label: "Clicks Divider (1 per N)",
+        kind: SettingKind::Int {
+            min: 1,
+            max: 250,
+            unit: "cnt",
+        },
+        default_value: SettingValue::Int(20),
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "ticks_led",
+        group: "Count Clicks",
+        label: "Tick LED Flash",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "led_flash_ms",
+        group: "Count Clicks",
+        label: "LED Flash Duration",
+        kind: SettingKind::Int {
+            min: 10,
+            max: 200,
+            unit: "ms",
+        },
+        default_value: SettingValue::Int(20),
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "ticks_buzzer",
+        group: "Count Clicks",
+        label: "Tick Buzzer Sound",
+        kind: SettingKind::Bool,
+        default_value: SettingValue::Bool(true),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "tick_sound_type",
+        group: "Count Clicks",
+        label: "Sound Clicks Type",
+        kind: SettingKind::Choice {
+            options: tick_sound_options,
+        },
+        default_value: SettingValue::Choice(TickSoundType::Type3.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+}
+
+fn push_hardware_schema(schema: &mut Vec<SettingDescriptor>) {
+    schema.push(SettingDescriptor {
+        id: "ble_mode",
+        group: "Hardware & Power",
+        label: "Bluetooth Mode",
+        kind: SettingKind::Choice {
+            options: vec![
+                BleMode::Fast.as_setting_str().to_owned(),
+                BleMode::Medium.as_setting_str().to_owned(),
+                BleMode::BatterySaving.as_setting_str().to_owned(),
+            ],
+        },
+        default_value: SettingValue::Choice(BleMode::Medium.as_setting_str().to_owned()),
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "button_single",
+        group: "Hardware & Power",
+        label: "Button Single Press",
+        kind: SettingKind::Choice {
+            options: button_options(),
+        },
+        default_value: SettingValue::Choice(ButtonFunction::None.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "button_double",
+        group: "Hardware & Power",
+        label: "Button Double Press",
+        kind: SettingKind::Choice {
+            options: button_options(),
+        },
+        default_value: SettingValue::Choice(ButtonFunction::None.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "button_triple",
+        group: "Hardware & Power",
+        label: "Button Triple Press",
+        kind: SettingKind::Choice {
+            options: button_options(),
+        },
+        default_value: SettingValue::Choice(ButtonFunction::None.as_setting_str().to_owned()),
+        live_apply: true,
+    });
+    schema.push(SettingDescriptor {
+        id: "reset_dose",
+        group: "Hardware & Power",
+        label: "Reset Accumulated Dose",
+        kind: SettingKind::Action,
+        default_value: SettingValue::Action,
+        live_apply: false,
+    });
+    schema.push(SettingDescriptor {
+        id: "factory_reset_settings",
+        group: "Hardware & Power",
+        label: "Factory Reset Settings",
+        kind: SettingKind::Action,
+        default_value: SettingValue::Action,
+        live_apply: false,
+    });
+}
+
+/// Record a worker link error only if `my_gen` still matches the active worker generation.
+pub(super) fn record_stream_error(
+    current_gen: &AtomicU64,
+    my_gen: u64,
+    stream_error: &Mutex<Option<LinkError>>,
+    err: LinkError,
+) {
+    let mut guard = stream_error.lock().unwrap_or_else(PoisonError::into_inner);
+    if current_gen.load(Ordering::SeqCst) == my_gen {
+        *guard = Some(err);
+    }
+}
+
+async fn send_tx2_paced(
+    link: &Arc<dyn DeviceLink>,
+    tx_lock: &tokio::sync::Mutex<Option<Instant>>,
+    payload: &[u8],
+) -> Result<(), DeviceError> {
+    let pkt = protocol::build_tx2_packet(payload)?;
+    let mut last_tx = tx_lock.lock().await;
+    if let Some(prev) = *last_tx {
+        let elapsed = prev.elapsed();
+        if elapsed < TX_MIN_GAP {
+            tokio::time::sleep(TX_MIN_GAP.saturating_sub(elapsed)).await;
+        }
+    }
+    let res = link.send(&pkt).await;
+    *last_tx = Some(Instant::now());
+    drop(last_tx);
+    res?;
+    Ok(())
 }

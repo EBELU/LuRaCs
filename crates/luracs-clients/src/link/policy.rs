@@ -3,19 +3,10 @@
 use std::time::Duration;
 
 /// Progression of delays between consecutive reconnection attempts.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BackoffStrategy {
     /// Fixed delay between every retry attempt.
     Constant(Duration),
-    /// Linearly increasing delay `min(initial + step * attempt, max)`.
-    Linear {
-        /// Delay before the first retry (`attempt == 0`).
-        initial: Duration,
-        /// Increment added per subsequent retry.
-        step: Duration,
-        /// Upper bound on the computed delay.
-        max: Duration,
-    },
     /// Exponentially increasing delay `min(initial * multiplier^attempt, max)`.
     Exponential {
         /// Delay before the first retry (`attempt == 0`).
@@ -25,10 +16,19 @@ pub enum BackoffStrategy {
         /// Upper bound on the computed delay.
         max: Duration,
     },
+    /// Linearly increasing delay `min(initial + step * attempt, max)`.
+    Linear {
+        /// Delay before the first retry (`attempt == 0`).
+        initial: Duration,
+        /// Increment added per subsequent retry.
+        step: Duration,
+        /// Upper bound on the computed delay.
+        max: Duration,
+    },
 }
 
 /// Composable termination limits for reconnection loops.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReconnectLimit {
     /// Discontinues reconnection after `N` failed attempts.
     MaxAttempts(u32),
@@ -57,11 +57,11 @@ pub enum ReconnectLimit {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReconnectPolicy {
-    /// Delay schedule used between retry attempts.
-    pub strategy: BackoffStrategy,
+    enabled: bool,
     /// Termination conditions checked before each attempt.
     pub limits: Vec<ReconnectLimit>,
-    enabled: bool,
+    /// Delay schedule used between retry attempts.
+    pub strategy: BackoffStrategy,
 }
 
 impl BackoffStrategy {
@@ -69,7 +69,7 @@ impl BackoffStrategy {
     #[must_use]
     pub fn delay_for_attempt(&self, attempt: u32) -> Duration {
         match self {
-            Self::Constant(d) => *d,
+            Self::Constant(delay) => *delay,
             Self::Linear { initial, step, max } => {
                 let added = step.saturating_mul(attempt);
                 initial.saturating_add(added).min(*max)
@@ -91,7 +91,7 @@ impl BackoffStrategy {
                 if secs.is_nan() || secs < 0.0 {
                     return Duration::ZERO;
                 }
-                Duration::try_from_secs_f64(secs).map_or(*max, |d| d.min(*max))
+                Duration::try_from_secs_f64(secs).map_or(*max, |delay| delay.min(*max))
             }
         }
     }
@@ -151,7 +151,7 @@ impl ReconnectPolicy {
             match limit {
                 ReconnectLimit::MaxAttempts(0) => return false,
                 ReconnectLimit::MaxElapsed(max) if max.is_zero() => return false,
-                _ => {}
+                ReconnectLimit::MaxAttempts(_) | ReconnectLimit::MaxElapsed(_) => {}
             }
         }
         true
@@ -232,7 +232,7 @@ mod tests {
     fn backoff_exponential_and_linear_never_panic_on_huge_attempt() {
         let exp = BackoffStrategy::Exponential {
             initial: Duration::from_millis(500),
-            multiplier: 2.0,
+            multiplier: 2.0_f64,
             max: Duration::from_secs(10),
         };
         assert_eq!(exp.delay_for_attempt(1000), Duration::from_secs(10));
@@ -240,7 +240,7 @@ mod tests {
 
         let exp_zero = BackoffStrategy::Exponential {
             initial: Duration::ZERO,
-            multiplier: 2.0,
+            multiplier: 2.0_f64,
             max: Duration::from_secs(10),
         };
         assert_eq!(exp_zero.delay_for_attempt(2000), Duration::ZERO);
@@ -255,14 +255,14 @@ mod tests {
 
         let exp_neg = BackoffStrategy::Exponential {
             initial: Duration::from_millis(100),
-            multiplier: -2.0,
+            multiplier: -2.0_f64,
             max: Duration::from_secs(5),
         };
         assert_eq!(exp_neg.delay_for_attempt(0), Duration::ZERO);
         assert_eq!(exp_neg.delay_for_attempt(2), Duration::ZERO);
 
         let lin = BackoffStrategy::Linear {
-            initial: Duration::MAX - Duration::from_secs(1),
+            initial: Duration::MAX.checked_sub(Duration::from_secs(1)).unwrap(),
             step: Duration::from_secs(10),
             max: Duration::MAX,
         };
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn test_exponential_backoff() {
+    fn exponential_backoff() {
         let policy = ReconnectPolicy::exponential(
             Duration::from_millis(100),
             2.0,
@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn test_linear_backoff() {
+    fn linear_backoff() {
         let policy = ReconnectPolicy::linear(
             Duration::from_millis(100),
             Duration::from_millis(50),
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn test_max_elapsed_limit() {
+    fn max_elapsed_limit() {
         let policy = ReconnectPolicy::constant(Duration::from_millis(50))
             .with_max_elapsed(Duration::from_secs(1));
 
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn test_never_policy() {
+    fn never_policy() {
         let policy = ReconnectPolicy::never();
         assert!(!policy.is_reconnectable());
         assert_eq!(policy.next_attempt(0, Duration::ZERO), None);

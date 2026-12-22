@@ -1,7 +1,7 @@
 //! Deterministic in-memory [`DeviceLink`] for testing drivers, reconnection, and error paths.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -31,103 +31,79 @@ pub struct MockLink {
 
 #[derive(Debug)]
 struct MockLinkState {
-    status: LinkStatus,
-    reconnect_count: u32,
-    fail_next_send: Option<LinkError>,
-    fail_next_recv: Option<LinkError>,
     fail_next_reconnect: Option<LinkError>,
+    fail_next_recv: Option<LinkError>,
+    fail_next_send: Option<LinkError>,
     incoming_queue: VecDeque<Vec<u8>>,
+    reconnect_count: u32,
     sent_packets: Vec<Vec<u8>>,
+    status: LinkStatus,
 }
 
 impl MockLink {
     /// Creates a mock link configured with [`ReconnectPolicy::ble_default`].
     #[must_use]
-    pub fn ble_mock(name: impl Into<String>) -> Self {
+    pub fn ble_mock<S: Into<String>>(name: S) -> Self {
         Self::new(name, ReconnectPolicy::ble_default())
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, MockLinkState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Creates a connected mock link with the given display `name` and [`ReconnectPolicy`].
     #[must_use]
-    pub fn new(name: impl Into<String>, policy: ReconnectPolicy) -> Self {
+    pub fn new<S: Into<String>>(name: S, policy: ReconnectPolicy) -> Self {
         Self {
             name: name.into(),
             policy,
             state: Arc::new(Mutex::new(MockLinkState {
-                status: LinkStatus::Connected,
-                reconnect_count: 0,
-                fail_next_send: None,
-                fail_next_recv: None,
                 fail_next_reconnect: None,
+                fail_next_recv: None,
+                fail_next_send: None,
                 incoming_queue: VecDeque::new(),
+                reconnect_count: 0,
                 sent_packets: Vec::new(),
+                status: LinkStatus::Connected,
             })),
         }
     }
 
     /// Enqueues raw bytes to be returned by subsequent [`DeviceLink::recv`] calls.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal state mutex is poisoned.
-    pub fn push_incoming(&self, data: impl Into<Vec<u8>>) {
-        self.state
-            .lock()
-            .unwrap()
-            .incoming_queue
-            .push_back(data.into());
+    pub fn push_incoming<B: Into<Vec<u8>>>(&self, data: B) {
+        self.lock_state().incoming_queue.push_back(data.into());
     }
 
     /// Returns how many times [`DeviceLink::reconnect`] has been invoked.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal state mutex is poisoned.
     #[must_use]
     pub fn reconnect_count(&self) -> u32 {
-        self.state.lock().unwrap().reconnect_count
+        self.lock_state().reconnect_count
     }
 
     /// Returns a clone of all packets sent through this link so far.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal state mutex is poisoned.
     #[must_use]
     pub fn sent_packets(&self) -> Vec<Vec<u8>> {
-        self.state.lock().unwrap().sent_packets.clone()
+        self.lock_state().sent_packets.clone()
     }
 
     /// Configures a one-shot error to be returned by the next [`DeviceLink::reconnect`] call.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal state mutex is poisoned.
     pub fn set_fail_next_reconnect(&self, err: Option<LinkError>) {
-        self.state.lock().unwrap().fail_next_reconnect = err;
+        self.lock_state().fail_next_reconnect = err;
     }
 
     /// Configures a one-shot error to be returned by the next [`DeviceLink::recv`] call.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal state mutex is poisoned.
     pub fn set_fail_next_recv(&self, err: Option<LinkError>) {
-        self.state.lock().unwrap().fail_next_recv = err;
+        self.lock_state().fail_next_recv = err;
     }
 
     /// Configures a one-shot error to be returned by the next [`DeviceLink::send`] call.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal state mutex is poisoned.
     pub fn set_fail_next_send(&self, err: Option<LinkError>) {
-        self.state.lock().unwrap().fail_next_send = err;
+        self.lock_state().fail_next_send = err;
     }
 
     /// Creates a mock link configured with [`ReconnectPolicy::never`] (matching USB behavior).
     #[must_use]
-    pub fn usb_mock(name: impl Into<String>) -> Self {
+    pub fn usb_mock<S: Into<String>>(name: S) -> Self {
         Self::new(name, ReconnectPolicy::never())
     }
 }
@@ -139,7 +115,7 @@ impl DeviceLink for MockLink {
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        self.state.lock().unwrap().status = LinkStatus::Disconnected;
+        self.lock_state().status = LinkStatus::Disconnected;
         Ok(())
     }
 
@@ -147,8 +123,8 @@ impl DeviceLink for MockLink {
         if cancel.is_cancelled() {
             return Err(LinkError::Disconnected("mock reconnect cancelled".into()));
         }
-        let mut st = self.state.lock().unwrap();
-        st.reconnect_count += 1;
+        let mut st = self.lock_state();
+        st.reconnect_count = st.reconnect_count.saturating_add(1);
 
         if let Some(err) = st.fail_next_reconnect.take() {
             st.status = LinkStatus::Disconnected;
@@ -166,7 +142,7 @@ impl DeviceLink for MockLink {
     }
 
     async fn recv(&self, timeout: Duration) -> Result<Vec<u8>, LinkError> {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.lock_state();
         if let Some(err) = st.fail_next_recv.take() {
             if !matches!(err, LinkError::Timeout(_) | LinkError::Transient(_)) {
                 st.status = LinkStatus::Disconnected;
@@ -187,7 +163,7 @@ impl DeviceLink for MockLink {
     }
 
     async fn send(&self, data: &[u8]) -> Result<(), LinkError> {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.lock_state();
         if let Some(err) = st.fail_next_send.take() {
             if !matches!(err, LinkError::Timeout(_) | LinkError::Transient(_)) {
                 st.status = LinkStatus::Disconnected;
@@ -205,7 +181,7 @@ impl DeviceLink for MockLink {
     }
 
     fn status(&self) -> LinkStatus {
-        self.state.lock().unwrap().status.clone()
+        self.lock_state().status.clone()
     }
 }
 
@@ -214,7 +190,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_mock_link_basic_flow() {
+    async fn mock_link_basic_flow() {
         let link = MockLink::usb_mock("MOCK:1");
         assert_eq!(link.status(), LinkStatus::Connected);
         assert!(!link.reconnect_policy().is_reconnectable());
@@ -234,7 +210,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_mock_link_disconnect_and_reconnect() {
+    async fn mock_link_disconnect_and_reconnect() {
         let link = MockLink::ble_mock("BLE:Raysid");
         link.set_fail_next_send(Some(LinkError::Disconnected("dropped".into())));
 
@@ -249,7 +225,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_mock_link_recv_and_reconnect_failures_and_close() {
+    async fn mock_link_recv_and_reconnect_failures_and_close() {
         let link = MockLink::ble_mock("BLE:ErrTest");
         assert_eq!(link.name, "BLE:ErrTest");
 
@@ -284,7 +260,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_mock_link_transient_and_timeout_keep_connected_status() {
+    async fn mock_link_transient_and_timeout_keep_connected_status() {
         let link = MockLink::usb_mock("USB:Transient");
         link.set_fail_next_recv(Some(LinkError::Transient("glitch".into())));
         assert!(matches!(

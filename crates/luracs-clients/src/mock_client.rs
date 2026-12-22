@@ -48,136 +48,44 @@ const MOCK_SUPPORTED: [SupportedSetting; 2] =
 /// assert_eq!(info.channels, 1024);
 /// assert!(dev.hv_control().is_some());
 /// ```
+#[derive(Debug)]
 pub struct MockDevice {
-    name: String,
-    connection: ConnectionType,
     channels: usize,
+    connection: ConnectionType,
     mock: Mutex<MockState>,
+    name: String,
 }
 
+#[derive(Debug)]
 struct MockState {
-    /// Poll-loop control flag. Set by `start()`, cleared by `stop()`.
-    running: bool,
-    /// Lifecycle flag. Only true after `stop()`, matching Python's
-    /// `MockClient._stopped`.
-    stopped: bool,
-    /// Accumulated spectrum across all samples.
-    spect_buf: Array1<f64>,
     /// Accumulated live time from completed running segments (seconds).
     accumulated_live_time: f64,
-    /// Start timestamp of the current running segment, if running.
-    segment_start: Option<Instant>,
+    calib_coeff: Vec<f64>,
+    fine_gain: f64,
+    /// In-memory HV / amplifier / calibration settings.
+    hv_enabled: bool,
+    hv_volts: f64,
     /// Timestamp of the last time-scaled spectrum accumulation.
     last_sample_at: Option<Instant>,
+    lld: f64,
     /// Fractional expected counts carried across fast polls.
     pending_counts: f64,
     /// RNG, seeded once so the mock is deterministic-ish across a session.
     rng: SimpleRng,
-    /// In-memory HV / amplifier / calibration settings.
-    hv_enabled: bool,
-    hv_volts: f64,
-    fine_gain: f64,
-    lld: f64,
+    /// Poll-loop control flag. Set by `start()`, cleared by `stop()`.
+    running: bool,
+    /// Start timestamp of the current running segment, if running.
+    segment_start: Option<Instant>,
+    /// Accumulated spectrum across all samples.
+    spect_buf: Array1<f64>,
+    /// Lifecycle flag. Only true after `stop()`, matching Python's
+    /// `MockClient._stopped`.
+    stopped: bool,
     uld: f64,
-    calib_coeff: Vec<f64>,
 }
 
+#[derive(Debug)]
 struct SimpleRng(u64);
-
-fn cs137_template() -> &'static [f64; 128] {
-    static TEMPLATE: OnceLock<[f64; 128]> = OnceLock::new();
-    TEMPLATE.get_or_init(|| {
-        let mut out = [0.0f64; 128];
-        for (i, &v) in CS137_RAW.iter().enumerate() {
-            out[i] = (v + 1) as f64;
-        }
-        out
-    })
-}
-
-fn derive_mock_name(address: &DeviceAddress) -> String {
-    let candidate = match address {
-        DeviceAddress::Other(s) => s.trim().to_string(),
-        DeviceAddress::Ble { name, address } => {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() {
-                trimmed.to_string()
-            } else {
-                address.as_deref().map(str::trim).unwrap_or("").to_string()
-            }
-        }
-        DeviceAddress::Usb { serial, .. } => {
-            serial.as_deref().map(str::trim).unwrap_or("").to_string()
-        }
-        DeviceAddress::Network { host, port } => {
-            let trimmed = host.trim();
-            if trimmed.is_empty() {
-                String::new()
-            } else {
-                format!("{trimmed}:{port}")
-            }
-        }
-        DeviceAddress::Serial { port, baud_rate } => {
-            let trimmed = port.trim();
-            if trimmed.is_empty() {
-                String::new()
-            } else {
-                format!("{trimmed}@{baud_rate}")
-            }
-        }
-    };
-    if candidate.is_empty() || candidate.eq_ignore_ascii_case("none") {
-        "MockClient".to_string()
-    } else {
-        candidate
-    }
-}
-
-fn now_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
-/// Generate `count` sparse spectrum samples over 1024 channels.
-///
-/// Each sample lands in one of 8 channels under a Cs-137 template bin,
-/// chosen with probability proportional to that bin's template value.
-/// Accumulated per call, so the total spectrum gradually fills in.
-fn sample_sparse_spectrum(rng: &mut SimpleRng, count: usize) -> Array1<f64> {
-    let template = cs137_template();
-    let total: f64 = template.iter().sum();
-
-    let mut spectrum = Array1::<f64>::zeros(1024);
-    for _ in 0..count {
-        let mut target = rng.next_f64() * total;
-        let mut bin = 127usize;
-        for (i, &w) in template.iter().enumerate() {
-            target -= w;
-            if target <= 0.0 {
-                bin = i;
-                break;
-            }
-        }
-        let offset = rng.range_usize(0, 7);
-        spectrum[bin * 8 + offset] += 1.0;
-    }
-    spectrum
-}
-
-fn seed_from_name(name: &str) -> u64 {
-    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
-    for &b in name.as_bytes() {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01B3);
-    }
-    if hash == 0 {
-        0x1234_5678_9ABC_DEF0
-    } else {
-        hash
-    }
-}
 
 impl MockDevice {
     fn lock_state(&self) -> MutexGuard<'_, MockState> {
@@ -188,26 +96,11 @@ impl MockDevice {
     }
 
     /// Creates a new 1024-channel mock detector deriving its display name and deterministic RNG seed from `address`.
+    #[must_use]
     pub fn new(address: DeviceAddress, connection: ConnectionType) -> Self {
-        let name = derive_mock_name(&address);
+        let name = derive_mock_name(address);
         let seed = seed_from_name(&name);
         Self::with_name_and_seed(name, connection, seed)
-    }
-
-    /// Creates a new 1024-channel mock detector with an explicit PRNG `seed` for deterministic simulation tests.
-    pub fn with_seed(address: DeviceAddress, connection: ConnectionType, seed: u64) -> Self {
-        let name = derive_mock_name(&address);
-        Self::with_name_and_seed(name, connection, seed)
-    }
-
-    fn with_name_and_seed(name: String, connection: ConnectionType, seed: u64) -> Self {
-        let channels = 1024;
-        Self {
-            name,
-            connection,
-            channels,
-            mock: Mutex::new(MockState::new(channels, seed)),
-        }
     }
 
     fn snapshot_realtime(&self) -> WrappedRealTimePackage {
@@ -217,7 +110,7 @@ impl MockDevice {
             let dr = (cps / 250.0 + state.rng.normal(0.0, 0.01)).max(0.0);
             (cps, dr)
         } else {
-            (0.0, 0.0)
+            (0.0_f64, 0.0_f64)
         };
         drop(state);
         WrappedRealTimePackage {
@@ -232,16 +125,20 @@ impl MockDevice {
         let mut state = self.lock_state();
         if state.running {
             let now = Instant::now();
-            let dt = state.last_sample_at.replace(now).map_or(0.0, |prev| {
+            let dt = state.last_sample_at.replace(now).map_or(0.0_f64, |prev| {
                 now.saturating_duration_since(prev).as_secs_f64()
             });
             let rate = state.rng.normal(25.0, 5.0).max(1.0);
             state.pending_counts = rate.mul_add(dt, state.pending_counts);
-            let count = (state.pending_counts.floor() as usize).min(MOCK_MAX_COUNTS_PER_SAMPLE);
-            state.pending_counts = (state.pending_counts - count as f64).max(0.0);
+            let max_counts = u32::try_from(MOCK_MAX_COUNTS_PER_SAMPLE).unwrap_or(u32::MAX);
+            let count_u32 = f64_floor_to_u32(state.pending_counts.floor()).min(max_counts);
+            let count = usize::try_from(count_u32).unwrap_or(MOCK_MAX_COUNTS_PER_SAMPLE);
+            state.pending_counts = (state.pending_counts - f64::from(count_u32)).max(0.0_f64);
             if count > 0 {
                 let sample = sample_sparse_spectrum(&mut state.rng, count);
-                state.spect_buf += &sample;
+                for (dst, &src) in state.spect_buf.iter_mut().zip(sample.iter()) {
+                    *dst += src;
+                }
             }
         }
         let live_time = state.live_time();
@@ -260,7 +157,7 @@ impl MockDevice {
         let voltage = if state.hv_enabled {
             state.hv_volts
         } else {
-            0.0
+            0.0_f64
         };
         let desired_voltage = state.hv_volts;
         let lld = state.lld;
@@ -280,6 +177,23 @@ impl MockDevice {
             ..Default::default()
         }
     }
+
+    fn with_name_and_seed(name: String, connection: ConnectionType, seed: u64) -> Self {
+        let channels = 1024;
+        Self {
+            channels,
+            connection,
+            mock: Mutex::new(MockState::new(channels, seed)),
+            name,
+        }
+    }
+
+    /// Creates a new 1024-channel mock detector with an explicit PRNG `seed` for deterministic simulation tests.
+    #[must_use]
+    pub fn with_seed(address: DeviceAddress, connection: ConnectionType, seed: u64) -> Self {
+        let name = derive_mock_name(address);
+        Self::with_name_and_seed(name, connection, seed)
+    }
 }
 
 #[async_trait]
@@ -298,7 +212,7 @@ impl DeviceDriver for MockDevice {
         schema.push(crate::driver::calibration_poly_schema(2));
         DeviceInfo {
             name: self.name.clone(),
-            model: "mock".to_string(),
+            model: "mock".to_owned(),
             kind: crate::devices::DeviceKind::Mock,
             channels: self.channels,
             connection_type: self.connection,
@@ -315,24 +229,21 @@ impl DeviceDriver for MockDevice {
         let state = self.lock_state();
         let mut out = HashMap::with_capacity(6);
         out.insert(
-            "hv_enabled".to_string(),
+            "hv_enabled".to_owned(),
             SettingValue::Bool(state.hv_enabled),
         );
-        out.insert("hv_volts".to_string(), SettingValue::Float(state.hv_volts));
+        out.insert("hv_volts".to_owned(), SettingValue::Float(state.hv_volts));
+        out.insert("fine_gain".to_owned(), SettingValue::Float(state.fine_gain));
         out.insert(
-            "fine_gain".to_string(),
-            SettingValue::Float(state.fine_gain),
+            "lld".to_owned(),
+            SettingValue::Int(i64::from(f64_floor_to_u32(state.lld.round()))),
         );
         out.insert(
-            "lld".to_string(),
-            SettingValue::Int(state.lld.round() as i64),
+            "uld".to_owned(),
+            SettingValue::Int(i64::from(f64_floor_to_u32(state.uld.round()))),
         );
         out.insert(
-            "uld".to_string(),
-            SettingValue::Int(state.uld.round() as i64),
-        );
-        out.insert(
-            "calibration".to_string(),
+            "calibration".to_owned(),
             SettingValue::CalibrationPoly(state.calib_coeff.clone()),
         );
         drop(state);
@@ -349,9 +260,9 @@ impl DeviceDriver for MockDevice {
 
     async fn reset_spectrum(&self) -> Result<(), DeviceError> {
         let mut state = self.lock_state();
-        state.spect_buf.fill(0.0);
-        state.accumulated_live_time = 0.0;
-        state.pending_counts = 0.0;
+        state.spect_buf.fill(0.0_f64);
+        state.accumulated_live_time = 0.0_f64;
+        state.pending_counts = 0.0_f64;
         let now = state.running.then(Instant::now);
         state.segment_start = now;
         state.last_sample_at = now;
@@ -360,9 +271,9 @@ impl DeviceDriver for MockDevice {
     }
 
     async fn set_calibration(&self, coeffs: &[f64]) -> Result<(), DeviceError> {
-        if coeffs.is_empty() || !coeffs.iter().all(|c| c.is_finite()) {
+        if coeffs.is_empty() || !coeffs.iter().all(|coeff| coeff.is_finite()) {
             return Err(DeviceError::Protocol(
-                "MockDevice calibration coefficients must be non-empty and finite".to_string(),
+                "MockDevice calibration coefficients must be non-empty and finite".to_owned(),
             ));
         }
         let mut state = self.lock_state();
@@ -414,7 +325,7 @@ impl HvControl for MockDevice {
     }
 
     async fn set_hv(&self, volts: f64) -> Result<(), DeviceError> {
-        if !volts.is_finite() || !(0.0..=MOCK_MAX_HV_VOLTS).contains(&volts) {
+        if !volts.is_finite() || !(0.0_f64..=MOCK_MAX_HV_VOLTS).contains(&volts) {
             return Err(DeviceError::Protocol(format!(
                 "MockDevice HV {volts} V out of range [0, {MOCK_MAX_HV_VOLTS}]"
             )));
@@ -433,8 +344,8 @@ impl HvControl for MockDevice {
     }
 
     async fn set_lld(&self, lld: f64) -> Result<(), DeviceError> {
-        let max_ch = self.channels.saturating_sub(1) as f64;
-        if !lld.is_finite() || !(0.0..=max_ch).contains(&lld) {
+        let max_ch = f64::from(u32::try_from(self.channels.saturating_sub(1)).unwrap_or(u32::MAX));
+        if !lld.is_finite() || !(0.0_f64..=max_ch).contains(&lld) {
             return Err(DeviceError::Protocol(format!(
                 "MockDevice LLD {lld} out of range [0, {max_ch}]"
             )));
@@ -446,8 +357,8 @@ impl HvControl for MockDevice {
     }
 
     async fn set_uld(&self, uld: f64) -> Result<(), DeviceError> {
-        let max_ch = self.channels.saturating_sub(1) as f64;
-        if !uld.is_finite() || !(0.0..=max_ch).contains(&uld) {
+        let max_ch = f64::from(u32::try_from(self.channels.saturating_sub(1)).unwrap_or(u32::MAX));
+        if !uld.is_finite() || !(0.0_f64..=max_ch).contains(&uld) {
             return Err(DeviceError::Protocol(format!(
                 "MockDevice ULD {uld} out of range [0, {max_ch}]"
             )));
@@ -463,7 +374,7 @@ impl MockState {
     fn live_time(&self) -> f64 {
         let active = self
             .segment_start
-            .map_or(0.0, |ts| ts.elapsed().as_secs_f64());
+            .map_or(0.0_f64, |ts| ts.elapsed().as_secs_f64());
         self.accumulated_live_time + active
     }
 
@@ -482,7 +393,7 @@ impl MockState {
             hv_volts: 0.0,
             fine_gain: 1.0,
             lld: 0.0,
-            uld: channels.saturating_sub(1) as f64,
+            uld: f64::from(u32::try_from(channels.saturating_sub(1)).unwrap_or(u32::MAX)),
             calib_coeff: DEFAULT_CALIB_COEFF.to_vec(),
         }
     }
@@ -499,14 +410,17 @@ impl SimpleRng {
 
     fn next_f64(&mut self) -> f64 {
         // Uniform in (0, 1]
-        ((self.next_u64() >> 11) + 1) as f64 / ((1u64 << 53) as f64)
+        let val = (self.next_u64() >> 11_u32).saturating_add(1);
+        let hi = f64::from(u32::try_from(val >> 32_u32).unwrap_or(0));
+        let lo = f64::from(u32::try_from(val & 0xFFFF_FFFF_u64).unwrap_or(0));
+        hi.mul_add(4_294_967_296.0_f64, lo) / 9_007_199_254_740_992.0_f64
     }
 
     const fn next_u64(&mut self) -> u64 {
         let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
+        x ^= x << 13_u32;
+        x ^= x >> 7_u32;
+        x ^= x << 17_u32;
         self.0 = x;
         x
     }
@@ -518,9 +432,128 @@ impl SimpleRng {
         std_dev.mul_add(z, mean)
     }
 
-    const fn range_usize(&mut self, lo: usize, hi_inclusive: usize) -> usize {
-        let span = (hi_inclusive - lo + 1) as u64;
-        lo + (self.next_u64() % span) as usize
+    fn range_usize(&mut self, lo: usize, hi_inclusive: usize) -> usize {
+        let span = u64::try_from(hi_inclusive.saturating_sub(lo))
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        let offset = usize::try_from(self.next_u64().checked_rem(span).unwrap_or(0)).unwrap_or(0);
+        lo.saturating_add(offset)
+    }
+}
+
+fn cs137_template() -> &'static [f64; 128] {
+    static TEMPLATE: OnceLock<[f64; 128]> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let mut out = [0.0_f64; 128];
+        for (slot, &val) in out.iter_mut().zip(CS137_RAW.iter()) {
+            *slot = f64::from(val.saturating_add(1));
+        }
+        out
+    })
+}
+
+fn derive_mock_name(address: DeviceAddress) -> String {
+    let candidate = match address {
+        DeviceAddress::Other(raw) => raw.trim().to_owned(),
+        DeviceAddress::Ble {
+            name,
+            address: ble_addr,
+        } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                ble_addr.as_deref().map_or("", str::trim).to_owned()
+            } else {
+                trimmed.to_owned()
+            }
+        }
+        DeviceAddress::Usb { serial, .. } => serial.as_deref().map_or("", str::trim).to_owned(),
+        DeviceAddress::Network { host, port } => {
+            let trimmed = host.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed}:{port}")
+            }
+        }
+        DeviceAddress::Serial { port, baud_rate } => {
+            let trimmed = port.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!("{trimmed}@{baud_rate}")
+            }
+        }
+    };
+    if candidate.is_empty() || candidate.eq_ignore_ascii_case("none") {
+        "MockClient".to_owned()
+    } else {
+        candidate
+    }
+}
+
+fn f64_floor_to_u32(val: f64) -> u32 {
+    if !val.is_finite() || val < 1.0_f64 {
+        return 0;
+    }
+    if val >= f64::from(u32::MAX) {
+        return u32::MAX;
+    }
+    let bits = val.to_bits();
+    let biased_exp = u32::try_from((bits >> 52_u32) & 0x7FF_u64).unwrap_or(0);
+    let Some(exp) = biased_exp.checked_sub(1023) else {
+        return 0;
+    };
+    let mantissa = (bits & ((1_u64 << 52_u32) - 1)) | (1_u64 << 52_u32);
+    let Some(shift) = 52_u32.checked_sub(exp) else {
+        return u32::MAX;
+    };
+    u32::try_from(mantissa >> shift).unwrap_or(u32::MAX)
+}
+
+fn now_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0_f64, |dur| dur.as_secs_f64())
+}
+
+/// Generate `count` sparse spectrum samples over 1024 channels.
+///
+/// Each sample lands in one of 8 channels under a Cs-137 template bin,
+/// chosen with probability proportional to that bin's template value.
+/// Accumulated per call, so the total spectrum gradually fills in.
+fn sample_sparse_spectrum(rng: &mut SimpleRng, count: usize) -> Array1<f64> {
+    let template = cs137_template();
+    let total: f64 = template.iter().sum();
+
+    let mut spectrum = Array1::<f64>::zeros(1024);
+    for _ in 0..count {
+        let mut target = rng.next_f64() * total;
+        let mut bin = 127_usize;
+        for (idx, &weight) in template.iter().enumerate() {
+            target -= weight;
+            if target <= 0.0_f64 {
+                bin = idx;
+                break;
+            }
+        }
+        let offset = rng.range_usize(0, 7);
+        if let Some(cell) = spectrum.get_mut(bin.saturating_mul(8).saturating_add(offset)) {
+            *cell += 1.0_f64;
+        }
+    }
+    spectrum
+}
+
+fn seed_from_name(name: &str) -> u64 {
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+    for &byte in name.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01B3);
+    }
+    if hash == 0 {
+        0x1234_5678_9ABC_DEF0
+    } else {
+        hash
     }
 }
 
@@ -530,7 +563,7 @@ mod tests {
     use crate::devices::{DeviceKind, connect_device};
 
     #[tokio::test]
-    async fn test_mock_device_hv_control_calibration_and_read_settings() {
+    async fn mock_device_hv_control_calibration_and_read_settings() {
         let dev = MockDevice::new(
             DeviceAddress::Other("MockSettings".into()),
             ConnectionType::Usb,
@@ -552,55 +585,50 @@ mod tests {
         assert!(hv.set_lld(-1.0).await.is_err());
         assert!(hv.set_uld(5000.0).await.is_err());
 
-        let new_calib = vec![1.0, 2.5, 0.001];
+        let new_calib = vec![1.0_f64, 2.5_f64, 0.001_f64];
         dev.set_calibration(&new_calib).await.unwrap();
         assert!(dev.set_calibration(&[]).await.is_err());
-        assert!(dev.set_calibration(&[1.0, f64::INFINITY]).await.is_err());
+        assert!(
+            dev.set_calibration(&[1.0_f64, f64::INFINITY])
+                .await
+                .is_err()
+        );
 
         let settings = dev.read_settings().await.unwrap();
-        assert_eq!(
-            settings.get("hv_enabled"),
-            Some(&crate::SettingValue::Bool(true))
-        );
-        assert_eq!(
-            settings.get("hv_volts"),
-            Some(&crate::SettingValue::Float(750.0))
-        );
-        assert_eq!(
-            settings.get("fine_gain"),
-            Some(&crate::SettingValue::Float(1.25))
-        );
-        assert_eq!(settings.get("lld"), Some(&crate::SettingValue::Int(12)));
-        assert_eq!(settings.get("uld"), Some(&crate::SettingValue::Int(900)));
+        assert_eq!(settings.get("hv_enabled"), Some(&SettingValue::Bool(true)));
+        assert_eq!(settings.get("hv_volts"), Some(&SettingValue::Float(750.0)));
+        assert_eq!(settings.get("fine_gain"), Some(&SettingValue::Float(1.25)));
+        assert_eq!(settings.get("lld"), Some(&SettingValue::Int(12)));
+        assert_eq!(settings.get("uld"), Some(&SettingValue::Int(900)));
         assert_eq!(
             settings.get("calibration"),
-            Some(&crate::SettingValue::CalibrationPoly(new_calib.clone()))
+            Some(&SettingValue::CalibrationPoly(new_calib.clone()))
         );
 
         let status = dev.read_status().await.unwrap();
-        assert!((status.voltage - 750.0).abs() < 1e-9);
-        assert!((status.desired_voltage - 750.0).abs() < 1e-9);
-        assert!((status.fine_gain - 1.25).abs() < 1e-9);
-        assert!((status.lower_level_discriminator - 12.0).abs() < 1e-9);
-        assert!((status.upper_level_discriminator - 900.0).abs() < 1e-9);
+        assert!((status.voltage - 750.0).abs() < 1e-9_f64);
+        assert!((status.desired_voltage - 750.0).abs() < 1e-9_f64);
+        assert!((status.fine_gain - 1.25).abs() < 1e-9_f64);
+        assert!((status.lower_level_discriminator - 12.0).abs() < 1e-9_f64);
+        assert!((status.upper_level_discriminator - 900.0).abs() < 1e-9_f64);
 
         let spec = dev.read_spectrum().await.unwrap();
         assert_eq!(spec.calib_coeff, Some(new_calib));
 
         // apply_setting delegates cleanly to HvControl & set_calibration.
-        dev.apply_setting("hv_volts", crate::SettingValue::Float(600.0))
+        dev.apply_setting("hv_volts", SettingValue::Float(600.0))
             .await
             .unwrap();
-        dev.apply_setting("hv_enabled", crate::SettingValue::Bool(false))
+        dev.apply_setting("hv_enabled", SettingValue::Bool(false))
             .await
             .unwrap();
         let status_off = dev.read_status().await.unwrap();
-        assert!((status_off.voltage - 0.0).abs() < 1e-9);
-        assert!((status_off.desired_voltage - 600.0).abs() < 1e-9);
+        assert!((status_off.voltage - 0.0_f64).abs() < 1e-9_f64);
+        assert!((status_off.desired_voltage - 600.0_f64).abs() < 1e-9_f64);
     }
 
     #[tokio::test]
-    async fn test_mock_device_lifecycle_and_telemetry() {
+    async fn mock_device_lifecycle_and_telemetry() {
         let connected = connect_device(
             DeviceAddress::Ble {
                 name: "MockClient".into(),
@@ -628,7 +656,7 @@ mod tests {
 
         let status = dev.read_status().await.unwrap();
         assert_eq!(status.battery, Some(100));
-        assert!((status.temperature - 22.5).abs() < 1e-6);
+        assert!((status.temperature - 22.5).abs() < 1e-6_f64);
 
         let spec1 = dev.read_spectrum().await.unwrap();
         assert_eq!(spec1.y_axis.len(), 1024);
@@ -656,12 +684,12 @@ mod tests {
     }
 
     #[test]
-    fn test_mock_device_multi_instance_naming_and_fallback() {
-        let a = MockDevice::new(DeviceAddress::Other("Mock-A".into()), ConnectionType::Ble);
-        let b = MockDevice::new(DeviceAddress::Other("Mock-B".into()), ConnectionType::Ble);
-        assert_eq!(a.info().name, "Mock-A");
-        assert_eq!(b.info().name, "Mock-B");
-        assert_ne!(a.info().name, b.info().name);
+    fn mock_device_multi_instance_naming_and_fallback() {
+        let dev_a = MockDevice::new(DeviceAddress::Other("Mock-A".into()), ConnectionType::Ble);
+        let dev_b = MockDevice::new(DeviceAddress::Other("Mock-B".into()), ConnectionType::Ble);
+        assert_eq!(dev_a.info().name, "Mock-A");
+        assert_eq!(dev_b.info().name, "Mock-B");
+        assert_ne!(dev_a.info().name, dev_b.info().name);
 
         let empty = MockDevice::new(DeviceAddress::Other("   ".into()), ConnectionType::Usb);
         assert_eq!(empty.info().name, "MockClient");
@@ -692,7 +720,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_mock_device_recovers_from_poisoned_mutex() {
+    async fn mock_device_recovers_from_poisoned_mutex() {
         let dev = std::sync::Arc::new(MockDevice::new(
             DeviceAddress::Other("MockPoison".into()),
             ConnectionType::Usb,
@@ -701,19 +729,19 @@ mod tests {
         drop(
             std::thread::spawn(move || {
                 let _guard = dev_clone.mock.lock().unwrap();
-                panic!("intentional poison");
+                assert!(dev_clone.name.is_empty(), "intentional poison");
             })
             .join(),
         );
         assert!(dev.mock.is_poisoned());
-        assert!(dev.read_realtime().await.is_ok());
-        assert!(dev.read_status().await.is_ok());
-        assert!(dev.read_spectrum().await.is_ok());
-        assert!(dev.read_settings().await.is_ok());
+        let _ = dev.read_realtime().await.unwrap();
+        let _ = dev.read_status().await.unwrap();
+        drop(dev.read_spectrum().await.unwrap());
+        drop(dev.read_settings().await.unwrap());
     }
 
     #[tokio::test]
-    async fn test_mock_device_time_scaled_spectrum_counts() {
+    async fn mock_device_time_scaled_spectrum_counts() {
         let dev = MockDevice::new(
             DeviceAddress::Other("MockTimeScale".into()),
             ConnectionType::Usb,
@@ -721,12 +749,12 @@ mod tests {
         dev.reset_spectrum().await.unwrap();
 
         // Rapid back-to-back reads should NOT accumulate 20-30 counts per call.
-        for _ in 0..10 {
+        for _ in 0..10_u8 {
             drop(dev.read_spectrum().await.unwrap());
         }
         let rapid_sum = dev.read_spectrum().await.unwrap().y_axis.sum();
         assert!(
-            rapid_sum < 15.0,
+            rapid_sum < 15.0_f64,
             "rapid back-to-back spectrum reads should be time-scaled, got {rapid_sum} counts"
         );
 
@@ -740,7 +768,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_mock_device_with_seed_determinism_and_channel_bounds() {
+    async fn mock_device_with_seed_determinism_and_channel_bounds() {
         use crate::device_wrapper_base::SettingKind;
 
         let a1 = MockDevice::with_seed(
@@ -753,7 +781,7 @@ mod tests {
             ConnectionType::Usb,
             0xCAFE_BABE_1234_5678,
         );
-        let b = MockDevice::with_seed(
+        let other = MockDevice::with_seed(
             DeviceAddress::Other("Mock-Seed-C".into()),
             ConnectionType::Usb,
             0xDEAD_BEEF_8765_4321,
@@ -761,17 +789,17 @@ mod tests {
 
         let rt_a1 = a1.read_realtime().await.unwrap();
         let rt_a2 = a2.read_realtime().await.unwrap();
-        let rt_b = b.read_realtime().await.unwrap();
-        assert!((rt_a1.cps - rt_a2.cps).abs() < 1e-12);
-        assert!((rt_a1.dr - rt_a2.dr).abs() < 1e-12);
-        assert!((rt_a1.cps - rt_b.cps).abs() > 1e-6);
+        let rt_other = other.read_realtime().await.unwrap();
+        assert!((rt_a1.cps - rt_a2.cps).abs() < 1e-12_f64);
+        assert!((rt_a1.dr - rt_a2.dr).abs() < 1e-12_f64);
+        assert!((rt_a1.cps - rt_other.cps).abs() > 1e-6_f64);
 
         // Two distinct MockDevice::new instances with different names must not share identical lockstep seeds.
         let m1 = MockDevice::new(DeviceAddress::Other("Mock-1".into()), ConnectionType::Usb);
         let m2 = MockDevice::new(DeviceAddress::Other("Mock-2".into()), ConnectionType::Usb);
         assert!(
             (m1.read_realtime().await.unwrap().cps - m2.read_realtime().await.unwrap().cps).abs()
-                > 1e-6
+                > 1e-6_f64
         );
 
         // LLD/ULD max channel index for 1024 channels is 1023, not 1024.
@@ -779,7 +807,7 @@ mod tests {
             .info()
             .settings_schema
             .into_iter()
-            .find(|d| d.id == "uld")
+            .find(|desc| desc.id == "uld")
             .unwrap();
         assert!(matches!(
             uld_desc.kind,
@@ -790,6 +818,6 @@ mod tests {
             }
         ));
         assert!(a1.hv_control().unwrap().set_uld(1024.0).await.is_err());
-        assert!(a1.hv_control().unwrap().set_uld(1023.0).await.is_ok());
+        a1.hv_control().unwrap().set_uld(1023.0).await.unwrap();
     }
 }

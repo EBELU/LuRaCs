@@ -18,39 +18,14 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// [`DeviceLink`] adapter for `reqwest`-backed network instruments supervised by [`DeviceRunner`](crate::runner::DeviceRunner).
 pub struct HttpLink {
-    name: String,
     base_url: String,
-    probe_url: String,
     client: reqwest::Client,
-    status: RwLock<LinkStatus>,
-    closed: AtomicBool,
     close_token: CancelToken,
+    closed: AtomicBool,
+    name: String,
     policy: ReconnectPolicy,
-}
-
-impl fmt::Debug for HttpLink {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HttpLink")
-            .field("name", &self.name)
-            .field("base_url", &self.base_url)
-            .field("probe_url", &self.probe_url)
-            .field("status", &self.status())
-            .field("closed", &self.closed.load(Ordering::Acquire))
-            .field("policy", &self.policy)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Normalizes a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
-/// or `"http://192.168.1.10:8080"`) into an `http(s)://...` base URL without a trailing slash.
-#[must_use]
-pub fn normalize_base_url(address: &str) -> String {
-    let trimmed = address.trim().trim_end_matches('/');
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else {
-        format!("http://{trimmed}")
-    }
+    probe_url: String,
+    status: RwLock<LinkStatus>,
 }
 
 impl HttpLink {
@@ -92,11 +67,25 @@ impl HttpLink {
     ///
     /// # Panics
     ///
-    /// Panics if building the default `reqwest::Client` fails.
+    /// Panics if initializing the fallback `reqwest::Client` fails.
     #[must_use]
     pub fn new(base_url: &str) -> Self {
-        Self::new_with_probe(base_url, "", ReconnectPolicy::network_default())
-            .expect("failed to build default reqwest HTTP client")
+        Self::new_with_probe(base_url, "", ReconnectPolicy::network_default()).unwrap_or_else(
+            |err| {
+                tracing::error!(error = %err, "failed to build customized HTTP client; using default");
+                let trimmed = base_url.trim_end_matches('/').to_owned();
+                Self {
+                    name: format!("NET:{trimmed}"),
+                    probe_url: trimmed.clone(),
+                    base_url: trimmed,
+                    client: reqwest::Client::new(),
+                    status: RwLock::new(LinkStatus::Connected),
+                    closed: AtomicBool::new(false),
+                    close_token: CancelToken::new(),
+                    policy: ReconnectPolicy::network_default(),
+                }
+            },
+        )
     }
 
     /// Constructs an [`HttpLink`] with an explicit health probe path and [`ReconnectPolicy`].
@@ -110,9 +99,9 @@ impl HttpLink {
         policy: ReconnectPolicy,
     ) -> Result<Self, DeviceError> {
         drop(rustls::crypto::aws_lc_rs::default_provider().install_default());
-        let trimmed = base_url.trim_end_matches('/').to_string();
+        let trimmed = base_url.trim_end_matches('/').to_owned();
         let normalized_probe = if probe_path.is_empty() || probe_path.starts_with('/') {
-            probe_path.to_string()
+            probe_path.to_owned()
         } else {
             format!("/{probe_path}")
         };
@@ -121,20 +110,20 @@ impl HttpLink {
             .no_proxy()
             .timeout(DEFAULT_TIMEOUT)
             .build()
-            .map_err(|e| {
+            .map_err(|err| {
                 DeviceError::Link(LinkError::Fatal(format!(
-                    "failed to build HTTP client: {e}"
+                    "failed to build HTTP client: {err}"
                 )))
             })?;
         Ok(Self {
-            name: format!("NET:{trimmed}"),
-            base_url: trimmed,
-            probe_url,
+            base_url: trimmed.clone(),
             client,
-            status: RwLock::new(LinkStatus::Connected),
-            closed: AtomicBool::new(false),
             close_token: CancelToken::new(),
+            closed: AtomicBool::new(false),
+            name: format!("NET:{trimmed}"),
             policy,
+            probe_url,
+            status: RwLock::new(LinkStatus::Connected),
         })
     }
 
@@ -145,11 +134,24 @@ impl HttpLink {
     }
 
     fn set_status(&self, new_status: LinkStatus) {
-        let mut guard = self.status.write().unwrap_or_else(|e| {
+        let mut guard = self.status.write().unwrap_or_else(|err| {
             tracing::error!(name = %self.name, "HTTP link status lock poisoned, recovering");
-            e.into_inner()
+            err.into_inner()
         });
         *guard = new_status;
+    }
+}
+
+impl fmt::Debug for HttpLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpLink")
+            .field("name", &self.name)
+            .field("base_url", &self.base_url)
+            .field("probe_url", &self.probe_url)
+            .field("status", &self.status())
+            .field("closed", &self.closed.load(Ordering::Acquire))
+            .field("policy", &self.policy)
+            .finish_non_exhaustive()
     }
 }
 
@@ -196,7 +198,7 @@ impl DeviceLink for HttpLink {
             tracing::debug!(
                 url = %self.probe_url,
                 attempt,
-                delay_ms = delay.as_millis() as u64,
+                delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
                 "Waiting before HTTP reconnect probe"
             );
 
@@ -236,8 +238,8 @@ impl DeviceLink for HttpLink {
                     tracing::info!(url = %self.probe_url, attempt, "Reconnected HTTP link");
                     return Ok(());
                 }
-                Err(e) => {
-                    let link_err = Self::map_probe_error(&self.probe_url, &e);
+                Err(err) => {
+                    let link_err = Self::map_probe_error(&self.probe_url, &err);
                     if link_err.is_recoverable() {
                         tracing::debug!(
                             url = %self.probe_url,
@@ -245,7 +247,7 @@ impl DeviceLink for HttpLink {
                             error = %link_err,
                             "HTTP reconnect probe failed with recoverable error"
                         );
-                        attempt += 1;
+                        attempt = attempt.saturating_add(1);
                         continue;
                     }
                     self.set_status(LinkStatus::Failed(link_err.to_string()));
@@ -278,20 +280,47 @@ impl DeviceLink for HttpLink {
     fn status(&self) -> LinkStatus {
         self.status
             .read()
-            .unwrap_or_else(|e| {
+            .unwrap_or_else(|err| {
                 tracing::error!(name = %self.name, "HTTP link status lock poisoned, recovering");
-                e.into_inner()
+                err.into_inner()
             })
             .clone()
     }
 }
 
+/// Normalizes a user-supplied address (e.g. `"192.168.1.10"`, `"localhost:8000"`,
+/// or `"http://192.168.1.10:8080"`) into an `http(s)://...` base URL without a trailing slash.
+#[must_use]
+pub fn normalize_base_url(address: &str) -> String {
+    let trimmed = address.trim().trim_end_matches('/');
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_owned()
+    } else {
+        format!("http://{trimmed}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    mod prop_tests {
+        use super::super::normalize_base_url;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_normalize_base_url_never_panics(input in ".*") {
+                let normalized = normalize_base_url(&input);
+                prop_assert!(
+                    normalized.starts_with("http://") || normalized.starts_with("https://")
+                );
+            }
+        }
+    }
+
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
 
     use super::*;
@@ -305,7 +334,7 @@ mod tests {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let queue = Arc::clone(&queue);
                 tokio::spawn(async move {
-                    let mut buf = [0u8; 4096];
+                    let mut buf = [0_u8; 4096];
                     if let Ok(n) = socket.read(&mut buf).await
                         && n > 0
                     {
@@ -329,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn test_normalize_base_url() {
+    fn normalize_base_url_handles_schemes_and_whitespace() {
         assert_eq!(normalize_base_url("192.168.1.50"), "http://192.168.1.50");
         assert_eq!(
             normalize_base_url("localhost:8000/"),
@@ -346,8 +375,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_http_link_basic_lifecycle_and_probe_path() {
-        let base_url = spawn_mock_http_server(vec![("200 OK", "ok".to_string())]).await;
+    async fn http_link_basic_lifecycle_and_probe_path() {
+        let base_url = spawn_mock_http_server(vec![("200 OK", "ok".to_owned())]).await;
 
         let link = HttpLink::new(&base_url);
         assert_eq!(link.address_name(), format!("NET:{base_url}"));
@@ -355,8 +384,8 @@ mod tests {
         assert_eq!(link.probe_url(), base_url);
         assert_eq!(link.status(), LinkStatus::Connected);
         assert!(link.reconnect_policy().is_reconnectable());
-        assert!(link.send(b"x").await.is_ok());
-        assert!(link.recv(Duration::from_millis(10)).await.is_ok());
+        link.send(b"x").await.unwrap();
+        link.recv(Duration::from_millis(10)).await.unwrap();
 
         let probe_link = HttpLink::new_with_probe(
             &base_url,
@@ -365,11 +394,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(probe_link.probe_url(), format!("{base_url}/health"));
-        assert!(probe_link.reconnect(&CancelToken::new()).await.is_ok());
+        probe_link.reconnect(&CancelToken::new()).await.unwrap();
 
-        assert!(link.close().await.is_ok());
+        link.close().await.unwrap();
         assert_eq!(link.status(), LinkStatus::Disconnected);
-        assert!(matches!(link.send(b"x").await, Err(LinkError::Disconnected(_))));
+        assert!(matches!(
+            link.send(b"x").await,
+            Err(LinkError::Disconnected(_))
+        ));
         assert!(matches!(
             link.recv(Duration::from_millis(10)).await,
             Err(LinkError::Disconnected(_))
@@ -377,11 +409,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_http_link_probe_retries_503_and_respects_cancel() {
+    async fn http_link_probe_retries_503_and_respects_cancel() {
         let base_url = spawn_mock_http_server(vec![
             ("503 Service Unavailable", String::new()),
             ("502 Bad Gateway", String::new()),
-            ("200 OK", "ok".to_string()),
+            ("200 OK", "ok".to_owned()),
         ])
         .await;
 
@@ -425,20 +457,5 @@ mod tests {
             .await
             .expect("HTTP reconnect should abort promptly on cancel");
         assert!(matches!(res, Err(LinkError::Disconnected(_))));
-    }
-
-    mod prop_tests {
-        use super::normalize_base_url;
-        use proptest::prelude::*;
-
-        proptest! {
-            #[test]
-            fn prop_normalize_base_url_never_panics(s in ".*") {
-                let normalized = normalize_base_url(&s);
-                prop_assert!(
-                    normalized.starts_with("http://") || normalized.starts_with("https://")
-                );
-            }
-        }
     }
 }

@@ -7,12 +7,10 @@ use detective_x::{
     MockUsbTransport,
 };
 
-use super::{
-    DEFAULT_PORT, DetectiveXDriver, PRODUCT_ID_DETECTIVE_X, USB_PRODUCT_IDS, VENDOR_ID,
-};
+use super::{DEFAULT_PORT, DetectiveXDriver, PRODUCT_ID_DETECTIVE_X, USB_PRODUCT_IDS, VENDOR_ID};
 use crate::device_wrapper_base::{ConnectionType, SettingValue};
-use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, LinkError, LinkStatus};
+use crate::driver::{DeviceDriver as _, DeviceError};
+use crate::link::{DeviceLink as _, LinkError, LinkStatus};
 
 #[test]
 fn exported_constants_cover_all_seven_detective_usb_pids() {
@@ -38,8 +36,12 @@ async fn http_parity_calibration_descending_gps_409_423_non_destructive_and_clos
             longitude: 11.5820,
         }));
         // Ascending [a0, a1, a2] -> LuRaCs expects descending [a2, a1, a0].
-        mock.set_calibration_coefficients(Some(vec![0.5, 0.25, 0.001]));
-        mock.set_spectrum(vec![10.0, 20.0, 30.0, 40.0], "PT9S", "PT10S");
+        mock.set_calibration_coefficients(Some(vec![0.5_f64, 0.25_f64, 0.001_f64]));
+        mock.set_spectrum(
+            vec![10.0_f64, 20.0_f64, 30.0_f64, 40.0_f64],
+            "PT9S",
+            "PT10S",
+        );
         mock.set_dose_count_rate(
             MockHttpDoseChannel {
                 detector_type: "Gamma".to_owned(),
@@ -64,27 +66,27 @@ async fn http_parity_calibration_descending_gps_409_423_non_destructive_and_clos
 
         let spec = driver.read_spectrum().await.unwrap();
         assert_eq!(spec.y_axis.len(), 4);
-        assert!((spec.y_axis[3] - 40.0).abs() < f64::EPSILON);
-        assert!((spec.live_time - 9.0).abs() < 1e-6);
-        assert!((spec.real_time.unwrap() - 10.0).abs() < 1e-6);
-        assert_eq!(spec.calib_coeff, Some(vec![0.001, 0.25, 0.5]));
+        assert!((spec.y_axis.get(3).copied().unwrap() - 40.0_f64).abs() < f64::EPSILON);
+        assert!((spec.live_time - 9.0_f64).abs() < 1e-6_f64);
+        assert!((spec.real_time.unwrap() - 10.0_f64).abs() < 1e-6_f64);
+        assert_eq!(spec.calib_coeff, Some(vec![0.001_f64, 0.25_f64, 0.5_f64]));
         assert_eq!(driver.info().channels, 4);
 
         let rt = driver.read_realtime().await.unwrap();
-        assert!((rt.cps - 215.0).abs() < f64::EPSILON);
-        assert!((rt.dr - 0.42).abs() < 1e-9);
-        assert!((rt.dead_time - 10.0).abs() < 1e-6);
+        assert!((rt.cps - 215.0_f64).abs() < f64::EPSILON);
+        assert!((rt.dr - 0.42_f64).abs() < 1e-9_f64);
+        assert!((rt.dead_time - 10.0_f64).abs() < 1e-6_f64);
 
         let st = driver.read_status().await.unwrap();
         assert_eq!(st.battery, Some(88));
-        assert!((st.temperature - (-188.0)).abs() < 1e-2);
+        assert!((st.temperature - (-188.0_f64)).abs() < 1e-2_f64);
         assert_eq!(st.connection_type, Some(ConnectionType::Network));
 
         let gps = driver.read_gps().await.expect("GPS should be populated");
         assert_eq!(gps.source, "DetectiveX");
         assert!(gps.valid);
-        assert!((gps.latitude.unwrap() - 48.1351).abs() < 1e-4);
-        assert!((gps.longitude.unwrap() - 11.5820).abs() < 1e-4);
+        assert!((gps.latitude.unwrap() - 48.1351_f64).abs() < 1e-4_f64);
+        assert!((gps.longitude.unwrap() - 11.5820_f64).abs() < 1e-4_f64);
 
         // start_acquisition also handles already-acquiring cleanly.
         driver.start_acquisition().await.unwrap();
@@ -120,6 +122,59 @@ async fn http_tolerates_404_calibration_and_respects_use_gps_false() {
     assert_eq!(spec.calib_coeff, None);
 }
 
+async fn apply_rich_usb_hpge_settings(driver: &DetectiveXDriver) {
+    let settings = [
+        ("hv_volts", SettingValue::Float(3500.0)),
+        ("hv_enabled", SettingValue::Bool(true)),
+        ("hv_polarity", SettingValue::Choice("Negative".into())),
+        ("fine_gain", SettingValue::Float(0.75)),
+        ("coarse_gain", SettingValue::Choice("4".into())),
+        ("conversion_gain", SettingValue::Choice("4096".into())),
+        ("lld", SettingValue::Int(30)),
+        ("uld", SettingValue::Int(4000)),
+        ("shaping_risetime_us", SettingValue::Float(4.0)),
+        ("shaping_flattop_us", SettingValue::Float(1.0)),
+        ("gate_mode", SettingValue::Choice("Coincident".into())),
+        ("cooler_setpoint_k", SettingValue::Int(100)),
+        ("headphone_volume", SettingValue::Choice("Loud".into())),
+        ("speaker_volume", SettingValue::Choice("Soft".into())),
+        ("clicker_sensitivity", SettingValue::Choice("High".into())),
+        ("gain_stabilizer", SettingValue::Bool(true)),
+        ("zero_stabilizer", SettingValue::Bool(true)),
+        ("live_preset", SettingValue::Float(30.0)),
+        ("real_preset", SettingValue::Float(45.0)),
+    ];
+    for (id, value) in settings {
+        driver.apply_setting(id, value).await.unwrap();
+    }
+    assert_eq!(driver.info().channels, 4096);
+}
+
+async fn assert_usb_hpge_roundtrip(driver: &DetectiveXDriver) {
+    let settings = driver.read_settings().await.unwrap();
+    let expected = [
+        ("hv_enabled", SettingValue::Bool(true)),
+        ("hv_volts", SettingValue::Float(3500.0)),
+        ("hv_polarity", SettingValue::Choice("Negative".into())),
+        ("coarse_gain", SettingValue::Choice("4".into())),
+        ("conversion_gain", SettingValue::Choice("4096".into())),
+        ("lld", SettingValue::Int(30)),
+        ("uld", SettingValue::Int(4000)),
+        ("gate_mode", SettingValue::Choice("Coincident".into())),
+        ("cooler_setpoint_k", SettingValue::Int(100)),
+        ("headphone_volume", SettingValue::Choice("Loud".into())),
+        ("speaker_volume", SettingValue::Choice("Soft".into())),
+        ("clicker_sensitivity", SettingValue::Choice("High".into())),
+        ("gain_stabilizer", SettingValue::Bool(true)),
+        ("zero_stabilizer", SettingValue::Bool(true)),
+        ("live_preset", SettingValue::Float(30.0)),
+        ("real_preset", SettingValue::Float(45.0)),
+    ];
+    for (id, value) in expected {
+        assert_eq!(settings.get(id), Some(&value), "mismatch for {id}");
+    }
+}
+
 #[tokio::test]
 async fn usb_detective_x_and_legacy_detective_non_destructive_hpge_controls_and_close() {
     for variant in [
@@ -151,154 +206,20 @@ async fn usb_detective_x_and_legacy_detective_non_destructive_hpge_controls_and_
 
         // Pre-existing spectrum counts remain intact after non-destructive attach.
         let spec = driver.read_spectrum().await.unwrap();
-        assert!((spec.y_axis[0] - 15.0).abs() < f64::EPSILON);
-        assert!((spec.y_axis[3] - 45.0).abs() < f64::EPSILON);
-        assert!((spec.live_time - 9.0).abs() < 1e-6);
-        assert!((spec.real_time.unwrap() - 10.0).abs() < 1e-6);
+        assert!((spec.y_axis.get(0).copied().unwrap() - 15.0_f64).abs() < f64::EPSILON);
+        assert!((spec.y_axis.get(3).copied().unwrap() - 45.0_f64).abs() < f64::EPSILON);
+        assert!((spec.live_time - 9.0_f64).abs() < 1e-6_f64);
+        assert!((spec.real_time.unwrap() - 10.0_f64).abs() < 1e-6_f64);
 
-        // Apply rich USB HPGe settings.
-        driver
-            .apply_setting("hv_volts", SettingValue::Float(3500.0))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("hv_enabled", SettingValue::Bool(true))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("hv_polarity", SettingValue::Choice("Negative".into()))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("fine_gain", SettingValue::Float(0.75))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("coarse_gain", SettingValue::Choice("4".into()))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("conversion_gain", SettingValue::Choice("4096".into()))
-            .await
-            .unwrap();
-        assert_eq!(driver.info().channels, 4096);
-
-        driver
-            .apply_setting("lld", SettingValue::Int(30))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("uld", SettingValue::Int(4000))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("shaping_risetime_us", SettingValue::Float(4.0))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("shaping_flattop_us", SettingValue::Float(1.0))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("gate_mode", SettingValue::Choice("Coincident".into()))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("cooler_setpoint_k", SettingValue::Int(100))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("headphone_volume", SettingValue::Choice("Loud".into()))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("speaker_volume", SettingValue::Choice("Soft".into()))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("clicker_sensitivity", SettingValue::Choice("High".into()))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("gain_stabilizer", SettingValue::Bool(true))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("zero_stabilizer", SettingValue::Bool(true))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("live_preset", SettingValue::Float(30.0))
-            .await
-            .unwrap();
-        driver
-            .apply_setting("real_preset", SettingValue::Float(45.0))
-            .await
-            .unwrap();
-
-        let settings = driver.read_settings().await.unwrap();
-        assert_eq!(settings.get("hv_enabled"), Some(&SettingValue::Bool(true)));
-        assert_eq!(
-            settings.get("hv_volts"),
-            Some(&SettingValue::Float(3500.0))
-        );
-        assert_eq!(
-            settings.get("hv_polarity"),
-            Some(&SettingValue::Choice("Negative".into()))
-        );
-        assert_eq!(
-            settings.get("coarse_gain"),
-            Some(&SettingValue::Choice("4".into()))
-        );
-        assert_eq!(
-            settings.get("conversion_gain"),
-            Some(&SettingValue::Choice("4096".into()))
-        );
-        assert_eq!(settings.get("lld"), Some(&SettingValue::Int(30)));
-        assert_eq!(settings.get("uld"), Some(&SettingValue::Int(4000)));
-        assert_eq!(
-            settings.get("gate_mode"),
-            Some(&SettingValue::Choice("Coincident".into()))
-        );
-        assert_eq!(
-            settings.get("cooler_setpoint_k"),
-            Some(&SettingValue::Int(100))
-        );
-        assert_eq!(
-            settings.get("headphone_volume"),
-            Some(&SettingValue::Choice("Loud".into()))
-        );
-        assert_eq!(
-            settings.get("speaker_volume"),
-            Some(&SettingValue::Choice("Soft".into()))
-        );
-        assert_eq!(
-            settings.get("clicker_sensitivity"),
-            Some(&SettingValue::Choice("High".into()))
-        );
-        assert_eq!(
-            settings.get("gain_stabilizer"),
-            Some(&SettingValue::Bool(true))
-        );
-        assert_eq!(
-            settings.get("zero_stabilizer"),
-            Some(&SettingValue::Bool(true))
-        );
-        assert_eq!(
-            settings.get("live_preset"),
-            Some(&SettingValue::Float(30.0))
-        );
-        assert_eq!(
-            settings.get("real_preset"),
-            Some(&SettingValue::Float(45.0))
-        );
+        apply_rich_usb_hpge_settings(&driver).await;
+        assert_usb_hpge_roundtrip(&driver).await;
 
         let st = driver.read_status().await.unwrap();
         assert_eq!(st.connection_type, Some(ConnectionType::Usb));
-        assert!((st.desired_voltage - 3500.0).abs() < f64::EPSILON);
-        assert!((st.lower_level_discriminator - 30.0).abs() < f64::EPSILON);
-        assert!((st.upper_level_discriminator - 4000.0).abs() < f64::EPSILON);
-        assert!((st.temperature - (-187.0)).abs() < 1e-2);
+        assert!((st.desired_voltage - 3500.0_f64).abs() < f64::EPSILON);
+        assert!((st.lower_level_discriminator - 30.0_f64).abs() < f64::EPSILON);
+        assert!((st.upper_level_discriminator - 4000.0_f64).abs() < f64::EPSILON);
+        assert!((st.temperature - (-187.0_f64)).abs() < 1e-2_f64);
 
         let rt = driver.read_realtime().await.unwrap();
         assert!(rt.cps.is_finite());

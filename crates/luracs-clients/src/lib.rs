@@ -41,23 +41,18 @@ pub mod runner;
 pub mod serial_scan;
 pub mod usb_scan;
 
-#[allow(unused_imports)]
 pub use device_wrapper_base::{
     ConnectionType, DeviceAddress, DeviceState, PollConfig, SettingDescriptor, SettingKind,
     SettingValue, SupportedSetting, WrappedRealTimePackage, WrappedSpectrumPackage,
     WrappedStatusPackage,
 };
-#[allow(unused_imports)]
 pub use devices::{
     ConnectOptions, ConnectedDriver, DeviceKind, connect_device, connect_device_with_options,
     match_driver_to_str, register_driver,
 };
-#[allow(unused_imports)]
 pub use driver::{DeviceDriver, DeviceError, DeviceInfo, HvControl};
 pub use gps::*;
-#[allow(unused_imports)]
 pub use mock_client::*;
-#[allow(unused_imports)]
 pub use mock_gps::*;
 pub use runner::{CancelToken, DeviceCommand, DeviceEvent, DeviceHandle, DeviceRunner};
 pub use serial_scan::{SerialPortInfo, scan_serial_ports, try_scan_serial_ports};

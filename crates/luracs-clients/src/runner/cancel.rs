@@ -24,16 +24,9 @@ use tokio::sync::watch;
 /// ```
 #[derive(Clone, Debug)]
 pub struct CancelToken {
-    tx: Arc<watch::Sender<bool>>,
-    rx: watch::Receiver<bool>,
     parents: Vec<watch::Receiver<bool>>,
-}
-
-async fn wait_for_true(mut rx: watch::Receiver<bool>) {
-    if rx.wait_for(|&v| v).await.is_err() {
-        // Sender dropped without cancelling; this watcher can never become true.
-        std::future::pending::<()>().await;
-    }
+    rx: watch::Receiver<bool>,
+    tx: Arc<watch::Sender<bool>>,
 }
 
 impl CancelToken {
@@ -58,7 +51,7 @@ impl CancelToken {
             }
             return;
         }
-        let mut watchers = Vec::with_capacity(1 + self.parents.len());
+        let mut watchers = Vec::with_capacity(self.parents.len().saturating_add(1));
         watchers.push(self.rx.clone());
         watchers.extend(self.parents.iter().cloned());
         let futs = watchers.into_iter().map(|rx| Box::pin(wait_for_true(rx)));
@@ -69,20 +62,30 @@ impl CancelToken {
     #[must_use]
     pub fn child(&self) -> Self {
         let (tx, rx) = watch::channel(self.is_cancelled());
-        let mut parents = Vec::with_capacity(self.parents.len() + 1);
+        let mut parents = Vec::with_capacity(self.parents.len().saturating_add(1));
         parents.extend(self.parents.iter().cloned());
         parents.push(self.rx.clone());
         Self {
-            tx: Arc::new(tx),
-            rx,
             parents,
+            rx,
+            tx: Arc::new(tx),
+        }
+    }
+
+    pub(crate) fn into_child(mut self) -> Self {
+        let (tx, rx) = watch::channel(self.is_cancelled());
+        self.parents.push(self.rx);
+        Self {
+            parents: self.parents,
+            rx,
+            tx: Arc::new(tx),
         }
     }
 
     /// Returns `true` if this token or any ancestor has been cancelled.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        *self.rx.borrow() || self.parents.iter().any(|p| *p.borrow())
+        *self.rx.borrow() || self.parents.iter().any(|parent| *parent.borrow())
     }
 
     /// Creates a new uncancelled root token.
@@ -90,9 +93,9 @@ impl CancelToken {
     pub fn new() -> Self {
         let (tx, rx) = watch::channel(false);
         Self {
-            tx: Arc::new(tx),
-            rx,
             parents: Vec::new(),
+            rx,
+            tx: Arc::new(tx),
         }
     }
 }
@@ -100,6 +103,13 @@ impl CancelToken {
 impl Default for CancelToken {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+async fn wait_for_true(mut rx: watch::Receiver<bool>) {
+    if rx.wait_for(|&val| val).await.is_err() {
+        // Sender dropped without cancelling; this watcher can never become true.
+        std::future::pending::<()>().await;
     }
 }
 
@@ -130,8 +140,8 @@ mod tests {
         let child = root.child();
         let grandchild = child.child();
         let wait_child = {
-            let c = child.clone();
-            tokio::spawn(async move { c.cancelled().await })
+            let child_token = child.clone();
+            tokio::spawn(async move { child_token.cancelled().await })
         };
         let wait_grandchild = {
             let gc = grandchild.clone();

@@ -7,17 +7,38 @@ use super::protocol::{
     checksum_decode, decode_cps_packet, decode_meta_packet, decode_spectrum_packet,
     decode_status_packet, verify_cps_checksum, verify_spectrum_checksum,
 };
-use crate::driver::DeviceDriver;
+use crate::driver::DeviceDriver as _;
 use crate::link::MockLink;
 
+fn make_driver(mock: &Arc<MockLink>, name: &str) -> super::RaysidDriver {
+    let cloned: Arc<MockLink> = Arc::clone(mock);
+    let dyn_link: Arc<dyn crate::link::DeviceLink> = cloned;
+    from_link(dyn_link, name)
+}
+
+fn put_byte(buf: &mut [u8], offset: usize, val: u8) {
+    *buf.get_mut(offset).expect("byte write out of bounds") = val;
+}
+
+fn put_u16_le(buf: &mut [u8], offset: usize, val: u16) {
+    buf.get_mut(offset..offset.saturating_add(2))
+        .expect("u16_le write out of bounds")
+        .copy_from_slice(&val.to_le_bytes());
+}
+
 fn append_frame_checksum(pkt: &mut Vec<u8>) {
-    let total_len = pkt.len() + 3;
-    assert!((4..=256).contains(&total_len));
-    pkt[0] = if total_len == 256 { 0 } else { total_len as u8 };
+    let total_len = pkt.len().saturating_add(3);
+    assert!((4_usize..=256_usize).contains(&total_len));
+    let len_byte = if total_len == 256 {
+        0_u8
+    } else {
+        u8::try_from(total_len).expect("frame len fits u8")
+    };
+    put_byte(pkt, 0, len_byte);
     let chk = checksum_decode(pkt);
-    pkt.push((chk & 0xFF) as u8);
-    pkt.push(((chk >> 8) & 0xFF) as u8);
-    pkt.push(((chk >> 16) & 0xFF) as u8);
+    pkt.push(u8::try_from(chk & 0xFF_u32).unwrap_or(0));
+    pkt.push(u8::try_from((chk >> 8_u32) & 0xFF_u32).unwrap_or(0));
+    pkt.push(u8::try_from((chk >> 16_u32) & 0xFF_u32).unwrap_or(0));
 }
 
 fn append_cps_checksum(pkt: &mut Vec<u8>) {
@@ -28,23 +49,77 @@ fn append_spectrum_checksum(pkt: &mut Vec<u8>) {
     append_frame_checksum(pkt);
 }
 
+fn build_real_firmware_frame(
+    pkt_type: u8,
+    payload_after_type: &[u8],
+    with_delimiter: bool,
+) -> Vec<u8> {
+    let total_len = 2_usize
+        .saturating_add(payload_after_type.len())
+        .saturating_add(3);
+    assert!((4_usize..=256_usize).contains(&total_len));
+    let mut frame = Vec::with_capacity(total_len.saturating_add(usize::from(with_delimiter)));
+    let len_byte = if total_len == 256 {
+        0_u8
+    } else {
+        u8::try_from(total_len).expect("frame len fits u8")
+    };
+    frame.push(len_byte);
+    frame.push(pkt_type);
+    frame.extend_from_slice(payload_after_type);
+    let chk = checksum_decode(&frame);
+    frame.push(u8::try_from(chk & 0xFF_u32).unwrap_or(0));
+    frame.push(u8::try_from((chk >> 8_u32) & 0xFF_u32).unwrap_or(0));
+    frame.push(u8::try_from((chk >> 16_u32) & 0xFF_u32).unwrap_or(0));
+    if with_delimiter {
+        frame.push(0x55);
+    }
+    frame
+}
+
+fn horner_poly(coeffs: &[f64], ch: f64) -> f64 {
+    coeffs
+        .iter()
+        .fold(0.0_f64, |acc, &coeff| acc.mul_add(ch, coeff))
+}
+
+fn assert_strictly_monotonic_1800(coeffs: &[f64], label: &str) {
+    assert!(
+        coeffs.len() >= 2,
+        "{label}: expected polynomial coefficients"
+    );
+    assert!(
+        coeffs.iter().all(|coeff| coeff.is_finite()),
+        "{label}: non-finite coefficient in {coeffs:?}"
+    );
+    let mut prev = horner_poly(coeffs, 0.0_f64);
+    for ch in 1_i32..1800_i32 {
+        let cur = horner_poly(coeffs, f64::from(ch));
+        assert!(
+            cur > prev,
+            "{label}: non-monotonic at ch={ch} (prev={prev}, cur={cur})"
+        );
+        prev = cur;
+    }
+}
+
 #[test]
-fn test_decode_cps_and_spectrum_packets() {
+fn decode_cps_and_spectrum_packets() {
     // CPS packet (0x17)
     // raw = 3000 => 3000 / 600.0 = 5.0 CPS
-    // dose raw = 6000 => mult10=1, res=0 => 0; use 6600 => mult10=1, res=600 => 6000 / 600 = 10.0 => DR = 0.10
-    let mut cps_pkt = vec![0u8; 15];
-    cps_pkt[1] = 0x17;
-    cps_pkt[2] = 0; // CPS
-    cps_pkt[3..5].copy_from_slice(&3000u16.to_le_bytes());
-    cps_pkt[5] = 1; // Dose
-    cps_pkt[6..8].copy_from_slice(&6600u16.to_le_bytes());
+    // dose raw = 6600 => mult10=1, res=600 => 6000 / 600 = 10.0 => DR = 0.10
+    let mut cps_pkt = vec![0_u8; 15];
+    put_byte(&mut cps_pkt, 1, 0x17);
+    put_byte(&mut cps_pkt, 2, 0); // CPS
+    put_u16_le(&mut cps_pkt, 3, 3000);
+    put_byte(&mut cps_pkt, 5, 1); // Dose
+    put_u16_le(&mut cps_pkt, 6, 6600);
     append_cps_checksum(&mut cps_pkt);
 
     assert!(verify_cps_checksum(&cps_pkt));
     let cps = decode_cps_packet(&cps_pkt).unwrap();
-    assert!((cps.cps - 5.0).abs() < 1e-6);
-    assert!((cps.dose_rate - 0.1).abs() < 1e-6);
+    assert!((cps.cps - 5.0_f64).abs() < 1e-6_f64);
+    assert!((cps.dose_rate - 0.1_f64).abs() < 1e-6_f64);
 
     // Spectrum packet (0x30: div=1), start_ch=10, init=100, then 2x 4-bit deltas (+2, -1) -> [100, 102, 101]
     let mut spec_pkt = vec![
@@ -61,68 +136,88 @@ fn test_decode_cps_and_spectrum_packets() {
     let chunk = decode_spectrum_packet(&spec_pkt).unwrap();
     assert_eq!(chunk.start_ch, 10);
     assert_eq!(chunk.end_ch, 13);
-    assert_eq!(chunk.values, vec![100.0, 102.0, 101.0]);
+    assert_eq!(chunk.values, vec![100.0_f64, 102.0_f64, 101.0_f64]);
 }
 
 #[test]
-fn test_decode_status_and_meta() {
+fn decode_status_and_meta() {
+    use std::sync::Mutex;
+
+    use crate::device_wrapper_base::{WrappedRealTimePackage, WrappedStatusPackage};
+
     // Status packet (0x02), 14+ bytes
-    // temp = 1235 -> 123.5 - 100.0 = 23.5 C
-    // battery = 880 -> 88.0%, charging = 1, uart_errors = 0
     let mut status_pkt = vec![13, 0x02];
-    status_pkt.extend_from_slice(&1235u16.to_le_bytes());
-    status_pkt.extend_from_slice(&880u16.to_le_bytes());
+    status_pkt.extend_from_slice(&1235_u16.to_le_bytes());
+    status_pkt.extend_from_slice(&880_u16.to_le_bytes());
     status_pkt.push(0x01); // charging
-    status_pkt.extend_from_slice(&0u16.to_le_bytes());
-    status_pkt.extend_from_slice(&0u16.to_le_bytes());
+    status_pkt.extend_from_slice(&0_u16.to_le_bytes());
+    status_pkt.extend_from_slice(&0_u16.to_le_bytes());
     status_pkt.push(0x01); // temp_ok
-    status_pkt.extend_from_slice(&0u16.to_le_bytes()); // uart_errors = 0
+    status_pkt.extend_from_slice(&0_u16.to_le_bytes()); // uart_errors = 0
 
     let st = decode_status_packet(&status_pkt).unwrap();
     assert_eq!(st.battery, 88);
-    assert!((st.temperature - 23.5).abs() < 1e-4);
+    assert!((st.temperature - 23.5_f64).abs() < 1e-4_f64);
     assert!(st.charging);
     assert_eq!(st.uart_errors, 0);
 
     // Meta packet (0x01), 17 bytes
     let mut meta_pkt = vec![16, 0x01];
-    meta_pkt.extend_from_slice(&5000u32.to_le_bytes()); // counts
-    meta_pkt.extend_from_slice(&120u32.to_le_bytes()); // uptime = 120 / 12 = 10.0 s
-    meta_pkt.extend_from_slice(&42u32.to_le_bytes());
+    meta_pkt.extend_from_slice(&5000_u32.to_le_bytes()); // counts
+    meta_pkt.extend_from_slice(&120_u32.to_le_bytes()); // uptime = 120 / 12 = 10.0 s
+    meta_pkt.extend_from_slice(&42_u32.to_le_bytes());
     meta_pkt.extend_from_slice(&[1, 0, 0]);
     let meta = decode_meta_packet(&meta_pkt).unwrap();
     assert_eq!(meta.counts, 5000);
-    assert!((meta.uptime_secs - 10.0).abs() < 1e-6);
+    assert!((meta.uptime_secs - 10.0_f64).abs() < 1e-6_f64);
+
+    // Also verify `process_rx_buffer` direct stream dispatching on checksummed status frame
+    let mut rx_buf = Vec::new();
+    let mut status_body = Vec::new();
+    status_body.extend_from_slice(&1235_u16.to_le_bytes());
+    status_body.extend_from_slice(&880_u16.to_le_bytes());
+    status_body.push(0x01);
+    status_body.extend_from_slice(&[0_u8; 7]);
+    rx_buf.extend_from_slice(&build_real_firmware_frame(0x02, &status_body, false));
+    let rt_cache = Mutex::new(WrappedRealTimePackage::default());
+    let status_cache = Mutex::new(WrappedStatusPackage::default());
+    let spec_acc = Mutex::new(super::protocol::SpectrumAccumulator::new());
+    super::driver::process_rx_buffer(&mut rx_buf, &rt_cache, &status_cache, &spec_acc);
+    assert!(
+        rx_buf.is_empty(),
+        "process_rx_buffer should consume complete status frame"
+    );
+    assert_eq!(status_cache.lock().unwrap().battery, Some(88));
 }
 
 #[tokio::test]
-async fn test_raysid_accepts_zero_cps_and_dose_rate() {
+async fn raysid_accepts_zero_cps_and_dose_rate() {
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-zero"));
-    let driver = from_link(mock.clone(), "RaySID-zero");
+    let driver = make_driver(&mock, "RaySID-zero");
 
     // First send nonzero CPS (5.0), then zero CPS (0.0)
-    let mut nonzero = vec![0u8; 15];
-    nonzero[1] = 0x17;
-    nonzero[2] = 0;
-    nonzero[3..5].copy_from_slice(&3000u16.to_le_bytes()); // 5.0 CPS
-    nonzero[5] = 1;
-    nonzero[6..8].copy_from_slice(&6600u16.to_le_bytes()); // 0.1 DR
+    let mut nonzero = vec![0_u8; 15];
+    put_byte(&mut nonzero, 1, 0x17);
+    put_byte(&mut nonzero, 2, 0);
+    put_u16_le(&mut nonzero, 3, 3000); // 5.0 CPS
+    put_byte(&mut nonzero, 5, 1);
+    put_u16_le(&mut nonzero, 6, 6600); // 0.1 DR
     append_cps_checksum(&mut nonzero);
 
-    let mut zero = vec![0u8; 15];
-    zero[1] = 0x17;
-    zero[2] = 0;
-    zero[3..5].copy_from_slice(&0u16.to_le_bytes()); // 0.0 CPS
-    zero[5] = 1;
-    zero[6..8].copy_from_slice(&0u16.to_le_bytes()); // 0.0 DR
+    let mut zero = vec![0_u8; 15];
+    put_byte(&mut zero, 1, 0x17);
+    put_byte(&mut zero, 2, 0);
+    put_u16_le(&mut zero, 3, 0); // 0.0 CPS
+    put_byte(&mut zero, 5, 1);
+    put_u16_le(&mut zero, 6, 0); // 0.0 DR
     append_cps_checksum(&mut zero);
 
     mock.push_incoming(nonzero);
     driver.start_workers();
 
     let mut saw_nonzero = false;
-    for _ in 0..30 {
-        if (driver.read_realtime().await.unwrap().cps - 5.0).abs() < 1e-6 {
+    for _ in 0_i32..30_i32 {
+        if (driver.read_realtime().await.unwrap().cps - 5.0_f64).abs() < 1e-6_f64 {
             saw_nonzero = true;
             break;
         }
@@ -132,9 +227,9 @@ async fn test_raysid_accepts_zero_cps_and_dose_rate() {
 
     mock.push_incoming(zero);
     let mut saw_zero = false;
-    for _ in 0..30 {
+    for _ in 0_i32..30_i32 {
         let rt = driver.read_realtime().await.unwrap();
-        if rt.cps == 0.0 && rt.dr == 0.0 {
+        if (rt.cps - 0.0_f64).abs() < f64::EPSILON && (rt.dr - 0.0_f64).abs() < f64::EPSILON {
             saw_zero = true;
             break;
         }
@@ -148,7 +243,7 @@ async fn test_raysid_accepts_zero_cps_and_dose_rate() {
 }
 
 #[test]
-fn test_raysid_decode_spectrum_clamps_negative_and_excludes_checksum() {
+fn raysid_decode_spectrum_clamps_negative_and_excludes_checksum() {
     // Initial value = 2, delta = -5 -> -3 clamped to 0.0; trailing 3-byte checksum is not decoded as deltas
     let mut pkt = vec![
         0x00, // placeholder len
@@ -159,17 +254,17 @@ fn test_raysid_decode_spectrum_clamps_negative_and_excludes_checksum() {
         0,
         0,    // init value = 2
         0x41, // point_type=1 (8-bit), count=1
-        (-5i8) as u8,
+        (-5_i8).cast_unsigned(),
     ];
     append_spectrum_checksum(&mut pkt);
     assert!(verify_spectrum_checksum(&pkt));
 
     let chunk = decode_spectrum_packet(&pkt).unwrap();
-    assert_eq!(chunk.values, vec![2.0, 0.0]);
+    assert_eq!(chunk.values, vec![2.0_f64, 0.0_f64]);
 }
 
 #[test]
-fn test_raysid_decode_spectrum_packet_variants_and_errors() {
+fn raysid_decode_spectrum_packet_variants_and_errors() {
     use super::protocol::{NUM_CHANNELS, SpectrumAccumulator};
     let acc = SpectrumAccumulator::default();
     assert_eq!(acc.spectrum.len(), NUM_CHANNELS);
@@ -181,41 +276,40 @@ fn test_raysid_decode_spectrum_packet_variants_and_errors() {
 
     // point_type=1 (8-bit), point_type=2 (12-bit), point_type=3 (16-bit), header=0 (24-bit)
     // Pad trailing 3 checksum bytes (loop stops at `pkt.len().saturating_sub(3)`)
-    let mut pkt = vec![0u8, 0x31, 0x00, 0x00, 10, 0, 0];
-    pkt.push((1 << 6) | 1); // type 1, 1 val
+    let mut pkt = vec![0_u8, 0x31, 0x00, 0x00, 10, 0, 0];
+    pkt.push((1_u8 << 6_u8) | 1_u8); // type 1, 1 val
     pkt.push(0xFE); // -2
-    pkt.push((2 << 6) | 2); // type 2, 2 vals
+    pkt.push((2_u8 << 6_u8) | 2_u8); // type 2, 2 vals
     pkt.extend_from_slice(&[0x00, 0x1F, 0xFF]); // +1, -1
-    pkt.push((3 << 6) | 1); // type 3, 1 val
-    pkt.extend_from_slice(&(-300i16).to_le_bytes());
+    pkt.push((3_u8 << 6_u8) | 1_u8); // type 3, 1 val
+    pkt.extend_from_slice(&(-300_i16).to_le_bytes());
     pkt.push(0x00); // type 4 (24-bit), 1 val
     pkt.extend_from_slice(&[0xFF, 0xFF, 0xFE]); // -2
     append_frame_checksum(&mut pkt);
     let decoded = decode_spectrum_packet(&pkt).unwrap();
-    assert!(!decoded.values.is_empty());
+    assert!(
+        !decoded.values.is_empty(),
+        "decoded spectrum values should be non-empty"
+    );
 
     // 0x32 (div 9)
     let mut pkt9 = vec![0, 0x32, 0x00, 0x00, 9, 0, 0];
     append_frame_checksum(&mut pkt9);
-    let d9 = decode_spectrum_packet(&pkt9).unwrap();
-    assert_eq!(d9.values.len(), 9);
+    let div9 = decode_spectrum_packet(&pkt9).unwrap();
+    assert_eq!(div9.values.len(), 9);
 }
 
 #[tokio::test]
-async fn test_raysid_driver_active_tab_and_keepalive_packets() {
-    use crate::devices::raysid::driver::RaysidDriver;
-    use crate::driver::DeviceDriver;
-    use crate::link::MockLink;
-    use std::sync::Arc;
-
+async fn raysid_driver_active_tab_and_keepalive_packets() {
     let link = Arc::new(MockLink::ble_mock("BLE:RaySID-extra"));
-    let cloned = Arc::clone(&link);
-    let dyn_link: Arc<dyn crate::link::DeviceLink> = cloned;
-    let drv = RaysidDriver::new(dyn_link, "RaySID-extra");
+    let drv = make_driver(&link, "RaySID-extra");
 
     drv.set_active_tab(2).await.unwrap();
     let sent = link.sent_packets();
-    assert!(!sent.is_empty());
+    assert!(
+        !sent.is_empty(),
+        "expected set_active_tab to transmit packet"
+    );
 
     drv.start_workers();
 
@@ -226,22 +320,22 @@ async fn test_raysid_driver_active_tab_and_keepalive_packets() {
         &[0x01, 0x02, 0x03, 0x04],
         true,
     ));
-    link.push_incoming(build_real_firmware_frame(0x06, &[0u8; 10], true));
+    link.push_incoming(build_real_firmware_frame(0x06, &[0_u8; 10], true));
     link.push_incoming(vec![0x00, 0xFF, 0xAB, 0xCD]);
 
     let mut status_pkt = vec![0, 0x02];
-    status_pkt.extend_from_slice(&1215u16.to_le_bytes()); // 21.5 C
-    status_pkt.extend_from_slice(&770u16.to_le_bytes()); // 77.0% battery
+    status_pkt.extend_from_slice(&1215_u16.to_le_bytes()); // 21.5 C
+    status_pkt.extend_from_slice(&770_u16.to_le_bytes()); // 77.0% battery
     status_pkt.push(0x01); // charging
-    status_pkt.extend_from_slice(&[0u8; 7]);
+    status_pkt.extend_from_slice(&[0_u8; 7]);
     append_frame_checksum(&mut status_pkt);
     link.push_incoming(status_pkt);
 
     let mut parsed = false;
-    for _ in 0..30 {
+    for _ in 0_i32..30_i32 {
         let st = drv.read_status().await.unwrap();
         if st.battery == Some(77) {
-            assert!((st.temperature - 21.5).abs() < 1e-4);
+            assert!((st.temperature - 21.5_f64).abs() < 1e-4_f64);
             assert!(st.charging);
             parsed = true;
             break;
@@ -256,42 +350,45 @@ async fn test_raysid_driver_active_tab_and_keepalive_packets() {
 }
 
 #[tokio::test]
-async fn test_raysid_driver_info_link_and_controls() {
+async fn raysid_driver_info_link_and_controls() {
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-2"));
-    let driver = from_link(mock.clone(), "RaySID-2");
+    let driver = make_driver(&mock, "RaySID-2");
     assert_eq!(driver.link().address_name(), "BLE:RaySID-2");
     assert_eq!(driver.info().model, "RaySID");
     driver.start_acquisition().await.unwrap();
     driver.reset_spectrum().await.unwrap();
-    assert!(!mock.sent_packets().is_empty());
+    assert!(
+        !mock.sent_packets().is_empty(),
+        "reset_spectrum should send command packet"
+    );
 }
 
 #[tokio::test]
-async fn test_raysid_driver_stream_integration() {
+async fn raysid_driver_stream_integration() {
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-test"));
-    let driver = from_link(mock.clone(), "RaySID-test");
+    let driver = make_driver(&mock, "RaySID-test");
 
     // Queue status, meta, CPS, and spectrum packets
     let mut status_pkt = vec![0, 0x02];
-    status_pkt.extend_from_slice(&1250u16.to_le_bytes()); // 25.0 C
-    status_pkt.extend_from_slice(&950u16.to_le_bytes());
+    status_pkt.extend_from_slice(&1250_u16.to_le_bytes()); // 25.0 C
+    status_pkt.extend_from_slice(&950_u16.to_le_bytes());
     status_pkt.push(0x00);
-    status_pkt.extend_from_slice(&[0u8; 7]);
+    status_pkt.extend_from_slice(&[0_u8; 7]);
     append_frame_checksum(&mut status_pkt);
 
     let mut meta_pkt = vec![0, 0x01];
-    meta_pkt.extend_from_slice(&1000u32.to_le_bytes());
-    meta_pkt.extend_from_slice(&360u32.to_le_bytes()); // 30.0 s
-    meta_pkt.extend_from_slice(&0u32.to_le_bytes());
+    meta_pkt.extend_from_slice(&1000_u32.to_le_bytes());
+    meta_pkt.extend_from_slice(&360_u32.to_le_bytes()); // 30.0 s
+    meta_pkt.extend_from_slice(&0_u32.to_le_bytes());
     meta_pkt.extend_from_slice(&[0, 0, 0]);
     append_frame_checksum(&mut meta_pkt);
 
-    let mut cps_pkt = vec![0u8; 15];
-    cps_pkt[1] = 0x17;
-    cps_pkt[2] = 0;
-    cps_pkt[3..5].copy_from_slice(&4800u16.to_le_bytes()); // 8.0 CPS
-    cps_pkt[5] = 1;
-    cps_pkt[6..8].copy_from_slice(&6600u16.to_le_bytes()); // 0.1 DR
+    let mut cps_pkt = vec![0_u8; 15];
+    put_byte(&mut cps_pkt, 1, 0x17);
+    put_byte(&mut cps_pkt, 2, 0);
+    put_u16_le(&mut cps_pkt, 3, 4800); // 8.0 CPS
+    put_byte(&mut cps_pkt, 5, 1);
+    put_u16_le(&mut cps_pkt, 6, 6600); // 0.1 DR
     append_cps_checksum(&mut cps_pkt);
 
     let mut spec_pkt = vec![0x00, 0x30, 5, 0, 50, 0, 0, 0x41, 10]; // point_type=1 (8-bit), count=1, +10 -> [50, 60]
@@ -307,9 +404,9 @@ async fn test_raysid_driver_stream_integration() {
 
     // Wait briefly for the background rx_task to process all queued packets
     let mut ready = false;
-    for _ in 0..20 {
+    for _ in 0_i32..20_i32 {
         let rt = driver.read_realtime().await.unwrap();
-        if (rt.cps - 8.0).abs() < 1e-6 {
+        if (rt.cps - 8.0_f64).abs() < 1e-6_f64 {
             ready = true;
             break;
         }
@@ -319,38 +416,37 @@ async fn test_raysid_driver_stream_integration() {
 
     let status = driver.read_status().await.unwrap();
     assert_eq!(status.battery, Some(95));
-    assert!((status.temperature - 25.0).abs() < 1e-4);
+    assert!((status.temperature - 25.0_f64).abs() < 1e-4_f64);
 
     let spec = driver.read_spectrum().await.unwrap();
-    assert!((spec.live_time - 30.0).abs() < 1e-6);
-    assert!((spec.y_axis[5] - 50.0).abs() < 1e-6);
-    assert!((spec.y_axis[6] - 60.0).abs() < 1e-6);
+    assert!((spec.live_time - 30.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(5).expect("ch 5") - 50.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(6).expect("ch 6") - 60.0_f64).abs() < 1e-6_f64);
 
     driver.stop_acquisition().await.unwrap();
 }
 
 #[tokio::test]
-async fn test_raysid_rx_task_disconnect_propagates_link_error() {
+async fn raysid_rx_task_disconnect_propagates_link_error() {
     use crate::driver::DeviceError;
-    use crate::link::{DeviceLink, LinkError};
+    use crate::link::{DeviceLink as _, LinkError};
     use crate::runner::CancelToken;
 
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-drop"));
-    let driver = from_link(mock.clone(), "RaySID-drop");
+    let driver = make_driver(&mock, "RaySID-drop");
     driver.start_workers();
 
     mock.set_fail_next_recv(Some(LinkError::Disconnected("ble link dropped".into())));
 
     let mut saw_err = false;
-    for _ in 0..30 {
-        match driver.read_realtime().await {
-            Err(DeviceError::Link(LinkError::Disconnected(_))) => {
-                saw_err = true;
-                break;
-            }
-            Ok(_) => tokio::time::sleep(Duration::from_millis(15)).await,
-            Err(other) => panic!("unexpected error: {other:?}"),
+    for _ in 0_i32..30_i32 {
+        let res = driver.read_realtime().await;
+        if matches!(res, Err(DeviceError::Link(LinkError::Disconnected(_)))) {
+            saw_err = true;
+            break;
         }
+        assert!(res.is_ok(), "unexpected error: {res:?}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
     }
     assert!(
         saw_err,
@@ -368,23 +464,23 @@ async fn test_raysid_rx_task_disconnect_propagates_link_error() {
     // Reconnect clears stream error
     mock.reconnect(&CancelToken::new()).await.unwrap();
     driver.on_reconnect().await.unwrap();
-    assert!(driver.read_realtime().await.is_ok());
+    let _rt = driver.read_realtime().await.unwrap();
     driver.stop_workers();
 }
 
 #[tokio::test]
-async fn test_raysid_settings_and_reset_preserve_energy_range() {
+async fn raysid_settings_and_reset_preserve_energy_range() {
     use crate::device_wrapper_base::SettingValue;
     use crate::driver::DeviceError;
 
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-settings"));
-    let driver = from_link(mock.clone(), "RaySID-settings");
+    let driver = make_driver(&mock, "RaySID-settings");
 
     // Default is Mid
     let s0 = driver.read_settings().await.unwrap();
     assert_eq!(
         s0.get("energy_range"),
-        Some(&SettingValue::Choice("Mid (30-2000 keV)".to_string()))
+        Some(&SettingValue::Choice("Mid (30-2000 keV)".to_owned()))
     );
 
     // Unknown choice string must be rejected
@@ -392,7 +488,7 @@ async fn test_raysid_settings_and_reset_preserve_energy_range() {
         driver
             .apply_setting(
                 "energy_range",
-                SettingValue::Choice("Ultra (9999 keV)".to_string())
+                SettingValue::Choice("Ultra (9999 keV)".to_owned())
             )
             .await,
         Err(DeviceError::Protocol(_))
@@ -402,14 +498,14 @@ async fn test_raysid_settings_and_reset_preserve_energy_range() {
     driver
         .apply_setting(
             "energy_range",
-            SettingValue::Choice("High (45-3500 keV)".to_string()),
+            SettingValue::Choice("High (45-3500 keV)".to_owned()),
         )
         .await
         .unwrap();
     let s1 = driver.read_settings().await.unwrap();
     assert_eq!(
         s1.get("energy_range"),
-        Some(&SettingValue::Choice("High (45-3500 keV)".to_string()))
+        Some(&SettingValue::Choice("High (45-3500 keV)".to_owned()))
     );
 
     // reset_spectrum must preserve High (0x10, 0x02), not reset to Mid (0x10, 0x04)
@@ -421,27 +517,27 @@ async fn test_raysid_settings_and_reset_preserve_energy_range() {
     let s2 = driver.read_settings().await.unwrap();
     assert_eq!(
         s2.get("energy_range"),
-        Some(&SettingValue::Choice("High (45-3500 keV)".to_string()))
+        Some(&SettingValue::Choice("High (45-3500 keV)".to_owned()))
     );
 }
 
 #[test]
-fn test_raysid_spectrum_accumulator_insert_oob_does_not_panic() {
+fn raysid_spectrum_accumulator_insert_oob_does_not_panic() {
     use super::protocol::{DecodedSpectrumChunk, NUM_CHANNELS, SpectrumAccumulator};
 
     let mut acc = SpectrumAccumulator::new();
     let oob_chunk = DecodedSpectrumChunk {
-        start_ch: NUM_CHANNELS + 10,
-        end_ch: NUM_CHANNELS + 15,
-        values: vec![1.0, 2.0, 3.0],
+        start_ch: NUM_CHANNELS.saturating_add(10),
+        end_ch: NUM_CHANNELS.saturating_add(15),
+        values: vec![1.0_f64, 2.0_f64, 3.0_f64],
     };
     acc.insert(&oob_chunk);
     assert_eq!(acc.spectrum.len(), NUM_CHANNELS);
-    assert!(acc.spectrum.iter().all(|&v| v == 0.0));
+    assert!(acc.spectrum.iter().all(|&val| val == 0.0_f64));
 }
 
 #[test]
-fn test_raysid_stale_worker_generation_does_not_overwrite_stream_error() {
+fn raysid_stale_worker_generation_does_not_overwrite_stream_error() {
     use super::driver::record_stream_error;
     use crate::link::LinkError;
     use std::sync::Mutex;
@@ -484,19 +580,19 @@ fn test_raysid_stale_worker_generation_does_not_overwrite_stream_error() {
 }
 
 #[test]
-fn test_raysid_verify_cps_checksum_non_multiple_of_three_lengths() {
+fn raysid_verify_cps_checksum_non_multiple_of_three_lengths() {
     // Test packet lengths where (len - 3) % 3 != 0, including delimited (+ 0x55) frames
-    for raw_len in [15usize, 19, 39] {
+    for raw_len in [15_usize, 19, 39] {
         // append_cps_checksum appends 3 checksum bytes -> 18, 22, 42 bytes
-        let mut pkt = vec![0u8; raw_len];
-        pkt[1] = 0x17;
-        pkt[2] = 0; // CPS
-        pkt[3..5].copy_from_slice(&3000u16.to_le_bytes());
-        pkt[5] = 1; // Dose
-        pkt[6..8].copy_from_slice(&6600u16.to_le_bytes());
-        pkt[raw_len - 1] = 0xAB;
+        let mut pkt = vec![0_u8; raw_len];
+        put_byte(&mut pkt, 1, 0x17);
+        put_byte(&mut pkt, 2, 0); // CPS
+        put_u16_le(&mut pkt, 3, 3000);
+        put_byte(&mut pkt, 5, 1); // Dose
+        put_u16_le(&mut pkt, 6, 6600);
+        put_byte(&mut pkt, raw_len.saturating_sub(1), 0xAB);
         append_cps_checksum(&mut pkt);
-        assert_eq!(pkt.len(), raw_len + 3);
+        assert_eq!(pkt.len(), raw_len.saturating_add(3));
         assert!(
             verify_cps_checksum(&pkt),
             "verify_cps_checksum failed for packet len={}",
@@ -513,19 +609,19 @@ fn test_raysid_verify_cps_checksum_non_multiple_of_three_lengths() {
 }
 
 #[test]
-fn test_tx2_encoding() {
+fn tx2_encoding() {
     let ping = build_ping_packet(1, 1_700_000_000);
-    assert_eq!(ping[0], 0x12);
-    assert_eq!(ping[1], 1);
+    assert_eq!(ping.first().copied(), Some(0x12));
+    assert_eq!(ping.get(1).copied(), Some(1));
 
     let tx2 = build_tx2_packet(&ping).unwrap();
-    assert_eq!(tx2[0], 0xFF);
-    assert_eq!(tx2[2], 0xEE);
-    assert_eq!(*tx2.last().unwrap() as usize, tx2.len());
+    assert_eq!(tx2.first().copied(), Some(0xFF));
+    assert_eq!(tx2.get(2).copied(), Some(0xEE));
+    assert_eq!(usize::from(*tx2.last().unwrap()), tx2.len());
 
     // Payload exceeding MAX_TX2_PAYLOAD_LEN (247) must be rejected
-    assert!(build_tx2_packet(&[0u8; 247]).is_ok());
-    assert!(build_tx2_packet(&[0u8; 248]).is_err());
+    let _ok_tx2 = build_tx2_packet(&[0_u8; 247]).unwrap();
+    let _err_tx2 = build_tx2_packet(&[0_u8; 248]).unwrap_err();
 
     let req = build_spectrum_request(0, 1799);
     assert_eq!(req, vec![0x3E, 0x00, 0x00, 0x07, 0x08]);
@@ -534,21 +630,21 @@ fn test_tx2_encoding() {
 }
 
 #[tokio::test]
-async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range() {
+async fn raysid_overload_uart_errors_checksum_min_len_and_reconnect_range() {
     // 1. Radiation overload packet (data[14] > 1) MUST surface overloaded high reading instead of returning None!
-    let mut overload_pkt = vec![0u8; 15];
-    overload_pkt[1] = 0x17;
-    overload_pkt[2] = 0; // CPS
-    overload_pkt[3..5].copy_from_slice(&0u16.to_le_bytes()); // firmware zeroed mantissa during overload
-    overload_pkt[5] = 1; // Dose
-    overload_pkt[6..8].copy_from_slice(&0u16.to_le_bytes());
-    overload_pkt[14] = 2; // OVERLOAD FLAG
+    let mut overload_pkt = vec![0_u8; 15];
+    put_byte(&mut overload_pkt, 1, 0x17);
+    put_byte(&mut overload_pkt, 2, 0); // CPS
+    put_u16_le(&mut overload_pkt, 3, 0); // firmware zeroed mantissa during overload
+    put_byte(&mut overload_pkt, 5, 1); // Dose
+    put_u16_le(&mut overload_pkt, 6, 0);
+    put_byte(&mut overload_pkt, 14, 2); // OVERLOAD FLAG
     append_cps_checksum(&mut overload_pkt);
 
     let decoded_ov = decode_cps_packet(&overload_pkt).expect("overload packet must NOT be dropped");
     assert!(decoded_ov.overloaded);
-    assert!(decoded_ov.cps >= 100_000.0);
-    assert!(decoded_ov.dose_rate >= 10_000.0);
+    assert!(decoded_ov.cps >= 100_000.0_f64);
+    assert!(decoded_ov.dose_rate >= 10_000.0_f64);
 
     // 2. Short spectrum packet (< 10 bytes) must be rejected by verify_spectrum_checksum
     assert!(!verify_spectrum_checksum(&[5, 0x30, 0, 0, 0, 0]));
@@ -557,18 +653,18 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
     // 3. Non-zero uart_errors in status packet must NOT freeze battery/temperature updates,
     //    and non-default EnergyRange must be re-sent on on_reconnect()
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-harden"));
-    let drv = from_link(mock.clone(), "RaySID-harden");
+    let drv = make_driver(&mock, "RaySID-harden");
 
     drv.set_energy_range(EnergyRange::High).await.unwrap();
 
     let mut status_with_uart_err = vec![0, 0x02];
-    status_with_uart_err.extend_from_slice(&1260u16.to_le_bytes()); // 26.0 C
-    status_with_uart_err.extend_from_slice(&640u16.to_le_bytes()); // 64.0% battery
+    status_with_uart_err.extend_from_slice(&1260_u16.to_le_bytes()); // 26.0 C
+    status_with_uart_err.extend_from_slice(&640_u16.to_le_bytes()); // 64.0% battery
     status_with_uart_err.push(0x01); // charging
-    status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
-    status_with_uart_err.extend_from_slice(&0u16.to_le_bytes());
+    status_with_uart_err.extend_from_slice(&0_u16.to_le_bytes());
+    status_with_uart_err.extend_from_slice(&0_u16.to_le_bytes());
     status_with_uart_err.push(0x01);
-    status_with_uart_err.extend_from_slice(&3u16.to_le_bytes()); // uart_errors = 3 (> 0!)
+    status_with_uart_err.extend_from_slice(&3_u16.to_le_bytes()); // uart_errors = 3 (> 0!)
     append_frame_checksum(&mut status_with_uart_err);
 
     mock.push_incoming(status_with_uart_err);
@@ -581,20 +677,21 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
         EnergyRange::High,
     ))
     .unwrap();
+    let sent_after_reconnect = mock.sent_packets();
     assert!(
-        mock.sent_packets()[sent_before_reconnect..]
-            .iter()
-            .any(|p| p == &expected_high_range),
+        sent_after_reconnect
+            .get(sent_before_reconnect..)
+            .is_some_and(|slice| slice.iter().any(|pkt| pkt == &expected_high_range)),
         "on_reconnect must restore non-default High energy range"
     );
 
     let mut saw_updates = false;
-    for _ in 0..30 {
+    for _ in 0_i32..30_i32 {
         let st = drv.read_status().await.unwrap();
         let rt = drv.read_realtime().await.unwrap();
-        if st.battery == Some(64) && rt.cps >= 100_000.0 {
-            assert!((st.temperature - 26.0).abs() < 1e-4);
-            assert!((rt.dead_time - 100.0).abs() < 1e-4);
+        if st.battery == Some(64) && rt.cps >= 100_000.0_f64 {
+            assert!((st.temperature - 26.0_f64).abs() < 1e-4_f64);
+            assert!((rt.dead_time - 100.0_f64).abs() < 1e-4_f64);
             saw_updates = true;
             break;
         }
@@ -607,74 +704,61 @@ async fn test_raysid_overload_uart_errors_checksum_min_len_and_reconnect_range()
     );
 }
 
-#[test]
-fn test_decode_settings_packet_0x0a_and_command_builders() {
+fn assert_decoded_0x0a_ticks_and_alarms(decoded: &super::protocol::DecodedSettings) {
+    use super::protocol::{AlarmConfig, AlarmFlags, SpectrumAutoReset, TickConfig, TickSoundType};
+
+    assert_eq!(decoded.spectrum_auto_reset, SpectrumAutoReset::OnWithBeep);
+    assert_eq!(
+        decoded.ticks,
+        TickConfig {
+            buzzer: true,
+            enabled: true,
+            led: true,
+            scale: 10,
+            sound_type: TickSoundType::Type7,
+        }
+    );
+    assert_eq!(
+        decoded.alarm1,
+        AlarmConfig {
+            enabled: true,
+            flags: AlarmFlags::from_bits(AlarmFlags::SOUND | AlarmFlags::TICKS),
+            threshold: 250,
+        }
+    );
+    assert_eq!(
+        decoded.alarm2,
+        AlarmConfig {
+            enabled: true,
+            flags: AlarmFlags::from_bits(AlarmFlags::LED | AlarmFlags::VIBRO | AlarmFlags::TICKS),
+            threshold: 125,
+        }
+    );
+}
+
+fn assert_decoded_0x0a_modes_and_buttons(decoded: &super::protocol::DecodedSettings) {
+    use super::protocol::{AveragingLevel, BleMode, ButtonFunction, SpectrumDetail};
+
+    assert_eq!(decoded.spectrum_detail, SpectrumDetail::Medium600);
+    assert_eq!(decoded.ble_mode, BleMode::BatterySaving);
+    assert_eq!(decoded.led_flash_10ms, 5);
+    assert_eq!(decoded.energy_range, EnergyRange::High);
+    assert_eq!(decoded.alarm1.threshold, 250);
+    assert_eq!(decoded.alarm2.threshold, 125);
+    assert_eq!(decoded.averaging_level, AveragingLevel::LowSens);
+    assert_eq!(decoded.button_single, ButtonFunction::ClicksSound);
+    assert_eq!(decoded.button_double, ButtonFunction::AlarmsToggle);
+    assert_eq!(decoded.button_triple, ButtonFunction::RestartSpectrum);
+    assert_eq!(decoded.noise_filter_range, 45);
+}
+
+fn assert_raysid_rate_and_tick_builders() {
     use super::protocol::{
-        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail, TickSoundType,
-        build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
-        build_ble_mode_packet, build_bool_command, build_button_function_packet,
+        TickSoundType, build_alarm1_level_packet, build_alarm2_level_packet, build_bool_command,
         build_energy_range_packet, build_factory_reset_settings_packet,
-        build_led_flash_duration_packet, build_noise_filter_packet, build_request_settings_packet,
-        build_reset_dose_packet, build_spectrum_auto_reset_packet, build_spectrum_detail_packet,
-        build_tick_sound_type_packet, build_ticks_scale_packet, decode_settings_packet,
+        build_led_flash_duration_packet, build_request_settings_packet, build_reset_dose_packet,
+        build_tick_sound_type_packet, build_ticks_scale_packet,
     };
-
-    let mut pkt = vec![0u8; 29];
-    pkt[1] = 0x0A;
-    pkt[2] = 3; // spectrum mode
-    pkt[3] = 0x01 | (2 << 1); // ticksEnabled=true, autoReset=OnWithBeep (2)
-    pkt[4] = 10; // ticksScale = 10
-    pkt[5] = 1; // ticksLed
-    pkt[6] = 1; // ticksBuzzer
-    pkt[8..10].copy_from_slice(&12u16.to_le_bytes()); // Type 7 (12)
-    pkt[10] = 0b1011_0101; // alarm1: en=1,led=0,snd=1,vib=0; alarm2: en=1,led=1,snd=0,vib=1
-    pkt[11] = 3; // 600 ch
-    pkt[15] = 3; // BatterySaving
-    pkt[16..18].copy_from_slice(&5u16.to_le_bytes()); // 50 ms
-    pkt[18] = 2; // High (45-3500 keV)
-    pkt[19..21].copy_from_slice(&250u16.to_le_bytes()); // 250 cps
-    pkt[21..23].copy_from_slice(&125u16.to_le_bytes()); // 125 uR/h = 1.25 uSv/h
-    pkt[23] = 16; // LowSens
-    pkt[24] = 1; // ClicksSound
-    pkt[25] = 2; // AlarmsToggle
-    pkt[26] = 3; // RestartSpectrum
-    pkt[27] = 0b11; // alarm1_ticks + alarm2_ticks
-    pkt[28] = 45; // noiseFilterRange = 45
-    append_frame_checksum(&mut pkt);
-
-    let s = decode_settings_packet(&pkt).expect("valid checksummed 0x0A packet");
-    assert!(s.ticks_enabled);
-    assert_eq!(s.spectrum_auto_reset, SpectrumAutoReset::OnWithBeep);
-    assert_eq!(s.ticks_scale, 10);
-    assert!(s.ticks_led);
-    assert!(s.ticks_buzzer);
-    assert_eq!(s.tick_sound_type, TickSoundType::Type7);
-    assert!(s.alarm1_enabled);
-    assert!(!s.alarm1_led);
-    assert!(s.alarm1_sound);
-    assert!(!s.alarm1_vibro);
-    assert!(s.alarm1_ticks);
-    assert!(s.alarm2_enabled);
-    assert!(s.alarm2_led);
-    assert!(!s.alarm2_sound);
-    assert!(s.alarm2_vibro);
-    assert!(s.alarm2_ticks);
-    assert_eq!(s.spectrum_detail, SpectrumDetail::Medium600);
-    assert_eq!(s.ble_mode, BleMode::BatterySaving);
-    assert_eq!(s.led_flash_10ms, 5);
-    assert_eq!(s.energy_range, EnergyRange::High);
-    assert_eq!(s.alarm1_cps, 250);
-    assert_eq!(s.alarm2_ur_h, 125);
-    assert_eq!(s.averaging_level, AveragingLevel::LowSens);
-    assert_eq!(s.button_single, ButtonFunction::ClicksSound);
-    assert_eq!(s.button_double, ButtonFunction::AlarmsToggle);
-    assert_eq!(s.button_triple, ButtonFunction::RestartSpectrum);
-    assert_eq!(s.noise_filter_range, 45);
-
-    // Corrupted checksum must be rejected
-    let mut bad = pkt.clone();
-    *bad.last_mut().unwrap() ^= 0x01;
-    assert!(decode_settings_packet(&bad).is_none());
 
     assert_eq!(build_request_settings_packet(), [0x1B, 0x01]);
     assert_eq!(build_energy_range_packet(EnergyRange::High), [0x1E, 2]);
@@ -689,6 +773,16 @@ fn test_decode_settings_packet_0x0a_and_command_builders() {
     assert_eq!(build_led_flash_duration_packet(2), [0x32, 0x00, 0x02]);
     assert_eq!(build_alarm1_level_packet(5000), [0x13, 0x13, 0x88]);
     assert_eq!(build_alarm2_level_packet(20), [0x14, 0x00, 0x14]);
+    assert_eq!(build_reset_dose_packet(), [0x41]);
+}
+
+fn assert_raysid_mode_and_button_builders() {
+    use super::protocol::{
+        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail,
+        build_averaging_level_packet, build_ble_mode_packet, build_button_function_packet,
+        build_noise_filter_packet, build_spectrum_auto_reset_packet, build_spectrum_detail_packet,
+    };
+
     assert_eq!(
         build_averaging_level_packet(AveragingLevel::LowSens),
         [0x39, 16]
@@ -707,98 +801,69 @@ fn test_decode_settings_packet_0x0a_and_command_builders() {
         build_button_function_packet(2, ButtonFunction::AlarmsToggle),
         [0x3A, 2, 2]
     );
-    assert_eq!(build_reset_dose_packet(), [0x41]);
 }
 
-#[tokio::test]
-async fn test_raysid_settings_sync_and_apply_all_controls() {
+#[test]
+fn decode_settings_packet_0x0a_and_command_builders() {
+    use super::protocol::decode_settings_packet;
+
+    let mut pkt = vec![0_u8; 29];
+    put_byte(&mut pkt, 1, 0x0A);
+    put_byte(&mut pkt, 2, 3); // spectrum mode
+    put_byte(&mut pkt, 3, 0x01 | (2_u8 << 1_u8)); // ticksEnabled=true, autoReset=OnWithBeep (2)
+    put_byte(&mut pkt, 4, 10); // ticksScale = 10
+    put_byte(&mut pkt, 5, 1); // ticksLed
+    put_byte(&mut pkt, 6, 1); // ticksBuzzer
+    put_u16_le(&mut pkt, 8, 12); // Type 7 (12)
+    put_byte(&mut pkt, 10, 0b1011_0101); // alarm1: en=1,led=0,snd=1,vib=0; alarm2: en=1,led=1,snd=0,vib=1
+    put_byte(&mut pkt, 11, 3); // 600 ch
+    put_byte(&mut pkt, 15, 3); // BatterySaving
+    put_u16_le(&mut pkt, 16, 5); // 50 ms
+    put_byte(&mut pkt, 18, 2); // High (45-3500 keV)
+    put_u16_le(&mut pkt, 19, 250); // 250 cps
+    put_u16_le(&mut pkt, 21, 125); // 125 uR/h = 1.25 uSv/h
+    put_byte(&mut pkt, 23, 16); // LowSens
+    put_byte(&mut pkt, 24, 1); // ClicksSound
+    put_byte(&mut pkt, 25, 2); // AlarmsToggle
+    put_byte(&mut pkt, 26, 3); // RestartSpectrum
+    put_byte(&mut pkt, 27, 0b11); // alarm1_ticks + alarm2_ticks
+    put_byte(&mut pkt, 28, 45); // noiseFilterRange = 45
+    append_frame_checksum(&mut pkt);
+
+    let decoded = decode_settings_packet(&pkt).expect("valid checksummed 0x0A packet");
+    assert_decoded_0x0a_ticks_and_alarms(&decoded);
+    assert_decoded_0x0a_modes_and_buttons(&decoded);
+
+    // Corrupted checksum must be rejected
+    let mut bad = pkt.clone();
+    *bad.last_mut().unwrap() ^= 0x01;
+    assert!(decode_settings_packet(&bad).is_none());
+
+    assert_raysid_rate_and_tick_builders();
+    assert_raysid_mode_and_button_builders();
+}
+
+async fn apply_representative_raysid_controls(drv: &super::RaysidDriver) {
     use super::protocol::{
         AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail, TickSoundType,
-        build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
-        build_ble_mode_packet, build_bool_command, build_button_function_packet,
-        build_factory_reset_settings_packet, build_led_flash_duration_packet,
-        build_noise_filter_packet, build_request_settings_packet, build_reset_dose_packet,
-        build_spectrum_auto_reset_packet, build_spectrum_detail_packet,
-        build_tick_sound_type_packet, build_ticks_scale_packet,
     };
     use crate::device_wrapper_base::SettingValue;
 
-    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-settings"));
-    let drv = from_link(mock.clone(), "RaySID-settings");
-
-    // Push a checksummed 0x0A settings packet into the RX stream before reading settings.
-    let mut pkt = vec![0u8; 29];
-    pkt[1] = 0x0A;
-    pkt[3] = 0x01; // ticks_enabled = true
-    pkt[4] = 5; // ticks_scale = 5
-    pkt[8..10].copy_from_slice(&5u16.to_le_bytes()); // Type 5
-    pkt[10] = 0b0001_0001; // alarm1 + alarm2 enabled
-    pkt[11] = 1; // Full1800
-    pkt[15] = 1; // Fast
-    pkt[16..18].copy_from_slice(&10u16.to_le_bytes()); // 100 ms
-    pkt[18] = 8; // Low
-    pkt[19..21].copy_from_slice(&100u16.to_le_bytes()); // 100 cps
-    pkt[21..23].copy_from_slice(&200u16.to_le_bytes()); // 2.00 uSv/h
-    pkt[23] = 1; // HighSens
-    pkt[24] = 3; // RestartSpectrum
-    pkt[28] = 60; // noise filter
-    append_frame_checksum(&mut pkt);
-    mock.push_incoming(pkt);
-    drv.start_workers();
-
-    let map = drv.read_settings().await.unwrap();
-    assert_eq!(map.get("ticks_enabled"), Some(&SettingValue::Bool(true)));
-    assert_eq!(map.get("ticks_scale"), Some(&SettingValue::Int(5)));
-    assert_eq!(
-        map.get("tick_sound_type"),
-        Some(&SettingValue::Choice("Type 5".to_string()))
-    );
-    assert_eq!(map.get("alarm1_cps"), Some(&SettingValue::Int(100)));
-    assert_eq!(map.get("alarm2_usv_h"), Some(&SettingValue::Float(2.0)));
-    assert_eq!(map.get("led_flash_ms"), Some(&SettingValue::Int(100)));
-    assert_eq!(map.get("noise_filter_range"), Some(&SettingValue::Int(60)));
-    assert_eq!(
-        map.get("energy_range"),
-        Some(&SettingValue::Choice(
-            EnergyRange::Low.as_setting_str().to_string()
-        ))
-    );
-    assert_eq!(
-        map.get("ble_mode"),
-        Some(&SettingValue::Choice(
-            BleMode::Fast.as_setting_str().to_string()
-        ))
-    );
-    assert_eq!(
-        map.get("button_single"),
-        Some(&SettingValue::Choice(
-            ButtonFunction::RestartSpectrum.as_setting_str().to_string()
-        ))
-    );
-
-    let sent_before = mock.sent_packets().len();
-    assert!(
-        mock.sent_packets()
-            .contains(&build_tx2_packet(&build_request_settings_packet()).unwrap()),
-        "read_settings must send 1B 01 settings request"
-    );
-
-    // Apply representative controls across all groups.
     drv.apply_setting(
         "averaging_level",
-        SettingValue::Choice(AveragingLevel::LowSens.as_setting_str().to_string()),
+        SettingValue::Choice(AveragingLevel::LowSens.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
     drv.apply_setting(
         "spectrum_detail",
-        SettingValue::Choice(SpectrumDetail::Coarse200.as_setting_str().to_string()),
+        SettingValue::Choice(SpectrumDetail::Coarse200.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
     drv.apply_setting(
         "spectrum_auto_reset",
-        SettingValue::Choice(SpectrumAutoReset::On.as_setting_str().to_string()),
+        SettingValue::Choice(SpectrumAutoReset::On.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
@@ -816,7 +881,7 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
         .unwrap();
     drv.apply_setting(
         "tick_sound_type",
-        SettingValue::Choice(TickSoundType::Type8.as_setting_str().to_string()),
+        SettingValue::Choice(TickSoundType::Type8.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
@@ -826,18 +891,18 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
     drv.apply_setting("alarm1_cps", SettingValue::Int(500))
         .await
         .unwrap();
-    drv.apply_setting("alarm2_usv_h", SettingValue::Float(1.5))
+    drv.apply_setting("alarm2_usv_h", SettingValue::Float(1.5_f64))
         .await
         .unwrap();
     drv.apply_setting(
         "ble_mode",
-        SettingValue::Choice(BleMode::BatterySaving.as_setting_str().to_string()),
+        SettingValue::Choice(BleMode::BatterySaving.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
     drv.apply_setting(
         "button_double",
-        SettingValue::Choice(ButtonFunction::AlarmsToggle.as_setting_str().to_string()),
+        SettingValue::Choice(ButtonFunction::AlarmsToggle.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
@@ -847,8 +912,18 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
     drv.apply_setting("factory_reset_settings", SettingValue::Action)
         .await
         .unwrap();
+}
 
-    let sent = &mock.sent_packets()[sent_before..];
+fn assert_representative_raysid_tx2_commands(sent: &[Vec<u8>]) {
+    use super::protocol::{
+        AveragingLevel, BleMode, ButtonFunction, SpectrumAutoReset, SpectrumDetail, TickSoundType,
+        build_alarm1_level_packet, build_alarm2_level_packet, build_averaging_level_packet,
+        build_ble_mode_packet, build_bool_command, build_button_function_packet,
+        build_factory_reset_settings_packet, build_led_flash_duration_packet,
+        build_noise_filter_packet, build_reset_dose_packet, build_spectrum_auto_reset_packet,
+        build_spectrum_detail_packet, build_tick_sound_type_packet, build_ticks_scale_packet,
+    };
+
     for expected in [
         build_tx2_packet(&build_averaging_level_packet(AveragingLevel::LowSens)).unwrap(),
         build_tx2_packet(&build_spectrum_detail_packet(SpectrumDetail::Coarse200)).unwrap(),
@@ -875,78 +950,121 @@ async fn test_raysid_settings_sync_and_apply_all_controls() {
             "missing expected TX2 command {expected:02X?}"
         );
     }
+}
+
+#[tokio::test]
+async fn raysid_settings_sync_and_apply_all_controls() {
+    use super::protocol::{BleMode, ButtonFunction, build_request_settings_packet};
+    use crate::device_wrapper_base::SettingValue;
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-settings"));
+    let drv = make_driver(&mock, "RaySID-settings");
+
+    // Push a checksummed 0x0A settings packet into the RX stream before reading settings.
+    let mut pkt = vec![0_u8; 29];
+    put_byte(&mut pkt, 1, 0x0A);
+    put_byte(&mut pkt, 3, 0x01); // ticks_enabled = true
+    put_byte(&mut pkt, 4, 5); // ticks_scale = 5
+    put_u16_le(&mut pkt, 8, 5); // Type 5
+    put_byte(&mut pkt, 10, 0b0001_0001); // alarm1 + alarm2 enabled
+    put_byte(&mut pkt, 11, 1); // Full1800
+    put_byte(&mut pkt, 15, 1); // Fast
+    put_u16_le(&mut pkt, 16, 10); // 100 ms
+    put_byte(&mut pkt, 18, 8); // Low
+    put_u16_le(&mut pkt, 19, 100); // 100 cps
+    put_u16_le(&mut pkt, 21, 200); // 2.00 uSv/h
+    put_byte(&mut pkt, 23, 1); // HighSens
+    put_byte(&mut pkt, 24, 3); // RestartSpectrum
+    put_byte(&mut pkt, 28, 60); // noise filter
+    append_frame_checksum(&mut pkt);
+    mock.push_incoming(pkt);
+    drv.start_workers();
+
+    let map = drv.read_settings().await.unwrap();
+    assert_eq!(map.get("ticks_enabled"), Some(&SettingValue::Bool(true)));
+    assert_eq!(map.get("ticks_scale"), Some(&SettingValue::Int(5)));
+    assert_eq!(
+        map.get("tick_sound_type"),
+        Some(&SettingValue::Choice("Type 5".to_owned()))
+    );
+    assert_eq!(map.get("alarm1_cps"), Some(&SettingValue::Int(100)));
+    assert_eq!(map.get("alarm2_usv_h"), Some(&SettingValue::Float(2.0_f64)));
+    assert_eq!(map.get("led_flash_ms"), Some(&SettingValue::Int(100)));
+    assert_eq!(map.get("noise_filter_range"), Some(&SettingValue::Int(60)));
+    assert_eq!(
+        map.get("energy_range"),
+        Some(&SettingValue::Choice(
+            EnergyRange::Low.as_setting_str().to_owned()
+        ))
+    );
+    assert_eq!(
+        map.get("ble_mode"),
+        Some(&SettingValue::Choice(
+            BleMode::Fast.as_setting_str().to_owned()
+        ))
+    );
+    assert_eq!(
+        map.get("button_single"),
+        Some(&SettingValue::Choice(
+            ButtonFunction::RestartSpectrum.as_setting_str().to_owned()
+        ))
+    );
+
+    let sent_before = mock.sent_packets().len();
+    assert!(
+        mock.sent_packets()
+            .contains(&build_tx2_packet(&build_request_settings_packet()).unwrap()),
+        "read_settings must send 1B 01 settings request"
+    );
+
+    apply_representative_raysid_controls(&drv).await;
+    let all_sent = mock.sent_packets();
+    let sent = all_sent.get(sent_before..).expect("sent_before slice");
+    assert_representative_raysid_tx2_commands(sent);
 
     drv.stop_workers();
 }
 
-fn build_real_firmware_frame(
-    pkt_type: u8,
-    payload_after_type: &[u8],
-    with_delimiter: bool,
-) -> Vec<u8> {
-    let total_len = 2 + payload_after_type.len() + 3;
-    assert!((4..=256).contains(&total_len));
-    let mut frame = Vec::with_capacity(total_len + usize::from(with_delimiter));
-    frame.push(if total_len == 256 { 0 } else { total_len as u8 });
-    frame.push(pkt_type);
-    frame.extend_from_slice(payload_after_type);
-    let chk = checksum_decode(&frame);
-    frame.push((chk & 0xFF) as u8);
-    frame.push(((chk >> 8) & 0xFF) as u8);
-    frame.push(((chk >> 16) & 0xFF) as u8);
-    if with_delimiter {
-        frame.push(0x55);
-    }
-    frame
-}
-
-#[tokio::test]
-async fn test_raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_settings() {
-    use crate::device_wrapper_base::SettingValue;
-
-    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-framing"));
-    let drv = from_link(mock.clone(), "RaySID-framing");
-
+fn build_delimited_ble_stream_fixture() -> Vec<u8> {
     // 1. Valid 32-byte 0x0A settings packet (+ 0x55 delimiter) with all alarm enables OFF
-    let mut settings_body = vec![0u8; 27]; // bytes [2..=28] -> 2 + 27 + 3 = 32 bytes
-    settings_body[0] = 3; // data[2]: mode
-    settings_body[1] = 0x01; // data[3]: ticks_enabled = true, auto_reset = Off
-    settings_body[2] = 20; // data[4]: ticks_scale = 20
-    settings_body[3] = 1; // data[5]: ticks_led = true
-    settings_body[4] = 0; // data[6]: ticks_buzzer = false
-    settings_body[6..8].copy_from_slice(&11u16.to_le_bytes()); // data[8..10]: Type 6 (11)
-    settings_body[8] = 0x00; // data[10]: ALL alarm checkboxes OFF
-    settings_body[9] = 1; // data[11]: Full1800
-    settings_body[13] = 2; // data[15]: BleMode::Medium
-    settings_body[14..16].copy_from_slice(&2u16.to_le_bytes()); // data[16..18]: 20 ms
-    settings_body[16] = 4; // data[18]: Mid
-    settings_body[17..19].copy_from_slice(&50u16.to_le_bytes()); // data[19..21]: 50 cps
-    settings_body[19..21].copy_from_slice(&50u16.to_le_bytes()); // data[21..23]: 0.50 uSv/h
-    settings_body[21] = 4; // data[23]: Medium
-    settings_body[25] = 0; // data[27]: alarm ticks OFF
-    settings_body[26] = 30; // data[28]: noise filter = 30
+    let mut settings_body = vec![0_u8; 27]; // bytes [2..=28] -> 2 + 27 + 3 = 32 bytes
+    put_byte(&mut settings_body, 0, 3); // data[2]: mode
+    put_byte(&mut settings_body, 1, 0x01); // data[3]: ticks_enabled = true, auto_reset = Off
+    put_byte(&mut settings_body, 2, 20); // data[4]: ticks_scale = 20
+    put_byte(&mut settings_body, 3, 1); // data[5]: ticks_led = true
+    put_byte(&mut settings_body, 4, 0); // data[6]: ticks_buzzer = false
+    put_u16_le(&mut settings_body, 6, 11); // data[8..10]: Type 6 (11)
+    put_byte(&mut settings_body, 8, 0x00); // data[10]: ALL alarm checkboxes OFF
+    put_byte(&mut settings_body, 9, 1); // data[11]: Full1800
+    put_byte(&mut settings_body, 13, 2); // data[15]: BleMode::Medium
+    put_u16_le(&mut settings_body, 14, 2); // data[16..18]: 20 ms
+    put_byte(&mut settings_body, 16, 4); // data[18]: Mid
+    put_u16_le(&mut settings_body, 17, 50); // data[19..21]: 50 cps
+    put_u16_le(&mut settings_body, 19, 50); // data[21..23]: 0.50 uSv/h
+    put_byte(&mut settings_body, 21, 4); // data[23]: Medium
+    put_byte(&mut settings_body, 25, 0); // data[27]: alarm ticks OFF
+    put_byte(&mut settings_body, 26, 30); // data[28]: noise filter = 30
     let valid_0x0a = build_real_firmware_frame(0x0A, &settings_body, true);
 
     // 2. Real-firmware 0x1F (31) TX command ACK packet (+ 0x55 delimiter)
     let ack_0x1f = build_real_firmware_frame(0x1F, &[0x01], true);
 
     // 3. Corrupted / misaligned 0x0A bytes (bad checksum) with 0xFF trying to turn ALL checkboxes ON
-    let mut bogus_0x0a = vec![0xFFu8; 33];
-    bogus_0x0a[0] = 32;
-    bogus_0x0a[1] = 0x0A;
-    bogus_0x0a[32] = 0x55;
+    let mut bogus_0x0a = vec![0xFF_u8; 33];
+    put_byte(&mut bogus_0x0a, 0, 32);
+    put_byte(&mut bogus_0x0a, 1, 0x0A);
+    put_byte(&mut bogus_0x0a, 32, 0x55);
 
     // 4. Delimited 0x30 spectrum chunk (+ trailing 0x00 pad byte before 3-byte checksum + 0x55 delimiter)
-    //    start_ch=4, init=25, delta +5 -> [25, 30], plus 1 pad byte 0x00 at bArr[L-4]
     let spec_0x30 = build_real_firmware_frame(0x30, &[4, 0, 25, 0, 0, 0x41, 5, 0x00], true);
 
     // 5. Delimited 18-byte 0x17 CPS packet (+ 0x55 delimiter)
-    let mut cps_body = vec![0u8; 13]; // bytes [2..=14] -> 2 + 13 + 3 = 18 bytes
-    cps_body[0] = 0;
-    cps_body[1..3].copy_from_slice(&6600u16.to_le_bytes()); // 600 * 10 / 600.0 = 10.0 CPS
-    cps_body[3] = 1;
-    cps_body[4..6].copy_from_slice(&6600u16.to_le_bytes()); // 0.10 uSv/h
-    cps_body[12] = 0; // data[14]: no overload
+    let mut cps_body = vec![0_u8; 13];
+    put_byte(&mut cps_body, 0, 0);
+    put_u16_le(&mut cps_body, 1, 6600); // 10.0 CPS
+    put_byte(&mut cps_body, 3, 1);
+    put_u16_le(&mut cps_body, 4, 6600); // 0.10 uSv/h
+    put_byte(&mut cps_body, 12, 0); // no overload
     let cps_0x17 = build_real_firmware_frame(0x17, &cps_body, true);
 
     let mut wire_stream = Vec::new();
@@ -955,6 +1073,16 @@ async fn test_raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_setti
     wire_stream.extend_from_slice(&bogus_0x0a);
     wire_stream.extend_from_slice(&spec_0x30);
     wire_stream.extend_from_slice(&cps_0x17);
+    wire_stream
+}
+
+#[tokio::test]
+async fn raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_settings() {
+    use crate::device_wrapper_base::SettingValue;
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-framing"));
+    let drv = make_driver(&mock, "RaySID-framing");
+    let wire_stream = build_delimited_ble_stream_fixture();
 
     // Fragment into 20-byte BLE ATT notifications
     for chunk in wire_stream.chunks(20) {
@@ -964,9 +1092,9 @@ async fn test_raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_setti
     drv.start_workers();
 
     let mut got_cps = false;
-    for _ in 0..40 {
+    for _ in 0_i32..40_i32 {
         let rt = drv.read_realtime().await.unwrap();
-        if (rt.cps - 10.0).abs() < 1e-6 {
+        if (rt.cps - 10.0_f64).abs() < 1e-6_f64 {
             got_cps = true;
             break;
         }
@@ -979,16 +1107,15 @@ async fn test_raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_setti
 
     let spec = drv.read_spectrum().await.unwrap();
     assert!(
-        (spec.y_axis[4] - 25.0).abs() < 1e-6,
+        (*spec.y_axis.get(4).expect("ch 4") - 25.0_f64).abs() < 1e-6_f64,
         "delimited 0x30 ch4 must decode"
     );
     assert!(
-        (spec.y_axis[5] - 30.0).abs() < 1e-6,
+        (*spec.y_axis.get(5).expect("ch 5") - 30.0_f64).abs() < 1e-6_f64,
         "delimited 0x30 ch5 must decode"
     );
 
     // Bogus 0x0A with bad checksum must NOT have turned all alarm checkboxes ON!
-    // Apply one unrelated setting and read back cached settings snapshot:
     drv.apply_setting("ticks_led", SettingValue::Bool(false))
         .await
         .unwrap();
@@ -1000,38 +1127,38 @@ async fn test_raysid_delimited_ble_stream_acks_and_corrupt_0x0a_never_flip_setti
     assert_eq!(snap.get("ticks_led"), Some(&SettingValue::Bool(false)));
     assert_eq!(
         snap.get("tick_sound_type"),
-        Some(&SettingValue::Choice("Type 6".to_string()))
+        Some(&SettingValue::Choice("Type 6".to_owned()))
     );
 
     drv.stop_workers();
 }
 
 #[tokio::test]
-async fn test_raysid_initial_read_settings_waits_for_ble_reply_and_post_apply_skips_1b01_race() {
+async fn raysid_initial_read_settings_waits_for_ble_reply_and_post_apply_skips_1b01_race() {
     use super::protocol::build_request_settings_packet;
     use crate::device_wrapper_base::SettingValue;
 
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-race"));
-    let drv = from_link(mock.clone(), "RaySID-race");
+    let drv = make_driver(&mock, "RaySID-race");
     drv.start_workers();
 
     // Simulate realistic 260 ms BLE round-trip (> old 150 ms timeout) for initial 0x0A response
-    let mock_delayed = mock.clone();
+    let mock_delayed = Arc::clone(&mock);
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(260)).await;
-        let mut settings_body = vec![0u8; 27];
-        settings_body[0] = 3;
-        settings_body[1] = 0x01; // ticks_enabled = true
-        settings_body[2] = 50; // ticks_scale = 50
-        settings_body[3] = 1; // ticks_led = true
-        settings_body[4] = 1; // ticks_buzzer = true
-        settings_body[6..8].copy_from_slice(&4u16.to_le_bytes()); // Type 4
-        settings_body[8] = 0b1111_1111; // all alarms ON on hardware
-        settings_body[13] = 2;
-        settings_body[14..16].copy_from_slice(&2u16.to_le_bytes());
-        settings_body[16] = 4;
-        settings_body[21] = 4;
-        settings_body[26] = 30;
+        let mut settings_body = vec![0_u8; 27];
+        put_byte(&mut settings_body, 0, 3);
+        put_byte(&mut settings_body, 1, 0x01); // ticks_enabled = true
+        put_byte(&mut settings_body, 2, 50); // ticks_scale = 50
+        put_byte(&mut settings_body, 3, 1); // ticks_led = true
+        put_byte(&mut settings_body, 4, 1); // ticks_buzzer = true
+        put_u16_le(&mut settings_body, 6, 4); // Type 4
+        put_byte(&mut settings_body, 8, 0b1111_1111); // all alarms ON on hardware
+        put_byte(&mut settings_body, 13, 2);
+        put_u16_le(&mut settings_body, 14, 2);
+        put_byte(&mut settings_body, 16, 4);
+        put_byte(&mut settings_body, 21, 4);
+        put_byte(&mut settings_body, 26, 30);
         mock_delayed.push_incoming(build_real_firmware_frame(0x0A, &settings_body, true));
     });
 
@@ -1058,7 +1185,10 @@ async fn test_raysid_initial_read_settings_waits_for_ble_reply_and_post_apply_sk
         Some(&SettingValue::Bool(false))
     );
     let req_1b01 = build_tx2_packet(&build_request_settings_packet()).unwrap();
-    let sent_during_toggle = &mock.sent_packets()[sent_before_toggle..];
+    let all_sent = mock.sent_packets();
+    let sent_during_toggle = all_sent
+        .get(sent_before_toggle..)
+        .expect("sent_during_toggle slice");
     assert!(
         !sent_during_toggle.contains(&req_1b01),
         "post-apply_setting read_settings must not blast a competing 1B 01 over RN487x UART once synced"
@@ -1068,13 +1198,18 @@ async fn test_raysid_initial_read_settings_waits_for_ble_reply_and_post_apply_sk
 }
 
 #[tokio::test]
-async fn test_raysid_official_opcodes_for_energy_range_tick_type_and_factory_reset() {
+async fn raysid_official_opcodes_for_energy_range_tick_type_and_factory_reset() {
     use crate::device_wrapper_base::SettingValue;
 
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-opcodes"));
-    let drv = from_link(mock.clone(), "RaySID-opcodes");
+    let drv = make_driver(&mock, "RaySID-opcodes");
 
-    let schema_ids: Vec<&str> = drv.info().settings_schema.iter().map(|d| d.id).collect();
+    let schema_ids: Vec<&str> = drv
+        .info()
+        .settings_schema
+        .iter()
+        .map(|desc| desc.id)
+        .collect();
     assert!(!schema_ids.contains(&"ticks_vibro"));
     assert!(!schema_ids.contains(&"test_alarm1"));
     assert!(!schema_ids.contains(&"test_alarm2"));
@@ -1083,79 +1218,64 @@ async fn test_raysid_official_opcodes_for_energy_range_tick_type_and_factory_res
     let start = mock.sent_packets().len();
     drv.apply_setting(
         "energy_range",
-        SettingValue::Choice("High (45-3500 keV)".to_string()),
+        SettingValue::Choice("High (45-3500 keV)".to_owned()),
     )
     .await
     .unwrap();
     drv.reset_spectrum().await.unwrap();
-    drv.apply_setting(
-        "tick_sound_type",
-        SettingValue::Choice("Type 6".to_string()),
-    )
-    .await
-    .unwrap();
+    drv.apply_setting("tick_sound_type", SettingValue::Choice("Type 6".to_owned()))
+        .await
+        .unwrap();
     drv.apply_setting("factory_reset_settings", SettingValue::Action)
         .await
         .unwrap();
 
-    let sent = &mock.sent_packets()[start..];
+    let all_sent = mock.sent_packets();
+    let sent = all_sent.get(start..).expect("sent slice");
     assert_eq!(
-        sent[0],
-        build_tx2_packet(&[0x1E, 2]).unwrap(),
+        sent.first().expect("pkt 0"),
+        &build_tx2_packet(&[0x1E, 2]).unwrap(),
         "energy_range setting must use 0x1E"
     );
     assert_eq!(
-        sent[1],
-        build_tx2_packet(&[0x10, 2]).unwrap(),
+        sent.get(1).expect("pkt 1"),
+        &build_tx2_packet(&[0x10, 2]).unwrap(),
         "reset_spectrum must use 0x10"
     );
     assert_eq!(
-        sent[2],
-        build_tx2_packet(&[0x19, 0x00, 11]).unwrap(),
+        sent.get(2).expect("pkt 2"),
+        &build_tx2_packet(&[0x19, 0x00, 11]).unwrap(),
         "Type 6 must send 0x19 00 0B"
     );
     assert_eq!(
-        sent[3],
-        build_tx2_packet(&[0x0F, 0x00]).unwrap(),
+        sent.get(3).expect("pkt 3"),
+        &build_tx2_packet(&[0x0F, 0x00]).unwrap(),
         "factory_reset_settings must send 0x0F 00"
     );
 }
 
-#[tokio::test]
-async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3e_request() {
-    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-spec-live"));
-    let drv = from_link(mock.clone(), "RaySID-spec-live");
-
-    // 1. Type 105 (`100 + coord_size(1)*4 + point_size(1)` -> div=1, 2-byte LE start_ch, 8-bit packed values):
-    //    start_ch = 100, values = [12, 35, 7] (since < 6000, unpack_value(v) == v)
+fn push_live_sync_and_meta_packets(mock: &MockLink) {
     let sync_linear = build_real_firmware_frame(105, &[100, 0, 12, 35, 7], true);
-
-    // 2. Type 106 (`100 + coord_size(1)*4 + point_size(2)` -> div=1, 2-byte LE start_ch, two 12-bit packed values in 3 bytes):
-    //    start_ch = 200, v1 = 0x123 (291), v2 = 0x456 (1110) -> b0=0x12, b1=0x45, b2=0x36
     let sync_12bit = build_real_firmware_frame(106, &[200, 0, 0x12, 0x45, 0x36], true);
 
-    // 3. Type 151 (`148 + coord_size(1)*2 + point_size(1)` -> div=1, sparse (u16 LE ch, u16 LE packed val)):
-    //    (ch=512, val=6600 -> unpack_value(6600) = 6000.0), (ch=1460, val=42 -> 42.0)
     let mut sparse_payload = Vec::new();
-    sparse_payload.extend_from_slice(&512u16.to_le_bytes());
-    sparse_payload.extend_from_slice(&6600u16.to_le_bytes());
-    sparse_payload.extend_from_slice(&1460u16.to_le_bytes());
-    sparse_payload.extend_from_slice(&42u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&512_u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&6600_u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&1460_u16.to_le_bytes());
+    sparse_payload.extend_from_slice(&42_u16.to_le_bytes());
     let sparse_live = build_real_firmware_frame(151, &sparse_payload, true);
 
-    // 4. Valid 0x01 metadata packet with counts = 1500, uptime = 240 ticks (20.0 s)
     let mut valid_meta_body = Vec::new();
-    valid_meta_body.extend_from_slice(&1500u32.to_le_bytes());
-    valid_meta_body.extend_from_slice(&240u32.to_le_bytes()); // 20.0 s
-    valid_meta_body.extend_from_slice(&0u32.to_le_bytes());
+    valid_meta_body.extend_from_slice(&1500_u32.to_le_bytes());
+    valid_meta_body.extend_from_slice(&240_u32.to_le_bytes()); // 20.0 s
+    valid_meta_body.extend_from_slice(&0_u32.to_le_bytes());
     valid_meta_body.extend_from_slice(&[0, 0, 0]);
     let valid_meta = build_real_firmware_frame(0x01, &valid_meta_body, true);
 
-    // 5. Bogus 0x01 metadata packet with absurd uninitialized uptime_raw = 3_959_682_337 (~329,973,528.1 s)
     let mut absurd_meta_body = Vec::new();
-    absurd_meta_body.extend_from_slice(&1500u32.to_le_bytes());
-    absurd_meta_body.extend_from_slice(&3_959_682_337u32.to_le_bytes());
-    absurd_meta_body.extend_from_slice(&0u32.to_le_bytes());
+    absurd_meta_body.extend_from_slice(&1500_u32.to_le_bytes());
+    absurd_meta_body.extend_from_slice(&3_959_682_337_u32.to_le_bytes());
+    absurd_meta_body.extend_from_slice(&0_u32.to_le_bytes());
     absurd_meta_body.extend_from_slice(&[0, 0, 0]);
     let absurd_meta = build_real_firmware_frame(0x01, &absurd_meta_body, true);
 
@@ -1168,13 +1288,22 @@ async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3
     ] {
         mock.push_incoming(pkt);
     }
+}
+
+#[tokio::test]
+async fn raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3e_request() {
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-spec-live"));
+    let drv = make_driver(&mock, "RaySID-spec-live");
+    push_live_sync_and_meta_packets(&mock);
 
     drv.start_workers();
 
     let mut ready = false;
-    for _ in 0..40 {
+    for _ in 0_i32..40_i32 {
         let spec = drv.read_spectrum().await.unwrap();
-        if (spec.y_axis[1460] - 42.0).abs() < 1e-6 && (spec.live_time - 20.0).abs() < 1e-6 {
+        if (*spec.y_axis.get(1460).expect("ch 1460") - 42.0_f64).abs() < 1e-6_f64
+            && (spec.live_time - 20.0_f64).abs() < 1e-6_f64
+        {
             ready = true;
             break;
         }
@@ -1186,23 +1315,22 @@ async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3
     );
 
     let spec = drv.read_spectrum().await.unwrap();
-    assert!((spec.y_axis[100] - 12.0).abs() < 1e-6);
-    assert!((spec.y_axis[101] - 35.0).abs() < 1e-6);
-    assert!((spec.y_axis[102] - 7.0).abs() < 1e-6);
-    assert!((spec.y_axis[200] - 291.0).abs() < 1e-6);
-    assert!((spec.y_axis[201] - 1110.0).abs() < 1e-6);
-    assert!((spec.y_axis[512] - 6000.0).abs() < 1e-6);
-    assert!((spec.y_axis[1460] - 42.0).abs() < 1e-6);
+    assert!((*spec.y_axis.get(100).expect("ch 100") - 12.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(101).expect("ch 101") - 35.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(102).expect("ch 102") - 7.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(200).expect("ch 200") - 291.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(201).expect("ch 201") - 1110.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(512).expect("ch 512") - 6000.0_f64).abs() < 1e-6_f64);
+    assert!((*spec.y_axis.get(1460).expect("ch 1460") - 42.0_f64).abs() < 1e-6_f64);
     assert!(
-        (spec.live_time - 20.0).abs() < 1e-6,
+        (spec.live_time - 20.0_f64).abs() < 1e-6_f64,
         "absurd 329M-second uptime must be rejected, preserving 20.0 s live_time (got {})",
         spec.live_time
     );
 
-    // Ping worker must request spectrum using official 1-byte [0x3E] command (`Tab2.java:4317`)
     let expected_1byte_0x3e = build_tx2_packet(&[0x3E]).unwrap();
     let mut saw_1byte_req = false;
-    for _ in 0..20 {
+    for _ in 0_i32..20_i32 {
         if mock.sent_packets().contains(&expected_1byte_0x3e) {
             saw_1byte_req = true;
             break;
@@ -1216,18 +1344,19 @@ async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3
 
     // Device-side spectrum restart (`counts * 2 < prev_counts`, e.g. physical button press) must clear stale bins
     let mut reset_meta_body = Vec::new();
-    reset_meta_body.extend_from_slice(&5u32.to_le_bytes()); // 5 * 2 < 1500
-    reset_meta_body.extend_from_slice(&12u32.to_le_bytes()); // 1.0 s
-    reset_meta_body.extend_from_slice(&0u32.to_le_bytes());
+    reset_meta_body.extend_from_slice(&5_u32.to_le_bytes()); // 5 * 2 < 1500
+    reset_meta_body.extend_from_slice(&12_u32.to_le_bytes()); // 1.0 s
+    reset_meta_body.extend_from_slice(&0_u32.to_le_bytes());
     reset_meta_body.extend_from_slice(&[0, 0, 0]);
     mock.push_incoming(build_real_firmware_frame(0x01, &reset_meta_body, true));
 
     let mut cleared = false;
-    for _ in 0..30 {
+    for _ in 0_i32..30_i32 {
         let spec_after = drv.read_spectrum().await.unwrap();
-        if (spec_after.live_time - 1.0).abs() < 1e-6 {
+        if (spec_after.live_time - 1.0_f64).abs() < 1e-6_f64 {
             assert_eq!(
-                spec_after.y_axis[512], 0.0,
+                spec_after.y_axis.get(512).copied(),
+                Some(0.0_f64),
                 "device-side spectrum reset must clear old bins"
             );
             cleared = true;
@@ -1243,32 +1372,37 @@ async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3
     drv.stop_workers();
 }
 
-#[tokio::test]
-async fn test_raysid_default_kev_calibration_tracks_energy_range_and_channel_th_avg() {
+async fn verify_high_range_calibration(drv: &super::RaysidDriver) {
     use crate::device_wrapper_base::SettingValue;
 
-    fn horner(coeffs: &[f64], ch: f64) -> f64 {
-        coeffs.iter().fold(0.0, |acc, &c| acc.mul_add(ch, c))
-    }
-    fn assert_strictly_monotonic_1800(coeffs: &[f64], label: &str) {
-        assert!(coeffs.len() >= 2, "{label}: expected polynomial coefficients");
-        assert!(
-            coeffs.iter().all(|c| c.is_finite()),
-            "{label}: non-finite coefficient in {coeffs:?}"
-        );
-        let mut prev = horner(coeffs, 0.0);
-        for ch in 1..1800 {
-            let cur = horner(coeffs, f64::from(ch));
-            assert!(
-                cur > prev,
-                "{label}: non-monotonic at ch={ch} (prev={prev}, cur={cur})"
-            );
-            prev = cur;
-        }
-    }
+    drv.apply_setting(
+        "energy_range",
+        SettingValue::Choice(EnergyRange::High.as_setting_str().to_owned()),
+    )
+    .await
+    .unwrap();
+    let high_cal = drv.read_spectrum().await.unwrap().calib_coeff.unwrap();
+    let high_apk_spline =
+        super::protocol::default_channel_energies_kev(EnergyRange::High, 825.0_f64);
+    assert_strictly_monotonic_1800(&high_cal, "High@825");
+    assert!((3450.0_f64..=3550.0_f64).contains(&horner_poly(&high_cal, 1799.0_f64)));
+    let tl208_ch = 1.6559_f64 * 825.0_f64;
+    let tl208_poly = horner_poly(&high_cal, tl208_ch);
+    // `(1.6559 * 825.0).round()` == 1366
+    let tl208_spline = high_apk_spline.get(1366).copied().expect("ch 1366");
+    assert!(
+        (tl208_poly - tl208_spline).abs() <= 15.0_f64
+            && (tl208_poly - 2614.5_f64).abs() <= 30.0_f64,
+        "High Tl-208 mismatch at channelThAvg=825: poly={tl208_poly}, apk_spline={tl208_spline}"
+    );
+}
+
+#[tokio::test]
+async fn raysid_default_kev_calibration_tracks_energy_range_and_channel_th_avg() {
+    use crate::device_wrapper_base::SettingValue;
 
     let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-cal"));
-    let drv = from_link(mock.clone(), "RaySID-cal");
+    let drv = make_driver(&mock, "RaySID-cal");
 
     // 1. Default Mid range (channelThAvg = 847.0):
     let spec_mid = drv.read_spectrum().await.unwrap();
@@ -1276,101 +1410,85 @@ async fn test_raysid_default_kev_calibration_tracks_energy_range_and_channel_th_
         .calib_coeff
         .expect("RaySID read_spectrum must return default keV calibration coefficients");
     assert_strictly_monotonic_1800(&mid_cal, "Mid@847");
-    assert!((0.0..=30.0).contains(&horner(&mid_cal, 0.0)));
-    assert!((2050.0..=2150.0).contains(&horner(&mid_cal, 1799.0)));
+    assert!((0.0_f64..=30.0_f64).contains(&horner_poly(&mid_cal, 0.0_f64)));
+    assert!((2050.0_f64..=2150.0_f64).contains(&horner_poly(&mid_cal, 1799.0_f64)));
     assert!(
-        (horner(&mid_cal, 1.2749 * 847.0) - 661.7).abs() <= 8.0,
+        (horner_poly(&mid_cal, 1.2749_f64 * 847.0_f64) - 661.7_f64).abs() <= 8.0_f64,
         "Mid Cs-137 mismatch: got {}",
-        horner(&mid_cal, 1.2749 * 847.0)
+        horner_poly(&mid_cal, 1.2749_f64 * 847.0_f64)
     );
     assert!(
-        (horner(&mid_cal, 1.9279 * 847.0) - 1460.8).abs() <= 12.0,
+        (horner_poly(&mid_cal, 1.9279_f64 * 847.0_f64) - 1460.8_f64).abs() <= 12.0_f64,
         "Mid K-40 mismatch: got {}",
-        horner(&mid_cal, 1.9279 * 847.0)
+        horner_poly(&mid_cal, 1.9279_f64 * 847.0_f64)
     );
 
     // 2. Receive 0x02 status packet with channelThAvg = 825.0 (`(825 - 700) * 100 = 12_500`)
     //    and switch energy_range to Low (`8..1000 keV`).
     let mut status_body = Vec::new();
-    status_body.extend_from_slice(&1235u16.to_le_bytes()); // 23.5 C
-    status_body.extend_from_slice(&900u16.to_le_bytes()); // 90.0% battery
+    status_body.extend_from_slice(&1235_u16.to_le_bytes()); // 23.5 C
+    status_body.extend_from_slice(&900_u16.to_le_bytes()); // 90.0% battery
     status_body.push(0); // not charging
-    status_body.extend_from_slice(&125i16.to_le_bytes()); // channelTh - 700
-    status_body.extend_from_slice(&12_500i16.to_le_bytes()); // (channelThAvg - 700) * 100 -> 825.0
+    status_body.extend_from_slice(&125_i16.to_le_bytes()); // channelTh - 700
+    status_body.extend_from_slice(&12_500_i16.to_le_bytes()); // (channelThAvg - 700) * 100 -> 825.0
     status_body.push(0x01); // temp_ok
-    status_body.extend_from_slice(&0u16.to_le_bytes()); // uart_errors
+    status_body.extend_from_slice(&0_u16.to_le_bytes()); // uart_errors
     mock.push_incoming(build_real_firmware_frame(0x02, &status_body, true));
 
     drv.start_workers();
     drv.apply_setting(
         "energy_range",
-        SettingValue::Choice(EnergyRange::Low.as_setting_str().to_string()),
+        SettingValue::Choice(EnergyRange::Low.as_setting_str().to_owned()),
     )
     .await
     .unwrap();
 
     // Wait briefly for rx_task to ingest the 0x02 channelThAvg status update:
     let mut low_cal = Vec::new();
-    for _ in 0..30 {
+    for _ in 0_i32..30_i32 {
         low_cal = drv.read_spectrum().await.unwrap().calib_coeff.unwrap();
-        if (horner(&low_cal, 825.0) - 239.0).abs() <= 4.0 {
+        if (horner_poly(&low_cal, 825.0_f64) - 239.0_f64).abs() <= 4.0_f64 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     assert_strictly_monotonic_1800(&low_cal, "Low@825");
-    assert!((980.0..=1020.0).contains(&horner(&low_cal, 1799.0)));
+    assert!((980.0_f64..=1020.0_f64).contains(&horner_poly(&low_cal, 1799.0_f64)));
     assert!(
-        (horner(&low_cal, 825.0) - 239.0).abs() <= 5.0,
+        (horner_poly(&low_cal, 825.0_f64) - 239.0_f64).abs() <= 5.0_f64,
         "Low Pb-212 239 keV must track shifted channelThAvg=825, got {}",
-        horner(&low_cal, 825.0)
+        horner_poly(&low_cal, 825.0_f64)
     );
     assert!(
-        (horner(&low_cal, 1500.0) - 661.7).abs() <= 8.0,
+        (horner_poly(&low_cal, 1500.0_f64) - 661.7_f64).abs() <= 8.0_f64,
         "Low Cs-137 mismatch: got {}",
-        horner(&low_cal, 1500.0)
+        horner_poly(&low_cal, 1500.0_f64)
     );
 
     // 3. Switch energy_range to High (`20..3500 keV`):
-    drv.apply_setting(
-        "energy_range",
-        SettingValue::Choice(EnergyRange::High.as_setting_str().to_string()),
-    )
-    .await
-    .unwrap();
-    let high_cal = drv.read_spectrum().await.unwrap().calib_coeff.unwrap();
-    let high_apk_spline = super::protocol::default_channel_energies_kev(EnergyRange::High, 825.0);
-    assert_strictly_monotonic_1800(&high_cal, "High@825");
-    assert!((3450.0..=3550.0).contains(&horner(&high_cal, 1799.0)));
-    let tl208_ch = 1.6559 * 825.0;
-    let tl208_poly = horner(&high_cal, tl208_ch);
-    let tl208_spline = high_apk_spline[tl208_ch.round() as usize];
-    assert!(
-        (tl208_poly - tl208_spline).abs() <= 15.0 && (tl208_poly - 2614.5).abs() <= 30.0,
-        "High Tl-208 mismatch at channelThAvg=825: poly={tl208_poly}, apk_spline={tl208_spline}"
-    );
+    verify_high_range_calibration(&drv).await;
 
     drv.stop_workers();
 }
 
 #[test]
-fn test_decode_status_tenths_percent_and_short_frame() {
+fn decode_status_tenths_percent_and_short_frame() {
     // 768 = 76.8% (previously `768 & 0xFF == 0`!) in a short 10-byte frame (no uart_errors).
     let mut short_pkt = vec![10, 0x02];
-    short_pkt.extend_from_slice(&1220u16.to_le_bytes()); // 22.0 C
-    short_pkt.extend_from_slice(&768u16.to_le_bytes()); // 76.8% -> 77%
+    short_pkt.extend_from_slice(&1220_u16.to_le_bytes()); // 22.0 C
+    short_pkt.extend_from_slice(&768_u16.to_le_bytes()); // 76.8% -> 77%
     short_pkt.push(0x00); // not charging
     short_pkt.extend_from_slice(&[0xAA, 0xBB, 0xCC]); // 3-byte checksum placeholder
     let st = decode_status_packet(&short_pkt).expect("short 0x02 status frame must decode");
     assert_eq!(st.battery, 77);
-    assert!((st.temperature - 22.0).abs() < 1e-4);
+    assert!((st.temperature - 22.0_f64).abs() < 1e-4_f64);
     assert!(!st.charging);
     assert_eq!(st.uart_errors, 0);
 
     // 1000 = 100.0%
     let mut full_pkt = vec![10, 0x02];
-    full_pkt.extend_from_slice(&1250u16.to_le_bytes());
-    full_pkt.extend_from_slice(&1000u16.to_le_bytes());
+    full_pkt.extend_from_slice(&1250_u16.to_le_bytes());
+    full_pkt.extend_from_slice(&1000_u16.to_le_bytes());
     full_pkt.push(0x01);
     full_pkt.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
     let st_full = decode_status_packet(&full_pkt).expect("100% status must decode");
@@ -1379,31 +1497,32 @@ fn test_decode_status_tenths_percent_and_short_frame() {
 }
 
 #[test]
-fn test_decode_spectrum_64_point_block_and_end_of_range_clipping() {
+fn decode_spectrum_64_point_block_and_end_of_range_clipping() {
     // 1. Control byte 0x40 => point_type = 1 (1-byte deltas), raw_amount = 0 => 64 points.
     let mut pkt = vec![0, 0x30];
-    pkt.extend_from_slice(&1000u16.to_le_bytes()); // start_ch = 1000
+    pkt.extend_from_slice(&1000_u16.to_le_bytes()); // start_ch = 1000
     pkt.extend_from_slice(&[10, 0, 0]); // initial_value = 10
     pkt.push(0x40); // point_type=1, amount=64
-    pkt.extend(std::iter::repeat_n(1u8, 64)); // +1 each channel
+    pkt.extend(std::iter::repeat_n(1_u8, 64)); // +1 each channel
     append_frame_checksum(&mut pkt);
 
     let chunk = decode_spectrum_packet(&pkt).expect("64-point block must decode");
     assert_eq!(chunk.start_ch, 1000);
     assert_eq!(chunk.end_ch, 1065);
     assert_eq!(chunk.values.len(), 65);
-    assert!((chunk.values[0] - 10.0).abs() < 1e-9);
-    assert!((chunk.values[64] - 74.0).abs() < 1e-9);
+    assert!((*chunk.values.first().expect("first val") - 10.0_f64).abs() < 1e-9_f64);
+    assert!((*chunk.values.get(64).expect("64th val") - 74.0_f64).abs() < 1e-9_f64);
 
     // 2. Final chunk whose trailing deltas step past channel 1799 must clip cleanly, not return None.
     let mut tail = vec![0, 0x30];
-    tail.extend_from_slice(&1795u16.to_le_bytes()); // 5 channels left (1795..1800)
+    tail.extend_from_slice(&1795_u16.to_le_bytes()); // 5 channels left (1795..1800)
     tail.extend_from_slice(&[20, 0, 0]); // initial_value at ch 1795
     tail.push(0x40 | 6); // 6 deltas -> reaches ch 1801 (past 1799)
     tail.extend_from_slice(&[1, 1, 1, 1, 1, 1]);
     append_frame_checksum(&mut tail);
 
-    let tail_chunk = decode_spectrum_packet(&tail).expect("tail chunk past 1799 must not be dropped");
+    let tail_chunk =
+        decode_spectrum_packet(&tail).expect("tail chunk past 1799 must not be dropped");
     assert_eq!(tail_chunk.start_ch, 1795);
     assert_eq!(tail_chunk.end_ch, 1800);
     assert_eq!(tail_chunk.values.len(), 5);

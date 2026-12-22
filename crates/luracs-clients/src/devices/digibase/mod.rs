@@ -13,7 +13,7 @@ pub use driver::DigiBaseDriver;
 use crate::devices::ortec_common::{
     map_digibase_error, resolve_digibase_rbf_dir, usb_hardware_serial,
 };
-use crate::driver::{DeviceDriver, DeviceError};
+use crate::driver::{DeviceDriver as _, DeviceError};
 use crate::link::{LinkError, ReconnectPolicy};
 
 /// ORTEC USB Vendor ID (`0x0A2D`).
@@ -37,6 +37,15 @@ pub async fn discover_ethernet(timeout: Duration) -> Result<Vec<DiscoveredDigiBa
         .map_err(map_digibase_error)
 }
 
+fn strip_ascii_prefix_ignore_case<'input>(input: &'input str, prefix: &str) -> Option<&'input str> {
+    let head = input.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        input.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
 /// Parses an address string (`host`, `host:port`, `NET:host:port`, `[ipv6]:port`, or `ipv6`)
 /// into a `host:port` TCP target for Ethernet `digiBASE-E`, defaulting to [`DEFAULT_ETHERNET_PORT`].
 ///
@@ -44,16 +53,20 @@ pub async fn discover_ethernet(timeout: Duration) -> Result<Vec<DiscoveredDigiBa
 ///
 /// Returns [`DeviceError::Protocol`] if the host component is empty.
 pub(crate) fn parse_ethernet_target(address: &str) -> Result<String, DeviceError> {
-    let mut s = address.trim();
-    if s.len() >= 4 && s[..4].eq_ignore_ascii_case("net:") {
-        s = &s[4..];
+    let mut trimmed = address.trim();
+    if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "net:") {
+        trimmed = rest;
     }
-    if s.len() >= 8 && s[..8].eq_ignore_ascii_case("https://") {
-        s = &s[8..];
-    } else if s.len() >= 7 && s[..7].eq_ignore_ascii_case("http://") {
-        s = &s[7..];
+    if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "https://") {
+        trimmed = rest;
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "http://") {
+        trimmed = rest;
     }
-    let authority = s.split(['/', '?', '#']).next().unwrap_or(s).trim();
+    let authority = trimmed
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim();
     if authority.is_empty() {
         return Err(DeviceError::Protocol(
             "digiBASE-E network address is empty".into(),
@@ -64,15 +77,15 @@ pub(crate) fn parse_ethernet_target(address: &str) -> Result<String, DeviceError
         || {
             if authority.matches(':').count() > 1 {
                 (authority, DEFAULT_ETHERNET_PORT)
-            } else if let Some((h, p)) = authority.rsplit_once(':')
-                && let Ok(parsed) = p.parse::<u16>()
+            } else if let Some((host_part, port_part)) = authority.rsplit_once(':')
+                && let Ok(parsed) = port_part.parse::<u16>()
             {
                 let port = if parsed == 0 {
                     DEFAULT_ETHERNET_PORT
                 } else {
                     parsed
                 };
-                (h, port)
+                (host_part, port)
             } else {
                 (authority, DEFAULT_ETHERNET_PORT)
             }
@@ -80,17 +93,17 @@ pub(crate) fn parse_ethernet_target(address: &str) -> Result<String, DeviceError
         |rest| {
             rest.split_once(']').map_or_else(
                 || (rest.trim_end_matches(']'), DEFAULT_ETHERNET_PORT),
-                |(h, after)| {
+                |(host_part, after)| {
                     let parsed = after
                         .strip_prefix(':')
-                        .and_then(|p| p.parse::<u16>().ok())
+                        .and_then(|port_str| port_str.parse::<u16>().ok())
                         .unwrap_or(DEFAULT_ETHERNET_PORT);
                     let port = if parsed == 0 {
                         DEFAULT_ETHERNET_PORT
                     } else {
                         parsed
                     };
-                    (h, port)
+                    (host_part, port)
                 },
             )
         },
@@ -168,14 +181,14 @@ async fn open_usb_pid(
 ) -> Result<DigiBaseDriver, DeviceError> {
     let link_name = serial.map_or_else(
         || format!("USB:{VENDOR_ID:04x}:{product_id:04x}"),
-        |s| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{s}"),
+        |serial_str| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{serial_str}"),
     );
 
-    let (device, close_guard) =
+    let (raw_device, raw_close_guard) =
         crate::link::usb::open_usb_device(VENDOR_ID, product_id, serial, &link_name).await?;
     // Bind `close_guard` before `device` so LIFO drops release `device` first on any early error.
-    let close_guard = close_guard;
-    let device = device;
+    let close_guard = raw_close_guard;
+    let device = raw_device;
 
     let hw_serial = usb_hardware_serial(serial);
     let transport = digibase::NusbTransport::from_device(
@@ -195,8 +208,8 @@ async fn open_usb_pid(
 
     let effective_serial = hw_serial.or_else(|| usb.serial_number());
     let name = effective_serial.map_or_else(
-        || variant.model_name().to_string(),
-        |s| format!("{}-{s}", variant.model_name()),
+        || variant.model_name().to_owned(),
+        |serial_str| format!("{}-{serial_str}", variant.model_name()),
     );
 
     let driver = DigiBaseDriver::from_client(
@@ -241,6 +254,9 @@ pub async fn connect_ethernet(address: &str) -> Result<DigiBaseDriver, DeviceErr
 pub(crate) fn map_digibase_error_to_link(err: digibase::DigiBaseError) -> LinkError {
     match map_digibase_error(err) {
         DeviceError::Link(link_err) => link_err,
-        other => LinkError::Disconnected(other.to_string()),
+        other @ (DeviceError::Protocol(_)
+        | DeviceError::NotSupported(_)
+        | DeviceError::Hardware(_)
+        | DeviceError::Uninitialized) => LinkError::Disconnected(other.to_string()),
     }
 }

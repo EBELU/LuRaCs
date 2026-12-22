@@ -9,7 +9,7 @@ pub use crate::link::http::{HttpLink, normalize_base_url};
 pub use driver::DetectiveXDriver;
 
 use crate::devices::ortec_common::{map_detective_x_error, usb_hardware_serial};
-use crate::driver::{DeviceDriver, DeviceError};
+use crate::driver::{DeviceDriver as _, DeviceError};
 use crate::link::LinkError;
 
 /// Default HTTP TCP port for network `Detective-X` (`80`).
@@ -101,14 +101,14 @@ async fn open_usb_pid(
 
     let link_name = serial.map_or_else(
         || format!("USB:{VENDOR_ID:04x}:{product_id:04x}"),
-        |s| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{s}"),
+        |serial_str| format!("USB:{VENDOR_ID:04x}:{product_id:04x}:{serial_str}"),
     );
 
-    let (device, close_guard) =
+    let (raw_device, raw_close_guard) =
         crate::link::usb::open_usb_device(VENDOR_ID, product_id, serial, &link_name).await?;
     // Bind `close_guard` before `device` so LIFO drops release `device` first on any early error.
-    let close_guard = close_guard;
-    let device = device;
+    let close_guard = raw_close_guard;
+    let device = raw_device;
 
     let hw_serial = usb_hardware_serial(serial);
     let transport = detective_x::NusbTransport::from_device(
@@ -128,7 +128,7 @@ async fn open_usb_pid(
     let effective_serial = hw_serial.or_else(|| usb.serial_number());
     let name = effective_serial.map_or_else(
         || variant.model_name().to_owned(),
-        |s| format!("{}-{s}", variant.model_name()),
+        |serial_str| format!("{}-{serial_str}", variant.model_name()),
     );
 
     let driver = DetectiveXDriver::from_client_with_link_name(
@@ -144,6 +144,9 @@ async fn open_usb_pid(
 pub(crate) fn map_detective_x_error_to_link(err: detective_x::DetectiveXError) -> LinkError {
     match map_detective_x_error(err) {
         DeviceError::Link(link_err) => link_err,
-        other => LinkError::Disconnected(other.to_string()),
+        other @ (DeviceError::Protocol(_)
+        | DeviceError::NotSupported(_)
+        | DeviceError::Hardware(_)
+        | DeviceError::Uninitialized) => LinkError::Disconnected(other.to_string()),
     }
 }

@@ -7,31 +7,34 @@ use digidart::{DigiDartModel, TransportKind};
 
 use super::{DEFAULT_SERIAL_BAUD_RATE, DigiDartDriver, PRODUCT_ID, PRODUCT_ID_LF, VENDOR_ID};
 use crate::device_wrapper_base::{ConnectionType, SettingValue};
-use crate::driver::{DeviceDriver, DeviceError};
-use crate::link::{DeviceLink, LinkError, LinkStatus};
+use crate::driver::{DeviceDriver as _, DeviceError};
+use crate::link::{DeviceLink as _, LinkError, LinkStatus};
 
-fn u32_be(v: u32) -> Vec<u8> {
-    v.to_be_bytes().to_vec()
+fn u32_be(val: u32) -> Vec<u8> {
+    val.to_be_bytes().to_vec()
 }
 
-fn u32x2_be(a: u32, b: u32) -> Vec<u8> {
-    [a.to_be_bytes(), b.to_be_bytes()].concat()
+fn u32x2_be(first: u32, second: u32) -> Vec<u8> {
+    [first.to_be_bytes(), second.to_be_bytes()].concat()
 }
 
-fn u32x4_be(a: u32, b: u32, c: u32, d: u32) -> Vec<u8> {
+fn u32x4_be(w0: u32, w1: u32, w2: u32, w3: u32) -> Vec<u8> {
     [
-        a.to_be_bytes(),
-        b.to_be_bytes(),
-        c.to_be_bytes(),
-        d.to_be_bytes(),
+        w0.to_be_bytes(),
+        w1.to_be_bytes(),
+        w2.to_be_bytes(),
+        w3.to_be_bytes(),
     ]
     .concat()
 }
 
-fn padded_str(s: &str, len: usize) -> Vec<u8> {
+fn padded_str(text: &str, len: usize) -> Vec<u8> {
     let mut buf = vec![0_u8; len];
-    let bytes = s.as_bytes();
-    buf[..bytes.len().min(len)].copy_from_slice(&bytes[..bytes.len().min(len)]);
+    let bytes = text.as_bytes();
+    let copy_len = bytes.len().min(len);
+    if let (Some(dst), Some(src)) = (buf.get_mut(..copy_len), bytes.get(..copy_len)) {
+        dst.copy_from_slice(src);
+    }
     buf
 }
 
@@ -50,7 +53,7 @@ async fn usb_classic_non_destructive_attach_does_not_clear_or_restart_running_un
 
     // on_reconnect sequence:
     // 1. SHOW_GAIN_CONVERSION -> 16384
-    handle.push_exchange_raw(0, 0, u32_be(16_384));
+    handle.push_exchange_raw(0, 0, u32_be(0x4000));
     // 2. SHOW_NAI -> 0 (Ge, 5000 V limit)
     handle.push_exchange_raw(0, 0, u32_be(0));
     // 3. SHOW_CGAIN_SPECIAL -> 1 (up to 32768)
@@ -68,7 +71,7 @@ async fn usb_classic_non_destructive_attach_does_not_clear_or_restart_running_un
     );
     driver.on_reconnect().await.unwrap();
 
-    assert_eq!(driver.info().channels, 16_384);
+    assert_eq!(driver.info().channels, 0x4000);
     assert_eq!(driver.info().model, "digiDART");
     assert_eq!(driver.info().connection_type, ConnectionType::Usb);
 
@@ -113,7 +116,9 @@ async fn usb_lf_idle_attach_starts_without_clearing_and_reads_crm_status_and_spe
     // read_spectrum: SHOW_STATUS + read_channels(0..1024)
     handle.push_exchange_raw(0, 0, u32x4_be(1000, 1050, 1, 0x0004)); // 20 s live, 21 s true
     let mut words = vec![0_u32; 1024];
-    words[42] = 777 | 0x8000_0000; // ROI bit stripped cleanly!
+    if let Some(slot) = words.get_mut(42) {
+        *slot = 0x0309 | 0x8000_0000; // 777 with ROI bit stripped cleanly!
+    }
     handle.push_read_channels(Ok(words));
 
     // USB-only PUR control
@@ -131,28 +136,30 @@ async fn usb_lf_idle_attach_starts_without_clearing_and_reads_crm_status_and_spe
 
     // Hardware NaI HV limit (1500 V) is enforced!
     assert!(matches!(
-        driver.apply_setting("hv_volts", SettingValue::Float(2000.0)).await,
+        driver
+            .apply_setting("hv_volts", SettingValue::Float(2000.0))
+            .await,
         Err(DeviceError::Protocol(_))
     ));
 
     let rt = driver.read_realtime().await.unwrap();
-    assert!((rt.cps - 1540.0).abs() < f64::EPSILON);
-    assert!((rt.dead_time - 10.0).abs() < 1e-6);
+    assert!((rt.cps - 1540.0_f64).abs() < f64::EPSILON);
+    assert!((rt.dead_time - 10.0_f64).abs() < 1e-6_f64);
 
     let st = driver.read_status().await.unwrap();
     assert_eq!(st.connection_type, Some(ConnectionType::Usb));
-    assert!((st.voltage - 848.0).abs() < f64::EPSILON);
-    assert!((st.desired_voltage - 850.0).abs() < f64::EPSILON);
-    assert!((st.lower_level_discriminator - 20.0).abs() < f64::EPSILON);
-    assert!((st.upper_level_discriminator - 1000.0).abs() < f64::EPSILON);
-    assert!((st.temperature - 23.5).abs() < 1e-4);
+    assert!((st.voltage - 848.0_f64).abs() < f64::EPSILON);
+    assert!((st.desired_voltage - 850.0_f64).abs() < f64::EPSILON);
+    assert!((st.lower_level_discriminator - 20.0_f64).abs() < f64::EPSILON);
+    assert!((st.upper_level_discriminator - 1000.0_f64).abs() < f64::EPSILON);
+    assert!((st.temperature - 23.5_f64).abs() < 1e-4_f64);
     assert_eq!(st.battery, Some(87));
 
     let spec = driver.read_spectrum().await.unwrap();
     assert_eq!(spec.y_axis.len(), 1024);
-    assert!((spec.y_axis[42] - 777.0).abs() < f64::EPSILON);
-    assert!((spec.live_time - 20.0).abs() < 1e-6);
-    assert!((spec.real_time.unwrap() - 21.0).abs() < 1e-6);
+    assert!((spec.y_axis.get(42).copied().unwrap() - 777.0_f64).abs() < f64::EPSILON);
+    assert!((spec.live_time - 20.0_f64).abs() < 1e-6_f64);
+    assert!((spec.real_time.unwrap() - 21.0_f64).abs() < 1e-6_f64);
 
     driver
         .apply_setting("pur_enabled", SettingValue::Bool(true))
@@ -160,20 +167,7 @@ async fn usb_lf_idle_attach_starts_without_clearing_and_reads_crm_status_and_spe
         .unwrap();
 }
 
-#[tokio::test]
-async fn serial_transport_conversion_gain_updates_channels_settings_roundtrip_and_close() {
-    let mock = MockTransport::new(TransportKind::Serial, DigiDartModel::DigiDart);
-    let handle = mock.handle();
-
-    // apply_setting("conversion_gain", "4096")
-    handle.push_exchange_raw(0, 0, vec![]);
-    // apply_setting("hv_polarity", "Negative")
-    handle.push_exchange_raw(0, 0, vec![]);
-    // apply_setting("gate_mode", "Inhibit") -> RS-232 uses 0x0122!
-    handle.push_exchange_raw(0, 0, vec![]);
-    // apply_setting("auto_pz", Action)
-    handle.push_exchange_raw(0, 0, vec![]);
-
+fn push_serial_read_settings_responses(handle: &digidart::transport::mock::MockHandle) {
     // read_settings sequence (serial string lengths = 32 bytes for SHOW_GATE):
     handle.push_exchange_raw(0, 0, u32x2_be(1200, 0x0004)); // SHOW_HV_TARGET (enabled)
     handle.push_exchange_raw(0, 0, u32_be(0)); // SHOW_HV_POLARITY = Negative
@@ -192,6 +186,23 @@ async fn serial_transport_conversion_gain_updates_channels_settings_roundtrip_an
     handle.push_exchange_raw(0, 0, u32_be(1000)); // SHOW_TRUE_PRESET = 20 s
     // Note: SHOW_PUR is USB-only and skipped without wire I/O on RS-232.
     handle.push_exchange_raw(0, 0, u32_be(0)); // SHOW_ZDT
+}
+
+#[tokio::test]
+async fn serial_transport_conversion_gain_updates_channels_settings_roundtrip_and_close() {
+    let mock = MockTransport::new(TransportKind::Serial, DigiDartModel::DigiDart);
+    let handle = mock.handle();
+
+    // apply_setting("conversion_gain", "4096")
+    handle.push_exchange_raw(0, 0, vec![]);
+    // apply_setting("hv_polarity", "Negative")
+    handle.push_exchange_raw(0, 0, vec![]);
+    // apply_setting("gate_mode", "Inhibit") -> RS-232 uses 0x0122!
+    handle.push_exchange_raw(0, 0, vec![]);
+    // apply_setting("auto_pz", Action)
+    handle.push_exchange_raw(0, 0, vec![]);
+
+    push_serial_read_settings_responses(&handle);
 
     let driver = DigiDartDriver::from_transport(
         mock,
@@ -205,7 +216,7 @@ async fn serial_transport_conversion_gain_updates_channels_settings_roundtrip_an
             .info()
             .settings_schema
             .iter()
-            .any(|d| d.id == "zdt_enabled"),
+            .any(|desc| desc.id == "zdt_enabled"),
         "read-only zdt_enabled must not appear in writable settings_schema"
     );
 
@@ -235,46 +246,29 @@ async fn serial_transport_conversion_gain_updates_channels_settings_roundtrip_an
     ));
 
     let settings = driver.read_settings().await.unwrap();
-    assert_eq!(settings.get("hv_enabled"), Some(&SettingValue::Bool(true)));
-    assert_eq!(
-        settings.get("hv_volts"),
-        Some(&SettingValue::Float(1200.0))
-    );
-    assert_eq!(
-        settings.get("hv_polarity"),
-        Some(&SettingValue::Choice("Negative".into()))
-    );
-    assert_eq!(
-        settings.get("coarse_gain"),
-        Some(&SettingValue::Choice("4".into()))
-    );
-    assert_eq!(
-        settings.get("conversion_gain"),
-        Some(&SettingValue::Choice("4096".into()))
-    );
-    assert_eq!(settings.get("lld"), Some(&SettingValue::Int(12)));
-    assert_eq!(settings.get("uld"), Some(&SettingValue::Int(4000)));
-    assert_eq!(
-        settings.get("gate_mode"),
-        Some(&SettingValue::Choice("Inhibit".into()))
-    );
-    assert_eq!(settings.get("blr_auto"), Some(&SettingValue::Bool(true)));
+    for (id, expected) in [
+        ("hv_enabled", SettingValue::Bool(true)),
+        ("hv_volts", SettingValue::Float(1200.0)),
+        ("hv_polarity", SettingValue::Choice("Negative".into())),
+        ("coarse_gain", SettingValue::Choice("4".into())),
+        ("conversion_gain", SettingValue::Choice("4096".into())),
+        ("lld", SettingValue::Int(12)),
+        ("uld", SettingValue::Int(4000)),
+        ("gate_mode", SettingValue::Choice("Inhibit".into())),
+        ("blr_auto", SettingValue::Bool(true)),
+        ("zdt_enabled", SettingValue::Bool(false)),
+        ("live_preset", SettingValue::Float(10.0)),
+        ("real_preset", SettingValue::Float(20.0)),
+    ] {
+        assert_eq!(settings.get(id), Some(&expected), "mismatch for {id}");
+    }
     assert_eq!(settings.get("pur_enabled"), None);
-    assert_eq!(
-        settings.get("zdt_enabled"),
-        Some(&SettingValue::Bool(false))
-    );
-    assert_eq!(
-        settings.get("live_preset"),
-        Some(&SettingValue::Float(10.0))
-    );
-    assert_eq!(
-        settings.get("real_preset"),
-        Some(&SettingValue::Float(20.0))
-    );
 
     let log = handle.recorded_exchanges();
-    assert_eq!(log[2].opcode, opcodes::SET_GATE_INHIBIT_SERIAL);
+    assert_eq!(
+        log.get(2).expect("gate_mode exchange missing").opcode,
+        opcodes::SET_GATE_INHIBIT_SERIAL
+    );
 
     // Close lifecycle link drops underlying transport cleanly.
     driver.link().close().await.unwrap();

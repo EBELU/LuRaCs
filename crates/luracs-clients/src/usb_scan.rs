@@ -5,22 +5,22 @@ use crate::devices::{DeviceKind, detective_x, digibase, digidart, radiacode};
 /// Metadata for a discovered USB device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbDeviceInfo {
-    /// 16-bit USB vendor identifier (VID).
-    pub vendor_id: u16,
+    /// Platform-specific USB bus identifier.
+    pub bus_id: String,
+    /// Recognized detector family, if the VID/PID or product name matched.
+    pub detected_kind: Option<DeviceKind>,
+    /// Bus-local USB device address.
+    pub device_address: u8,
+    /// Whether this device belongs to a known detector vendor and should be sorted first in UI lists.
+    pub is_priority: bool,
+    /// Product description string, or a formatted `USB vid:pid` fallback.
+    pub product: String,
     /// 16-bit USB product identifier (PID).
     pub product_id: u16,
     /// Optional USB serial number string.
     pub serial: Option<String>,
-    /// Product description string, or a formatted `USB vid:pid` fallback.
-    pub product: String,
-    /// Platform-specific USB bus identifier.
-    pub bus_id: String,
-    /// Bus-local USB device address.
-    pub device_address: u8,
-    /// Recognized detector family, if the VID/PID or product name matched.
-    pub detected_kind: Option<DeviceKind>,
-    /// Whether this device belongs to a known detector vendor and should be sorted first in UI lists.
-    pub is_priority: bool,
+    /// 16-bit USB vendor identifier (VID).
+    pub vendor_id: u16,
 }
 
 /// Identifies a BLE radiation detector from its advertised device name.
@@ -129,7 +129,7 @@ pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
 
         let list = nusb::list_devices()
             .wait()
-            .map_err(|e| format!("USB enumeration failed: {e}"))?;
+            .map_err(|err| format!("USB enumeration failed: {err}"))?;
 
         let mut out = Vec::new();
         for dev in list {
@@ -137,21 +137,21 @@ pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
             let product_id = dev.product_id();
             let product = dev.product_string().map_or_else(
                 || format!("USB {vendor_id:04x}:{product_id:04x}"),
-                str::to_string,
+                str::to_owned,
             );
-            let serial = dev.serial_number().map(str::to_string);
+            let serial = dev.serial_number().map(str::to_owned);
             let detected_kind = identify_usb_device(vendor_id, product_id, &product);
             let is_priority = detected_kind.is_some()
                 || matches!(vendor_id, radiacode::VENDOR_ID | digibase::VENDOR_ID);
             out.push(UsbDeviceInfo {
-                vendor_id,
+                bus_id: dev.bus_id().to_owned(),
+                detected_kind,
+                device_address: dev.device_address(),
+                is_priority,
+                product,
                 product_id,
                 serial,
-                product,
-                bus_id: dev.bus_id().to_string(),
-                device_address: dev.device_address(),
-                detected_kind,
-                is_priority,
+                vendor_id,
             });
         }
 
@@ -161,6 +161,7 @@ pub fn try_scan_usb_devices() -> Result<Vec<UsbDeviceInfo>, String> {
 
     #[cfg(target_os = "android")]
     {
+        tracing::debug!("USB device enumeration is unavailable on Android");
         Ok(Vec::new())
     }
 }
@@ -242,5 +243,27 @@ mod tests {
             Some(DeviceKind::DetectiveX)
         );
         assert_eq!(identify_usb_device(0x1234, 0x5678, "USB Keyboard"), None);
+    }
+
+    #[test]
+    fn scan_usb_devices_matches_try_scan_and_constructs_info() {
+        let sample = UsbDeviceInfo {
+            bus_id: "1-1".to_owned(),
+            detected_kind: Some(DeviceKind::Radiacode),
+            device_address: 2,
+            is_priority: true,
+            product: "RadiaCode-102".to_owned(),
+            product_id: 0xF123,
+            serial: Some("RC-1".to_owned()),
+            vendor_id: 0x0483,
+        };
+        assert_eq!(sample.vendor_id, 0x0483);
+
+        let scanned = scan_usb_devices();
+        if let Ok(devices) = try_scan_usb_devices() {
+            assert_eq!(scanned.len(), devices.len());
+        } else {
+            assert_eq!(scanned, []);
+        }
     }
 }

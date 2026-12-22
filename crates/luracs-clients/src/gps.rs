@@ -9,7 +9,9 @@
 //! prior values; `valid` is updated only by sentences that report fix status
 //! (GGA/RMC/GSA); `timestamp` advances only when a new latitude arrives.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
@@ -19,24 +21,26 @@ const MAX_NMEA_BUFFER_BYTES: usize = 4096;
 const VALID_GNSS_TALKERS: &[&str] = &["$GP", "$GN", "$GL", "$GA", "$GB", "$BD"];
 /// Candidate baud rates probed in order when [`Gps::open`] is called with `baud_rate == 0` (Auto).
 pub const AUTO_BAUD_CANDIDATES: &[u32] = &[9600, 4800, 38400, 115_200, 57600, 19200, 2400, 1200];
+#[cfg(not(target_os = "android"))]
 const AUTO_BAUD_DWELL: Duration = Duration::from_millis(1600);
+#[cfg(not(target_os = "android"))]
 const AUTO_BAUD_FAST_ADVANCE: Duration = Duration::from_millis(500);
+#[cfg(not(target_os = "android"))]
 const AUTO_BAUD_GARBAGE_THRESHOLD: usize = 96;
 
-/// Non-blocking NMEA-0183 GPS handle backed by a serial port or [`MockGps`](crate::MockGps).
-pub struct Gps {
-    port: PlatformSerialPort,
-    mock: Option<super::mock_gps::MockGps>,
-    buffer: Vec<u8>,
-    state: GpsState,
-    active_baud_rate: Option<u32>,
-    auto_baud: Option<AutoBaudState>,
-}
+/// Convenience result alias using [`GpsError`].
+pub type Result<T> = std::result::Result<T, GpsError>;
 
-struct AutoBaudState {
-    candidate_idx: usize,
-    switched_at: Instant,
-    bytes_seen: usize,
+#[cfg(not(target_os = "android"))]
+trait SerialByteSource: Send {
+    fn bytes_to_read(&self) -> std::io::Result<u32>;
+    fn clear_input(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    fn set_baud_rate(&mut self, _baud_rate: u32) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Errors returned when opening a serial GPS device.
@@ -52,24 +56,64 @@ pub enum GpsError {
     Unsupported(String),
 }
 
-#[derive(Default)]
+#[cfg(not(target_os = "android"))]
+#[derive(Debug)]
+struct AutoBaudState {
+    bytes_seen: usize,
+    candidate_idx: usize,
+    switched_at: Instant,
+}
+
+/// Non-blocking NMEA-0183 GPS handle backed by a serial port or [`MockGps`](crate::MockGps).
+#[derive(Debug)]
+pub struct Gps {
+    active_baud_rate: Option<u32>,
+    #[cfg(not(target_os = "android"))]
+    auto_baud: Option<AutoBaudState>,
+    buffer: Vec<u8>,
+    mock: Option<super::mock_gps::MockGps>,
+    #[cfg(not(target_os = "android"))]
+    port: PlatformSerialPort,
+    state: GpsState,
+}
+
+#[derive(Debug, Default)]
 struct GpsState {
+    connection_time: Option<Instant>,
     data: GpsData,
-    packets_received: u64,
     fix_epochs_received: u64,
     last_epoch_utc: Option<String>,
-    connection_time: Option<Instant>,
+    packets_received: u64,
+}
+
+struct NmeaParseAcc {
+    alt: Option<f64>,
+    course: Option<f64>,
+    epoch_utc: Option<String>,
+    fix_type: u32,
+    gga_satellites: bool,
+    hdop: Option<f64>,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    matched: bool,
+    pdop: Option<f64>,
+    satellites: u32,
+    satellites_in_view: u32,
+    speed: Option<f64>,
+    valid: Option<bool>,
+    valid_authoritative: bool,
+    vdop: Option<f64>,
 }
 
 struct ParsedNmea {
     data: GpsData,
+    /// UTC fix timestamp (`HHMMSS.ss`) from `GGA`/`RMC`, used to deduplicate multi-sentence epochs.
+    epoch_utc: Option<String>,
+    matched: bool,
     valid: Option<bool>,
     /// True when `valid` came from an overall fix sentence (`GGA`/`RMC`) rather than
     /// a per-constellation `GSA` sentence.
     valid_authoritative: bool,
-    /// UTC fix timestamp (`HHMMSS.ss`) from `GGA`/`RMC`, used to deduplicate multi-sentence epochs.
-    epoch_utc: Option<String>,
-    matched: bool,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -78,317 +122,13 @@ struct PlatformSerialPort {
     port: Option<Box<dyn SerialByteSource>>,
 }
 
-#[cfg(target_os = "android")]
-#[derive(Default)]
-struct PlatformSerialPort;
-
-/// Convenience result alias using [`GpsError`].
-pub type Result<T> = std::result::Result<T, GpsError>;
-
 #[cfg(not(target_os = "android"))]
-trait SerialByteSource: Send {
-    fn bytes_to_read(&self) -> std::io::Result<u32>;
-    fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
-    fn set_baud_rate(&mut self, _baud_rate: u32) -> std::io::Result<()> {
-        Ok(())
+impl std::fmt::Debug for PlatformSerialPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlatformSerialPort")
+            .field("is_open", &self.port.is_some())
+            .finish()
     }
-    fn clear_input(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn fmt_opt(v: Option<f64>, width: usize, decimals: usize) -> String {
-    v.map_or_else(
-        || format!("{:>1$}", "---", width),
-        |x| format!("{:>1$.2$}", x, width, decimals),
-    )
-}
-
-/// Formats a [`GpsData`] snapshot as a single human-readable status line.
-pub fn format_gps(data: &GpsData) -> String {
-    format!(
-        "Source: {} | Lat: {} | Lon: {} | Alt: {} m | Speed: {} m/s | Course: {}° | Sats: {:2}/{:2} | HDOP: {} | Rate: {} Hz | Fix: {}",
-        data.source,
-        fmt_opt(data.latitude, 10, 6),
-        fmt_opt(data.longitude, 10, 6),
-        fmt_opt(data.altitude, 7, 1),
-        fmt_opt(data.speed, 6, 2),
-        fmt_opt(data.course, 6, 1),
-        data.satellites,
-        data.satellites_in_view,
-        fmt_opt(data.hdop, 4, 1),
-        fmt_opt(Some(data.update_rate), 3, 1),
-        if data.valid { "YES" } else { "NO " },
-    )
-}
-
-/// Convert NMEA `DDMM.MMMM` / `DDDMM.MMMM` to decimal degrees with strict
-/// hemisphere (`N`/`S` for latitude, `E`/`W` for longitude), finiteness, and
-/// range (`-90..=90` / `-180..=180`) validation.
-fn nmea_coord(value: &str, hemisphere: &str) -> Option<f64> {
-    if value.is_empty() {
-        return None;
-    }
-    let (sign, max_deg) = match hemisphere {
-        "N" => (1.0, 90.0),
-        "S" => (-1.0, 90.0),
-        "E" => (1.0, 180.0),
-        "W" => (-1.0, 180.0),
-        _ => return None,
-    };
-    let v = parse_finite_f64(value)?;
-    if v < 0.0 {
-        return None;
-    }
-    let degrees = (v / 100.0).floor();
-    let minutes = degrees.mul_add(-100.0, v);
-    if !minutes.is_finite() || !(0.0..60.0).contains(&minutes) {
-        return None;
-    }
-    let result = sign * (degrees + minutes / 60.0);
-    if !result.is_finite() || !(-max_deg..=max_deg).contains(&result) {
-        return None;
-    }
-    Some(result)
-}
-
-fn nmea_lat(value: &str, hemisphere: &str) -> Option<f64> {
-    if !matches!(hemisphere, "N" | "S") {
-        return None;
-    }
-    nmea_coord(value, hemisphere)
-}
-
-fn nmea_lon(value: &str, hemisphere: &str) -> Option<f64> {
-    if !matches!(hemisphere, "E" | "W") {
-        return None;
-    }
-    nmea_coord(value, hemisphere)
-}
-
-fn parse_finite_f64(value: &str) -> Option<f64> {
-    value.parse::<f64>().ok().filter(|v| v.is_finite())
-}
-
-/// Parses one or more NMEA-0183 sentences into a [`GpsData`] snapshot.
-///
-/// Supports `GGA`, `RMC`, `GSA`, and `GSV` sentences across standard GNSS talkers
-/// (`$GP`, `$GN`, `$GL`, `$GA`, `$GB`, `$BD`). Sentences with a `*XX` checksum are
-/// verified via XOR before parsing.
-///
-/// # Examples
-///
-/// ```
-/// use luracs_clients::parse_gps;
-///
-/// let gga = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47";
-/// let fix = parse_gps(gga);
-/// assert!(fix.valid);
-/// assert_eq!(fix.satellites, 8);
-/// assert!((fix.latitude.unwrap() - 48.1173).abs() < 1e-4);
-/// ```
-pub fn parse_gps(nmea: &str) -> GpsData {
-    parse_nmea(nmea).data
-}
-
-fn parse_nmea(nmea: &str) -> ParsedNmea {
-    let mut lat = None;
-    let mut lon = None;
-    let mut alt = None;
-    let mut speed = None;
-    let mut course = None;
-    let mut satellites: u32 = 0;
-    let mut satellites_in_view: u32 = 0;
-    let mut hdop = None;
-    let mut vdop = None;
-    let mut pdop = None;
-    let mut fix_type: u32 = 0;
-    let mut valid: Option<bool> = None;
-    let mut valid_authoritative = false;
-    let mut epoch_utc: Option<String> = None;
-    let mut gga_satellites = false;
-    let mut matched = false;
-
-    for line in nmea.lines() {
-        let line = line.trim();
-        let Some(sentence) = verify_and_strip_nmea_checksum(line) else {
-            continue;
-        };
-        let fields: Vec<&str> = sentence.split(',').collect();
-        let Some(&stype) = fields.first() else {
-            continue;
-        };
-        if !stype.is_ascii() || stype.len() != 6 || !VALID_GNSS_TALKERS.contains(&&stype[..3]) {
-            continue;
-        }
-
-        match &stype[3..] {
-            "GGA" => {
-                if fields.len() < 10 {
-                    continue;
-                }
-                let coords = nmea_lat(fields[2], fields[3]).zip(nmea_lon(fields[4], fields[5]));
-                if let Some((la, lo)) = coords {
-                    lat = Some(la);
-                    lon = Some(lo);
-                }
-                let fix: i32 = fields[6].parse().unwrap_or(0);
-                if let Ok(sats) = fields[7].parse::<u32>() {
-                    satellites = sats;
-                    gga_satellites = true;
-                }
-                if let Some(h) = parse_finite_f64(fields[8]) {
-                    hdop = Some(h);
-                }
-                if let Some(a) = parse_finite_f64(fields[9]) {
-                    alt = Some(a);
-                }
-                if !fields[1].is_empty() {
-                    epoch_utc = Some(fields[1].to_string());
-                }
-                valid = Some(fix > 0 && coords.is_some());
-                valid_authoritative = true;
-                matched = true;
-            }
-            "RMC" => {
-                if fields.len() < 9 {
-                    continue;
-                }
-                if epoch_utc.is_none() && !fields[1].is_empty() {
-                    epoch_utc = Some(fields[1].to_string());
-                }
-                let coords = nmea_lat(fields[3], fields[4]).zip(nmea_lon(fields[5], fields[6]));
-                if lat.is_none()
-                    && let Some((la, lo)) = coords
-                {
-                    lat = Some(la);
-                    lon = Some(lo);
-                }
-                valid = Some(fields[2] == "A" && (coords.is_some() || lat.is_some()));
-                valid_authoritative = true;
-                // RMC speed is in knots; convert to m/s.
-                if let Some(spd) = parse_finite_f64(fields[7]).map(|v| v * 0.514_444) {
-                    speed = Some(spd);
-                }
-                if let Some(crs) = parse_finite_f64(fields[8]) {
-                    course = Some(crs);
-                }
-                matched = true;
-            }
-            "GSA" => {
-                if fields.len() < 18 {
-                    continue;
-                }
-                let parsed_fix: u32 = fields[2].parse().unwrap_or(0);
-                fix_type = fix_type.max(parsed_fix);
-                let gsa_sats = fields[3..15].iter().filter(|s| !s.is_empty()).count() as u32;
-                if !gga_satellites && gsa_sats > 0 {
-                    satellites = satellites.max(gsa_sats);
-                }
-                if let Some(p) = parse_finite_f64(fields[15]) {
-                    pdop = Some(p);
-                }
-                if let Some(h) = parse_finite_f64(fields[16]) {
-                    hdop = Some(h);
-                }
-                if let Some(v) = parse_finite_f64(fields[17]) {
-                    vdop = Some(v);
-                }
-                let gsa_valid = matches!(parsed_fix, 2 | 3);
-                if !valid_authoritative && (gsa_valid || valid.is_none()) {
-                    valid = Some(gsa_valid);
-                }
-                matched = true;
-            }
-            "GSV" => {
-                if fields.len() < 4 {
-                    continue;
-                }
-                let Ok(in_view) = fields[3].parse::<u32>() else {
-                    continue;
-                };
-                if in_view > 0 || satellites_in_view == 0 {
-                    satellites_in_view = satellites_in_view.max(in_view);
-                }
-                matched = true;
-            }
-            _ => {}
-        }
-    }
-
-    ParsedNmea {
-        data: GpsData {
-            latitude: lat,
-            longitude: lon,
-            altitude: alt,
-            speed,
-            course,
-            satellites,
-            satellites_in_view,
-            hdop,
-            vdop,
-            pdop,
-            fix_type,
-            valid: valid.unwrap_or(false),
-            update_rate: 0.0,
-            source: "USB GPS".to_string(),
-            timestamp: 0,
-        },
-        valid,
-        valid_authoritative,
-        epoch_utc,
-        matched,
-    }
-}
-
-fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
-    let after_dollar = line.strip_prefix('$')?;
-    match after_dollar.split_once('*') {
-        Some((body, checksum_hex)) => {
-            // INVARIANT: Require exactly two ASCII hex digits because `u8::from_str_radix`
-            // accepts a leading `+` sign (e.g. `"+F"`), which is not a valid NMEA checksum.
-            if checksum_hex.len() != 2 || !checksum_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
-            }
-            let expected = u8::from_str_radix(checksum_hex, 16).ok()?;
-            let computed = body.bytes().fold(0u8, |acc, b| acc ^ b);
-            if computed != expected {
-                return None;
-            }
-            Some(&line[..1 + body.len()])
-        }
-        None => Some(line),
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-impl SerialByteSource for tokio_serial::SerialStream {
-    fn bytes_to_read(&self) -> std::io::Result<u32> {
-        tokio_serial::SerialPort::bytes_to_read(self).map_err(std::io::Error::from)
-    }
-
-    fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.try_read(buf)
-    }
-
-    fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
-        tokio_serial::SerialPort::set_baud_rate(self, baud_rate).map_err(std::io::Error::from)
-    }
-
-    fn clear_input(&mut self) -> std::io::Result<()> {
-        tokio_serial::SerialPort::clear(self, tokio_serial::ClearBuffer::Input)
-            .map_err(std::io::Error::from)
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn is_transient_io_error(err: &std::io::Error) -> bool {
-    matches!(
-        err.kind(),
-        std::io::ErrorKind::TimedOut
-            | std::io::ErrorKind::WouldBlock
-            | std::io::ErrorKind::Interrupted
-    )
 }
 
 impl Gps {
@@ -398,30 +138,28 @@ impl Gps {
         self.active_baud_rate
     }
 
-    /// Returns `true` while [`Gps`] is still cycling through [`AUTO_BAUD_CANDIDATES`]
-    /// waiting for the first valid NMEA sentence.
-    #[must_use]
-    pub const fn is_auto_baud_probing(&self) -> bool {
-        self.auto_baud.is_some()
-    }
-
     /// Closes the active serial port or mock GPS and clears the line buffer.
     pub fn close(&mut self) {
         let was_open = self.is_open();
+        #[cfg(not(target_os = "android"))]
         self.port.close();
-        if let Some(m) = self.mock.as_mut() {
-            m.close();
+        if let Some(mock) = self.mock.as_mut() {
+            mock.close();
         }
         self.mock = None;
         self.buffer.clear();
         self.active_baud_rate = None;
-        self.auto_baud = None;
+        #[cfg(not(target_os = "android"))]
+        {
+            self.auto_baud = None;
+        }
         if was_open {
             tracing::debug!("Closed GPS");
         }
     }
 
     /// Returns the most recently merged [`GpsData`] fix.
+    #[must_use]
     pub fn data(&self) -> &GpsData {
         self.mock
             .as_ref()
@@ -433,23 +171,25 @@ impl Gps {
         // INVARIANT: Cap the incomplete-line buffer at 4 KiB by dropping the oldest bytes
         // so a noisy serial stream without newlines cannot grow memory without bound.
         if self.buffer.len() > MAX_NMEA_BUFFER_BYTES {
-            let excess = self.buffer.len() - MAX_NMEA_BUFFER_BYTES;
+            let excess = self.buffer.len().saturating_sub(MAX_NMEA_BUFFER_BYTES);
             self.buffer.drain(..excess);
         }
 
-        let require_checksum = self.auto_baud.is_some();
+        let require_checksum = self.is_auto_baud_probing();
         let mut updated = false;
-        while let Some(pos) = self.buffer.iter().position(|&b| b == b'\n') {
+        while let Some(pos) = self.buffer.iter().position(|&byte| byte == b'\n') {
             let line_bytes: Vec<u8> = self.buffer.drain(..=pos).collect();
-            let raw = line_bytes[..pos]
-                .strip_suffix(b"\r")
-                .unwrap_or(&line_bytes[..pos]);
+            let line_prefix = line_bytes.get(..pos).unwrap_or(&line_bytes);
+            let raw = line_prefix.strip_suffix(b"\r").unwrap_or(line_prefix);
             // Locate the last `$` start-of-sentence marker so leading UART startup, baud-switch,
             // or 4 KiB-truncation bytes on the same line do not discard a valid NMEA sentence.
-            let Some(dollar_idx) = raw.iter().rposition(|&b| b == b'$') else {
+            let Some(dollar_idx) = raw.iter().rposition(|&byte| byte == b'$') else {
                 continue;
             };
-            let Ok(sentence) = std::str::from_utf8(&raw[dollar_idx..]) else {
+            let Some(raw_sentence) = raw.get(dollar_idx..) else {
+                continue;
+            };
+            let Ok(sentence) = std::str::from_utf8(raw_sentence) else {
                 continue;
             };
             let sentence = sentence.trim();
@@ -465,14 +205,35 @@ impl Gps {
         updated
     }
 
+    /// Returns `true` while [`Gps`] is still cycling through [`AUTO_BAUD_CANDIDATES`]
+    /// waiting for the first valid NMEA sentence.
+    #[must_use]
+    pub const fn is_auto_baud_probing(&self) -> bool {
+        #[cfg(not(target_os = "android"))]
+        {
+            self.auto_baud.is_some()
+        }
+        #[cfg(target_os = "android")]
+        {
+            matches!(self.active_baud_rate, Some(0))
+        }
+    }
+
     /// Returns `true` if this handle is currently backed by [`MockGps`](crate::MockGps).
+    #[must_use]
     pub const fn is_mock(&self) -> bool {
         self.mock.is_some()
     }
 
     /// Returns `true` if either a serial port or a mock GPS session is open.
+    #[must_use]
     pub fn is_open(&self) -> bool {
-        self.port.is_open()
+        #[cfg(not(target_os = "android"))]
+        let serial_open = self.port.is_open();
+        #[cfg(target_os = "android")]
+        let serial_open = false;
+
+        serial_open
             || self
                 .mock
                 .as_ref()
@@ -480,18 +241,22 @@ impl Gps {
     }
 
     /// Creates a closed [`Gps`] handle with default empty fix state.
+    #[must_use]
     pub fn new() -> Self {
         Self {
-            port: PlatformSerialPort::default(),
-            mock: None,
-            buffer: Vec::new(),
-            state: GpsState::default(),
             active_baud_rate: None,
+            #[cfg(not(target_os = "android"))]
             auto_baud: None,
+            buffer: Vec::new(),
+            mock: None,
+            #[cfg(not(target_os = "android"))]
+            port: PlatformSerialPort::default(),
+            state: GpsState::default(),
         }
     }
 
     /// Creates a [`Gps`] handle immediately opened against a simulated [`MockGps`](crate::MockGps).
+    #[must_use]
     pub fn new_mock() -> Self {
         let mut gps = Self::new();
         gps.open_mock();
@@ -519,38 +284,66 @@ impl Gps {
             return Ok(());
         }
 
-        // Close any previously open port first so reopening the same TTY/COM port (e.g. when
-        // changing baud rate) never fails with exclusive-lock `EBUSY` / `ERROR_ACCESS_DENIED`.
+        #[cfg(target_os = "android")]
+        {
+            let _ = baud_rate;
+            Err(GpsError::Unsupported(
+                "serial GPS is not available on this platform; push fixes via external GPS"
+                    .to_owned(),
+            ))
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            // Close any previously open port first so reopening the same TTY/COM port (e.g. when
+            // changing baud rate) never fails with exclusive-lock `EBUSY` / `ERROR_ACCESS_DENIED`.
+            self.port.close();
+            self.mock = None;
+            self.buffer.clear();
+            self.active_baud_rate = None;
+            self.auto_baud = None;
+            let initial_baud = if baud_rate == 0 {
+                AUTO_BAUD_CANDIDATES.first().copied().unwrap_or(9600)
+            } else {
+                baud_rate
+            };
+            self.port.open(port_name, initial_baud)?;
+            self.active_baud_rate = Some(initial_baud);
+            self.auto_baud = (baud_rate == 0).then(|| AutoBaudState {
+                bytes_seen: 0,
+                candidate_idx: 0,
+                switched_at: Instant::now(),
+            });
+            // NOTE: Preserve last fix across reopen, but reset rate counters so a new session
+            // does not inherit a stale elapsed-time denominator.
+            self.state.reset_rate();
+            if baud_rate == 0 {
+                tracing::info!(
+                    port = %port_name,
+                    initial_baud,
+                    "Opened serial GPS (auto-baud probing)"
+                );
+            } else {
+                tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
+            }
+            Ok(())
+        }
+    }
+
+    /// Opens a simulated [`MockGps`](crate::MockGps) source and closes any active serial port.
+    pub fn open_mock(&mut self) {
+        let mut mock = super::mock_gps::MockGps::new();
+        mock.open();
+        self.mock = Some(mock);
+        #[cfg(not(target_os = "android"))]
         self.port.close();
-        self.mock = None;
         self.buffer.clear();
         self.active_baud_rate = None;
-        self.auto_baud = None;
-        let initial_baud = if baud_rate == 0 {
-            AUTO_BAUD_CANDIDATES[0]
-        } else {
-            baud_rate
-        };
-        self.port.open(port_name, initial_baud)?;
-        self.active_baud_rate = Some(initial_baud);
-        self.auto_baud = (baud_rate == 0).then(|| AutoBaudState {
-            candidate_idx: 0,
-            switched_at: Instant::now(),
-            bytes_seen: 0,
-        });
-        // NOTE: Preserve last fix across reopen, but reset rate counters so a new session
-        // does not inherit a stale elapsed-time denominator.
-        self.state.reset_rate();
-        if baud_rate == 0 {
-            tracing::info!(
-                port = %port_name,
-                initial_baud,
-                "Opened serial GPS (auto-baud probing)"
-            );
-        } else {
-            tracing::info!(port = %port_name, baud_rate, "Opened serial GPS");
+        #[cfg(not(target_os = "android"))]
+        {
+            self.auto_baud = None;
         }
-        Ok(())
+        tracing::info!("Opened mock GPS");
     }
 
     /// Opens a serial port using the provided Tokio runtime `handle` to register the
@@ -571,19 +364,8 @@ impl Gps {
         self.open(port_name, baud_rate)
     }
 
-    /// Opens a simulated [`MockGps`](crate::MockGps) source and closes any active serial port.
-    pub fn open_mock(&mut self) {
-        let mut mock = super::mock_gps::MockGps::new();
-        mock.open();
-        self.mock = Some(mock);
-        self.port.close();
-        self.buffer.clear();
-        self.active_baud_rate = None;
-        self.auto_baud = None;
-        tracing::info!("Opened mock GPS");
-    }
-
     /// Returns the total number of matched NMEA sentences (or mock fixes) received since open.
+    #[must_use]
     pub fn packets_received(&self) -> u64 {
         self.mock.as_ref().map_or(
             self.state.packets_received,
@@ -599,8 +381,8 @@ impl Gps {
         match self.poll_checked() {
             Ok(Some(_)) => true,
             Ok(None) => false,
-            Err(e) => {
-                tracing::warn!(error = %e, "GPS poll failed");
+            Err(err) => {
+                tracing::warn!(error = %err, "GPS poll failed");
                 false
             }
         }
@@ -619,57 +401,76 @@ impl Gps {
             return Ok(mock.poll().then(|| mock.data().clone()));
         }
 
-        let mut buf = [0u8; 512];
-        let mut any_updated = false;
-        // Drain up to 16 chunks (8 KiB) per poll so multi-constellation 5–10 Hz GNSS bursts
-        // do not fall behind at 1 Hz UI poll rates while still bounding work on noisy lines.
-        for _ in 0..16 {
-            let n = self
-                .port
-                .read_available(&mut buf)
-                .map_err(|e| format!("GPS serial I/O error: {e}"))?;
-            if n == 0 {
-                break;
+        #[cfg(target_os = "android")]
+        {
+            Ok(None)
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut buf = [0_u8; 512];
+            let mut any_updated = false;
+            // Drain up to 16 chunks (8 KiB) per poll so multi-constellation 5–10 Hz GNSS bursts
+            // do not fall behind at 1 Hz UI poll rates while still bounding work on noisy lines.
+            for _ in 0..16_u8 {
+                let bytes_read = self
+                    .port
+                    .read_available(&mut buf)
+                    .map_err(|err| format!("GPS serial I/O error: {err}"))?;
+                if bytes_read == 0 {
+                    break;
+                }
+                if let Some(ab) = self.auto_baud.as_mut() {
+                    ab.bytes_seen = ab.bytes_seen.saturating_add(bytes_read);
+                }
+                let chunk = buf.get(..bytes_read).unwrap_or(&buf);
+                if self.feed_nmea_bytes(chunk) {
+                    any_updated = true;
+                    if self.auto_baud.take().is_some() {
+                        tracing::info!(
+                            baud_rate = self.active_baud_rate.unwrap_or(0),
+                            "Auto-detected serial GPS baud rate"
+                        );
+                    }
+                }
+                if bytes_read < buf.len() {
+                    break;
+                }
             }
+            if any_updated {
+                return Ok(Some(self.state.data.clone()));
+            }
+
             if let Some(ab) = self.auto_baud.as_mut() {
-                ab.bytes_seen = ab.bytes_seen.saturating_add(n);
-            }
-            if self.feed_nmea_bytes(&buf[..n]) {
-                any_updated = true;
-                if self.auto_baud.take().is_some() {
-                    tracing::info!(
-                        baud_rate = self.active_baud_rate.unwrap_or(0),
-                        "Auto-detected serial GPS baud rate"
+                let elapsed = ab.switched_at.elapsed();
+                let should_advance = elapsed >= AUTO_BAUD_DWELL
+                    || (ab.bytes_seen >= AUTO_BAUD_GARBAGE_THRESHOLD
+                        && elapsed >= AUTO_BAUD_FAST_ADVANCE);
+                if should_advance {
+                    ab.candidate_idx = ab
+                        .candidate_idx
+                        .saturating_add(1)
+                        .checked_rem(AUTO_BAUD_CANDIDATES.len())
+                        .unwrap_or(0);
+                    let next_baud = AUTO_BAUD_CANDIDATES
+                        .get(ab.candidate_idx)
+                        .copied()
+                        .unwrap_or(9600);
+                    ab.switched_at = Instant::now();
+                    ab.bytes_seen = 0;
+                    self.buffer.clear();
+                    self.port
+                        .set_baud_rate(next_baud)
+                        .map_err(|err| format!("GPS auto-baud switch error: {err}"))?;
+                    self.active_baud_rate = Some(next_baud);
+                    tracing::debug!(
+                        baud_rate = next_baud,
+                        "Auto-baud probing next GPS baud rate"
                     );
                 }
             }
-            if n < buf.len() {
-                break;
-            }
+            Ok(None)
         }
-        if any_updated {
-            return Ok(Some(self.state.data.clone()));
-        }
-
-        if let Some(ab) = self.auto_baud.as_mut() {
-            let elapsed = ab.switched_at.elapsed();
-            let should_advance = elapsed >= AUTO_BAUD_DWELL
-                || (ab.bytes_seen >= AUTO_BAUD_GARBAGE_THRESHOLD
-                    && elapsed >= AUTO_BAUD_FAST_ADVANCE);
-            if should_advance {
-                ab.candidate_idx = (ab.candidate_idx + 1) % AUTO_BAUD_CANDIDATES.len();
-                let next_baud = AUTO_BAUD_CANDIDATES[ab.candidate_idx];
-                ab.switched_at = Instant::now();
-                ab.bytes_seen = 0;
-                self.buffer.clear();
-                self.port
-                    .set_baud_rate(next_baud)
-                    .map_err(|e| format!("GPS auto-baud switch error: {e}"))?;
-                self.active_baud_rate = Some(next_baud);
-                tracing::debug!(baud_rate = next_baud, "Auto-baud probing next GPS baud rate");
-            }
-        }
-        Ok(None)
     }
 }
 
@@ -682,14 +483,14 @@ impl Default for Gps {
 impl GpsState {
     fn merge(&mut self, parsed: ParsedNmea) {
         let new = parsed.data;
-        self.packets_received += 1;
+        self.packets_received = self.packets_received.saturating_add(1);
         if parsed.valid_authoritative {
             let is_new_epoch = parsed
                 .epoch_utc
                 .as_deref()
                 .is_none_or(|utc| self.last_epoch_utc.as_deref() != Some(utc));
             if is_new_epoch {
-                self.fix_epochs_received += 1;
+                self.fix_epochs_received = self.fix_epochs_received.saturating_add(1);
                 if let Some(utc) = parsed.epoch_utc {
                     self.last_epoch_utc = Some(utc);
                 }
@@ -698,35 +499,40 @@ impl GpsState {
 
         let elapsed_secs = self
             .connection_time
-            .map(|t| t.elapsed().as_secs_f64())
-            .unwrap_or(0.0)
-            .max(1.0);
+            .map_or(0.0_f64, |ts| ts.elapsed().as_secs_f64())
+            .max(1.0_f64);
         let rate_num = if self.fix_epochs_received > 0 {
             self.fix_epochs_received
         } else {
             // Before any GGA/RMC fix sentence arrives, avoid inflating rate with GSA/GSV bursts.
             0
         };
-        let update_rate = (rate_num as f64 / elapsed_secs).round_ties_even();
+        let rate_f64 = f64::from(u32::try_from(rate_num).unwrap_or(u32::MAX));
+        let update_rate = (rate_f64 / elapsed_secs).round_ties_even();
 
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |dur| dur.as_secs());
 
         let (latitude, longitude, has_new_coords) =
-            if let (Some(la), Some(lo)) = (new.latitude, new.longitude) {
-                (Some(la), Some(lo), true)
+            if let (Some(lat_deg), Some(lon_deg)) = (new.latitude, new.longitude) {
+                (Some(lat_deg), Some(lon_deg), true)
             } else {
                 (self.data.latitude, self.data.longitude, false)
             };
 
         self.data = GpsData {
+            altitude: new.altitude.or(self.data.altitude),
+            course: new.course.or(self.data.course),
+            fix_type: if new.fix_type != 0 {
+                new.fix_type
+            } else {
+                self.data.fix_type
+            },
+            hdop: new.hdop.or(self.data.hdop),
             latitude,
             longitude,
-            altitude: new.altitude.or(self.data.altitude),
-            speed: new.speed.or(self.data.speed),
-            course: new.course.or(self.data.course),
+            pdop: new.pdop.or(self.data.pdop),
             satellites: if new.satellites != 0 {
                 new.satellites
             } else {
@@ -737,14 +543,18 @@ impl GpsState {
             } else {
                 self.data.satellites_in_view
             },
-            hdop: new.hdop.or(self.data.hdop),
-            vdop: new.vdop.or(self.data.vdop),
-            pdop: new.pdop.or(self.data.pdop),
-            fix_type: if new.fix_type != 0 {
-                new.fix_type
+            source: if self.data.source.is_empty() {
+                new.source
             } else {
-                self.data.fix_type
+                self.data.source.clone()
             },
+            speed: new.speed.or(self.data.speed),
+            timestamp: if has_new_coords {
+                now
+            } else {
+                self.data.timestamp
+            },
+            update_rate,
             valid: if parsed.valid_authoritative {
                 parsed.valid.unwrap_or(self.data.valid)
             } else if parsed.valid == Some(true) {
@@ -752,20 +562,11 @@ impl GpsState {
             } else {
                 self.data.valid
             },
-            update_rate,
-            source: if self.data.source.is_empty() {
-                new.source
-            } else {
-                self.data.source.clone()
-            },
-            timestamp: if has_new_coords {
-                now
-            } else {
-                self.data.timestamp
-            },
+            vdop: new.vdop.or(self.data.vdop),
         };
     }
 
+    #[cfg(not(target_os = "android"))]
     fn reset_rate(&mut self) {
         self.packets_received = 0;
         self.fix_epochs_received = 0;
@@ -807,18 +608,19 @@ impl PlatformSerialPort {
         };
         match port.read_bytes(buf) {
             Ok(0) => {}
-            Ok(n) => return Ok(n),
-            Err(e) if is_transient_io_error(&e) => {}
-            Err(e) => return Err(e),
+            Ok(bytes_read) => return Ok(bytes_read),
+            Err(err) if is_transient_io_error(&err) => {}
+            Err(err) => return Err(err),
         }
         // Probe port liveness when no bytes were read so unplugged USB dongles
         // surface a fatal I/O error instead of silently appearing idle.
         match port.bytes_to_read() {
             Ok(_) => Ok(0),
-            Err(e) if is_transient_io_error(&e) => Ok(0),
-            Err(e) => Err(e),
+            Err(err) if is_transient_io_error(&err) => Ok(0),
+            Err(err) => Err(err),
         }
     }
+
     fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
         let Some(port) = self.port.as_mut() else {
             return Ok(());
@@ -830,25 +632,369 @@ impl PlatformSerialPort {
 }
 
 #[cfg(target_os = "android")]
-impl PlatformSerialPort {
-    fn close(&mut self) {}
+const fn _android_stub_marker() {}
 
-    const fn is_open(&self) -> bool {
-        false
+#[cfg(not(target_os = "android"))]
+impl SerialByteSource for tokio_serial::SerialStream {
+    fn bytes_to_read(&self) -> std::io::Result<u32> {
+        tokio_serial::SerialPort::bytes_to_read(self).map_err(std::io::Error::from)
     }
 
-    fn open(&mut self, _port_name: &str, _baud_rate: u32) -> Result<()> {
-        Err(GpsError::Unsupported(
-            "serial GPS is not available on this platform; push fixes via external GPS".to_string(),
-        ))
+    fn clear_input(&mut self) -> std::io::Result<()> {
+        tokio_serial::SerialPort::clear(self, tokio_serial::ClearBuffer::Input)
+            .map_err(std::io::Error::from)
     }
 
-    fn read_available(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
-        Ok(0)
+    fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.try_read(buf)
     }
 
-    fn set_baud_rate(&mut self, _baud_rate: u32) -> std::io::Result<()> {
-        Ok(())
+    fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
+        tokio_serial::SerialPort::set_baud_rate(self, baud_rate).map_err(std::io::Error::from)
+    }
+}
+
+fn apply_gga(acc: &mut NmeaParseAcc, fields: &[&str]) {
+    let [
+        _,
+        utc_str,
+        lat_str,
+        lat_hemi,
+        lon_str,
+        lon_hemi,
+        fix_str,
+        sats_str,
+        hdop_str,
+        alt_str,
+        ..,
+    ] = fields
+    else {
+        return;
+    };
+    let coords = nmea_lat(lat_str, lat_hemi).zip(nmea_lon(lon_str, lon_hemi));
+    if let Some((lat_deg, lon_deg)) = coords {
+        acc.lat = Some(lat_deg);
+        acc.lon = Some(lon_deg);
+    }
+    let fix: i32 = fix_str.parse().unwrap_or(0_i32);
+    if let Ok(sats) = sats_str.parse::<u32>() {
+        acc.satellites = sats;
+        acc.gga_satellites = true;
+    }
+    if let Some(hdop_val) = parse_finite_f64(hdop_str) {
+        acc.hdop = Some(hdop_val);
+    }
+    if let Some(alt_val) = parse_finite_f64(alt_str) {
+        acc.alt = Some(alt_val);
+    }
+    if !utc_str.is_empty() {
+        acc.epoch_utc = Some((*utc_str).to_owned());
+    }
+    acc.valid = Some(fix > 0_i32 && coords.is_some());
+    acc.valid_authoritative = true;
+    acc.matched = true;
+}
+
+fn apply_gsa(acc: &mut NmeaParseAcc, fields: &[&str]) {
+    let [
+        _,
+        _,
+        fix_str,
+        sat_1,
+        sat_2,
+        sat_3,
+        sat_4,
+        sat_5,
+        sat_6,
+        sat_7,
+        sat_8,
+        sat_9,
+        sat_10,
+        sat_11,
+        sat_12,
+        pdop_str,
+        hdop_str,
+        vdop_str,
+        ..,
+    ] = fields
+    else {
+        return;
+    };
+    let parsed_fix: u32 = fix_str.parse().unwrap_or(0);
+    acc.fix_type = acc.fix_type.max(parsed_fix);
+    let gsa_count = [
+        sat_1, sat_2, sat_3, sat_4, sat_5, sat_6, sat_7, sat_8, sat_9, sat_10, sat_11, sat_12,
+    ]
+    .iter()
+    .filter(|slot| !slot.is_empty())
+    .count();
+    let gsa_sats = u32::try_from(gsa_count).unwrap_or(u32::MAX);
+    if !acc.gga_satellites && gsa_sats > 0 {
+        acc.satellites = acc.satellites.max(gsa_sats);
+    }
+    if let Some(pdop_val) = parse_finite_f64(pdop_str) {
+        acc.pdop = Some(pdop_val);
+    }
+    if let Some(hdop_val) = parse_finite_f64(hdop_str) {
+        acc.hdop = Some(hdop_val);
+    }
+    if let Some(vdop_val) = parse_finite_f64(vdop_str) {
+        acc.vdop = Some(vdop_val);
+    }
+    let gsa_valid = matches!(parsed_fix, 2 | 3);
+    if !acc.valid_authoritative && (gsa_valid || acc.valid.is_none()) {
+        acc.valid = Some(gsa_valid);
+    }
+    acc.matched = true;
+}
+
+fn apply_gsv(acc: &mut NmeaParseAcc, fields: &[&str]) {
+    let [_, _, _, in_view_str, ..] = fields else {
+        return;
+    };
+    let Ok(in_view) = in_view_str.parse::<u32>() else {
+        return;
+    };
+    if in_view > 0 || acc.satellites_in_view == 0 {
+        acc.satellites_in_view = acc.satellites_in_view.max(in_view);
+    }
+    acc.matched = true;
+}
+
+fn apply_rmc(acc: &mut NmeaParseAcc, fields: &[&str]) {
+    let [
+        _,
+        utc_str,
+        status_str,
+        lat_str,
+        lat_hemi,
+        lon_str,
+        lon_hemi,
+        speed_str,
+        course_str,
+        ..,
+    ] = fields
+    else {
+        return;
+    };
+    if acc.epoch_utc.is_none() && !utc_str.is_empty() {
+        acc.epoch_utc = Some((*utc_str).to_owned());
+    }
+    let coords = nmea_lat(lat_str, lat_hemi).zip(nmea_lon(lon_str, lon_hemi));
+    if acc.lat.is_none()
+        && let Some((lat_deg, lon_deg)) = coords
+    {
+        acc.lat = Some(lat_deg);
+        acc.lon = Some(lon_deg);
+    }
+    acc.valid = Some(*status_str == "A" && (coords.is_some() || acc.lat.is_some()));
+    acc.valid_authoritative = true;
+    // RMC speed is in knots; convert to m/s.
+    if let Some(spd) = parse_finite_f64(speed_str).map(|knots| knots * 0.514_444_f64) {
+        acc.speed = Some(spd);
+    }
+    if let Some(crs) = parse_finite_f64(course_str) {
+        acc.course = Some(crs);
+    }
+    acc.matched = true;
+}
+
+fn fmt_opt(value: Option<f64>, width: usize, decimals: usize) -> String {
+    value.map_or_else(
+        || format!("{:>width$}", "---"),
+        |num| format!("{num:>width$.decimals$}"),
+    )
+}
+
+/// Formats a [`GpsData`] snapshot as a single human-readable status line.
+#[must_use]
+pub fn format_gps(data: &GpsData) -> String {
+    format!(
+        "Source: {} | Lat: {} | Lon: {} | Alt: {} m | Speed: {} m/s | Course: {}° | Sats: {:2}/{:2} | HDOP: {} | Rate: {} Hz | Fix: {}",
+        data.source,
+        fmt_opt(data.latitude, 10, 6),
+        fmt_opt(data.longitude, 10, 6),
+        fmt_opt(data.altitude, 7, 1),
+        fmt_opt(data.speed, 6, 2),
+        fmt_opt(data.course, 6, 1),
+        data.satellites,
+        data.satellites_in_view,
+        fmt_opt(data.hdop, 4, 1),
+        fmt_opt(Some(data.update_rate), 3, 1),
+        if data.valid { "YES" } else { "NO " },
+    )
+}
+
+#[cfg(not(target_os = "android"))]
+fn is_transient_io_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::Interrupted
+    )
+}
+
+/// Convert NMEA `DDMM.MMMM` / `DDDMM.MMMM` to decimal degrees with strict
+/// hemisphere (`N`/`S` for latitude, `E`/`W` for longitude), finiteness, and
+/// range (`-90..=90` / `-180..=180`) validation.
+fn nmea_coord(value: &str, hemisphere: &str) -> Option<f64> {
+    if value.is_empty() {
+        return None;
+    }
+    let (sign, max_deg) = match hemisphere {
+        "N" => (1.0_f64, 90.0_f64),
+        "S" => (-1.0_f64, 90.0_f64),
+        "E" => (1.0_f64, 180.0_f64),
+        "W" => (-1.0_f64, 180.0_f64),
+        _ => return None,
+    };
+    let parsed = parse_finite_f64(value)?;
+    if parsed < 0.0_f64 {
+        return None;
+    }
+    let degrees = (parsed / 100.0_f64).floor();
+    let minutes = degrees.mul_add(-100.0_f64, parsed);
+    if !minutes.is_finite() || !(0.0_f64..60.0_f64).contains(&minutes) {
+        return None;
+    }
+    let result = sign * (degrees + minutes / 60.0_f64);
+    if !result.is_finite() || !(-max_deg..=max_deg).contains(&result) {
+        return None;
+    }
+    Some(result)
+}
+
+fn nmea_lat(value: &str, hemisphere: &str) -> Option<f64> {
+    if !matches!(hemisphere, "N" | "S") {
+        return None;
+    }
+    nmea_coord(value, hemisphere)
+}
+
+fn nmea_lon(value: &str, hemisphere: &str) -> Option<f64> {
+    if !matches!(hemisphere, "E" | "W") {
+        return None;
+    }
+    nmea_coord(value, hemisphere)
+}
+
+fn parse_finite_f64(value: &str) -> Option<f64> {
+    value.parse::<f64>().ok().filter(|num| num.is_finite())
+}
+
+/// Parses one or more NMEA-0183 sentences into a [`GpsData`] snapshot.
+///
+/// Supports `GGA`, `RMC`, `GSA`, and `GSV` sentences across standard GNSS talkers
+/// (`$GP`, `$GN`, `$GL`, `$GA`, `$GB`, `$BD`). Sentences with a `*XX` checksum are
+/// verified via XOR before parsing.
+///
+/// # Examples
+///
+/// ```
+/// use luracs_clients::parse_gps;
+///
+/// let gga = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47";
+/// let fix = parse_gps(gga);
+/// assert!(fix.valid);
+/// assert_eq!(fix.satellites, 8);
+/// assert!((fix.latitude.unwrap() - 48.1173).abs() < 1e-4);
+/// ```
+#[must_use]
+pub fn parse_gps(nmea: &str) -> GpsData {
+    parse_nmea(nmea).data
+}
+
+fn parse_nmea(nmea: &str) -> ParsedNmea {
+    let mut acc = NmeaParseAcc {
+        alt: None,
+        course: None,
+        epoch_utc: None,
+        fix_type: 0,
+        gga_satellites: false,
+        hdop: None,
+        lat: None,
+        lon: None,
+        matched: false,
+        pdop: None,
+        satellites: 0,
+        satellites_in_view: 0,
+        speed: None,
+        valid: None,
+        valid_authoritative: false,
+        vdop: None,
+    };
+
+    for raw_line in nmea.lines() {
+        let Some(sentence) = verify_and_strip_nmea_checksum(raw_line.trim()) else {
+            continue;
+        };
+        let fields: Vec<&str> = sentence.split(',').collect();
+        let Some(&stype) = fields.first() else {
+            continue;
+        };
+        if !stype.is_ascii() || stype.len() != 6 {
+            continue;
+        }
+        let Some((talker, msg_type)) = stype.split_at_checked(3) else {
+            continue;
+        };
+        if !VALID_GNSS_TALKERS.contains(&talker) {
+            continue;
+        }
+
+        match msg_type {
+            "GGA" => apply_gga(&mut acc, &fields),
+            "RMC" => apply_rmc(&mut acc, &fields),
+            "GSA" => apply_gsa(&mut acc, &fields),
+            "GSV" => apply_gsv(&mut acc, &fields),
+            _ => {}
+        }
+    }
+
+    ParsedNmea {
+        data: GpsData {
+            altitude: acc.alt,
+            course: acc.course,
+            fix_type: acc.fix_type,
+            hdop: acc.hdop,
+            latitude: acc.lat,
+            longitude: acc.lon,
+            pdop: acc.pdop,
+            satellites: acc.satellites,
+            satellites_in_view: acc.satellites_in_view,
+            source: "USB GPS".to_owned(),
+            speed: acc.speed,
+            timestamp: 0,
+            update_rate: 0.0_f64,
+            valid: acc.valid.unwrap_or(false),
+            vdop: acc.vdop,
+        },
+        epoch_utc: acc.epoch_utc,
+        matched: acc.matched,
+        valid: acc.valid,
+        valid_authoritative: acc.valid_authoritative,
+    }
+}
+
+fn verify_and_strip_nmea_checksum(line: &str) -> Option<&str> {
+    let after_dollar = line.strip_prefix('$')?;
+    match after_dollar.split_once('*') {
+        Some((body, checksum_hex)) => {
+            // INVARIANT: Require exactly two ASCII hex digits because `u8::from_str_radix`
+            // accepts a leading `+` sign (e.g. `"+F"`), which is not a valid NMEA checksum.
+            if checksum_hex.len() != 2 || !checksum_hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return None;
+            }
+            let expected = u8::from_str_radix(checksum_hex, 16).ok()?;
+            let computed = body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
+            if computed != expected {
+                return None;
+            }
+            line.get(..body.len().saturating_add(1))
+        }
+        None => Some(line),
     }
 }
 
@@ -863,8 +1009,8 @@ mod tests {
 
         struct SimulatedBaudPort {
             baud: Arc<Mutex<u32>>,
-            target_baud: u32,
             clears: Arc<Mutex<usize>>,
+            target_baud: u32,
         }
 
         impl SerialByteSource for SimulatedBaudPort {
@@ -872,43 +1018,61 @@ mod tests {
                 Ok(128)
             }
 
+            fn clear_input(&mut self) -> std::io::Result<()> {
+                let mut guard = self
+                    .clears
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *guard = guard.saturating_add(1);
+                drop(guard);
+                Ok(())
+            }
+
             fn read_bytes(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let cur = *self.baud.lock().unwrap();
+                let cur = {
+                    *self
+                        .baud
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                };
                 let payload: &[u8] = if cur == self.target_baud {
                     b"$GPGGA,195843.502,,,,,0,00,,,M,0.0,M,,0000*53\r\n"
                 } else {
                     // Simulated garbled bytes at wrong baud rate
                     &[0xFF; 110]
                 };
-                let n = payload.len().min(buf.len());
-                buf[..n].copy_from_slice(&payload[..n]);
-                Ok(n)
+                let count = payload.len().min(buf.len());
+                if let (Some(dst), Some(src)) = (buf.get_mut(..count), payload.get(..count)) {
+                    dst.copy_from_slice(src);
+                }
+                Ok(count)
             }
 
             fn set_baud_rate(&mut self, baud_rate: u32) -> std::io::Result<()> {
-                *self.baud.lock().unwrap() = baud_rate;
-                Ok(())
-            }
-
-            fn clear_input(&mut self) -> std::io::Result<()> {
-                *self.clears.lock().unwrap() += 1;
+                *self
+                    .baud
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = baud_rate;
                 Ok(())
             }
         }
 
-        let baud = Arc::new(Mutex::new(AUTO_BAUD_CANDIDATES[0])); // 9600
-        let clears = Arc::new(Mutex::new(0usize));
+        let initial_baud = AUTO_BAUD_CANDIDATES.first().copied().unwrap_or(9600);
+        let baud = Arc::new(Mutex::new(initial_baud));
+        let clears = Arc::new(Mutex::new(0_usize));
         let mut gps = Gps::new();
         gps.port.port = Some(Box::new(SimulatedBaudPort {
             baud: Arc::clone(&baud),
-            target_baud: 4800,
             clears: Arc::clone(&clears),
+            target_baud: 4800,
         }));
-        gps.active_baud_rate = Some(AUTO_BAUD_CANDIDATES[0]);
+        gps.active_baud_rate = Some(initial_baud);
         gps.auto_baud = Some(AutoBaudState {
-            candidate_idx: 0,
-            switched_at: Instant::now() - AUTO_BAUD_FAST_ADVANCE,
             bytes_seen: 0,
+            candidate_idx: 0,
+            switched_at: Instant::now()
+                .checked_sub(AUTO_BAUD_FAST_ADVANCE)
+                .unwrap_or_else(Instant::now),
         });
 
         // First poll at 9600 receives garbage -> fast-advances to 4800.
@@ -931,7 +1095,7 @@ mod tests {
     #[test]
     fn gps_multi_gnss_gsa_no_fix_does_not_clobber_valid_gga_fix() {
         let with_cs = |body: &str| {
-            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            let cs = body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
             format!("${body}*{cs:02X}\r\n")
         };
 
@@ -942,9 +1106,7 @@ mod tests {
         assert!(gps.data().valid);
 
         // Secondary constellation GSA (e.g. Galileo/BeiDou with fix_type = 1) must NOT clear `valid`.
-        assert!(
-            gps.feed_nmea_bytes(with_cs("GNGSA,A,1,,,,,,,,,,,,,99.9,99.9,99.9,3").as_bytes())
-        );
+        assert!(gps.feed_nmea_bytes(with_cs("GNGSA,A,1,,,,,,,,,,,,,99.9,99.9,99.9,3").as_bytes()));
         assert!(
             gps.data().valid,
             "per-constellation GSA with fix_type=1 must not clear a valid GGA/RMC fix"
@@ -1051,33 +1213,32 @@ mod tests {
         let multibyte = parse_gps("$aébc,1,2");
         assert!(!multibyte.valid);
         assert!(multibyte.latitude.is_none());
-        let mut gps = Gps::new();
-        assert!(!gps.feed_nmea_bytes("$aébc,1,2\n".as_bytes()));
+        let mut multibyte_gps = Gps::new();
+        assert!(!multibyte_gps.feed_nmea_bytes("$aébc,1,2\n".as_bytes()));
 
         // Buffer cap at 4 KiB: feeding > 4 KiB without newline drops oldest bytes
         // and keeps buffer <= 4096 bytes, while still parsing a subsequent valid sentence.
-        let mut gps = Gps::new();
+        let mut capped_gps = Gps::new();
         let garbage = vec![b'A'; 6000];
-        assert!(!gps.feed_nmea_bytes(&garbage));
+        assert!(!capped_gps.feed_nmea_bytes(&garbage));
         assert!(
-            gps.buffer.len() <= 4096,
+            capped_gps.buffer.len() <= 4096,
             "buffer grew to {} bytes (> 4096)",
-            gps.buffer.len()
+            capped_gps.buffer.len()
         );
-        assert!(gps.feed_nmea_bytes(
+        assert!(capped_gps.feed_nmea_bytes(
             b"\n$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\n"
         ));
-        assert!(gps.data().valid);
+        assert!(capped_gps.data().valid);
     }
 
     #[test]
     fn gps_supports_all_gnss_talkers_and_lf_only_sentences() {
         for talker in ["$GP", "$GN", "$GL", "$GA", "$GB", "$BD"] {
-            let body = format!(
-                "{}GGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,",
-                &talker[1..]
-            );
-            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            let talker_code = talker.strip_prefix('$').unwrap_or(talker);
+            let body =
+                format!("{talker_code}GGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,");
+            let cs = body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
             let sentence = format!("${body}*{cs:02X}\n");
             let mut gps = Gps::new();
             assert!(
@@ -1091,12 +1252,12 @@ mod tests {
     }
 
     #[test]
-    fn test_gps_mock_integration() {
+    fn gps_mock_integration() {
         let mut gps = Gps::new();
         assert!(!gps.is_open());
         assert!(!gps.is_mock());
 
-        assert!(gps.open("Mock", 9600).is_ok());
+        gps.open("Mock", 9600).unwrap();
         assert!(gps.is_open());
         assert!(gps.is_mock());
 
@@ -1110,7 +1271,7 @@ mod tests {
     }
 
     #[test]
-    fn test_gps_new_mock_poll_and_format() {
+    fn gps_new_mock_poll_and_format() {
         let mut closed = Gps::new();
         assert!(!closed.poll());
         assert_eq!(closed.packets_received(), 0);
@@ -1121,49 +1282,52 @@ mod tests {
         let _ = gps.poll();
         let data = gps.data();
         let formatted = format_gps(data);
-        assert!(!formatted.is_empty());
+        assert_ne!(formatted, "");
         gps.close();
 
         // Default, reset_rate, fmt_opt(None)
         let def_gps = Gps::default();
         assert!(!def_gps.is_open());
         let mut st = GpsState::default();
-        st.data.update_rate = 5.0;
+        st.data.update_rate = 5.0_f64;
         st.reset_rate();
         let empty_fmt = format_gps(&GpsData::default());
         assert!(empty_fmt.contains("---"));
     }
 
     #[test]
-    fn test_gps_nmea_edge_cases_and_serial_feed() {
+    fn gps_nmea_edge_cases_and_serial_feed() {
         // S / W negative coordinates & short/invalid NMEA coord
         assert!(nmea_coord("", "N").is_none());
         assert!(nmea_coord("4875.0", "N").is_none());
         let south = nmea_coord("3352.1234", "S").unwrap();
-        assert!(south < 0.0);
+        assert!(south < 0.0_f64);
         let west = nmea_coord("15112.5678", "W").unwrap();
-        assert!(west < 0.0);
+        assert!(west < 0.0_f64);
 
         // Non-GGA/RMC/GSA/GSV sentence -> default empty GpsData
         assert!(!parse_gps("$GPZDA,123456.00,01,01,2026*00").valid);
 
         // feed_nmea_bytes: invalid UTF-8, blank/non-$ lines, and valid $GPGGA
         let mut gps = Gps::new();
-        gps.state.connection_time = Some(std::time::Instant::now());
+        gps.state.connection_time = Some(Instant::now());
         assert!(!gps.feed_nmea_bytes(b"\xff\xfe\r\n   \r\nNO_DOLLAR\r\n"));
         assert!(gps.feed_nmea_bytes(
             b"$GPGGA,123519,4807.038,S,01131.000,W,1,08,0.9,545.4,M,46.9,M,,*48\r\n"
         ));
-        assert!(gps.data().latitude.unwrap() < 0.0);
-        assert!(gps.data().longitude.unwrap() < 0.0);
+        assert!(gps.data().latitude.unwrap() < 0.0_f64);
+        assert!(gps.data().longitude.unwrap() < 0.0_f64);
         assert_eq!(gps.packets_received(), 1);
 
         // Missing serial port returns Err cleanly
-        assert!(gps.open("/dev/nonexistent_tty_luracs_xyz", 9600).is_err());
+        drop(
+            gps.open("/dev/nonexistent_tty_luracs_xyz", 9600)
+                .unwrap_err(),
+        );
     }
 
     #[test]
-    fn test_parse_gps_sentences_and_merge() {
+    fn parse_gps_sentences_and_merge() {
         let gga = parse_gps("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47");
         assert!(gga.valid);
         assert!(gga.latitude.is_some());
@@ -1216,7 +1380,7 @@ mod tests {
         // 2. GGA with fix=1 or RMC with 'A' but empty/invalid coordinates must NOT set valid=true.
         let no_coords_gga = {
             let body = "GPGGA,123519,,,,,1,08,0.9,545.4,M,46.9,M,,";
-            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            let cs = body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
             format!("${body}*{cs:02X}")
         };
         let parsed_no_coords = parse_gps(&no_coords_gga);
@@ -1231,7 +1395,7 @@ mod tests {
         let orig_lat = torn_gps.data().latitude;
         let orig_lon = torn_gps.data().longitude;
         let torn_body = "GPGGA,123520,5500.000,N,99999.000,E,1,08,0.9,545.4,M,46.9,M,,";
-        let torn_cs = torn_body.bytes().fold(0u8, |acc, b| acc ^ b);
+        let torn_cs = torn_body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
         let torn_line = format!("${torn_body}*{torn_cs:02X}\r\n");
         let _ = torn_gps.feed_nmea_bytes(torn_line.as_bytes());
         assert_eq!(torn_gps.data().latitude, orig_lat);
@@ -1239,7 +1403,7 @@ mod tests {
 
         // 4. Multi-GNSS burst passed to parse_gps must not let empty secondary GSA/GSV zero out GGA sats/HDOP.
         let with_cs = |body: &str| {
-            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            let cs = body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
             format!("${body}*{cs:02X}")
         };
         let burst = format!(
@@ -1251,13 +1415,13 @@ mod tests {
         let burst_data = parse_gps(&burst);
         assert!(burst_data.valid);
         assert_eq!(burst_data.satellites, 10);
-        assert_eq!(burst_data.hdop, Some(0.9));
+        assert_eq!(burst_data.hdop, Some(0.9_f64));
     }
 
     #[test]
-    fn test_gps_update_rate_counts_position_fix_epochs_not_auxiliary_sentences() {
+    fn gps_update_rate_counts_position_fix_epochs_not_auxiliary_sentences() {
         let with_cs = |body: &str| {
-            let cs = body.bytes().fold(0u8, |acc, b| acc ^ b);
+            let cs = body.bytes().fold(0_u8, |acc, byte| acc ^ byte);
             format!("${body}*{cs:02X}\r\n")
         };
 
@@ -1286,7 +1450,7 @@ mod tests {
             "packets_received() must still count all 9 matched NMEA sentences"
         );
         assert!(
-            (gps.data().update_rate - 1.0).abs() < 1e-6,
+            (gps.data().update_rate - 1.0_f64).abs() < 1e-6_f64,
             "1 Hz multi-sentence GNSS epoch must report update_rate == 1.0 Hz, got {} Hz",
             gps.data().update_rate
         );
@@ -1299,7 +1463,7 @@ mod tests {
         .concat();
         assert!(gps.feed_nmea_bytes(epoch2.as_bytes()));
         assert!(
-            (gps.data().update_rate - 2.0).abs() < 1e-6,
+            (gps.data().update_rate - 2.0_f64).abs() < 1e-6_f64,
             "second UTC epoch within 1s floor must report 2.0 Hz, got {} Hz",
             gps.data().update_rate
         );
@@ -1332,26 +1496,34 @@ mod tests {
         gps.state.reset_rate();
 
         // Idle port must return Ok(None) without blocking.
-        assert!(gps.poll_checked().expect("idle poll should succeed").is_none());
+        assert!(
+            gps.poll_checked()
+                .expect("idle poll should succeed")
+                .is_none()
+        );
 
         writer
             .write_all(b"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n")
             .await
             .expect("writing NMEA sentence to PTY master should succeed");
-        writer.flush().await.expect("flushing PTY master should succeed");
+        writer
+            .flush()
+            .await
+            .expect("flushing PTY master should succeed");
 
         // Poll briefly until the kernel PTY buffer delivers the sentence to the slave fd.
         let mut received = None;
-        for _ in 0..20 {
+        for _ in 0..20_usize {
             if let Some(fix) = gps.poll_checked().expect("PTY read should succeed") {
                 received = Some(fix);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        let fix = received.expect("Gps::poll_checked should decode NMEA over tokio_serial::SerialStream");
+        let fix =
+            received.expect("Gps::poll_checked should decode NMEA over tokio_serial::SerialStream");
         assert!(fix.valid);
         assert_eq!(fix.satellites, 8);
-        assert!((fix.latitude.expect("latitude present") - 48.1173).abs() < 1e-4);
+        assert!((fix.latitude.expect("latitude present") - 48.1173_f64).abs() < 1e-4_f64);
     }
 }
