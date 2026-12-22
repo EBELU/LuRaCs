@@ -275,7 +275,7 @@ class SpectrumEditDialog(QDialog):
         form_layout.addRow("", self.instrument_list)
 
         for path, instr in sorted(
-            SpectrumManager.UniqueInstrumentLibrary.instrument_registry.items(),
+            SpectrumManager.UniqueInstrumentLibrary.index_registry.items(),
             key=lambda item: item[0],
         ):
             item = QListWidgetItem(instr.name)

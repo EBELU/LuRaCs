@@ -178,6 +178,6 @@ if __name__ == "__main__":
     test_gaussian()
 
     # print(IOManager.FileIndex.spectrum_index.get_item_from_attr("name", "Cyklotron_Co"))
-    # print(SpectrumManager.UniqueInstrumentLibrary.instrument_registry)
+    # print(SpectrumManager.UniqueInstrumentLibrary.index_registry)
 
     # sys.exit(app.exec())

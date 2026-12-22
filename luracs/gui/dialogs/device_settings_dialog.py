@@ -46,7 +46,7 @@ class DeviceSettingsDialog(QDialog):
         for (
             key,
             instr,
-        ) in SpectrumManager.UniqueInstrumentLibrary.instrument_registry.items():
+        ) in SpectrumManager.UniqueInstrumentLibrary.index_registry.items():
             self.combo_instruments.addItem(Path(key).stem, instr)
 
         main_layout.addWidget(self.combo_instruments)

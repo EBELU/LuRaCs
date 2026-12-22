@@ -292,7 +292,7 @@ class _SpectrumManager(QObject):
                 file_path = (
                     Settings.Paths.unique_instrument_library / instr.name
                 ).with_suffix(".xml")
-                self.UniqueInstrumentLibrary.instrument_registry[file_path] = instr
+                self.UniqueInstrumentLibrary.index_registry[file_path] = instr
                 xml_writer(
                     dummy_spectrum, file_path, export_spectrum=False, export_rois=False
                 )

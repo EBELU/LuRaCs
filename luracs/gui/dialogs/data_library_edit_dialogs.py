@@ -50,7 +50,7 @@ class InstrumentDialog(QDialog):
         for (
             key,
             i,
-        ) in SpectrumManager.GenericInstrumentLibrary.instrument_registry.items():
+        ) in SpectrumManager.GenericInstrumentLibrary.index_registry.items():
             self.generic_list.addItem(i.model, key)
         self.generic_list.setCurrentText("None")
         self.generic_list.currentIndexChanged.connect(self.generic_instrument_selected)
@@ -388,7 +388,7 @@ class InstrumentDialog(QDialog):
                 detector_dimensions_uncert_cm=[0, 0, 0],
             )
         else:
-            instrument = SpectrumManager.GenericInstrumentLibrary.instrument_registry[
+            instrument = SpectrumManager.GenericInstrumentLibrary.index_registry[
                 instrument_key
             ]
             

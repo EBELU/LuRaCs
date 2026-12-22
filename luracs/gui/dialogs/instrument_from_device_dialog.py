@@ -35,7 +35,7 @@ class NewInstrumentDialog(QDialog):
         form.addRow("Name", self.name_edit)
         
         self.generic_instrument_combo = QComboBox()
-        for instrument in SpectrumManager.GenericInstrumentLibrary.instrument_registry.values():
+        for instrument in SpectrumManager.GenericInstrumentLibrary.index_registry.values():
             self.generic_instrument_combo.addItem(instrument.model, instrument)
 
         form.addRow("Generic Instruments", self.generic_instrument_combo)
