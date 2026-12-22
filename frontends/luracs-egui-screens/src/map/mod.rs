@@ -81,7 +81,7 @@ enum PendingMapFileOp {
 
 fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     let metrics = UiMetrics::from_ui(ui);
-    let avail_w = ui.available_width().max(100.0);
+    let avail_w = ui.available_width().max(76.0);
     let mut preset_sel = screen.lut_state.gradient.preset;
     let resp = luracs_egui_kit::widgets::CraftSelect::pairs(
         "map_colormap_preset",
@@ -110,7 +110,7 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
 
     ui.horizontal(|ui| {
         ui.label("Max:");
-        let field_w = ui.available_width().max(64.0);
+        let field_w = ui.available_width().max(44.0);
         if luracs_egui_kit::widgets::NumberField::new(&mut screen.lut_state.levels.1)
             .id_salt("map_lut_max")
             .speed(0.1)
@@ -124,7 +124,7 @@ fn draw_lut_sidebar(screen: &mut MapScreen, ui: &mut egui::Ui) {
     });
     ui.horizontal(|ui| {
         ui.label("Min:");
-        let field_w = ui.available_width().max(64.0);
+        let field_w = ui.available_width().max(44.0);
         if luracs_egui_kit::widgets::NumberField::new(&mut screen.lut_state.levels.0)
             .id_salt("map_lut_min")
             .speed(0.1)
@@ -696,7 +696,7 @@ impl MapScreen {
             format_gps,
         );
         let tile_attribution = self.tiles.as_mut().map(|t| t.as_tiles_mut().attribution());
-        let lut_w = metrics.clamp_em(10.5, 136.0, 180.0);
+        let lut_w = metrics.clamp_em(7.0, 96.0, 120.0);
         let status_h = metrics.gap.y.mul_add(2.0, metrics.row_h);
         let screen_cell = std::cell::RefCell::new(&mut *self);
 
