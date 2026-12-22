@@ -26,6 +26,7 @@ use crate::gui::widgets::{IconButton, IconId};
 
 use crate::gui::{DetectorsTab, GuiAction, MapScreen, PlotMode, SpectrogramScreen, SpectrumScreen};
 
+#[cfg(test)]
 use super::PanelId;
 
 /// Borrowed application state required by [`render_inspector`].
