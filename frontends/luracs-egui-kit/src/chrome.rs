@@ -28,43 +28,43 @@ const MODAL_VIEWPORT_MARGIN: f32 = 48.0;
 /// Result returned by [`ModalShell::show`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModalOutcome {
+    /// User clicked Cancel, closed the dialog, or pressed `Escape`.
+    Cancelled,
+    /// User clicked the primary button or pressed `Enter` (non-destructive modals).
+    Confirmed,
     /// Modal remains open with no user decision this frame.
     #[default]
     None,
-    /// User clicked the primary button or pressed `Enter` (non-destructive modals).
-    Confirmed,
-    /// User clicked Cancel, closed the dialog, or pressed `Escape`.
-    Cancelled,
 }
 
 /// Single gateway for rendering centered, non-movable in-viewport modals.
-pub struct ModalShell<'a> {
-    id: &'a str,
-    title: &'a str,
-    max_width: f32,
+pub struct ModalShell<'shell> {
+    cancel_label: Option<&'shell str>,
     destructive: bool,
-    primary_label: &'a str,
-    cancel_label: Option<&'a str>,
+    id: &'shell str,
+    max_width: f32,
+    primary_label: &'shell str,
+    title: &'shell str,
 }
 
 /// Severity level for a viewport [`StatusMessage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusLevel {
+    /// Error or failure message.
+    Error,
     /// Informational status text.
     Info,
     /// Non-fatal caution or validation notice.
     Warning,
-    /// Error or failure message.
-    Error,
 }
 
 /// Optional status message rendered in a viewport's bottom status strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusMessage<'a> {
+pub struct StatusMessage<'shell> {
     /// Semantic severity determining text color.
     pub level: StatusLevel,
     /// Message text rendered with truncation and full-text hover tooltip.
-    pub text: &'a str,
+    pub text: &'shell str,
 }
 
 /// Result returned by [`ViewportShell::show`].
@@ -75,18 +75,23 @@ pub struct ViewportOutcome {
 }
 
 /// Single gateway for rendering secondary OS viewports in `luracs-egui`.
-pub struct ViewportShell<'a> {
-    id: &'a str,
-    title: &'a str,
-    policy: WindowPolicy,
-    status: Option<StatusMessage<'a>>,
+pub struct ViewportShell<'shell> {
     dirty: bool,
+    id: &'shell str,
     modal_open: bool,
+    policy: WindowPolicy,
+    status: Option<StatusMessage<'shell>>,
+    title: &'shell str,
 }
 
 /// Sizing and resizability policy for a secondary OS viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPolicy {
+    /// Compact utility dialogs with font-scaled fixed inner size.
+    Fixed {
+        /// Base inner `[width, height]` in logical points authored at [`BASE_FONT_SIZE`].
+        base_size: [f32; 2],
+    },
     /// Analytical and library viewports that can be resized by the user.
     Resizable {
         /// Initial inner `[width, height]` in logical points.
@@ -94,11 +99,373 @@ pub enum WindowPolicy {
         /// Minimum allowed inner `[width, height]` in logical points.
         min: [f32; 2],
     },
-    /// Compact utility dialogs with font-scaled fixed inner size.
-    Fixed {
-        /// Base inner `[width, height]` in logical points authored at [`BASE_FONT_SIZE`].
-        base_size: [f32; 2],
-    },
+}
+
+impl<'shell> ModalShell<'shell> {
+    /// Sets the optional cancel button label (`None` hides the cancel button).
+    #[must_use]
+    pub const fn cancel_label(mut self, label: Option<&'shell str>) -> Self {
+        self.cancel_label = label;
+        self
+    }
+
+    /// Marks the modal as destructive, disabling `Enter` confirmation.
+    #[must_use]
+    pub const fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+
+    /// Sets the requested maximum modal width (always clamped to viewport bounds).
+    #[must_use]
+    pub const fn max_width(mut self, max_width: f32) -> Self {
+        self.max_width = max_width;
+        self
+    }
+
+    /// Creates a new modal shell with default `"OK"` / `"Cancel"` buttons.
+    #[must_use]
+    pub const fn new(id: &'shell str, title: &'shell str) -> Self {
+        Self {
+            cancel_label: Some("Cancel"),
+            destructive: false,
+            id,
+            max_width: DEFAULT_MODAL_MAX_WIDTH,
+            primary_label: "OK",
+            title,
+        }
+    }
+
+    /// Sets the primary action button label.
+    #[must_use]
+    pub const fn primary_label(mut self, label: &'shell str) -> Self {
+        self.primary_label = label;
+        self
+    }
+
+    /// Renders the modal over a dimmed click-blocking backdrop via `craft-ui-panels::dialog::Dialog`.
+    pub fn show<B: FnMut(&mut egui::Ui)>(self, ui: &mut egui::Ui, body: B) -> ModalOutcome {
+        self.show_inner::<B, fn(&mut egui::Ui)>(ui, body, None)
+    }
+
+    fn show_inner<B, F>(
+        self,
+        ui: &mut egui::Ui,
+        mut body: B,
+        footer_left: Option<F>,
+    ) -> ModalOutcome
+    where
+        B: FnMut(&mut egui::Ui),
+        F: FnMut(&mut egui::Ui),
+    {
+        use craft_ui_contract::contract::{Bind, Props as _, ShowContainer as _};
+        use craft_ui_contract::runtime::focus::Initial;
+        use craft_ui_contract::runtime::overlay::CloseReason;
+        use craft_ui_panels::dialog::Dialog;
+        use craft_ui_panels::sections::{DialogRole, FooterButton};
+
+        let viewport_rect = ui.ctx().input(egui::InputState::viewport_rect);
+        let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
+            .max(MIN_MODAL_WIDTH)
+            .min(sanitize_dim(self.max_width).max(MIN_MODAL_WIDTH));
+
+        let mut buttons = Vec::with_capacity(2);
+        let cancel_idx = self.cancel_label.map(|cancel| {
+            let idx = buttons.len();
+            buttons.push(FooterButton::new(cancel.to_owned(), DialogRole::Cancel));
+            idx
+        });
+        let primary_idx = buttons.len();
+        let primary_role = if self.destructive {
+            DialogRole::Destructive
+        } else {
+            DialogRole::Accept
+        };
+        buttons.push(FooterButton::new(
+            self.primary_label.to_owned(),
+            primary_role,
+        ));
+
+        let mut open = true;
+        let mut dialog = Dialog::new(self.title.to_owned())
+            .id_salt(self.id)
+            .opened(Bind::bound(&mut open))
+            .overlay(|overlay| overlay.movable(false))
+            .buttons(buttons)
+            .close_on_enter(!self.destructive)
+            .initial_focus(if self.destructive {
+                Initial::Keep
+            } else {
+                Initial::Default
+            });
+
+        let body_size_id = egui::Id::unique((self.id, "modal_body_measured_size"));
+        let footer_size_id = egui::Id::unique((self.id, "modal_footer_measured_size"));
+
+        if let Some(mut footer_left) = footer_left {
+            let mut footer_measure_pass: u8 = 0;
+            dialog = dialog.footer(move |footer_ui, _cx| {
+                measure_or_paint_modal_slot(
+                    footer_ui,
+                    footer_size_id,
+                    "modal_footer_measure",
+                    "modal_footer_paint",
+                    &mut footer_measure_pass,
+                    &mut footer_left,
+                );
+            });
+        }
+
+        let mut body_measure_pass: u8 = 0;
+        let shown = dialog.show(ui, |body_ui, _cx| {
+            body_ui.set_max_width(max_w);
+            measure_or_paint_modal_slot(
+                body_ui,
+                body_size_id,
+                "modal_body_measure",
+                "modal_body_paint",
+                &mut body_measure_pass,
+                &mut body,
+            );
+        });
+
+        let output = shown.output;
+        let outcome = if output.picked == Some(primary_idx) {
+            ModalOutcome::Confirmed
+        } else if cancel_idx.is_some() && output.picked == cancel_idx {
+            ModalOutcome::Cancelled
+        } else {
+            match output.closed {
+                Some(CloseReason::Enter) if !self.destructive => ModalOutcome::Confirmed,
+                Some(_) => ModalOutcome::Cancelled,
+                None => ModalOutcome::None,
+            }
+        };
+
+        if outcome != ModalOutcome::None {
+            ui.ctx().data_mut(|data| {
+                data.remove_temp::<egui::Vec2>(body_size_id);
+                data.remove_temp::<egui::Vec2>(footer_size_id);
+            });
+        }
+
+        outcome
+    }
+
+    /// Renders the modal over a dimmed click-blocking backdrop with additional
+    /// left-aligned controls in the standardized footer bar.
+    pub fn show_with_footer_left<B: FnMut(&mut egui::Ui), F: FnMut(&mut egui::Ui)>(
+        self,
+        ui: &mut egui::Ui,
+        body: B,
+        footer_left: F,
+    ) -> ModalOutcome {
+        self.show_inner(ui, body, Some(footer_left))
+    }
+}
+
+impl fmt::Debug for ModalShell<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ModalShell")
+            .field("id", &self.id)
+            .field("title", &self.title)
+            .field("max_width", &self.max_width)
+            .field("destructive", &self.destructive)
+            .field("primary_label", &self.primary_label)
+            .field("cancel_label", &self.cancel_label)
+            .finish()
+    }
+}
+
+impl<'shell> StatusMessage<'shell> {
+    /// Creates an error status message.
+    #[must_use]
+    pub const fn error(text: &'shell str) -> Self {
+        Self {
+            level: StatusLevel::Error,
+            text,
+        }
+    }
+
+    /// Creates an informational status message.
+    #[must_use]
+    pub const fn info(text: &'shell str) -> Self {
+        Self {
+            level: StatusLevel::Info,
+            text,
+        }
+    }
+
+    /// Creates a warning status message.
+    #[must_use]
+    pub const fn warning(text: &'shell str) -> Self {
+        Self {
+            level: StatusLevel::Warning,
+            text,
+        }
+    }
+}
+
+impl<'shell> ViewportShell<'shell> {
+    /// Marks whether the viewport has unsaved changes that guard `Escape` dismissal.
+    #[must_use]
+    pub const fn dirty(mut self, dirty: bool) -> Self {
+        self.dirty = dirty;
+        self
+    }
+
+    /// Marks whether an in-viewport modal is currently open (suppressing viewport `Escape`).
+    #[must_use]
+    pub const fn modal_open(mut self, modal_open: bool) -> Self {
+        self.modal_open = modal_open;
+        self
+    }
+
+    /// Creates a new secondary viewport shell.
+    #[must_use]
+    pub const fn new(id: &'shell str, title: &'shell str, policy: WindowPolicy) -> Self {
+        Self {
+            dirty: false,
+            id,
+            modal_open: false,
+            policy,
+            status: None,
+            title,
+        }
+    }
+
+    /// Renders the secondary viewport and returns its [`ViewportOutcome`].
+    pub fn show<B: FnMut(&mut egui::Ui), L: FnMut(&mut egui::Ui), R: FnMut(&mut egui::Ui)>(
+        self,
+        ui: &egui::Ui,
+        mut body: B,
+        mut footer_left: L,
+        mut footer_right: R,
+    ) -> ViewportOutcome {
+        let viewport_id = egui::ViewportId::from_hash_of(self.id);
+        let font_size = body_font_size(ui);
+        let scaled = self.policy.scaled_size(font_size);
+
+        let builder = match self.policy {
+            WindowPolicy::Resizable { min, .. } => egui::ViewportBuilder::default()
+                .with_title(self.title)
+                .with_inner_size(scaled)
+                .with_min_inner_size(min)
+                .with_resizable(true),
+            WindowPolicy::Fixed { .. } => egui::ViewportBuilder::default()
+                .with_title(self.title)
+                .with_inner_size(scaled)
+                .with_resizable(false),
+        };
+
+        let mut outcome = ViewportOutcome::default();
+        let is_fixed = matches!(self.policy, WindowPolicy::Fixed { .. });
+
+        ui.ctx()
+            .show_viewport_immediate(viewport_id, builder, |vp_ui, _class| {
+                if is_fixed {
+                    let size_key = egui::Id::unique(("luracs_chrome_fixed_size", viewport_id));
+                    let prev: Option<[f32; 2]> = vp_ui.data(|data| data.get_temp(size_key));
+                    if prev.is_some_and(|prev_size| {
+                        (prev_size[0] - scaled[0]).abs() > 0.5
+                            || (prev_size[1] - scaled[1]).abs() > 0.5
+                    }) {
+                        vp_ui
+                            .ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                                scaled[0], scaled[1],
+                            )));
+                    }
+                    vp_ui.data_mut(|data| data.insert_temp(size_key, scaled));
+                }
+
+                if vp_ui.input(|input| input.viewport().close_requested()) {
+                    outcome.close_requested = true;
+                }
+
+                egui::Panel::bottom((self.id, "footer_panel"))
+                    .resizable(false)
+                    .show(vp_ui, |panel_ui| {
+                        let metrics = UiMetrics::from_ui(panel_ui);
+                        if let Some(status) = self.status {
+                            render_status_strip(panel_ui, status);
+                            if !status.text.is_empty() {
+                                panel_ui.add_space(metrics.gap.y * 0.5);
+                            }
+                        }
+                        render_footer_bar(panel_ui, &mut footer_left, &mut footer_right);
+                    });
+
+                egui::CentralPanel::default().show(vp_ui, |panel_ui| {
+                    if is_fixed {
+                        egui::ScrollArea::both()
+                            .id_salt((self.id, "fixed_body_scroll"))
+                            .auto_shrink([false, false])
+                            .show(panel_ui, |scroll_ui| {
+                                body(scroll_ui);
+                            });
+                    } else {
+                        body(panel_ui);
+                    }
+                });
+
+                // INVARIANT: Only dismiss on `Escape` when no child modal is open
+                // and no unsaved changes exist; otherwise the modal or dirty-guard owns Escape.
+                if !self.modal_open && !self.dirty && consume_escape(vp_ui.ctx()) {
+                    outcome.close_requested = true;
+                }
+            });
+
+        outcome
+    }
+
+    /// Sets an optional status message shown above the footer bar.
+    #[must_use]
+    pub const fn status(mut self, status: Option<StatusMessage<'shell>>) -> Self {
+        self.status = status;
+        self
+    }
+}
+
+impl fmt::Debug for ViewportShell<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ViewportShell")
+            .field("id", &self.id)
+            .field("title", &self.title)
+            .field("policy", &self.policy)
+            .field("status", &self.status)
+            .field("dirty", &self.dirty)
+            .field("modal_open", &self.modal_open)
+            .finish()
+    }
+}
+
+impl WindowPolicy {
+    /// Returns the effective inner size for `font_size` (in logical points).
+    ///
+    /// For [`Self::Fixed`], scales proportionally above [`BASE_FONT_SIZE`]
+    /// (`14.0`) and clamps to `[1.0, 1600.0]` x `[1.0, 1000.0]`.
+    /// For [`Self::Resizable`], returns `default` floored by `min`.
+    #[must_use]
+    pub fn scaled_size(self, font_size: f32) -> [f32; 2] {
+        match self {
+            Self::Resizable { default, min } => [
+                sanitize_dim(default[0]).max(sanitize_dim(min[0])),
+                sanitize_dim(default[1]).max(sanitize_dim(min[1])),
+            ],
+            Self::Fixed { base_size } => {
+                let scale = if font_size.is_finite() && font_size > BASE_FONT_SIZE {
+                    font_size / BASE_FONT_SIZE
+                } else {
+                    1.0
+                };
+                [
+                    (sanitize_dim(base_size[0]) * scale).clamp(1.0, MAX_FIXED_WIDTH),
+                    (sanitize_dim(base_size[1]) * scale).clamp(1.0, MAX_FIXED_HEIGHT),
+                ]
+            }
+        }
+    }
 }
 
 fn body_font_size(ui: &egui::Ui) -> f32 {
@@ -108,12 +475,66 @@ fn body_font_size(ui: &egui::Ui) -> f32 {
         .map_or(BASE_FONT_SIZE, |font| font.size)
 }
 
+/// Consumes a non-repeating `Escape` key press once per pass, bridging both raw `egui`
+/// input and `craft-ui-contract`'s input filter.
+#[must_use]
+pub fn consume_escape(ctx: &egui::Context) -> bool {
+    if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return true;
+    }
+    if craft_ui_contract::runtime::keys::escape_places(ctx).is_empty() {
+        return false;
+    }
+    let pass_nr = ctx.cumulative_pass_nr();
+    let id = egui::Id::unique("luracs_chrome_escape_consumed_pass");
+    let already_consumed = ctx.data(|data| data.get_temp::<u64>(id) == Some(pass_nr));
+    if already_consumed {
+        return false;
+    }
+    ctx.data_mut(|data| data.insert_temp(id, pass_nr));
+    true
+}
+
+fn measure_or_paint_modal_slot<F: FnMut(&mut egui::Ui)>(
+    ui: &mut egui::Ui,
+    size_id: egui::Id,
+    measure_salt: &'static str,
+    paint_salt: &'static str,
+    measure_pass: &mut u8,
+    content: &mut F,
+) {
+    if craft_ui_contract::runtime::measure::active(ui.ctx()) {
+        if let Some(cached) = ui.ctx().data(|data| data.get_temp::<egui::Vec2>(size_id)) {
+            ui.allocate_exact_size(cached, egui::Sense::hover());
+        } else {
+            let pass = *measure_pass;
+            *measure_pass = measure_pass.wrapping_add(1);
+            ui.push_id((measure_salt, pass), |slot_ui| {
+                content(slot_ui);
+            });
+        }
+    } else {
+        let resp = ui.push_id(paint_salt, |slot_ui| {
+            content(slot_ui);
+        });
+        let measured = resp.response.rect.size();
+        let prev: Option<egui::Vec2> = ui.ctx().data(|data| data.get_temp(size_id));
+        if prev.is_none_or(|prev_size| {
+            (prev_size.x - measured.x).hypot(prev_size.y - measured.y) > 0.5
+        }) {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(size_id, measured));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
 /// Renders a two-sided footer bar (secondary actions left, `[Cancel/Close | Primary]` right)
 /// that wraps onto two rows when `ui.available_width()` is insufficient.
-pub fn render_footer_bar(
+pub fn render_footer_bar<L: FnOnce(&mut egui::Ui), R: FnOnce(&mut egui::Ui)>(
     ui: &mut egui::Ui,
-    left: impl FnOnce(&mut egui::Ui),
-    right: impl FnOnce(&mut egui::Ui),
+    left: L,
+    right: R,
 ) {
     let metrics = UiMetrics::from_ui(ui);
     let avail_rect = ui.available_rect_before_wrap();
@@ -122,7 +543,7 @@ pub fn render_footer_bar(
     let gap_y = metrics.gap.y;
 
     let right_w_id = ui.scope_id().with("luracs_chrome_footer_right_w");
-    let cached_right_w: Option<f32> = ui.data(|d| d.get_temp(right_w_id));
+    let cached_right_w: Option<f32> = ui.data(|data| data.get_temp(right_w_id));
 
     let left_resp = ui.scope_builder(
         egui::UiBuilder::new()
@@ -192,7 +613,7 @@ pub fn render_footer_bar(
             // Right wrapped inside a narrowed rect based on a stale cached width;
             // clear the cache so the next frame measures its unwrapped width across
             // the full `right_avail_w`.
-            ui.data_mut(|d| d.remove_temp::<f32>(right_w_id));
+            ui.data_mut(|data| data.remove_temp::<f32>(right_w_id));
             ui.ctx().request_repaint();
         } else {
             let measured_w = if right_wrapped && same_row && has_left {
@@ -207,7 +628,7 @@ pub fn render_footer_bar(
                 right_rect.width()
             };
             let changed = cached_right_w.is_none_or(|prev| (prev - measured_w).abs() > 0.5);
-            ui.data_mut(|d| d.insert_temp(right_w_id, measured_w));
+            ui.data_mut(|data| data.insert_temp(right_w_id, measured_w));
             if changed {
                 ui.ctx().request_repaint();
             }
@@ -242,423 +663,11 @@ pub fn render_status_strip(ui: &mut egui::Ui, status: StatusMessage<'_>) {
     response.on_hover_text(status.text);
 }
 
-/// Consumes a non-repeating `Escape` key press once per pass, bridging both raw `egui`
-/// input and `craft-ui-contract`'s input filter.
-pub fn consume_escape(ctx: &egui::Context) -> bool {
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        return true;
-    }
-    if craft_ui_contract::runtime::keys::escape_places(ctx).is_empty() {
-        return false;
-    }
-    let pass_nr = ctx.cumulative_pass_nr();
-    let id = egui::Id::unique("luracs_chrome_escape_consumed_pass");
-    let already_consumed = ctx.data(|d| d.get_temp::<u64>(id) == Some(pass_nr));
-    if already_consumed {
-        return false;
-    }
-    ctx.data_mut(|d| d.insert_temp(id, pass_nr));
-    true
-}
-
 const fn sanitize_dim(value: f32) -> f32 {
     if value.is_finite() {
         value.max(0.0)
     } else {
         0.0
-    }
-}
-
-impl<'a> ModalShell<'a> {
-    /// Sets the optional cancel button label (`None` hides the cancel button).
-    #[must_use]
-    pub const fn cancel_label(mut self, label: Option<&'a str>) -> Self {
-        self.cancel_label = label;
-        self
-    }
-
-    /// Marks the modal as destructive, disabling `Enter` confirmation.
-    #[must_use]
-    pub const fn destructive(mut self, destructive: bool) -> Self {
-        self.destructive = destructive;
-        self
-    }
-
-    /// Sets the requested maximum modal width (always clamped to viewport bounds).
-    #[must_use]
-    pub const fn max_width(mut self, max_width: f32) -> Self {
-        self.max_width = max_width;
-        self
-    }
-
-    /// Creates a new modal shell with default `"OK"` / `"Cancel"` buttons.
-    #[must_use]
-    pub const fn new(id: &'a str, title: &'a str) -> Self {
-        Self {
-            id,
-            title,
-            max_width: DEFAULT_MODAL_MAX_WIDTH,
-            destructive: false,
-            primary_label: "OK",
-            cancel_label: Some("Cancel"),
-        }
-    }
-
-    /// Sets the primary action button label.
-    #[must_use]
-    pub const fn primary_label(mut self, label: &'a str) -> Self {
-        self.primary_label = label;
-        self
-    }
-
-    /// Renders the modal over a dimmed click-blocking backdrop via `craft-ui-panels::dialog::Dialog`.
-    pub fn show(self, ui: &mut egui::Ui, body: impl FnMut(&mut egui::Ui)) -> ModalOutcome {
-        self.show_inner::<fn(&mut egui::Ui)>(ui, body, None)
-    }
-
-    /// Renders the modal over a dimmed click-blocking backdrop with additional
-    /// left-aligned controls in the standardized footer bar.
-    pub fn show_with_footer_left(
-        self,
-        ui: &mut egui::Ui,
-        body: impl FnMut(&mut egui::Ui),
-        footer_left: impl FnMut(&mut egui::Ui),
-    ) -> ModalOutcome {
-        self.show_inner(ui, body, Some(footer_left))
-    }
-
-    fn show_inner<F>(
-        self,
-        ui: &mut egui::Ui,
-        mut body: impl FnMut(&mut egui::Ui),
-        footer_left: Option<F>,
-    ) -> ModalOutcome
-    where
-        F: FnMut(&mut egui::Ui),
-    {
-        use craft_ui_contract::contract::{Bind, Props as _, ShowContainer as _};
-        use craft_ui_contract::runtime::focus::Initial;
-        use craft_ui_contract::runtime::overlay::CloseReason;
-        use craft_ui_panels::dialog::Dialog;
-        use craft_ui_panels::sections::{DialogRole, FooterButton};
-
-        let viewport_rect = ui.ctx().input(egui::InputState::viewport_rect);
-        let max_w = (viewport_rect.width() - MODAL_VIEWPORT_MARGIN)
-            .max(MIN_MODAL_WIDTH)
-            .min(sanitize_dim(self.max_width).max(MIN_MODAL_WIDTH));
-
-        let mut buttons = Vec::with_capacity(2);
-        let cancel_idx = self.cancel_label.map(|cancel| {
-            let idx = buttons.len();
-            buttons.push(FooterButton::new(cancel.to_owned(), DialogRole::Cancel));
-            idx
-        });
-        let primary_idx = buttons.len();
-        let primary_role = if self.destructive {
-            DialogRole::Destructive
-        } else {
-            DialogRole::Accept
-        };
-        buttons.push(FooterButton::new(
-            self.primary_label.to_owned(),
-            primary_role,
-        ));
-
-        let mut open = true;
-        let mut dialog = Dialog::new(self.title.to_owned())
-            .id_salt(self.id)
-            .opened(Bind::bound(&mut open))
-            .overlay(|overlay| overlay.movable(false))
-            .buttons(buttons)
-            .close_on_enter(!self.destructive)
-            .initial_focus(if self.destructive {
-                Initial::Keep
-            } else {
-                Initial::Default
-            });
-
-        let body_size_id = egui::Id::unique((self.id, "modal_body_measured_size"));
-        let footer_size_id = egui::Id::unique((self.id, "modal_footer_measured_size"));
-
-        if let Some(mut footer_left) = footer_left {
-            let mut footer_measure_pass: u8 = 0;
-            dialog = dialog.footer(move |ui, _cx| {
-                if craft_ui_contract::runtime::measure::active(ui.ctx()) {
-                    if let Some(cached) = ui.ctx().data(|d| d.get_temp::<egui::Vec2>(footer_size_id)) {
-                        ui.allocate_exact_size(cached, egui::Sense::hover());
-                    } else {
-                        let pass = footer_measure_pass;
-                        footer_measure_pass = footer_measure_pass.wrapping_add(1);
-                        ui.push_id(("modal_footer_measure", pass), |ui| {
-                            footer_left(ui);
-                        });
-                    }
-                } else {
-                    let resp = ui.push_id("modal_footer_paint", |ui| {
-                        footer_left(ui);
-                    });
-                    let measured = resp.response.rect.size();
-                    let prev: Option<egui::Vec2> = ui.ctx().data(|d| d.get_temp(footer_size_id));
-                    if prev.is_none_or(|p| (p - measured).length() > 0.5) {
-                        ui.ctx().data_mut(|d| d.insert_temp(footer_size_id, measured));
-                        ui.ctx().request_repaint();
-                    }
-                }
-            });
-        }
-
-        let mut body_measure_pass: u8 = 0;
-        let shown = dialog.show(ui, |ui, _cx| {
-            ui.set_max_width(max_w);
-            if craft_ui_contract::runtime::measure::active(ui.ctx()) {
-                if let Some(cached) = ui.ctx().data(|d| d.get_temp::<egui::Vec2>(body_size_id)) {
-                    ui.allocate_exact_size(cached, egui::Sense::hover());
-                } else {
-                    let pass = body_measure_pass;
-                    body_measure_pass = body_measure_pass.wrapping_add(1);
-                    ui.push_id(("modal_body_measure", pass), |ui| {
-                        body(ui);
-                    });
-                }
-            } else {
-                let resp = ui.push_id("modal_body_paint", |ui| {
-                    body(ui);
-                });
-                let measured = resp.response.rect.size();
-                let prev: Option<egui::Vec2> = ui.ctx().data(|d| d.get_temp(body_size_id));
-                if prev.is_none_or(|p| (p - measured).length() > 0.5) {
-                    ui.ctx().data_mut(|d| d.insert_temp(body_size_id, measured));
-                    ui.ctx().request_repaint();
-                }
-            }
-        });
-
-        let output = shown.output;
-        let outcome = if output.picked == Some(primary_idx) {
-            ModalOutcome::Confirmed
-        } else if cancel_idx.is_some() && output.picked == cancel_idx {
-            ModalOutcome::Cancelled
-        } else {
-            match output.closed {
-                Some(CloseReason::Enter) if !self.destructive => ModalOutcome::Confirmed,
-                Some(_) => ModalOutcome::Cancelled,
-                None => ModalOutcome::None,
-            }
-        };
-
-        if outcome != ModalOutcome::None {
-            ui.ctx().data_mut(|d| {
-                d.remove_temp::<egui::Vec2>(body_size_id);
-                d.remove_temp::<egui::Vec2>(footer_size_id);
-            });
-        }
-
-        outcome
-    }
-}
-
-impl fmt::Debug for ModalShell<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ModalShell")
-            .field("id", &self.id)
-            .field("title", &self.title)
-            .field("max_width", &self.max_width)
-            .field("destructive", &self.destructive)
-            .field("primary_label", &self.primary_label)
-            .field("cancel_label", &self.cancel_label)
-            .finish()
-    }
-}
-
-impl<'a> StatusMessage<'a> {
-    /// Creates an error status message.
-    #[must_use]
-    pub const fn error(text: &'a str) -> Self {
-        Self {
-            level: StatusLevel::Error,
-            text,
-        }
-    }
-
-    /// Creates an informational status message.
-    #[must_use]
-    pub const fn info(text: &'a str) -> Self {
-        Self {
-            level: StatusLevel::Info,
-            text,
-        }
-    }
-
-    /// Creates a warning status message.
-    #[must_use]
-    pub const fn warning(text: &'a str) -> Self {
-        Self {
-            level: StatusLevel::Warning,
-            text,
-        }
-    }
-}
-
-impl<'a> ViewportShell<'a> {
-    /// Marks whether the viewport has unsaved changes that guard `Escape` dismissal.
-    #[must_use]
-    pub const fn dirty(mut self, dirty: bool) -> Self {
-        self.dirty = dirty;
-        self
-    }
-
-    /// Marks whether an in-viewport modal is currently open (suppressing viewport `Escape`).
-    #[must_use]
-    pub const fn modal_open(mut self, modal_open: bool) -> Self {
-        self.modal_open = modal_open;
-        self
-    }
-
-    /// Creates a new secondary viewport shell.
-    #[must_use]
-    pub const fn new(id: &'a str, title: &'a str, policy: WindowPolicy) -> Self {
-        Self {
-            id,
-            title,
-            policy,
-            status: None,
-            dirty: false,
-            modal_open: false,
-        }
-    }
-
-    /// Renders the secondary viewport and returns its [`ViewportOutcome`].
-    pub fn show(
-        self,
-        ui: &egui::Ui,
-        mut body: impl FnMut(&mut egui::Ui),
-        mut footer_left: impl FnMut(&mut egui::Ui),
-        mut footer_right: impl FnMut(&mut egui::Ui),
-    ) -> ViewportOutcome {
-        let viewport_id = egui::ViewportId::from_hash_of(self.id);
-        let font_size = body_font_size(ui);
-        let scaled = self.policy.scaled_size(font_size);
-
-        let builder = match self.policy {
-            WindowPolicy::Resizable { min, .. } => egui::ViewportBuilder::default()
-                .with_title(self.title)
-                .with_inner_size(scaled)
-                .with_min_inner_size(min)
-                .with_resizable(true),
-            WindowPolicy::Fixed { .. } => egui::ViewportBuilder::default()
-                .with_title(self.title)
-                .with_inner_size(scaled)
-                .with_resizable(false),
-        };
-
-        let mut outcome = ViewportOutcome::default();
-        let is_fixed = matches!(self.policy, WindowPolicy::Fixed { .. });
-
-        ui.ctx()
-            .show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                if is_fixed {
-                    let size_key = egui::Id::unique(("luracs_chrome_fixed_size", viewport_id));
-                    let prev: Option<[f32; 2]> = ui.data(|d| d.get_temp(size_key));
-                    if prev.is_some_and(|p| {
-                        (p[0] - scaled[0]).abs() > 0.5 || (p[1] - scaled[1]).abs() > 0.5
-                    }) {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                                scaled[0], scaled[1],
-                            )));
-                    }
-                    ui.data_mut(|d| d.insert_temp(size_key, scaled));
-                }
-
-                if ui.input(|i| i.viewport().close_requested()) {
-                    outcome.close_requested = true;
-                }
-
-                egui::Panel::bottom((self.id, "footer_panel"))
-                    .resizable(false)
-                    .show(ui, |ui| {
-                        let metrics = UiMetrics::from_ui(ui);
-                        if let Some(status) = self.status {
-                            render_status_strip(ui, status);
-                            if !status.text.is_empty() {
-                                ui.add_space(metrics.gap.y * 0.5);
-                            }
-                        }
-                        render_footer_bar(ui, &mut footer_left, &mut footer_right);
-                    });
-
-                egui::CentralPanel::default().show(ui, |ui| {
-                    if is_fixed {
-                        egui::ScrollArea::both()
-                            .id_salt((self.id, "fixed_body_scroll"))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                body(ui);
-                            });
-                    } else {
-                        body(ui);
-                    }
-                });
-
-                // INVARIANT: Only dismiss on `Escape` when no child modal is open
-                // and no unsaved changes exist; otherwise the modal or dirty-guard owns Escape.
-                if !self.modal_open
-                    && !self.dirty
-                    && consume_escape(ui.ctx())
-                {
-                    outcome.close_requested = true;
-                }
-            });
-
-        outcome
-    }
-
-    /// Sets an optional status message shown above the footer bar.
-    #[must_use]
-    pub const fn status(mut self, status: Option<StatusMessage<'a>>) -> Self {
-        self.status = status;
-        self
-    }
-}
-
-impl fmt::Debug for ViewportShell<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ViewportShell")
-            .field("id", &self.id)
-            .field("title", &self.title)
-            .field("policy", &self.policy)
-            .field("status", &self.status)
-            .field("dirty", &self.dirty)
-            .field("modal_open", &self.modal_open)
-            .finish()
-    }
-}
-
-impl WindowPolicy {
-    /// Returns the effective inner size for `font_size` (in logical points).
-    ///
-    /// For [`Self::Fixed`], scales proportionally above [`BASE_FONT_SIZE`]
-    /// (`14.0`) and clamps to `[1.0, 1600.0]` x `[1.0, 1000.0]`.
-    /// For [`Self::Resizable`], returns `default` floored by `min`.
-    #[must_use]
-    pub fn scaled_size(self, font_size: f32) -> [f32; 2] {
-        match self {
-            Self::Resizable { default, min } => [
-                sanitize_dim(default[0]).max(sanitize_dim(min[0])),
-                sanitize_dim(default[1]).max(sanitize_dim(min[1])),
-            ],
-            Self::Fixed { base_size } => {
-                let scale = if font_size.is_finite() && font_size > BASE_FONT_SIZE {
-                    font_size / BASE_FONT_SIZE
-                } else {
-                    1.0
-                };
-                [
-                    (sanitize_dim(base_size[0]) * scale).clamp(1.0, MAX_FIXED_WIDTH),
-                    (sanitize_dim(base_size[1]) * scale).clamp(1.0, MAX_FIXED_HEIGHT),
-                ]
-            }
-        }
     }
 }
 
@@ -669,7 +678,74 @@ mod tests {
     use craft_ui_contract::contract::{Props as _, Show as _};
     use craft_ui_widgets::buttons::Button;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    #[test]
+    fn disabled_craft_button_ignores_clicks() {
+        struct State {
+            clicks: usize,
+            enabled: bool,
+        }
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
+            .with_size(egui::vec2(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    egui::CentralPanel::default().show(ui, |panel_ui| {
+                        if Button::new("Apply")
+                            .variant(Variant::PRIMARY)
+                            .enabled(state.enabled)
+                            .show(panel_ui)
+                            .clicked()
+                        {
+                            state.clicks = state.clicks.saturating_add(1);
+                        }
+                    });
+                },
+                State {
+                    clicks: 0,
+                    enabled: false,
+                },
+            );
+
+        harness.run();
+        assert!(
+            harness.get_by_label("Apply").accesskit_node().is_disabled(),
+            "disabled Craft button must report disabled in AccessKit"
+        );
+        let center = harness.get_by_label("Apply").rect().center();
+        harness.event(egui::Event::PointerMoved(center));
+        harness.event(egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.event(egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        assert_eq!(
+            harness.state().clicks,
+            0,
+            "disabled Craft button must ignore pointer clicks"
+        );
+
+        harness.state_mut().enabled = true;
+        harness.run();
+        harness.get_by_label("Apply").click();
+        harness.run();
+        assert_eq!(
+            harness.state().clicks,
+            1,
+            "enabled Craft button must fire clicks"
+        );
+    }
 
     #[test]
     fn fixed_policy_scales_with_font_size() {
@@ -678,18 +754,18 @@ mod tests {
         };
 
         let at_base = policy.scaled_size(14.0);
-        assert!((at_base[0] - 400.0).abs() < 1e-3, "got {at_base:?}");
-        assert!((at_base[1] - 200.0).abs() < 1e-3, "got {at_base:?}");
+        assert!((at_base[0] - 400.0).abs() < 1.0e-3_f32, "got {at_base:?}");
+        assert!((at_base[1] - 200.0).abs() < 1.0e-3_f32, "got {at_base:?}");
 
         let at_24 = policy.scaled_size(24.0);
         let expected_w = 400.0 * (24.0 / 14.0);
         let expected_h = 200.0 * (24.0 / 14.0);
         assert!(
-            (at_24[0] - expected_w).abs() < 1e-3,
+            (at_24[0] - expected_w).abs() < 1.0e-3_f32,
             "expected {expected_w}, got {at_24:?}"
         );
         assert!(
-            (at_24[1] - expected_h).abs() < 1e-3,
+            (at_24[1] - expected_h).abs() < 1.0e-3_f32,
             "expected {expected_h}, got {at_24:?}"
         );
 
@@ -703,36 +779,37 @@ mod tests {
     #[test]
     fn footer_bar_unwraps_when_right_content_widens() {
         struct State {
-            wide_labels: bool,
-            container: egui::Rect,
             cancel_btn: egui::Rect,
             confirm_btn: egui::Rect,
+            container: egui::Rect,
+            wide_labels: bool,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(480.0, 140.0))
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, state: &mut State| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        state.container = ui.available_rect_before_wrap();
+                    egui::CentralPanel::default().show(ui, |panel_ui| {
+                        state.container = panel_ui.available_rect_before_wrap();
                         let (cancel_lbl, confirm_lbl) = if state.wide_labels {
                             ("Cancel Changes", "Confirm Action")
                         } else {
                             ("No", "OK")
                         };
                         render_footer_bar(
-                            ui,
+                            panel_ui,
                             |_| {},
-                            |ui| {
+                            |footer_ui| {
                                 state.cancel_btn = Button::new(cancel_lbl)
                                     .variant(Variant::SECONDARY)
-                                    .show(ui)
+                                    .show(footer_ui)
                                     .response
                                     .rect;
                                 state.confirm_btn = Button::new(confirm_lbl)
                                     .variant(Variant::PRIMARY)
-                                    .show(ui)
+                                    .show(footer_ui)
                                     .response
                                     .rect;
                             },
@@ -740,10 +817,10 @@ mod tests {
                     });
                 },
                 State {
-                    wide_labels: false,
-                    container: egui::Rect::NOTHING,
                     cancel_btn: egui::Rect::NOTHING,
                     confirm_btn: egui::Rect::NOTHING,
+                    container: egui::Rect::NOTHING,
+                    wide_labels: false,
                 },
             );
 
@@ -754,55 +831,56 @@ mod tests {
         harness.state_mut().wide_labels = true;
         harness.run();
 
-        let s = harness.state();
+        let state = harness.state();
         assert!(
-            (s.cancel_btn.center().y - s.confirm_btn.center().y).abs() < 2.0,
+            (state.cancel_btn.center().y - state.confirm_btn.center().y).abs() < 2.0,
             "widened right-side footer buttons remained wrapped across rows: cancel={:?}, confirm={:?}",
-            s.cancel_btn,
-            s.confirm_btn
+            state.cancel_btn,
+            state.confirm_btn
         );
         assert!(
-            s.cancel_btn.min.x >= s.container.min.x - 1.0
-                && s.confirm_btn.max.x <= s.container.max.x + 1.0,
+            state.cancel_btn.min.x >= state.container.min.x - 1.0
+                && state.confirm_btn.max.x <= state.container.max.x + 1.0,
             "widened buttons overflowed container {:?}",
-            s.container
+            state.container
         );
     }
 
     #[test]
     fn footer_bar_wraps_without_clipping_on_narrow_width() {
         struct Bounds {
+            apply_btn: egui::Rect,
+            cancel_btn: egui::Rect,
             container: egui::Rect,
             left_btn: egui::Rect,
-            cancel_btn: egui::Rect,
-            apply_btn: egui::Rect,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(220.0, 140.0))
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, bounds: &mut Bounds| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        bounds.container = ui.available_rect_before_wrap();
+                    egui::CentralPanel::default().show(ui, |panel_ui| {
+                        bounds.container = panel_ui.available_rect_before_wrap();
                         render_footer_bar(
-                            ui,
-                            |ui| {
+                            panel_ui,
+                            |left_ui| {
                                 bounds.left_btn = Button::new("Reset Defaults")
                                     .variant(Variant::SECONDARY)
-                                    .show(ui)
+                                    .show(left_ui)
                                     .response
                                     .rect;
                             },
-                            |ui| {
+                            |right_ui| {
                                 bounds.cancel_btn = Button::new("Cancel")
                                     .variant(Variant::SECONDARY)
-                                    .show(ui)
+                                    .show(right_ui)
                                     .response
                                     .rect;
                                 bounds.apply_btn = Button::new("Apply")
                                     .variant(Variant::PRIMARY)
-                                    .show(ui)
+                                    .show(right_ui)
                                     .response
                                     .rect;
                             },
@@ -810,47 +888,49 @@ mod tests {
                     });
                 },
                 Bounds {
+                    apply_btn: egui::Rect::NOTHING,
+                    cancel_btn: egui::Rect::NOTHING,
                     container: egui::Rect::NOTHING,
                     left_btn: egui::Rect::NOTHING,
-                    cancel_btn: egui::Rect::NOTHING,
-                    apply_btn: egui::Rect::NOTHING,
                 },
             );
 
         harness.run();
-        let b = harness.state();
+        let bounds = harness.state();
         for (name, rect) in [
-            ("left", b.left_btn),
-            ("cancel", b.cancel_btn),
-            ("apply", b.apply_btn),
+            ("left", bounds.left_btn),
+            ("cancel", bounds.cancel_btn),
+            ("apply", bounds.apply_btn),
         ] {
             assert!(
                 rect.width() > 0.0 && rect.height() > 0.0,
                 "{name} button has empty rect: {rect:?}"
             );
             assert!(
-                rect.min.x >= b.container.min.x - 1.0 && rect.max.x <= b.container.max.x + 1.0,
+                rect.min.x >= bounds.container.min.x - 1.0
+                    && rect.max.x <= bounds.container.max.x + 1.0,
                 "{name} button {rect:?} overflowed container horizontal bounds {:?}",
-                b.container
+                bounds.container
             );
         }
         assert!(
-            !b.left_btn.intersects(b.cancel_btn),
+            !bounds.left_btn.intersects(bounds.cancel_btn),
             "left button {:?} must not intersect cancel button {:?}",
-            b.left_btn,
-            b.cancel_btn
+            bounds.left_btn,
+            bounds.cancel_btn
         );
         assert!(
-            !b.left_btn.intersects(b.apply_btn),
+            !bounds.left_btn.intersects(bounds.apply_btn),
             "left button {:?} must not intersect apply button {:?}",
-            b.left_btn,
-            b.apply_btn
+            bounds.left_btn,
+            bounds.apply_btn
         );
     }
 
     #[test]
     fn modal_shell_backdrop_click_keeps_modal_buttons_clickable() {
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -858,8 +938,8 @@ mod tests {
                     let res = ModalShell::new("test_backdrop_modal", "Backdrop Guard")
                         .primary_label("Confirm")
                         .cancel_label(Some("Cancel"))
-                        .show(ui, |ui| {
-                            ui.label("Click outside then confirm.");
+                        .show(ui, |body_ui| {
+                            body_ui.label("Click outside then confirm.");
                         });
                     if res != ModalOutcome::None {
                         *outcome = res;
@@ -901,7 +981,8 @@ mod tests {
 
     #[test]
     fn modal_shell_destructive_ignores_enter() {
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -910,8 +991,8 @@ mod tests {
                         .destructive(true)
                         .primary_label("Delete")
                         .cancel_label(Some("Cancel"))
-                        .show(ui, |ui| {
-                            ui.label("This cannot be undone.");
+                        .show(ui, |body_ui| {
+                            body_ui.label("This cannot be undone.");
                         });
                     if res != ModalOutcome::None {
                         *outcome = res;
@@ -942,7 +1023,8 @@ mod tests {
 
     #[test]
     fn modal_shell_escape_cancels_and_enter_confirms_non_destructive() {
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -950,8 +1032,8 @@ mod tests {
                     let res = ModalShell::new("test_modal", "Confirm Action")
                         .primary_label("Apply")
                         .cancel_label(Some("Cancel"))
-                        .show(ui, |ui| {
-                            ui.label("Proceed with action?");
+                        .show(ui, |body_ui| {
+                            body_ui.label("Proceed with action?");
                         });
                     if res != ModalOutcome::None {
                         *outcome = res;
@@ -974,14 +1056,32 @@ mod tests {
     }
 
     #[test]
+    fn status_messages_render_all_levels() {
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
+            .with_size(egui::vec2(320.0, 120.0))
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                render_status_strip(ui, StatusMessage::info("Ready"));
+                render_status_strip(ui, StatusMessage::warning("Caution"));
+                render_status_strip(ui, StatusMessage::error("Failed"));
+            });
+        harness.run();
+        assert!(harness.query_by_label("Ready").is_some());
+        assert!(harness.query_by_label("Caution").is_some());
+        assert!(harness.query_by_label("Failed").is_some());
+    }
+
+    #[test]
     fn viewport_shell_escape_respects_modal_open_and_dirty() {
         struct State {
-            modal_open: bool,
             dirty: bool,
+            modal_open: bool,
             outcome: ViewportOutcome,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -997,12 +1097,16 @@ mod tests {
                     .dirty(state.dirty)
                     .show(
                         ui,
-                        |ui| {
-                            ui.label("Body");
+                        |body_ui| {
+                            body_ui.label("Body");
                         },
                         |_| {},
-                        |ui| {
-                            drop(Button::new("Close").variant(Variant::SECONDARY).show(ui));
+                        |footer_ui| {
+                            drop(
+                                Button::new("Close")
+                                    .variant(Variant::SECONDARY)
+                                    .show(footer_ui),
+                            );
                         },
                     );
                     if res.close_requested {
@@ -1010,8 +1114,8 @@ mod tests {
                     }
                 },
                 State {
-                    modal_open: true,
                     dirty: false,
+                    modal_open: true,
                     outcome: ViewportOutcome::default(),
                 },
             );
@@ -1045,11 +1149,12 @@ mod tests {
     #[test]
     fn viewport_shell_escape_yields_to_inner_body_consumer() {
         struct State {
-            popup_open: bool,
             close_requested: bool,
+            popup_open: bool,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(640.0, 480.0))
             .with_accessibility_check(false)
             .build_ui_state(
@@ -1064,15 +1169,19 @@ mod tests {
                     )
                     .show(
                         ui,
-                        |ui| {
-                            ui.label("Body");
-                            if state.popup_open && consume_escape(ui.ctx()) {
+                        |body_ui| {
+                            body_ui.label("Body");
+                            if state.popup_open && consume_escape(body_ui.ctx()) {
                                 state.popup_open = false;
                             }
                         },
                         |_| {},
-                        |ui| {
-                            drop(Button::new("Close").variant(Variant::SECONDARY).show(ui));
+                        |footer_ui| {
+                            drop(
+                                Button::new("Close")
+                                    .variant(Variant::SECONDARY)
+                                    .show(footer_ui),
+                            );
                         },
                     );
                     if res.close_requested {
@@ -1080,8 +1189,8 @@ mod tests {
                     }
                 },
                 State {
-                    popup_open: true,
                     close_requested: false,
+                    popup_open: true,
                 },
             );
 
@@ -1105,76 +1214,6 @@ mod tests {
         assert!(
             harness.state().close_requested,
             "viewport should close on Escape once inner body no longer consumes it"
-        );
-    }
-
-    #[test]
-    fn disabled_craft_button_ignores_clicks() {
-        struct State {
-            enabled: bool,
-            clicks: usize,
-        }
-
-        let mut harness = Harness::builder()
-            .with_context_setup(crate::install_craft_runtime)
-            .with_size(egui::vec2(320.0, 120.0))
-            .with_accessibility_check(false)
-            .build_ui_state(
-                |ui, state: &mut State| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        if Button::new("Apply")
-                            .variant(Variant::PRIMARY)
-                            .enabled(state.enabled)
-                            .show(ui)
-                            .clicked()
-                        {
-                            state.clicks += 1;
-                        }
-                    });
-                },
-                State {
-                    enabled: false,
-                    clicks: 0,
-                },
-            );
-
-        harness.run();
-        assert!(
-            harness
-                .get_by_label("Apply")
-                .accesskit_node()
-                .is_disabled(),
-            "disabled Craft button must report disabled in AccessKit"
-        );
-        let center = harness.get_by_label("Apply").rect().center();
-        harness.event(egui::Event::PointerMoved(center));
-        harness.event(egui::Event::PointerButton {
-            pos: center,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.event(egui::Event::PointerButton {
-            pos: center,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.run();
-        assert_eq!(
-            harness.state().clicks,
-            0,
-            "disabled Craft button must ignore pointer clicks"
-        );
-
-        harness.state_mut().enabled = true;
-        harness.run();
-        harness.get_by_label("Apply").click();
-        harness.run();
-        assert_eq!(
-            harness.state().clicks,
-            1,
-            "enabled Craft button must fire clicks"
         );
     }
 }

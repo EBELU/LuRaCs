@@ -352,14 +352,12 @@ impl SpectrumScreen {
     pub fn set_feature_line(&mut self, name: &str, enabled: bool, value: f64, color: Color32) {
         if enabled {
             let line = FeatureLine { color, value };
-            self.feature_lines.insert(name.to_owned(), line.clone());
+            self.feature_lines.insert(name.to_owned(), line);
 
-            self.combined
-                .feature_lines
-                .insert(name.to_owned(), line.clone());
+            self.combined.feature_lines.insert(name.to_owned(), line);
             for tab_name in &self.tab_order {
                 if let Some(state) = self.tabs.get_mut(tab_name) {
-                    state.feature_lines.insert(name.to_owned(), line.clone());
+                    state.feature_lines.insert(name.to_owned(), line);
                 }
             }
         } else {

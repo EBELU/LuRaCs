@@ -1,5 +1,31 @@
 //! Dockable workspace presets and atomic `layouts.json` persistence.
 
+mod arc_workspace {
+    use std::sync::Arc;
+
+    use craft_behavior::dock::Workspace;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn deserialize<'de, T, D>(deserializer: D) -> Result<Arc<Workspace<T>>, D::Error>
+    where
+        T: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Workspace::<T>::deserialize(deserializer).map(Arc::new)
+    }
+
+    pub(super) fn serialize<T, S>(
+        value: &Arc<Workspace<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        T: Serialize,
+        S: Serializer,
+    {
+        value.as_ref().serialize(serializer)
+    }
+}
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,489 +51,87 @@ const BUILT_IN_IDS: [&str; 6] = [
 /// Current on-disk schema version for `layouts.json` (v3 = `craft-behavior` / `craft-ui-panels` [`Workspace`]).
 pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
-mod arc_workspace {
-    use std::sync::Arc;
-
-    use craft_behavior::dock::Workspace;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<T, S>(value: &Arc<Workspace<T>>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        T: Serialize,
-        S: Serializer,
-    {
-        value.as_ref().serialize(serializer)
-    }
-
-    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<Arc<Workspace<T>>, D::Error>
-    where
-        T: Deserialize<'de>,
-        D: Deserializer<'de>,
-    {
-        Workspace::<T>::deserialize(deserializer).map(Arc::new)
-    }
-}
-
 const DEFAULT_PRESET_ID: &str = "default";
 
 /// Manages built-in and user-saved [`WorkspacePreset`]s backed by `layouts.json`.
 #[derive(Debug, Clone)]
 pub struct LayoutStore {
-    schema_version: u32,
     active_preset_id: String,
+    fallback: WorkspacePreset,
     presets: Vec<WorkspacePreset>,
+    schema_version: u32,
 }
 
-/// All 20 dockable panels in the `LuRaCs` workbench.
+/// All 22 dockable panels in the `LuRaCs` workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PanelId {
-    /// Primary 1D gamma-spectrum plot and ROI editor.
-    Spectrum,
-    /// Time-series 2D spectrogram waterfall screen.
-    Spectrogram,
+    /// Energy calibration fitting tool panel.
+    Calibration,
+    /// Interactive command console panel.
+    Console,
+    /// Saved spectra, spectrograms, ROIs, and instrument library browser.
+    DataLibrary,
+    /// Spectrum deconvolution solver panel.
+    Deconvolution,
+    /// Connected detectors telemetry and control panel.
+    Detectors,
+    /// Detector efficiency curve calibration tool panel.
+    Efficiency,
+    /// Contextual properties and quick-actions inspector panel.
+    Inspector,
+    /// Nuclide emission-line matching and isotope identification tab.
+    Isotopics,
     /// Geospatial GPS track and dose-rate map screen.
     Map,
     /// Guided timed-measurement screen (sole panel in SI Mode).
     Measure,
-    /// Nuclide emission-line matching and isotope identification tab.
-    Isotopics,
-    /// First/second derivative spectrum plot tab.
-    SpectrumDerivatives,
-    /// Spectrum regions-of-interest table and fitting controls.
-    SpectrumRois,
-    /// Spectrogram regions-of-interest and calculated ratio table.
-    SpectrogramRois,
-    /// Active spectrum metadata and acquisition summary.
-    SpectrumInfo,
-    /// Saved spectra, spectrograms, ROIs, and instrument library browser.
-    DataLibrary,
-    /// Energy calibration fitting tool panel.
-    Calibration,
-    /// Energy resolution (FWHM) calibration tool panel.
-    Resolution,
-    /// Detector efficiency curve calibration tool panel.
-    Efficiency,
-    /// Spectrum deconvolution solver panel.
-    Deconvolution,
     /// Peak-feature (backscatter, escape, sum-peak) analysis panel.
     PeakFeatures,
-    /// SNIP / Adaptive SNIP continuum baseline estimation tool panel.
-    Snip,
-    /// Spectrum metadata, calibration, background, and instrument editor panel.
-    SpectrumEdit,
     /// Real-time CPS and dose-rate strip-chart panel.
     RealTimeValues,
-    /// Connected detectors telemetry and control panel.
-    Detectors,
-    /// Interactive command console panel.
-    Console,
+    /// Energy resolution (FWHM) calibration tool panel.
+    Resolution,
+    /// SNIP / Adaptive SNIP continuum baseline estimation tool panel.
+    Snip,
+    /// Time-series 2D spectrogram waterfall screen.
+    Spectrogram,
+    /// Spectrogram regions-of-interest and calculated ratio table.
+    SpectrogramRois,
+    /// Primary 1D gamma-spectrum plot and ROI editor.
+    Spectrum,
+    /// First/second derivative spectrum plot tab.
+    SpectrumDerivatives,
+    /// Spectrum metadata, calibration, background, and instrument editor panel.
+    SpectrumEdit,
+    /// Active spectrum metadata and acquisition summary.
+    SpectrumInfo,
+    /// Spectrum regions-of-interest table and fitting controls.
+    SpectrumRois,
     /// Filterable application log viewer panel.
     SystemLog,
-    /// Contextual properties and quick-actions inspector panel.
-    Inspector,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PersistedLayouts {
-    schema_version: u32,
     active_preset_id: String,
     presets: Vec<WorkspacePreset>,
+    schema_version: u32,
 }
 
 /// A named dock layout preset persisted in `layouts.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspacePreset {
-    /// Stable slug identifier (`"analysis"`, `"si_mode"`, or generated user slug).
-    pub id: String,
-    /// Human-readable preset name shown in the workspace switcher.
-    pub name: String,
-    /// `true` for the 5 factory presets (cannot be deleted or renamed, only reset).
+    /// `true` for the 6 factory presets (cannot be deleted or renamed, only reset).
     pub built_in: bool,
-    /// `true` when docking mutations are locked (SI Mode).
-    pub locked: bool,
     /// Serialized `craft-behavior` dock workspace of [`PanelId`] tabs.
     #[serde(with = "arc_workspace")]
     pub dock_state: Arc<Workspace<PanelId>>,
-}
-
-/// Returns all open panels currently placed in `workspace` (docked tree plus floating windows).
-#[must_use]
-pub fn workspace_panels(workspace: &Workspace<PanelId>) -> Vec<PanelId> {
-    workspace.layout().panels().into_iter().copied().collect()
-}
-
-/// Returns `true` if `panel` is open anywhere in `workspace`.
-#[must_use]
-pub fn workspace_is_panel_open(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
-    workspace.layout().contains(&panel)
-}
-
-fn node_is_panel_active(node: &Node<PanelId>, panel: PanelId) -> bool {
-    match node {
-        Node::Tabs { panels, active, .. } => panels.get(*active) == Some(&panel),
-        Node::Split { first, second, .. } => {
-            node_is_panel_active(first, panel) || node_is_panel_active(second, panel)
-        }
-        Node::Stack { entries, .. } => entries.iter().any(|e| e.open && e.panel == panel),
-        Node::Dock { columns, .. } => columns.iter().any(|col| {
-            col.groups
-                .iter()
-                .any(|g| g.panels.get(g.active) == Some(&panel))
-        }),
-        _ => false,
-    }
-}
-
-/// Returns `true` if `panel` is currently the active tab of its group in `workspace`.
-#[must_use]
-pub fn workspace_is_panel_active(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
-    let layout = workspace.layout();
-    if layout
-        .root
-        .as_ref()
-        .is_some_and(|root| node_is_panel_active(root, panel))
-    {
-        return true;
-    }
-    layout.floating.iter().any(|win| {
-        win.column
-            .groups
-            .iter()
-            .any(|g| g.panels.get(g.active) == Some(&panel))
-    })
-}
-
-fn node_group_anchor_with_any(node: &Node<PanelId>, candidates: &[PanelId]) -> Option<PanelId> {
-    match node {
-        Node::Tabs { panels, .. } => {
-            if panels.iter().any(|p| candidates.contains(p)) {
-                panels.first().copied()
-            } else {
-                None
-            }
-        }
-        Node::Split { first, second, .. } => node_group_anchor_with_any(first, candidates)
-            .or_else(|| node_group_anchor_with_any(second, candidates)),
-        Node::Stack { entries, .. } => entries
-            .iter()
-            .find(|e| candidates.contains(&e.panel))
-            .map(|e| e.panel),
-        Node::Dock { columns, .. } => columns.iter().find_map(|col| {
-            col.groups.iter().find_map(|g| {
-                if g.panels.iter().any(|p| candidates.contains(p)) {
-                    g.panels.first().copied()
-                } else {
-                    None
-                }
-            })
-        }),
-        _ => None,
-    }
-}
-
-/// Returns the group anchor panel of the first tab group in `workspace` containing any candidate.
-#[must_use]
-pub fn workspace_find_anchor(
-    workspace: &Workspace<PanelId>,
-    candidates: &[PanelId],
-) -> Option<PanelId> {
-    let layout = workspace.layout();
-    if let Some(root) = layout.root.as_ref()
-        && let Some(anchor) = node_group_anchor_with_any(root, candidates)
-    {
-        return Some(anchor);
-    }
-    layout.floating.iter().find_map(|win| {
-        win.column.groups.iter().find_map(|g| {
-            if g.panels.iter().any(|p| candidates.contains(p)) {
-                g.panels.first().copied()
-            } else {
-                None
-            }
-        })
-    })
-}
-
-/// Focuses `panel` if already open, or opens it beside `preferred_anchor` (or the first active panel).
-pub fn workspace_focus_or_open(
-    workspace: &mut Arc<Workspace<PanelId>>,
-    panel: PanelId,
-    preferred_anchor: Option<PanelId>,
-) -> bool {
-    if workspace.layout().contains(&panel) {
-        return Arc::make_mut(workspace)
-            .apply(Action::reveal(panel), false, |_| Permissions::ALL)
-            .is_ok();
-    }
-    let anchor = preferred_anchor
-        .filter(|a| workspace.layout().contains(a))
-        .or_else(|| {
-            workspace
-                .layout()
-                .root
-                .as_ref()
-                .and_then(craft_behavior::dock::first_active)
-                .copied()
-        });
-    Arc::make_mut(workspace)
-        .apply(Action::open(panel, anchor), false, |_| Permissions::ALL)
-        .is_ok()
-}
-
-/// Removes `panel` from `workspace`, returning `true` if it was present and closed.
-pub fn workspace_remove_panel(workspace: &mut Arc<Workspace<PanelId>>, panel: PanelId) -> bool {
-    if !workspace.layout().contains(&panel) {
-        return false;
-    }
-    Arc::make_mut(workspace)
-        .apply(Action::close(panel), false, |_| Permissions::ALL)
-        .is_ok()
-}
-
-/// Upgrades a legacy v3 root `Axis::X` split whose right child is a bare single-tab
-/// `Node::Tabs { panels: [PanelId::Inspector], .. }` into a collapsible `DockEdge::End`
-/// [`Node::Dock`] column so existing `layouts.json` files gain the collapse chevron.
-fn upgrade_inspector_leaf_to_dock_column(workspace: &mut Arc<Workspace<PanelId>>) -> bool {
-    let layout = workspace.layout();
-    let Some(Node::Split {
-        axis: Axis::X,
-        first,
-        second,
-        ..
-    }) = layout.root.as_ref()
-    else {
-        return false;
-    };
-    let Node::Tabs { panels, .. } = second.as_ref() else {
-        return false;
-    };
-    if panels.as_slice() != [PanelId::Inspector] {
-        return false;
-    }
-    let inspector_dock = Node::dock(
-        DockEdge::End,
-        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
-    );
-    let new_root = Node::split(
-        Axis::X,
-        SplitSize::FixedSecond(320.0),
-        first.as_ref().clone(),
-        inspector_dock,
-    );
-    let upgraded = Workspace::new(Layout::new(Some(new_root), layout.floating.clone()));
-    if upgraded.validate().is_err() {
-        return false;
-    }
-    *workspace = Arc::new(upgraded);
-    true
-}
-
-fn build_default_preset() -> WorkspacePreset {
-    let left_col = Node::split(
-        Axis::Y,
-        SplitSize::Ratio(0.62),
-        Node::tabs(
-            vec![
-                PanelId::Spectrum,
-                PanelId::Spectrogram,
-                PanelId::Map,
-                PanelId::Measure,
-            ],
-            0,
-        ),
-        Node::tabs(
-            vec![
-                PanelId::SpectrumInfo,
-                PanelId::SpectrumRois,
-                PanelId::SpectrogramRois,
-                PanelId::Isotopics,
-                PanelId::Console,
-                PanelId::SystemLog,
-            ],
-            0,
-        ),
-    );
-    let inspector_dock = Node::dock(
-        DockEdge::End,
-        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
-    );
-    let root = Node::split(Axis::X, SplitSize::FixedSecond(320.0), left_col, inspector_dock);
-    WorkspacePreset {
-        id: "default".to_owned(),
-        name: "Default".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
-    }
-}
-
-fn build_analysis_preset() -> WorkspacePreset {
-    let left_col = Node::split(
-        Axis::Y,
-        SplitSize::Ratio(0.62),
-        Node::tabs(vec![PanelId::Spectrum], 0),
-        Node::tabs(
-            vec![
-                PanelId::SpectrumRois,
-                PanelId::SpectrumInfo,
-                PanelId::Isotopics,
-                PanelId::Console,
-                PanelId::SystemLog,
-            ],
-            0,
-        ),
-    );
-    let inspector_dock = Node::dock(
-        DockEdge::End,
-        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
-    );
-    let root = Node::split(Axis::X, SplitSize::FixedSecond(320.0), left_col, inspector_dock);
-    WorkspacePreset {
-        id: "analysis".to_owned(),
-        name: "Analysis".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
-    }
-}
-
-fn build_calibration_preset() -> WorkspacePreset {
-    let left_col = Node::split(
-        Axis::Y,
-        SplitSize::Ratio(0.65),
-        Node::tabs(vec![PanelId::Spectrum], 0),
-        Node::tabs(
-            vec![
-                PanelId::DataLibrary,
-                PanelId::SpectrumInfo,
-                PanelId::SpectrumRois,
-            ],
-            0,
-        ),
-    );
-    let right_col = Node::tabs(
-        vec![
-            PanelId::Calibration,
-            PanelId::Resolution,
-            PanelId::Efficiency,
-            PanelId::Deconvolution,
-            PanelId::PeakFeatures,
-            PanelId::Snip,
-        ],
-        0,
-    );
-    let root = Node::split(Axis::X, SplitSize::Ratio(0.55), left_col, right_col);
-    WorkspacePreset {
-        id: "calibration".to_owned(),
-        name: "Calibration & QA".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
-    }
-}
-
-fn build_measure_preset() -> WorkspacePreset {
-    let root = Node::split(
-        Axis::Y,
-        SplitSize::Ratio(0.72),
-        Node::tabs(vec![PanelId::Measure], 0),
-        Node::tabs(
-            vec![
-                PanelId::Detectors,
-                PanelId::RealTimeValues,
-                PanelId::SpectrumInfo,
-            ],
-            0,
-        ),
-    );
-    WorkspacePreset {
-        id: "measure".to_owned(),
-        name: "Measure".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
-    }
-}
-
-fn build_si_mode_preset() -> WorkspacePreset {
-    let root = Node::tabs(vec![PanelId::Measure], 0);
-    WorkspacePreset {
-        id: "si_mode".to_owned(),
-        name: "SI Mode".to_owned(),
-        built_in: true,
-        locked: true,
-        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
-    }
-}
-
-fn build_survey_preset() -> WorkspacePreset {
-    let top_row = Node::split(
-        Axis::X,
-        SplitSize::Ratio(0.52),
-        Node::tabs(vec![PanelId::Map], 0),
-        Node::tabs(vec![PanelId::Spectrogram], 0),
-    );
-    let root = Node::split(
-        Axis::Y,
-        SplitSize::Ratio(0.64),
-        top_row,
-        Node::tabs(
-            vec![
-                PanelId::SpectrogramRois,
-                PanelId::RealTimeValues,
-                PanelId::Detectors,
-                PanelId::SystemLog,
-            ],
-            0,
-        ),
-    );
-    WorkspacePreset {
-        id: "survey".to_owned(),
-        name: "Survey".to_owned(),
-        built_in: true,
-        locked: false,
-        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
-    }
-}
-
-/// Returns `true` if any preset in `presets` (built-in or user) already has `name`
-/// (trimmed, case-insensitive), optionally ignoring the preset with `exclude_id`.
-#[must_use]
-pub fn preset_name_exists_case_insensitive(
-    presets: &[WorkspacePreset],
-    name: &str,
-    exclude_id: Option<&str>,
-) -> bool {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    presets.iter().any(|preset| {
-        exclude_id.is_none_or(|excluded| preset.id != excluded)
-            && preset.name.trim().eq_ignore_ascii_case(trimmed)
-    })
-}
-
-fn slugify(input: &str) -> String {
-    let mut out = String::new();
-    let mut prev_dash = false;
-    for ch in input.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !out.is_empty() {
-            out.push('-');
-            prev_dash = true;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if out.is_empty() {
-        "custom".to_owned()
-    } else {
-        out
-    }
+    /// Stable slug identifier (`"analysis"`, `"si_mode"`, or generated user slug).
+    pub id: String,
+    /// `true` when docking mutations are locked (SI Mode).
+    pub locked: bool,
+    /// Human-readable preset name shown in the workspace switcher.
+    pub name: String,
 }
 
 impl LayoutStore {
@@ -515,7 +139,7 @@ impl LayoutStore {
     #[must_use]
     pub fn active_preset(&self) -> &WorkspacePreset {
         let idx = self.active_preset_index();
-        &self.presets[idx]
+        self.presets.get(idx).unwrap_or(&self.fallback)
     }
 
     /// Returns the active preset ID.
@@ -534,7 +158,7 @@ impl LayoutStore {
     /// Returns a mutable reference to the currently active preset.
     pub fn active_preset_mut(&mut self) -> &mut WorkspacePreset {
         let idx = self.active_preset_index();
-        &mut self.presets[idx]
+        self.presets.get_mut(idx).unwrap_or(&mut self.fallback)
     }
 
     /// Builds the 6 factory built-in presets.
@@ -584,48 +208,15 @@ impl LayoutStore {
     /// corrupt, or schema-mismatched files without modifying `path`.
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
-        if !path.exists() {
+        let Some(persisted) = read_persisted_layouts(path) else {
             return Self::default();
-        }
-
-        let contents = match std::fs::read_to_string(path) {
-            Ok(contents) => contents,
-            Err(err) => {
-                tracing::warn!(
-                    path = %path.display(),
-                    %err,
-                    "Failed to read layouts.json; falling back to built-in defaults"
-                );
-                return Self::default();
-            }
         };
-
-        let persisted: PersistedLayouts = match serde_json::from_str(&contents) {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                tracing::warn!(
-                    path = %path.display(),
-                    %err,
-                    "Failed to parse layouts.json; falling back to built-in defaults"
-                );
-                return Self::default();
-            }
-        };
-
-        if persisted.schema_version != CURRENT_SCHEMA_VERSION {
-            tracing::warn!(
-                path = %path.display(),
-                found = persisted.schema_version,
-                expected = CURRENT_SCHEMA_VERSION,
-                "Unsupported layouts.json schema_version; falling back to built-in defaults"
-            );
-            return Self::default();
-        }
 
         let mut store = Self {
-            schema_version: CURRENT_SCHEMA_VERSION,
             active_preset_id: persisted.active_preset_id,
+            fallback: build_default_preset(),
             presets: persisted.presets,
+            schema_version: CURRENT_SCHEMA_VERSION,
         };
         store.normalize_loaded(path);
         store
@@ -649,9 +240,10 @@ impl LayoutStore {
             ));
         }
         let mut store = Self {
-            schema_version: CURRENT_SCHEMA_VERSION,
             active_preset_id: persisted.active_preset_id,
+            fallback: build_default_preset(),
             presets: persisted.presets,
+            schema_version: CURRENT_SCHEMA_VERSION,
         };
         store.normalize_loaded(path);
         Ok(store)
@@ -666,38 +258,11 @@ impl LayoutStore {
 
     fn normalize_loaded(&mut self, path: &Path) {
         // INVARIANT: Deduplicate preset IDs, enforce that `si_mode` is always
-        // locked with its factory `Measure`-only tree, ensure all 5 built-ins
-        // exist, and fall back to `"analysis"` if `active_preset_id` is missing.
+        // locked with its factory `Measure`-only tree, ensure all 6 built-ins
+        // exist, and fall back to `"default"` if `active_preset_id` is missing.
         let mut seen = HashSet::new();
         self.presets.retain(|preset| seen.insert(preset.id.clone()));
-
-        let factories = Self::built_in_presets();
-        for factory in factories {
-            if let Some(existing) = self
-                .presets
-                .iter_mut()
-                .find(|preset| preset.id == factory.id)
-            {
-                existing.built_in = true;
-                if factory.id == "si_mode" {
-                    existing.locked = true;
-                    existing.dock_state = factory.dock_state;
-                } else {
-                    existing.locked = false;
-                    if existing.dock_state.validate().is_err() {
-                        existing.dock_state = factory.dock_state;
-                    } else if upgrade_inspector_leaf_to_dock_column(&mut existing.dock_state) {
-                        tracing::info!(
-                            path = %path.display(),
-                            preset = %existing.id,
-                            "Upgraded right-hand Inspector tab leaf to collapsible dock column"
-                        );
-                    }
-                }
-            } else {
-                self.presets.push(factory);
-            }
-        }
+        self.reconcile_built_ins(path);
 
         for preset in &mut self.presets {
             if !BUILT_IN_IDS.contains(&preset.id.as_str()) {
@@ -716,9 +281,9 @@ impl LayoutStore {
             tracing::warn!(
                 path = %path.display(),
                 active_preset_id = %self.active_preset_id,
-                "Active preset ID missing from layouts.json; falling back to analysis"
+                "Active preset ID missing from layouts.json; falling back to default"
             );
-            self.active_preset_id = DEFAULT_PRESET_ID.to_owned();
+            DEFAULT_PRESET_ID.clone_into(&mut self.active_preset_id);
         }
     }
 
@@ -732,6 +297,35 @@ impl LayoutStore {
     #[must_use]
     pub fn presets(&self) -> &[WorkspacePreset] {
         &self.presets
+    }
+
+    fn reconcile_built_ins(&mut self, path: &Path) {
+        for factory in Self::built_in_presets() {
+            let Some(existing) = self
+                .presets
+                .iter_mut()
+                .find(|preset| preset.id == factory.id)
+            else {
+                self.presets.push(factory);
+                continue;
+            };
+            existing.built_in = true;
+            if factory.id == "si_mode" {
+                existing.locked = true;
+                existing.dock_state = factory.dock_state;
+            } else {
+                existing.locked = false;
+                if existing.dock_state.validate().is_err() {
+                    existing.dock_state = factory.dock_state;
+                } else if upgrade_inspector_leaf_to_dock_column(&mut existing.dock_state) {
+                    tracing::info!(
+                        path = %path.display(),
+                        preset = %existing.id,
+                        "Upgraded right-hand Inspector tab leaf to collapsible dock column"
+                    );
+                }
+            }
+        }
     }
 
     /// Renames a user-created preset. Returns `false` for built-ins, missing IDs, empty names,
@@ -749,11 +343,11 @@ impl LayoutStore {
         else {
             return false;
         };
-        preset.name = trimmed.to_owned();
+        trimmed.clone_into(&mut preset.name);
         true
     }
 
-    /// Restores all 5 built-in presets to their factory layouts while keeping user presets.
+    /// Restores all 6 built-in presets to their factory layouts while keeping user presets.
     pub fn reset_all_built_ins(&mut self) {
         let user_presets: Vec<WorkspacePreset> = self
             .presets
@@ -767,7 +361,7 @@ impl LayoutStore {
             .iter()
             .any(|preset| preset.id == self.active_preset_id)
         {
-            self.active_preset_id = DEFAULT_PRESET_ID.to_owned();
+            DEFAULT_PRESET_ID.clone_into(&mut self.active_preset_id);
         }
     }
 
@@ -795,9 +389,9 @@ impl LayoutStore {
     /// file write to `path` fails.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let payload = PersistedLayouts {
-            schema_version: self.schema_version,
             active_preset_id: self.active_preset_id.clone(),
             presets: self.presets.clone(),
+            schema_version: self.schema_version,
         };
         let json = serde_json::to_string_pretty(&payload).map_err(std::io::Error::other)?;
         atomic_write(path, json.as_bytes())
@@ -815,20 +409,20 @@ impl LayoutStore {
         let id = self.unique_user_id(&display_name);
         let dock_state = Arc::new(self.active_preset().dock_state.as_ref().clone());
         self.presets.push(WorkspacePreset {
-            id: id.clone(),
-            name: display_name,
             built_in: false,
-            locked: false,
             dock_state,
+            id: id.clone(),
+            locked: false,
+            name: display_name,
         });
-        self.active_preset_id = id.clone();
+        self.active_preset_id.clone_from(&id);
         id
     }
 
     /// Switches the active preset to `id`, returning `false` if `id` does not exist.
     pub fn select_preset(&mut self, id: &str) -> bool {
         if self.presets.iter().any(|preset| preset.id == id) {
-            self.active_preset_id = id.to_owned();
+            id.clone_into(&mut self.active_preset_id);
             true
         } else {
             false
@@ -838,10 +432,10 @@ impl LayoutStore {
     fn unique_user_id(&self, name: &str) -> String {
         let base = slugify(name);
         let mut candidate = base.clone();
-        let mut suffix = 2usize;
+        let mut suffix = 2_usize;
         while self.presets.iter().any(|preset| preset.id == candidate) {
             candidate = format!("{base}-{suffix}");
-            suffix += 1;
+            suffix = suffix.saturating_add(1);
         }
         candidate
     }
@@ -850,9 +444,10 @@ impl LayoutStore {
 impl Default for LayoutStore {
     fn default() -> Self {
         Self {
-            schema_version: CURRENT_SCHEMA_VERSION,
             active_preset_id: DEFAULT_PRESET_ID.to_owned(),
+            fallback: build_default_preset(),
             presets: Self::built_in_presets(),
+            schema_version: CURRENT_SCHEMA_VERSION,
         }
     }
 }
@@ -899,7 +494,7 @@ impl PanelId {
             Self::Map => IconId::Map,
             Self::Measure => IconId::Measure,
             Self::Isotopics => IconId::Atom,
-            Self::SpectrumDerivatives => IconId::Waveform,
+            Self::SpectrumDerivatives | Self::Snip => IconId::Waveform,
             Self::SpectrumRois | Self::SpectrogramRois => IconId::RangeBrackets,
             Self::SpectrumInfo => IconId::Info,
             Self::DataLibrary => IconId::Library,
@@ -908,13 +503,11 @@ impl PanelId {
             Self::Efficiency => IconId::Curve,
             Self::Deconvolution => IconId::Waves,
             Self::PeakFeatures => IconId::PeakMarker,
-            Self::Snip => IconId::Waveform,
-            Self::SpectrumEdit => IconId::Inspector,
+            Self::SpectrumEdit | Self::Inspector => IconId::Inspector,
             Self::RealTimeValues => IconId::Pulse,
             Self::Detectors => IconId::Crosshair,
             Self::Console => IconId::Console,
             Self::SystemLog => IconId::Log,
-            Self::Inspector => IconId::Inspector,
         }
     }
 
@@ -948,11 +541,466 @@ impl PanelId {
     }
 }
 
+fn build_analysis_preset() -> WorkspacePreset {
+    let left_col = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.62),
+        Node::tabs(vec![PanelId::Spectrum], 0),
+        Node::tabs(
+            vec![
+                PanelId::SpectrumRois,
+                PanelId::SpectrumInfo,
+                PanelId::Isotopics,
+                PanelId::Console,
+                PanelId::SystemLog,
+            ],
+            0,
+        ),
+    );
+    let inspector_dock = Node::dock(
+        DockEdge::End,
+        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
+    );
+    let root = Node::split(
+        Axis::X,
+        SplitSize::FixedSecond(320.0),
+        left_col,
+        inspector_dock,
+    );
+    WorkspacePreset {
+        built_in: true,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+        id: "analysis".to_owned(),
+        locked: false,
+        name: "Analysis".to_owned(),
+    }
+}
+
+fn build_calibration_preset() -> WorkspacePreset {
+    let left_col = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.65),
+        Node::tabs(vec![PanelId::Spectrum], 0),
+        Node::tabs(
+            vec![
+                PanelId::DataLibrary,
+                PanelId::SpectrumInfo,
+                PanelId::SpectrumRois,
+            ],
+            0,
+        ),
+    );
+    let right_col = Node::tabs(
+        vec![
+            PanelId::Calibration,
+            PanelId::Resolution,
+            PanelId::Efficiency,
+            PanelId::Deconvolution,
+            PanelId::PeakFeatures,
+            PanelId::Snip,
+        ],
+        0,
+    );
+    let root = Node::split(Axis::X, SplitSize::Ratio(0.55), left_col, right_col);
+    WorkspacePreset {
+        built_in: true,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+        id: "calibration".to_owned(),
+        locked: false,
+        name: "Calibration & QA".to_owned(),
+    }
+}
+
+fn build_default_preset() -> WorkspacePreset {
+    let left_col = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.62),
+        Node::tabs(
+            vec![
+                PanelId::Spectrum,
+                PanelId::Spectrogram,
+                PanelId::Map,
+                PanelId::Measure,
+            ],
+            0,
+        ),
+        Node::tabs(
+            vec![
+                PanelId::SpectrumInfo,
+                PanelId::SpectrumRois,
+                PanelId::SpectrogramRois,
+                PanelId::Isotopics,
+                PanelId::Console,
+                PanelId::SystemLog,
+            ],
+            0,
+        ),
+    );
+    let inspector_dock = Node::dock(
+        DockEdge::End,
+        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
+    );
+    let root = Node::split(
+        Axis::X,
+        SplitSize::FixedSecond(320.0),
+        left_col,
+        inspector_dock,
+    );
+    WorkspacePreset {
+        built_in: true,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+        id: "default".to_owned(),
+        locked: false,
+        name: "Default".to_owned(),
+    }
+}
+
+fn build_measure_preset() -> WorkspacePreset {
+    let root = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.72),
+        Node::tabs(vec![PanelId::Measure], 0),
+        Node::tabs(
+            vec![
+                PanelId::Detectors,
+                PanelId::RealTimeValues,
+                PanelId::SpectrumInfo,
+            ],
+            0,
+        ),
+    );
+    WorkspacePreset {
+        built_in: true,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+        id: "measure".to_owned(),
+        locked: false,
+        name: "Measure".to_owned(),
+    }
+}
+
+fn build_si_mode_preset() -> WorkspacePreset {
+    let root = Node::tabs(vec![PanelId::Measure], 0);
+    WorkspacePreset {
+        built_in: true,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+        id: "si_mode".to_owned(),
+        locked: true,
+        name: "SI Mode".to_owned(),
+    }
+}
+
+fn build_survey_preset() -> WorkspacePreset {
+    let top_row = Node::split(
+        Axis::X,
+        SplitSize::Ratio(0.52),
+        Node::tabs(vec![PanelId::Map], 0),
+        Node::tabs(vec![PanelId::Spectrogram], 0),
+    );
+    let root = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.64),
+        top_row,
+        Node::tabs(
+            vec![
+                PanelId::SpectrogramRois,
+                PanelId::RealTimeValues,
+                PanelId::Detectors,
+                PanelId::SystemLog,
+            ],
+            0,
+        ),
+    );
+    WorkspacePreset {
+        built_in: true,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+        id: "survey".to_owned(),
+        locked: false,
+        name: "Survey".to_owned(),
+    }
+}
+
+fn node_group_anchor_with_any(node: &Node<PanelId>, candidates: &[PanelId]) -> Option<PanelId> {
+    match node {
+        Node::Tabs { panels, .. } => {
+            if panels.iter().any(|panel| candidates.contains(panel)) {
+                panels.first().copied()
+            } else {
+                None
+            }
+        }
+        Node::Split { first, second, .. } => node_group_anchor_with_any(first, candidates)
+            .or_else(|| node_group_anchor_with_any(second, candidates)),
+        Node::Stack { entries, .. } => entries
+            .iter()
+            .find(|entry| candidates.contains(&entry.panel))
+            .map(|entry| entry.panel),
+        Node::Dock { columns, .. } => columns.iter().find_map(|col| {
+            col.groups.iter().find_map(|group| {
+                if group.panels.iter().any(|panel| candidates.contains(panel)) {
+                    group.panels.first().copied()
+                } else {
+                    None
+                }
+            })
+        }),
+        _ => None,
+    }
+}
+
+fn node_is_panel_active(node: &Node<PanelId>, panel: PanelId) -> bool {
+    match node {
+        Node::Tabs { panels, active, .. } => panels.get(*active) == Some(&panel),
+        Node::Split { first, second, .. } => {
+            node_is_panel_active(first, panel) || node_is_panel_active(second, panel)
+        }
+        Node::Stack { entries, .. } => entries
+            .iter()
+            .any(|entry| entry.open && entry.panel == panel),
+        Node::Dock { columns, .. } => columns.iter().any(|col| {
+            col.groups
+                .iter()
+                .any(|group| group.panels.get(group.active) == Some(&panel))
+        }),
+        _ => false,
+    }
+}
+
+/// Returns `true` if any preset in `presets` (built-in or user) already has `name`
+/// (trimmed, case-insensitive), optionally ignoring the preset with `exclude_id`.
+#[must_use]
+pub fn preset_name_exists_case_insensitive(
+    presets: &[WorkspacePreset],
+    name: &str,
+    exclude_id: Option<&str>,
+) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    presets.iter().any(|preset| {
+        exclude_id.is_none_or(|excluded| preset.id != excluded)
+            && preset.name.trim().eq_ignore_ascii_case(trimmed)
+    })
+}
+
+fn read_persisted_layouts(path: &Path) -> Option<PersistedLayouts> {
+    if !path.exists() {
+        return None;
+    }
+    let contents = std::fs::read_to_string(path)
+        .inspect_err(|err| {
+            tracing::warn!(
+                path = %path.display(),
+                %err,
+                "Failed to read layouts.json; falling back to built-in defaults"
+            );
+        })
+        .ok()?;
+    let persisted: PersistedLayouts = serde_json::from_str(&contents)
+        .inspect_err(|err| {
+            tracing::warn!(
+                path = %path.display(),
+                %err,
+                "Failed to parse layouts.json; falling back to built-in defaults"
+            );
+        })
+        .ok()?;
+    if persisted.schema_version != CURRENT_SCHEMA_VERSION {
+        tracing::warn!(
+            path = %path.display(),
+            found = persisted.schema_version,
+            expected = CURRENT_SCHEMA_VERSION,
+            "Unsupported layouts.json schema_version; falling back to built-in defaults"
+        );
+        return None;
+    }
+    Some(persisted)
+}
+
+fn slugify(input: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "custom".to_owned()
+    } else {
+        out
+    }
+}
+
+/// Upgrades a legacy v3 root `Axis::X` split whose right child is a bare single-tab
+/// `Node::Tabs { panels: [PanelId::Inspector], .. }` into a collapsible `DockEdge::End`
+/// [`Node::Dock`] column so existing `layouts.json` files gain the collapse chevron.
+fn upgrade_inspector_leaf_to_dock_column(workspace: &mut Arc<Workspace<PanelId>>) -> bool {
+    let layout = workspace.layout();
+    let Some(Node::Split {
+        axis: Axis::X,
+        first,
+        second,
+        ..
+    }) = layout.root.as_ref()
+    else {
+        return false;
+    };
+    let Node::Tabs { panels, .. } = second.as_ref() else {
+        return false;
+    };
+    if panels.as_slice() != [PanelId::Inspector] {
+        return false;
+    }
+    let upgraded = build_inspector_dock_upgrade(first.as_ref(), layout);
+    if upgraded.validate().is_err() {
+        return false;
+    }
+    *workspace = Arc::new(upgraded);
+    true
+}
+
+fn build_inspector_dock_upgrade(
+    first: &Node<PanelId>,
+    layout: &Layout<PanelId>,
+) -> Workspace<PanelId> {
+    let inspector_dock = Node::dock(
+        DockEdge::End,
+        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
+    );
+    let new_root = Node::split(
+        Axis::X,
+        SplitSize::FixedSecond(320.0),
+        first.clone(),
+        inspector_dock,
+    );
+    Workspace::new(Layout::new(Some(new_root), layout.floating.clone()))
+}
+
+/// Returns the group anchor panel of the first tab group in `workspace` containing any candidate.
+#[must_use]
+pub fn workspace_find_anchor(
+    workspace: &Workspace<PanelId>,
+    candidates: &[PanelId],
+) -> Option<PanelId> {
+    let layout = workspace.layout();
+    if let Some(root) = layout.root.as_ref()
+        && let Some(anchor) = node_group_anchor_with_any(root, candidates)
+    {
+        return Some(anchor);
+    }
+    layout.floating.iter().find_map(|win| {
+        win.column.groups.iter().find_map(|group| {
+            if group.panels.iter().any(|panel| candidates.contains(panel)) {
+                group.panels.first().copied()
+            } else {
+                None
+            }
+        })
+    })
+}
+
+/// Focuses `panel` if already open, or opens it beside `preferred_anchor` (or the first active panel).
+pub fn workspace_focus_or_open(
+    workspace: &mut Arc<Workspace<PanelId>>,
+    panel: PanelId,
+    preferred_anchor: Option<PanelId>,
+) -> bool {
+    if workspace.layout().contains(&panel) {
+        return Arc::make_mut(workspace)
+            .apply(Action::reveal(panel), false, |_| Permissions::ALL)
+            .is_ok();
+    }
+    let anchor = preferred_anchor
+        .filter(|candidate| workspace.layout().contains(candidate))
+        .or_else(|| {
+            workspace
+                .layout()
+                .root
+                .as_ref()
+                .and_then(craft_behavior::dock::first_active)
+                .copied()
+        });
+    Arc::make_mut(workspace)
+        .apply(Action::open(panel, anchor), false, |_| Permissions::ALL)
+        .is_ok()
+}
+
+/// Returns `true` if `panel` is currently the active tab of its group in `workspace`.
+#[must_use]
+pub fn workspace_is_panel_active(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
+    let layout = workspace.layout();
+    if layout
+        .root
+        .as_ref()
+        .is_some_and(|root| node_is_panel_active(root, panel))
+    {
+        return true;
+    }
+    layout.floating.iter().any(|win| {
+        win.column
+            .groups
+            .iter()
+            .any(|group| group.panels.get(group.active) == Some(&panel))
+    })
+}
+
+/// Returns `true` if `panel` is open anywhere in `workspace`.
+#[must_use]
+pub fn workspace_is_panel_open(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
+    workspace.layout().contains(&panel)
+}
+
+/// Returns all open panels currently placed in `workspace` (docked tree plus floating windows).
+#[must_use]
+pub fn workspace_panels(workspace: &Workspace<PanelId>) -> Vec<PanelId> {
+    workspace.layout().panels().into_iter().copied().collect()
+}
+
+/// Removes `panel` from `workspace`, returning `true` if it was present and closed.
+pub fn workspace_remove_panel(workspace: &mut Arc<Workspace<PanelId>>, panel: PanelId) -> bool {
+    if !workspace.layout().contains(&panel) {
+        return false;
+    }
+    Arc::make_mut(workspace)
+        .apply(Action::close(panel), false, |_| Permissions::ALL)
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_workbench_layouts_{label}_{}",
+                std::process::id()
+            ));
+            drop(std::fs::remove_dir_all(&dir));
+            std::fs::create_dir_all(&dir).expect("create temp test directory");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
 
     #[test]
     fn built_in_presets_contain_expected_panels_and_si_mode_uses_measure() {
@@ -960,7 +1008,7 @@ mod tests {
         let all_unique: HashSet<PanelId> = PanelId::ALL.iter().copied().collect();
         assert_eq!(all_unique.len(), 22);
         for panel in PanelId::ALL {
-            assert!(!panel.title().is_empty());
+            assert_ne!(panel.title(), "");
             assert!(panel.closable());
         }
 
@@ -975,9 +1023,7 @@ mod tests {
         ];
         assert_eq!(store.presets().len(), expected_ids.len());
         for expected_id in expected_ids {
-            let preset = store
-                .preset(expected_id)
-                .unwrap_or_else(|| panic!("missing built-in preset {expected_id}"));
+            let preset = store.preset(expected_id).expect("missing built-in preset");
             assert!(preset.built_in);
             let panels = collect_panels(preset);
             assert!(!panels.is_empty(), "preset {expected_id} should have tabs");
@@ -1017,7 +1063,7 @@ mod tests {
         // Case-only rename of the same preset is allowed.
         assert!(store.rename_user_preset(&id_a, "FIELD RUN"));
         assert_eq!(
-            store.preset(&id_a).map(|p| p.name.as_str()),
+            store.preset(&id_a).map(|preset| preset.name.as_str()),
             Some("FIELD RUN")
         );
     }
@@ -1030,9 +1076,9 @@ mod tests {
         let corrupt_path = dir.path().join("corrupt.json");
         let corrupt_raw = "{not valid json!!!";
         std::fs::write(&corrupt_path, corrupt_raw).expect("write corrupt json");
-        let store = LayoutStore::load_or_default(&corrupt_path);
-        assert_eq!(store.active_preset().id, "default");
-        assert_eq!(store.presets().len(), 6);
+        let corrupt_store = LayoutStore::load_or_default(&corrupt_path);
+        assert_eq!(corrupt_store.active_preset().id, "default");
+        assert_eq!(corrupt_store.presets().len(), 6);
         assert_eq!(
             std::fs::read_to_string(&corrupt_path).expect("read back corrupt file"),
             corrupt_raw,
@@ -1053,9 +1099,9 @@ mod tests {
         let patched_unknown = json.replacen("\"Spectrum\"", "\"NonExistentPanel\"", 1);
         assert_ne!(json, patched_unknown);
         std::fs::write(&valid_path, &patched_unknown).expect("write unknown panel json");
-        let store = LayoutStore::load_or_default(&valid_path);
-        assert_eq!(store.active_preset().id, "default");
-        assert_eq!(store.presets().len(), 6);
+        let unknown_store = LayoutStore::load_or_default(&valid_path);
+        assert_eq!(unknown_store.active_preset().id, "default");
+        assert_eq!(unknown_store.presets().len(), 6);
 
         // 3. Future schema_version
         let schema_path = dir.path().join("future_schema.json");
@@ -1067,9 +1113,9 @@ mod tests {
         );
         assert_ne!(json, patched_schema);
         std::fs::write(&schema_path, patched_schema).expect("write future schema json");
-        let store = LayoutStore::load_or_default(&schema_path);
-        assert_eq!(store.active_preset().id, "default");
-        assert_eq!(store.presets().len(), 6);
+        let future_store = LayoutStore::load_or_default(&schema_path);
+        assert_eq!(future_store.active_preset().id, "default");
+        assert_eq!(future_store.presets().len(), 6);
     }
 
     #[test]
@@ -1095,8 +1141,8 @@ mod tests {
             .filter_map(Result::ok)
             .filter(|entry| {
                 let name = entry.file_name();
-                let s = name.to_string_lossy();
-                s.starts_with(".layouts.json") && s.ends_with(".tmp")
+                let name_str = name.to_string_lossy();
+                name_str.starts_with(".layouts.json") && name_str.ends_with(".tmp")
             })
             .collect();
         assert!(
@@ -1121,16 +1167,20 @@ mod tests {
 
         // 1. Missing file
         let missing = dir.path().join("does_not_exist.json");
-        let err = LayoutStore::load_strict(&missing).expect_err("missing file must error");
-        assert!(err.contains("Failed to read"), "unexpected error: {err}");
+        let missing_err = LayoutStore::load_strict(&missing).expect_err("missing file must error");
+        assert!(
+            missing_err.contains("Failed to read"),
+            "unexpected error: {missing_err}"
+        );
 
         // 2. Malformed JSON
         let malformed = dir.path().join("malformed.json");
         std::fs::write(&malformed, "{ not valid json").expect("write malformed");
-        let err = LayoutStore::load_strict(&malformed).expect_err("malformed json must error");
+        let malformed_err =
+            LayoutStore::load_strict(&malformed).expect_err("malformed json must error");
         assert!(
-            err.contains("Invalid layouts JSON"),
-            "unexpected error: {err}"
+            malformed_err.contains("Invalid layouts JSON"),
+            "unexpected error: {malformed_err}"
         );
 
         // 3. Unsupported schema_version
@@ -1148,10 +1198,11 @@ mod tests {
             1,
         );
         std::fs::write(&future_path, patched).expect("write future schema");
-        let err = LayoutStore::load_strict(&future_path).expect_err("schema mismatch must error");
+        let schema_err =
+            LayoutStore::load_strict(&future_path).expect_err("schema mismatch must error");
         assert!(
-            err.contains("Unsupported layouts schema_version"),
-            "unexpected error: {err}"
+            schema_err.contains("Unsupported layouts schema_version"),
+            "unexpected error: {schema_err}"
         );
 
         // 4. Valid file loads cleanly and preserves user presets
@@ -1180,14 +1231,12 @@ mod tests {
         store.save(&path).expect("save valid layout");
 
         let reloaded = LayoutStore::load_or_default(&path);
-        assert!(
-            reloaded
-                .preset("analysis")
-                .expect("analysis")
-                .dock_state
-                .validate()
-                .is_ok()
-        );
+        reloaded
+            .preset("analysis")
+            .expect("analysis")
+            .dock_state
+            .validate()
+            .expect("reloaded analysis preset must validate");
     }
 
     #[test]
@@ -1239,25 +1288,17 @@ mod tests {
         );
     }
 
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_workbench_layouts_{label}_{}",
-                std::process::id()
-            ));
-            drop(std::fs::remove_dir_all(&dir));
-            std::fs::create_dir_all(&dir).expect("create temp test directory");
-            Self(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(std::fs::remove_dir_all(&self.0));
-        }
+    #[test]
+    fn workspace_panel_helpers_inspect_focus_and_remove_panels() {
+        let mut store = LayoutStore::default();
+        let ws = &mut store.active_preset_mut().dock_state;
+        assert!(workspace_is_panel_open(ws, PanelId::Spectrum));
+        assert!(workspace_is_panel_active(ws, PanelId::Spectrum));
+        let anchor = workspace_find_anchor(ws, &[PanelId::SpectrumInfo]);
+        assert!(anchor.is_some());
+        assert!(workspace_focus_or_open(ws, PanelId::Calibration, anchor));
+        assert!(workspace_is_panel_open(ws, PanelId::Calibration));
+        assert!(workspace_remove_panel(ws, PanelId::Calibration));
+        assert!(!workspace_is_panel_open(ws, PanelId::Calibration));
     }
 }

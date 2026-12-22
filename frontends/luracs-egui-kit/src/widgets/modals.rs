@@ -34,64 +34,68 @@ use crate::chrome::{ModalOutcome as ShellModalOutcome, ModalShell};
 /// Typed confirmation action returned by [`render_modals_in_stack`] when the user clicks OK.
 #[derive(Debug)]
 pub enum ConfirmAction {
-    /// Enqueues `AppCommand::ResetAllSpectra`.
-    ResetAllSpectra,
-    /// Enqueues `AppCommand::DisconnectAllDevices`.
-    DisconnectAll,
     /// Enqueues `AppCommand::ClearAllRois`.
     ClearAllRois,
+    /// Confirms stopping active detector acquisitions and closing the application.
+    ConfirmQuit,
+    /// Discards unapplied changes in the Settings dialog and closes it.
+    DiscardSettingsChanges,
+    /// Enqueues `AppCommand::DisconnectAllDevices`.
+    DisconnectAll,
     /// Enters locked SI Mode via `Gui::set_si_mode(true)`.
     EnterSiMode,
     /// Exits locked SI Mode via `Gui::set_si_mode(false)`.
     ExitSiMode,
-    /// Discards unapplied changes in the Settings dialog and closes it.
-    DiscardSettingsChanges,
     /// Loads an online map tile source with an unrecognised `{z}/{x}/{y}` pattern.
     MapOnlineSource {
-        /// Tile server URL template.
-        url: String,
-        /// `true` for MVT vector tiles (`.pbf`), `false` for raster tiles.
-        is_vector: bool,
         /// `egui` context used to initialize the tile source.
         ctx: egui::Context,
+        /// `true` for MVT vector tiles (`.pbf`), `false` for raster tiles.
+        is_vector: bool,
+        /// Tile server URL template.
+        url: String,
     },
     /// Confirms switching the active detector on `MeasureScreen` (resets recorded data).
     MeasureChangeDetector(String),
-    /// Confirms starting a measurement with no time limit.
-    MeasureStartWithoutTimeLimit,
     /// Confirms clearing the active measurement.
     MeasureClear,
-    /// Confirms stopping active detector acquisitions and closing the application.
-    ConfirmQuit,
+    /// Confirms starting a measurement with no time limit.
+    MeasureStartWithoutTimeLimit,
+    /// Enqueues `AppCommand::ResetAllSpectra`.
+    ResetAllSpectra,
 }
 
 /// Two-button (`OK` / `Cancel`) confirmation modal carrying a one-shot [`ConfirmAction`].
+#[derive(Debug)]
 pub struct ConfirmModal {
-    /// Dialog window title.
-    pub title: String,
-    /// Confirmation prompt body text.
-    pub message: String,
     /// `None` after the user confirms (consumed once).
     action: Option<ConfirmAction>,
+    /// Confirmation prompt body text.
+    pub message: String,
+    /// Dialog window title.
+    pub title: String,
 }
 
 /// Single-button (`OK`) informational or error alert modal.
+#[derive(Debug)]
 pub struct InfoModal {
-    /// Dialog window title.
-    pub title: String,
     /// Alert message body text.
     pub message: String,
+    /// Dialog window title.
+    pub title: String,
 }
 
 /// A viewport-targeted entry in `Gui::modal_stack`.
+#[derive(Debug)]
 pub struct Modal {
-    /// Target viewport that renders and owns this modal.
-    pub target: ViewportId,
     /// Modal content variant (confirm or info).
     pub kind: ModalKind,
+    /// Target viewport that renders and owns this modal.
+    pub target: ViewportId,
 }
 
 /// Payload variant for a [`Modal`].
+#[derive(Debug)]
 pub enum ModalKind {
     /// Two-button confirmation prompt.
     Confirm(ConfirmModal),
@@ -100,64 +104,9 @@ pub enum ModalKind {
 }
 
 enum ModalOutcome {
-    Pending,
     Accepted(Option<ConfirmAction>),
     Cancelled,
-}
-
-/// Returns `true` if `stack` contains at least one [`Modal`] targeted at `viewport`.
-pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
-    stack.iter().any(|m| m.target == viewport)
-}
-
-fn render_confirm(c: &mut ConfirmModal, ui: &mut egui::Ui) -> ModalOutcome {
-    let destructive = c.action.as_ref().is_some_and(ConfirmAction::is_destructive);
-    match ModalShell::new("root_confirm_modal", &c.title)
-        .destructive(destructive)
-        .primary_label("OK")
-        .cancel_label(Some("Cancel"))
-        .show(ui, |ui| {
-            ui.label(&c.message);
-        }) {
-        ShellModalOutcome::Confirmed => ModalOutcome::Accepted(c.action.take()),
-        ShellModalOutcome::Cancelled => ModalOutcome::Cancelled,
-        ShellModalOutcome::None => ModalOutcome::Pending,
-    }
-}
-
-fn render_info(i: &InfoModal, ui: &mut egui::Ui) -> ModalOutcome {
-    match ModalShell::new("root_info_modal", &i.title)
-        .primary_label("OK")
-        .cancel_label(None)
-        .show(ui, |ui| {
-            ui.label(&i.message);
-        }) {
-        ShellModalOutcome::Confirmed => ModalOutcome::Accepted(None),
-        ShellModalOutcome::Cancelled => ModalOutcome::Cancelled,
-        ShellModalOutcome::None => ModalOutcome::Pending,
-    }
-}
-
-/// Renders the topmost LIFO modal targeted at `viewport`, removing it when accepted or cancelled.
-///
-/// Returns `Some(action)` if a [`ConfirmModal`] was accepted on this frame.
-pub fn render_modals_in_stack(
-    ui: &mut egui::Ui,
-    stack: &mut Vec<Modal>,
-    viewport: ViewportId,
-) -> Option<ConfirmAction> {
-    // INVARIANT: Search from the back (`rposition`) so modals behave as a strict
-    // LIFO stack per viewport; pending modals are re-inserted at their original index.
-    let idx = stack.iter().rposition(|m| m.target == viewport)?;
-    let mut modal = stack.remove(idx);
-    match modal.kind.render(ui) {
-        ModalOutcome::Pending => {
-            stack.insert(idx, modal);
-            None
-        }
-        ModalOutcome::Accepted(action) => action,
-        ModalOutcome::Cancelled => None,
-    }
+    Pending,
 }
 
 impl ConfirmAction {
@@ -183,40 +132,44 @@ impl ConfirmAction {
 
 impl ConfirmModal {
     /// Creates a new [`ConfirmModal`] with the given title, prompt message, and action.
-    pub fn new(
-        title: impl Into<String>,
-        message: impl Into<String>,
+    #[must_use]
+    pub fn new<T: Into<String>, M: Into<String>>(
+        title: T,
+        message: M,
         action: ConfirmAction,
     ) -> Self {
         Self {
-            title: title.into(),
-            message: message.into(),
             action: Some(action),
+            message: message.into(),
+            title: title.into(),
         }
     }
 }
 
 impl InfoModal {
     /// Creates a new [`InfoModal`] with the given title and message.
-    pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
+    #[must_use]
+    pub fn new<T: Into<String>, M: Into<String>>(title: T, message: M) -> Self {
         Self {
-            title: title.into(),
             message: message.into(),
+            title: title.into(),
         }
     }
 }
 
 impl Modal {
     /// Creates a [`Modal`] targeting `target`.
+    #[must_use]
     pub const fn new(target: ViewportId, kind: ModalKind) -> Self {
-        Self { target, kind }
+        Self { kind, target }
     }
 
     /// Creates a [`Modal`] targeting the main application viewport (`ViewportId::ROOT`).
+    #[must_use]
     pub const fn root(kind: ModalKind) -> Self {
         Self {
-            target: ViewportId::ROOT,
             kind,
+            target: ViewportId::ROOT,
         }
     }
 }
@@ -224,9 +177,68 @@ impl Modal {
 impl ModalKind {
     fn render(&mut self, ui: &mut egui::Ui) -> ModalOutcome {
         match self {
-            Self::Confirm(c) => render_confirm(c, ui),
-            Self::Info(i) => render_info(i, ui),
+            Self::Confirm(confirm) => render_confirm(confirm, ui),
+            Self::Info(info) => render_info(info, ui),
         }
+    }
+}
+
+/// Returns `true` if `stack` contains at least one [`Modal`] targeted at `viewport`.
+#[must_use]
+pub fn has_modal_in_stack(stack: &[Modal], viewport: ViewportId) -> bool {
+    stack.iter().any(|modal| modal.target == viewport)
+}
+
+fn render_confirm(confirm: &mut ConfirmModal, ui: &mut egui::Ui) -> ModalOutcome {
+    let destructive = confirm
+        .action
+        .as_ref()
+        .is_some_and(ConfirmAction::is_destructive);
+    match ModalShell::new("root_confirm_modal", &confirm.title)
+        .destructive(destructive)
+        .primary_label("OK")
+        .cancel_label(Some("Cancel"))
+        .show(ui, |ui| {
+            ui.label(&confirm.message);
+        }) {
+        ShellModalOutcome::Confirmed => ModalOutcome::Accepted(confirm.action.take()),
+        ShellModalOutcome::Cancelled => ModalOutcome::Cancelled,
+        ShellModalOutcome::None => ModalOutcome::Pending,
+    }
+}
+
+fn render_info(info: &InfoModal, ui: &mut egui::Ui) -> ModalOutcome {
+    match ModalShell::new("root_info_modal", &info.title)
+        .primary_label("OK")
+        .cancel_label(None)
+        .show(ui, |ui| {
+            ui.label(&info.message);
+        }) {
+        ShellModalOutcome::Confirmed => ModalOutcome::Accepted(None),
+        ShellModalOutcome::Cancelled => ModalOutcome::Cancelled,
+        ShellModalOutcome::None => ModalOutcome::Pending,
+    }
+}
+
+/// Renders the topmost LIFO modal targeted at `viewport`, removing it when accepted or cancelled.
+///
+/// Returns `Some(action)` if a [`ConfirmModal`] was accepted on this frame.
+pub fn render_modals_in_stack(
+    ui: &mut egui::Ui,
+    stack: &mut Vec<Modal>,
+    viewport: ViewportId,
+) -> Option<ConfirmAction> {
+    // INVARIANT: Search from the back (`rposition`) so modals behave as a strict
+    // LIFO stack per viewport; pending modals are re-inserted at their original index.
+    let idx = stack.iter().rposition(|modal| modal.target == viewport)?;
+    let mut modal = stack.remove(idx);
+    match modal.kind.render(ui) {
+        ModalOutcome::Pending => {
+            stack.insert(idx, modal);
+            None
+        }
+        ModalOutcome::Accepted(action) => action,
+        ModalOutcome::Cancelled => None,
     }
 }
 
@@ -235,32 +247,133 @@ mod tests {
     use super::*;
 
     #[test]
-    fn root_confirm_modal_is_non_movable_and_blocks_enter() {
+    fn modal_viewport_targeting() {
+        let root_modal = Modal::root(ModalKind::Info(InfoModal::new("Root", "Msg")));
+        assert_eq!(root_modal.target, ViewportId::ROOT);
+
+        let settings_id = ViewportId::from_hash_of(crate::chrome::SETTINGS_VIEWPORT_ID);
+        let settings_modal = Modal::new(
+            settings_id,
+            ModalKind::Info(InfoModal::new("Settings", "Msg")),
+        );
+        assert_eq!(settings_modal.target, settings_id);
+        assert_ne!(settings_modal.target, ViewportId::ROOT);
+
+        let deconv_id = ViewportId::from_hash_of(crate::chrome::DECONVOLUTION_VIEWPORT_ID);
+        let deconv_modal = Modal::new(deconv_id, ModalKind::Info(InfoModal::new("Deconv", "Msg")));
+        assert_eq!(deconv_modal.target, deconv_id);
+        assert_ne!(deconv_modal.target, settings_id);
+
+        let stack = [root_modal, settings_modal];
+        assert!(has_modal_in_stack(&stack, ViewportId::ROOT));
+        assert!(has_modal_in_stack(&stack, settings_id));
+        assert!(!has_modal_in_stack(&stack, deconv_id));
+    }
+
+    #[test]
+    fn modals_kittest_confirm_cancel_and_info() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::Queryable as _;
 
         #[derive(Default)]
         struct State {
-            stack: Vec<Modal>,
             actions: Vec<ConfirmAction>,
+            stack: Vec<Modal>,
         }
 
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
-            .with_size(egui::vec2(640.0, 480.0))
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
-                |ui, st: &mut State| {
-                    if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
-                        st.actions.push(act);
+                |ui, state: &mut State| {
+                    if let Some(act) =
+                        render_modals_in_stack(ui, &mut state.stack, ViewportId::ROOT)
+                    {
+                        state.actions.push(act);
                     }
                 },
                 State {
+                    actions: Vec::new(),
+                    stack: vec![
+                        Modal::root(ModalKind::Info(InfoModal::new("InfoTitle", "InfoMsg"))),
+                        Modal::new(
+                            ViewportId::from_hash_of("other"),
+                            ModalKind::Info(InfoModal::new("Other", "KeepMe")),
+                        ),
+                        Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                            "ConfirmCancel",
+                            "CancelMsg",
+                            ConfirmAction::DisconnectAll,
+                        ))),
+                        Modal::root(ModalKind::Confirm(ConfirmModal::new(
+                            "ConfirmOk",
+                            "OkMsg",
+                            ConfirmAction::ResetAllSpectra,
+                        ))),
+                    ],
+                },
+            );
+
+        // Topmost ROOT modal is ConfirmOk
+        harness.run();
+        assert!(harness.query_by_label("OkMsg").is_some());
+        harness.get_by_label("OK").click();
+        harness.run();
+        assert_eq!(harness.state().actions.len(), 1);
+        assert!(matches!(
+            harness.state().actions.first(),
+            Some(ConfirmAction::ResetAllSpectra)
+        ));
+
+        // Next ROOT modal is ConfirmCancel
+        assert!(harness.query_by_label("CancelMsg").is_some());
+        harness.get_by_label("Cancel").click();
+        harness.run();
+        assert_eq!(harness.state().actions.len(), 1); // Cancel does not push action
+
+        // Next ROOT modal is InfoTitle
+        assert!(harness.query_by_label("InfoMsg").is_some());
+        harness.get_by_label("OK").click();
+        harness.run();
+
+        // Only the "other" viewport modal remains
+        assert_eq!(harness.state().stack.len(), 1);
+        assert_eq!(
+            harness.state().stack.first().map(|modal| modal.target),
+            Some(ViewportId::from_hash_of("other"))
+        );
+    }
+
+    #[test]
+    fn root_confirm_modal_is_non_movable_and_blocks_enter() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+
+        #[derive(Default)]
+        struct State {
+            actions: Vec<ConfirmAction>,
+            stack: Vec<Modal>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
+            .with_size(egui::vec2(640.0, 480.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    if let Some(act) =
+                        render_modals_in_stack(ui, &mut state.stack, ViewportId::ROOT)
+                    {
+                        state.actions.push(act);
+                    }
+                },
+                State {
+                    actions: Vec::new(),
                     stack: vec![Modal::root(ModalKind::Confirm(ConfirmModal::new(
                         "Confirm Reset",
                         "Reset all spectra?",
                         ConfirmAction::ResetAllSpectra,
                     )))],
-                    actions: Vec::new(),
                 },
             );
 
@@ -322,96 +435,5 @@ mod tests {
             "ConfirmModal must dismiss on Escape"
         );
         assert!(harness.state().actions.is_empty());
-    }
-
-    #[test]
-    fn test_modal_viewport_targeting() {
-        let root_modal = Modal::root(ModalKind::Info(InfoModal::new("Root", "Msg")));
-        assert_eq!(root_modal.target, ViewportId::ROOT);
-
-        let settings_id = ViewportId::from_hash_of(crate::chrome::SETTINGS_VIEWPORT_ID);
-        let settings_modal = Modal::new(
-            settings_id,
-            ModalKind::Info(InfoModal::new("Settings", "Msg")),
-        );
-        assert_eq!(settings_modal.target, settings_id);
-        assert_ne!(settings_modal.target, ViewportId::ROOT);
-
-        let deconv_id = ViewportId::from_hash_of(crate::chrome::DECONVOLUTION_VIEWPORT_ID);
-        let deconv_modal = Modal::new(deconv_id, ModalKind::Info(InfoModal::new("Deconv", "Msg")));
-        assert_eq!(deconv_modal.target, deconv_id);
-        assert_ne!(deconv_modal.target, settings_id);
-    }
-
-    #[test]
-    fn test_modals_kittest_confirm_cancel_and_info() {
-        use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
-
-        #[derive(Default)]
-        struct State {
-            stack: Vec<Modal>,
-            actions: Vec<ConfirmAction>,
-        }
-
-        let mut harness = Harness::builder()
-            .with_context_setup(crate::install_craft_runtime)
-            .with_accessibility_check(false)
-            .build_ui_state(
-            |ui, st: &mut State| {
-                if let Some(act) = render_modals_in_stack(ui, &mut st.stack, ViewportId::ROOT) {
-                    st.actions.push(act);
-                }
-            },
-            State {
-                stack: vec![
-                    Modal::root(ModalKind::Info(InfoModal::new("InfoTitle", "InfoMsg"))),
-                    Modal::new(
-                        ViewportId::from_hash_of("other"),
-                        ModalKind::Info(InfoModal::new("Other", "KeepMe")),
-                    ),
-                    Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "ConfirmCancel",
-                        "CancelMsg",
-                        ConfirmAction::DisconnectAll,
-                    ))),
-                    Modal::root(ModalKind::Confirm(ConfirmModal::new(
-                        "ConfirmOk",
-                        "OkMsg",
-                        ConfirmAction::ResetAllSpectra,
-                    ))),
-                ],
-                actions: Vec::new(),
-            },
-        );
-
-        // Topmost ROOT modal is ConfirmOk
-        harness.run();
-        assert!(harness.query_by_label("OkMsg").is_some());
-        harness.get_by_label("OK").click();
-        harness.run();
-        assert_eq!(harness.state().actions.len(), 1);
-        assert!(matches!(
-            harness.state().actions[0],
-            ConfirmAction::ResetAllSpectra
-        ));
-
-        // Next ROOT modal is ConfirmCancel
-        assert!(harness.query_by_label("CancelMsg").is_some());
-        harness.get_by_label("Cancel").click();
-        harness.run();
-        assert_eq!(harness.state().actions.len(), 1); // Cancel does not push action
-
-        // Next ROOT modal is InfoTitle
-        assert!(harness.query_by_label("InfoMsg").is_some());
-        harness.get_by_label("OK").click();
-        harness.run();
-
-        // Only the "other" viewport modal remains
-        assert_eq!(harness.state().stack.len(), 1);
-        assert_eq!(
-            harness.state().stack[0].target,
-            ViewportId::from_hash_of("other")
-        );
     }
 }

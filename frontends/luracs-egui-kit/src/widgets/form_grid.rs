@@ -1,7 +1,7 @@
 //! Shared table, select-all checkbox, and form grid helpers for `luracs-egui`.
 
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::{Hash, Hasher as _};
 
 use craft_behavior::Mixed;
 use craft_ui_contract::contract::{Bind, Props as _, Show as _};
@@ -14,11 +14,11 @@ use crate::layout::UiMetrics;
 pub const MISSING_VALUE: &str = "—";
 
 /// Renders a scrollable, striped data table built on `ScrollArea::both` and `egui::Grid`.
-pub fn data_table(
+pub fn data_table<Id: Hash, F: FnOnce(&mut egui::Ui)>(
     ui: &mut egui::Ui,
-    id: impl Hash,
+    id: Id,
     max_height: Option<f32>,
-    add_rows: impl FnOnce(&mut egui::Ui),
+    add_rows: F,
 ) {
     let base_id = hash_id(id);
     let metrics = UiMetrics::from_ui(ui);
@@ -37,11 +37,11 @@ pub fn data_table(
 }
 
 /// Renders a multi-column form grid with font-relative spacing.
-pub fn form_grid(
+pub fn form_grid<Id: Hash, F: FnOnce(&mut egui::Ui)>(
     ui: &mut egui::Ui,
-    id: impl Hash,
+    id: Id,
     num_columns: usize,
-    add_rows: impl FnOnce(&mut egui::Ui),
+    add_rows: F,
 ) {
     let base_id = hash_id(id);
     let metrics = UiMetrics::from_ui(ui);
@@ -51,7 +51,7 @@ pub fn form_grid(
         .show(ui, add_rows);
 }
 
-fn hash_id(id: impl Hash) -> u64 {
+fn hash_id<Id: Hash>(id: Id) -> u64 {
     let mut hasher = DefaultHasher::new();
     id.hash(&mut hasher);
     hasher.finish()
@@ -91,14 +91,14 @@ pub fn select_all_checkbox(
 mod tests {
     use super::*;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::Queryable as _;
 
     fn click_select_all(
         selected_count: usize,
         total_count: usize,
         expected_toggled: egui::accesskit::Toggled,
     ) -> Option<bool> {
-        use egui_kittest::kittest::NodeT;
+        use egui_kittest::kittest::NodeT as _;
 
         let mut harness = Harness::builder()
             .with_context_setup(crate::install_craft_runtime)
@@ -121,7 +121,8 @@ mod tests {
 
     #[test]
     fn data_table_and_form_grid_render_cleanly() {
-        let mut harness = Harness::builder().with_context_setup(crate::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(crate::install_craft_runtime)
             .with_size(egui::vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (table_rendered, form_rendered): &mut (bool, bool)| {

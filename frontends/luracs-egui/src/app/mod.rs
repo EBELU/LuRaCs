@@ -400,10 +400,14 @@ impl eframe::App for EguiApp {
             craft_ui_contract::runtime::frame::FrameInput::new(crate::theme_egui::craft_root_env(
                 ctx,
             ))
-            .commands(
-                craft_ui_contract::runtime::commands::CommandInput::default()
-                    .catalog(luracs_egui_kit::luracs_app_catalog()),
-            )
+            .commands({
+                let input = craft_ui_contract::runtime::commands::CommandInput::default();
+                if let Some(catalog) = luracs_egui_kit::luracs_app_catalog() {
+                    input.catalog(catalog)
+                } else {
+                    input
+                }
+            })
         });
     }
 
@@ -754,25 +758,29 @@ impl Gui {
         };
         let settings = core.settings.read_settings();
         MenuBarViewState {
-            track_current_location: self.map_screen.track_current_location,
-            view_realtime_avg_line: self.view_realtime_avg_line,
-            view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
-            show_cursor_emissions: settings.temp.spectrum_view_emission_lines_to_cursor,
-            show_roi_labels: settings.temp.spectrum_view_show_roi_labels,
-            show_uncertainty_band: settings.temp.spectrum_view_show_uncertainty_band,
-            show_inspector: self.workbench.is_panel_open(PanelId::Inspector),
-            recent_connections: settings.connections.recent.iter().cloned().collect(),
-            si_mode: self.si_mode,
-            tabbed_spectrum_view: settings.plotting.tabbed_spectrum_view,
-            recent_files: settings.session.recent_files.clone(),
+            active_norm_roi,
             availability: luracs_core::command_registry::AvailabilityContext {
-                has_spectrum,
                 has_detector,
+                has_spectrum,
                 si_mode: self.si_mode,
             },
             keymap: self.keymap.clone(),
-            active_norm_roi,
             norm_roi_options,
+            recent_connections: settings.connections.recent.iter().cloned().collect(),
+            recent_files: settings.session.recent_files.clone(),
+            show_inspector: self.workbench.is_panel_open(PanelId::Inspector),
+            si_mode: self.si_mode,
+            spectrum_flags: crate::gui::MenuBarSpectrumFlags {
+                show_cursor_emissions: settings.temp.spectrum_view_emission_lines_to_cursor,
+                show_roi_labels: settings.temp.spectrum_view_show_roi_labels,
+                show_uncertainty_band: settings.temp.spectrum_view_show_uncertainty_band,
+            },
+            track_current_location: self.map_screen.track_current_location,
+            view_flags: crate::gui::MenuBarViewFlags {
+                tabbed_spectrum_view: settings.plotting.tabbed_spectrum_view,
+                view_realtime_avg_line: self.view_realtime_avg_line,
+                view_spectrogram_rois_compact: self.view_spectrogram_rois_compact,
+            },
         }
     }
 

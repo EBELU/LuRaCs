@@ -22,8 +22,8 @@ pub use file_dialog::{
 pub use form_grid::{MISSING_VALUE, data_table, form_grid, select_all_checkbox};
 pub use icons::{IconId, icon_rect_in, paint_icon};
 pub use menu_bar::{
-    MenuAction, MenuBarViewState, MenuFileDialog, MenuFileResult, build_craft_menu_bar,
-    draw_menu_items, draw_menus,
+    MenuAction, MenuBarSpectrumFlags, MenuBarViewFlags, MenuBarViewState, MenuFileDialog,
+    MenuFileResult, build_craft_menu_bar, draw_menu_items, draw_menus,
 };
 pub use modals::*;
 pub use plot_bounds::{
@@ -35,5 +35,4 @@ pub use plot_legend::{LegendEntry, draw_plot_legend};
 pub use plot_lines::{VLine, add_vline};
 pub use roi_view::draw_rois;
 pub use spectrum_bkg_options::{BkgOverlayOptions, BkgScaleMode, CachedBkgEval};
-#[allow(unused_imports)]
 pub use spectrum_plot::*;

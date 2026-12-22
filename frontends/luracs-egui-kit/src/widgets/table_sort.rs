@@ -40,108 +40,6 @@ pub struct SortState<C> {
     pub dir: SortDir,
 }
 
-/// Compares two booleans (`false < true` in ascending order).
-#[must_use]
-pub fn cmp_bool(a: bool, b: bool, dir: SortDir) -> Ordering {
-    dir.apply(a.cmp(&b))
-}
-
-/// Natural, case-insensitive comparison of two non-missing strings.
-///
-/// Compares contiguous ASCII digit runs by numeric value (without overflow)
-/// and non-digit characters case-insensitively.
-fn cmp_natural_ci(mut a: &str, mut b: &str) -> Ordering {
-    while !a.is_empty() && !b.is_empty() {
-        let a_digit = a.as_bytes()[0].is_ascii_digit();
-        let b_digit = b.as_bytes()[0].is_ascii_digit();
-        if a_digit && b_digit {
-            let a_end = a
-                .bytes()
-                .position(|c| !c.is_ascii_digit())
-                .unwrap_or(a.len());
-            let b_end = b
-                .bytes()
-                .position(|c| !c.is_ascii_digit())
-                .unwrap_or(b.len());
-            let a_num = a[..a_end].trim_start_matches('0');
-            let b_num = b[..b_end].trim_start_matches('0');
-            let ord = a_num.len().cmp(&b_num.len()).then_with(|| a_num.cmp(b_num));
-            if ord != Ordering::Equal {
-                return ord;
-            }
-            a = &a[a_end..];
-            b = &b[b_end..];
-        } else {
-            let ca = a.chars().next().unwrap();
-            let cb = b.chars().next().unwrap();
-            let ord = ca.to_lowercase().cmp(cb.to_lowercase());
-            if ord != Ordering::Equal {
-                return ord;
-            }
-            a = &a[ca.len_utf8()..];
-            b = &b[cb.len_utf8()..];
-        }
-    }
-    a.len().cmp(&b.len())
-}
-
-/// Compares two optional finite `f64` values, always placing `None` and non-finite
-/// (`NaN` / `±inf`) values at the bottom regardless of sort direction.
-#[must_use]
-pub fn cmp_opt_f64(a: Option<f64>, b: Option<f64>, dir: SortDir) -> Ordering {
-    let a = a.filter(|v| v.is_finite());
-    let b = b.filter(|v| v.is_finite());
-    match (a, b) {
-        (Some(va), Some(vb)) => dir.apply(va.total_cmp(&vb)),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
-}
-
-/// Compares two optional `i64` values (e.g. timestamps), always placing `None` at the bottom.
-#[must_use]
-pub fn cmp_opt_i64(a: Option<i64>, b: Option<i64>, dir: SortDir) -> Ordering {
-    match (a, b) {
-        (Some(va), Some(vb)) => dir.apply(va.cmp(&vb)),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
-}
-
-/// Compares two optional `usize` values, always placing `None` at the bottom.
-#[must_use]
-pub fn cmp_opt_usize(a: Option<usize>, b: Option<usize>, dir: SortDir) -> Ordering {
-    match (a, b) {
-        (Some(va), Some(vb)) => dir.apply(va.cmp(&vb)),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
-}
-
-/// Compares two strings naturally and case-insensitively (embedded ASCII digit
-/// runs are compared numerically, so `"ROI_2" < "ROI_10"`), always placing
-/// empty / placeholder `"—"` / `"None"` strings at the bottom regardless of
-/// sort direction.
-#[must_use]
-pub fn cmp_str_ci(a: &str, b: &str, dir: SortDir) -> Ordering {
-    let is_missing = |s: &str| {
-        let t = s.trim();
-        t.is_empty() || t == "—" || t == "-" || t.eq_ignore_ascii_case("none")
-    };
-    match (is_missing(a), is_missing(b)) {
-        (false, true) => Ordering::Less,
-        (true, false) => Ordering::Greater,
-        (true, true) => Ordering::Equal,
-        (false, false) => {
-            let ord = cmp_natural_ci(a, b).then_with(|| a.cmp(b));
-            dir.apply(ord)
-        }
-    }
-}
-
 impl SortDir {
     /// Applies this direction to a natural (ascending) [`Ordering`].
     #[must_use]
@@ -194,19 +92,19 @@ impl<C: Copy + PartialEq> SortState<C> {
                 let (rect, arrow_resp) =
                     ui.allocate_exact_size(egui::vec2(8.0, 10.0), egui::Sense::click());
                 if is_active {
-                    let c = rect.center();
+                    let center = rect.center();
                     let dx = 3.5;
                     let dy = 2.5;
                     let pts = match self.dir {
                         SortDir::Asc => vec![
-                            egui::pos2(c.x, c.y - dy),
-                            egui::pos2(c.x + dx, c.y + dy),
-                            egui::pos2(c.x - dx, c.y + dy),
+                            egui::pos2(center.x, center.y - dy),
+                            egui::pos2(center.x + dx, center.y + dy),
+                            egui::pos2(center.x - dx, center.y + dy),
                         ],
                         SortDir::Desc => vec![
-                            egui::pos2(c.x - dx, c.y - dy),
-                            egui::pos2(c.x + dx, c.y - dy),
-                            egui::pos2(c.x, c.y + dy),
+                            egui::pos2(center.x - dx, center.y - dy),
+                            egui::pos2(center.x + dx, center.y - dy),
+                            egui::pos2(center.x, center.y + dy),
                         ],
                     };
                     let color = ui.visuals().strong_text_color();
@@ -244,6 +142,118 @@ impl<C: Copy + PartialEq> SortState<C> {
     }
 }
 
+/// Compares two booleans (`false < true` in ascending order).
+#[must_use]
+pub fn cmp_bool(lhs: bool, rhs: bool, dir: SortDir) -> Ordering {
+    dir.apply(lhs.cmp(&rhs))
+}
+
+/// Natural, case-insensitive comparison of two non-missing strings.
+///
+/// Compares contiguous ASCII digit runs by numeric value (without overflow)
+/// and non-digit characters case-insensitively.
+fn cmp_natural_ci(mut lhs: &str, mut rhs: &str) -> Ordering {
+    while let (Some(&b_lhs), Some(&b_rhs)) = (lhs.as_bytes().first(), rhs.as_bytes().first()) {
+        if b_lhs.is_ascii_digit() && b_rhs.is_ascii_digit() {
+            let lhs_end = lhs
+                .bytes()
+                .position(|byte| !byte.is_ascii_digit())
+                .unwrap_or(lhs.len());
+            let rhs_end = rhs
+                .bytes()
+                .position(|byte| !byte.is_ascii_digit())
+                .unwrap_or(rhs.len());
+            let (lhs_digits, lhs_rest) = lhs.split_at_checked(lhs_end).unwrap_or((lhs, ""));
+            let (rhs_digits, rhs_rest) = rhs.split_at_checked(rhs_end).unwrap_or((rhs, ""));
+            let lhs_num = lhs_digits.trim_start_matches('0');
+            let rhs_num = rhs_digits.trim_start_matches('0');
+            let ord = lhs_num
+                .len()
+                .cmp(&rhs_num.len())
+                .then_with(|| lhs_num.cmp(rhs_num));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            lhs = lhs_rest;
+            rhs = rhs_rest;
+        } else {
+            let mut lhs_chars = lhs.chars();
+            let mut rhs_chars = rhs.chars();
+            let (Some(ch_lhs), Some(ch_rhs)) = (lhs_chars.next(), rhs_chars.next()) else {
+                break;
+            };
+            let ord = ch_lhs.to_lowercase().cmp(ch_rhs.to_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            lhs = lhs_chars.as_str();
+            rhs = rhs_chars.as_str();
+        }
+    }
+    lhs.len().cmp(&rhs.len())
+}
+
+/// Compares two optional finite `f64` values, always placing `None` and non-finite
+/// (`NaN` / `±inf`) values at the bottom regardless of sort direction.
+#[must_use]
+pub fn cmp_opt_f64(lhs: Option<f64>, rhs: Option<f64>, dir: SortDir) -> Ordering {
+    let lhs_fin = lhs.filter(|val| val.is_finite());
+    let rhs_fin = rhs.filter(|val| val.is_finite());
+    match (lhs_fin, rhs_fin) {
+        (Some(va), Some(vb)) => dir.apply(va.total_cmp(&vb)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Compares two optional `i64` values (e.g. timestamps), always placing `None` at the bottom.
+#[must_use]
+pub fn cmp_opt_i64(lhs: Option<i64>, rhs: Option<i64>, dir: SortDir) -> Ordering {
+    match (lhs, rhs) {
+        (Some(va), Some(vb)) => dir.apply(va.cmp(&vb)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Compares two optional `usize` values, always placing `None` at the bottom.
+#[must_use]
+pub fn cmp_opt_usize(lhs: Option<usize>, rhs: Option<usize>, dir: SortDir) -> Ordering {
+    match (lhs, rhs) {
+        (Some(va), Some(vb)) => dir.apply(va.cmp(&vb)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Compares two strings naturally and case-insensitively.
+///
+/// Embedded ASCII digit runs are compared numerically (`"ROI_2" < "ROI_10"`),
+/// always placing empty / placeholder `"—"` / `"None"` strings at the bottom
+/// regardless of sort direction.
+#[must_use]
+pub fn cmp_str_ci(lhs: &str, rhs: &str, dir: SortDir) -> Ordering {
+    let is_missing = |text: &str| {
+        let trimmed = text.trim();
+        trimmed.is_empty()
+            || trimmed == "—"
+            || trimmed == "-"
+            || trimmed.eq_ignore_ascii_case("none")
+    };
+    match (is_missing(lhs), is_missing(rhs)) {
+        (false, true) => Ordering::Less,
+        (true, false) => Ordering::Greater,
+        (true, true) => Ordering::Equal,
+        (false, false) => {
+            let ord = cmp_natural_ci(lhs, rhs).then_with(|| lhs.cmp(rhs));
+            dir.apply(ord)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,31 +265,53 @@ mod tests {
     }
 
     #[test]
-    fn cmp_opt_f64_keeps_missing_and_nan_at_bottom() {
-        let mut vals = [None, Some(f64::NAN), Some(10.0), Some(2.0), Some(5.0)];
-        vals.sort_by(|&a, &b| cmp_opt_f64(a, b, SortDir::Asc));
-        assert_eq!(vals[0], Some(2.0));
-        assert_eq!(vals[1], Some(5.0));
-        assert_eq!(vals[2], Some(10.0));
-        assert!(vals[3].is_none() || vals[3].is_some_and(f64::is_nan));
-        assert!(vals[4].is_none() || vals[4].is_some_and(f64::is_nan));
+    fn cmp_bool_and_optional_ints_order_correctly() {
+        assert_eq!(cmp_bool(false, true, SortDir::Asc), Ordering::Less);
+        assert_eq!(cmp_bool(false, true, SortDir::Desc), Ordering::Greater);
+        assert_eq!(cmp_opt_i64(Some(1), None, SortDir::Desc), Ordering::Less);
+        assert_eq!(cmp_opt_i64(Some(1), Some(2), SortDir::Asc), Ordering::Less);
+        assert_eq!(
+            cmp_opt_usize(None, Some(3), SortDir::Asc),
+            Ordering::Greater
+        );
+        assert_eq!(
+            cmp_opt_usize(Some(3), Some(5), SortDir::Desc),
+            Ordering::Greater
+        );
+    }
 
-        vals.sort_by(|&a, &b| cmp_opt_f64(a, b, SortDir::Desc));
-        assert_eq!(vals[0], Some(10.0));
-        assert_eq!(vals[1], Some(5.0));
-        assert_eq!(vals[2], Some(2.0));
-        assert!(vals[3].is_none() || vals[3].is_some_and(f64::is_nan));
-        assert!(vals[4].is_none() || vals[4].is_some_and(f64::is_nan));
+    #[test]
+    fn cmp_opt_f64_keeps_missing_and_nan_at_bottom() {
+        let mut vals = [
+            None,
+            Some(f64::NAN),
+            Some(10.0_f64),
+            Some(2.0_f64),
+            Some(5.0_f64),
+        ];
+        vals.sort_by(|&lhs, &rhs| cmp_opt_f64(lhs, rhs, SortDir::Asc));
+        assert_eq!(vals.first().copied().flatten(), Some(2.0_f64));
+        assert_eq!(vals.get(1).copied().flatten(), Some(5.0_f64));
+        assert_eq!(vals.get(2).copied().flatten(), Some(10.0_f64));
+        assert!(vals.get(3).is_some_and(|val| val.is_none_or(f64::is_nan)));
+        assert!(vals.get(4).is_some_and(|val| val.is_none_or(f64::is_nan)));
+
+        vals.sort_by(|&lhs, &rhs| cmp_opt_f64(lhs, rhs, SortDir::Desc));
+        assert_eq!(vals.first().copied().flatten(), Some(10.0_f64));
+        assert_eq!(vals.get(1).copied().flatten(), Some(5.0_f64));
+        assert_eq!(vals.get(2).copied().flatten(), Some(2.0_f64));
+        assert!(vals.get(3).is_some_and(|val| val.is_none_or(f64::is_nan)));
+        assert!(vals.get(4).is_some_and(|val| val.is_none_or(f64::is_nan)));
     }
 
     #[test]
     fn cmp_str_ci_case_insensitive_and_placeholders_last() {
         let mut items = ["None", "beta", "Alpha", "", "—", "gamma"];
-        items.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Asc));
-        assert_eq!(&items[..3], &["Alpha", "beta", "gamma"]);
+        items.sort_by(|lhs, rhs| cmp_str_ci(lhs, rhs, SortDir::Asc));
+        assert_eq!(items.get(..3), Some(&["Alpha", "beta", "gamma"][..]));
 
-        items.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Desc));
-        assert_eq!(&items[..3], &["gamma", "beta", "Alpha"]);
+        items.sort_by(|lhs, rhs| cmp_str_ci(lhs, rhs, SortDir::Desc));
+        assert_eq!(items.get(..3), Some(&["gamma", "beta", "Alpha"][..]));
     }
 
     #[test]
@@ -287,7 +319,7 @@ mod tests {
         let mut rois = [
             "ROI_10", "ROI_2", "ROI_0", "ROI_19", "ROI_1", "ROI_20", "ROI_3",
         ];
-        rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Asc));
+        rois.sort_by(|lhs, rhs| cmp_str_ci(lhs, rhs, SortDir::Asc));
         assert_eq!(
             rois,
             [
@@ -295,7 +327,7 @@ mod tests {
             ]
         );
 
-        rois.sort_by(|a, b| cmp_str_ci(a, b, SortDir::Desc));
+        rois.sort_by(|lhs, rhs| cmp_str_ci(lhs, rhs, SortDir::Desc));
         assert_eq!(
             rois,
             [
@@ -352,14 +384,14 @@ mod tests {
 
     #[test]
     fn sort_state_toggle_switches_column_and_direction() {
-        let mut s = SortState::new(Col::Name, SortDir::Asc);
-        assert_eq!(s.dir.arrow(), " ↑");
+        let mut sort = SortState::new(Col::Name, SortDir::Asc);
+        assert_eq!(sort.dir.arrow(), " ↑");
 
-        s.toggle(Col::Name);
-        assert_eq!(s, SortState::new(Col::Name, SortDir::Desc));
-        assert_eq!(s.dir.arrow(), " ↓");
+        sort.toggle(Col::Name);
+        assert_eq!(sort, SortState::new(Col::Name, SortDir::Desc));
+        assert_eq!(sort.dir.arrow(), " ↓");
 
-        s.toggle(Col::Value);
-        assert_eq!(s, SortState::new(Col::Value, SortDir::Asc));
+        sort.toggle(Col::Value);
+        assert_eq!(sort, SortState::new(Col::Value, SortDir::Asc));
     }
 }

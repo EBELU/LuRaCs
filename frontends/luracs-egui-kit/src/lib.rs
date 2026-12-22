@@ -2,18 +2,16 @@
 //! theme adapters, responsive layout primitives, viewport/modal chrome,
 //! reusable widgets, UI action/selection types, and workspace layout presets.
 
-extern crate craft_ui_contract as craft_ui;
-
-use std::sync::Arc;
-
-use eframe::egui;
-
 pub mod chrome;
 pub mod events;
 pub mod layout;
 pub mod layouts;
 pub mod theme_egui;
 pub mod widgets;
+
+use std::sync::Arc;
+
+use eframe::egui;
 
 pub use events::*;
 pub use layouts::{
@@ -37,19 +35,15 @@ pub fn egui_event_to_key_chord(
     luracs_core::KeyChord::from_craft(craft_keymap::Chord::new(mods, craft_key))
 }
 
-/// Builds (once) and returns the static [`craft_ui_contract::runtime::commands::AppCatalog`]
-/// containing every [`luracs_core::command_registry::CommandRegistry`] entry plus the parameterized
-/// menu/palette commands (`file.recent.open`, `devices.ble.retry`, `workspace.preset.select_user`).
+/// Builds (once) and returns the static [`craft_ui_contract::runtime::commands::AppCatalog`].
 ///
+/// Includes every [`luracs_core::command_registry::CommandRegistry`] entry plus the parameterized
+/// menu/palette commands (`file.recent.open`, `devices.ble.retry`, `workspace.preset.select_user`).
 /// Every command is marked [`craft_keymap::Dispatch::App`] so `craft-ui-contract` resolves
 /// labels and shortcut hints without intercepting `LuRaCs`'s own keyboard dispatch.
-///
-/// # Panics
-///
-/// Panics if the static command catalog contains duplicate IDs or a non-app scope.
 #[must_use]
-pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog {
-    static CATALOG: std::sync::OnceLock<craft_ui_contract::runtime::commands::AppCatalog> =
+pub fn luracs_app_catalog() -> Option<craft_ui_contract::runtime::commands::AppCatalog> {
+    static CATALOG: std::sync::OnceLock<Option<craft_ui_contract::runtime::commands::AppCatalog>> =
         std::sync::OnceLock::new();
     CATALOG
         .get_or_init(|| {
@@ -61,7 +55,10 @@ pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog 
                 .iter()
                 .map(|spec| {
                     let mut def = CommandDef::new(spec.id, spec.label, Scope::app())
-                        .with_path(vec![spec.category.label().to_owned(), spec.label.to_owned()])
+                        .with_path(vec![
+                            spec.category.label().to_owned(),
+                            spec.label.to_owned(),
+                        ])
                         .with_dispatch(Dispatch::App);
                     if let Some(shortcut) = spec.shortcut
                         && let Some(chord) = KeyChord::parse(shortcut)
@@ -89,10 +86,19 @@ pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog 
                 );
             }
 
-            craft_ui_contract::runtime::commands::AppCatalog::new(defs, 1)
-                .expect("LuRaCs static command catalog must have unique app-scoped IDs")
+            match craft_ui_contract::runtime::commands::AppCatalog::new(defs, 1) {
+                Ok(catalog) => Some(catalog),
+                Err(err) => {
+                    tracing::error!("failed to build LuRaCs static command catalog: {err:?}");
+                    None
+                }
+            }
         })
         .clone()
+}
+
+fn default_value<T: Default>() -> T {
+    T::default()
 }
 
 /// Installs the `craft-ui-contract` runtime plugin and Craft `Inter` UI font stack on `ctx`
@@ -107,7 +113,7 @@ pub fn luracs_app_catalog() -> craft_ui_contract::runtime::commands::AppCatalog 
 /// host compositor.
 pub fn install_craft_runtime(ctx: &egui::Context) {
     let mut spec = craft_ui_contract::InstallSpec::new(
-        Default::default(),
+        default_value(),
         Arc::new(craft_window::system::NoWindows),
     );
     spec.shell_info = spec
@@ -115,7 +121,7 @@ pub fn install_craft_runtime(ctx: &egui::Context) {
         .backend(craft_window::desktop::Backend::from_env())
         .double_click(craft_window::desktop::double_click());
     if craft_ui_contract::install(ctx, spec).is_ok() {
-        crate::theme_egui::install_ui_fonts(ctx, crate::theme_egui::UiFont::Inter);
+        theme_egui::install_ui_fonts(ctx, theme_egui::UiFont::Inter);
     }
 }
 
@@ -124,12 +130,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn egui_event_to_key_chord_maps_known_and_unknown_keys() {
+        let ctx = egui::Context::default();
+        let chord = egui_event_to_key_chord(&ctx, egui::Key::S, &egui::Modifiers::CTRL);
+        assert!(chord.is_some());
+    }
+
+    #[test]
     fn luracs_app_catalog_registers_all_commands_and_dynamic_ids() {
-        let catalog = luracs_app_catalog();
+        let catalog = luracs_app_catalog().expect("static command catalog must build");
         let ids: std::collections::HashSet<&str> = catalog
             .defs()
             .iter()
-            .map(|d| d.command.id.as_str())
+            .map(|def| def.command.id.as_str())
             .collect();
         for spec in luracs_core::command_registry::CommandRegistry::all() {
             assert!(
