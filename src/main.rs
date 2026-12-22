@@ -22,60 +22,93 @@ use std::time::Duration;
 
 use clap::Parser;
 
-use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt};
+use luracs_core::settings::{Settings, SharedSettings, SharedSettingsExt as _};
 use luracs_core::{IoManager, NewRoi, RunManager, SpectrogramManager, SpectrumManager};
 
 #[derive(Parser, Debug)]
 #[command(name = "LuRaCs", version = env!("CARGO_PKG_VERSION"))]
 struct Cli {
-    #[arg(long)]
-    headless: bool,
-
-    #[arg(long)]
-    debug: bool,
-
     // NOTE: Underscore aliases preserve backward-compatible flag spellings
     // alongside clap's default kebab-case flags.
-    #[arg(long, alias = "import_spectrum", num_args = 1..)]
-    import_spectrum: Option<Vec<PathBuf>>,
-
-    #[arg(long, num_args = 1..)]
-    nuclides: Option<Vec<String>>,
+    #[arg(long = "bluetooth", alias = "ble", num_args = 1..)]
+    bluetooth: Option<Vec<String>>,
 
     #[arg(long, alias = "clear_local_cache")]
     clear_local_cache: bool,
 
-    #[arg(long, alias = "map_url")]
-    map_url: Option<String>,
+    #[arg(long)]
+    debug: bool,
+
+    #[arg(long)]
+    headless: bool,
+
+    #[arg(long, alias = "import_rois")]
+    import_rois: Option<PathBuf>,
+
+    #[arg(long, alias = "import_spectrum", num_args = 1..)]
+    import_spectrum: Option<Vec<PathBuf>>,
 
     #[arg(long, alias = "map_file")]
     map_file: Option<PathBuf>,
 
-    #[arg(long, alias = "import_rois")]
-    import_rois: Option<PathBuf>,
+    #[arg(long, alias = "map_url")]
+    map_url: Option<String>,
+
+    #[arg(long = "network", alias = "nw", num_args = 1..)]
+    network: Option<Vec<String>>,
+
+    #[arg(long, num_args = 1..)]
+    nuclides: Option<Vec<String>>,
 
     /// `--roi <LOWER> <UPPER>`, repeatable.
     #[arg(long = "roi", num_args = 2, value_names = ["LOWER", "UPPER"], action = clap::ArgAction::Append)]
     roi: Option<Vec<f64>>,
 
-    #[arg(long = "bluetooth", alias = "ble", num_args = 1..)]
-    bluetooth: Option<Vec<String>>,
+    #[arg(long, alias = "serial_gps")]
+    serial_gps: Option<String>,
 
     #[arg(long = "usb", num_args = 1..)]
     usb: Option<Vec<String>>,
-
-    #[arg(long = "network", alias = "nw", num_args = 1..)]
-    network: Option<Vec<String>>,
-
-    #[arg(long, alias = "serial_gps")]
-    serial_gps: Option<String>,
 }
 
-fn dispatch_cli_args(
+fn scan_and_log_usb_devices() {
+    let devices = luracs_core::scan_usb_devices();
+    tracing::info!(count = devices.len(), "--usb: scanned USB devices");
+    for dev in devices {
+        // TODO(cli): Match scanned USB devices against registered detector wrappers and connect.
+        tracing::debug!(?dev, "USB device found");
+    }
+}
+
+fn add_network_devices(ips: &[String], run_manager: &mut RunManager) {
+    for ip in ips {
+        run_manager.add_network_detective_x(ip);
+        tracing::info!(ip, "--network: added Detective-X device");
+    }
+}
+
+fn import_cli_spectra(paths: &[PathBuf]) {
+    for path in paths {
+        if path.is_file() {
+            // TODO(cli): Parse and import spectrum via IoManager and SpectrumManager.
+            tracing::info!(path = %path.display(), "--import_spectrum: dispatch via IoManager");
+        } else {
+            tracing::warn!(path = %path.display(), "--import_spectrum: path is not a file, skipping");
+        }
+    }
+}
+
+fn add_cli_rois(bounds: &[f64], roi_manager: &mut luracs_core::RoiManager) {
+    let chunks = bounds.as_chunks::<2>().0;
+    for chunk in chunks {
+        roi_manager.add_roi(NewRoi::new(chunk[0], chunk[1]));
+    }
+    tracing::info!(count = chunks.len(), "--roi: added ROIs");
+}
+
+fn dispatch_device_flags(
     cli: &Cli,
-    _shared_settings: &SharedSettings,
     run_manager: &mut RunManager,
-    roi_manager: &mut luracs_core::RoiManager,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if cli.debug {
         run_manager.add_mock_device();
@@ -88,43 +121,38 @@ fn dispatch_cli_args(
     }
 
     if cli.usb.is_some() {
-        let devices = luracs_core::scan_usb_devices();
-        tracing::info!(count = devices.len(), "--usb: scanned USB devices");
-        for dev in devices {
-            // TODO(cli): Match scanned USB devices against registered detector wrappers and connect.
-            tracing::debug!(?dev, "USB device found");
-        }
+        scan_and_log_usb_devices();
     }
 
     if let Some(ips) = &cli.network {
-        for ip in ips {
-            run_manager.add_network_detective_x(ip);
-            tracing::info!(ip, "--network: added Detective-X device");
-        }
+        add_network_devices(ips, run_manager);
     }
 
+    Ok(())
+}
+
+fn dispatch_input_flags(cli: &Cli, roi_manager: &mut luracs_core::RoiManager) {
     if let Some(paths) = &cli.import_spectrum {
-        for path in paths {
-            if path.is_file() {
-                // TODO(cli): Parse and import spectrum via IoManager and SpectrumManager.
-                tracing::info!(path = %path.display(), "--import_spectrum: dispatch via IoManager");
-            } else {
-                tracing::warn!(path = %path.display(), "--import_spectrum: path is not a file, skipping");
-            }
-        }
+        import_cli_spectra(paths);
     }
 
     if let Some(bounds) = &cli.roi {
-        let chunks = bounds.as_chunks::<2>().0;
-        for chunk in chunks {
-            roi_manager.add_roi(NewRoi::new(chunk[0], chunk[1]));
-        }
-        tracing::info!(count = chunks.len(), "--roi: added ROIs");
+        add_cli_rois(bounds, roi_manager);
     }
 
     if cli.map_url.is_some() && cli.map_file.is_some() {
         tracing::warn!("Both --map_url and --map_file given; ignoring both");
     }
+}
+
+fn dispatch_cli_args(
+    cli: &Cli,
+    _shared_settings: &SharedSettings,
+    run_manager: &mut RunManager,
+    roi_manager: &mut luracs_core::RoiManager,
+) -> Result<(), Box<dyn std::error::Error>> {
+    dispatch_device_flags(cli, run_manager)?;
+    dispatch_input_flags(cli, roi_manager);
 
     if let Some(port) = &cli.serial_gps {
         tracing::info!(port = %port, "--serial_gps: connecting");
@@ -138,9 +166,9 @@ fn dispatch_cli_args(
 #[cfg_attr(coverage_nightly, coverage(off))]
 fn load_settings(headless: bool) -> Result<SharedSettings, Box<dyn std::error::Error>> {
     let mut settings = Settings::new()?;
-    if let Err(e) = settings.load() {
+    if let Err(err) = settings.load() {
         // First run is not an error, but a corrupt file should still surface.
-        tracing::warn!("Settings load warning: {e}");
+        tracing::warn!("Settings load warning: {err}");
     }
     settings.headless = headless;
     Ok(Arc::new(RwLock::new(settings)))
@@ -164,13 +192,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared_settings = load_settings(cli.headless)?;
 
     let (mut run_manager, spectrum_manager, mut roi_manager, spectrogram_manager, mut io_manager) = {
-        let s = shared_settings.read_settings();
+        let settings = shared_settings.read_settings();
         (
-            RunManager::from_settings(&s)?,
-            SpectrumManager::from_settings(&s)?,
+            RunManager::from_settings(&settings)?,
+            SpectrumManager::from_settings(&settings)?,
             luracs_core::RoiManager::new(),
             SpectrogramManager::new(),
-            IoManager::from_settings(&s),
+            IoManager::from_settings(&settings),
         )
     };
 
@@ -216,15 +244,15 @@ mod tests {
     use luracs_core::settings::{PathOverrides, Paths};
 
     #[test]
-    fn test_bootstrap_helpers_dispatch_cli_and_shutdown() {
+    fn bootstrap_helpers_dispatch_cli_and_shutdown() {
         let (shared, dir) = test_settings("bootstrap");
 
         let (_spectrum_manager, mut io_manager, mut run_manager) = {
-            let s = shared.read_settings();
+            let settings = shared.read_settings();
             (
-                SpectrumManager::from_settings(&s).unwrap(),
-                IoManager::from_settings(&s),
-                RunManager::from_settings(&s).unwrap(),
+                SpectrumManager::from_settings(&settings).unwrap(),
+                IoManager::from_settings(&settings),
+                RunManager::from_settings(&settings).unwrap(),
             )
         };
         let mut roi_manager = luracs_core::RoiManager::new();
@@ -257,7 +285,7 @@ mod tests {
         dispatch_cli_args(&cli, &shared, &mut run_manager, &mut roi_manager).unwrap();
 
         let roi = roi_manager.get_roi("ROI_0").expect("ROI from --roi");
-        assert_eq!(roi.roi_bound, (100.0, 200.0));
+        assert_eq!(roi.roi_bound, (100.0_f64, 200.0_f64));
         assert!(run_manager.has_gps());
 
         // Startup discovery path with nothing indexed is a no-op
@@ -272,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cli_parsing() {
+    fn cli_parsing() {
         let cli = Cli::try_parse_from([
             "LuRaCs",
             "--headless",
@@ -295,14 +323,14 @@ mod tests {
         .unwrap();
         assert!(cli.headless);
         assert!(cli.debug);
-        assert_eq!(cli.roi, Some(vec![10.0, 20.0, 30.0, 40.0]));
-        assert_eq!(cli.bluetooth, Some(vec!["RadiaCode-102".to_string()]));
-        assert_eq!(cli.network, Some(vec!["10.0.0.1".to_string()]));
+        assert_eq!(cli.roi, Some(vec![10.0_f64, 20.0_f64, 30.0_f64, 40.0_f64]));
+        assert_eq!(cli.bluetooth, Some(vec!["RadiaCode-102".to_owned()]));
+        assert_eq!(cli.network, Some(vec!["10.0.0.1".to_owned()]));
         assert_eq!(cli.serial_gps.as_deref(), Some("Mock"));
         assert!(cli.map_file.is_none());
 
         // --roi requires exactly two values
-        assert!(Cli::try_parse_from(["LuRaCs", "--roi", "1"]).is_err());
+        drop(Cli::try_parse_from(["LuRaCs", "--roi", "1"]).unwrap_err());
         // Kebab-case spellings are accepted too
         let kebab = Cli::try_parse_from([
             "LuRaCs",
