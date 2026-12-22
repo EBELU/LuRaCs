@@ -21,7 +21,7 @@ flowchart TD
     end
 
     subgraph ANALYSIS["Spectroscopy & Time-Series Managers"]
-        SM["SpectrumManager (active & live spectra · background sub · InstrumentDiscovered)"]
+        SM["SpectrumManager (active & live spectra · dynamic device_calibrations tracking · background sub · InstrumentDiscovered)"]
         ROIM["RoiManager (ROI CRUD · Gaussian/ODR fitting · nuclide assignment)"]
         SGM["SpectrogramManager (live & loaded spectrograms · connection_key routing)"]
         SG["spectrogram.rs (Spectrogram · SQLite writer · rolling deque · dose)"]

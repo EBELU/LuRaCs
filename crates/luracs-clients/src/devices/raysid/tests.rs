@@ -1242,3 +1242,113 @@ async fn test_raysid_live_sync_and_sparse_channel_spectrum_packets_and_1byte_0x3
 
     drv.stop_workers();
 }
+
+#[tokio::test]
+async fn test_raysid_default_kev_calibration_tracks_energy_range_and_channel_th_avg() {
+    use crate::device_wrapper_base::SettingValue;
+
+    fn horner(coeffs: &[f64], ch: f64) -> f64 {
+        coeffs.iter().fold(0.0, |acc, &c| acc.mul_add(ch, c))
+    }
+    fn assert_strictly_monotonic_1800(coeffs: &[f64], label: &str) {
+        assert!(coeffs.len() >= 2, "{label}: expected polynomial coefficients");
+        assert!(
+            coeffs.iter().all(|c| c.is_finite()),
+            "{label}: non-finite coefficient in {coeffs:?}"
+        );
+        let mut prev = horner(coeffs, 0.0);
+        for ch in 1..1800 {
+            let cur = horner(coeffs, f64::from(ch));
+            assert!(
+                cur > prev,
+                "{label}: non-monotonic at ch={ch} (prev={prev}, cur={cur})"
+            );
+            prev = cur;
+        }
+    }
+
+    let mock = Arc::new(MockLink::ble_mock("BLE:RaySID-cal"));
+    let drv = from_link(mock.clone(), "RaySID-cal");
+
+    // 1. Default Mid range (channelThAvg = 847.0):
+    let spec_mid = drv.read_spectrum().await.unwrap();
+    let mid_cal = spec_mid
+        .calib_coeff
+        .expect("RaySID read_spectrum must return default keV calibration coefficients");
+    assert_strictly_monotonic_1800(&mid_cal, "Mid@847");
+    assert!((0.0..=30.0).contains(&horner(&mid_cal, 0.0)));
+    assert!((2050.0..=2150.0).contains(&horner(&mid_cal, 1799.0)));
+    assert!(
+        (horner(&mid_cal, 1.2749 * 847.0) - 661.7).abs() <= 8.0,
+        "Mid Cs-137 mismatch: got {}",
+        horner(&mid_cal, 1.2749 * 847.0)
+    );
+    assert!(
+        (horner(&mid_cal, 1.9279 * 847.0) - 1460.8).abs() <= 12.0,
+        "Mid K-40 mismatch: got {}",
+        horner(&mid_cal, 1.9279 * 847.0)
+    );
+
+    // 2. Receive 0x02 status packet with channelThAvg = 825.0 (`(825 - 700) * 100 = 12_500`)
+    //    and switch energy_range to Low (`8..1000 keV`).
+    let mut status_body = Vec::new();
+    status_body.extend_from_slice(&1235u16.to_le_bytes()); // 23.5 C
+    status_body.extend_from_slice(&90u16.to_le_bytes()); // 90% battery
+    status_body.push(0); // not charging
+    status_body.extend_from_slice(&125i16.to_le_bytes()); // channelTh - 700
+    status_body.extend_from_slice(&12_500i16.to_le_bytes()); // (channelThAvg - 700) * 100 -> 825.0
+    status_body.push(0x01); // temp_ok
+    status_body.extend_from_slice(&0u16.to_le_bytes()); // uart_errors
+    mock.push_incoming(build_real_firmware_frame(0x02, &status_body, true));
+
+    drv.start_workers();
+    drv.apply_setting(
+        "energy_range",
+        SettingValue::Choice(EnergyRange::Low.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+
+    // Wait briefly for rx_task to ingest the 0x02 channelThAvg status update:
+    let mut low_cal = Vec::new();
+    for _ in 0..30 {
+        low_cal = drv.read_spectrum().await.unwrap().calib_coeff.unwrap();
+        if (horner(&low_cal, 825.0) - 239.0).abs() <= 4.0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert_strictly_monotonic_1800(&low_cal, "Low@825");
+    assert!((980.0..=1020.0).contains(&horner(&low_cal, 1799.0)));
+    assert!(
+        (horner(&low_cal, 825.0) - 239.0).abs() <= 5.0,
+        "Low Pb-212 239 keV must track shifted channelThAvg=825, got {}",
+        horner(&low_cal, 825.0)
+    );
+    assert!(
+        (horner(&low_cal, 1500.0) - 661.7).abs() <= 8.0,
+        "Low Cs-137 mismatch: got {}",
+        horner(&low_cal, 1500.0)
+    );
+
+    // 3. Switch energy_range to High (`20..3500 keV`):
+    drv.apply_setting(
+        "energy_range",
+        SettingValue::Choice(EnergyRange::High.as_setting_str().to_string()),
+    )
+    .await
+    .unwrap();
+    let high_cal = drv.read_spectrum().await.unwrap().calib_coeff.unwrap();
+    let high_apk_spline = super::protocol::default_channel_energies_kev(EnergyRange::High, 825.0);
+    assert_strictly_monotonic_1800(&high_cal, "High@825");
+    assert!((3450.0..=3550.0).contains(&horner(&high_cal, 1799.0)));
+    let tl208_ch = 1.6559 * 825.0;
+    let tl208_poly = horner(&high_cal, tl208_ch);
+    let tl208_spline = high_apk_spline[tl208_ch.round() as usize];
+    assert!(
+        (tl208_poly - tl208_spline).abs() <= 15.0 && (tl208_poly - 2614.5).abs() <= 30.0,
+        "High Tl-208 mismatch at channelThAvg=825: poly={tl208_poly}, apk_spline={tl208_spline}"
+    );
+
+    drv.stop_workers();
+}

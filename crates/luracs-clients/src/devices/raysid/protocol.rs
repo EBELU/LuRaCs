@@ -23,6 +23,12 @@ pub const OVERLOAD_MIN_CPS: f64 = 1_000_000.0;
 pub const OVERLOAD_MIN_DOSE_USV_H: f64 = 100_000.0;
 /// Maximum plausible single-acquisition uptime (`1` year in seconds); rejects uninitialized or corrupted tick words.
 pub const MAX_PLAUSIBLE_UPTIME_SECS: f64 = 31_536_000.0;
+/// Nominal `RaySID` reference stabilization threshold (`Source.java:76`, `SpectrumUtils.java:362`).
+pub const DEFAULT_CHANNEL_TH_AVG: f64 = 847.0;
+/// Lower clamp bound for `channelThAvg` preserving strictly ordered calibration knots across all ranges.
+pub const MIN_CHANNEL_TH_AVG: f64 = 660.0;
+/// Upper clamp bound for `channelThAvg` preserving strictly ordered calibration knots across all ranges.
+pub const MAX_CHANNEL_TH_AVG: f64 = 880.0;
 
 /// Decoded count-rate and dose-rate telemetry from a `0x17` packet.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +91,8 @@ pub struct DecodedStatus {
     pub channel_full: bool,
     /// Cumulative internal UART framing error counter.
     pub uart_errors: u16,
+    /// Temperature-compensated reference channel threshold (`700.0 + i16_le(frame[9..11]) / 100.0`, `Main.java:4485`).
+    pub channel_th_avg: Option<f64>,
 }
 
 /// `RaySID` spectrum energy range presets (`TX 0x1E` to change range, `TX 0x10` to clear spectrum).
@@ -909,6 +917,16 @@ pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
     let temperature = f64::from(temp_raw) / 10.0 - 100.0;
     let battery = (u16::from_le_bytes([frame[4], frame[5]]) & 0xFF) as u8;
     let charging = (frame[6] & 0x01) != 0;
+    let th_raw = i16::from_le_bytes([frame[7], frame[8]]);
+    let th_avg_raw = i16::from_le_bytes([frame[9], frame[10]]);
+    let channel_th_avg = if th_raw == 0 && th_avg_raw == 0 {
+        None
+    } else {
+        Some(
+            (f64::from(th_avg_raw) / 100.0 + 700.0)
+                .clamp(MIN_CHANNEL_TH_AVG, MAX_CHANNEL_TH_AVG),
+        )
+    };
     let state = frame[11];
     let temp_ok = (state & 0x01) != 0;
     let channel_full = (state & 0x02) != 0;
@@ -921,6 +939,7 @@ pub fn decode_status_packet(data: &[u8]) -> Option<DecodedStatus> {
         temp_ok,
         channel_full,
         uart_errors,
+        channel_th_avg,
     })
 }
 
@@ -1455,4 +1474,307 @@ impl SpectrumDecodeState<'_> {
         }
         true
     }
+}
+
+const CALIB_POLY_DEGREE: usize = 12;
+const CALIB_POLY_TERMS: usize = CALIB_POLY_DEGREE + 1;
+
+fn sanitize_channel_th_avg(channel_th_avg: f64) -> f64 {
+    if !channel_th_avg.is_finite() || channel_th_avg <= 0.0 {
+        DEFAULT_CHANNEL_TH_AVG
+    } else {
+        channel_th_avg.clamp(MIN_CHANNEL_TH_AVG, MAX_CHANNEL_TH_AVG)
+    }
+}
+
+/// Evaluates `SpectrumUtils.channel2kevOld` (`SpectrumUtils.java:485-626`) for one `RaySID` channel.
+#[must_use]
+#[expect(
+    clippy::suboptimal_flops,
+    reason = "matches upstream SpectrumUtils.java piecewise anchor formulas verbatim"
+)]
+pub fn channel_to_kev_piecewise(channel: f64, channel_th_avg: f64, range: EnergyRange) -> f64 {
+    if !(40.0..=1800.0).contains(&channel) {
+        return 0.0;
+    }
+    let f = sanitize_channel_th_avg(channel_th_avg);
+    let d = 847.0 - f;
+
+    let interp_table = |chs: &[f64], kevs: &[f64]| -> f64 {
+        for idx in 1..chs.len() {
+            let x1 = chs[idx];
+            if channel <= x1 {
+                let x0 = chs[idx - 1];
+                let y0 = kevs[idx - 1];
+                let denom = (x1 - x0).max(1e-9);
+                return y0 + (kevs[idx] - y0) * (channel - x0) / denom;
+            }
+        }
+        *kevs.last().unwrap_or(&0.0)
+    };
+
+    match range {
+        EnergyRange::Low => {
+            let chs = [
+                40.0,
+                100.0,
+                223.0 - 0.21 * d,
+                357.0 - 0.53 * d,
+                685.0 - 0.927 * d,
+                847.0 - 1.0 * d,
+                992.0 - 0.995 * d,
+                1081.0 - 0.97 * d,
+                1120.0 - 0.95 * d,
+                1381.0 - 0.6 * d,
+                1454.0 - 0.39 * d,
+                1474.0 - 0.29 * d,
+                1500.0,
+                1700.0,
+                1800.0,
+            ];
+            let kevs = [
+                8.0, 32.0, 59.5, 93.0, 185.7, 239.0, 295.0, 338.0, 352.0, 511.0, 583.0, 609.0,
+                661.7, 911.0, 1000.0,
+            ];
+            interp_table(&chs, &kevs)
+        }
+        EnergyRange::Mid => {
+            let chs = [
+                40.0,
+                0.1126 * f,
+                100.0,
+                0.2023 * f,
+                0.6318 * f,
+                0.8376 * f,
+                1.2091 * f,
+                1.2749 * f,
+                1.5094 * f,
+                1.9279 * f,
+                2.0007 * f,
+                1800.0,
+            ];
+            let kevs = [
+                15.0, 26.3, 32.0, 59.6, 238.6, 338.3, 583.2, 661.7, 911.2, 1460.8, 1609.0, 2100.0,
+            ];
+            interp_table(&chs, &kevs)
+        }
+        EnergyRange::High => {
+            let chs = [
+                40.0,
+                100.0,
+                0.1556 * f,
+                0.378 * f,
+                0.4929 * f,
+                0.7386 * f,
+                0.7995 * f,
+                0.9892 * f,
+                1.2847 * f,
+                1.3399 * f,
+                1.6559 * f,
+                1800.0,
+            ];
+            let kevs = [
+                20.0, 32.0, 59.6, 238.6, 338.3, 583.2, 661.7, 930.0, 1460.8, 1609.0, 2614.5, 3500.0,
+            ];
+            interp_table(&chs, &kevs)
+        }
+    }
+}
+
+/// Computes the 1,800-channel `keV` curve produced by `SpectrumUtils.recalculateEnergyCalibration`
+/// (`SpectrumUtils.java:344-470`, natural cubic spline over `0, 150, ..., 1650, 1799`).
+#[must_use]
+#[expect(
+    clippy::suboptimal_flops,
+    reason = "matches Apache Commons Math SplineInterpolator tridiagonal formulas cleanly"
+)]
+pub fn default_channel_energies_kev(range: EnergyRange, channel_th_avg: f64) -> Vec<f64> {
+    let f = sanitize_channel_th_avg(channel_th_avg);
+    let (start_kev, end_kev) = match range {
+        EnergyRange::Low => (8.0, 1000.0),
+        EnergyRange::Mid => (15.0, 2100.0),
+        EnergyRange::High => (20.0, 3500.0),
+    };
+
+    let mut xk = [0.0_f64; 13];
+    let mut yk = [0.0_f64; 13];
+    xk[0] = 0.0;
+    yk[0] = start_kev;
+    for k in 1..=11 {
+        let ch = (k * 150) as f64;
+        xk[k] = ch;
+        yk[k] = channel_to_kev_piecewise(ch, f, range);
+    }
+    xk[12] = (NUM_CHANNELS - 1) as f64;
+    yk[12] = end_kev;
+
+    let n = xk.len() - 1;
+    let mut h = [0.0_f64; 12];
+    for i in 0..n {
+        h[i] = xk[i + 1] - xk[i];
+    }
+
+    let mut mu = [0.0_f64; 12];
+    let mut z = [0.0_f64; 13];
+    for i in 1..n {
+        let g = 2.0 * (xk[i + 1] - xk[i - 1]) - h[i - 1] * mu[i - 1];
+        mu[i] = h[i] / g;
+        let num = 3.0 * (yk[i + 1] * h[i - 1] - yk[i] * (xk[i + 1] - xk[i - 1]) + yk[i - 1] * h[i])
+            / (h[i - 1] * h[i]);
+        z[i] = (num - h[i - 1] * z[i - 1]) / g;
+    }
+
+    let mut c = [0.0_f64; 13];
+    let mut b = [0.0_f64; 12];
+    let mut d = [0.0_f64; 12];
+    for j in (0..n).rev() {
+        c[j] = z[j] - mu[j] * c[j + 1];
+        b[j] = (yk[j + 1] - yk[j]) / h[j] - h[j] * (c[j + 1] + 2.0 * c[j]) / 3.0;
+        d[j] = (c[j + 1] - c[j]) / (3.0 * h[j]);
+    }
+
+    let mut out = Vec::with_capacity(NUM_CHANNELS);
+    let mut seg = 0usize;
+    for ch_idx in 0..NUM_CHANNELS {
+        let xv = ch_idx as f64;
+        while seg + 1 < n && xv >= xk[seg + 1] {
+            seg += 1;
+        }
+        let dx = xv - xk[seg];
+        out.push(yk[seg] + dx * (b[seg] + dx * (c[seg] + dx * d[seg])));
+    }
+    out
+}
+
+fn horner_eval(coeffs: &[f64], x: f64) -> f64 {
+    coeffs.iter().fold(0.0, |acc, &c| acc.mul_add(x, c))
+}
+
+fn solve_linear_13(
+    mut a: [[f64; CALIB_POLY_TERMS]; CALIB_POLY_TERMS],
+    mut b: [f64; CALIB_POLY_TERMS],
+) -> Option<[f64; CALIB_POLY_TERMS]> {
+    for col in 0..CALIB_POLY_TERMS {
+        let mut pivot_row = col;
+        let mut pivot_abs = a[col][col].abs();
+        for (row, a_row) in a.iter().enumerate().skip(col + 1) {
+            let cand = a_row[col].abs();
+            if cand > pivot_abs {
+                pivot_abs = cand;
+                pivot_row = row;
+            }
+        }
+        if !pivot_abs.is_finite() || pivot_abs < 1e-15 {
+            return None;
+        }
+        if pivot_row != col {
+            a.swap(col, pivot_row);
+            b.swap(col, pivot_row);
+        }
+        let diag = a[col][col];
+        for row in (col + 1)..CALIB_POLY_TERMS {
+            let factor = a[row][col] / diag;
+            a[row][col] = 0.0;
+            for k in (col + 1)..CALIB_POLY_TERMS {
+                a[row][k] = (-factor).mul_add(a[col][k], a[row][k]);
+            }
+            b[row] = (-factor).mul_add(b[col], b[row]);
+        }
+    }
+
+    let mut x = [0.0_f64; CALIB_POLY_TERMS];
+    for row in (0..CALIB_POLY_TERMS).rev() {
+        let mut sum = b[row];
+        for col in (row + 1)..CALIB_POLY_TERMS {
+            sum = (-a[row][col]).mul_add(x[col], sum);
+        }
+        let val = sum / a[row][row];
+        if !val.is_finite() {
+            return None;
+        }
+        x[row] = val;
+    }
+    Some(x)
+}
+
+/// Fits a strictly monotonic descending-degree polynomial `[a_d, ..., a_1, a_0]` (`keV` vs channel)
+/// to [`default_channel_energies_kev`] for the given [`EnergyRange`] and `channelThAvg`.
+#[must_use]
+pub fn default_calibration_coefficients(range: EnergyRange, channel_th_avg: f64) -> Vec<f64> {
+    let ys = default_channel_energies_kev(range, channel_th_avg);
+    let scale = (NUM_CHANNELS - 1) as f64;
+
+    let mut vtv = [[0.0_f64; CALIB_POLY_TERMS]; CALIB_POLY_TERMS];
+    let mut dtd = [[0.0_f64; CALIB_POLY_TERMS]; CALIB_POLY_TERMS];
+    let mut rhs = [0.0_f64; CALIB_POLY_TERMS];
+
+    for (ch_idx, &y) in ys.iter().enumerate() {
+        let u = (ch_idx as f64) / scale;
+        let mut upow = [1.0_f64; CALIB_POLY_TERMS];
+        for p in 1..CALIB_POLY_TERMS {
+            upow[p] = upow[p - 1] * u;
+        }
+        let mut v_row = [0.0_f64; CALIB_POLY_TERMS];
+        let mut d2_row = [0.0_f64; CALIB_POLY_TERMS];
+        for col in 0..CALIB_POLY_TERMS {
+            let p = CALIB_POLY_DEGREE - col;
+            v_row[col] = upow[p];
+            if p >= 2 {
+                d2_row[col] = ((p * (p - 1)) as f64) * upow[p - 2];
+            }
+        }
+        for i in 0..CALIB_POLY_TERMS {
+            rhs[i] = v_row[i].mul_add(y, rhs[i]);
+            for j in i..CALIB_POLY_TERMS {
+                vtv[i][j] = v_row[i].mul_add(v_row[j], vtv[i][j]);
+                dtd[i][j] = d2_row[i].mul_add(d2_row[j], dtd[i][j]);
+            }
+        }
+    }
+    for i in 0..CALIB_POLY_TERMS {
+        for j in 0..i {
+            vtv[i][j] = vtv[j][i];
+            dtd[i][j] = dtd[j][i];
+        }
+    }
+
+    for lam in [0.0_f64, 1e-8, 5e-8, 2e-7, 1e-6, 5e-6, 2e-5] {
+        let mut mat = vtv;
+        if lam > 0.0 {
+            for i in 0..CALIB_POLY_TERMS {
+                for j in 0..CALIB_POLY_TERMS {
+                    mat[i][j] = lam.mul_add(dtd[i][j], mat[i][j]);
+                }
+            }
+        }
+        let Some(cu) = solve_linear_13(mat, rhs) else {
+            continue;
+        };
+        let mut coeffs = Vec::with_capacity(CALIB_POLY_TERMS);
+        for (col, &c_val) in cu.iter().enumerate() {
+            let p = (CALIB_POLY_DEGREE - col) as i32;
+            coeffs.push(c_val / scale.powi(p));
+        }
+        if !coeffs.iter().all(|c| c.is_finite()) {
+            continue;
+        }
+        let mut prev = horner_eval(&coeffs, 0.0);
+        let mut strictly_monotonic = prev.is_finite();
+        for ch_idx in 1..NUM_CHANNELS {
+            let cur = horner_eval(&coeffs, ch_idx as f64);
+            if !cur.is_finite() || cur <= prev {
+                strictly_monotonic = false;
+                break;
+            }
+            prev = cur;
+        }
+        if strictly_monotonic {
+            return coeffs;
+        }
+    }
+
+    // Guaranteed monotonic linear fallback if ill-conditioned:
+    let y0 = ys.first().copied().unwrap_or(0.0);
+    let y1 = ys.last().copied().unwrap_or(scale);
+    vec![(y1 - y0) / scale, y0]
 }

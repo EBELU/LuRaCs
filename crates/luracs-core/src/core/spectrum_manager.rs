@@ -59,6 +59,9 @@ pub struct SpectrumManager {
     pub nuclide_library: NuclideLibrary,
     /// Directory where newly discovered unique instruments are stored.
     pub unique_instrument_library_dir: PathBuf,
+    /// Last device-reported calibration applied per live spectrum name, used to track dynamic
+    /// hardware range/threshold updates without overwriting manual user calibrations.
+    device_calibrations: HashMap<String, Vec<f64>>,
     events: VecDeque<SpectrumManagerEvent>,
 }
 
@@ -548,6 +551,7 @@ impl SpectrumManager {
             spectrum_registry: HashMap::new(),
             nuclide_library: NuclideLibrary::from_embedded_with_dir(nuclide_data_dir)?,
             unique_instrument_library_dir,
+            device_calibrations: HashMap::new(),
             events: VecDeque::new(),
         })
     }
@@ -576,6 +580,7 @@ impl SpectrumManager {
     }
     /// Removes the spectrum named `name` and emits [`SpectrumManagerEvent::SpectrumRemoved`].
     pub fn remove_spectrum(&mut self, name: &str) {
+        self.device_calibrations.remove(name);
         if self.spectrum_registry.remove(name).is_some() {
             self.emit(SpectrumManagerEvent::SpectrumRemoved(name.to_string()));
         }
@@ -589,6 +594,10 @@ impl SpectrumManager {
         let Some(mut spectrum) = self.spectrum_registry.remove(current_name) else {
             return Err(SpectrumManagerError::NotFound(current_name.to_string()));
         };
+        if let Some(dev_cal) = self.device_calibrations.remove(current_name) {
+            self.device_calibrations
+                .insert(new_name.to_string(), dev_cal);
+        }
         spectrum.name = new_name.to_string();
         self.spectrum_registry
             .insert(new_name.to_string(), spectrum);
@@ -703,9 +712,16 @@ impl SpectrumManager {
             ForegroundInput::Raw(sd) => (sd, None),
         };
 
-        let (expected_channels, needs_calibration) = {
+        let (expected_channels, should_apply_device_cal) = {
             let spec = self.spectrum_registry.get(name).unwrap();
-            (spec.channels, !spec.calibrated && calib_coeff.is_some())
+            let apply_cal = calib_coeff.as_ref().is_some_and(|dev_cal| {
+                let follows_device_cal = !spec.calibrated
+                    || self.device_calibrations.get(name) == spec.calibration_coefficients.as_ref();
+                let device_cal_changed =
+                    !spec.calibrated || self.device_calibrations.get(name) != Some(dev_cal);
+                follows_device_cal && device_cal_changed
+            });
+            (spec.channels, apply_cal)
         };
         let axis_len = new_spectrum.y_axis.len();
         if new_spectrum.channels != expected_channels || axis_len != expected_channels {
@@ -724,7 +740,9 @@ impl SpectrumManager {
             spec.set_foreground(new_spectrum, None);
         }
 
-        if needs_calibration && let Some(cal) = calib_coeff {
+        if should_apply_device_cal && let Some(cal) = calib_coeff {
+            self.device_calibrations
+                .insert(name.to_string(), cal.clone());
             self.calibrate_spectrum(name, cal)?;
         }
 
@@ -740,6 +758,7 @@ impl SpectrumManager {
         let Some(old) = self.spectrum_registry.get(name) else {
             return Err(SpectrumManagerError::NotFound(name.to_string()));
         };
+        self.device_calibrations.remove(name);
         spectrum.connection = old.connection.clone();
         spectrum.instrument = old.instrument.clone();
         spectrum.color_foreground = old.color_foreground;
@@ -1059,6 +1078,84 @@ mod tests {
                 data: mismatched,
             }),
             false,
+        );
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn test_set_foreground_spectrum_updates_when_device_calib_changes_but_preserves_manual_override() {
+        let dir = std::env::temp_dir().join("luracs_test_spec_mgr_dyn_cal");
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut mgr = SpectrumManager::new(
+            ColorScheme::default(),
+            dir.clone(),
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../resources/nuclide_data"
+            )),
+        )
+        .unwrap();
+
+        assert!(
+            mgr.create_spectrum("Raysid_09CF", 1800, Some("Raysid_09CF"), false)
+                .unwrap()
+        );
+
+        let mid_pkg = WrappedSpectrumPackage {
+            y_axis: vec![0.0; 1800].into(),
+            live_time: 1.0,
+            real_time: Some(1.0),
+            calib_coeff: Some(vec![1.15, 15.0]),
+            timestamp: 1.0,
+        };
+        mgr.set_foreground_spectrum("Raysid_09CF", ForegroundInput::Wrapped(mid_pkg))
+            .unwrap();
+        assert_eq!(
+            mgr.get_spectrum("Raysid_09CF")
+                .unwrap()
+                .calibration_coefficients,
+            Some(vec![1.15, 15.0])
+        );
+
+        // Device range changes from Mid to High -> SpectrumManager must track new device calibration!
+        let high_pkg = WrappedSpectrumPackage {
+            y_axis: vec![0.0; 1800].into(),
+            live_time: 2.0,
+            real_time: Some(2.0),
+            calib_coeff: Some(vec![1.93, 20.0]),
+            timestamp: 2.0,
+        };
+        mgr.set_foreground_spectrum("Raysid_09CF", ForegroundInput::Wrapped(high_pkg))
+            .unwrap();
+        assert_eq!(
+            mgr.get_spectrum("Raysid_09CF")
+                .unwrap()
+                .calibration_coefficients,
+            Some(vec![1.93, 20.0]),
+            "live spectrum following device calibration must update when device range/threshold changes"
+        );
+
+        // Once user manually calibrates the spectrum, live device updates must NOT overwrite it:
+        mgr.calibrate_spectrum("Raysid_09CF", vec![2.0, 5.0])
+            .unwrap();
+        let low_pkg = WrappedSpectrumPackage {
+            y_axis: vec![0.0; 1800].into(),
+            live_time: 3.0,
+            real_time: Some(3.0),
+            calib_coeff: Some(vec![0.55, 8.0]),
+            timestamp: 3.0,
+        };
+        mgr.set_foreground_spectrum("Raysid_09CF", ForegroundInput::Wrapped(low_pkg))
+            .unwrap();
+        assert_eq!(
+            mgr.get_spectrum("Raysid_09CF")
+                .unwrap()
+                .calibration_coefficients,
+            Some(vec![2.0, 5.0]),
+            "manual user calibration must not be overwritten by subsequent device spectrum updates"
         );
 
         drop(std::fs::remove_dir_all(&dir));

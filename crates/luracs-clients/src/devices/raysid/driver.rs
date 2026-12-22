@@ -1,7 +1,7 @@
 //! [`DeviceDriver`] implementation for the `RaySID` BLE gamma spectrometer.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -11,8 +11,9 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::protocol::{
-    self, AveragingLevel, BleMode, ButtonFunction, DecodedSettings, EnergyRange, NUM_CHANNELS,
-    SpectrumAccumulator, SpectrumAutoReset, SpectrumDetail, TickSoundType,
+    self, AveragingLevel, BleMode, ButtonFunction, DEFAULT_CHANNEL_TH_AVG, DecodedSettings,
+    EnergyRange, NUM_CHANNELS, SpectrumAccumulator, SpectrumAutoReset, SpectrumDetail,
+    TickSoundType,
 };
 use crate::device_wrapper_base::{
     ConnectionType, SettingDescriptor, SettingKind, SettingValue, WrappedRealTimePackage,
@@ -41,6 +42,12 @@ const STALE_SETTINGS_GUARD_WINDOW: Duration = Duration::from_millis(400);
 const MAX_RX_BUFFER_BYTES: usize = 4096;
 const TRIM_RX_BUFFER_TO: usize = 2048;
 
+struct CachedCalib {
+    range: EnergyRange,
+    th_rounded: u16,
+    coeffs: Vec<f64>,
+}
+
 /// `RaySID` BLE gamma spectrometer driver.
 pub struct RaysidDriver {
     link: Arc<dyn DeviceLink>,
@@ -57,6 +64,8 @@ pub struct RaysidDriver {
     latest_status: Arc<Mutex<WrappedStatusPackage>>,
     spectrum_acc: Arc<Mutex<SpectrumAccumulator>>,
     spectrum_synced: Arc<AtomicBool>,
+    channel_th_avg_rounded: Arc<AtomicU16>,
+    cached_calib: Mutex<Option<CachedCalib>>,
     stream_error: Arc<Mutex<Option<LinkError>>>,
     worker_gen: Arc<AtomicU64>,
     rx_task: Mutex<Option<JoinHandle<()>>>,
@@ -69,6 +78,7 @@ struct RxDispatchContext<'a> {
     status_cache: &'a Mutex<WrappedStatusPackage>,
     spec_acc: &'a Mutex<SpectrumAccumulator>,
     spectrum_synced: &'a AtomicBool,
+    channel_th_avg_rounded: &'a AtomicU16,
     settings_cache: &'a Mutex<DecodedSettings>,
     settings_synced: &'a AtomicBool,
     settings_notify: &'a Notify,
@@ -85,6 +95,7 @@ pub fn process_rx_buffer(
     let settings_cache = Mutex::new(DecodedSettings::default());
     let settings_synced = AtomicBool::new(false);
     let spectrum_synced = AtomicBool::new(false);
+    let channel_th_avg_rounded = AtomicU16::new(DEFAULT_CHANNEL_TH_AVG as u16);
     let settings_notify = Notify::new();
     let suppress_until = Mutex::new(None);
     let mut delimiter_hits = 0u8;
@@ -94,6 +105,7 @@ pub fn process_rx_buffer(
         status_cache,
         spec_acc,
         spectrum_synced: &spectrum_synced,
+        channel_th_avg_rounded: &channel_th_avg_rounded,
         settings_cache: &settings_cache,
         settings_synced: &settings_synced,
         settings_notify: &settings_notify,
@@ -178,6 +190,10 @@ fn dispatch_valid_packet(packet: &[u8], ctx: &RxDispatchContext<'_>) {
                         uart_errors = st.uart_errors,
                         "RaySID reported non-zero internal UART error counter"
                     );
+                }
+                if let Some(th_avg) = st.channel_th_avg {
+                    ctx.channel_th_avg_rounded
+                        .store(th_avg.round() as u16, Ordering::Relaxed);
                 }
                 *ctx.status_cache
                     .lock()
@@ -503,6 +519,8 @@ impl RaysidDriver {
             })),
             spectrum_acc: Arc::new(Mutex::new(SpectrumAccumulator::new())),
             spectrum_synced: Arc::new(AtomicBool::new(false)),
+            channel_th_avg_rounded: Arc::new(AtomicU16::new(DEFAULT_CHANNEL_TH_AVG as u16)),
+            cached_calib: Mutex::new(None),
             stream_error: Arc::new(Mutex::new(None)),
             worker_gen: Arc::new(AtomicU64::new(0)),
             rx_task: Mutex::new(None),
@@ -571,6 +589,7 @@ impl RaysidDriver {
         let status_cache = self.latest_status.clone();
         let spec_acc = self.spectrum_acc.clone();
         let spec_synced_rx = self.spectrum_synced.clone();
+        let th_avg_rx = self.channel_th_avg_rounded.clone();
         let settings_cache = self.settings.clone();
         let settings_synced = self.settings_synced.clone();
         let settings_notify = self.settings_notify.clone();
@@ -594,6 +613,7 @@ impl RaysidDriver {
                             status_cache: &status_cache,
                             spec_acc: &spec_acc,
                             spectrum_synced: &spec_synced_rx,
+                            channel_th_avg_rounded: &th_avg_rx,
                             settings_cache: &settings_cache,
                             settings_synced: &settings_synced,
                             settings_notify: &settings_notify,
@@ -1359,6 +1379,12 @@ impl DeviceDriver for RaysidDriver {
         self.stop_workers();
         self.acquiring.store(true, Ordering::Release);
         self.spectrum_synced.store(false, Ordering::Release);
+        self.channel_th_avg_rounded
+            .store(DEFAULT_CHANNEL_TH_AVG as u16, Ordering::Relaxed);
+        *self
+            .cached_calib
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         self.settings_synced.store(false, Ordering::Release);
         self.post_apply_skip_query.store(false, Ordering::Release);
         *self
@@ -1489,6 +1515,33 @@ impl DeviceDriver for RaysidDriver {
 
     async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
         self.check_stream_health()?;
+        let range = self
+            .settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .energy_range;
+        let th_rounded = self.channel_th_avg_rounded.load(Ordering::Relaxed);
+        let calib_coeff = {
+            let mut cache = self
+                .cached_calib
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(prev) = cache.as_ref()
+                && prev.range == range
+                && prev.th_rounded == th_rounded
+            {
+                prev.coeffs.clone()
+            } else {
+                let coeffs =
+                    protocol::default_calibration_coefficients(range, f64::from(th_rounded));
+                *cache = Some(CachedCalib {
+                    range,
+                    th_rounded,
+                    coeffs: coeffs.clone(),
+                });
+                coeffs
+            }
+        };
         let acc = self
             .spectrum_acc
             .lock()
@@ -1497,7 +1550,7 @@ impl DeviceDriver for RaysidDriver {
             y_axis: Array1::from_vec(acc.spectrum.clone()),
             live_time: acc.uptime_secs,
             real_time: Some(acc.uptime_secs),
-            calib_coeff: None,
+            calib_coeff: Some(calib_coeff),
             timestamp: Self::current_timestamp(),
         };
         drop(acc);
