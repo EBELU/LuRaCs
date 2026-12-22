@@ -1424,10 +1424,7 @@ fn home_dir() -> SettingsResult<PathBuf> {
         .ok_or(SettingsError::NoHomeDir)
 }
 
-fn log_load_report(report: &LoadReport) {
-    if let Some(warning) = &report.warning {
-        tracing::warn!(warning = %warning, "Settings location warning");
-    }
+fn log_load_damage_and_errors(report: &LoadReport) {
     if let Some(damaged) = &report.damaged {
         tracing::warn!(
             path = %damaged.display(),
@@ -1436,11 +1433,24 @@ fn log_load_report(report: &LoadReport) {
         );
     }
     for err in &report.section_errors {
-        tracing::warn!(section = %err.section, error = %err.message, "Settings section reset to defaults");
+        tracing::warn!(
+            section = %err.section,
+            error = %err.message,
+            "Settings section reset to defaults"
+        );
+    }
+}
+
+fn log_load_location_warnings(report: &LoadReport) {
+    if let Some(warning) = &report.warning {
+        tracing::warn!(warning = %warning, "Settings location warning");
     }
     if let Some(reason) = &report.read_only {
         tracing::warn!(reason = %reason, "Settings store opened read-only");
     }
+}
+
+fn log_load_migration(report: &LoadReport) {
     if let Some(from) = report.migrated_from {
         tracing::info!(
             from,
@@ -1448,21 +1458,39 @@ fn log_load_report(report: &LoadReport) {
             "Migrated settings schema"
         );
     }
+}
+
+fn log_load_report(report: &LoadReport) {
+    log_load_location_warnings(report);
+    log_load_damage_and_errors(report);
+    log_load_migration(report);
+    log_load_source(report);
+}
+
+fn log_load_source(report: &LoadReport) {
     match (&report.source, &report.dir) {
-        (Source::File, Some(dir)) => {
-            let path = dir.join(craft_settings::store::CONFIG_FILE);
-            tracing::info!(path = %path.display(), "Loaded settings");
+        (source @ (Source::File | Source::Defaults), Some(dir)) => {
+            log_load_source_with_dir(source, dir);
         }
-        (Source::Defaults, Some(dir)) => {
-            let path = dir.join(craft_settings::store::CONFIG_FILE);
+        (source, _) => log_load_source_without_dir(source),
+    }
+}
+
+fn log_load_source_with_dir(source: &Source, dir: &Path) {
+    let path = dir.join(craft_settings::store::CONFIG_FILE);
+    match source {
+        Source::File => tracing::info!(path = %path.display(), "Loaded settings"),
+        Source::Defaults => {
             tracing::debug!(path = %path.display(), "Settings file not found, using defaults");
         }
-        (Source::Legacy(path), _) => {
-            tracing::info!(path = %path.display(), "Imported legacy settings");
-        }
-        (Source::File | Source::Defaults, None) => {
-            tracing::debug!("Settings opened in memory only");
-        }
+        Source::Legacy(_) => {}
+    }
+}
+
+fn log_load_source_without_dir(source: &Source) {
+    match source {
+        Source::Legacy(path) => tracing::info!(path = %path.display(), "Imported legacy settings"),
+        Source::File | Source::Defaults => tracing::debug!("Settings opened in memory only"),
     }
 }
 

@@ -116,39 +116,9 @@ impl EventDispatcher {
 
     fn apply_import_outcome(ctx: &mut DispatchContext<'_>, outcome: ImportOutcome) -> bool {
         match outcome {
-            ImportOutcome::Spectrum(bundle) => {
-                if let Err(err) = ctx.spectrum_mgr.import_spectrum(
-                    bundle.into(),
-                    ImportOptions {
-                        source: ImportSource::External,
-                        ..Default::default()
-                    },
-                ) {
-                    tracing::error!("Spectrum import failed: {err}");
-                    ctx.io_mgr.emit(IoManagerEvent::StatusMessage(format!(
-                        "Spectrum import failed: {err}"
-                    )));
-                    return true;
-                }
-                false
-            }
+            ImportOutcome::Spectrum(bundle) => Self::apply_spectrum_import(ctx, bundle),
             ImportOutcome::Spectrogram(name) => {
-                let (library_dir, config) = spectrogram_config_and_dir(ctx.settings);
-                match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
-                    Ok(sp) => {
-                        ctx.spectrogram_mgr.add_spectrogram(name, sp);
-                    }
-                    Err(err) => {
-                        tracing::error!(
-                            name = %name,
-                            "Spectrogram::open(Resume) failed: {err}"
-                        );
-                        ctx.io_mgr.emit(IoManagerEvent::Error {
-                            title: "Import failed".into(),
-                            message: format!("Could not open {name}: {err}"),
-                        });
-                    }
-                }
+                Self::apply_spectrogram_import(ctx, name);
                 false
             }
             ImportOutcome::Rois(rois) => {
@@ -157,20 +127,60 @@ impl EventDispatcher {
                 false
             }
             ImportOutcome::Instrument(inst) => {
-                if let InstrumentData::Unique(unique) = inst
-                    && let Err(err) = ctx
-                        .io_mgr
-                        .unique_instrument_library
-                        .add_instrument(Instrument::Unique(unique))
-                {
-                    tracing::error!("Instrument import failed: {err}");
-                }
+                Self::apply_instrument_import(ctx, inst);
                 false
             }
             ImportOutcome::SpectrumAsBackground(parsed) => {
                 Self::apply_background_import(ctx, parsed)
             }
         }
+    }
+
+    fn apply_instrument_import(ctx: &mut DispatchContext<'_>, inst: InstrumentData) {
+        if let InstrumentData::Unique(unique) = inst
+            && let Err(err) = ctx
+                .io_mgr
+                .unique_instrument_library
+                .add_instrument(Instrument::Unique(unique))
+        {
+            tracing::error!("Instrument import failed: {err}");
+        }
+    }
+
+    fn apply_spectrogram_import(ctx: &mut DispatchContext<'_>, name: String) {
+        let (library_dir, config) = spectrogram_config_and_dir(ctx.settings);
+        match Spectrogram::open(&name, &library_dir, config, SpectrogramMode::Resume) {
+            Ok(sp) => {
+                ctx.spectrogram_mgr.add_spectrogram(name, sp);
+            }
+            Err(err) => {
+                tracing::error!(
+                    name = %name,
+                    "Spectrogram::open(Resume) failed: {err}"
+                );
+                ctx.io_mgr.emit(IoManagerEvent::Error {
+                    title: "Import failed".into(),
+                    message: format!("Could not open {name}: {err}"),
+                });
+            }
+        }
+    }
+
+    fn apply_spectrum_import(ctx: &mut DispatchContext<'_>, bundle: luracs_io::ParsedData) -> bool {
+        if let Err(err) = ctx.spectrum_mgr.import_spectrum(
+            bundle.into(),
+            ImportOptions {
+                source: ImportSource::External,
+                ..Default::default()
+            },
+        ) {
+            tracing::error!("Spectrum import failed: {err}");
+            ctx.io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                "Spectrum import failed: {err}"
+            )));
+            return true;
+        }
+        false
     }
 
     fn collect_manager_events(ctx: &mut DispatchContext<'_>) -> Vec<AppEvent> {
@@ -592,6 +602,75 @@ impl EventDispatcher {
     }
 }
 
+fn apply_exported_spectrum_data(
+    ctx: &mut DispatchContext<'_>,
+    spectrum_name: &str,
+    remark: &str,
+    device_id: String,
+    x_axis: ndarray::Array1<f64>,
+    effective_coeffs: Vec<f64>,
+    fg_data: luracs_domain::SpectrumData,
+) -> bool {
+    if let Err(err) = ctx
+        .spectrum_mgr
+        .set_foreground_spectrum(spectrum_name, ForegroundInput::Raw(fg_data))
+    {
+        tracing::error!(
+            spectrum = %spectrum_name,
+            error = %err,
+            "Failed to set foreground on exported spectrum"
+        );
+        ctx.io_mgr.emit(IoManagerEvent::Error {
+            title: "Export Spectrogram Error".into(),
+            message: format!("Failed to set foreground on {spectrum_name}: {err}"),
+        });
+        return false;
+    }
+
+    if !effective_coeffs.is_empty()
+        && let Err(err) = ctx
+            .spectrum_mgr
+            .calibrate_spectrum(spectrum_name, effective_coeffs)
+    {
+        tracing::warn!(
+            spectrum = %spectrum_name,
+            error = %err,
+            "Failed to calibrate exported spectrum"
+        );
+    }
+
+    if let Some(spec) = ctx.spectrum_mgr.spectrum_registry.get_mut(spectrum_name) {
+        spec.x_axis = x_axis;
+        remark.clone_into(&mut spec.remark);
+        if spec.instrument_id.is_none() && !device_id.is_empty() {
+            spec.instrument_id = Some(device_id);
+        }
+    }
+    true
+}
+
+fn assign_spectrum_instrument(ctx: &mut DispatchContext<'_>, spectrum_name: &str, key: &str) {
+    let Some(unique) = ctx
+        .io_mgr
+        .unique_instrument_library
+        .get_instrument_by_name(key)
+        .and_then(|inst| inst.as_unique())
+        .cloned()
+    else {
+        tracing::warn!(instrument = %key, "Library instrument not found");
+        return;
+    };
+    let model = unique.model.clone();
+    if let Err(err) = ctx
+        .spectrum_mgr
+        .set_spectrum_instrument(spectrum_name, unique)
+    {
+        tracing::warn!(spectrum = %spectrum_name, error = %err, "set_spectrum_instrument failed");
+    } else if let Some(spec) = ctx.spectrum_mgr.spectrum_registry.get_mut(spectrum_name) {
+        spec.instrument_model = Some(model);
+    }
+}
+
 fn attach_library_instrument_to_created_spectrum(
     ctx: &mut DispatchContext<'_>,
     name: &str,
@@ -635,6 +714,45 @@ fn attach_library_instrument_to_created_spectrum(
             "Failed to apply instrument calibration to spectrum"
         );
     }
+}
+
+fn clear_spectrum_instrument(ctx: &mut DispatchContext<'_>, spectrum_name: &str) {
+    if let Err(err) = ctx.spectrum_mgr.clear_spectrum_instrument(spectrum_name) {
+        tracing::warn!(spectrum = %spectrum_name, error = %err, "clear_spectrum_instrument failed");
+    } else if let Some(spec) = ctx.spectrum_mgr.spectrum_registry.get_mut(spectrum_name) {
+        spec.instrument_model = None;
+    }
+}
+
+fn collect_reference_rois(
+    roi_mgr: &RoiManager,
+    owner_spectrum: Option<&str>,
+) -> Vec<luracs_domain::Roi> {
+    let mut rois: Vec<luracs_domain::Roi> = roi_mgr
+        .registry()
+        .values()
+        .filter(|roi| {
+            owner_spectrum.is_none_or(|owner| roi.owner_spectrum.as_deref() == Some(owner))
+        })
+        .cloned()
+        .map(|mut roi| {
+            // Reference ROIs store bounds, fit/background config, and nuclide
+            // assignment without per-spectrum evaluation results, fits, or counts.
+            roi.fit = None;
+            roi.roi_counts = 0.0_f64;
+            roi.live_time = 0.0_f64;
+            roi.spectrum.clear();
+            roi.owner_spectrum = None;
+            roi
+        })
+        .collect();
+    rois.sort_by(|left, right| {
+        left.roi_bound
+            .0
+            .total_cmp(&right.roi_bound.0)
+            .then_with(|| left.tag.cmp(&right.tag))
+    });
+    rois
 }
 
 fn effective_calibration_coeffs(sp: &Spectrogram) -> Vec<f64> {
@@ -803,40 +921,16 @@ fn export_spectrogram_to_spectrum(
         return;
     }
 
-    if let Err(err) = ctx
-        .spectrum_mgr
-        .set_foreground_spectrum(spectrum_name, ForegroundInput::Raw(fg_data))
-    {
-        tracing::error!(
-            spectrum = %spectrum_name,
-            error = %err,
-            "Failed to set foreground on exported spectrum"
-        );
-        ctx.io_mgr.emit(IoManagerEvent::Error {
-            title: "Export Spectrogram Error".into(),
-            message: format!("Failed to set foreground on {spectrum_name}: {err}"),
-        });
+    if !apply_exported_spectrum_data(
+        ctx,
+        spectrum_name,
+        remark,
+        device_id,
+        x_axis,
+        effective_coeffs,
+        fg_data,
+    ) {
         return;
-    }
-
-    if !effective_coeffs.is_empty()
-        && let Err(err) = ctx
-            .spectrum_mgr
-            .calibrate_spectrum(spectrum_name, effective_coeffs)
-    {
-        tracing::warn!(
-            spectrum = %spectrum_name,
-            error = %err,
-            "Failed to calibrate exported spectrum"
-        );
-    }
-
-    if let Some(spec) = ctx.spectrum_mgr.spectrum_registry.get_mut(spectrum_name) {
-        spec.x_axis = x_axis;
-        remark.clone_into(&mut spec.remark);
-        if spec.instrument_id.is_none() && !device_id.is_empty() {
-            spec.instrument_id = Some(device_id);
-        }
     }
 
     ctx.roi_mgr.refit_roi(
@@ -868,6 +962,31 @@ fn f64_to_u64_saturating(val: f64) -> u64 {
     } else {
         mantissa >> u32::try_from(52_u64.saturating_sub(exp)).unwrap_or(0)
     }
+}
+
+fn find_device_calibration_and_id(
+    spectrum_mgr: &SpectrumManager,
+    device: &str,
+) -> (Vec<f64>, String) {
+    let spectra = spectrum_mgr.get_spectra_dict();
+    let mut keys: Vec<&String> = spectra.keys().collect();
+    keys.sort_unstable();
+    for key in keys {
+        if let Some(spectrum) = spectra.get(key)
+            && spectrum.connection.as_deref() == Some(device)
+        {
+            let calibration = spectrum
+                .calibration_coefficients
+                .clone()
+                .unwrap_or_default();
+            let device_id = spectrum
+                .instrument
+                .as_ref()
+                .map_or_else(|| device.to_owned(), |instr| instr.name.clone());
+            return (calibration, device_id);
+        }
+    }
+    (Vec::new(), device.to_owned())
 }
 
 fn handle_estimate_continuum(
@@ -1069,59 +1188,16 @@ fn handle_save_rois_to_library(
         });
         return;
     }
-    let mut rois: Vec<luracs_domain::Roi> = ctx
-        .roi_mgr
-        .registry()
-        .values()
-        .filter(|roi| {
-            owner_spectrum.is_none_or(|owner| roi.owner_spectrum.as_deref() == Some(owner))
-        })
-        .cloned()
-        .map(|mut roi| {
-            // Reference ROIs store bounds, fit/background config, and nuclide
-            // assignment without per-spectrum evaluation results, fits, or counts.
-            roi.fit = None;
-            roi.roi_counts = 0.0_f64;
-            roi.live_time = 0.0_f64;
-            roi.spectrum.clear();
-            roi.owner_spectrum = None;
-            roi
-        })
-        .collect();
-    rois.sort_by(|left, right| {
-        left.roi_bound
-            .0
-            .total_cmp(&right.roi_bound.0)
-            .then_with(|| left.tag.cmp(&right.tag))
-    });
-    match ctx
+    let rois = collect_reference_rois(ctx.roi_mgr, owner_spectrum);
+    let result = ctx
         .io_mgr
         .file_index
         .roi
         .save_file(SaveInput::Rois(Box::new(RoisSaveInput {
             name,
             rois: &rois,
-        }))) {
-        Ok(path) => {
-            tracing::info!(
-                name = %name,
-                count = rois.len(),
-                path = %path.display(),
-                "Saved ROIs to library"
-            );
-            ctx.io_mgr.emit(IoManagerEvent::StatusMessage(format!(
-                "Saved {} ROI(s) to library as {name}",
-                rois.len()
-            )));
-        }
-        Err(err) => {
-            tracing::warn!(name = %name, error = %err, "Save ROIs to library failed");
-            ctx.io_mgr.emit(IoManagerEvent::Error {
-                title: "Save ROIs Error".into(),
-                message: format!("Failed to save ROIs {name}: {err}"),
-            });
-        }
-    }
+        })));
+    report_save_rois_result(ctx.io_mgr, name, rois.len(), result);
 }
 
 fn handle_save_spectrum_to_library(ctx: &mut DispatchContext<'_>, name: &str) {
@@ -1206,35 +1282,8 @@ fn handle_set_spectrum_instrument(
     instrument_key: Option<&str>,
 ) {
     match instrument_key {
-        Some(key) => {
-            if let Some(unique) = ctx
-                .io_mgr
-                .unique_instrument_library
-                .get_instrument_by_name(key)
-                .and_then(|inst| inst.as_unique())
-                .cloned()
-            {
-                let model = unique.model.clone();
-                if let Err(err) = ctx
-                    .spectrum_mgr
-                    .set_spectrum_instrument(spectrum_name, unique)
-                {
-                    tracing::warn!(spectrum = %spectrum_name, error = %err, "set_spectrum_instrument failed");
-                } else if let Some(spec) = ctx.spectrum_mgr.spectrum_registry.get_mut(spectrum_name)
-                {
-                    spec.instrument_model = Some(model);
-                }
-            } else {
-                tracing::warn!(instrument = %key, "Library instrument not found");
-            }
-        }
-        None => {
-            if let Err(err) = ctx.spectrum_mgr.clear_spectrum_instrument(spectrum_name) {
-                tracing::warn!(spectrum = %spectrum_name, error = %err, "clear_spectrum_instrument failed");
-            } else if let Some(spec) = ctx.spectrum_mgr.spectrum_registry.get_mut(spectrum_name) {
-                spec.instrument_model = None;
-            }
-        }
+        Some(key) => assign_spectrum_instrument(ctx, spectrum_name, key),
+        None => clear_spectrum_instrument(ctx, spectrum_name),
     }
 }
 
@@ -1250,27 +1299,7 @@ fn handle_start_spectrogram(
         return;
     };
     let channels = device_obj.channels;
-
-    let mut calibration = Vec::new();
-    let mut device_id = device.clone();
-    let spectra = ctx.spectrum_mgr.get_spectra_dict();
-    let mut keys: Vec<&String> = spectra.keys().collect();
-    keys.sort_unstable();
-    for key in keys {
-        let Some(spectrum) = spectra.get(key) else {
-            continue;
-        };
-        if spectrum.connection.as_deref() == Some(device.as_str()) {
-            calibration = spectrum
-                .calibration_coefficients
-                .clone()
-                .unwrap_or_default();
-            if let Some(instr) = &spectrum.instrument {
-                device_id.clone_from(&instr.name);
-            }
-            break;
-        }
-    }
+    let (calibration, device_id) = find_device_calibration_and_id(ctx.spectrum_mgr, &device);
 
     let (library_dir, config) = spectrogram_config_and_dir(ctx.settings);
     let mode = SpectrogramMode::New {
@@ -1364,6 +1393,34 @@ fn remap_rois_after_calibration(
 
     for (tag, bounds) in updates {
         roi_mgr.set_roi_bound_raw(&tag, bounds);
+    }
+}
+
+fn report_save_rois_result(
+    io_mgr: &mut IoManager,
+    name: &str,
+    count: usize,
+    result: crate::core::IoManagerResult<PathBuf>,
+) {
+    match result {
+        Ok(path) => {
+            tracing::info!(
+                name = %name,
+                count,
+                path = %path.display(),
+                "Saved ROIs to library"
+            );
+            io_mgr.emit(IoManagerEvent::StatusMessage(format!(
+                "Saved {count} ROI(s) to library as {name}"
+            )));
+        }
+        Err(err) => {
+            tracing::warn!(name = %name, error = %err, "Save ROIs to library failed");
+            io_mgr.emit(IoManagerEvent::Error {
+                title: "Save ROIs Error".into(),
+                message: format!("Failed to save ROIs {name}: {err}"),
+            });
+        }
     }
 }
 

@@ -72,6 +72,15 @@ impl ImportFilter {
 }
 
 impl Importer {
+    fn copy_spectrogram_file(path: &Path, dest: &Path) -> bool {
+        if let Err(err) = std::fs::copy(path, dest) {
+            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %err, "Failed to copy spectrogram db");
+            return false;
+        }
+        tracing::info!(src = %path.display(), dst = %dest.display(), "Imported spectrogram db");
+        true
+    }
+
     /// Extracts a library zip archive from `zip_path` into `appdata`.
     ///
     /// # Errors
@@ -80,6 +89,14 @@ impl Importer {
     pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> IoManagerResult<()> {
         unzip_library(zip_path, appdata)?;
         Ok(())
+    }
+
+    fn ensure_spectrogram_dir(library_dir: &Path) -> bool {
+        if let Err(err) = std::fs::create_dir_all(library_dir) {
+            tracing::warn!(dir = %library_dir.display(), error = %err, "Failed to create spectrogram library dir");
+            return false;
+        }
+        true
     }
 
     fn import_instrument(path: &Path) -> Option<InstrumentData> {
@@ -166,17 +183,14 @@ impl Importer {
     }
 
     fn import_spectrogram(path: &Path, library_dir: &Path) -> Option<String> {
-        if let Err(err) = std::fs::create_dir_all(library_dir) {
-            tracing::warn!(dir = %library_dir.display(), error = %err, "Failed to create spectrogram library dir");
+        if !Self::ensure_spectrogram_dir(library_dir) {
             return None;
         }
         let name = path.file_name()?.to_string_lossy().into_owned();
         let dest = library_dir.join(name).with_extension("db");
-        if let Err(err) = std::fs::copy(path, &dest) {
-            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %err, "Failed to copy spectrogram db");
+        if !Self::copy_spectrogram_file(path, &dest) {
             return None;
         }
-        tracing::info!(src = %path.display(), dst = %dest.display(), "Imported spectrogram db");
         Some(dest.file_stem()?.to_string_lossy().into_owned())
     }
 
@@ -189,6 +203,16 @@ impl Importer {
         }
     }
 
+    fn parse_spe_spectrum(path: &Path) -> Option<ParsedData> {
+        match SpeParser::open(path) {
+            Ok(parser) => Some(parser.into_data()),
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "Failed to parse SPE spectrum");
+                None
+            }
+        }
+    }
+
     /// Parses a single `.xml`, `.n42`, `.spe`, or `.tka` spectrum file, returning `None` on error.
     pub fn parse_spectrum(&self, path: &Path) -> Option<ParsedData> {
         let ext = path
@@ -196,29 +220,31 @@ impl Importer {
             .and_then(|ext_os| ext_os.to_str())?
             .to_ascii_lowercase();
         match ext.as_str() {
-            "xml" | "n42" => match XmlParser::open(path, false) {
-                Ok(parser) => Some(parser.into_data()),
-                Err(err) => {
-                    tracing::warn!(path = %path.display(), error = %err, "Failed to parse XML/N42 spectrum");
-                    None
-                }
-            },
-            "spe" => match SpeParser::open(path) {
-                Ok(parser) => Some(parser.into_data()),
-                Err(err) => {
-                    tracing::warn!(path = %path.display(), error = %err, "Failed to parse SPE spectrum");
-                    None
-                }
-            },
-            "tka" => match TkaParser::open(path) {
-                Ok(parser) => Some(parser.into_data()),
-                Err(err) => {
-                    tracing::warn!(path = %path.display(), error = %err, "Failed to parse TKA spectrum");
-                    None
-                }
-            },
+            "xml" | "n42" => Self::parse_xml_spectrum(path),
+            "spe" => Self::parse_spe_spectrum(path),
+            "tka" => Self::parse_tka_spectrum(path),
             _ => {
                 tracing::warn!(path = %path.display(), ext = %ext, "Unsupported spectrum file extension");
+                None
+            }
+        }
+    }
+
+    fn parse_tka_spectrum(path: &Path) -> Option<ParsedData> {
+        match TkaParser::open(path) {
+            Ok(parser) => Some(parser.into_data()),
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "Failed to parse TKA spectrum");
+                None
+            }
+        }
+    }
+
+    fn parse_xml_spectrum(path: &Path) -> Option<ParsedData> {
+        match XmlParser::open(path, false) {
+            Ok(parser) => Some(parser.into_data()),
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "Failed to parse XML/N42 spectrum");
                 None
             }
         }

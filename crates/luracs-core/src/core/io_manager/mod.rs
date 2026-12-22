@@ -439,31 +439,9 @@ impl IoManager {
         {
             return;
         }
-        if let Err(err) = std::fs::create_dir_all(&self.unique_instrument_library_dir) {
-            tracing::warn!("create unique_instrument_library_dir failed: {err}");
+        let Some(file_path) = self.persist_discovered_instrument(instr) else {
             return;
-        }
-        let file_path = self
-            .unique_instrument_library_dir
-            .join(&instr.name)
-            .with_extension("xml");
-        let mut dummy = Spectrum::new(1, "Dummy");
-        dummy.instrument = Some(Arc::new(instr.clone()));
-        if let Err(err) = luracs_io::N42Writer::new(
-            &dummy,
-            &file_path,
-            luracs_io::WriteOptions {
-                export_spectrum: false,
-                export_rois: false,
-                export_instrument: true,
-                comment: None,
-            },
-        )
-        .and_then(|writer| writer.write_out())
-        {
-            tracing::warn!(instrument = %instr.name, "persist instrument failed: {err}");
-            return;
-        }
+        };
         if let Err(err) = self.unique_instrument_library.set_raw(
             file_path.to_string_lossy().into_owned(),
             Instrument::Unique(instr.clone()),
@@ -503,19 +481,7 @@ impl IoManager {
                 message: format!("Failed to save instrument {}: {err}", generic.model),
             });
         } else if let Some(old) = old_key {
-            if let Err(err) = self
-                .generic_instrument_library
-                .rename_instrument(old, Instrument::Generic(generic.clone()))
-            {
-                tracing::warn!(old_key = %old, instrument = %generic.model, error = %err, "Rename generic instrument in library failed");
-            }
-            if let Err(err) = self
-                .file_index
-                .generic_instrument
-                .delete_file(Path::new(old))
-            {
-                tracing::warn!(old_key = %old, error = %err, "Delete old generic instrument file failed");
-            }
+            self.replace_old_generic_instrument(old, generic);
         } else if let Err(err) = self
             .generic_instrument_library
             .add_instrument(Instrument::Generic(generic.clone()))
@@ -543,19 +509,7 @@ impl IoManager {
                 message: format!("Failed to save instrument {}: {err}", unique.name),
             });
         } else if let Some(old) = old_key {
-            if let Err(err) = self
-                .unique_instrument_library
-                .rename_instrument(old, Instrument::Unique(unique.clone()))
-            {
-                tracing::warn!(old_key = %old, instrument = %unique.name, error = %err, "Rename unique instrument in library failed");
-            }
-            if let Err(err) = self
-                .file_index
-                .unique_instrument
-                .delete_file(Path::new(old))
-            {
-                tracing::warn!(old_key = %old, error = %err, "Delete old unique instrument file failed");
-            }
+            self.replace_old_unique_instrument(old, unique);
         } else if let Err(err) = self
             .unique_instrument_library
             .add_instrument(Instrument::Unique(unique.clone()))
@@ -756,6 +710,67 @@ impl IoManager {
             importer: Importer::new(last_opened_dir, tabbed_spectrum_view),
             unique_instrument_library: InstrumentLibrary::new(LibraryKind::Unique),
             unique_instrument_library_dir: appdata.join("unique_instrument_library"),
+        }
+    }
+
+    fn persist_discovered_instrument(&self, instr: &UniqueInstrument) -> Option<PathBuf> {
+        if let Err(err) = std::fs::create_dir_all(&self.unique_instrument_library_dir) {
+            tracing::warn!("create unique_instrument_library_dir failed: {err}");
+            return None;
+        }
+        let file_path = self
+            .unique_instrument_library_dir
+            .join(&instr.name)
+            .with_extension("xml");
+        let mut dummy = Spectrum::new(1, "Dummy");
+        dummy.instrument = Some(Arc::new(instr.clone()));
+        if let Err(err) = luracs_io::N42Writer::new(
+            &dummy,
+            &file_path,
+            luracs_io::WriteOptions {
+                export_spectrum: false,
+                export_rois: false,
+                export_instrument: true,
+                comment: None,
+            },
+        )
+        .and_then(|writer| writer.write_out())
+        {
+            tracing::warn!(instrument = %instr.name, "persist instrument failed: {err}");
+            return None;
+        }
+        Some(file_path)
+    }
+
+    fn replace_old_generic_instrument(&mut self, old: &str, generic: &GenericInstrument) {
+        if let Err(err) = self
+            .generic_instrument_library
+            .rename_instrument(old, Instrument::Generic(generic.clone()))
+        {
+            tracing::warn!(old_key = %old, instrument = %generic.model, error = %err, "Rename generic instrument in library failed");
+        }
+        if let Err(err) = self
+            .file_index
+            .generic_instrument
+            .delete_file(Path::new(old))
+        {
+            tracing::warn!(old_key = %old, error = %err, "Delete old generic instrument file failed");
+        }
+    }
+
+    fn replace_old_unique_instrument(&mut self, old: &str, unique: &UniqueInstrument) {
+        if let Err(err) = self
+            .unique_instrument_library
+            .rename_instrument(old, Instrument::Unique(unique.clone()))
+        {
+            tracing::warn!(old_key = %old, instrument = %unique.name, error = %err, "Rename unique instrument in library failed");
+        }
+        if let Err(err) = self
+            .file_index
+            .unique_instrument
+            .delete_file(Path::new(old))
+        {
+            tracing::warn!(old_key = %old, error = %err, "Delete old unique instrument file failed");
         }
     }
 }

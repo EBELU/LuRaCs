@@ -587,6 +587,47 @@ impl SpectrumManager {
         }
     }
 
+    fn import_apply_metadata(
+        &mut self,
+        name: &str,
+        remark: Option<String>,
+        model: Option<String>,
+        id: Option<String>,
+    ) {
+        let Some(spec) = self.spectrum_registry.get_mut(name) else {
+            return;
+        };
+        if let Some(remark) = remark {
+            spec.remark = remark;
+        }
+        if let Some(model) = model {
+            spec.instrument_model = Some(model);
+        }
+        if let Some(id) = id {
+            spec.instrument_id = Some(id);
+        }
+    }
+
+    fn import_peaks(&mut self, bundle: &SpectrumImportBundle, opts: ImportOptions) {
+        let is_external = opts.source == ImportSource::External;
+        if bundle.peaks.is_empty() || (is_external && !opts.load_rois_on_import) {
+            return;
+        }
+        let mut imported_peaks = Vec::with_capacity(bundle.peaks.len());
+        for peak in &bundle.peaks {
+            let owner = (opts.view_mode == SpectrumViewMode::Tabbed).then(|| bundle.name.clone());
+            let mut spec = NewRoi::new(peak.roi_bound.0, peak.roi_bound.1);
+            spec.alias = Some(peak.alias.clone());
+            spec.fit_type = peak.fit_type;
+            spec.bkg_type = peak.bkg_type;
+            spec.emission.clone_from(&peak.emission);
+            spec.owner_spectrum = owner;
+            spec.meta.clone_from(&peak.meta);
+            imported_peaks.push(spec);
+        }
+        self.emit(SpectrumManagerEvent::PeaksImported(imported_peaks));
+    }
+
     /// Imports a [`SpectrumImportBundle`], attaching foreground, optional background,
     /// calibration, peaks, and instrument metadata according to `opts`.
     ///
@@ -613,32 +654,17 @@ impl SpectrumManager {
         )?;
         self.set_foreground_spectrum(&bundle.name, ForegroundInput::Raw(fg))?;
 
-        if let Some(bg) = bundle.background {
-            self.set_background_spectrum(&bundle.name, bg)?;
+        if let Some(bg) = bundle.background.as_ref() {
+            self.set_background_spectrum(&bundle.name, bg.clone())?;
         }
 
-        if let Some(cal) = bundle.calibration {
-            self.calibrate_spectrum(&bundle.name, cal)?;
+        if let Some(cal) = bundle.calibration.as_ref() {
+            self.calibrate_spectrum(&bundle.name, cal.clone())?;
         }
+
+        self.import_peaks(&bundle, opts);
 
         let is_external = opts.source == ImportSource::External;
-        if !bundle.peaks.is_empty() && (!is_external || opts.load_rois_on_import) {
-            let mut imported_peaks = Vec::with_capacity(bundle.peaks.len());
-            for peak in &bundle.peaks {
-                let owner =
-                    (opts.view_mode == SpectrumViewMode::Tabbed).then(|| bundle.name.clone());
-                let mut spec = NewRoi::new(peak.roi_bound.0, peak.roi_bound.1);
-                spec.alias = Some(peak.alias.clone());
-                spec.fit_type = peak.fit_type;
-                spec.bkg_type = peak.bkg_type;
-                spec.emission.clone_from(&peak.emission);
-                spec.owner_spectrum = owner;
-                spec.meta.clone_from(&peak.meta);
-                imported_peaks.push(spec);
-            }
-            self.emit(SpectrumManagerEvent::PeaksImported(imported_peaks));
-        }
-
         if let Some(instr) = bundle.instrument
             && (!is_external || opts.load_instrument_on_import)
         {
@@ -646,17 +672,12 @@ impl SpectrumManager {
             self.emit(SpectrumManagerEvent::InstrumentDiscovered(Box::new(instr)));
         }
 
-        if let Some(spec) = self.spectrum_registry.get_mut(&bundle.name) {
-            if let Some(remark) = bundle.remark {
-                spec.remark = remark;
-            }
-            if let Some(model) = bundle.instrument_model {
-                spec.instrument_model = Some(model);
-            }
-            if let Some(id) = bundle.instrument_id {
-                spec.instrument_id = Some(id);
-            }
-        }
+        self.import_apply_metadata(
+            &bundle.name,
+            bundle.remark,
+            bundle.instrument_model,
+            bundle.instrument_id,
+        );
 
         tracing::info!(
             spectrum = %bundle.name,

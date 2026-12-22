@@ -289,6 +289,25 @@ pub fn set_write_to_file(enabled: bool) {
 mod tests {
     use super::*;
 
+    fn emit_buffer_debug_and_trace_events() {
+        tracing::debug!("debug msg");
+        tracing::trace!("trace msg");
+    }
+
+    fn emit_buffer_error_and_warn_events() {
+        tracing::error!(code = 42_i32, "err msg");
+        tracing::warn!("warn msg");
+    }
+
+    fn emit_buffer_info_and_file_events() {
+        tracing::info!(extra = "str_val", "info msg");
+        emit_buffer_debug_and_trace_events();
+
+        // Now enable FileLayer writing and emit again
+        set_write_to_file(true);
+        tracing::info!(detail = "persisted", "file line");
+    }
+
     #[test]
     fn init_logging_returns_shared_buffer() {
         let buf = init_logging(false).unwrap();
@@ -335,15 +354,8 @@ mod tests {
 
         set_write_to_file(false);
         tracing::subscriber::with_default(subscriber, || {
-            tracing::error!(code = 42_i32, "err msg");
-            tracing::warn!("warn msg");
-            tracing::info!(extra = "str_val", "info msg");
-            tracing::debug!("debug msg");
-            tracing::trace!("trace msg");
-
-            // Now enable FileLayer writing and emit again
-            set_write_to_file(true);
-            tracing::info!(detail = "persisted", "file line");
+            emit_buffer_error_and_warn_events();
+            emit_buffer_info_and_file_events();
         });
         set_write_to_file(false);
 

@@ -390,21 +390,8 @@ impl Indexer {
 
         let mut added = 0_usize;
         for entry in paths {
-            if self.registry.contains_key(&entry) {
-                continue;
-            }
-            match self.load(&entry) {
-                Ok(item) => {
-                    self.registry.insert(entry.clone(), item);
-                    self.events.push_back(FileIndexEvent::ItemAdded {
-                        which: self.kind,
-                        path: entry,
-                    });
-                    added = added.saturating_add(1);
-                }
-                Err(err) => {
-                    tracing::warn!(path = %entry.display(), error = %err, "Indexer failed to load file");
-                }
+            if self.try_index_entry(entry) {
+                added = added.saturating_add(1);
             }
         }
         if added > 0 {
@@ -427,6 +414,26 @@ impl Indexer {
         self.registry.remove(&new_path);
         self.run_index();
         Ok(new_path)
+    }
+
+    fn try_index_entry(&mut self, entry: PathBuf) -> bool {
+        if self.registry.contains_key(&entry) {
+            return false;
+        }
+        match self.load(&entry) {
+            Ok(item) => {
+                self.registry.insert(entry.clone(), item);
+                self.events.push_back(FileIndexEvent::ItemAdded {
+                    which: self.kind,
+                    path: entry,
+                });
+                true
+            }
+            Err(err) => {
+                tracing::warn!(path = %entry.display(), error = %err, "Indexer failed to load file");
+                false
+            }
+        }
     }
 
     /// Updates an existing indexed item by saving the replacement before removing `old_key`.

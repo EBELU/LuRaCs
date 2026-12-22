@@ -577,53 +577,38 @@ impl RunManager {
         }
     }
 
+    fn handle_device_command_failed(&self, name: String, command: &str, message: &str) {
+        tracing::warn!(
+            device = %name,
+            command = %command,
+            "Device command failed: {message}"
+        );
+        self.shared.emit(RunManagerEvent::DeviceError {
+            name,
+            error: format!("{command}: {message}"),
+        });
+    }
+
     fn handle_device_event(&self, ev: DeviceEvent) {
         match ev {
             DeviceEvent::RealTimeUpdated { name, data } => self.handle_realtime_event(name, data),
             DeviceEvent::StatusUpdated { name, data } => self.handle_status_event(name, data),
             DeviceEvent::SpectrumUpdated { name, data } => {
-                if self.shared.lock_devices().contains_key(&name) {
-                    self.shared
-                        .emit(RunManagerEvent::SpectrumUpdated { name, data });
-                }
+                self.handle_device_spectrum_updated(name, data);
             }
             DeviceEvent::DeviceStateUpdated { name, state } => {
                 self.handle_state_updated_event(name, state);
             }
-            DeviceEvent::GpsUpdated { name, data } => {
-                if self.shared.lock_devices().contains_key(&name) {
-                    self.shared
-                        .emit(RunManagerEvent::DeviceGpsUpdated { name, data });
-                }
-            }
-            DeviceEvent::Reconnected { name } => {
-                if self.shared.lock_devices().contains_key(&name) {
-                    tracing::info!(device = %name, "device reconnected");
-                }
-            }
+            DeviceEvent::GpsUpdated { name, data } => self.handle_device_gps_updated(name, data),
+            DeviceEvent::Reconnected { name } => self.handle_device_reconnected(&name),
             DeviceEvent::PollBehindSchedule { name, behind_secs } => {
-                if self.shared.lock_devices().contains_key(&name) {
-                    tracing::warn!(device = %name, behind_secs, "poll loop behind schedule");
-                }
+                self.handle_device_poll_behind(&name, behind_secs);
             }
             DeviceEvent::PollFailed {
                 name,
                 state,
                 reason,
-            } => {
-                tracing::error!(device = %name, ?state, reason = %reason, "Device poll failed");
-                if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
-                    entry.latest_state = Some(state);
-                }
-                self.shared.emit(RunManagerEvent::DeviceStateUpdated {
-                    name: name.clone(),
-                    state,
-                });
-                self.shared.emit(RunManagerEvent::DeviceError {
-                    name,
-                    error: reason,
-                });
-            }
+            } => self.handle_device_poll_failed(name, state, reason),
             DeviceEvent::DeviceInfoUpdated { name, info } => {
                 self.handle_device_info_event(name, info);
             }
@@ -637,31 +622,17 @@ impl RunManager {
                 name,
                 command,
                 message,
-            } => {
-                tracing::warn!(
-                    device = %name,
-                    command = %command,
-                    "Device command failed: {message}"
-                );
-                self.shared.emit(RunManagerEvent::DeviceError {
-                    name,
-                    error: format!("{command}: {message}"),
-                });
-            }
+            } => self.handle_device_command_failed(name, &command, &message),
             DeviceEvent::TaskPanicked { name, reason } => {
-                tracing::error!(device = %name, reason = %reason, "Device runner task panicked");
-                if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
-                    entry.latest_state = Some(DeviceState::Error);
-                }
-                self.shared.emit(RunManagerEvent::DeviceStateUpdated {
-                    name: name.clone(),
-                    state: DeviceState::Error,
-                });
-                self.shared.emit(RunManagerEvent::DeviceError {
-                    name,
-                    error: reason,
-                });
+                self.handle_device_task_panicked(name, reason);
             }
+        }
+    }
+
+    fn handle_device_gps_updated(&self, name: String, data: luracs_clients::GpsData) {
+        if self.shared.lock_devices().contains_key(&name) {
+            self.shared
+                .emit(RunManagerEvent::DeviceGpsUpdated { name, data });
         }
     }
 
@@ -690,6 +661,59 @@ impl RunManager {
                 });
             }
         }
+    }
+
+    fn handle_device_poll_behind(&self, name: &str, behind_secs: f64) {
+        if self.shared.lock_devices().contains_key(name) {
+            tracing::warn!(device = %name, behind_secs, "poll loop behind schedule");
+        }
+    }
+
+    fn handle_device_poll_failed(&self, name: String, state: DeviceState, reason: String) {
+        tracing::error!(device = %name, ?state, reason = %reason, "Device poll failed");
+        if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
+            entry.latest_state = Some(state);
+        }
+        self.shared.emit(RunManagerEvent::DeviceStateUpdated {
+            name: name.clone(),
+            state,
+        });
+        self.shared.emit(RunManagerEvent::DeviceError {
+            name,
+            error: reason,
+        });
+    }
+
+    fn handle_device_reconnected(&self, name: &str) {
+        if self.shared.lock_devices().contains_key(name) {
+            tracing::info!(device = %name, "device reconnected");
+        }
+    }
+
+    fn handle_device_spectrum_updated(
+        &self,
+        name: String,
+        data: luracs_clients::WrappedSpectrumPackage,
+    ) {
+        if self.shared.lock_devices().contains_key(&name) {
+            self.shared
+                .emit(RunManagerEvent::SpectrumUpdated { name, data });
+        }
+    }
+
+    fn handle_device_task_panicked(&self, name: String, reason: String) {
+        tracing::error!(device = %name, reason = %reason, "Device runner task panicked");
+        if let Some(entry) = self.shared.lock_devices().get_mut(&name) {
+            entry.latest_state = Some(DeviceState::Error);
+        }
+        self.shared.emit(RunManagerEvent::DeviceStateUpdated {
+            name: name.clone(),
+            state: DeviceState::Error,
+        });
+        self.shared.emit(RunManagerEvent::DeviceError {
+            name,
+            error: reason,
+        });
     }
 
     fn handle_realtime_event(&self, name: String, data: luracs_clients::WrappedRealTimePackage) {
@@ -852,33 +876,22 @@ impl RunManager {
     /// Drains GPS and device events, updates rolling rate buffers, and returns
     /// accumulated [`RunManagerEvent`]s for the current frame.
     pub fn poll(&mut self) -> Vec<RunManagerEvent> {
-        // 1. GPS
-        let mut gps_fatal_err: Option<String> = None;
-        if let Some(gps) = self.gps.as_mut() {
-            match gps.poll_checked() {
-                Ok(Some(data)) => {
-                    drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    gps_fatal_err = Some(err);
-                }
-            }
-        }
-        if let Some(err) = gps_fatal_err {
-            tracing::error!(error = %err, "Serial GPS disconnected with fatal I/O error");
-            if let Some(mut gps) = self.gps.take() {
-                gps.close();
-            }
-            self.gps_port = None;
-            self.has_gps = false;
-            self.shared.emit(RunManagerEvent::GpsConnection(false));
-            self.shared.emit(RunManagerEvent::GpsError {
-                title: "Serial GPS Disconnected".into(),
-                message: err,
-            });
-        }
+        self.poll_gps();
+        self.poll_device_events();
 
+        let mut out = Vec::new();
+        while let Ok(ev) = self.event_rx.try_recv() {
+            out.push(ev);
+        }
+        out
+    }
+
+    /// Returns a copy of the current [`PollConfig`] shared with active device runners.
+    pub fn poll_config_get(&self) -> PollConfig {
+        *self.shared.read_poll_config()
+    }
+
+    fn poll_device_events(&mut self) {
         // NOTE: Coalesce queued `SpectrumUpdated` and `StatusUpdated` packets per device so
         // UI/ROI work processes only the newest snapshot after a frame stall.
         let mut raw_events = Vec::new();
@@ -936,18 +949,34 @@ impl RunManager {
             }
             self.handle_device_event(ev);
         }
-
-        // 3. Drain the outbound queue
-        let mut out = Vec::new();
-        while let Ok(ev) = self.event_rx.try_recv() {
-            out.push(ev);
-        }
-        out
     }
 
-    /// Returns a copy of the current [`PollConfig`] shared with active device runners.
-    pub fn poll_config_get(&self) -> PollConfig {
-        *self.shared.read_poll_config()
+    fn poll_gps(&mut self) {
+        let mut gps_fatal_err: Option<String> = None;
+        if let Some(gps) = self.gps.as_mut() {
+            match gps.poll_checked() {
+                Ok(Some(data)) => {
+                    drop(self.shared.event_tx.send(RunManagerEvent::GpsUpdated(data)));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    gps_fatal_err = Some(err);
+                }
+            }
+        }
+        if let Some(err) = gps_fatal_err {
+            tracing::error!(error = %err, "Serial GPS disconnected with fatal I/O error");
+            if let Some(mut gps) = self.gps.take() {
+                gps.close();
+            }
+            self.gps_port = None;
+            self.has_gps = false;
+            self.shared.emit(RunManagerEvent::GpsConnection(false));
+            self.shared.emit(RunManagerEvent::GpsError {
+                title: "Serial GPS Disconnected".into(),
+                message: err,
+            });
+        }
     }
 
     /// Returns the monotonic [`Instant`] when this [`RunManager`] was constructed.
@@ -1264,6 +1293,60 @@ const fn is_terminal_device_state(state: DeviceState) -> bool {
     )
 }
 
+fn register_commit_entry(
+    shared: &Arc<RunManagerShared>,
+    devices: &mut HashMap<String, DeviceEntry>,
+    connected: luracs_clients::ConnectedDriver,
+    info: DeviceInfo,
+    address: DeviceAddress,
+    addr_key: &str,
+    conn_type: ConnectionType,
+) -> Option<DeviceEntry> {
+    let name = info.name.clone();
+    let channels = info.channels;
+    let displaced = devices.remove(&name);
+
+    tracing::info!(device = %name, channels, ?conn_type, "Device connected");
+    shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
+    shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
+    if channels > 0 {
+        shared.emit(RunManagerEvent::DeviceSpectrumRequested {
+            device_name: name.clone(),
+            channels,
+            connection: name.clone(),
+        });
+    }
+
+    let device_cancel = shared.cancel.child();
+    let handle = DeviceRunner::spawn_with_cancel(
+        connected.driver,
+        connected.link,
+        Arc::clone(&shared.poll_config),
+        shared.device_event_tx.clone(),
+        device_cancel.clone(),
+    );
+
+    devices.insert(
+        name,
+        DeviceEntry {
+            addr_key: addr_key.to_owned(),
+            address,
+            cancel: device_cancel,
+            cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
+            dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
+            handle,
+            info,
+            last_setting_feedback: None,
+            latest_state: Some(DeviceState::Connected),
+            latest_status: None,
+            setting_feedback_version: 0,
+            settings_values: HashMap::new(),
+            settings_version: 0,
+        },
+    );
+    displaced
+}
+
 async fn register_connected_device(
     shared: &Arc<RunManagerShared>,
     connected: luracs_clients::ConnectedDriver,
@@ -1273,59 +1356,27 @@ async fn register_connected_device(
     pending_guard: &mut PendingAddGuard,
 ) {
     let info = connected.driver.info();
-    let name = info.name.clone();
-    let channels = info.channels;
+    let name = &info.name;
 
     let (dup_link, displaced_zombie, disarmed) = {
         let mut devices = shared.lock_devices();
         if shared.cancel.is_cancelled() {
             (Some(connected.link), None, false)
         } else if devices
-            .get(&name)
+            .get(name)
             .is_some_and(|entry| !entry.handle.is_finished())
         {
             tracing::warn!(device = %name, "Duplicate device connection ignored");
             (Some(connected.link), None, false)
         } else {
-            let displaced = devices.remove(&name);
-
-            tracing::info!(device = %name, channels, ?conn_type, "Device connected");
-            shared.emit(RunManagerEvent::DeviceWrapped { name: name.clone() });
-            shared.emit(RunManagerEvent::DeviceConnected { name: name.clone() });
-            if channels > 0 {
-                shared.emit(RunManagerEvent::DeviceSpectrumRequested {
-                    device_name: name.clone(),
-                    channels,
-                    connection: name.clone(),
-                });
-            }
-
-            let device_cancel = shared.cancel.child();
-            let handle = DeviceRunner::spawn_with_cancel(
-                connected.driver,
-                connected.link,
-                Arc::clone(&shared.poll_config),
-                shared.device_event_tx.clone(),
-                device_cancel.clone(),
-            );
-
-            devices.insert(
-                name,
-                DeviceEntry {
-                    addr_key: addr_key.to_owned(),
-                    address,
-                    cancel: device_cancel,
-                    cps_buffer: BoundedDeque::filled_nan(shared.queue_len),
-                    dr_buffer: BoundedDeque::filled_nan(shared.queue_len),
-                    handle,
-                    info,
-                    last_setting_feedback: None,
-                    latest_state: Some(DeviceState::Connected),
-                    latest_status: None,
-                    setting_feedback_version: 0,
-                    settings_values: HashMap::new(),
-                    settings_version: 0,
-                },
+            let displaced = register_commit_entry(
+                shared,
+                &mut devices,
+                connected,
+                info,
+                address,
+                addr_key,
+                conn_type,
             );
             drop(devices);
             shared.lock_pending_adds().remove(addr_key);
