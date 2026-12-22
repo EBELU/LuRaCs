@@ -328,63 +328,22 @@ impl SpectrogramScreen {
         }
         let should_update = (!self.pause_visual || is_new_spec || pad_changed || z_score_changed)
             && (data_changed || pad_changed || z_score_changed || self.lut_flags.dirty);
-        if !should_update {
+        if !should_update || self.waterfall_plot.is_none() {
             return;
         }
+
+        let (data, min_val, max_val) =
+            build_waterfall_buffer(packet, geom, self.display_options.z_score_in_time);
+
+        if data_changed || z_score_changed {
+            self.refresh_waterfall_lut(&data, geom, (min_val, max_val), ctx);
+        }
+
         let Some(plot) = &mut self.waterfall_plot else {
             return;
         };
-
         plot.set_auto_reset_zoom(false);
         plot.clear_images();
-
-        let mut data = vec![0.0_f32; geom.padded_rows.saturating_mul(geom.channels)];
-        let mut min_val = 0.0_f32;
-        let mut max_val = 0.0_f32;
-
-        for (row_idx, spec) in packet.spectrogram.iter().enumerate().take(geom.n_rows) {
-            let row_offset = geom
-                .pad_rows
-                .saturating_add(row_idx)
-                .saturating_mul(geom.channels);
-            for (col_idx, &val) in spec.iter().enumerate().take(geom.channels) {
-                let val_f32 = crate::f64_to_f32(val);
-                if let Some(slot) = data.get_mut(row_offset.saturating_add(col_idx)) {
-                    *slot = val_f32;
-                }
-                if val_f32.is_finite() && val_f32 > max_val {
-                    max_val = val_f32;
-                }
-            }
-        }
-
-        if self.display_options.z_score_in_time {
-            let (z_min, z_max) =
-                z_score_waterfall_in_time(&mut data, geom.pad_rows, geom.n_rows, geom.channels);
-            min_val = z_min;
-            max_val = z_max;
-        }
-
-        if (data_changed || z_score_changed)
-            && let Some(real_data) = data.get(geom.pad_rows.saturating_mul(geom.channels)..)
-        {
-            let stride = (real_data.len() / 8192).max(1);
-            let samples: Vec<f64> = real_data
-                .iter()
-                .step_by(stride)
-                .map(|&val| f64::from(val))
-                .collect();
-            if apply_lut_data(
-                &mut self.lut_state,
-                &mut self.lut_flags.auto_level,
-                &mut self.lut_flags.initialized,
-                &samples,
-                min_val,
-                max_val,
-            ) {
-                ctx.request_repaint();
-            }
-        }
 
         let lut_rgba: Vec<[u8; 4]> = self
             .lut_state
@@ -414,6 +373,34 @@ impl SpectrogramScreen {
         self.waterfall_cache.padded_rows = Some(geom.padded_rows);
         self.waterfall_cache.z_score_in_time = self.display_options.z_score_in_time;
         self.lut_flags.dirty = false;
+    }
+
+    fn refresh_waterfall_lut(
+        &mut self,
+        data: &[f32],
+        geom: &WaterfallGeometry,
+        value_range: (f32, f32),
+        ctx: &egui::Context,
+    ) {
+        let Some(real_data) = data.get(geom.pad_rows.saturating_mul(geom.channels)..) else {
+            return;
+        };
+        let stride = (real_data.len() / 8192).max(1);
+        let samples: Vec<f64> = real_data
+            .iter()
+            .step_by(stride)
+            .map(|&val| f64::from(val))
+            .collect();
+        if apply_lut_data(
+            &mut self.lut_state,
+            &mut self.lut_flags.auto_level,
+            &mut self.lut_flags.initialized,
+            &samples,
+            value_range.0,
+            value_range.1,
+        ) {
+            ctx.request_repaint();
+        }
     }
 
     fn reset_waterfall_empty(&mut self, message: &str, ui: &mut egui::Ui) {
@@ -567,6 +554,41 @@ fn add_break_line_markers(
         marker.color = break_color;
         plot.add_marker_data(&marker);
     }
+}
+
+fn build_waterfall_buffer(
+    packet: &WrappedSpectrogramData,
+    geom: &WaterfallGeometry,
+    z_score_in_time: bool,
+) -> (Vec<f32>, f32, f32) {
+    let mut data = vec![0.0_f32; geom.padded_rows.saturating_mul(geom.channels)];
+    let mut min_val = 0.0_f32;
+    let mut max_val = 0.0_f32;
+
+    for (row_idx, spec) in packet.spectrogram.iter().enumerate().take(geom.n_rows) {
+        let row_offset = geom
+            .pad_rows
+            .saturating_add(row_idx)
+            .saturating_mul(geom.channels);
+        for (col_idx, &val) in spec.iter().enumerate().take(geom.channels) {
+            let val_f32 = crate::f64_to_f32(val);
+            if let Some(slot) = data.get_mut(row_offset.saturating_add(col_idx)) {
+                *slot = val_f32;
+            }
+            if val_f32.is_finite() && val_f32 > max_val {
+                max_val = val_f32;
+            }
+        }
+    }
+
+    if z_score_in_time {
+        let (z_min, z_max) =
+            z_score_waterfall_in_time(&mut data, geom.pad_rows, geom.n_rows, geom.channels);
+        min_val = z_min;
+        max_val = z_max;
+    }
+
+    (data, min_val, max_val)
 }
 
 fn draw_no_spectrogram_selected(ui: &mut egui::Ui) {

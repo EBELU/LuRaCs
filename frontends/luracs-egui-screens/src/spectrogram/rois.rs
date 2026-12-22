@@ -57,80 +57,26 @@ impl SpectrogramScreen {
                 .unwrap_or(roi.e_region);
             let px0 = transform.data_to_pixel(raw_lo.min(raw_hi), 0.0_f64).x;
             let px1 = transform.data_to_pixel(raw_lo.max(raw_hi), 0.0_f64).x;
-            let x_min = px0.min(px1);
-            let x_max = px0.max(px1);
-            if x_max < area.left() - ROI_GRAB_PX || x_min > area.right() + ROI_GRAB_PX {
+            let x_range = (px0.min(px1), px0.max(px1));
+            if x_range.1 < area.left() - ROI_GRAB_PX || x_range.0 > area.right() + ROI_GRAB_PX {
                 continue;
             }
 
             let is_selected = self.selected_roi.as_deref() == Some(tag.as_str());
-            let fill_alpha = match (plot_kind, is_selected) {
-                (SgRoiPlot::Bar, true) => 70,
-                (SgRoiPlot::Bar, false) => 42,
-                (SgRoiPlot::Waterfall, true) => 48,
-                (SgRoiPlot::Waterfall, false) => 24,
-            };
-            let base_rgb = if is_selected {
-                Color32::from_rgb(80, 170, 255)
-            } else {
-                Color32::from_rgb(40, 110, 255)
-            };
-            let fill_color = Color32::from_rgba_unmultiplied(
-                base_rgb.r(),
-                base_rgb.g(),
-                base_rgb.b(),
-                fill_alpha,
+            let edge_highlights = (
+                is_edge_highlighted(active_edge, hovered_edge, tag, Edge::Lower),
+                is_edge_highlighted(active_edge, hovered_edge, tag, Edge::Upper),
             );
-            let highlight_color = Color32::from_rgb(100, 220, 255);
-
-            let lo_hl = active_edge == Some((tag.as_str(), Edge::Lower))
-                || hovered_edge == Some((tag.as_str(), Edge::Lower));
-            let hi_hl = active_edge == Some((tag.as_str(), Edge::Upper))
-                || hovered_edge == Some((tag.as_str(), Edge::Upper));
-
-            let lo_stroke = egui::Stroke::new(
-                if lo_hl { 3.0_f32 } else { 2.0_f32 },
-                if lo_hl { highlight_color } else { base_rgb },
+            draw_roi_band(
+                &painter,
+                area,
+                plot_kind,
+                x_range,
+                is_selected,
+                edge_highlights,
             );
-            let hi_stroke = egui::Stroke::new(
-                if hi_hl { 3.0_f32 } else { 2.0_f32 },
-                if hi_hl { highlight_color } else { base_rgb },
-            );
-
-            let rect = egui::Rect::from_min_max(
-                egui::pos2(x_min, area.top()),
-                egui::pos2(x_max, area.bottom()),
-            );
-            painter.rect_filled(rect, 0.0_f32, fill_color);
-            painter.line_segment(
-                [
-                    egui::pos2(x_min, area.top()),
-                    egui::pos2(x_min, area.bottom()),
-                ],
-                lo_stroke,
-            );
-            painter.line_segment(
-                [
-                    egui::pos2(x_max, area.top()),
-                    egui::pos2(x_max, area.bottom()),
-                ],
-                hi_stroke,
-            );
-
-            if plot_kind == SgRoiPlot::Bar && (x_max - x_min) >= 36.0_f32 {
-                let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-                let label = if roi.alias.is_empty() {
-                    tag.as_str()
-                } else {
-                    roi.alias.as_str()
-                };
-                painter.text(
-                    egui::pos2(x_min.max(area.left()) + 4.0_f32, area.top() + 4.0_f32),
-                    egui::Align2::LEFT_TOP,
-                    label,
-                    egui::FontId::proportional(tokens.typography.small),
-                    tokens.colors.text.primary,
-                );
+            if plot_kind == SgRoiPlot::Bar && (x_range.1 - x_range.0) >= 36.0_f32 {
+                draw_roi_band_label(&painter, area, x_range.0, tag, &roi.alias, ui.ctx());
             }
         }
     }
@@ -625,6 +571,72 @@ impl SpectrogramScreen {
     }
 }
 
+fn draw_roi_band(
+    painter: &egui::Painter,
+    area: egui::Rect,
+    plot_kind: SgRoiPlot,
+    x_range: (f32, f32),
+    is_selected: bool,
+    edge_highlights: (bool, bool),
+) {
+    let fill_alpha = match (plot_kind, is_selected) {
+        (SgRoiPlot::Bar, true) => 70,
+        (SgRoiPlot::Bar, false) => 42,
+        (SgRoiPlot::Waterfall, true) => 48,
+        (SgRoiPlot::Waterfall, false) => 24,
+    };
+    let base_rgb = if is_selected {
+        Color32::from_rgb(80, 170, 255)
+    } else {
+        Color32::from_rgb(40, 110, 255)
+    };
+    let fill_color =
+        Color32::from_rgba_unmultiplied(base_rgb.r(), base_rgb.g(), base_rgb.b(), fill_alpha);
+    let highlight_color = Color32::from_rgb(100, 220, 255);
+    let lo_stroke = roi_edge_stroke(edge_highlights.0, base_rgb, highlight_color);
+    let hi_stroke = roi_edge_stroke(edge_highlights.1, base_rgb, highlight_color);
+
+    let (x_min, x_max) = x_range;
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(x_min, area.top()),
+        egui::pos2(x_max, area.bottom()),
+    );
+    painter.rect_filled(rect, 0.0_f32, fill_color);
+    painter.line_segment(
+        [
+            egui::pos2(x_min, area.top()),
+            egui::pos2(x_min, area.bottom()),
+        ],
+        lo_stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(x_max, area.top()),
+            egui::pos2(x_max, area.bottom()),
+        ],
+        hi_stroke,
+    );
+}
+
+fn draw_roi_band_label(
+    painter: &egui::Painter,
+    area: egui::Rect,
+    x_min: f32,
+    tag: &str,
+    alias: &str,
+    ctx: &egui::Context,
+) {
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ctx);
+    let label = if alias.is_empty() { tag } else { alias };
+    painter.text(
+        egui::pos2(x_min.max(area.left()) + 4.0_f32, area.top() + 4.0_f32),
+        egui::Align2::LEFT_TOP,
+        label,
+        egui::FontId::proportional(tokens.typography.small),
+        tokens.colors.text.primary,
+    );
+}
+
 fn draw_roi_tooltip(resp: &egui::Response, tag: &str, roi: &luracs_core::SpectrogramRoi) {
     let e_lo = roi.e_region.0.min(roi.e_region.1);
     let e_hi = roi.e_region.0.max(roi.e_region.1);
@@ -651,4 +663,26 @@ fn draw_roi_tooltip(resp: &egui::Response, tag: &str, roi: &luracs_core::Spectro
         }
         tip_ui.weak("Drag edges to resize • Drag inside to move • Right-click to edit");
     });
+}
+
+fn is_edge_highlighted(
+    active_edge: Option<(&str, Edge)>,
+    hovered_edge: Option<(&str, Edge)>,
+    tag: &str,
+    edge: Edge,
+) -> bool {
+    let target = Some((tag, edge));
+    active_edge == target || hovered_edge == target
+}
+
+fn roi_edge_stroke(
+    highlighted: bool,
+    base_rgb: Color32,
+    highlight_color: Color32,
+) -> egui::Stroke {
+    if highlighted {
+        egui::Stroke::new(3.0_f32, highlight_color)
+    } else {
+        egui::Stroke::new(2.0_f32, base_rgb)
+    }
 }

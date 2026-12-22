@@ -13,6 +13,85 @@ use ndarray::Array1;
 
 use super::{MIN_SG_ROI_WIDTH, ROI_GRAB_PX, SgRoiInteraction};
 
+#[derive(Clone, Copy)]
+struct ChannelColumn {
+    channels: usize,
+    col: usize,
+    n_rows: usize,
+    pad_rows: usize,
+}
+
+impl ChannelColumn {
+    fn apply_z_score(self, data: &mut [f32], mean: f64, inv_std: f64) -> (f32, f32) {
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        for row in 0..self.n_rows {
+            if let Some(cell) = data.get_mut(self.cell_index(row)) {
+                let val = f64::from(*cell);
+                let z_val = if val.is_finite() {
+                    crate::f64_to_f32((val - mean) * inv_std)
+                } else {
+                    0.0_f32
+                };
+                *cell = z_val;
+                min_z = min_z.min(z_val);
+                max_z = max_z.max(z_val);
+            }
+        }
+        (min_z, max_z)
+    }
+
+    const fn cell_index(self, row: usize) -> usize {
+        self.pad_rows
+            .saturating_add(row)
+            .saturating_mul(self.channels)
+            .saturating_add(self.col)
+    }
+
+    fn mean_and_count(self, data: &[f32]) -> (f64, usize) {
+        let mut sum = 0.0_f64;
+        let mut count = 0_usize;
+        for row in 0..self.n_rows {
+            if let Some(&raw) = data.get(self.cell_index(row)) {
+                let val = f64::from(raw);
+                if val.is_finite() {
+                    sum += val;
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        let mean = if count > 0 {
+            sum / crate::usize_to_f64(count)
+        } else {
+            0.0_f64
+        };
+        (mean, count)
+    }
+
+    fn std_dev(self, data: &[f32], mean: f64, count: usize) -> f64 {
+        let mut sq_sum = 0.0_f64;
+        for row in 0..self.n_rows {
+            if let Some(&raw) = data.get(self.cell_index(row)) {
+                let val = f64::from(raw);
+                if val.is_finite() {
+                    let diff = val - mean;
+                    sq_sum = diff.mul_add(diff, sq_sum);
+                }
+            }
+        }
+        let denom = crate::usize_to_f64(count).min(crate::usize_to_f64(self.n_rows));
+        (sq_sum / denom).sqrt()
+    }
+
+    fn zero_out(self, data: &mut [f32]) {
+        for row in 0..self.n_rows {
+            if let Some(cell) = data.get_mut(self.cell_index(row)) {
+                *cell = 0.0_f32;
+            }
+        }
+    }
+}
+
 /// Refreshes histogram samples and level bounds for the active spectrogram.
 ///
 /// On first load of a spectrogram, starts at zoom-fit + Auto; afterwards
@@ -296,90 +375,18 @@ pub(super) fn square_pixel_y_limits(
     (new_lo, new_hi)
 }
 
-fn z_score_channel(
-    data: &mut [f32],
-    pad_rows: usize,
-    n_rows: usize,
-    channels: usize,
-    col: usize,
-) -> (f32, f32) {
-    let mut sum = 0.0_f64;
-    let mut count = 0_usize;
-    for row in 0..n_rows {
-        let idx = pad_rows
-            .saturating_add(row)
-            .saturating_mul(channels)
-            .saturating_add(col);
-        if let Some(&raw) = data.get(idx) {
-            let val = f64::from(raw);
-            if val.is_finite() {
-                sum += val;
-                count = count.saturating_add(1);
-            }
-        }
-    }
+fn z_score_channel(data: &mut [f32], column: ChannelColumn) -> (f32, f32) {
+    let (mean, count) = column.mean_and_count(data);
     if count < 2 {
-        for row in 0..n_rows {
-            let idx = pad_rows
-                .saturating_add(row)
-                .saturating_mul(channels)
-                .saturating_add(col);
-            if let Some(cell) = data.get_mut(idx) {
-                *cell = 0.0_f32;
-            }
-        }
+        column.zero_out(data);
         return (0.0_f32, 0.0_f32);
     }
-    let count_f64 = crate::usize_to_f64(count);
-    let mean = sum / count_f64;
-    let mut sq_sum = 0.0_f64;
-    for row in 0..n_rows {
-        let idx = pad_rows
-            .saturating_add(row)
-            .saturating_mul(channels)
-            .saturating_add(col);
-        if let Some(&raw) = data.get(idx) {
-            let val = f64::from(raw);
-            if val.is_finite() {
-                let diff = val - mean;
-                sq_sum = diff.mul_add(diff, sq_sum);
-            }
-        }
-    }
-    let std_dev = (sq_sum / count_f64.min(crate::usize_to_f64(n_rows))).sqrt();
+    let std_dev = column.std_dev(data, mean, count);
     if !std_dev.is_finite() || std_dev <= 0.0_f64 {
-        for row in 0..n_rows {
-            let idx = pad_rows
-                .saturating_add(row)
-                .saturating_mul(channels)
-                .saturating_add(col);
-            if let Some(cell) = data.get_mut(idx) {
-                *cell = 0.0_f32;
-            }
-        }
+        column.zero_out(data);
         return (0.0_f32, 0.0_f32);
     }
-    let inv_std = 1.0_f64 / std_dev;
-    let mut min_z = f32::INFINITY;
-    let mut max_z = f32::NEG_INFINITY;
-    for row in 0..n_rows {
-        let idx = pad_rows
-            .saturating_add(row)
-            .saturating_mul(channels)
-            .saturating_add(col);
-        if let Some(cell) = data.get_mut(idx) {
-            let val = f64::from(*cell);
-            let z_val = if val.is_finite() {
-                crate::f64_to_f32((val - mean) * inv_std)
-            } else {
-                0.0_f32
-            };
-            *cell = z_val;
-            min_z = min_z.min(z_val);
-            max_z = max_z.max(z_val);
-        }
-    }
-    (min_z, max_z)
+    column.apply_z_score(data, mean, 1.0_f64 / std_dev)
 }
 
 /// Standardizes each energy channel independently across the time axis (`pad_rows..pad_rows + n_rows`)
@@ -409,7 +416,13 @@ pub(super) fn z_score_waterfall_in_time(
     let mut max_z = f32::NEG_INFINITY;
 
     for col in 0..channels {
-        let (col_min, col_max) = z_score_channel(data, pad_rows, n_rows, channels, col);
+        let column = ChannelColumn {
+            channels,
+            col,
+            n_rows,
+            pad_rows,
+        };
+        let (col_min, col_max) = z_score_channel(data, column);
         min_z = min_z.min(col_min);
         max_z = max_z.max(col_max);
     }
