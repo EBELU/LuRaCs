@@ -31,7 +31,7 @@ flowchart TD
     subgraph SHELL["frontends/luracs-egui (Top-Level Shell & Integration Tests)"]
         RUN["lib.rs (run_gui · wgpu + map renderer init · public re-exports)"]
         APP["app/{mod,commands,shortcuts,toasts}.rs (EguiApp / Gui · Frontend impl · Bar(Menu) + Bar(Options) + DockArea · Unified 68-Command Dispatch · Dynamic Keymap · Craft Toasts)"]
-        WB["gui/workbench/ (viewer.rs · ribbon.rs · command_palette.rs palette.exec decoupling · connections_hub.rs 6-tab USB/BLE/Network/Serial/Serial GPS/Drivers · inspector.rs)"]
+        WB["gui/workbench/ (viewer.rs · ribbon/ · command_palette.rs palette.exec decoupling · connections_hub.rs 6-tab USB/BLE/Network/Serial/Serial GPS/Drivers · inspector.rs)"]
     end
 
     KIT --> CRAFT

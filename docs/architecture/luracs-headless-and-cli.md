@@ -15,7 +15,7 @@ flowchart TD
         RUNH["lib.rs (run_headless · 50 ms tick loop · Ctrl+C signal · core.shutdown)"]
         STDIN["Input Reader: rustyline ReplHelper + CompletionSnapshot (repl feature) OR plain stdin thread"]
         HUI["HeadlessUi (implements Frontend · prints IoManagerEvent & RunManagerEvent)"]
-        ENG["script_engine.rs (ScriptEngine: Headless | GuiConsole · shlex tokenizer · clap ConsoleCmd · device connect usb/network/serial & device scan usb/serial · commands via CommandRegistry · MAX_EXEC_DEPTH=8)"]
+        ENG["script_engine/ (ScriptEngine: Headless | GuiConsole · shlex tokenizer · clap ConsoleCmd · device connect usb/network/serial & device scan usb/serial · commands via CommandRegistry · MAX_EXEC_DEPTH=8)"]
     end
 
     EGUI_CON["frontends/luracs-egui (Console Tab reuses ScriptEngine::GuiConsole)"]

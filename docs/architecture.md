@@ -151,11 +151,11 @@ flowchart LR
 
 **Key files:**
 - `crates/luracs-core/src/core/app_core.rs`
-- `crates/luracs-core/src/core/dispatcher.rs`
+- `crates/luracs-core/src/core/dispatcher/`
 - `crates/luracs-core/src/core/events.rs`
 - `crates/luracs-core/src/core/run_manager.rs`
 - `crates/luracs-core/src/core/spectrum_manager.rs`
-- `crates/luracs-core/src/core/roi_manager.rs`
+- `crates/luracs-core/src/core/roi_manager/`
 - `crates/luracs-core/src/core/spectrogram_manager.rs`
 - `crates/luracs-core/src/command_registry.rs`
 - `crates/luracs-core/src/settings.rs`
@@ -311,7 +311,7 @@ flowchart TD
     end
 
     subgraph HEAD["Headless CLI (frontends/luracs-headless)"]
-        REPL["Interactive rustyline REPL & Batch Script Engine (script_engine.rs)"]
+        REPL["Interactive rustyline REPL & Batch Script Engine (script_engine/)"]
     end
 
     CORE_REF["crates/luracs-core (AppCore + EventDispatcher)"]

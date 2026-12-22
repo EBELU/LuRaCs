@@ -9,7 +9,7 @@ flowchart TD
         AC["AppCore (tick · shutdown · read-only manager getters)"]
     end
 
-    subgraph EDA["Command & Event Bus (dispatcher.rs · events.rs)"]
+    subgraph EDA["Command & Event Bus (dispatcher/ · events.rs)"]
         ED["EventDispatcher (command_inbox · event_inbox · cross-manager routing)"]
         CMD["AppCommand (ConnectDevice · SendDeviceCommand · Spectrum/ROI/Spectrogram/IO/Settings)"]
         EV["AppEvent (RunManager · Spectrum · Roi · Spectrogram · Io · Settings · Theme)"]
