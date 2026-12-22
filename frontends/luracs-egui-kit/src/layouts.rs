@@ -13,7 +13,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::widgets::IconId;
 
-const BUILT_IN_IDS: [&str; 5] = ["analysis", "survey", "calibration", "measure", "si_mode"];
+const BUILT_IN_IDS: [&str; 6] = [
+    "default",
+    "analysis",
+    "survey",
+    "calibration",
+    "measure",
+    "si_mode",
+];
 
 /// Current on-disk schema version for `layouts.json` (v3 = `craft-behavior` / `craft-ui-panels` [`Workspace`]).
 pub const CURRENT_SCHEMA_VERSION: u32 = 3;
@@ -41,7 +48,7 @@ mod arc_workspace {
     }
 }
 
-const DEFAULT_PRESET_ID: &str = "analysis";
+const DEFAULT_PRESET_ID: &str = "default";
 
 /// Manages built-in and user-saved [`WorkspacePreset`]s backed by `layouts.json`.
 #[derive(Debug, Clone)]
@@ -295,6 +302,45 @@ fn upgrade_inspector_leaf_to_dock_column(workspace: &mut Arc<Workspace<PanelId>>
     true
 }
 
+fn build_default_preset() -> WorkspacePreset {
+    let left_col = Node::split(
+        Axis::Y,
+        SplitSize::Ratio(0.62),
+        Node::tabs(
+            vec![
+                PanelId::Spectrum,
+                PanelId::Spectrogram,
+                PanelId::Map,
+                PanelId::Measure,
+            ],
+            0,
+        ),
+        Node::tabs(
+            vec![
+                PanelId::SpectrumInfo,
+                PanelId::SpectrumRois,
+                PanelId::SpectrogramRois,
+                PanelId::Isotopics,
+                PanelId::Console,
+                PanelId::SystemLog,
+            ],
+            0,
+        ),
+    );
+    let inspector_dock = Node::dock(
+        DockEdge::End,
+        vec![Column::new(vec![Group::new(vec![PanelId::Inspector], 0)]).with_width(320.0)],
+    );
+    let root = Node::split(Axis::X, SplitSize::FixedSecond(320.0), left_col, inspector_dock);
+    WorkspacePreset {
+        id: "default".to_owned(),
+        name: "Default".to_owned(),
+        built_in: true,
+        locked: false,
+        dock_state: Arc::new(Workspace::new(Layout::new(Some(root), Vec::new()))),
+    }
+}
+
 fn build_analysis_preset() -> WorkspacePreset {
     let left_col = Node::split(
         Axis::Y,
@@ -491,10 +537,11 @@ impl LayoutStore {
         &mut self.presets[idx]
     }
 
-    /// Builds the 5 factory built-in presets.
+    /// Builds the 6 factory built-in presets.
     #[must_use]
     pub fn built_in_presets() -> Vec<WorkspacePreset> {
         vec![
+            build_default_preset(),
             build_analysis_preset(),
             build_survey_preset(),
             build_calibration_preset(),
@@ -918,7 +965,14 @@ mod tests {
         }
 
         let store = LayoutStore::default();
-        let expected_ids = ["analysis", "survey", "calibration", "measure", "si_mode"];
+        let expected_ids = [
+            "default",
+            "analysis",
+            "survey",
+            "calibration",
+            "measure",
+            "si_mode",
+        ];
         assert_eq!(store.presets().len(), expected_ids.len());
         for expected_id in expected_ids {
             let preset = store
@@ -977,8 +1031,8 @@ mod tests {
         let corrupt_raw = "{not valid json!!!";
         std::fs::write(&corrupt_path, corrupt_raw).expect("write corrupt json");
         let store = LayoutStore::load_or_default(&corrupt_path);
-        assert_eq!(store.active_preset().id, "analysis");
-        assert_eq!(store.presets().len(), 5);
+        assert_eq!(store.active_preset().id, "default");
+        assert_eq!(store.presets().len(), 6);
         assert_eq!(
             std::fs::read_to_string(&corrupt_path).expect("read back corrupt file"),
             corrupt_raw,
@@ -1000,8 +1054,8 @@ mod tests {
         assert_ne!(json, patched_unknown);
         std::fs::write(&valid_path, &patched_unknown).expect("write unknown panel json");
         let store = LayoutStore::load_or_default(&valid_path);
-        assert_eq!(store.active_preset().id, "analysis");
-        assert_eq!(store.presets().len(), 5);
+        assert_eq!(store.active_preset().id, "default");
+        assert_eq!(store.presets().len(), 6);
 
         // 3. Future schema_version
         let schema_path = dir.path().join("future_schema.json");
@@ -1014,8 +1068,8 @@ mod tests {
         assert_ne!(json, patched_schema);
         std::fs::write(&schema_path, patched_schema).expect("write future schema json");
         let store = LayoutStore::load_or_default(&schema_path);
-        assert_eq!(store.active_preset().id, "analysis");
-        assert_eq!(store.presets().len(), 5);
+        assert_eq!(store.active_preset().id, "default");
+        assert_eq!(store.presets().len(), 6);
     }
 
     #[test]
@@ -1026,7 +1080,7 @@ mod tests {
         assert_eq!(layouts_path, dir.path().join("layouts.json"));
 
         let mut store = LayoutStore::load_or_default(&layouts_path);
-        assert_eq!(store.active_preset().id, "analysis");
+        assert_eq!(store.active_preset().id, "default");
 
         let custom_id = store.save_current_as("Dual Lab");
         assert_eq!(store.active_preset().id, custom_id);
@@ -1058,7 +1112,7 @@ mod tests {
         assert!(reloaded.rename_user_preset(&custom_id, "Dual Lab Renamed"));
         assert_eq!(reloaded.active_preset().name, "Dual Lab Renamed");
         assert!(reloaded.delete_user_preset(&custom_id));
-        assert_eq!(reloaded.active_preset().id, "analysis");
+        assert_eq!(reloaded.active_preset().id, "default");
     }
 
     #[test]
@@ -1109,8 +1163,8 @@ mod tests {
         let legacy_raw = r#"{"schema_version":1,"active_preset_id":"analysis","presets":[]}"#;
         std::fs::write(&legacy_path, legacy_raw).expect("write legacy v1");
         let fallback = LayoutStore::load_or_default(&legacy_path);
-        assert_eq!(fallback.active_preset().id, "analysis");
-        assert_eq!(fallback.presets().len(), 5);
+        assert_eq!(fallback.active_preset().id, "default");
+        assert_eq!(fallback.presets().len(), 6);
         assert_eq!(
             std::fs::read_to_string(&legacy_path).expect("read back legacy v1"),
             legacy_raw
@@ -1139,7 +1193,14 @@ mod tests {
     #[test]
     fn reset_built_in_restores_factory_dock_state_and_protects_built_ins_from_delete() {
         let mut store = LayoutStore::default();
-        for id in ["analysis", "survey", "calibration", "measure", "si_mode"] {
+        for id in [
+            "default",
+            "analysis",
+            "survey",
+            "calibration",
+            "measure",
+            "si_mode",
+        ] {
             assert!(
                 !store.delete_user_preset(id),
                 "built-in preset {id} must not be deletable"

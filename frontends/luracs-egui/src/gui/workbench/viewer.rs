@@ -859,6 +859,11 @@ mod tests {
         harness
             .state_mut()
             .gui
+            .workbench
+            .focus_or_open(PanelId::SpectrumRois);
+        harness
+            .state_mut()
+            .gui
             .data_library
             .selected_spectrums
             .insert(PathBuf::from("dummy.xml"));

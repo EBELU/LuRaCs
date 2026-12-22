@@ -608,6 +608,16 @@ const COMMANDS: &[CommandSpec] = &[
     },
     // Workspace presets
     CommandSpec {
+        id: "workspace.preset.default",
+        label: "Preset: Default",
+        category: CommandCategory::Workspace,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
+    CommandSpec {
         id: "workspace.preset.analysis",
         label: "Preset: Analysis",
         category: CommandCategory::Workspace,
@@ -992,7 +1002,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Workspace).count(),
-            5
+            6
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Options).count(),
@@ -1002,7 +1012,7 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Help).count(),
             3
         );
-        assert_eq!(CommandRegistry::all().len(), 70);
+        assert_eq!(CommandRegistry::all().len(), 71);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());

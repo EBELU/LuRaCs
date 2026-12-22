@@ -1719,10 +1719,16 @@ mod tests {
         );
         assert!(harness.query_by_label("Combined Spectra").is_some());
         assert!(harness.query_by_label("2 loaded").is_some());
-        assert!(harness.query_by_label("BetaSpec").is_some());
+        assert!(
+            harness
+                .query_by_role_and_label(egui::accesskit::Role::Button, "BetaSpec")
+                .is_some()
+        );
 
         // Clicking a spectrum in the Combined overview inspects that single spectrum.
-        harness.get_by_label("BetaSpec").click();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "BetaSpec")
+            .click();
         harness.run();
         assert_eq!(
             harness.state().gui.workbench.selection,

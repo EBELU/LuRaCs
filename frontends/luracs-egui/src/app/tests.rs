@@ -239,7 +239,7 @@ fn command_palette_shortcut_and_connections_hub_routing() {
 fn execute_command_id_handles_all_67_registry_commands_and_view_toggles() {
     use luracs_core::command_registry::CommandRegistry;
 
-    assert_eq!(CommandRegistry::all().len(), 70);
+    assert_eq!(CommandRegistry::all().len(), 71);
     for spec in CommandRegistry::all() {
         assert!(
             is_command_id_handled(spec.id),
@@ -531,7 +531,7 @@ fn main_shell_proportional_split_ignores_persisted_top_area_height() {
 
     let central_h = harness.state().gui.last_central_rect.height();
     let top_h = harness.state().gui.last_panel_rects[&PanelId::Spectrum].height();
-    let bottom_h = harness.state().gui.last_panel_rects[&PanelId::SpectrumRois].height();
+    let bottom_h = harness.state().gui.last_panel_rects[&PanelId::SpectrumInfo].height();
 
     assert!(
         top_h >= central_h * 0.50,
@@ -1493,7 +1493,9 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
     assert!(!harness.state().gui.view_spectrogram_rois_compact);
     harness.get_by_label("View").click();
     harness.run_steps(2);
-    harness.get_by_label("Spectrogram ROIs").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrogram ROIs")
+        .click();
     harness.run_steps(2);
     assert_eq!(
         harness
@@ -1513,7 +1515,9 @@ fn test_kittest_view_menu_gated_checkbox_roundtrip_updates_live_and_next_frame_s
     if harness.query_by_label("Compact View").is_none() {
         harness.get_by_label("View").click();
         harness.run_steps(2);
-        harness.get_by_label("Spectrogram ROIs").click();
+        harness
+        .get_by_role_and_label(egui::accesskit::Role::MenuItem, "Spectrogram ROIs")
+        .click();
         harness.run_steps(2);
     }
     assert_eq!(

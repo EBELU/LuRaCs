@@ -376,6 +376,11 @@ fn dispatch_command_id(
             }
         }
         // Workspace presets
+        "workspace.preset.default" => {
+            if let Some((gui, ctx, _)) = target {
+                gui.select_workspace_preset(ctx, "default");
+            }
+        }
         "workspace.preset.analysis" => {
             if let Some((gui, ctx, _)) = target {
                 gui.select_workspace_preset(ctx, "analysis");
