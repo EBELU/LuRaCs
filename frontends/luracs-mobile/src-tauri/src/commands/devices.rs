@@ -499,29 +499,30 @@ fn map_setting_value_from_dto(v: DeviceSettingValueDto) -> Result<SettingValue, 
     }
 }
 
-/// Returns the dynamic settings schema, current values, and last feedback for `device`.
-///
-/// # Errors
-///
-/// Returns an error message if `device` is not connected or internal state mutexes are poisoned.
-#[tauri::command]
-pub fn get_device_settings(
-    state: State<'_, MobileState>,
-    device: String,
-    refresh: Option<bool>,
+/// Drains pending `AppCore` events (optionally requesting a fresh hardware settings read)
+/// and returns the current [`DeviceSettingsSnapshotDto`] for `device`.
+fn read_device_settings_snapshot(
+    state: &MobileState,
+    device: &str,
+    refresh: bool,
 ) -> Result<DeviceSettingsSnapshotDto, String> {
-    if refresh.unwrap_or(false) {
+    if refresh {
         let _ = state.execute_commands_now([AppCommand::SendDeviceCommand {
-            name: device.clone(),
+            name: device.to_string(),
             command: DeviceCommand::RefreshSettings,
         }]);
+    } else {
+        // NOTE: Step `AppCore` synchronously so version-polling calls harvest newly completed
+        // `SettingsSnapshot` / `SettingApplyResult` events immediately without waiting for the
+        // next 50 ms ticker cycle.
+        let _ = state.execute_commands_now([]);
     }
     state.with_core(|core| {
         let rm = core.run_manager();
         let info = rm
-            .get_device(&device)
+            .get_device(device)
             .ok_or_else(|| format!("device '{device}' is not connected"))?;
-        let (version, raw_values) = rm.device_settings(&device).unwrap_or_default();
+        let (version, raw_values) = rm.device_settings(device).unwrap_or_default();
         let schema: Vec<DeviceSettingDescriptorDto> = info
             .settings_schema
             .iter()
@@ -562,18 +563,22 @@ pub fn get_device_settings(
             .iter()
             .map(|(k, v)| (k.clone(), map_setting_value_to_dto(v)))
             .collect();
-        let last_feedback = rm.device_setting_feedback(&device).map(|(id, res)| match res {
-            Ok(()) => DeviceSettingFeedbackDto {
-                id,
-                ok: true,
-                error: None,
-            },
-            Err(e) => DeviceSettingFeedbackDto {
-                id,
-                ok: false,
-                error: Some(e),
-            },
-        });
+        let last_feedback =
+            rm.device_setting_feedback_versioned(device)
+                .map(|(fb_version, id, res)| match res {
+                    Ok(()) => DeviceSettingFeedbackDto {
+                        version: fb_version,
+                        id,
+                        ok: true,
+                        error: None,
+                    },
+                    Err(e) => DeviceSettingFeedbackDto {
+                        version: fb_version,
+                        id,
+                        ok: false,
+                        error: Some(e),
+                    },
+                });
         Ok(DeviceSettingsSnapshotDto {
             device: info.name,
             model: info.model,
@@ -583,6 +588,36 @@ pub fn get_device_settings(
             last_feedback,
         })
     })?
+}
+
+/// Returns the dynamic settings schema, current values, and last feedback for `device`.
+///
+/// # Errors
+///
+/// Returns an error message if `device` is not connected or internal state mutexes are poisoned.
+#[tauri::command]
+pub fn get_device_settings(
+    state: State<'_, MobileState>,
+    device: String,
+    refresh: Option<bool>,
+) -> Result<DeviceSettingsSnapshotDto, String> {
+    read_device_settings_snapshot(&state, &device, refresh.unwrap_or(false))
+}
+
+fn apply_device_setting(
+    state: &MobileState,
+    device: String,
+    id: String,
+    value: DeviceSettingValueDto,
+) -> Result<(), String> {
+    if device.trim().is_empty() || id.trim().is_empty() {
+        return Err("device name and setting id must not be empty".to_string());
+    }
+    let mapped = map_setting_value_from_dto(value)?;
+    state.execute_commands_now([AppCommand::SendDeviceCommand {
+        name: device,
+        command: DeviceCommand::SetSetting { id, value: mapped },
+    }])
 }
 
 /// Applies a single typed device setting (`id`, `value`) to `device`.
@@ -598,14 +633,7 @@ pub fn set_device_setting(
     id: String,
     value: DeviceSettingValueDto,
 ) -> Result<(), String> {
-    if device.trim().is_empty() || id.trim().is_empty() {
-        return Err("device name and setting id must not be empty".to_string());
-    }
-    let mapped = map_setting_value_from_dto(value)?;
-    state.execute_commands_now([AppCommand::SendDeviceCommand {
-        name: device,
-        command: DeviceCommand::SetSetting { id, value: mapped },
-    }])
+    apply_device_setting(&state, device, id, value)
 }
 
 #[cfg(test)]
@@ -631,5 +659,114 @@ mod tests {
         let gps_usb: ConnectUsbRequestDto =
             serde_json::from_str(r#"{"vendorId":2605,"productId":63,"useGps":true}"#).unwrap();
         assert!(gps_usb.use_gps);
+    }
+
+    #[test]
+    fn device_settings_snapshot_drains_async_refresh_and_versioned_apply_feedback() {
+        use luracs_core::logging::LogBuffer;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_mobile_dev_settings_{}_{id}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        luracs_core::settings::set_app_data_root(dir.clone());
+        let pmtiles_dir = dir.join("pmtiles");
+        std::fs::create_dir_all(&pmtiles_dir).unwrap();
+
+        let state = MobileState::new(dir.clone(), pmtiles_dir, Arc::new(LogBuffer::new(64)))
+            .expect("MobileState::new");
+        state
+            .execute_commands_now([AppCommand::AddMockDevice])
+            .unwrap();
+
+        let mut dev_name: Option<String> = None;
+        for _ in 0..40 {
+            let _ = state.execute_commands_now([]);
+            if let Some(name) = state
+                .with_core(|core| core.run_manager().list_devices().into_iter().next())
+                .unwrap()
+            {
+                dev_name = Some(name);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let dev_name = dev_name.expect("mock device should connect");
+
+        // Trigger refresh and verify polling `refresh = false` harvests the updated snapshot version.
+        let before_refresh = read_device_settings_snapshot(&state, &dev_name, true).unwrap();
+        let mut after_refresh = before_refresh.clone();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(20));
+            after_refresh = read_device_settings_snapshot(&state, &dev_name, false).unwrap();
+            if after_refresh.version > before_refresh.version {
+                break;
+            }
+        }
+        assert!(
+            after_refresh.version > before_refresh.version,
+            "refresh must advance snapshot version once DeviceRunner completes read_settings"
+        );
+
+        // Apply valid `hv_volts` setting and verify both snapshot version and feedback version advance.
+        apply_device_setting(
+            &state,
+            dev_name.clone(),
+            "hv_volts".to_string(),
+            DeviceSettingValueDto::Float(615.0),
+        )
+        .unwrap();
+        let mut after_apply = after_refresh.clone();
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(20));
+            after_apply = read_device_settings_snapshot(&state, &dev_name, false).unwrap();
+            if after_apply.version > after_refresh.version {
+                break;
+            }
+        }
+        assert!(after_apply.version > after_refresh.version);
+        assert!(matches!(
+            after_apply.values.get("hv_volts"),
+            Some(DeviceSettingValueDto::Float(value)) if (*value - 615.0).abs() < 1e-6
+        ));
+        let fb1 = after_apply.last_feedback.clone().expect("feedback present");
+        assert!(fb1.ok);
+        assert!(fb1.version >= 1);
+
+        // Apply unsupported setting and verify feedback version increments with `ok == false`.
+        apply_device_setting(
+            &state,
+            dev_name.clone(),
+            "nonexistent_setting".to_string(),
+            DeviceSettingValueDto::Bool(true),
+        )
+        .unwrap();
+        let mut after_reject = after_apply;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(20));
+            after_reject = read_device_settings_snapshot(&state, &dev_name, false).unwrap();
+            if after_reject
+                .last_feedback
+                .as_ref()
+                .is_some_and(|fb| fb.version > fb1.version)
+            {
+                break;
+            }
+        }
+        let fb2 = after_reject
+            .last_feedback
+            .expect("rejected feedback present");
+        assert!(fb2.version > fb1.version);
+        assert!(!fb2.ok);
+
+        state.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

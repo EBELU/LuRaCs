@@ -1149,6 +1149,8 @@ pub struct DeviceSettingDescriptorDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSettingFeedbackDto {
+    /// Monotonic feedback revision counter so UIs distinguish new write results from prior ones.
+    pub version: u64,
     /// Setting identifier that was written.
     pub id: String,
     /// Whether the device accepted the setting.
@@ -1999,5 +2001,17 @@ mod tests {
         assert_eq!(val_json, r#"{"type":"action"}"#);
         let parsed_val: DeviceSettingValueDto = serde_json::from_str(&val_json).unwrap();
         assert!(matches!(parsed_val, DeviceSettingValueDto::Action));
+
+        let fb_json = serde_json::to_string(&DeviceSettingFeedbackDto {
+            version: 3,
+            id: "hv_volts".to_string(),
+            ok: false,
+            error: Some("out of range".to_string()),
+        })
+        .unwrap();
+        assert_eq!(
+            fb_json,
+            r#"{"version":3,"id":"hv_volts","ok":false,"error":"out of range"}"#
+        );
     }
 }

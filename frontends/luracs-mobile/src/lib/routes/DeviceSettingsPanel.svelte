@@ -22,28 +22,97 @@
   let confirmingActionId = $state<string | null>(null);
   let loadError = $state<string | null>(null);
 
+  // Bounded backoff schedule (~2.06 s ceiling) for slow BLE ATT and RS-232 round-trips.
+  const POLL_DELAYS_MS = [60, 100, 160, 240, 350, 500, 650] as const;
+
+  let pollGen = 0;
+  let dirtyIds = new Set<string>();
+  let currentDeviceKey = '';
+
+  function cloneSettingValue(val: DeviceSettingValueDto): DeviceSettingValueDto {
+    return val.type === 'calibrationPoly'
+      ? { type: 'calibrationPoly', value: [...val.value] }
+      : { ...val };
+  }
+
+  function markDraftEdited(id: string, nextVal: DeviceSettingValueDto): void {
+    dirtyIds.add(id);
+    draftValues = {
+      ...draftValues,
+      [id]: nextVal,
+    };
+  }
+
+  function syncSnapshot(snap: DeviceSettingsSnapshotDto): void {
+    snapshot = snap;
+    const nextDraft: Record<string, DeviceSettingValueDto> = {};
+    for (const desc of snap.schema) {
+      if (dirtyIds.has(desc.id) && draftValues[desc.id] !== undefined) {
+        nextDraft[desc.id] = cloneSettingValue(draftValues[desc.id]);
+      } else {
+        const val = snap.values[desc.id] ?? desc.defaultValue;
+        nextDraft[desc.id] = cloneSettingValue(val);
+      }
+    }
+    draftValues = nextDraft;
+  }
+
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  }
+
   async function loadSnapshot(refresh: boolean): Promise<void> {
+    const targetDevice = deviceName;
+    const gen = ++pollGen;
+    if (refresh) {
+      dirtyIds.clear();
+    }
     loading = true;
     loadError = null;
     try {
-      const snap = await devicesBridge.getDeviceSettings(deviceName, refresh);
-      snapshot = snap;
-      const nextDraft: Record<string, DeviceSettingValueDto> = {};
-      for (const desc of snap.schema) {
-        const val = snap.values[desc.id] ?? desc.defaultValue;
-        nextDraft[desc.id] = JSON.parse(JSON.stringify(val));
+      const initial = await devicesBridge.getDeviceSettings(targetDevice, refresh);
+      if (gen !== pollGen) return;
+      syncSnapshot(initial);
+
+      if (refresh && initial.schema.length > 0) {
+        for (const delayMs of POLL_DELAYS_MS) {
+          await sleep(delayMs);
+          if (gen !== pollGen) return;
+          const next = await devicesBridge.getDeviceSettings(targetDevice, false);
+          if (gen !== pollGen) return;
+          if (next.version > initial.version) {
+            syncSnapshot(next);
+            break;
+          }
+        }
       }
-      draftValues = nextDraft;
     } catch (err) {
+      if (gen !== pollGen) return;
       loadError = typeof err === 'string' ? err : err instanceof Error ? err.message : 'Failed to load device settings';
     } finally {
-      loading = false;
+      if (gen === pollGen) {
+        loading = false;
+      }
     }
   }
 
   $effect(() => {
-    void deviceName;
+    const target = deviceName;
+    if (target !== currentDeviceKey) {
+      currentDeviceKey = target;
+      snapshot = null;
+      draftValues = {};
+      dirtyIds.clear();
+      confirmingActionId = null;
+      applyingId = null;
+      loadError = null;
+    }
     void loadSnapshot(true);
+    return () => {
+      pollGen += 1;
+    };
   });
 
   const groupedSchema = $derived.by(() => {
@@ -60,24 +129,74 @@
   async function applySetting(id: string, explicitVal?: DeviceSettingValueDto): Promise<void> {
     const val = explicitVal ?? draftValues[id];
     if (!val || applyingId) return;
+    const targetDevice = deviceName;
+    const prevVersion = snapshot?.version ?? 0;
+    const prevFeedbackVersion = snapshot?.lastFeedback?.version ?? 0;
+    const gen = ++pollGen;
+    loading = false;
+    dirtyIds.delete(id);
     applyingId = id;
     confirmingActionId = null;
     try {
-      await devicesBridge.setDeviceSetting(deviceName, id, val);
-      appStore.pushToast(`Sent ${id} to ${deviceName}`, 'success', 'Detector');
-      if (id !== 'power_off') {
-        setTimeout(() => {
-          void loadSnapshot(false);
-        }, 250);
+      await devicesBridge.setDeviceSetting(targetDevice, id, val);
+      if (gen !== pollGen) return;
+
+      if (id === 'power_off') {
+        appStore.pushToast(`Sent ${id} to ${targetDevice}`, 'success', 'Detector');
+        return;
+      }
+
+      let settled = false;
+      let sawRejectedFeedback = false;
+      for (const delayMs of POLL_DELAYS_MS) {
+        await sleep(delayMs);
+        if (gen !== pollGen) return;
+        const next = await devicesBridge.getDeviceSettings(targetDevice, false);
+        if (gen !== pollGen) return;
+
+        const fb = next.lastFeedback;
+        const fbAdvanced = (fb?.version ?? 0) > prevFeedbackVersion;
+
+        if (next.version > prevVersion) {
+          syncSnapshot(next);
+          if (fbAdvanced && fb && !fb.ok) {
+            appStore.pushToast(fb.error ?? `Failed to apply ${id}`, 'error', 'Detector');
+          } else {
+            appStore.pushToast(`Applied ${id} on ${targetDevice}`, 'success', 'Detector');
+          }
+          settled = true;
+          break;
+        }
+
+        if (fbAdvanced && fb && !fb.ok) {
+          syncSnapshot(next);
+          if (sawRejectedFeedback) {
+            appStore.pushToast(fb.error ?? `Failed to apply ${id}`, 'error', 'Detector');
+            settled = true;
+            break;
+          }
+          sawRejectedFeedback = true;
+        }
+      }
+
+      if (!settled && gen === pollGen) {
+        if (sawRejectedFeedback && snapshot?.lastFeedback && !snapshot.lastFeedback.ok) {
+          appStore.pushToast(snapshot.lastFeedback.error ?? `Failed to apply ${id}`, 'error', 'Detector');
+        } else {
+          appStore.pushToast(`Sent ${id} to ${targetDevice}`, 'success', 'Detector');
+        }
       }
     } catch (err) {
+      if (gen !== pollGen) return;
       appStore.pushToast(
         typeof err === 'string' ? err : err instanceof Error ? err.message : `Failed to apply ${id}`,
         'error',
         'Detector',
       );
     } finally {
-      applyingId = null;
+      if (applyingId === id) {
+        applyingId = null;
+      }
     }
   }
 </script>
@@ -106,6 +225,7 @@
 
   {#if snapshot?.lastFeedback}
     <div
+      role="status"
       class="rounded-xl border px-3 py-2 text-xs {snapshot.lastFeedback.ok
         ? 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)]'
         : 'border-[var(--error)]/40 bg-[var(--error)]/10 text-[var(--error)]'}"
@@ -205,10 +325,10 @@
                     type="checkbox"
                     checked={current.value}
                     onchange={(e) => {
-                      draftValues = {
-                        ...draftValues,
-                        [desc.id]: { type: 'bool', value: (e.currentTarget as HTMLInputElement).checked },
-                      };
+                      markDraftEdited(desc.id, {
+                        type: 'bool',
+                        value: (e.currentTarget as HTMLInputElement).checked,
+                      });
                     }}
                     class="h-4 w-4 accent-[var(--accent)]"
                   />
@@ -221,7 +341,7 @@
                   step={desc.kind.step > 0 ? desc.kind.step : 0.1}
                   unit={desc.kind.unit}
                   onchange={(v) => {
-                    draftValues = { ...draftValues, [desc.id]: { type: 'float', value: v } };
+                    markDraftEdited(desc.id, { type: 'float', value: v });
                   }}
                 />
               {:else if desc.kind.kind === 'int' && current.type === 'int'}
@@ -233,7 +353,7 @@
                   precision={0}
                   unit={desc.kind.unit}
                   onchange={(v) => {
-                    draftValues = { ...draftValues, [desc.id]: { type: 'int', value: Math.round(v) } };
+                    markDraftEdited(desc.id, { type: 'int', value: Math.round(v) });
                   }}
                 />
               {:else if desc.kind.kind === 'choice' && current.type === 'choice'}
@@ -242,7 +362,7 @@
                     <button
                       type="button"
                       onclick={() => {
-                        draftValues = { ...draftValues, [desc.id]: { type: 'choice', value: opt } };
+                        markDraftEdited(desc.id, { type: 'choice', value: opt });
                       }}
                       class="min-h-[32px] rounded-lg border px-2.5 text-xs font-medium {current.value === opt
                         ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
@@ -269,10 +389,7 @@
                           const next = [...current.value];
                           while (next.length < needed) next.push(0);
                           next[coeffIdx] = Number.isFinite(v) ? v : 0;
-                          draftValues = {
-                            ...draftValues,
-                            [desc.id]: { type: 'calibrationPoly', value: next },
-                          };
+                          markDraftEdited(desc.id, { type: 'calibrationPoly', value: next });
                         }}
                         class="num-mono min-h-[34px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
                       />

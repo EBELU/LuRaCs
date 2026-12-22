@@ -548,6 +548,7 @@ export interface DeviceSettingDescriptorDto {
 }
 
 export interface DeviceSettingFeedbackDto {
+  version: number;
   id: string;
   ok: boolean;
   error: string | null;
