@@ -25,6 +25,35 @@
 //!   asymmetrically reweighted penalized least squares smoothing"*, *Analyst* 140(1),
 //!   250–257 (<https://doi.org/10.1039/c4an01061b>).
 
+mod arpls_variance_serde {
+    use std::borrow::Borrow;
+
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    use super::ArplsVarianceStabilization;
+
+    pub(super) fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> Result<ArplsVarianceStabilization, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        if bool::deserialize(deserializer)? {
+            Ok(ArplsVarianceStabilization::PoissonSqrt)
+        } else {
+            Ok(ArplsVarianceStabilization::None)
+        }
+    }
+
+    pub(super) fn serialize<S, V>(value: V, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+        V: Borrow<ArplsVarianceStabilization>,
+    {
+        serializer.serialize_bool(*value.borrow() == ArplsVarianceStabilization::PoissonSqrt)
+    }
+}
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -136,6 +165,7 @@ pub struct ContinuumBaselineConfig {
     /// Relative convergence tolerance for iterative baselines.
     pub arpls_tol: f64,
     /// Scale-equivariant Poisson square-root variance stabilization for `arPLS` / `asPLS`.
+    #[serde(rename = "arpls_variance_stabilize", with = "arpls_variance_serde")]
     pub arpls_variance_stabilization: ArplsVarianceStabilization,
     /// Peak-asymmetry parameter $r \ge 1$ for [`ContinuumMethod::Beads`] (default `6.0`).
     pub beads_asymmetry: f64,
@@ -1140,5 +1170,38 @@ mod tests {
             .collect();
         let adaptive = estimate_adaptive_snip_with_fwhm(&spectrum, &fwhm_ch, &cfg).unwrap();
         assert!(adaptive.get(150).copied().unwrap() < 350.0_f64);
+    }
+
+    #[test]
+    fn continuum_baseline_config_preserves_legacy_arpls_variance_stabilize_json() {
+        let json = serde_json::to_string(&ContinuumBaselineConfig::default()).unwrap();
+        assert!(
+            json.contains("\"arpls_variance_stabilize\":true"),
+            "got {json}"
+        );
+
+        let legacy_false = r#"{
+            "max_half_window": null,
+            "snip_decreasing": true,
+            "snip_lls_transform": true,
+            "adaptive_snip_fwhm_mult": 1.5,
+            "arpls_lambda": null,
+            "arpls_max_iter": 50,
+            "arpls_tol": 1e-6,
+            "arpls_variance_stabilize": false,
+            "rolling_ball_radius": null,
+            "beads_asymmetry": 6.0,
+            "clamp_non_negative": true
+        }"#;
+        let parsed: ContinuumBaselineConfig = serde_json::from_str(legacy_false).unwrap();
+        assert_eq!(
+            parsed.arpls_variance_stabilization,
+            ArplsVarianceStabilization::None
+        );
+        let roundtrip = serde_json::to_string(&parsed).unwrap();
+        assert!(
+            roundtrip.contains("\"arpls_variance_stabilize\":false"),
+            "got {roundtrip}"
+        );
     }
 }
