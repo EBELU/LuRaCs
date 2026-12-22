@@ -25,7 +25,7 @@ flowchart TD
         SCR["frontends/luracs-egui-screens\n4 Main Screens: Spectrum · Spectrogram · Map (+2D GP Kriging & 1σ Uncertainty) · Measure\n(+walkers, egui_histogram_lut)"]
         TAB["frontends/luracs-egui-tabs\n8 Dock Tabs: SpectrumInfo · SpectrumRois · SpectrogramRois · RealTimeValues · Detectors · Isotopics · Console · SystemLog\n(+luracs-headless, nucleo-matcher)"]
         TLS["frontends/luracs-egui-tools\n7 Analytical & Library Panels: DataLibrary · Calibration · Resolution · Efficiency · Deconvolution · PeakFeatures · SNIP\n(+ndarray-npy)"]
-        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings (ORTEC .rbf folder picker in Settings -> Scanning) · DetectorSettings (incl. Action & 2-step power_off) · Connections (usb · ble · network w/ digiBase-E 'Scan LAN' · serial_detector SerialDetectorWindow · serial_gps · driver_library) · Documentation · Bibliography\n(+craft-theme-editor, egui_commonmark, walkdir)"]
+        DLG["frontends/luracs-egui-dialogs\nSecondary Viewports & Connections: Settings (ORTEC .rbf folder picker in Settings -> Scanning) · DetectorSettings (in-flight pending_writes flicker shield · Action & 2-step destructive confirm) · Connections (usb · ble · network w/ digiBase-E 'Scan LAN' · serial_detector SerialDetectorWindow · serial_gps · driver_library) · Documentation · Bibliography\n(+craft-theme-editor, egui_commonmark, walkdir)"]
     end
 
     subgraph SHELL["frontends/luracs-egui (Top-Level Shell & Integration Tests)"]
