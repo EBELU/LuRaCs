@@ -838,6 +838,69 @@ fn valid_ratios(ratios: &[f32], expected_len: usize) -> Option<f32> {
 mod tests {
     use super::*;
 
+    struct TwoPaneHarness {
+        ctx: egui::Context,
+        gap_override: Option<f32>,
+        specs: [SizeSpec; 2],
+        split_name: &'static str,
+    }
+
+    impl TwoPaneHarness {
+        fn double_click_divider(
+            &self,
+            start_time: f64,
+            width: f32,
+            pos: egui::Pos2,
+        ) -> (egui::Rect, egui::Rect, egui::Rect) {
+            double_click_split_point(
+                |time, events| self.frame(time, width, events),
+                start_time,
+                pos,
+            )
+        }
+
+        fn drag_divider(
+            &self,
+            start_time: f64,
+            width: f32,
+            start: egui::Pos2,
+            delta: egui::Vec2,
+        ) -> (egui::Rect, egui::Rect, egui::Rect) {
+            drag_split_point(
+                |time, events| self.frame(time, width, events),
+                start_time,
+                start,
+                delta,
+            )
+        }
+
+        fn frame(
+            &self,
+            time: f64,
+            width: f32,
+            events: Vec<egui::Event>,
+        ) -> (egui::Rect, egui::Rect, egui::Rect) {
+            run_two_pane_frame(
+                &self.ctx,
+                self.split_name,
+                self.gap_override,
+                &self.specs,
+                time,
+                width,
+                events,
+            )
+        }
+
+        fn new(split_name: &'static str, gap_override: Option<f32>, specs: [SizeSpec; 2]) -> Self {
+            Self {
+                ctx: egui::Context::default(),
+                gap_override,
+                specs,
+                split_name,
+            }
+        }
+    }
+
     #[test]
     fn apply_drag_delta_clamps_to_min_floors_and_preserves_sum() {
         let specs = [SizeSpec::Fixed(200.0), SizeSpec::Fill { min: 200.0 }];
@@ -1067,43 +1130,35 @@ mod tests {
         }
     }
 
+    fn divider_midpoint(avail: egui::Rect, r0: egui::Rect, r1: egui::Rect) -> egui::Pos2 {
+        egui::pos2(f32::midpoint(r0.max.x, r1.min.x), avail.center().y)
+    }
+
+    fn assert_rects_within_bounds(avail: egui::Rect, rects: [egui::Rect; 2]) {
+        for rect in rects {
+            assert!(
+                rect.min.x >= avail.min.x && rect.max.x <= avail.max.x,
+                "cramped rect {rect:?} escaped {avail:?}"
+            );
+            assert!(
+                rect.min.x <= rect.max.x && rect.min.y <= rect.max.y,
+                "cramped rect {rect:?} inverted"
+            );
+        }
+    }
+
     #[test]
     fn resizable_split_drag_after_clamped_shrink_has_no_deadzone() {
-        let ctx = egui::Context::default();
         let specs = [SizeSpec::Fill { min: 100.0 }, SizeSpec::Fill { min: 100.0 }];
         let gap = 6.0;
+        let harness = TwoPaneHarness::new("clamped_shrink_drag_test", Some(gap), specs);
 
         // 1. Wide viewport (usable = 2000.0): drag pane 0 all the way left to min = 100.0 (ratio = 0.05).
-        let (avail_wide, r0_init, r1_init) = run_two_pane_frame(
-            &ctx,
-            "clamped_shrink_drag_test",
-            Some(gap),
-            &specs,
-            0.0_f64,
-            2006.0,
-            Vec::new(),
-        );
+        let (avail_wide, r0_init, r1_init) = harness.frame(0.0_f64, 2006.0, Vec::new());
         assert!(approx_eq(avail_wide.width() - gap, 2000.0));
-        let div_wide = egui::pos2(
-            f32::midpoint(r0_init.max.x, r1_init.min.x),
-            avail_wide.center().y,
-        );
-        let (_, r0_wide_min, _) = drag_split_point(
-            |time, events| {
-                run_two_pane_frame(
-                    &ctx,
-                    "clamped_shrink_drag_test",
-                    Some(gap),
-                    &specs,
-                    time,
-                    2006.0,
-                    events,
-                )
-            },
-            0.02_f64,
-            div_wide,
-            egui::vec2(-1000.0, 0.0),
-        );
+        let div_wide = divider_midpoint(avail_wide, r0_init, r1_init);
+        let (_, r0_wide_min, _) =
+            harness.drag_divider(0.02_f64, 2006.0, div_wide, egui::vec2(-1000.0, 0.0));
         assert!(
             approx_eq(r0_wide_min.width(), 100.0),
             "pane 0 should clamp to 100.0 at wide viewport, got {}",
@@ -1112,15 +1167,7 @@ mod tests {
 
         // 2. Shrink to usable = 500.0 (non-drag resize frame): pane 0 clamps up to 100.0,
         // and temp memory ratios remain untouched (verified by resizing back up and down).
-        let (avail_narrow, r0_narrow, _r1_narrow) = run_two_pane_frame(
-            &ctx,
-            "clamped_shrink_drag_test",
-            Some(gap),
-            &specs,
-            0.08_f64,
-            506.0,
-            Vec::new(),
-        );
+        let (avail_narrow, r0_narrow, _r1_narrow) = harness.frame(0.08_f64, 506.0, Vec::new());
         assert!(approx_eq(avail_narrow.width() - gap, 500.0));
         assert!(
             approx_eq(r0_narrow.width(), 100.0),
@@ -1128,53 +1175,20 @@ mod tests {
             r0_narrow.width()
         );
 
-        let (_, r0_reexpanded, _) = run_two_pane_frame(
-            &ctx,
-            "clamped_shrink_drag_test",
-            Some(gap),
-            &specs,
-            0.10_f64,
-            2006.0,
-            Vec::new(),
-        );
+        let (_, r0_reexpanded, _) = harness.frame(0.10_f64, 2006.0, Vec::new());
         assert!(
             approx_eq(r0_reexpanded.width(), 100.0),
             "non-drag shrink must leave stored_ratios (0.05) untouched, got {}",
             r0_reexpanded.width()
         );
 
-        let (_, r0_narrow_again, r1_narrow_again) = run_two_pane_frame(
-            &ctx,
-            "clamped_shrink_drag_test",
-            Some(gap),
-            &specs,
-            0.12_f64,
-            506.0,
-            Vec::new(),
-        );
+        let (_, r0_narrow_again, r1_narrow_again) = harness.frame(0.12_f64, 506.0, Vec::new());
         assert!(approx_eq(r0_narrow_again.width(), 100.0));
 
         // 3. Drag +20.0 px right at usable = 500.0: must immediately move pane 0 to ~120.0 px with no deadzone.
-        let div_narrow = egui::pos2(
-            f32::midpoint(r0_narrow_again.max.x, r1_narrow_again.min.x),
-            avail_narrow.center().y,
-        );
-        let (_, r0_after_drag, r1_after_drag) = drag_split_point(
-            |time, events| {
-                run_two_pane_frame(
-                    &ctx,
-                    "clamped_shrink_drag_test",
-                    Some(gap),
-                    &specs,
-                    time,
-                    506.0,
-                    events,
-                )
-            },
-            0.14_f64,
-            div_narrow,
-            egui::vec2(20.0, 0.0),
-        );
+        let div_narrow = divider_midpoint(avail_narrow, r0_narrow_again, r1_narrow_again);
+        let (_, r0_after_drag, r1_after_drag) =
+            harness.drag_divider(0.14_f64, 506.0, div_narrow, egui::vec2(20.0, 0.0));
         assert!(
             approx_eq(r0_after_drag.width(), 120.0),
             "expected ~120.0 with no deadzone, got {}",
@@ -1189,7 +1203,6 @@ mod tests {
 
     #[test]
     fn resizable_split_drag_scales_proportionally_and_double_click_resets() {
-        let ctx = egui::Context::default();
         let specs = [
             SizeSpec::Fraction {
                 max: Some(250.0),
@@ -1198,10 +1211,10 @@ mod tests {
             },
             SizeSpec::Fill { min: 100.0 },
         ];
+        let harness = TwoPaneHarness::new("drag_test", None, specs);
 
         // Frame 1 (untouched): pane 0 matches default solve_axis width.
-        let (avail_800, r0_init, r1_init) =
-            run_two_pane_frame(&ctx, "drag_test", None, &specs, 0.0_f64, 800.0, Vec::new());
+        let (avail_800, r0_init, r1_init) = harness.frame(0.0_f64, 800.0, Vec::new());
         let gap = (r1_init.min.x - r0_init.max.x).max(MIN_RESIZABLE_GAP);
         let default_sizes_800 = solve_axis(avail_800.width(), gap, &specs);
         let expected_800 = default_sizes_800.first().copied().unwrap_or_default();
@@ -1212,16 +1225,9 @@ mod tests {
         );
 
         // Simulate pointer press + drag +120.0 px + release on the divider midpoint.
-        let div_mid = egui::pos2(
-            f32::midpoint(r0_init.max.x, r1_init.min.x),
-            avail_800.center().y,
-        );
-        let (_, r0_dragged, r1_dragged) = drag_split_point(
-            |time, events| run_two_pane_frame(&ctx, "drag_test", None, &specs, time, 800.0, events),
-            0.02_f64,
-            div_mid,
-            egui::vec2(120.0, 0.0),
-        );
+        let div_mid = divider_midpoint(avail_800, r0_init, r1_init);
+        let (_, r0_dragged, r1_dragged) =
+            harness.drag_divider(0.02_f64, 800.0, div_mid, egui::vec2(120.0, 0.0));
         assert!(
             r0_dragged.width() > 250.0,
             "dragged pane 0 should exceed Fraction::max(250.0), got {}",
@@ -1242,15 +1248,7 @@ mod tests {
         let dragged_ratio = r0_dragged.width() / (avail_800.width() - gap);
 
         // Resize screen_rect to 1200x400: pane 0 / usable matches dragged ratio proportionally.
-        let (avail_1200, r0_1200, _) = run_two_pane_frame(
-            &ctx,
-            "drag_test",
-            None,
-            &specs,
-            0.08_f64,
-            1200.0,
-            Vec::new(),
-        );
+        let (avail_1200, r0_1200, _) = harness.frame(0.08_f64, 1200.0, Vec::new());
         let ratio_1200 = r0_1200.width() / (avail_1200.width() - gap);
         assert!(
             (ratio_1200 - dragged_ratio).abs() < 1e-3,
@@ -1258,28 +1256,10 @@ mod tests {
         );
 
         // Shrink screen_rect to 120x400 (cramped) and then back to 1200x400.
-        let (avail_cramped, r0_cramped, r1_cramped) =
-            run_two_pane_frame(&ctx, "drag_test", None, &specs, 0.10_f64, 120.0, Vec::new());
-        for rect in [r0_cramped, r1_cramped] {
-            assert!(
-                rect.min.x >= avail_cramped.min.x && rect.max.x <= avail_cramped.max.x,
-                "cramped rect {rect:?} escaped {avail_cramped:?}"
-            );
-            assert!(
-                rect.min.x <= rect.max.x && rect.min.y <= rect.max.y,
-                "cramped rect {rect:?} inverted"
-            );
-        }
+        let (avail_cramped, r0_cramped, r1_cramped) = harness.frame(0.10_f64, 120.0, Vec::new());
+        assert_rects_within_bounds(avail_cramped, [r0_cramped, r1_cramped]);
 
-        let (_, r0_restored_wide, r1_restored_wide) = run_two_pane_frame(
-            &ctx,
-            "drag_test",
-            None,
-            &specs,
-            0.12_f64,
-            1200.0,
-            Vec::new(),
-        );
+        let (_, r0_restored_wide, r1_restored_wide) = harness.frame(0.12_f64, 1200.0, Vec::new());
         assert!(
             approx_eq(r0_restored_wide.width(), r0_1200.width()),
             "expanded back should preserve dragged ratio: got {}, expected {}",
@@ -1288,17 +1268,8 @@ mod tests {
         );
 
         // Double-click on the divider midpoint at 1200x400: next frame restores default untouched width.
-        let div_mid_1200 = egui::pos2(
-            f32::midpoint(r0_restored_wide.max.x, r1_restored_wide.min.x),
-            avail_1200.center().y,
-        );
-        let (_, r0_reset, _) = double_click_split_point(
-            |time, events| {
-                run_two_pane_frame(&ctx, "drag_test", None, &specs, time, 1200.0, events)
-            },
-            0.14_f64,
-            div_mid_1200,
-        );
+        let div_mid_1200 = divider_midpoint(avail_1200, r0_restored_wide, r1_restored_wide);
+        let (_, r0_reset, _) = harness.double_click_divider(0.14_f64, 1200.0, div_mid_1200);
         let default_sizes_1200 = solve_axis(avail_1200.width(), gap, &specs);
         let expected_1200 = default_sizes_1200.first().copied().unwrap_or_default();
         assert!(
