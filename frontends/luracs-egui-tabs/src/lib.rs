@@ -1,8 +1,6 @@
 //! Dockable bottom-panel tabs (console, detectors, isotopics, real-time values,
 //! ROIs, spectrum metadata, and system log).
 
-extern crate craft_ui_contract as craft_ui;
-
 mod console;
 mod detectors;
 mod isotopics;
@@ -20,6 +18,32 @@ pub use spectrogram_rois::SpectrogramRoisTab;
 pub use spectrum_info::SpectrumInfoTab;
 pub use spectrum_rois::SpectrumRoisTab;
 pub use system_log::SystemLogTab;
+
+/// Converts a non-negative `f32` pixel spacing to a clamped `i8` for [`eframe::egui::Margin`].
+pub(crate) fn f32_to_i8_clamped(val: f32) -> i8 {
+    let clamped = val.round().clamp(0.0_f32, 127.0_f32);
+    let mut out = 0_i8;
+    for bit in (0_u8..7_u8).rev() {
+        let candidate = out | (1_i8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
+
+/// Converts a non-negative `f32` radius to a clamped `u8` for [`eframe::egui::CornerRadius`].
+pub(crate) fn f32_to_u8_clamped(val: f32) -> u8 {
+    let clamped = val.round().clamp(0.0_f32, 255.0_f32);
+    let mut out = 0_u8;
+    for bit in (0_u8..8_u8).rev() {
+        let candidate = out | (1_u8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
 
 /// Renders a centered muted empty-state message in place of an empty table (hiding column headers).
 pub(crate) fn render_empty_table(ui: &mut eframe::egui::Ui, message: &str) {
