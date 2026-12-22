@@ -12,9 +12,11 @@ use luracs_numerics::{CompressionError, decompress_spectrum};
 use ndarray::{Array1, Array2};
 use rusqlite::{Connection, params, params_from_iter, types::Value as SqlValue};
 use serde_json::Value as JsonValue;
-use std::io::Read;
+use std::io::Read as _;
 use std::path::Path;
 use thiserror::Error;
+
+use super::{f64_to_f32, f64_to_i64_saturating};
 
 /// Columnar time-series extracted from the `spectrogram` table.
 ///
@@ -22,51 +24,59 @@ use thiserror::Error;
 /// chronologically from oldest to newest.
 #[derive(Debug, Clone)]
 pub struct DbDataColumns {
-    /// Unix epoch timestamps in seconds.
-    pub timestamps: Array1<f64>,
-    /// Parsed timezone-aware timestamps corresponding to [`Self::timestamps`].
-    pub timestamps_datetime: Vec<ZonedDateTime>,
-    /// Detector temperatures in °C (`NaN` when unavailable).
-    pub temperatures: Array1<f32>,
     /// Mean count rates in counts/s.
     pub avg_cps: Array1<f32>,
     /// Mean dose rates in µSv/h (`NaN` when unavailable).
     pub avg_dr: Array1<f32>,
-    /// WGS-84 longitudes in decimal degrees (`NaN` when unavailable).
-    pub longitude: Array1<f64>,
     /// WGS-84 latitudes in decimal degrees (`NaN` when unavailable).
     pub latitude: Array1<f64>,
-    /// Per-row channel counts with shape `(rows, channels)`.
-    pub spectra: Array2<i32>,
+    /// WGS-84 longitudes in decimal degrees (`NaN` when unavailable).
+    pub longitude: Array1<f64>,
     /// Decoded JSON metadata objects, one per row.
     pub meta: Vec<JsonValue>,
+    /// Per-row channel counts with shape `(rows, channels)`.
+    pub spectra: Array2<i32>,
+    /// Detector temperatures in °C (`NaN` when unavailable).
+    pub temperatures: Array1<f32>,
+    /// Unix epoch timestamps in seconds.
+    pub timestamps: Array1<f64>,
+    /// Parsed timezone-aware timestamps corresponding to [`Self::timestamps`].
+    pub timestamps_datetime: Vec<ZonedDateTime>,
 }
 
 /// Device metadata and calibration read from the singleton `header` table (`id = 1`).
 #[derive(Debug, Clone)]
 pub struct DbHeader {
-    /// Recording creation timestamp.
-    pub created: ZonedDateTime,
-    /// Detector serial or identifier string.
-    pub device_id: String,
+    /// Energy calibration polynomial coefficients in keV (matches `Spectrum::apply_calibration`).
+    pub calibration: Vec<f64>,
     /// Number of energy channels per spectrum.
     pub channels: usize,
     /// Physical-to-logical channel concatenation factor (`1` means unbinned).
     pub concat: i64,
-    /// Logging cadence in seconds.
-    pub save_interval: f64,
-    /// Energy calibration polynomial coefficients in keV (matches `Spectrum::apply_calibration`).
-    pub calibration: Vec<f64>,
+    /// Recording creation timestamp.
+    pub created: ZonedDateTime,
+    /// Detector serial or identifier string.
+    pub device_id: String,
     /// Raw JSON metadata string stored in the header row.
     pub meta: String,
+    /// Logging cadence in seconds.
+    pub save_interval: f64,
 }
 
 /// Errors returned while opening or querying a spectrogram SQLite database.
 #[derive(Debug, Error)]
 pub enum DbParseError {
-    /// Underlying SQLite error from `rusqlite`.
-    #[error("SQLite error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    /// Query attempted after [`DbParser::close`] released the connection.
+    #[error("DbParser has been closed")]
+    Closed,
+
+    /// Spectrum blob decompression failure.
+    #[error("decompression error: {0}")]
+    Decompress(#[from] CompressionError),
+
+    /// Unix timestamp outside the representable range.
+    #[error("invalid unix timestamp: {0}")]
+    InvalidTimestamp(i64),
 
     /// I/O error while inflating zlib-compressed metadata blobs.
     #[error("I/O error: {0}")]
@@ -76,10 +86,6 @@ pub enum DbParseError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    /// Spectrum blob decompression failure.
-    #[error("decompression error: {0}")]
-    Decompress(#[from] CompressionError),
-
     /// Expected singleton row (`id = 1`) missing from the `header` table.
     #[error("no header row found in database")]
     NoHeader,
@@ -88,72 +94,56 @@ pub enum DbParseError {
     #[error("no summary row found in database")]
     NoSummary,
 
-    /// Unix timestamp outside the representable range.
-    #[error("invalid unix timestamp: {0}")]
-    InvalidTimestamp(i64),
-
     /// Flattened spectrum buffer length does not match `(rows, channels)`.
     #[error("spectra buffer is not row-major shape ({rows}, {channels}): {msg}")]
     ShapeMismatch {
-        /// Number of spectrogram rows.
-        rows: usize,
         /// Expected channel count per row.
         channels: usize,
         /// Underlying `ndarray` shape error message.
         msg: String,
+        /// Number of spectrogram rows.
+        rows: usize,
     },
 
-    /// Query attempted after [`DbParser::close`] released the connection.
-    #[error("DbParser has been closed")]
-    Closed,
+    /// Underlying SQLite error from `rusqlite`.
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
 }
 
 /// Reader for `LuRaCs` SQLite spectrogram databases.
+#[derive(Debug)]
 pub struct DbParser {
+    channels: usize,
     // INVARIANT: `None` after `close()`; all query methods check via `conn()`
     // and return `DbParseError::Closed`.
     connection: Option<Connection>,
-    channels: usize,
 }
 
 /// Convenience result alias for spectrogram database queries.
-pub type DbResult<T> = std::result::Result<T, DbParseError>;
+pub type DbResult<T> = Result<T, DbParseError>;
 
 /// Accumulated totals read from the singleton `summary` table (`id = 1`).
 #[derive(Debug, Clone)]
 pub struct DbSummary {
-    /// Total accumulated measurement duration in seconds.
-    pub total_duration: f64,
-    /// Total accumulated dose in µSv.
-    pub total_dose: f64,
     /// Timestamp of the last summary update.
     pub last_update: ZonedDateTime,
+    /// Total accumulated dose in µSv.
+    pub total_dose: f64,
+    /// Total accumulated measurement duration in seconds.
+    pub total_duration: f64,
     /// Accumulated channel counts across the full recording.
     pub total_spectrum: Array1<f64>,
 }
 
 struct SpectrogramRow {
-    timestamp: f64,
     avg_cps: f64,
     avg_dr: Option<f64>,
-    temperature: Option<f64>,
     latitude: Option<f64>,
     longitude: Option<f64>,
-    spectrum_blob: Vec<u8>,
     meta_blob: Option<Vec<u8>>,
-}
-
-fn row_to_spectrogram_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpectrogramRow> {
-    Ok(SpectrogramRow {
-        timestamp: row.get(0)?,
-        avg_cps: row.get(1)?,
-        avg_dr: row.get(2)?,
-        temperature: row.get(3)?,
-        latitude: row.get(4)?,
-        longitude: row.get(5)?,
-        spectrum_blob: row.get(6)?,
-        meta_blob: row.get(7)?,
-    })
+    spectrum_blob: Vec<u8>,
+    temperature: Option<f64>,
+    timestamp: f64,
 }
 
 impl DbParser {
@@ -208,17 +198,18 @@ impl DbParser {
         let meta: String = row.get(6)?;
 
         let calibration: Vec<f64> = match calibration_raw {
-            Some(s) if !s.is_empty() => serde_json::from_str(&s)?,
+            Some(raw_cal) if !raw_cal.is_empty() => serde_json::from_str(&raw_cal)?,
             _ => Vec::new(),
         };
 
-        let created = datetime::from_unix_secs(created_secs as i64)
-            .ok_or(DbParseError::InvalidTimestamp(created_secs as i64))?;
+        let created_ts = f64_to_i64_saturating(created_secs);
+        let created = datetime::from_unix_secs(created_ts)
+            .ok_or(DbParseError::InvalidTimestamp(created_ts))?;
 
         Ok(DbHeader {
             created,
             device_id,
-            channels: channels_i64 as usize,
+            channels: usize::try_from(channels_i64.max(0)).unwrap_or(usize::MAX),
             concat,
             save_interval,
             calibration,
@@ -266,8 +257,8 @@ impl DbParser {
         let iter = stmt.query_map(params_from_iter(params), row_to_spectrogram_row)?;
 
         let mut rows = Vec::new();
-        for r in iter {
-            rows.push(r?);
+        for row in iter {
+            rows.push(row?);
         }
         self.rows_to_datacolumns(rows)
     }
@@ -291,11 +282,12 @@ impl DbParser {
              LIMIT ?",
         )?;
 
-        let iter = stmt.query_map(params![nr_of_rows as i64], row_to_spectrogram_row)?;
+        let limit = i64::try_from(nr_of_rows).unwrap_or(i64::MAX);
+        let iter = stmt.query_map(params![limit], row_to_spectrogram_row)?;
 
         let mut rows: Vec<SpectrogramRow> = Vec::with_capacity(nr_of_rows);
-        for r in iter {
-            rows.push(r?);
+        for row in iter {
+            rows.push(row?);
         }
         rows.reverse();
         self.rows_to_datacolumns(rows)
@@ -326,18 +318,19 @@ impl DbParser {
         let total_spectrum = match acc_blob {
             Some(blob) if !blob.is_empty() => {
                 let counts = decompress_spectrum(&blob, self.channels)?;
-                Array1::from_iter(counts.into_iter().map(|v| v as f64))
+                Array1::from_iter(counts.into_iter().map(f64::from))
             }
             _ => Array1::zeros(self.channels),
         };
 
-        let last_update = datetime::from_unix_secs(last_update_secs as i64)
-            .ok_or(DbParseError::InvalidTimestamp(last_update_secs as i64))?;
+        let last_update_ts = f64_to_i64_saturating(last_update_secs);
+        let last_update = datetime::from_unix_secs(last_update_ts)
+            .ok_or(DbParseError::InvalidTimestamp(last_update_ts))?;
 
         Ok(DbSummary {
-            total_duration,
-            total_dose,
             last_update,
+            total_dose,
+            total_duration,
             total_spectrum,
         })
     }
@@ -359,7 +352,7 @@ impl DbParser {
     ///
     /// Returns [`DbParseError::Sqlite`] if the file cannot be opened as SQLite,
     /// or any error from [`Self::get_header`].
-    pub fn open(path: impl AsRef<Path>) -> DbResult<Self> {
+    pub fn open<P: AsRef<Path>>(path: P) -> DbResult<Self> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
         let parser = Self::from_connection(conn)?;
@@ -367,48 +360,52 @@ impl DbParser {
         Ok(parser)
     }
     fn rows_to_datacolumns(&self, rows: Vec<SpectrogramRow>) -> DbResult<DbDataColumns> {
-        let n = rows.len();
+        let row_count = rows.len();
         let ch = self.channels;
 
-        let mut timestamps = Vec::with_capacity(n);
-        let mut timestamps_datetime = Vec::with_capacity(n);
-        let mut temperatures = Vec::with_capacity(n);
-        let mut avg_cps = Vec::with_capacity(n);
-        let mut avg_dr = Vec::with_capacity(n);
-        let mut longitudes = Vec::with_capacity(n);
-        let mut latitudes = Vec::with_capacity(n);
-        let mut spectra_flat: Vec<i32> = Vec::with_capacity(n * ch);
-        let mut meta = Vec::with_capacity(n);
+        let mut timestamps = Vec::with_capacity(row_count);
+        let mut timestamps_datetime = Vec::with_capacity(row_count);
+        let mut temperatures = Vec::with_capacity(row_count);
+        let mut avg_cps = Vec::with_capacity(row_count);
+        let mut avg_dr = Vec::with_capacity(row_count);
+        let mut longitudes = Vec::with_capacity(row_count);
+        let mut latitudes = Vec::with_capacity(row_count);
+        let mut spectra_flat: Vec<i32> = Vec::with_capacity(row_count.saturating_mul(ch));
+        let mut meta = Vec::with_capacity(row_count);
 
-        for r in rows {
-            let dt = datetime::from_unix_secs(r.timestamp as i64)
-                .ok_or(DbParseError::InvalidTimestamp(r.timestamp as i64))?;
+        for row in rows {
+            let ts = f64_to_i64_saturating(row.timestamp);
+            let dt = datetime::from_unix_secs(ts).ok_or(DbParseError::InvalidTimestamp(ts))?;
 
-            timestamps.push(r.timestamp);
+            timestamps.push(row.timestamp);
             timestamps_datetime.push(dt);
 
             // NOTE: Database stores temperature, CPS, and dose rate scaled by
             // 1000 (milli-units); exact `0.0` is the sentinel for missing
             // temperature or dose rate and maps to `NaN`.
-            temperatures.push(match r.temperature {
-                Some(t) if t != 0.0 => (t / 1000.0) as f32,
+            temperatures.push(match row.temperature {
+                Some(temp) if temp != 0.0_f64 => f64_to_f32(temp / 1000.0_f64),
                 _ => f32::NAN,
             });
-            avg_cps.push((r.avg_cps / 1000.0) as f32);
-            avg_dr.push(match r.avg_dr {
-                Some(d) if d != 0.0 => (d / 1000.0) as f32,
+            avg_cps.push(f64_to_f32(row.avg_cps / 1000.0_f64));
+            avg_dr.push(match row.avg_dr {
+                Some(dose) if dose != 0.0_f64 => f64_to_f32(dose / 1000.0_f64),
                 _ => f32::NAN,
             });
 
-            latitudes.push(r.latitude.unwrap_or(f64::NAN));
-            longitudes.push(r.longitude.unwrap_or(f64::NAN));
+            latitudes.push(row.latitude.unwrap_or(f64::NAN));
+            longitudes.push(row.longitude.unwrap_or(f64::NAN));
 
-            let counts = decompress_spectrum(&r.spectrum_blob, ch)?;
-            spectra_flat.extend(counts.into_iter().map(|v| v as i32));
+            let counts = decompress_spectrum(&row.spectrum_blob, ch)?;
+            spectra_flat.extend(
+                counts
+                    .into_iter()
+                    .map(|val| i32::from_le_bytes(val.to_le_bytes())),
+            );
 
-            let meta_value = match r.meta_blob {
+            let meta_value = match row.meta_blob {
                 Some(blob) if !blob.is_empty() => {
-                    let mut decoder = ZlibDecoder::new(&blob[..]);
+                    let mut decoder = ZlibDecoder::new(&*blob);
                     let mut json_str = String::new();
                     decoder.read_to_string(&mut json_str)?;
                     serde_json::from_str(&json_str)?
@@ -418,11 +415,11 @@ impl DbParser {
             meta.push(meta_value);
         }
 
-        let spectra = Array2::from_shape_vec((n, ch), spectra_flat).map_err(|e| {
+        let spectra = Array2::from_shape_vec((row_count, ch), spectra_flat).map_err(|err| {
             DbParseError::ShapeMismatch {
-                rows: n,
+                rows: row_count,
                 channels: ch,
-                msg: e.to_string(),
+                msg: err.to_string(),
             }
         })?;
 
@@ -440,6 +437,19 @@ impl DbParser {
     }
 }
 
+fn row_to_spectrogram_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpectrogramRow> {
+    Ok(SpectrogramRow {
+        timestamp: row.get(0)?,
+        avg_cps: row.get(1)?,
+        avg_dr: row.get(2)?,
+        temperature: row.get(3)?,
+        latitude: row.get(4)?,
+        longitude: row.get(5)?,
+        spectrum_blob: row.get(6)?,
+        meta_blob: row.get(7)?,
+    })
+}
+
 /// Unit tests and in-memory SQLite fixture helpers for the spectrogram DB parser.
 #[cfg(test)]
 pub mod tests {
@@ -447,13 +457,14 @@ pub mod tests {
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
     use luracs_numerics::compress_spectrum;
-    use std::io::Write;
+    use std::io::Write as _;
 
     /// Builds an in-memory SQLite spectrogram database populated with fixture rows for tests.
     ///
     /// # Panics
     ///
     /// Panics if SQLite setup or fixture compression fails.
+    #[must_use]
     pub fn build_test_db_connection() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
@@ -517,26 +528,26 @@ pub mod tests {
     }
 
     #[test]
-    fn test_db_parser_queries_and_close() {
+    fn db_parser_queries_and_close() {
         let conn = build_test_db_connection();
         let mut parser = DbParser::from_connection(conn).unwrap();
 
         let header = parser.get_header().unwrap();
         assert_eq!(header.device_id, "RC-102");
         assert_eq!(header.channels, 4);
-        assert_eq!(header.calibration, vec![0.0, 2.0]);
+        assert_eq!(header.calibration, vec![0.0_f64, 2.0_f64]);
 
         let summary = parser.get_summary().unwrap();
-        assert!((summary.total_duration - 20.0).abs() < 1e-12);
+        assert!((summary.total_duration - 20.0_f64).abs() < 1.0e-12_f64);
         assert_eq!(
             summary.total_spectrum.as_slice().unwrap(),
-            &[10.0, 20.0, 30.0, 40.0]
+            &[10.0_f64, 20.0_f64, 30.0_f64, 40.0_f64]
         );
 
         let cols = parser.get_spectrogram_by_date(None, None).unwrap();
         assert_eq!(cols.timestamps.len(), 2);
         assert_eq!(cols.spectra.dim(), (2, 4));
-        assert!(cols.temperatures[1].is_nan());
+        assert!(cols.temperatures.get(1).copied().unwrap().is_nan());
 
         let t0 = datetime::from_unix_secs(1_700_000_000).unwrap();
         let t1 = datetime::from_unix_secs(1_700_000_008).unwrap();
@@ -554,7 +565,7 @@ pub mod tests {
             "/../../tests/data/Debug_Sg.db"
         )))
         .unwrap();
-        assert!(real_db.get_header().is_ok());
+        real_db.get_header().unwrap();
         real_db.close();
     }
 }

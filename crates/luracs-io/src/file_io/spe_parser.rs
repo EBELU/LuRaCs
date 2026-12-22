@@ -15,36 +15,13 @@ use jiff::tz::TimeZone;
 use ndarray::Array1;
 use thiserror::Error;
 
+use super::u64_to_f64;
 use crate::file_io::{ParsedData, SpectrumParser};
 use luracs_domain::{Spectrum, SpectrumData};
 
 /// Errors returned while reading or parsing an ORTEC `.Spe` file.
 #[derive(Debug, Error)]
 pub enum SpeParseError {
-    /// Filesystem I/O error while reading the `.Spe` file.
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-
-    /// Expected payload line missing immediately after a section header.
-    #[error("missing line after {section} in {file}")]
-    MissingLine {
-        /// Section tag (for example `"$DATA"`).
-        section: &'static str,
-        /// Source file name for diagnostics.
-        file: String,
-    },
-
-    /// Malformed header or numeric token inside a section.
-    #[error("invalid {section} header in {file}: {reason}")]
-    InvalidHeader {
-        /// Section tag where parsing failed.
-        section: &'static str,
-        /// Source file name for diagnostics.
-        file: String,
-        /// Description of the malformed token or field count.
-        reason: String,
-    },
-
     /// Measurement date failed `MM/DD/YYYY HH:MM:SS` parsing.
     #[error("invalid date {value:?} in {file} (expected MM/DD/YYYY HH:MM:SS)")]
     InvalidDate {
@@ -53,214 +30,42 @@ pub enum SpeParseError {
         /// Raw date string from `$DATE_MEA`.
         value: String,
     },
+
+    /// Malformed header or numeric token inside a section.
+    #[error("invalid {section} header in {file}: {reason}")]
+    InvalidHeader {
+        /// Source file name for diagnostics.
+        file: String,
+        /// Description of the malformed token or field count.
+        reason: String,
+        /// Section tag where parsing failed.
+        section: &'static str,
+    },
+
+    /// Filesystem I/O error while reading the `.Spe` file.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// Expected payload line missing immediately after a section header.
+    #[error("missing line after {section} in {file}")]
+    MissingLine {
+        /// Source file name for diagnostics.
+        file: String,
+        /// Section tag (for example `"$DATA"`).
+        section: &'static str,
+    },
 }
 
 /// Parser for ORTEC `.Spe` ASCII spectrum files.
+#[derive(Debug)]
 pub struct SpeParser {
-    spectrum: Spectrum,
     roi_bounds: Vec<(u32, u32)>,
-}
-
-fn build_spe_spectrum(
-    name: String,
-    data: Vec<u64>,
-    live_time: Option<f64>,
-    real_time: Option<f64>,
-    meas_date: Option<ZonedDateTime>,
-    calib: Option<Vec<f64>>,
-) -> Spectrum {
-    let channels = data.len();
-    let total_counts: u64 = data.iter().sum();
-    let y_axis: Array1<f64> = Array1::from_vec(data.iter().map(|&v| v as f64).collect());
-
-    let foreground = SpectrumData {
-        y_axis,
-        channels,
-        total_counts,
-        // NOTE: Missing `$MEAS_TIM` defaults to `0.0` s, which `Spectrum`
-        // treats as unavailable when computing count rates.
-        live_time: live_time.unwrap_or(0.0),
-        real_time,
-        avg_dose_rate: None,
-        avg_cps: None,
-        start_date: meas_date,
-        end_date: None,
-        spectrum_name: Some(name.clone()),
-        instrument: None,
-    };
-
-    let mut spectrum = Spectrum::new(channels, name);
-    spectrum.set_foreground(foreground, None);
-    if let Some(cal) = calib {
-        spectrum.apply_calibration(cal);
-    }
-    spectrum
-}
-
-fn parse_spe_data_section(
-    lines: &[&str],
-    i: &mut usize,
-    name: &str,
-) -> Result<Vec<u64>, SpeParseError> {
-    let range = lines
-        .get(*i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$DATA",
-            file: name.to_string(),
-        })?;
-    let parts: Vec<&str> = range.split_whitespace().collect();
-    if parts.len() != 2 {
-        return Err(SpeParseError::InvalidHeader {
-            section: "$DATA",
-            file: name.to_string(),
-            reason: format!("expected 2 integers, got {:?}", range),
-        });
-    }
-    let start: i64 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
-        section: "$DATA",
-        file: name.to_string(),
-        reason: format!("bad start: {:?}", parts[0]),
-    })?;
-    let end: i64 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
-        section: "$DATA",
-        file: name.to_string(),
-        reason: format!("bad end: {:?}", parts[1]),
-    })?;
-    // INVARIANT: `$DATA` declares inclusive `[start, end]` channel indices,
-    // followed by whitespace-separated counts spanning one or more lines.
-    let count = (end - start + 1).max(0) as usize;
-
-    let mut data = Vec::new();
-    *i += 2;
-    while data.len() < count && *i < lines.len() {
-        for token in lines[*i].split_whitespace() {
-            if let Ok(v) = token.parse::<u64>() {
-                data.push(v);
-            }
-        }
-        *i += 1;
-    }
-    Ok(data)
-}
-
-// NOTE: `$DATE_MEA` has no timezone offset; interpret wall-clock time in the system timezone.
-fn parse_spe_date(s: &str, file: &str) -> Result<ZonedDateTime, SpeParseError> {
-    let invalid = || SpeParseError::InvalidDate {
-        file: file.to_string(),
-        value: s.to_string(),
-    };
-    let civil = jiff::fmt::strtime::parse("%m/%d/%Y %H:%M:%S", s.trim())
-        .and_then(|b| b.to_datetime())
-        .map_err(|_| invalid())?;
-    TimeZone::system()
-        .to_ambiguous_zoned_datetime(civil)
-        .compatible()
-        .map_err(|_| invalid())
-}
-
-fn parse_spe_ener_fit(lines: &[&str], i: usize, name: &str) -> Result<Vec<f64>, SpeParseError> {
-    let raw = lines
-        .get(i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$ENER_FIT",
-            file: name.to_string(),
-        })?;
-    let mut coeffs: Vec<f64> = Vec::new();
-    for token in raw.split_whitespace() {
-        let v: f64 = token.parse().map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ENER_FIT",
-            file: name.to_string(),
-            reason: format!("bad coefficient: {:?}", token),
-        })?;
-        coeffs.push(v);
-    }
-    // INVARIANT: ORTEC `$ENER_FIT` lists polynomial coefficients ascending
-    // `[a0, a1, ...]` (constant term first); reverse to descending `[a_n, ..., a0]`
-    // for `Spectrum::apply_calibration` (Horner/polyval order).
-    coeffs.reverse();
-    Ok(coeffs)
-}
-
-fn parse_spe_meas_time(
-    lines: &[&str],
-    i: usize,
-    name: &str,
-) -> Result<(Option<f64>, Option<f64>), SpeParseError> {
-    let raw = lines
-        .get(i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$MEAS_TIM",
-            file: name.to_string(),
-        })?;
-    let parts: Vec<&str> = raw.split_whitespace().collect();
-    if parts.len() == 2
-        && let (Ok(l), Ok(r)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>())
-    {
-        return Ok((Some(l), Some(r)));
-    }
-    Ok((None, None))
-}
-
-fn parse_spe_roi_section(
-    lines: &[&str],
-    i: &mut usize,
-    name: &str,
-) -> Result<Vec<(u32, u32)>, SpeParseError> {
-    let count_raw = lines
-        .get(*i + 1)
-        .copied()
-        .ok_or_else(|| SpeParseError::MissingLine {
-            section: "$ROI",
-            file: name.to_string(),
-        })?;
-    let n: usize = count_raw
-        .trim()
-        .parse()
-        .map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ROI",
-            file: name.to_string(),
-            reason: format!("bad ROI count: {:?}", count_raw),
-        })?;
-
-    let mut roi_bounds = Vec::with_capacity(n);
-    for j in 0..n {
-        let roi_line =
-            lines
-                .get(*i + 2 + j)
-                .copied()
-                .ok_or_else(|| SpeParseError::MissingLine {
-                    section: "$ROI",
-                    file: name.to_string(),
-                })?;
-        let parts: Vec<&str> = roi_line.split_whitespace().collect();
-        if parts.len() < 2 {
-            return Err(SpeParseError::InvalidHeader {
-                section: "$ROI",
-                file: name.to_string(),
-                reason: format!("expected 2 ints, got {:?}", roi_line),
-            });
-        }
-        let lo: u32 = parts[0].parse().map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ROI",
-            file: name.to_string(),
-            reason: format!("bad lower bound: {:?}", parts[0]),
-        })?;
-        let hi: u32 = parts[1].parse().map_err(|_| SpeParseError::InvalidHeader {
-            section: "$ROI",
-            file: name.to_string(),
-            reason: format!("bad upper bound: {:?}", parts[1]),
-        })?;
-        roi_bounds.push((lo, hi));
-    }
-    *i += 2 + n;
-    Ok(roi_bounds)
+    spectrum: Spectrum,
 }
 
 impl SpeParser {
     /// Consumes the parser and returns the parsed payload as [`ParsedData`].
+    #[must_use]
     pub fn into_data(self) -> ParsedData {
         let spec = self.spectrum;
         ParsedData {
@@ -286,13 +91,13 @@ impl SpeParser {
     ///
     /// Returns [`SpeParseError::Io`] if the file cannot be read, or a parse
     /// error variant if any recognized section header or value is malformed.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, SpeParseError> {
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, SpeParseError> {
         let path = path.as_ref();
         let name = path
             .file_name()
-            .and_then(|s| s.to_str())
+            .and_then(|stem| stem.to_str())
             .unwrap_or("unknown")
-            .to_string();
+            .to_owned();
 
         // NOTE: Legacy ORTEC files may contain Latin-1/OEM bytes in `$SPEC_ID`;
         // lossy UTF-8 decoding avoids failing on non-UTF-8 comments.
@@ -338,44 +143,45 @@ impl SpeParser {
         let mut data: Vec<u64> = Vec::new();
         let mut roi_bounds: Vec<(u32, u32)> = Vec::new();
 
-        let mut i = 0usize;
-        while i < lines.len() {
-            let line = lines[i].trim();
+        let mut line_idx = 0_usize;
+        while let Some(raw_line) = lines.get(line_idx) {
+            let line = raw_line.trim();
 
             if line.starts_with("$DATE_MEA") {
                 let raw = lines
-                    .get(i + 1)
+                    .get(line_idx.saturating_add(1))
                     .copied()
                     .ok_or_else(|| SpeParseError::MissingLine {
                         section: "$DATE_MEA",
                         file: name.clone(),
                     })?;
                 meas_date = Some(parse_spe_date(raw.trim(), &name)?);
-                i += 2;
+                line_idx = line_idx.saturating_add(2);
             } else if line.starts_with("$MEAS_TIM") {
-                (live_time, real_time) = parse_spe_meas_time(&lines, i, &name)?;
-                i += 2;
+                (live_time, real_time) = parse_spe_meas_time(&lines, line_idx, &name)?;
+                line_idx = line_idx.saturating_add(2);
             } else if line.starts_with("$DATA") {
-                data = parse_spe_data_section(&lines, &mut i, &name)?;
+                data = parse_spe_data_section(&lines, &mut line_idx, &name)?;
             } else if line.starts_with("$ENER_FIT") {
-                calib = Some(parse_spe_ener_fit(&lines, i, &name)?);
-                i += 2;
+                calib = Some(parse_spe_ener_fit(&lines, line_idx, &name)?);
+                line_idx = line_idx.saturating_add(2);
             } else if line.starts_with("$ROI") {
-                roi_bounds = parse_spe_roi_section(&lines, &mut i, &name)?;
+                roi_bounds = parse_spe_roi_section(&lines, &mut line_idx, &name)?;
             } else {
-                i += 1;
+                line_idx = line_idx.saturating_add(1);
             }
         }
 
-        let spectrum = build_spe_spectrum(name, data, live_time, real_time, meas_date, calib);
+        let spectrum = build_spe_spectrum(name, &data, live_time, real_time, meas_date, calib);
 
         Ok(Self {
-            spectrum,
             roi_bounds,
+            spectrum,
         })
     }
 
     /// Returns raw `(start_channel, end_channel)` bounds from `$ROI`, or an empty slice if absent.
+    #[must_use]
     pub fn roi_bounds(&self) -> &[(u32, u32)] {
         &self.roi_bounds
     }
@@ -392,9 +198,263 @@ impl SpectrumParser for SpeParser {
     // overriding `SpectrumParser::get_rois`.
 }
 
+fn build_spe_spectrum(
+    name: String,
+    data: &[u64],
+    live_time: Option<f64>,
+    real_time: Option<f64>,
+    meas_date: Option<ZonedDateTime>,
+    calib: Option<Vec<f64>>,
+) -> Spectrum {
+    let channels = data.len();
+    let total_counts: u64 = data.iter().sum();
+    let y_axis: Array1<f64> =
+        Array1::from_vec(data.iter().map(|&count| u64_to_f64(count)).collect());
+
+    let foreground = SpectrumData {
+        y_axis,
+        channels,
+        total_counts,
+        // NOTE: Missing `$MEAS_TIM` defaults to `0.0` s, which `Spectrum`
+        // treats as unavailable when computing count rates.
+        live_time: live_time.unwrap_or(0.0_f64),
+        real_time,
+        avg_dose_rate: None,
+        avg_cps: None,
+        start_date: meas_date,
+        end_date: None,
+        spectrum_name: Some(name.clone()),
+        instrument: None,
+    };
+
+    let mut spectrum = Spectrum::new(channels, name);
+    spectrum.set_foreground(foreground, None);
+    if let Some(cal) = calib {
+        spectrum.apply_calibration(cal);
+    }
+    spectrum
+}
+
+fn parse_spe_data_section(
+    lines: &[&str],
+    line_idx: &mut usize,
+    name: &str,
+) -> Result<Vec<u64>, SpeParseError> {
+    let range = lines
+        .get(line_idx.saturating_add(1))
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$DATA",
+            file: name.to_owned(),
+        })?;
+    let parts: Vec<&str> = range.split_whitespace().collect();
+    let [start_raw, end_raw] = parts.as_slice() else {
+        return Err(SpeParseError::InvalidHeader {
+            section: "$DATA",
+            file: name.to_owned(),
+            reason: format!("expected 2 integers, got {range:?}"),
+        });
+    };
+    let start: i64 = start_raw
+        .parse()
+        .map_err(|_parse_err| SpeParseError::InvalidHeader {
+            section: "$DATA",
+            file: name.to_owned(),
+            reason: format!("bad start: {start_raw:?}"),
+        })?;
+    let end: i64 = end_raw
+        .parse()
+        .map_err(|_parse_err| SpeParseError::InvalidHeader {
+            section: "$DATA",
+            file: name.to_owned(),
+            reason: format!("bad end: {end_raw:?}"),
+        })?;
+    // INVARIANT: `$DATA` declares inclusive `[start, end]` channel indices,
+    // followed by whitespace-separated counts spanning one or more lines.
+    let count_i64 = end.saturating_sub(start).saturating_add(1).max(0);
+    let count = usize::try_from(count_i64).unwrap_or(usize::MAX);
+
+    let mut data = Vec::new();
+    *line_idx = line_idx.saturating_add(2);
+    while data.len() < count
+        && let Some(line) = lines.get(*line_idx)
+    {
+        for token in line.split_whitespace() {
+            if let Ok(val) = token.parse::<u64>() {
+                data.push(val);
+            }
+        }
+        *line_idx = line_idx.saturating_add(1);
+    }
+    Ok(data)
+}
+
+// NOTE: `$DATE_MEA` has no timezone offset; interpret wall-clock time in the system timezone.
+fn parse_spe_date(raw: &str, file: &str) -> Result<ZonedDateTime, SpeParseError> {
+    let invalid = || SpeParseError::InvalidDate {
+        file: file.to_owned(),
+        value: raw.to_owned(),
+    };
+    let civil = jiff::fmt::strtime::parse("%m/%d/%Y %H:%M:%S", raw.trim())
+        .and_then(|parsed| parsed.to_datetime())
+        .map_err(|_parse_err| invalid())?;
+    TimeZone::system()
+        .to_ambiguous_zoned_datetime(civil)
+        .compatible()
+        .map_err(|_tz_err| invalid())
+}
+
+fn parse_spe_ener_fit(
+    lines: &[&str],
+    line_idx: usize,
+    name: &str,
+) -> Result<Vec<f64>, SpeParseError> {
+    let raw = lines
+        .get(line_idx.saturating_add(1))
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$ENER_FIT",
+            file: name.to_owned(),
+        })?;
+    let mut coeffs: Vec<f64> = Vec::new();
+    for token in raw.split_whitespace() {
+        let coeff: f64 = token
+            .parse()
+            .map_err(|_parse_err| SpeParseError::InvalidHeader {
+                section: "$ENER_FIT",
+                file: name.to_owned(),
+                reason: format!("bad coefficient: {token:?}"),
+            })?;
+        coeffs.push(coeff);
+    }
+    // INVARIANT: ORTEC `$ENER_FIT` lists polynomial coefficients ascending
+    // `[a0, a1, ...]` (constant term first); reverse to descending `[a_n, ..., a0]`
+    // for `Spectrum::apply_calibration` (Horner/polyval order).
+    coeffs.reverse();
+    Ok(coeffs)
+}
+
+fn parse_spe_meas_time(
+    lines: &[&str],
+    line_idx: usize,
+    name: &str,
+) -> Result<(Option<f64>, Option<f64>), SpeParseError> {
+    let raw = lines
+        .get(line_idx.saturating_add(1))
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$MEAS_TIM",
+            file: name.to_owned(),
+        })?;
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if let [live_raw, real_raw] = parts.as_slice()
+        && let (Ok(live), Ok(real)) = (live_raw.parse::<f64>(), real_raw.parse::<f64>())
+    {
+        return Ok((Some(live), Some(real)));
+    }
+    Ok((None, None))
+}
+
+fn parse_spe_roi_section(
+    lines: &[&str],
+    line_idx: &mut usize,
+    name: &str,
+) -> Result<Vec<(u32, u32)>, SpeParseError> {
+    let count_raw = lines
+        .get(line_idx.saturating_add(1))
+        .copied()
+        .ok_or_else(|| SpeParseError::MissingLine {
+            section: "$ROI",
+            file: name.to_owned(),
+        })?;
+    let count: usize =
+        count_raw
+            .trim()
+            .parse()
+            .map_err(|_parse_err| SpeParseError::InvalidHeader {
+                section: "$ROI",
+                file: name.to_owned(),
+                reason: format!("bad ROI count: {count_raw:?}"),
+            })?;
+
+    let mut roi_bounds = Vec::with_capacity(count);
+    for roi_idx in 0..count {
+        let roi_line = lines
+            .get(line_idx.saturating_add(2).saturating_add(roi_idx))
+            .copied()
+            .ok_or_else(|| SpeParseError::MissingLine {
+                section: "$ROI",
+                file: name.to_owned(),
+            })?;
+        let parts: Vec<&str> = roi_line.split_whitespace().collect();
+        let [lo_raw, hi_raw, ..] = parts.as_slice() else {
+            return Err(SpeParseError::InvalidHeader {
+                section: "$ROI",
+                file: name.to_owned(),
+                reason: format!("expected 2 ints, got {roi_line:?}"),
+            });
+        };
+        let lo: u32 = lo_raw
+            .parse()
+            .map_err(|_parse_err| SpeParseError::InvalidHeader {
+                section: "$ROI",
+                file: name.to_owned(),
+                reason: format!("bad lower bound: {lo_raw:?}"),
+            })?;
+        let hi: u32 = hi_raw
+            .parse()
+            .map_err(|_parse_err| SpeParseError::InvalidHeader {
+                section: "$ROI",
+                file: name.to_owned(),
+                reason: format!("bad upper bound: {hi_raw:?}"),
+            })?;
+        roi_bounds.push((lo, hi));
+    }
+    *line_idx = line_idx.saturating_add(2).saturating_add(count);
+    Ok(roi_bounds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod prop_tests {
+        use std::fmt::Write as _;
+
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_spe_round_trip_counts_and_times(
+                counts in prop::collection::vec(0_u64..100_000_u64, 1..64),
+                live_s in 1_u32..10_000_u32,
+                extra_real_s in 0_u32..5_000_u32,
+            ) {
+                let real_s = live_s.saturating_add(extra_real_s);
+                let last = counts.len().saturating_sub(1);
+                let mut text = format!("$MEAS_TIM:\n{live_s} {real_s}\n$DATA:\n0 {last}\n");
+                for &count in &counts {
+                    writeln!(text, "{count}").expect("write count line");
+                }
+                let parsed = SpeParser::parse(&text, "prop.spe".into()).unwrap();
+                let spec = parsed.get_spectrum().unwrap();
+                let fg = spec.foreground.unwrap();
+                prop_assert_eq!(spec.channels, counts.len());
+                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1.0e-9_f64);
+                prop_assert!((fg.real_time.unwrap() - f64::from(real_s)).abs() < 1.0e-9_f64);
+                for (idx, &count) in counts.iter().enumerate() {
+                    let actual = fg.y_axis.get(idx).copied().expect("channel exists");
+                    prop_assert!((actual - u64_to_f64(count)).abs() < 1.0e-9_f64);
+                }
+            }
+
+            #[test]
+            fn prop_spe_parse_never_panics(content in ".*") {
+                drop(SpeParser::parse(&content, "fuzz.spe".into()));
+            }
+        }
+    }
 
     #[test]
     fn spe_open_parses_calibrated_spectrum_and_rois() {
@@ -431,8 +491,8 @@ $ROI:
         assert_eq!(spec.channels, 4);
         assert!(spec.calibrated);
         assert_eq!(fg.total_counts, 80);
-        assert!((fg.live_time - 10.0).abs() < 1e-12);
-        assert_eq!(fg.real_time, Some(12.0));
+        assert!((fg.live_time - 10.0_f64).abs() < 1.0e-12_f64);
+        assert_eq!(fg.real_time, Some(12.0_f64));
         assert_eq!(parser.into_data().name, "sample.spe");
 
         drop(std::fs::remove_dir_all(&dir));
@@ -448,7 +508,7 @@ $ROI:
         assert!(!spec.calibrated);
         assert_eq!(spec.channels, 2);
         assert_eq!(spec.foreground.as_ref().unwrap().total_counts, 30);
-        assert!(parser.roi_bounds().is_empty());
+        assert_eq!(parser.roi_bounds(), []);
     }
 
     #[test]
@@ -472,49 +532,18 @@ $ROI:
         ];
 
         for (case, content) in cases {
-            assert!(
-                SpeParser::parse(content, format!("{case}.spe")).is_err(),
-                "case {case} should fail"
-            );
+            SpeParser::parse(content, format!("{case}.spe")).unwrap_err();
         }
 
         // Malformed $MEAS_TIM falls back to (None, None) rather than erroring.
-        let parsed = SpeParser::parse("$MEAS_TIM:\nnot_a_number\n$DATA:\n0 1\n1\n2\n", "m.spe".into()).unwrap();
-        assert_eq!(parsed.get_spectrum().unwrap().foreground.unwrap().live_time, 0.0);
-    }
-
-    mod prop_tests {
-        use super::*;
-        use proptest::prelude::*;
-
-        proptest! {
-            #[test]
-            fn prop_spe_round_trip_counts_and_times(
-                counts in prop::collection::vec(0_u64..100_000_u64, 1..64),
-                live_s in 1_u32..10_000_u32,
-                extra_real_s in 0_u32..5_000_u32,
-            ) {
-                let real_s = live_s + extra_real_s;
-                let last = counts.len() - 1;
-                let mut text = format!("$MEAS_TIM:\n{live_s} {real_s}\n$DATA:\n0 {last}\n");
-                for &c in &counts {
-                    text.push_str(&format!("{c}\n"));
-                }
-                let parsed = SpeParser::parse(&text, "prop.spe".into()).unwrap();
-                let spec = parsed.get_spectrum().unwrap();
-                let fg = spec.foreground.unwrap();
-                prop_assert_eq!(spec.channels, counts.len());
-                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-9);
-                prop_assert!((fg.real_time.unwrap() - f64::from(real_s)).abs() < 1e-9);
-                for (i, &c) in counts.iter().enumerate() {
-                    prop_assert_eq!(fg.y_axis[i] as u64, c);
-                }
-            }
-
-            #[test]
-            fn prop_spe_parse_never_panics(content in ".*") {
-                drop(SpeParser::parse(&content, "fuzz.spe".into()));
-            }
-        }
+        let parsed = SpeParser::parse(
+            "$MEAS_TIM:\nnot_a_number\n$DATA:\n0 1\n1\n2\n",
+            "m.spe".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.get_spectrum().unwrap().foreground.unwrap().live_time,
+            0.0_f64
+        );
     }
 }

@@ -8,6 +8,10 @@ use serde_json::{Map, Value};
 use iridium::EmissionKind;
 use luracs_domain::{Emission, SpectrumData, kev, percent};
 
+use super::super::{
+    f64_to_i64_saturating, f64_to_u64_saturating, f64_to_usize_saturating, u64_to_f64,
+};
+
 pub(super) fn build_spectrum(
     y_axis: Array1<f64>,
     live_time: Option<f64>,
@@ -18,13 +22,12 @@ pub(super) fn build_spectrum(
     spectrum_name: Option<String>,
 ) -> SpectrumData {
     let channels = y_axis.len();
-    let total: u64 = y_axis.iter().map(|v| v.max(0.0) as u64).sum();
-    let lt = live_time.unwrap_or(0.0);
-    let avg_cps = if lt > 0.0 {
-        Some(total as f64 / lt)
-    } else {
-        None
-    };
+    let total: u64 = y_axis
+        .iter()
+        .map(|val| f64_to_u64_saturating(val.max(0.0_f64)))
+        .sum();
+    let lt = live_time.unwrap_or(0.0_f64);
+    let avg_cps = (lt > 0.0_f64).then(|| u64_to_f64(total) / lt);
     SpectrumData {
         y_axis,
         channels,
@@ -55,17 +58,17 @@ pub(super) fn combine_quantity_pairs(
 ) -> Option<Vec<Quantity>> {
     let means = means?;
     match uncerts {
-        Some(u) if u.len() == means.len() => Some(
+        Some(unc) if unc.len() == means.len() => Some(
             means
                 .iter()
-                .zip(u.iter())
-                .map(|(m, s)| Quantity::new(*m, *s, unit_fn()))
+                .zip(unc.iter())
+                .map(|(mean, std_dev)| Quantity::new(*mean, *std_dev, unit_fn()))
                 .collect(),
         ),
         _ => Some(
             means
                 .iter()
-                .map(|m| Quantity::new(*m, 0.0, unit_fn()))
+                .map(|mean| Quantity::new(*mean, 0.0_f64, unit_fn()))
                 .collect(),
         ),
     }
@@ -76,16 +79,18 @@ pub(super) fn decompress_counted_zeroes(values: &Array1<f64>) -> Array1<f64> {
     // consecutive zero channels as the pair `(0, run)`. A lone trailing `0`
     // with no following count is emitted verbatim.
     let mut result: Vec<f64> = Vec::new();
-    let mut i = 0;
-    while i < values.len() {
-        let v = values[i] as i64;
-        if v == 0 && i + 1 < values.len() {
-            let run = values[i + 1] as usize;
-            result.extend(std::iter::repeat_n(0.0, run));
-            i += 2;
+    let mut idx = 0_usize;
+    while let Some(&val_f) = values.get(idx) {
+        let val = f64_to_i64_saturating(val_f);
+        if val == 0
+            && let Some(&run_f) = values.get(idx.saturating_add(1))
+        {
+            let run = f64_to_usize_saturating(run_f);
+            result.extend(std::iter::repeat_n(0.0_f64, run));
+            idx = idx.saturating_add(2);
         } else {
-            result.push(values[i]);
-            i += 1;
+            result.push(val_f);
+            idx = idx.saturating_add(1);
         }
     }
     Array1::from_vec(result)
@@ -97,29 +102,29 @@ pub(super) fn get_descendant_text(node: &El, local: &str) -> Option<String> {
 
 pub(super) fn get_float(node: &El, local: &str) -> f64 {
     get_descendant_text(node, local)
-        .and_then(|t| t.trim().parse().ok())
-        .unwrap_or(0.0)
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0.0_f64)
 }
 
 pub(super) fn get_text(node: &El, local: &str) -> Option<String> {
     node.child(Local(local)).and_then(non_empty_text)
 }
 
-pub(super) fn is_annihilation_origin(s: &str) -> bool {
+pub(super) fn is_annihilation_origin(origin: &str) -> bool {
     matches!(
-        s.trim().to_ascii_lowercase().as_str(),
+        origin.trim().to_ascii_lowercase().as_str(),
         "annih." | "annih" | "annihilation"
     )
 }
 
 pub(super) fn meta_from_attr(meta: &mut Map<String, Value>, key: &str, value: Option<&str>) {
-    if let Some(s) = value {
-        match str_to_bool(s) {
-            Some(b) => {
-                meta.insert(key.to_string(), Value::Bool(b));
+    if let Some(raw) = value {
+        match str_to_bool(raw) {
+            Some(flag) => {
+                meta.insert(key.to_owned(), Value::Bool(flag));
             }
             None => {
-                meta.insert(key.to_string(), Value::String(s.to_string()));
+                meta.insert(key.to_owned(), Value::String(raw.to_owned()));
             }
         }
     }
@@ -137,7 +142,7 @@ pub(super) fn non_empty_text(node: &El) -> Option<String> {
 pub(super) fn parse_array(text: &str) -> Array1<f64> {
     Array1::from_iter(
         text.split_whitespace()
-            .filter_map(|s| s.parse::<f64>().ok()),
+            .filter_map(|token| token.parse::<f64>().ok()),
     )
 }
 
@@ -156,35 +161,36 @@ pub(super) fn parse_emission(nuclide: &El) -> Option<Emission> {
     let energy_pair = parse_pair_at(nuclide, "Energy");
     let intensity_pair = parse_pair_at(nuclide, "Intensity");
     let r#type = get_text(nuclide, "Type")
-        .and_then(|t| EmissionKind::parse(&t))
+        .and_then(|kind| EmissionKind::parse(&kind))
         .or_else(|| {
             get_text(nuclide, "EmissionOrigin")
-                .is_some_and(|t| is_annihilation_origin(&t))
+                .is_some_and(|origin| is_annihilation_origin(&origin))
                 .then_some(EmissionKind::Annihilation)
         });
 
     Some(Emission {
         parent_nuclide,
-        energy_kev: energy_pair.map(|(m, u)| Quantity::new(m, u, kev())),
-        intensity_percent: intensity_pair.map(|(m, u)| Quantity::new(m, u, percent())),
+        energy_kev: energy_pair.map(|(mean, uncert)| Quantity::new(mean, uncert, kev())),
+        intensity_percent: intensity_pair
+            .map(|(mean, uncert)| Quantity::new(mean, uncert, percent())),
         r#type,
     })
 }
 
 pub(super) fn parse_iso8601_duration(text: Option<&str>) -> Option<f64> {
-    let s = text?.trim();
-    if s.starts_with("PT") && s.ends_with('S') {
-        s[2..s.len() - 1].parse().ok()
-    } else {
-        None
-    }
+    text?
+        .trim()
+        .strip_prefix("PT")?
+        .strip_suffix('S')?
+        .parse()
+        .ok()
 }
 
 pub(super) fn parse_pair(text: Option<&str>) -> Option<(f64, f64)> {
     let mut it = text?.split_whitespace();
-    let a: f64 = it.next()?.parse().ok()?;
-    let b: f64 = it.next()?.parse().ok()?;
-    Some((a, b))
+    let first: f64 = it.next()?.parse().ok()?;
+    let second: f64 = it.next()?.parse().ok()?;
+    Some((first, second))
 }
 
 pub(super) fn parse_pair_at(node: &El, local: &str) -> Option<(f64, f64)> {
@@ -197,8 +203,8 @@ pub(super) fn safe_iso(text: Option<&str>) -> Option<jiff::ZonedDateTime> {
     luracs_domain::datetime::parse_lenient(text?)
 }
 
-pub(super) fn str_to_bool(s: &str) -> Option<bool> {
-    match s.to_ascii_lowercase().as_str() {
+pub(super) fn str_to_bool(raw: &str) -> Option<bool> {
+    match raw.to_ascii_lowercase().as_str() {
         "true" => Some(true),
         "false" => Some(false),
         _ => None,

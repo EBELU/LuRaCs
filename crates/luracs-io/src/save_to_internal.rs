@@ -12,11 +12,12 @@ use crate::file_io::{N42Error, N42Writer, WriteOptions, write_generic_instrument
 use luracs_domain::{GenericInstrument, Spectrum, UniqueInstrument};
 
 /// Borrowed reference to either a unique or generic instrument.
-pub enum InstrumentRef<'a> {
-    /// Calibrated, serial-numbered detector instance.
-    Unique(&'a UniqueInstrument),
+#[derive(Debug, Clone, Copy)]
+pub enum InstrumentRef<'inst> {
     /// Detector model template shared across unique instances.
-    Generic(&'a GenericInstrument),
+    Generic(&'inst GenericInstrument),
+    /// Calibrated, serial-numbered detector instance.
+    Unique(&'inst UniqueInstrument),
 }
 
 /// Errors returned when saving domain objects to internal library directories.
@@ -31,7 +32,19 @@ pub enum SaveError {
 }
 
 /// Convenience result alias for internal library save operations.
-pub type SaveResult<T> = std::result::Result<T, SaveError>;
+pub type SaveResult<T> = Result<T, SaveError>;
+
+impl<'inst> From<&'inst GenericInstrument> for InstrumentRef<'inst> {
+    fn from(inst: &'inst GenericInstrument) -> Self {
+        Self::Generic(inst)
+    }
+}
+
+impl<'inst> From<&'inst UniqueInstrument> for InstrumentRef<'inst> {
+    fn from(inst: &'inst UniqueInstrument) -> Self {
+        Self::Unique(inst)
+    }
+}
 
 /// Writes an instrument to its library directory as a stub N42 XML file.
 ///
@@ -48,13 +61,13 @@ pub fn save_instrument_to_library(
     generic_library: &Path,
 ) -> SaveResult<PathBuf> {
     match instrument {
-        InstrumentRef::Unique(u) => {
+        InstrumentRef::Unique(unique) => {
             std::fs::create_dir_all(unique_library)?;
-            let stem = unique_library.join(craft_naming::replace_reserved(&u.name));
+            let stem = unique_library.join(craft_naming::replace_reserved(&unique.name));
             let new_file = stem.with_extension("xml");
 
             let mut dummy = Spectrum::new(1, "Dummy");
-            dummy.instrument = Some(Arc::new(u.clone()));
+            dummy.instrument = Some(Arc::new(unique.clone()));
 
             N42Writer::new(
                 &dummy,
@@ -71,11 +84,11 @@ pub fn save_instrument_to_library(
             tracing::debug!(path = %new_file.display(), "instrument saved to library");
             Ok(new_file)
         }
-        InstrumentRef::Generic(g) => {
+        InstrumentRef::Generic(generic) => {
             std::fs::create_dir_all(generic_library)?;
-            let stem = generic_library.join(craft_naming::replace_reserved(&g.model));
+            let stem = generic_library.join(craft_naming::replace_reserved(&generic.model));
             let new_file = stem.with_extension("xml");
-            write_generic_instrument_xml(g, &stem)?;
+            write_generic_instrument_xml(generic, &stem)?;
             tracing::debug!(path = %new_file.display(), "generic instrument saved to library");
             Ok(new_file)
         }
@@ -131,18 +144,6 @@ pub fn save_spectrum_to_library(spectrum: &Spectrum, library: &Path) -> SaveResu
     Ok(new_file)
 }
 
-impl<'a> From<&'a GenericInstrument> for InstrumentRef<'a> {
-    fn from(g: &'a GenericInstrument) -> Self {
-        Self::Generic(g)
-    }
-}
-
-impl<'a> From<&'a UniqueInstrument> for InstrumentRef<'a> {
-    fn from(u: &'a UniqueInstrument) -> Self {
-        Self::Unique(u)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,7 +151,7 @@ mod tests {
     use ndarray::Array1;
 
     #[test]
-    fn test_save_spectrum_instrument_and_rois_to_library() {
+    fn save_spectrum_instrument_and_rois_to_library() {
         let dir = std::env::temp_dir().join("luracs_test_save_internal");
         drop(std::fs::remove_dir_all(&dir));
         let spec_dir = dir.join("spectra");
@@ -161,11 +162,11 @@ mod tests {
         let mut spec = Spectrum::new(4, "Spec1");
         spec.set_foreground(
             SpectrumData {
-                y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
+                y_axis: Array1::from_vec(vec![1.0_f64, 2.0_f64, 3.0_f64, 4.0_f64]),
                 channels: 4,
                 total_counts: 10,
-                live_time: 2.0,
-                real_time: Some(2.0),
+                live_time: 2.0_f64,
+                real_time: Some(2.0_f64),
                 avg_dose_rate: None,
                 avg_cps: None,
                 start_date: None,
@@ -180,7 +181,7 @@ mod tests {
         assert!(spec_path.exists());
 
         let generic = GenericInstrument {
-            model: "GenModel".to_string(),
+            model: "GenModel".to_owned(),
             ..Default::default()
         };
         let unique = UniqueInstrument::from_template("Uniq1", &generic);
@@ -193,12 +194,15 @@ mod tests {
             save_instrument_to_library(InstrumentRef::from(&generic), &uniq_dir, &gen_dir).unwrap();
         assert!(gen_path.exists());
         let parsed = crate::file_io::XmlParser::open(&gen_path, false).unwrap();
-        match parsed.get_instrument_owned() {
-            Some(crate::file_io::InstrumentData::Generic(g)) => {
-                assert_eq!(g.model, "GenModel");
-            }
-            other => panic!("expected GenericInstrument, got {other:?}"),
-        }
+        let inst = parsed.get_instrument_owned();
+        assert!(
+            matches!(
+                inst.as_ref(),
+                Some(crate::file_io::InstrumentData::Generic(gen_inst))
+                    if gen_inst.model == "GenModel"
+            ),
+            "expected GenericInstrument, got {inst:?}"
+        );
 
         let roi_path = save_rois_to_library(&spec, &roi_dir).unwrap();
         assert!(roi_path.exists());

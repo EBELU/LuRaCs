@@ -21,48 +21,271 @@ const NS: &str = "http://physics.nist.gov/N42/2011/N42";
 /// Errors returned while building or serializing N42 XML files.
 #[derive(Debug, Error)]
 pub enum N42Error {
+    /// Compression or Base64 encoding error (for example, response matrices).
+    #[error("compression / base64 error: {0}")]
+    Codec(String),
     /// Filesystem I/O error while writing the XML file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     /// XML serialization error.
     #[error("XML write error: {0}")]
     Xml(String),
-    /// Compression or Base64 encoding error (for example, response matrices).
-    #[error("compression / base64 error: {0}")]
-    Codec(String),
 }
 
-/// Convenience result alias for N42 XML write operations.
-pub type N42Result<T> = std::result::Result<T, N42Error>;
-
 /// Configurable serializer that writes a [`Spectrum`] to ANSI N42.42 XML.
-pub struct N42Writer<'a> {
-    spectrum: &'a Spectrum,
+#[derive(Debug)]
+pub struct N42Writer<'spec> {
     file_name: PathBuf,
     opts: WriteOptions,
+    spectrum: &'spec Spectrum,
+}
+
+impl<'spec> N42Writer<'spec> {
+    /// Builds the `<RadInstrumentData>` XML tree according to the configured [`WriteOptions`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`N42Error::Codec`] if compressing an attached instrument's
+    /// response matrix fails.
+    pub fn build_root(&self) -> N42Result<El> {
+        let uuid = Uuid::new_v4().to_string();
+        let now = datetime::to_rfc3339(&datetime::now());
+
+        let mut root = El::new("RadInstrumentData")
+            .with_attr("xmlns", NS)
+            .with_attr("xmlns:LRC", MY)
+            .with_attr("n42DocUUID", uuid)
+            .with_attr("n42DocDateTime", now);
+
+        append_text(
+            &mut root,
+            "RadInstrumentDataCreatorName",
+            XmlValue::scalar("LuRaCs"),
+        );
+
+        let mut rad_info = El::new("RadInstrumentInformation");
+        append_text(
+            &mut rad_info,
+            "RadInstrumentIdentifier",
+            XmlValue::scalar(
+                self.spectrum
+                    .instrument_id
+                    .clone()
+                    .unwrap_or_else(|| "Unknown".to_owned()),
+            ),
+        );
+        append_text(
+            &mut rad_info,
+            "RadInstrumentModelName",
+            XmlValue::scalar(
+                self.spectrum
+                    .instrument_model
+                    .clone()
+                    .unwrap_or_else(|| "Unknown".to_owned()),
+            ),
+        );
+        root.push(rad_info);
+
+        if self.opts.export_spectrum {
+            self.write_spectrum_section(&mut root);
+        }
+
+        let mut extension: Option<El> = None;
+
+        if self.opts.export_rois && !self.spectrum.rois.is_empty() {
+            let ext =
+                extension.get_or_insert_with(|| El::new("LRC:LuRaCs").with_attr("version", "1"));
+            let mut peaks = El::new("Peaks");
+            write_roi_data(&self.spectrum.rois, &mut peaks);
+            ext.push(peaks);
+        }
+
+        if self.opts.export_instrument
+            && let Some(inst) = &self.spectrum.instrument
+        {
+            let ext =
+                extension.get_or_insert_with(|| El::new("LRC:LuRaCs").with_attr("version", "1"));
+            write_instrument_data(inst, ext)?;
+        }
+
+        if let Some(ext) = extension {
+            root.push(ext);
+        }
+
+        Ok(root)
+    }
+
+    /// Creates a new N42 writer targeting `file_name` (the `.xml` extension is appended on write).
+    ///
+    /// # Errors
+    ///
+    /// Currently infallible; returns `Result` for API consistency with fallible writers.
+    pub fn new<P: Into<PathBuf>>(
+        spectrum: &'spec Spectrum,
+        file_name: P,
+        opts: WriteOptions,
+    ) -> N42Result<Self> {
+        Ok(Self {
+            file_name: file_name.into(),
+            opts,
+            spectrum,
+        })
+    }
+
+    /// Builds the N42 XML tree and writes it to `<file_name>.xml`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`N42Error`] if tree construction, XML serialization, or writing
+    /// to disk fails.
+    pub fn write_out(&self) -> N42Result<()> {
+        let root = self.build_root()?;
+        self.write_root(&root)
+    }
+
+    /// Serializes an arbitrary [`craft_xml::El`] root (such as an extended N42 tree) to `<file_name>.xml`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`N42Error::Io`] on filesystem write failure.
+    pub fn write_root(&self, root: &El) -> N42Result<()> {
+        let path = self.file_name.with_extension("xml");
+        let mut writer = Writer::pretty("  ");
+        writer.raw(DECL);
+        if let Some(comment) = &self.opts.comment {
+            let sanitized = sanitize_xml_comment(comment);
+            writer.raw("<!--");
+            writer.raw(&sanitized);
+            writer.raw("-->\n");
+        }
+        writer.tree(root);
+        let xml = writer.finish();
+        std::fs::write(&path, xml.as_bytes())?;
+        tracing::debug!(path = %path.display(), bytes = xml.len(), "Wrote N42 XML file");
+        Ok(())
+    }
+
+    fn write_spectrum_section(&self, root: &mut El) {
+        let spec = self.spectrum;
+
+        let fg_id = spec
+            .foreground
+            .as_ref()
+            .and_then(|data| data.spectrum_name.clone())
+            .unwrap_or_else(|| spec.name.clone());
+
+        let bg_id = spec
+            .background
+            .as_ref()
+            .and_then(|data| data.spectrum_name.clone())
+            .unwrap_or_else(|| "BkgSample0".to_owned());
+
+        if spec.calibrated
+            && let Some(coeffs) = &spec.calibration_coefficients
+        {
+            let mut energy_cal = El::new("EnergyCalibration").with_attr("id", "EnergyCal0");
+            // INVARIANT: `Spectrum` stores polynomial coefficients highest-degree-first
+            // (`polyval` order); N42 `<CoefficientValues>` requires lowest-degree-first.
+            let reversed: Vec<f64> = coeffs.iter().rev().copied().collect();
+            append_text(
+                &mut energy_cal,
+                "CoefficientValues",
+                XmlValue::floats(reversed),
+            );
+            root.push(energy_cal);
+        }
+
+        if !spec.remark.is_empty() {
+            append_text(root, "Remark", XmlValue::scalar(spec.remark.clone()));
+        }
+
+        if let Some(fg) = &spec.foreground {
+            write_spectrum_data(root, fg, "foreground", &fg_id);
+        }
+        if let Some(bg) = &spec.background {
+            write_spectrum_data(root, bg, "background", &bg_id);
+        }
+    }
 }
 
 /// Section selection and header comment options for [`N42Writer`].
 #[derive(Debug, Clone)]
 pub struct WriteOptions {
-    /// Include calibration, remark, foreground, and background `<RadMeasurement>` sections.
-    pub export_spectrum: bool,
-    /// Include `<LRC:LuRaCs><Peaks>` ROI metadata when ROIs are present.
-    pub export_rois: bool,
-    /// Include `<LRC:LuRaCs><Instrument>` metadata when an instrument is attached.
-    pub export_instrument: bool,
     /// Optional XML comment emitted directly above `<RadInstrumentData>`.
     pub comment: Option<String>,
+    /// Include `<LRC:LuRaCs><Instrument>` metadata when an instrument is attached.
+    pub export_instrument: bool,
+    /// Include `<LRC:LuRaCs><Peaks>` ROI metadata when ROIs are present.
+    pub export_rois: bool,
+    /// Include calibration, remark, foreground, and background `<RadMeasurement>` sections.
+    pub export_spectrum: bool,
+}
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        Self {
+            comment: None,
+            export_instrument: true,
+            export_rois: true,
+            export_spectrum: true,
+        }
+    }
 }
 
 /// Text value encoded into a [`craft_xml::El`] element body.
 #[derive(Debug, Clone)]
 pub enum XmlValue {
-    /// Single string value.
-    Scalar(String),
     /// Space-delimited list of string tokens.
     List(Vec<String>),
+    /// Single string value.
+    Scalar(String),
 }
+
+impl XmlValue {
+    /// Constructs a scalar [`XmlValue`] from a floating-point number.
+    #[must_use]
+    pub fn float(val: f64) -> Self {
+        Self::Scalar(val.to_string())
+    }
+
+    fn floats<I: IntoIterator<Item = f64>>(vals: I) -> Self {
+        Self::List(vals.into_iter().map(|val| val.to_string()).collect())
+    }
+
+    fn int(val: i64) -> Self {
+        Self::Scalar(val.to_string())
+    }
+
+    fn into_text(self) -> String {
+        match self {
+            Self::List(vals) => vals.join(" "),
+            Self::Scalar(text) => text,
+        }
+    }
+
+    fn ints<I: IntoIterator<Item = i64>>(vals: I) -> Self {
+        Self::List(vals.into_iter().map(|val| val.to_string()).collect())
+    }
+
+    /// Constructs a scalar [`XmlValue`] from a string.
+    #[must_use]
+    pub fn scalar<S: Into<String>>(val: S) -> Self {
+        Self::Scalar(val.into())
+    }
+
+    /// Constructs a space-separated list [`XmlValue`] from an iterator of strings.
+    #[must_use]
+    pub fn strings<I, S>(vals: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::List(vals.into_iter().map(Into::into).collect())
+    }
+}
+
+/// Convenience result alias for N42 XML write operations.
+pub type N42Result<T> = Result<T, N42Error>;
 
 /// Appends a child text element `<name>value</name>` to `parent`.
 pub fn append_text(parent: &mut El, name: &str, value: XmlValue) {
@@ -70,48 +293,48 @@ pub fn append_text(parent: &mut El, name: &str, value: XmlValue) {
 }
 
 /// Appends a child text element with attributes to `parent`.
-pub fn append_text_attrs(
-    parent: &mut El,
-    name: &str,
-    value: XmlValue,
-    attrs: &[(&str, &str)],
-) {
+pub fn append_text_attrs(parent: &mut El, name: &str, value: XmlValue, attrs: &[(&str, &str)]) {
     parent.push(text_node(name, value, attrs));
 }
 
-fn bkg_type_str(t: BkgType) -> String {
-    match t {
-        BkgType::None => "None".into(),
-        BkgType::Linear => "Linear".into(),
-        BkgType::Quadratic => "Quadratic".into(),
-        BkgType::Stepped => "Stepped".into(),
+fn bkg_type_str(bkg_type: BkgType) -> String {
+    match bkg_type {
+        BkgType::Linear => "Linear".to_owned(),
+        BkgType::None => "None".to_owned(),
+        BkgType::Quadratic => "Quadratic".to_owned(),
+        BkgType::Stepped => "Stepped".to_owned(),
     }
 }
 
 // NOTE: Legacy XML attributes expect capitalized `"True"` / `"False"`.
-const fn bool_py(b: bool) -> &'static str {
-    if b { "True" } else { "False" }
+const fn bool_py(flag: bool) -> &'static str {
+    if flag { "True" } else { "False" }
 }
 
 fn encode_response_matrix(matrix: &Array2<f64>) -> N42Result<String> {
-    let flat: Vec<u32> = matrix.iter().map(|&v| v as u32).collect();
-    let compressed = compress_spectrum(&flat).map_err(|e| N42Error::Codec(e.to_string()))?;
+    let flat: Vec<u32> = matrix
+        .iter()
+        .map(|&val| super::f64_to_u32_saturating(val))
+        .collect();
+    let compressed = compress_spectrum(&flat).map_err(|err| N42Error::Codec(err.to_string()))?;
     Ok(encode_base64(&compressed))
 }
 
-fn fit_type_str(t: FitType) -> String {
-    match t {
-        FitType::Gaussian => "Gaussian".into(),
-        FitType::SkewedGaussian => "SkewedGaussian".into(),
-        FitType::Voigt => "Voigt".into(),
-        FitType::CrystalBall => "CrystalBall".into(),
-        FitType::Hypermet => "Hypermet".into(),
-        FitType::None => "None".into(),
+fn fit_type_str(fit_type: FitType) -> String {
+    match fit_type {
+        FitType::CrystalBall => "CrystalBall".to_owned(),
+        FitType::Gaussian => "Gaussian".to_owned(),
+        FitType::Hypermet => "Hypermet".to_owned(),
+        FitType::None => "None".to_owned(),
+        FitType::SkewedGaussian => "SkewedGaussian".to_owned(),
+        FitType::Voigt => "Voigt".to_owned(),
     }
 }
 
 fn meta_bool(meta: &serde_json::Map<String, serde_json::Value>, key: &str, default: bool) -> bool {
-    meta.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
+    meta.get(key)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(default)
 }
 
 fn sanitize_xml_comment(comment: &str) -> String {
@@ -123,11 +346,11 @@ fn sanitize_xml_comment(comment: &str) -> String {
 }
 
 fn text_node(name: &str, value: XmlValue, attrs: &[(&str, &str)]) -> El {
-    let mut el = El::new(name).with_text(value.text());
-    for (k, v) in attrs {
-        el = el.with_attr(k, v);
+    let mut elem = El::new(name).with_text(value.into_text());
+    for &(key, val) in attrs {
+        elem = elem.with_attr(key, val);
     }
-    el
+    elem
 }
 
 fn write_coupled_points(
@@ -136,13 +359,15 @@ fn write_coupled_points(
     column_names: &[&str],
     columns: &[Vec<String>],
 ) {
-    let n = columns.iter().map(Vec::len).min().unwrap_or(0);
-    for i in 0..n {
-        let mut dp = El::new(point_name);
-        for (j, col) in columns.iter().enumerate() {
-            append_text(&mut dp, column_names[j], XmlValue::scalar(col[i].clone()));
+    let count = columns.iter().map(Vec::len).min().unwrap_or(0);
+    for row_idx in 0..count {
+        let mut data_point = El::new(point_name);
+        for (col_idx, col) in columns.iter().enumerate() {
+            if let (Some(&col_name), Some(cell)) = (column_names.get(col_idx), col.get(row_idx)) {
+                append_text(&mut data_point, col_name, XmlValue::scalar(cell.clone()));
+            }
         }
-        parent.push(dp);
+        parent.push(data_point);
     }
 }
 
@@ -157,11 +382,15 @@ fn write_generic_instrument_fields(
         XmlValue::scalar(instrument.manufacturer.clone()),
     );
 
-    if let Some(m) = &instrument.detector_material {
-        append_text(section, "DetectorMaterial", XmlValue::scalar(m.clone()));
+    if let Some(material) = &instrument.detector_material {
+        append_text(
+            section,
+            "DetectorMaterial",
+            XmlValue::scalar(material.clone()),
+        );
     }
-    if let Some(s) = &instrument.detector_shape {
-        append_text(section, "DetectorShape", XmlValue::scalar(s.clone()));
+    if let Some(shape) = &instrument.detector_shape {
+        append_text(section, "DetectorShape", XmlValue::scalar(shape.clone()));
     }
     append_text(
         section,
@@ -173,22 +402,20 @@ fn write_generic_instrument_fields(
         append_text_attrs(
             section,
             "DetectorDimensions",
-            XmlValue::floats(dims.iter().map(|q| q.value.mean())),
+            XmlValue::floats(dims.iter().map(|quant| quant.value.mean())),
             &[("unit", "cm")],
         );
         append_text_attrs(
             section,
             "DetectorDimensionsUncertainty",
-            XmlValue::floats(dims.iter().map(|q| q.value.std_dev())),
+            XmlValue::floats(dims.iter().map(|quant| quant.value.std_dev())),
             &[("unit", "cm")],
         );
     }
 
     write_instrument_resolution(instrument, section);
     write_instrument_efficiency(instrument, section);
-    write_instrument_response_matrix(instrument, section)?;
-
-    Ok(())
+    write_instrument_response_matrix(instrument, section)
 }
 
 /// Writes a standalone stub N42 XML file containing only a [`GenericInstrument`].
@@ -199,9 +426,9 @@ fn write_generic_instrument_fields(
 ///
 /// Returns [`N42Error`] if response-matrix compression, XML serialization, or
 /// writing to disk fails.
-pub fn write_generic_instrument_xml(
+pub fn write_generic_instrument_xml<P: Into<PathBuf>>(
     instrument: &GenericInstrument,
-    file_name: impl Into<PathBuf>,
+    file_name: P,
 ) -> N42Result<()> {
     let mut dummy = Spectrum::new(1, "Dummy");
     dummy.instrument_model = Some(instrument.model.clone());
@@ -209,10 +436,10 @@ pub fn write_generic_instrument_xml(
         &dummy,
         file_name,
         WriteOptions {
-            export_spectrum: false,
-            export_rois: false,
-            export_instrument: false,
             comment: None,
+            export_instrument: false,
+            export_rois: false,
+            export_spectrum: false,
         },
     )?;
     let mut root = writer.build_root()?;
@@ -246,7 +473,7 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut El) -> N42Res
         append_text(
             &mut cal,
             "PolynomialOrder",
-            XmlValue::int(instrument.calibration_poly_order.unwrap_or(0) as i64),
+            XmlValue::int(i64::from(instrument.calibration_poly_order.unwrap_or(0))),
         );
         append_text(
             &mut cal,
@@ -260,8 +487,8 @@ fn write_instrument_data(instrument: &UniqueInstrument, root: &mut El) -> N42Res
             &instrument.calibration_channel_points,
         ) {
             let cols = vec![
-                e_pts.iter().map(|v| v.to_string()).collect(),
-                c_pts.iter().map(|v| v.to_string()).collect(),
+                e_pts.iter().map(ToString::to_string).collect(),
+                c_pts.iter().map(ToString::to_string).collect(),
             ];
             write_coupled_points(&mut points, "DataPoint", &["Energy", "Channel"], &cols);
         }
@@ -312,12 +539,12 @@ fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut El)
         append_text(
             &mut eff,
             "Parameters",
-            XmlValue::floats(params.iter().map(|q| q.value.mean())),
+            XmlValue::floats(params.iter().map(|quant| quant.value.mean())),
         );
         append_text(
             &mut eff,
             "ParametersUncertainty",
-            XmlValue::floats(params.iter().map(|q| q.value.std_dev())),
+            XmlValue::floats(params.iter().map(|quant| quant.value.std_dev())),
         );
     }
 
@@ -329,12 +556,15 @@ fn write_instrument_efficiency(instrument: &GenericInstrument, section: &mut El)
         &instrument.int_efficiency_e_points,
     ) {
         let cols = vec![
-            eff_pts.iter().map(|q| q.value.mean().to_string()).collect(),
             eff_pts
                 .iter()
-                .map(|q| q.value.std_dev().to_string())
+                .map(|quant| quant.value.mean().to_string())
                 .collect(),
-            e_pts.iter().map(|v| v.to_string()).collect(),
+            eff_pts
+                .iter()
+                .map(|quant| quant.value.std_dev().to_string())
+                .collect(),
+            e_pts.iter().map(ToString::to_string).collect(),
         ];
         write_coupled_points(
             &mut points,
@@ -392,9 +622,13 @@ fn write_instrument_resolution(instrument: &GenericInstrument, section: &mut El)
         &instrument.resolution_e_points,
     ) {
         let cols = vec![
-            fwhm.iter().map(|q| q.value.mean().to_string()).collect(),
-            fwhm.iter().map(|q| q.value.std_dev().to_string()).collect(),
-            e_pts.iter().map(|v| v.to_string()).collect(),
+            fwhm.iter()
+                .map(|quant| quant.value.mean().to_string())
+                .collect(),
+            fwhm.iter()
+                .map(|quant| quant.value.std_dev().to_string())
+                .collect(),
+            e_pts.iter().map(ToString::to_string).collect(),
         ];
         write_coupled_points(
             &mut points,
@@ -417,7 +651,7 @@ fn write_instrument_response_matrix(
     let encoded = encode_response_matrix(matrix)?;
     let shape = instrument.response_matrix_shape.as_ref().map_or_else(
         || format!("{} {}", matrix.nrows(), matrix.ncols()),
-        |s| format!("{} {}", s[0], s[1]),
+        |dims| format!("{} {}", dims[0], dims[1]),
     );
     append_text_attrs(
         section,
@@ -448,13 +682,110 @@ fn write_instrument_response_matrix(
 ///
 /// Returns [`N42Error`] if XML construction, response-matrix encoding, or
 /// filesystem writing fails.
-pub fn write_n42_file(spectrum: &Spectrum, path: impl AsRef<Path>) -> N42Result<()> {
+pub fn write_n42_file<P: AsRef<Path>>(spectrum: &Spectrum, path: P) -> N42Result<()> {
     N42Writer::new(
         spectrum,
         path.as_ref().to_path_buf(),
         WriteOptions::default(),
     )?
     .write_out()
+}
+
+fn write_roi_fit_section(peak: &mut El, roi: &Roi) {
+    let Some(fit) = &roi.fit else {
+        return;
+    };
+    let mut fit_el = El::new("Peak");
+
+    if let Some(bkg_params) = fit.continuum.to_raw_params() {
+        append_text(
+            &mut fit_el,
+            "BackgroundParameters",
+            XmlValue::floats(bkg_params),
+        );
+    }
+
+    let (raw_params, raw_errs) = fit.peak.to_raw_params();
+    append_text(&mut fit_el, "FitParameters", XmlValue::floats(raw_params));
+    append_text(&mut fit_el, "FitParametersErr", XmlValue::floats(raw_errs));
+
+    append_text(
+        &mut fit_el,
+        "Centroid",
+        XmlValue::floats([fit.mu(), fit.mu_err()]),
+    );
+    append_text(
+        &mut fit_el,
+        "StandardDeviation",
+        XmlValue::floats([fit.sigma(), fit.sigma_err()]),
+    );
+    append_text(
+        &mut fit_el,
+        "Amplitude",
+        XmlValue::floats([fit.a(), fit.a_err()]),
+    );
+    append_text(
+        &mut fit_el,
+        "PeakArea",
+        XmlValue::floats([fit.peak_area, fit.peak_area_err]),
+    );
+    append_text(
+        &mut fit_el,
+        "NetCounts",
+        XmlValue::floats([fit.n, fit.n_err]),
+    );
+    append_text(
+        &mut fit_el,
+        "BkgCounts",
+        XmlValue::floats([fit.b, fit.b_err]),
+    );
+    // NOTE: Preserves legacy LuRaCs schema quirk where `GrossCounts`
+    // records `b_err` instead of `g_err`.
+    append_text(
+        &mut fit_el,
+        "GrossCounts",
+        XmlValue::floats([fit.g, fit.b_err]),
+    );
+
+    peak.push(fit_el);
+}
+
+fn write_roi_nuclide_section(peak: &mut El, roi: &Roi) {
+    let Some(emission) = &roi.emission else {
+        return;
+    };
+    let Some(nuclide_id) = &emission.parent_nuclide else {
+        return;
+    };
+    let mut nuclide = El::new("Nuclide");
+    append_text(&mut nuclide, "Name", XmlValue::scalar(nuclide_id.to_name()));
+
+    if let Some(quant) = &emission.energy_kev {
+        append_text_attrs(
+            &mut nuclide,
+            "Energy",
+            XmlValue::floats([quant.value.mean(), quant.value.std_dev()]),
+            &[("unit", "keV")],
+        );
+    }
+    if let Some(quant) = &emission.intensity_percent {
+        append_text_attrs(
+            &mut nuclide,
+            "Intensity",
+            XmlValue::floats([quant.value.mean(), quant.value.std_dev()]),
+            &[("unit", "%")],
+        );
+    }
+    if let Some(kind) = emission.r#type {
+        append_text(&mut nuclide, "Type", XmlValue::scalar(kind.as_str()));
+        let origin_str = if emission.is_annihilation() {
+            "annih."
+        } else {
+            "decay"
+        };
+        append_text(&mut nuclide, "EmissionOrigin", XmlValue::scalar(origin_str));
+    }
+    peak.push(nuclide);
 }
 
 fn write_one_roi(parent: &mut El, tag: &str, roi: &Roi) {
@@ -510,93 +841,19 @@ fn write_one_roi(parent: &mut El, tag: &str, roi: &Roi) {
         XmlValue::scalar(bkg_type_str(roi.bkg_type)),
     );
 
-    // --- Fit results ---
-    if let Some(fit) = &roi.fit {
-        let mut p = El::new("Peak");
-
-        if let Some(bp) = fit.continuum.to_raw_params() {
-            append_text(&mut p, "BackgroundParameters", XmlValue::floats(bp));
-        }
-
-        let (raw_params, raw_errs) = fit.peak.to_raw_params();
-        append_text(&mut p, "FitParameters", XmlValue::floats(raw_params));
-        append_text(&mut p, "FitParametersErr", XmlValue::floats(raw_errs));
-
-        append_text(
-            &mut p,
-            "Centroid",
-            XmlValue::floats([fit.mu(), fit.mu_err()]),
-        );
-        append_text(
-            &mut p,
-            "StandardDeviation",
-            XmlValue::floats([fit.sigma(), fit.sigma_err()]),
-        );
-        append_text(
-            &mut p,
-            "Amplitude",
-            XmlValue::floats([fit.a(), fit.a_err()]),
-        );
-        append_text(
-            &mut p,
-            "PeakArea",
-            XmlValue::floats([fit.peak_area, fit.peak_area_err]),
-        );
-        append_text(&mut p, "NetCounts", XmlValue::floats([fit.n, fit.n_err]));
-        append_text(&mut p, "BkgCounts", XmlValue::floats([fit.b, fit.b_err]));
-        // NOTE: Preserves legacy LuRaCs schema quirk where `GrossCounts`
-        // records `b_err` instead of `g_err`.
-        append_text(&mut p, "GrossCounts", XmlValue::floats([fit.g, fit.b_err]));
-
-        peak.push(p);
-    }
-
-    // --- Nuclide ---
-    if let Some(em) = &roi.emission
-        && let Some(nuclide_id) = &em.parent_nuclide
-    {
-        let mut nuclide = El::new("Nuclide");
-        append_text(&mut nuclide, "Name", XmlValue::scalar(nuclide_id.to_name()));
-
-        if let Some(q) = &em.energy_kev {
-            append_text_attrs(
-                &mut nuclide,
-                "Energy",
-                XmlValue::floats([q.value.mean(), q.value.std_dev()]),
-                &[("unit", "keV")],
-            );
-        }
-        if let Some(q) = &em.intensity_percent {
-            append_text_attrs(
-                &mut nuclide,
-                "Intensity",
-                XmlValue::floats([q.value.mean(), q.value.std_dev()]),
-                &[("unit", "%")],
-            );
-        }
-        if let Some(t) = em.r#type {
-            append_text(&mut nuclide, "Type", XmlValue::scalar(t.as_str()));
-            let origin_str = if em.is_annihilation() {
-                "annih."
-            } else {
-                "decay"
-            };
-            append_text(&mut nuclide, "EmissionOrigin", XmlValue::scalar(origin_str));
-        }
-        peak.push(nuclide);
-    }
+    write_roi_fit_section(&mut peak, roi);
+    write_roi_nuclide_section(&mut peak, roi);
 
     parent.push(peak);
 }
 
 fn write_roi_data(rois: &std::collections::HashMap<String, Roi>, peaks_section: &mut El) {
-    append_text(
-        peaks_section,
-        "NumberOfPeaks",
-        XmlValue::int(rois.len() as i64),
-    );
+    let roi_count = i64::try_from(rois.len()).unwrap_or(i64::MAX);
+    append_text(peaks_section, "NumberOfPeaks", XmlValue::int(roi_count));
 
-    for (tag, roi) in rois {
+    let mut sorted_rois: Vec<(&String, &Roi)> = rois.iter().collect();
+    sorted_rois.sort_by(|lhs, rhs| lhs.0.cmp(rhs.0));
+    for (tag, roi) in sorted_rois {
         write_one_roi(peaks_section, tag, roi);
     }
 }
@@ -614,19 +871,19 @@ fn write_spectrum_data(root: &mut El, data: &SpectrumData, kind: &str, spec_id: 
     append_text(&mut rad, "StartDateTime", XmlValue::scalar(start_text));
 
     // NOTE: Omit `<RealTimeDuration>` when zero to match legacy N42 consumers.
-    if let Some(rt) = data.real_time
-        && rt != 0.0
+    if let Some(real_time) = data.real_time
+        && real_time != 0.0_f64
     {
         append_text(
             &mut rad,
             "RealTimeDuration",
-            XmlValue::scalar(format!("PT{:.2}S", rt)),
+            XmlValue::scalar(format!("PT{real_time:.2}S")),
         );
     }
 
     let id = data.spectrum_name.clone().unwrap_or_else(|| match kind {
-        "foreground" => "Sample0Spectrum".into(),
-        _ => "Sample1Spectrum".into(),
+        "foreground" => "Sample0Spectrum".to_owned(),
+        _ => "Sample1Spectrum".to_owned(),
     });
 
     let mut spectrum = El::new("Spectrum")
@@ -639,7 +896,11 @@ fn write_spectrum_data(root: &mut El, data: &SpectrumData, kind: &str, spec_id: 
         XmlValue::scalar(format!("PT{:.2}S", data.live_time)),
     );
 
-    let rounded: Vec<i64> = data.y_axis.iter().map(|v| v.round() as i64).collect();
+    let rounded: Vec<i64> = data
+        .y_axis
+        .iter()
+        .map(|val| super::f64_to_i64_saturating(val.round()))
+        .collect();
     append_text_attrs(
         &mut spectrum,
         "ChannelData",
@@ -651,321 +912,10 @@ fn write_spectrum_data(root: &mut El, data: &SpectrumData, kind: &str, spec_id: 
     root.push(rad);
 }
 
-impl<'a> N42Writer<'a> {
-    /// Builds the `<RadInstrumentData>` XML tree according to the configured [`WriteOptions`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`N42Error::Codec`] if compressing an attached instrument's
-    /// response matrix fails.
-    pub fn build_root(&self) -> N42Result<El> {
-        let uuid = Uuid::new_v4().to_string();
-        let now = datetime::to_rfc3339(&datetime::now());
-
-        let mut root = El::new("RadInstrumentData")
-            .with_attr("xmlns", NS)
-            .with_attr("xmlns:LRC", MY)
-            .with_attr("n42DocUUID", uuid)
-            .with_attr("n42DocDateTime", now);
-
-        append_text(
-            &mut root,
-            "RadInstrumentDataCreatorName",
-            XmlValue::scalar("LuRaCs"),
-        );
-
-        let mut rad_info = El::new("RadInstrumentInformation");
-        append_text(
-            &mut rad_info,
-            "RadInstrumentIdentifier",
-            XmlValue::scalar(
-                self.spectrum
-                    .instrument_id
-                    .clone()
-                    .unwrap_or_else(|| "Unknown".into()),
-            ),
-        );
-        append_text(
-            &mut rad_info,
-            "RadInstrumentModelName",
-            XmlValue::scalar(
-                self.spectrum
-                    .instrument_model
-                    .clone()
-                    .unwrap_or_else(|| "Unknown".into()),
-            ),
-        );
-        root.push(rad_info);
-
-        if self.opts.export_spectrum {
-            self.write_spectrum_section(&mut root)?;
-        }
-
-        let mut extension: Option<El> = None;
-
-        if self.opts.export_rois && !self.spectrum.rois.is_empty() {
-            let ext =
-                extension.get_or_insert_with(|| El::new("LRC:LuRaCs").with_attr("version", "1"));
-            let mut peaks = El::new("Peaks");
-            write_roi_data(&self.spectrum.rois, &mut peaks);
-            ext.push(peaks);
-        }
-
-        if self.opts.export_instrument
-            && let Some(inst) = &self.spectrum.instrument
-        {
-            let ext =
-                extension.get_or_insert_with(|| El::new("LRC:LuRaCs").with_attr("version", "1"));
-            write_instrument_data(inst, ext)?;
-        }
-
-        if let Some(ext) = extension {
-            root.push(ext);
-        }
-
-        Ok(root)
-    }
-
-    /// Creates a new N42 writer targeting `file_name` (the `.xml` extension is appended on write).
-    ///
-    /// # Errors
-    ///
-    /// Currently infallible; returns `Result` for API consistency with fallible writers.
-    pub fn new(
-        spectrum: &'a Spectrum,
-        file_name: impl Into<PathBuf>,
-        opts: WriteOptions,
-    ) -> N42Result<Self> {
-        Ok(Self {
-            spectrum,
-            file_name: file_name.into(),
-            opts,
-        })
-    }
-
-    /// Builds the N42 XML tree and writes it to `<file_name>.xml`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`N42Error`] if tree construction, XML serialization, or writing
-    /// to disk fails.
-    pub fn write_out(&self) -> N42Result<()> {
-        let root = self.build_root()?;
-        self.write_root(&root)
-    }
-
-    /// Serializes an arbitrary [`craft_xml::El`] root (such as an extended N42 tree) to `<file_name>.xml`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`N42Error::Io`] on filesystem write failure.
-    pub fn write_root(&self, root: &El) -> N42Result<()> {
-        let path = self.file_name.with_extension("xml");
-        let mut writer = Writer::pretty("  ");
-        writer.raw(DECL);
-        if let Some(comment) = &self.opts.comment {
-            let sanitized = sanitize_xml_comment(comment);
-            writer.raw("<!--");
-            writer.raw(&sanitized);
-            writer.raw("-->\n");
-        }
-        writer.tree(root);
-        let xml = writer.finish();
-        std::fs::write(&path, xml.as_bytes())?;
-        tracing::debug!(path = %path.display(), bytes = xml.len(), "Wrote N42 XML file");
-        Ok(())
-    }
-
-    fn write_spectrum_section(&self, root: &mut El) -> N42Result<()> {
-        let s = self.spectrum;
-
-        let fg_id = s
-            .foreground
-            .as_ref()
-            .and_then(|d| d.spectrum_name.clone())
-            .unwrap_or_else(|| s.name.clone());
-
-        let bg_id = s
-            .background
-            .as_ref()
-            .and_then(|d| d.spectrum_name.clone())
-            .unwrap_or_else(|| "BkgSample0".into());
-
-        if s.calibrated
-            && let Some(coeffs) = &s.calibration_coefficients
-        {
-            let mut energy_cal = El::new("EnergyCalibration").with_attr("id", "EnergyCal0");
-            // INVARIANT: `Spectrum` stores polynomial coefficients highest-degree-first
-            // (`polyval` order); N42 `<CoefficientValues>` requires lowest-degree-first.
-            let reversed: Vec<f64> = coeffs.iter().rev().copied().collect();
-            append_text(
-                &mut energy_cal,
-                "CoefficientValues",
-                XmlValue::floats(reversed),
-            );
-            root.push(energy_cal);
-        }
-
-        if !s.remark.is_empty() {
-            append_text(root, "Remark", XmlValue::scalar(s.remark.clone()));
-        }
-
-        if let Some(fg) = &s.foreground {
-            write_spectrum_data(root, fg, "foreground", &fg_id);
-        }
-        if let Some(bg) = &s.background {
-            write_spectrum_data(root, bg, "background", &bg_id);
-        }
-
-        Ok(())
-    }
-}
-
-impl Default for WriteOptions {
-    fn default() -> Self {
-        Self {
-            export_spectrum: true,
-            export_rois: true,
-            export_instrument: true,
-            comment: None,
-        }
-    }
-}
-
-impl XmlValue {
-    /// Constructs a scalar [`XmlValue`] from a floating-point number.
-    pub fn float(v: f64) -> Self {
-        Self::Scalar(v.to_string())
-    }
-    fn floats(v: impl IntoIterator<Item = f64>) -> Self {
-        Self::List(v.into_iter().map(|x| x.to_string()).collect())
-    }
-    fn int(v: i64) -> Self {
-        Self::Scalar(v.to_string())
-    }
-    fn ints(v: impl IntoIterator<Item = i64>) -> Self {
-        Self::List(v.into_iter().map(|x| x.to_string()).collect())
-    }
-
-    /// Constructs a scalar [`XmlValue`] from a string.
-    pub fn scalar(s: impl Into<String>) -> Self {
-        Self::Scalar(s.into())
-    }
-    /// Constructs a space-separated list [`XmlValue`] from an iterator of strings.
-    pub fn strings(v: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self::List(v.into_iter().map(|x| x.into()).collect())
-    }
-    fn text(&self) -> String {
-        match self {
-            Self::Scalar(s) => s.clone(),
-            Self::List(v) => v.join(" "),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn test_n42_writer_enum_helpers() {
-        assert_eq!(fit_type_str(FitType::Gaussian), "Gaussian");
-        assert_eq!(fit_type_str(FitType::SkewedGaussian), "SkewedGaussian");
-        assert_eq!(fit_type_str(FitType::Voigt), "Voigt");
-        assert_eq!(fit_type_str(FitType::CrystalBall), "CrystalBall");
-        assert_eq!(fit_type_str(FitType::Hypermet), "Hypermet");
-        assert_eq!(fit_type_str(FitType::None), "None");
-        assert_eq!(bkg_type_str(BkgType::None), "None");
-        assert_eq!(bkg_type_str(BkgType::Linear), "Linear");
-        assert_eq!(bkg_type_str(BkgType::Quadratic), "Quadratic");
-        assert_eq!(bkg_type_str(BkgType::Stepped), "Stepped");
-        assert_eq!(bool_py(true), "True");
-        assert_eq!(bool_py(false), "False");
-    }
-
-    #[test]
-    fn test_write_n42_file_with_nuclide_roi_and_generic_remark() {
-        use crate::file_io::XmlParser;
-        use luracs_domain::Emission;
-        use luracs_numerics::Quantity;
-        use ndarray::Array1;
-
-        let dir =
-            std::env::temp_dir().join(format!("luracs_n42_writer_test_{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let mut spec = Spectrum::new(4, "WriterTest");
-        spec.set_foreground(
-            SpectrumData {
-                y_axis: Array1::from_vec(vec![10.0, 50.0, 20.0, 5.0]),
-                channels: 4,
-                total_counts: 85,
-                live_time: 10.0,
-                real_time: Some(11.0),
-                avg_dose_rate: Some(0.15),
-                avg_cps: Some(8.5),
-                start_date: None,
-                end_date: None,
-                spectrum_name: Some("fg".into()),
-                instrument: None,
-            },
-            None,
-        );
-        spec.apply_calibration(vec![2.0, 1.0]);
-        let em = Emission {
-            parent_nuclide: Some(iridium::NuclideId::from_name("Cs-137").unwrap()),
-            energy_kev: Some(Quantity::new(661.657, 0.003, luracs_domain::kev())),
-            intensity_percent: Some(Quantity::new(85.1, 0.2, luracs_domain::percent())),
-            r#type: Some(iridium::EmissionKind::Gamma),
-        };
-        let roi = Roi {
-            tag: "r1".into(),
-            alias: "Cs137".into(),
-            spectrum: "WriterTest".into(),
-            roi_bound: (1.0, 5.0),
-            region_bound: (0.0, 7.0),
-            fit_type: FitType::SkewedGaussian,
-            bkg_type: BkgType::Stepped,
-            bkg_est_channels: 2,
-            fit: None,
-            roi_counts: 85.0,
-            live_time: 10.0,
-            emission: Some(em),
-            meta: serde_json::Map::new(),
-            merge: false,
-            movable: true,
-            weighting: luracs_numerics::RoiWeighting::PoissonSigma,
-            owner_spectrum: None,
-        };
-        spec.set_roi(roi);
-
-        let stem = dir.join("spec_roundtrip");
-        write_n42_file(&spec, &stem).unwrap();
-        let parsed = XmlParser::open(stem.with_extension("xml"), false).unwrap();
-        let decoded = parsed.get_spectrum().unwrap();
-        assert_eq!(decoded.channels, 4);
-        assert_eq!(decoded.rois.len(), 1);
-        let r = decoded.rois.values().next().unwrap();
-        assert_eq!(
-            r.emission.as_ref().and_then(|e| e.parent_nuclide),
-            Some(iridium::NuclideId::from_name("Cs-137").unwrap())
-        );
-
-        let generic = GenericInstrument {
-            model: "HPGe-Remark".into(),
-            remark: "Factory calibrated".into(),
-            ..Default::default()
-        };
-        let g_stem = dir.join("gen_remark");
-        write_generic_instrument_xml(&generic, &g_stem).unwrap();
-        assert!(g_stem.with_extension("xml").exists());
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
-
     mod prop_tests {
-        use super::*;
+        use super::super::*;
         use crate::file_io::XmlParser;
         use ndarray::Array1;
         use proptest::prelude::*;
@@ -984,20 +934,20 @@ mod tests {
                 ));
                 std::fs::create_dir_all(&dir).unwrap();
                 let mut spec = Spectrum::new(counts.len(), "PropN42");
-                let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+                let total: u64 = counts.iter().map(|&cnt| u64::from(cnt)).sum();
                 spec.set_foreground(
                     SpectrumData {
-                        y_axis: Array1::from_iter(counts.iter().map(|&c| f64::from(c))),
+                        avg_cps: None,
+                        avg_dose_rate: None,
                         channels: counts.len(),
-                        total_counts: total,
+                        end_date: None,
+                        instrument: None,
                         live_time: f64::from(live_s),
                         real_time: Some(f64::from(live_s)),
-                        avg_dose_rate: None,
-                        avg_cps: None,
-                        start_date: None,
-                        end_date: None,
                         spectrum_name: None,
-                        instrument: None,
+                        start_date: None,
+                        total_counts: total,
+                        y_axis: Array1::from_iter(counts.iter().map(|&cnt| f64::from(cnt))),
                     },
                     None,
                 );
@@ -1007,12 +957,115 @@ mod tests {
                 let decoded = parsed.get_spectrum().unwrap();
                 let fg = decoded.foreground.unwrap();
                 prop_assert_eq!(decoded.channels, counts.len());
-                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-6);
-                for (i, &c) in counts.iter().enumerate() {
-                    prop_assert!((fg.y_axis[i] - f64::from(c)).abs() < 1e-6);
+                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-6_f64);
+                for (idx, &cnt) in counts.iter().enumerate() {
+                    let val = fg.y_axis.get(idx).copied().unwrap();
+                    prop_assert!((val - f64::from(cnt)).abs() < 1e-6_f64);
                 }
                 drop(std::fs::remove_dir_all(&dir));
             }
         }
+    }
+
+    use super::*;
+
+    #[test]
+    fn n42_writer_enum_helpers() {
+        assert_eq!(fit_type_str(FitType::Gaussian), "Gaussian");
+        assert_eq!(fit_type_str(FitType::SkewedGaussian), "SkewedGaussian");
+        assert_eq!(fit_type_str(FitType::Voigt), "Voigt");
+        assert_eq!(fit_type_str(FitType::CrystalBall), "CrystalBall");
+        assert_eq!(fit_type_str(FitType::Hypermet), "Hypermet");
+        assert_eq!(fit_type_str(FitType::None), "None");
+        assert_eq!(bkg_type_str(BkgType::None), "None");
+        assert_eq!(bkg_type_str(BkgType::Linear), "Linear");
+        assert_eq!(bkg_type_str(BkgType::Quadratic), "Quadratic");
+        assert_eq!(bkg_type_str(BkgType::Stepped), "Stepped");
+        assert_eq!(bool_py(true), "True");
+        assert_eq!(bool_py(false), "False");
+    }
+
+    #[test]
+    fn write_n42_file_with_nuclide_roi_and_generic_remark() {
+        use crate::file_io::XmlParser;
+        use luracs_domain::Emission;
+        use luracs_numerics::Quantity;
+        use ndarray::Array1;
+
+        let dir =
+            std::env::temp_dir().join(format!("luracs_n42_writer_test_{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut spec = Spectrum::new(4, "WriterTest");
+        spec.set_foreground(
+            SpectrumData {
+                avg_cps: Some(8.5_f64),
+                avg_dose_rate: Some(0.15_f64),
+                channels: 4,
+                end_date: None,
+                instrument: None,
+                live_time: 10.0_f64,
+                real_time: Some(11.0_f64),
+                spectrum_name: Some("fg".to_owned()),
+                start_date: None,
+                total_counts: 85,
+                y_axis: Array1::from_vec(vec![10.0_f64, 50.0_f64, 20.0_f64, 5.0_f64]),
+            },
+            None,
+        );
+        spec.apply_calibration(vec![2.0_f64, 1.0_f64]);
+        let emission = Emission {
+            energy_kev: Some(Quantity::new(661.657_f64, 0.003_f64, luracs_domain::kev())),
+            intensity_percent: Some(Quantity::new(85.1_f64, 0.2_f64, luracs_domain::percent())),
+            parent_nuclide: Some(iridium::NuclideId::from_name("Cs-137").unwrap()),
+            r#type: Some(iridium::EmissionKind::Gamma),
+        };
+        let roi = Roi {
+            alias: "Cs137".to_owned(),
+            bkg_est_channels: 2,
+            bkg_type: BkgType::Stepped,
+            emission: Some(emission),
+            fit: None,
+            fit_type: FitType::SkewedGaussian,
+            live_time: 10.0_f64,
+            merge: false,
+            meta: serde_json::Map::new(),
+            movable: true,
+            owner_spectrum: None,
+            region_bound: (0.0_f64, 7.0_f64),
+            roi_bound: (1.0_f64, 5.0_f64),
+            roi_counts: 85.0_f64,
+            spectrum: "WriterTest".to_owned(),
+            tag: "r1".to_owned(),
+            weighting: luracs_numerics::RoiWeighting::PoissonSigma,
+        };
+        spec.set_roi(roi);
+
+        let stem = dir.join("spec_roundtrip");
+        write_n42_file(&spec, &stem).unwrap();
+        let parsed = XmlParser::open(stem.with_extension("xml"), false).unwrap();
+        let decoded = parsed.get_spectrum().unwrap();
+        assert_eq!(decoded.channels, 4);
+        assert_eq!(decoded.rois.len(), 1);
+        let first_roi = decoded.rois.values().next().unwrap();
+        assert_eq!(
+            first_roi
+                .emission
+                .as_ref()
+                .and_then(|em_val| em_val.parent_nuclide),
+            Some(iridium::NuclideId::from_name("Cs-137").unwrap())
+        );
+
+        let generic = GenericInstrument {
+            model: "HPGe-Remark".to_owned(),
+            remark: "Factory calibrated".to_owned(),
+            ..Default::default()
+        };
+        let g_stem = dir.join("gen_remark");
+        write_generic_instrument_xml(&generic, &g_stem).unwrap();
+        assert!(g_stem.with_extension("xml").exists());
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

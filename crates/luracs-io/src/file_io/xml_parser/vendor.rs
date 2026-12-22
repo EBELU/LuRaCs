@@ -5,6 +5,7 @@ use ndarray::Array1;
 
 use luracs_numerics::polyfit_weighted;
 
+use super::super::usize_to_f64;
 use super::helpers::{
     build_spectrum, get_descendant_text, get_text, non_empty_text, parse_array,
     parse_iso8601_duration, safe_iso,
@@ -12,13 +13,13 @@ use super::helpers::{
 use super::{ParsedData, XmlParser, XmlParserResult};
 
 impl XmlParser {
-    pub(super) fn parse_radiacode(root: &El, name: &str) -> XmlParserResult<ParsedData> {
-        let mut data = ParsedData::new(name.to_string());
+    pub(super) fn parse_radiacode(root: &El, name: &str) -> ParsedData {
+        let mut data = ParsedData::new(name.to_owned());
 
         data.instrument_model = Some(
             root.find(Local("DeviceConfigReference"))
-                .and_then(|n| get_text(n, "Name"))
-                .unwrap_or_else(|| "Unknown".to_string()),
+                .and_then(|node| get_text(node, "Name"))
+                .unwrap_or_else(|| "Unknown".to_owned()),
         );
 
         if let Some(cal) = root.find(Local("EnergyCalibration"))
@@ -26,7 +27,7 @@ impl XmlParser {
         {
             let mut coeffs: Vec<f64> = coeffs_node
                 .find_all(Local("Coefficient"))
-                .filter_map(|n| non_empty_text(n).and_then(|t| t.parse().ok()))
+                .filter_map(|node| non_empty_text(node).and_then(|text| text.parse().ok()))
                 .collect();
             // NOTE: RadiaCode lists calibration coefficients ascending;
             // reverse to descending Horner order and cap at quadratic (3 terms).
@@ -43,16 +44,17 @@ impl XmlParser {
             {
                 data.instrument_id = get_descendant_text(result, "SerialNumber");
 
-                let y: Array1<f64> = fg_spec
+                let y_axis: Array1<f64> = fg_spec
                     .find_all(Local("DataPoint"))
-                    .filter_map(|n| non_empty_text(n).and_then(|t| t.parse().ok()))
+                    .filter_map(|node| non_empty_text(node).and_then(|text| text.parse().ok()))
                     .collect();
-                let live = get_text(fg_parent, "LiveTime").and_then(|t| t.parse().ok());
-                let real = get_text(fg_parent, "MeasurementTime").and_then(|t| t.parse().ok());
+                let live = get_text(fg_parent, "LiveTime").and_then(|text| text.parse().ok());
+                let real =
+                    get_text(fg_parent, "MeasurementTime").and_then(|text| text.parse().ok());
                 let spectrum_name = get_descendant_text(result, "SpectrumName");
 
                 data.foreground = Some(build_spectrum(
-                    y,
+                    y_axis,
                     live,
                     real,
                     None,
@@ -65,16 +67,17 @@ impl XmlParser {
             if let Some(bg_parent) = result.find(Local("BackgroundEnergySpectrum"))
                 && let Some(bg_spec) = bg_parent.child(Local("Spectrum"))
             {
-                let y: Array1<f64> = bg_spec
+                let y_axis: Array1<f64> = bg_spec
                     .find_all(Local("DataPoint"))
-                    .filter_map(|n| non_empty_text(n).and_then(|t| t.parse().ok()))
+                    .filter_map(|node| non_empty_text(node).and_then(|text| text.parse().ok()))
                     .collect();
-                let live = get_text(bg_parent, "LiveTime").and_then(|t| t.parse().ok());
-                let real = get_text(bg_parent, "MeasurementTime").and_then(|t| t.parse().ok());
+                let live = get_text(bg_parent, "LiveTime").and_then(|text| text.parse().ok());
+                let real =
+                    get_text(bg_parent, "MeasurementTime").and_then(|text| text.parse().ok());
                 let spectrum_name = get_descendant_text(result, "SpectrumName");
 
                 data.background = Some(build_spectrum(
-                    y,
+                    y_axis,
                     live,
                     real,
                     None,
@@ -84,15 +87,15 @@ impl XmlParser {
                 ));
             }
         }
-        Ok(data)
+        data
     }
 
     pub(super) fn parse_raysid(root: &El, name: &str) -> XmlParserResult<ParsedData> {
-        let mut data = ParsedData::new(name.to_string());
+        let mut data = ParsedData::new(name.to_owned());
 
         data.instrument_id = get_descendant_text(root, "RadInstrumentIdentifier").or_else(|| {
             root.find(Local("RadInstrumentInformation"))
-                .and_then(|n| n.attr("id"))
+                .and_then(|node| node.attr("id"))
                 .map(String::from)
         });
         data.instrument_model = get_descendant_text(root, "RadInstrumentModelName");
@@ -104,12 +107,15 @@ impl XmlParser {
         if let Some(ec) = root.find(Local("EnergyCalibration"))
             && let Some(text) = get_text(ec, "EnergyBoundaryValues")
         {
-            let b = parse_array(&text);
-            let xs: Vec<f64> = (0..b.len())
-                .filter(|&i| b[i] > 0.0)
-                .map(|i| i as f64)
-                .collect();
-            let ys: Vec<f64> = (0..b.len()).filter(|&i| b[i] > 0.0).map(|i| b[i]).collect();
+            let bounds = parse_array(&text);
+            let mut xs = Vec::new();
+            let mut ys = Vec::new();
+            for (idx, &boundary) in bounds.iter().enumerate() {
+                if boundary > 0.0_f64 {
+                    xs.push(usize_to_f64(idx));
+                    ys.push(boundary);
+                }
+            }
             if xs.len() > 3 {
                 let pf = polyfit_weighted(&xs, &ys, None, 3, false)?;
                 data.calibration = Some(pf.coefficients);
@@ -120,8 +126,8 @@ impl XmlParser {
         // (with per-measurement fallback).
         let root_dose = root
             .child(Local("Raysid"))
-            .and_then(|n| get_text(n, "AverageDoseRate"))
-            .and_then(|t| t.trim().parse().ok());
+            .and_then(|node| get_text(node, "AverageDoseRate"))
+            .and_then(|text| text.trim().parse().ok());
 
         for meas in root.find_all(Local("RadMeasurement")) {
             let code = get_text(meas, "MeasurementClassCode").unwrap_or_default();
@@ -135,21 +141,20 @@ impl XmlParser {
                 continue;
             };
 
-            let y = get_text(spec, "ChannelData")
-                .map(|t| parse_array(&t))
-                .unwrap_or_else(|| Array1::zeros(0));
+            let y_axis = get_text(spec, "ChannelData")
+                .map_or_else(|| Array1::zeros(0), |text| parse_array(&text));
 
             let live = parse_iso8601_duration(get_text(spec, "LiveTimeDuration").as_deref());
             let real = parse_iso8601_duration(get_text(meas, "RealTimeDuration").as_deref());
 
             let dose = meas
                 .child(Local("Raysid"))
-                .and_then(|n| get_text(n, "AverageDoseRate"))
-                .and_then(|t| t.trim().parse().ok())
+                .and_then(|node| get_text(node, "AverageDoseRate"))
+                .and_then(|text| text.trim().parse().ok())
                 .or(root_dose);
 
             let sd = build_spectrum(
-                y,
+                y_axis,
                 live,
                 real,
                 dose,

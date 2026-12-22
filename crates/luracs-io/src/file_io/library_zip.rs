@@ -7,7 +7,7 @@
 //! files (`config.toml`, `config.toml.bak`, `settings.json`, `app.ron`, `layouts.json`, and their atomic temp files).
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use craft_zip::{Archive, Compression, Limits, Writer};
@@ -30,13 +30,9 @@ pub enum LibraryZipError {
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
 
-    /// ZIP container read/write error.
-    #[error("zip error: {0}")]
-    Zip(#[from] craft_zip::Error),
-
-    /// Directory traversal error while walking the library tree.
-    #[error("directory walk error: {0}")]
-    Walk(#[from] walkdir::Error),
+    /// Canonicalized file path unexpectedly fell outside the library root.
+    #[error("path is not under library root: {0}")]
+    NotUnderRoot(PathBuf),
 
     /// Archive entry failed Zip-Slip containment validation.
     #[error("refusing to extract entry {entry:?}: {reason}")]
@@ -47,19 +43,23 @@ pub enum LibraryZipError {
         reason: &'static str,
     },
 
-    /// Canonicalized file path unexpectedly fell outside the library root.
-    #[error("path is not under library root: {0}")]
-    NotUnderRoot(PathBuf),
+    /// Directory traversal error while walking the library tree.
+    #[error("directory walk error: {0}")]
+    Walk(#[from] walkdir::Error),
+
+    /// ZIP container read/write error.
+    #[error("zip error: {0}")]
+    Zip(#[from] craft_zip::Error),
 }
 
 /// Convenience result alias for library ZIP operations.
-pub type LibraryZipResult<T> = std::result::Result<T, LibraryZipError>;
+pub type LibraryZipResult<T> = Result<T, LibraryZipError>;
 
 /// Returns `true` for machine-local configuration / UI state files (and their
 /// atomic-write temp files) that must never be bundled into portable data
 /// library archives or overwritten when importing a library ZIP.
 fn is_machine_local_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+    let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
         return false;
     };
     matches!(
@@ -70,11 +70,11 @@ fn is_machine_local_file(path: &Path) -> bool {
             | "settings.json"
             | "app.ron"
             | "layouts.json"
-    ) || (name.starts_with("config.broken-") && name.ends_with(".toml"))
-        || (name.starts_with(".config.toml.") && name.ends_with(".tmp"))
-        || (name.starts_with(".layouts.json.") && name.ends_with(".tmp"))
-        || (name.starts_with(".settings.json.") && name.ends_with(".tmp"))
-        || (name.starts_with(".app.ron.") && name.ends_with(".tmp"))
+    ) || (name.starts_with("config.broken-") && name.strip_suffix(".toml").is_some())
+        || (name.starts_with(".config.toml.") && name.strip_suffix(".tmp").is_some())
+        || (name.starts_with(".layouts.json.") && name.strip_suffix(".tmp").is_some())
+        || (name.starts_with(".settings.json.") && name.strip_suffix(".tmp").is_some())
+        || (name.starts_with(".app.ron.") && name.strip_suffix(".tmp").is_some())
         || name == "app.ron.tmp"
 }
 
@@ -91,9 +91,9 @@ fn is_machine_local_file(path: &Path) -> bool {
 /// `library_path` (Zip-Slip) or is a symbolic link, [`LibraryZipError::Zip`] if
 /// the archive is malformed or exceeds safety budgets, or [`LibraryZipError::Io`]
 /// on filesystem errors.
-pub fn unzip_library(
-    zip_file: impl AsRef<Path>,
-    library_path: impl AsRef<Path>,
+pub fn unzip_library<P: AsRef<Path>, Q: AsRef<Path>>(
+    zip_file: P,
+    library_path: Q,
 ) -> LibraryZipResult<()> {
     let library_path = library_path.as_ref();
     fs::create_dir_all(library_path)?;
@@ -103,21 +103,21 @@ pub fn unzip_library(
     let mut archive = Archive::open(&bytes, LIBRARY_LIMITS)?;
     let entry_count = archive.len();
 
-    for i in 0..entry_count {
-        let Some(raw_name) = archive.raw_entry_name(i)? else {
+    for idx in 0..entry_count {
+        let Some(raw_name) = archive.raw_entry_name(idx)? else {
             continue;
         };
 
         // INVARIANT: Zip-Slip defense — `craft_zip::Archive::entry_name` rejects
         // absolute paths, `..` traversal components, drive prefixes, and NUL bytes.
-        let Some(safe_name) = archive.entry_name(i)? else {
+        let Some(safe_name) = archive.entry_name(idx)? else {
             return Err(LibraryZipError::UnsafeEntry {
                 entry: raw_name,
                 reason: "path escapes the archive root",
             });
         };
 
-        if archive.entry_is_symlink(i)? == Some(true) {
+        if archive.entry_is_symlink(idx)? == Some(true) {
             return Err(LibraryZipError::UnsafeEntry {
                 entry: raw_name,
                 reason: "symbolic links are not permitted",
@@ -134,7 +134,7 @@ pub fn unzip_library(
 
         let out_path = library_path.join(&safe_rel);
 
-        if archive.entry_is_dir(i)? == Some(true) {
+        if archive.entry_is_dir(idx)? == Some(true) {
             fs::create_dir_all(&out_path)?;
             continue;
         }
@@ -143,7 +143,7 @@ pub fn unzip_library(
             fs::create_dir_all(parent)?;
         }
 
-        let Some(data) = archive.read_index(i, MAX_LIBRARY_ENTRY_BYTES)? else {
+        let Some(data) = archive.read_index(idx, MAX_LIBRARY_ENTRY_BYTES)? else {
             continue;
         };
         fs::write(&out_path, &data)?;
@@ -184,16 +184,16 @@ pub fn unzip_library(
 /// files cannot be read/created, [`LibraryZipError::Walk`] on directory walk
 /// errors, [`LibraryZipError::NotUnderRoot`] if a path falls outside the
 /// canonicalized root, or [`LibraryZipError::Zip`] on ZIP encoding errors.
-pub fn zip_library(
-    library_path: impl AsRef<Path>,
-    output_file: impl AsRef<Path>,
+pub fn zip_library<P: AsRef<Path>, Q: AsRef<Path>>(
+    library_path: P,
+    output_file: Q,
 ) -> LibraryZipResult<()> {
     let library_path = library_path.as_ref().canonicalize()?;
 
     let out_path = output_file.as_ref();
     let out = File::create(out_path)?;
     let mut zip = Writer::to_writer(out);
-    let mut file_count = 0usize;
+    let mut file_count = 0_usize;
 
     // INVARIANT: Do not follow symlinks so a symlink pointing outside
     // `library_path` cannot exfiltrate arbitrary host files into the archive.
@@ -212,13 +212,13 @@ pub fn zip_library(
 
         let rel = path
             .strip_prefix(&library_path)
-            .map_err(|_| LibraryZipError::NotUnderRoot(path.to_path_buf()))?;
+            .map_err(|_strip_err| LibraryZipError::NotUnderRoot(path.to_path_buf()))?;
 
         // NOTE: Exclude top-level runtime/bundled directories that may share
         // the consolidated base directory alongside user libraries.
         if matches!(
             rel.components().next(),
-            Some(Component::Normal(s)) if matches!(s.to_str(), Some("resources" | "cache" | "pmtiles"))
+            Some(Component::Normal(seg)) if matches!(seg.to_str(), Some("resources" | "cache" | "pmtiles"))
         ) {
             continue;
         }
@@ -228,9 +228,12 @@ pub fn zip_library(
         // parent-dir segments.
         let arcname = rel
             .components()
-            .filter_map(|c| match c {
-                Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-                _ => None,
+            .filter_map(|comp| match comp {
+                Component::Normal(seg) => Some(seg.to_string_lossy().into_owned()),
+                Component::CurDir
+                | Component::ParentDir
+                | Component::RootDir
+                | Component::Prefix(_) => None,
             })
             .collect::<Vec<_>>()
             .join("/");
@@ -239,12 +242,12 @@ pub fn zip_library(
             continue;
         }
 
-        zip.add_with(&arcname, Compression::Deflated, |out| {
-            let mut f = File::open(path)?;
-            io::copy(&mut f, out)?;
+        zip.add_with(&arcname, Compression::Deflated, |writer_out| {
+            let mut file = File::open(path)?;
+            io::copy(&mut file, writer_out)?;
             Ok(())
         })?;
-        file_count += 1;
+        file_count = file_count.saturating_add(1);
     }
 
     zip.finish_into()?.flush()?;
@@ -267,8 +270,8 @@ mod tests {
     fn make_raw_stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
         let crc = crc32_ieee(data);
         let name_bytes = name.as_bytes();
-        let name_len = name_bytes.len() as u16;
-        let data_len = data.len() as u32;
+        let name_len = u16::try_from(name_bytes.len()).expect("entry name fits u16");
+        let data_len = u32::try_from(data.len()).expect("entry data fits u32");
 
         let mut buf = Vec::new();
         // Local file header
@@ -286,7 +289,7 @@ mod tests {
         buf.extend_from_slice(name_bytes);
         buf.extend_from_slice(data);
 
-        let cd_offset = buf.len() as u32;
+        let cd_offset = u32::try_from(buf.len()).expect("cd offset fits u32");
         // Central directory header
         buf.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
         buf.extend_from_slice(&20_u16.to_le_bytes()); // version made by
@@ -307,7 +310,9 @@ mod tests {
         buf.extend_from_slice(&0_u32.to_le_bytes()); // local header offset
         buf.extend_from_slice(name_bytes);
 
-        let cd_size = (buf.len() as u32) - cd_offset;
+        let cd_size = u32::try_from(buf.len())
+            .expect("buffer length fits u32")
+            .saturating_sub(cd_offset);
         // End of central directory record
         buf.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
         buf.extend_from_slice(&0_u16.to_le_bytes()); // disk number
@@ -322,11 +327,11 @@ mod tests {
 
     fn crc32_ieee(bytes: &[u8]) -> u32 {
         let mut crc = 0xFFFF_FFFF_u32;
-        for &b in bytes {
-            crc ^= u32::from(b);
-            for _ in 0..8 {
-                let mask = (crc & 1).wrapping_neg();
-                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0_u32..8_u32 {
+                let mask = (crc & 1_u32).wrapping_neg();
+                crc = (crc >> 1_u32) ^ (0xEDB8_8320_u32 & mask);
             }
         }
         !crc
@@ -336,7 +341,7 @@ mod tests {
     fn unzip_library_rejects_zip_slip_traversal_entries() {
         let dir =
             std::env::temp_dir().join(format!("luracs_test_lib_zip_slip_{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
+        drop(fs::remove_dir_all(&dir));
         let dst = dir.join("dst_lib");
         fs::create_dir_all(&dir).unwrap();
         let evil_zip = dir.join("evil.zip");
@@ -356,7 +361,7 @@ mod tests {
             "luracs_test_lib_zip_layouts_{}",
             std::process::id()
         ));
-        drop(std::fs::remove_dir_all(&dir));
+        drop(fs::remove_dir_all(&dir));
         let src = dir.join("src_lib");
         let dst = dir.join("dst_lib");
         let exported_zip = dir.join("exported.zip");
@@ -382,7 +387,7 @@ mod tests {
         {
             let bytes = fs::read(&exported_zip).unwrap();
             let archive = Archive::open(&bytes, LIBRARY_LIMITS).unwrap();
-            let names: Vec<_> = archive.names().map(|n| n.into_owned()).collect();
+            let names: Vec<_> = archive.names().map(std::borrow::Cow::into_owned).collect();
             assert_eq!(names, vec!["nuclide.json"]);
         }
 
@@ -453,7 +458,7 @@ mod tests {
             "luracs_test_lib_zip_roundtrip_{}",
             std::process::id()
         ));
-        drop(std::fs::remove_dir_all(&dir));
+        drop(fs::remove_dir_all(&dir));
         let src = dir.join("src_lib");
         let sub = src.join("sub");
         let dst = dir.join("dst_lib");
@@ -491,11 +496,9 @@ mod tests {
 
     #[test]
     fn unzip_library_handles_explicit_directory_entries_and_unix_mode() {
-        let dir = std::env::temp_dir().join(format!(
-            "luracs_test_lib_zip_dirs_{}",
-            std::process::id()
-        ));
-        drop(std::fs::remove_dir_all(&dir));
+        let dir =
+            std::env::temp_dir().join(format!("luracs_test_lib_zip_dirs_{}", std::process::id()));
+        drop(fs::remove_dir_all(&dir));
         fs::create_dir_all(&dir).unwrap();
         let zip_path = dir.join("with_dirs.zip");
         let dst = dir.join("out");

@@ -14,140 +14,37 @@ use thiserror::Error;
 use luracs_domain::{Spectrum, SpectrumData};
 
 use super::db_parser::{DbDataColumns, DbHeader, DbParseError, DbParser, DbSummary};
+use super::{f64_to_u64_saturating, i64_to_f64};
 
 #[derive(Debug, Clone)]
 enum Cell {
-    Str(String),
-    Int(i64),
-    Float(f64),
     Empty,
-}
-
-/// Namespace for spectrogram database conversion and XLSX export helpers.
-pub struct DbWriter;
-
-/// Errors returned while converting or exporting a spectrogram database.
-#[derive(Debug, Error)]
-pub enum DbWriterError {
-    /// Excel workbook construction or save error.
-    #[error("XLSX error: {0}")]
-    Xlsx(#[from] XlsxError),
-
-    /// Database query or decompression error from [`DbParser`].
-    #[error("database parse error: {0}")]
-    DbParse(#[from] DbParseError),
-}
-
-/// Convenience result alias for [`DbWriter`] operations.
-pub type DbWriterResult<T> = std::result::Result<T, DbWriterError>;
-
-struct Sheet {
-    headers: Vec<String>,
-    columns: Vec<Vec<Cell>>,
-}
-
-fn data_to_sheet(d: &DbDataColumns, include_spectra: bool) -> Sheet {
-    let mut s = Sheet::new();
-
-    s.push(
-        "timestamps",
-        d.timestamps.iter().map(|v| Cell::Float(*v)).collect(),
-    );
-    s.push(
-        "timestamps_datetime",
-        d.timestamps_datetime
-            .iter()
-            .map(|dt| Cell::Str(datetime::to_rfc3339(dt)))
-            .collect(),
-    );
-    s.push(
-        "temperatures",
-        d.temperatures
-            .iter()
-            .map(|v| Cell::Float(*v as f64))
-            .collect(),
-    );
-    s.push(
-        "avg_cps",
-        d.avg_cps.iter().map(|v| Cell::Float(*v as f64)).collect(),
-    );
-    s.push(
-        "avg_dr",
-        d.avg_dr.iter().map(|v| Cell::Float(*v as f64)).collect(),
-    );
-    s.push(
-        "longitude",
-        d.longitude.iter().map(|v| Cell::Float(*v)).collect(),
-    );
-    s.push(
-        "latitude",
-        d.latitude.iter().map(|v| Cell::Float(*v)).collect(),
-    );
-
-    if include_spectra {
-        let (n, ch) = (d.spectra.nrows(), d.spectra.ncols());
-        for c in 0..ch {
-            let col: Vec<Cell> = (0..n)
-                .map(|r| Cell::Int(d.spectra[[r, c]] as i64))
-                .collect();
-            s.push(format!("Ch{c}"), col);
-        }
-    }
-
-    s.push(
-        "meta",
-        d.meta.iter().map(|v| Cell::Str(v.to_string())).collect(),
-    );
-    s
-}
-
-fn header_to_sheet(h: &DbHeader) -> Sheet {
-    let mut s = Sheet::new();
-    s.scalar("created", Cell::Str(datetime::to_rfc3339(&h.created)));
-    s.scalar("device_id", Cell::Str(h.device_id.clone()));
-    s.scalar("channels", Cell::Int(h.channels as i64));
-    s.scalar("concat", Cell::Int(h.concat));
-    s.scalar("save_interval", Cell::Float(h.save_interval));
-    s.push(
-        "calibration",
-        h.calibration.iter().map(|c| Cell::Float(*c)).collect(),
-    );
-    s.scalar("meta", Cell::Str(h.meta.clone()));
-    s
-}
-
-fn summary_to_sheet(sum: &DbSummary) -> Sheet {
-    let mut s = Sheet::new();
-    s.scalar("total_duration", Cell::Float(sum.total_duration));
-    s.scalar("total_dose", Cell::Float(sum.total_dose));
-    s.scalar(
-        "last_update",
-        Cell::Str(datetime::to_rfc3339(&sum.last_update)),
-    );
-    s.push(
-        "total_spectrum",
-        sum.total_spectrum.iter().map(|v| Cell::Float(*v)).collect(),
-    );
-    s
+    Float(f64),
+    Int(i64),
+    Str(String),
 }
 
 impl Cell {
-    fn write(&self, ws: &mut Worksheet, row: u32, col: u16) -> std::result::Result<(), XlsxError> {
+    fn write(&self, ws: &mut Worksheet, row: u32, col: u16) -> Result<(), XlsxError> {
         match self {
-            Self::Str(s) => {
-                ws.write_string(row, col, s)?;
+            Self::Str(text) => {
+                ws.write_string(row, col, text)?;
             }
-            Self::Int(i) => {
-                ws.write_number(row, col, *i as f64)?;
+            Self::Int(val) => {
+                ws.write_number(row, col, i64_to_f64(*val))?;
             }
-            Self::Float(f) => {
-                ws.write_number(row, col, *f)?;
+            Self::Float(val) => {
+                ws.write_number(row, col, *val)?;
             }
             Self::Empty => {}
         }
         Ok(())
     }
 }
+
+/// Namespace for spectrogram database conversion and XLSX export helpers.
+#[derive(Debug, Clone, Copy)]
+pub struct DbWriter;
 
 impl DbWriter {
     /// Builds a [`Spectrum`] from the database summary or a time-bounded spectrogram slice.
@@ -166,18 +63,18 @@ impl DbWriter {
     /// Panics if [`DbDataColumns`] violates its parallel-length invariant (i.e.
     /// `timestamps_datetime` is non-empty while `timestamps` is empty), which
     /// cannot occur for data returned by [`DbParser`].
-    pub fn build_spectrum_from_db(
+    pub fn build_spectrum_from_db<P: AsRef<Path>>(
         parser: &DbParser,
-        new_name: impl AsRef<Path>,
+        new_name: P,
         start_time: Option<ZonedDateTime>,
         stop_time: Option<ZonedDateTime>,
     ) -> DbWriterResult<Spectrum> {
         let new_path = new_name.as_ref();
         let stem = new_path
             .file_stem()
-            .and_then(|s| s.to_str())
+            .and_then(|file_stem| file_stem.to_str())
             .unwrap_or("spectrum")
-            .to_string();
+            .to_owned();
 
         let header = parser.get_header()?;
         let summary = parser.get_summary()?;
@@ -196,21 +93,33 @@ impl DbWriter {
             } else {
                 let data = parser.get_spectrogram_by_date(start_time, stop_time)?;
 
-                let y_axis: Array1<f64> = data
-                    .spectra
-                    .map_axis(Axis(0), |col| col.iter().map(|&v| v as f64).sum::<f64>());
+                let y_axis: Array1<f64> = data.spectra.map_axis(Axis(0), |col| {
+                    col.iter().map(|&val| f64::from(val)).sum::<f64>()
+                });
 
-                if !data.timestamps_datetime.is_empty() {
-                    let sd = data.timestamps_datetime.first().unwrap().clone();
-                    let ed = data.timestamps_datetime.last().unwrap().clone();
-                    let lt = *data.timestamps.last().unwrap() - *data.timestamps.first().unwrap();
-                    (y_axis, lt, sd, ed)
+                if let (Some(first_dt), Some(last_dt), Some(&first_ts), Some(&last_ts)) = (
+                    data.timestamps_datetime.first(),
+                    data.timestamps_datetime.last(),
+                    data.timestamps.first(),
+                    data.timestamps.last(),
+                ) {
+                    (
+                        y_axis,
+                        last_ts - first_ts,
+                        first_dt.clone(),
+                        last_dt.clone(),
+                    )
                 } else {
-                    (y_axis, 0.0, header.created.clone(), header.created.clone())
+                    (
+                        y_axis,
+                        0.0_f64,
+                        header.created.clone(),
+                        header.created.clone(),
+                    )
                 }
             };
 
-        let total_counts: u64 = y_axis.sum().max(0.0) as u64;
+        let total_counts = f64_to_u64_saturating(y_axis.sum().max(0.0_f64));
 
         let spectrum_data = SpectrumData {
             y_axis,
@@ -231,9 +140,9 @@ impl DbWriter {
         // channels were binned into fewer logical channels (`E(c) = sum a_i (concat * c)^i`).
         let mut calibration = header.calibration.clone();
         if header.concat != 1 {
-            let c = header.concat as f64;
-            for (i, coeff) in calibration.iter_mut().enumerate() {
-                *coeff *= c.powi(i as i32);
+            let concat_f = i64_to_f64(header.concat);
+            for (deg, coeff) in calibration.iter_mut().enumerate() {
+                *coeff *= concat_f.powi(i32::try_from(deg).unwrap_or(i32::MAX));
             }
         }
         if !calibration.is_empty() {
@@ -254,9 +163,9 @@ impl DbWriter {
     /// Returns [`DbWriterError::DbParse`] if querying `parser` fails, or
     /// [`DbWriterError::Xlsx`] if worksheet serialization or saving to
     /// `new_name` fails.
-    pub fn export_full_xlsx(
+    pub fn export_full_xlsx<P: AsRef<Path>>(
         parser: &DbParser,
-        new_name: impl AsRef<Path>,
+        new_name: P,
         include_spectrogram_data: bool,
     ) -> DbWriterResult<()> {
         let mut workbook = Workbook::new();
@@ -293,6 +202,26 @@ impl DbWriter {
     }
 }
 
+/// Errors returned while converting or exporting a spectrogram database.
+#[derive(Debug, Error)]
+pub enum DbWriterError {
+    /// Database query or decompression error from [`DbParser`].
+    #[error("database parse error: {0}")]
+    DbParse(#[from] DbParseError),
+
+    /// Excel workbook construction or save error.
+    #[error("XLSX error: {0}")]
+    Xlsx(#[from] XlsxError),
+}
+
+/// Convenience result alias for [`DbWriter`] operations.
+pub type DbWriterResult<T> = Result<T, DbWriterError>;
+
+struct Sheet {
+    columns: Vec<Vec<Cell>>,
+    headers: Vec<String>,
+}
+
 impl Sheet {
     const fn new() -> Self {
         Self {
@@ -310,19 +239,136 @@ impl Sheet {
         self.push(header, vec![cell]);
     }
 
-    fn write(self, ws: &mut Worksheet) -> std::result::Result<(), XlsxError> {
-        for (col, h) in self.headers.iter().enumerate() {
-            ws.write_string(0, col as u16, h)?;
+    fn write(self, ws: &mut Worksheet) -> Result<(), XlsxError> {
+        for (col_idx, header) in self.headers.iter().enumerate() {
+            let col_u16 = u16::try_from(col_idx).unwrap_or(u16::MAX);
+            ws.write_string(0, col_u16, header)?;
         }
         let n_rows = self.columns.iter().map(Vec::len).max().unwrap_or(0);
-        for r in 0..n_rows {
-            for (c, col) in self.columns.iter().enumerate() {
-                let cell = col.get(r).unwrap_or(&Cell::Empty);
-                cell.write(ws, (r + 1) as u32, c as u16)?;
+        for row_idx in 0..n_rows {
+            let row_u32 = u32::try_from(row_idx.saturating_add(1)).unwrap_or(u32::MAX);
+            for (col_idx, col) in self.columns.iter().enumerate() {
+                let col_u16 = u16::try_from(col_idx).unwrap_or(u16::MAX);
+                let cell = col.get(row_idx).unwrap_or(&Cell::Empty);
+                cell.write(ws, row_u32, col_u16)?;
             }
         }
         Ok(())
     }
+}
+
+fn data_to_sheet(cols: &DbDataColumns, include_spectra: bool) -> Sheet {
+    let mut sheet = Sheet::new();
+
+    sheet.push(
+        "timestamps",
+        cols.timestamps
+            .iter()
+            .map(|val| Cell::Float(*val))
+            .collect(),
+    );
+    sheet.push(
+        "timestamps_datetime",
+        cols.timestamps_datetime
+            .iter()
+            .map(|dt| Cell::Str(datetime::to_rfc3339(dt)))
+            .collect(),
+    );
+    sheet.push(
+        "temperatures",
+        cols.temperatures
+            .iter()
+            .map(|val| Cell::Float(f64::from(*val)))
+            .collect(),
+    );
+    sheet.push(
+        "avg_cps",
+        cols.avg_cps
+            .iter()
+            .map(|val| Cell::Float(f64::from(*val)))
+            .collect(),
+    );
+    sheet.push(
+        "avg_dr",
+        cols.avg_dr
+            .iter()
+            .map(|val| Cell::Float(f64::from(*val)))
+            .collect(),
+    );
+    sheet.push(
+        "longitude",
+        cols.longitude.iter().map(|val| Cell::Float(*val)).collect(),
+    );
+    sheet.push(
+        "latitude",
+        cols.latitude.iter().map(|val| Cell::Float(*val)).collect(),
+    );
+
+    if include_spectra {
+        let (nrows, ncols) = (cols.spectra.nrows(), cols.spectra.ncols());
+        for col_idx in 0..ncols {
+            let col: Vec<Cell> = (0..nrows)
+                .map(|row_idx| {
+                    let count = cols
+                        .spectra
+                        .get((row_idx, col_idx))
+                        .copied()
+                        .unwrap_or_default();
+                    Cell::Int(i64::from(count))
+                })
+                .collect();
+            sheet.push(format!("Ch{col_idx}"), col);
+        }
+    }
+
+    sheet.push(
+        "meta",
+        cols.meta
+            .iter()
+            .map(|val| Cell::Str(val.to_string()))
+            .collect(),
+    );
+    sheet
+}
+
+fn header_to_sheet(header: &DbHeader) -> Sheet {
+    let mut sheet = Sheet::new();
+    sheet.scalar("created", Cell::Str(datetime::to_rfc3339(&header.created)));
+    sheet.scalar("device_id", Cell::Str(header.device_id.clone()));
+    sheet.scalar(
+        "channels",
+        Cell::Int(i64::try_from(header.channels).unwrap_or(i64::MAX)),
+    );
+    sheet.scalar("concat", Cell::Int(header.concat));
+    sheet.scalar("save_interval", Cell::Float(header.save_interval));
+    sheet.push(
+        "calibration",
+        header
+            .calibration
+            .iter()
+            .map(|coeff| Cell::Float(*coeff))
+            .collect(),
+    );
+    sheet.scalar("meta", Cell::Str(header.meta.clone()));
+    sheet
+}
+
+fn summary_to_sheet(sum: &DbSummary) -> Sheet {
+    let mut sheet = Sheet::new();
+    sheet.scalar("total_duration", Cell::Float(sum.total_duration));
+    sheet.scalar("total_dose", Cell::Float(sum.total_dose));
+    sheet.scalar(
+        "last_update",
+        Cell::Str(datetime::to_rfc3339(&sum.last_update)),
+    );
+    sheet.push(
+        "total_spectrum",
+        sum.total_spectrum
+            .iter()
+            .map(|val| Cell::Float(*val))
+            .collect(),
+    );
+    sheet
 }
 
 #[cfg(test)]
@@ -330,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_db_writer_export_xlsx_and_build_spectrum() {
+    fn db_writer_export_xlsx_and_build_spectrum() {
         let dir = std::env::temp_dir().join("luracs_test_db_conv");
         std::fs::create_dir_all(&dir).unwrap();
         let xlsx_path = dir.join("db_export.xlsx");

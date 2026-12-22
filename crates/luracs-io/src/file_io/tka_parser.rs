@@ -8,12 +8,24 @@ use std::path::Path;
 use ndarray::Array1;
 use thiserror::Error;
 
+use super::u64_to_f64;
 use crate::file_io::{ParsedData, SpectrumParser};
 use luracs_domain::{Spectrum, SpectrumData};
 
 /// Errors returned while reading or parsing a Canberra `.TKA` file.
 #[derive(Debug, Error)]
 pub enum TkaParseError {
+    /// Numeric value on a header or channel line failed to parse.
+    #[error("invalid number on line {line} of {file}: {value:?}")]
+    InvalidNumber {
+        /// Source file name for diagnostics.
+        file: String,
+        /// 1-based line number where parsing failed.
+        line: usize,
+        /// Raw line text that failed to parse.
+        value: String,
+    },
+
     /// Filesystem I/O error while reading the `.TKA` file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
@@ -26,26 +38,17 @@ pub enum TkaParseError {
         /// Description of the missing header field.
         what: &'static str,
     },
-
-    /// Numeric value on a header or channel line failed to parse.
-    #[error("invalid number on line {line} of {file}: {value:?}")]
-    InvalidNumber {
-        /// Source file name for diagnostics.
-        file: String,
-        /// 1-based line number where parsing failed.
-        line: usize,
-        /// Raw line text that failed to parse.
-        value: String,
-    },
 }
 
 /// Parser for Canberra `.TKA` ASCII spectrum files.
+#[derive(Debug)]
 pub struct TkaParser {
     spectrum: Spectrum,
 }
 
 impl TkaParser {
     /// Consumes the parser and returns the parsed payload as [`ParsedData`].
+    #[must_use]
     pub fn into_data(self) -> ParsedData {
         let spec = self.spectrum;
         ParsedData {
@@ -69,13 +72,13 @@ impl TkaParser {
     ///
     /// Returns [`TkaParseError::Io`] if the file cannot be read, or a parse
     /// error if the header or any channel count line is missing or non-numeric.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, TkaParseError> {
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, TkaParseError> {
         let path = path.as_ref();
         let name = path
             .file_name()
-            .and_then(|s| s.to_str())
+            .and_then(|stem| stem.to_str())
             .unwrap_or("unknown")
-            .to_string();
+            .to_owned();
         let bytes = std::fs::read(path)?;
         let content = String::from_utf8_lossy(&bytes);
         let parsed = Self::parse(&content, name)?;
@@ -116,44 +119,47 @@ impl TkaParser {
             file: name.clone(),
             what: "live time (line 1)",
         })?;
-        let live_time: f64 = live_raw
-            .trim()
-            .parse()
-            .map_err(|_| TkaParseError::InvalidNumber {
-                file: name.clone(),
-                line: 1,
-                value: live_raw.to_string(),
-            })?;
+        let live_time: f64 =
+            live_raw
+                .trim()
+                .parse()
+                .map_err(|_parse_err| TkaParseError::InvalidNumber {
+                    file: name.clone(),
+                    line: 1,
+                    value: live_raw.to_owned(),
+                })?;
 
         let real_raw = lines.next().ok_or_else(|| TkaParseError::MissingLine {
             file: name.clone(),
             what: "real time (line 2)",
         })?;
-        let real_time: f64 = real_raw
-            .trim()
-            .parse()
-            .map_err(|_| TkaParseError::InvalidNumber {
-                file: name.clone(),
-                line: 2,
-                value: real_raw.to_string(),
-            })?;
+        let real_time: f64 =
+            real_raw
+                .trim()
+                .parse()
+                .map_err(|_parse_err| TkaParseError::InvalidNumber {
+                    file: name.clone(),
+                    line: 2,
+                    value: real_raw.to_owned(),
+                })?;
 
         let mut data: Vec<u64> = Vec::new();
         for (idx, line) in lines.enumerate() {
-            let v: u64 = line
-                .trim()
-                .parse()
-                .map_err(|_| TkaParseError::InvalidNumber {
-                    file: name.clone(),
-                    line: idx + 3,
-                    value: line.to_string(),
-                })?;
-            data.push(v);
+            let count: u64 =
+                line.trim()
+                    .parse()
+                    .map_err(|_parse_err| TkaParseError::InvalidNumber {
+                        file: name.clone(),
+                        line: idx.saturating_add(3),
+                        value: line.to_owned(),
+                    })?;
+            data.push(count);
         }
 
         let channels = data.len();
         let total_counts: u64 = data.iter().sum();
-        let y_axis: Array1<f64> = Array1::from_vec(data.iter().map(|&v| v as f64).collect());
+        let y_axis: Array1<f64> =
+            Array1::from_vec(data.iter().map(|&count| u64_to_f64(count)).collect());
 
         let foreground = SpectrumData {
             y_axis,
@@ -188,6 +194,43 @@ impl SpectrumParser for TkaParser {
 mod tests {
     use super::*;
 
+    mod prop_tests {
+        use std::fmt::Write as _;
+
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_tka_round_trip(
+                counts in prop::collection::vec(0_u64..1_000_000_u64, 0..128),
+                live_s in 0_u32..100_000_u32,
+                real_s in 0_u32..100_000_u32,
+            ) {
+                let mut text = format!("{live_s}\n{real_s}\n");
+                for &count in &counts {
+                    writeln!(text, "{count}").expect("write count line");
+                }
+                let parsed = TkaParser::parse(&text, "prop.tka".into()).unwrap();
+                let spec = parsed.get_spectrum().unwrap();
+                let fg = spec.foreground.unwrap();
+                prop_assert_eq!(spec.channels, counts.len());
+                prop_assert_eq!(fg.total_counts, counts.iter().sum::<u64>());
+                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1.0e-9_f64);
+                prop_assert!((fg.real_time.unwrap() - f64::from(real_s)).abs() < 1.0e-9_f64);
+                for (idx, &count) in counts.iter().enumerate() {
+                    let actual = fg.y_axis.get(idx).copied().expect("channel exists");
+                    prop_assert!((actual - u64_to_f64(count)).abs() < 1.0e-9_f64);
+                }
+            }
+
+            #[test]
+            fn prop_tka_parse_never_panics(content in ".*") {
+                drop(TkaParser::parse(&content, "fuzz.tka".into()));
+            }
+        }
+    }
+
     #[test]
     fn tka_open_parses_live_real_time_and_channel_counts() {
         let dir = std::env::temp_dir().join(format!("luracs_test_tka_open_{}", std::process::id()));
@@ -202,8 +245,8 @@ mod tests {
 
         assert_eq!(spec.channels, 3);
         assert_eq!(fg.total_counts, 45);
-        assert!((fg.live_time - 10.0).abs() < 1e-12);
-        assert_eq!(fg.real_time, Some(12.0));
+        assert!((fg.live_time - 10.0_f64).abs() < 1.0e-12_f64);
+        assert_eq!(fg.real_time, Some(12.0_f64));
         assert_eq!(parser.into_data().name, "sample.tka");
 
         drop(std::fs::remove_dir_all(&dir));
@@ -240,40 +283,6 @@ mod tests {
                 matches!(err, TkaParseError::InvalidNumber { line, .. } if line == expected_line),
                 "case {case}: unexpected error {err:?}"
             );
-        }
-    }
-
-    mod prop_tests {
-        use super::*;
-        use proptest::prelude::*;
-
-        proptest! {
-            #[test]
-            fn prop_tka_round_trip(
-                counts in prop::collection::vec(0_u64..1_000_000_u64, 0..128),
-                live_s in 0_u32..100_000_u32,
-                real_s in 0_u32..100_000_u32,
-            ) {
-                let mut text = format!("{live_s}\n{real_s}\n");
-                for &c in &counts {
-                    text.push_str(&format!("{c}\n"));
-                }
-                let parsed = TkaParser::parse(&text, "prop.tka".into()).unwrap();
-                let spec = parsed.get_spectrum().unwrap();
-                let fg = spec.foreground.unwrap();
-                prop_assert_eq!(spec.channels, counts.len());
-                prop_assert_eq!(fg.total_counts, counts.iter().sum::<u64>());
-                prop_assert!((fg.live_time - f64::from(live_s)).abs() < 1e-9);
-                prop_assert!((fg.real_time.unwrap() - f64::from(real_s)).abs() < 1e-9);
-                for (i, &c) in counts.iter().enumerate() {
-                    prop_assert_eq!(fg.y_axis[i] as u64, c);
-                }
-            }
-
-            #[test]
-            fn prop_tka_parse_never_panics(content in ".*") {
-                drop(TkaParser::parse(&content, "fuzz.tka".into()));
-            }
         }
     }
 }

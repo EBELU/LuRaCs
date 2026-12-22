@@ -62,6 +62,30 @@ mod tests {
 
     struct TempDirGuard(PathBuf);
 
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+            let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "luracs_io_atomic_test_{label}_{}_{}",
+                std::process::id(),
+                id
+            ));
+            drop(fs::remove_dir_all(&dir));
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(&self.0));
+        }
+    }
+
     #[test]
     fn atomic_write_cleans_up_temp_file_when_rename_fails() {
         let root = TempDirGuard::new("err");
@@ -80,7 +104,7 @@ mod tests {
         let leftover: Vec<_> = fs::read_dir(root.path())
             .expect("read_dir")
             .filter_map(Result::ok)
-            .filter(|e| e.file_name() != "existing_dir")
+            .filter(|entry| entry.file_name() != "existing_dir")
             .collect();
         assert!(
             leftover.is_empty(),
@@ -107,8 +131,9 @@ mod tests {
         let parent = target.parent().expect("parent dir");
         let entries: Vec<_> = fs::read_dir(parent)
             .expect("read_dir")
-            .map(|e| {
-                e.expect("dir entry")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
                     .file_name()
                     .to_string_lossy()
                     .into_owned()
@@ -121,29 +146,5 @@ mod tests {
     fn atomic_write_rejects_empty_path() {
         let err = atomic_write(Path::new(""), b"data").expect_err("empty path must be rejected");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
-    }
-
-    impl TempDirGuard {
-        fn new(label: &str) -> Self {
-            static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-            let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "luracs_io_atomic_test_{label}_{}_{}",
-                std::process::id(),
-                id
-            ));
-            drop(fs::remove_dir_all(&dir));
-            Self(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
-        }
     }
 }
