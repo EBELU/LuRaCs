@@ -27,26 +27,9 @@ use luracs_egui_kit::GuiActionQueue;
 /// against older in-flight `SettingsSnapshot` updates before deferring to hardware readback.
 const PENDING_WRITE_TTL: Duration = Duration::from_millis(2000);
 
-#[derive(Debug, Clone)]
-struct PendingWrite {
-    sent_at: Instant,
-    expected: SettingValue,
-    target_version: u64,
-}
-
 /// Per-connected-device draft state for hardware settings.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceSettingsDraft {
-    /// Draft setting values keyed by [`SettingDescriptor::id`].
-    pub values: HashMap<String, SettingValue>,
-    /// Monotonically increasing hardware snapshot version last merged into `values`.
-    pub last_synced_version: u64,
-    /// Whether an initial `RefreshSettings` command has already been dispatched.
-    pub requested_initial_refresh: bool,
-    /// Local status note displayed until superseded by hardware command feedback.
-    pub local_note: Option<String>,
-    /// Armed destructive action ID awaiting a second confirmation click (e.g. `"power_off"`).
-    pub pending_confirm_action: Option<String>,
     /// Last authoritative hardware/schema values keyed by [`SettingDescriptor::id`],
     /// used to roll back rejected writes even when omitted from partial snapshots.
     confirmed_values: HashMap<String, SettingValue>,
@@ -54,21 +37,430 @@ pub struct DeviceSettingsDraft {
     in_flight_snapshots: u64,
     /// Monotonic `setting_feedback_version` last processed by [`render_detector_settings_pane`].
     last_handled_feedback_version: u64,
+    /// Monotonically increasing hardware snapshot version last merged into `values`.
+    pub last_synced_version: u64,
+    /// Local status note displayed until superseded by hardware command feedback.
+    pub local_note: Option<String>,
+    /// Armed destructive action ID awaiting a second confirmation click (e.g. `"power_off"`).
+    pub pending_confirm_action: Option<String>,
     /// Optimistic writes currently in flight, preventing older queued snapshots from
     /// momentarily reverting controls when the user toggles multiple options quickly.
     pending_writes: HashMap<String, PendingWrite>,
+    /// Whether an initial `RefreshSettings` command has already been dispatched.
+    pub requested_initial_refresh: bool,
+    /// Draft setting values keyed by [`SettingDescriptor::id`].
+    pub values: HashMap<String, SettingValue>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingWrite {
+    expected: SettingValue,
+    sent_at: Instant,
+    target_version: u64,
+}
+
+#[derive(Default)]
+struct SettingRowOutcome {
+    note: Option<String>,
+    pending_write: Option<SettingValue>,
+}
+
+impl DeviceSettingsDraft {
+    /// Clears all in-flight optimistic write shields (for example, on explicit `"Refresh"`).
+    pub fn clear_all_pending_writes(&mut self) {
+        self.pending_writes.clear();
+    }
+
+    /// Releases the optimistic write shield for a single setting and rolls `self.values`
+    /// back to the last confirmed hardware/default value (for example, on `Err` feedback).
+    pub fn clear_pending_write(&mut self, id: &str) {
+        if self.pending_writes.remove(id).is_some() {
+            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(1);
+        }
+        if let Some(confirmed) = self.confirmed_values.get(id) {
+            self.values.insert(id.to_owned(), confirmed.clone());
+        }
+    }
+
+    /// Records that a `RefreshSettings` snapshot has been requested ahead of `last_synced_version`.
+    pub const fn note_refresh_dispatched(&mut self) {
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
+    }
+
+    /// Records an optimistic in-flight [`SettingValue`] write so older queued hardware snapshots
+    /// do not momentarily revert the UI control before the write completes.
+    pub fn record_pending_write(&mut self, id: &str, value: SettingValue) {
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
+        let target_version = self
+            .last_synced_version
+            .saturating_add(self.in_flight_snapshots);
+        self.pending_writes.insert(
+            id.to_owned(),
+            PendingWrite {
+                expected: value,
+                sent_at: Instant::now(),
+                target_version,
+            },
+        );
+    }
+
+    /// Ensures every descriptor in `dev.settings_schema` has an entry in
+    /// `self.values`, merging hardware readback only when a newer snapshot arrives.
+    pub fn sync_with(
+        &mut self,
+        dev: &DeviceInfo,
+        hw_snapshot: Option<(u64, &HashMap<String, SettingValue>)>,
+        live_voltage: Option<f64>,
+    ) {
+        for desc in &dev.settings_schema {
+            self.values
+                .entry(desc.id.to_owned())
+                .or_insert_with(|| desc.default_value.clone());
+            self.confirmed_values
+                .entry(desc.id.to_owned())
+                .or_insert_with(|| desc.default_value.clone());
+        }
+        let mut expired_keys = Vec::new();
+        self.pending_writes.retain(|key, pending| {
+            let alive = pending.sent_at.elapsed() < PENDING_WRITE_TTL;
+            if !alive {
+                expired_keys.push(key.clone());
+            }
+            alive
+        });
+        for expired in expired_keys {
+            if let Some(confirmed) = self.confirmed_values.get(&expired) {
+                self.values.insert(expired, confirmed.clone());
+            }
+        }
+        // INVARIANT: `last_synced_version` increases monotonically so only fresh
+        // hardware readback snapshots overwrite `values`, preserving in-progress
+        // user edits across frames between refreshes.
+        if let Some((version, hw)) = hw_snapshot
+            && version > self.last_synced_version
+            && !hw.is_empty()
+        {
+            let delta = version.saturating_sub(self.last_synced_version);
+            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(delta);
+            let mut hw_keys: Vec<&String> = hw.keys().collect();
+            hw_keys.sort();
+            for key in hw_keys {
+                let Some(val) = hw.get(key) else {
+                    continue;
+                };
+                self.confirmed_values.insert(key.clone(), val.clone());
+                if let Some(pending) = self.pending_writes.get(key) {
+                    if setting_values_approx_eq(val, &pending.expected)
+                        || version >= pending.target_version
+                    {
+                        self.pending_writes.remove(key);
+                        self.values.insert(key.clone(), val.clone());
+                    }
+                } else {
+                    self.values.insert(key.clone(), val.clone());
+                }
+            }
+            self.last_synced_version = version;
+        } else if self.last_synced_version == 0
+            && let Some(volts) = live_voltage.filter(|val| val.is_finite() && *val >= 0.0_f64)
+        {
+            if let Some(SettingValue::Float(cur)) = self.values.get_mut("hv_volts")
+                && *cur == 0.0_f64
+                && volts > 0.0_f64
+            {
+                *cur = volts;
+            }
+            if let Some(SettingValue::Bool(enabled)) = self.values.get_mut("hv_enabled")
+                && !*enabled
+                && volts > 1.0_f64
+            {
+                *enabled = true;
+            }
+        }
+    }
 }
 
 fn device_kind_label(kind: &DeviceKind) -> String {
     match kind {
-        DeviceKind::DigiBase => "ORTEC digiBASE".to_string(),
-        DeviceKind::DigiDart => "ORTEC digiDART".to_string(),
-        DeviceKind::Radiacode => "RadiaCode".to_string(),
-        DeviceKind::Raysid => "RaySID".to_string(),
-        DeviceKind::DetectiveX => "ORTEC Detective-X".to_string(),
-        DeviceKind::Identifinder400 => "FLIR identiFINDER R400".to_string(),
-        DeviceKind::Mock => "Mock Detector".to_string(),
+        DeviceKind::DigiBase => "ORTEC digiBASE".to_owned(),
+        DeviceKind::DigiDart => "ORTEC digiDART".to_owned(),
+        DeviceKind::Radiacode => "RadiaCode".to_owned(),
+        DeviceKind::Raysid => "RaySID".to_owned(),
+        DeviceKind::DetectiveX => "ORTEC Detective-X".to_owned(),
+        DeviceKind::Identifinder400 => "FLIR identiFINDER R400".to_owned(),
+        DeviceKind::Mock => "Mock Detector".to_owned(),
         DeviceKind::Custom(name) => format!("Custom ({name})"),
+    }
+}
+
+fn push_set_setting(
+    device_name: &str,
+    desc: &SettingDescriptor,
+    sent_val: SettingValue,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    draft.record_pending_write(desc.id, sent_val.clone());
+    gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+        name: device_name.to_owned(),
+        command: DeviceCommand::SetSetting {
+            id: desc.id.to_owned(),
+            value: sent_val,
+        },
+    });
+}
+
+fn render_acquisition_buttons(
+    ui: &mut egui::Ui,
+    dev_name: &str,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    ui.horizontal(|ui| {
+        if Button::new("Start Acquisition")
+            .variant(Variant::PRIMARY)
+            .show(ui)
+            .clicked()
+        {
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: dev_name.to_owned(),
+                command: DeviceCommand::StartAcquisition,
+            });
+            draft.local_note = Some("Sent Start Acquisition.".to_owned());
+        }
+        if Button::new("Stop Acquisition")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: dev_name.to_owned(),
+                command: DeviceCommand::StopAcquisition,
+            });
+            draft.local_note = Some("Sent Stop Acquisition.".to_owned());
+        }
+        if Button::new("Reset Spectrum")
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: dev_name.to_owned(),
+                command: DeviceCommand::ResetSpectrum,
+            });
+            draft.local_note = Some("Sent Reset Spectrum.".to_owned());
+        }
+    });
+}
+
+fn render_action_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    ui.label(format!("{}:", desc.label));
+    let is_destructive = matches!(desc.id, "power_off" | "factory_reset_settings");
+    if is_destructive {
+        render_destructive_action_controls(ui, device_name, desc, draft, gui_actions);
+    } else {
+        if Button::new("Trigger")
+            .id_salt(("det_setting_action", device_name, desc.id))
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
+            draft.pending_confirm_action = None;
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: device_name.to_owned(),
+                command: DeviceCommand::SetSetting {
+                    id: desc.id.to_owned(),
+                    value: SettingValue::Action,
+                },
+            });
+            draft.local_note = Some(format!("Triggered {}.", desc.label));
+        }
+        ui.label("");
+    }
+    ui.end_row();
+}
+
+fn render_bool_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    flag: &mut bool,
+    out: &mut SettingRowOutcome,
+) {
+    ui.label(format!("{}:", desc.label));
+    let text = if *flag { "Enabled" } else { "Disabled" };
+    let toggled = Checkbox::new(Bind::bound(flag))
+        .id_salt(("det_setting_bool", device_name, desc.id))
+        .label(text)
+        .show(ui)
+        .value()
+        .is_some();
+    let should_send = if desc.live_apply {
+        ui.label("");
+        toggled
+    } else {
+        Button::new("Set")
+            .id_salt(("det_setting_set", device_name, desc.id))
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+    };
+    if should_send {
+        let next = *flag;
+        out.pending_write = Some(SettingValue::Bool(next));
+        out.note = Some(format!(
+            "Sent {} = {}.",
+            desc.label,
+            if next { "On" } else { "Off" }
+        ));
+    }
+    ui.end_row();
+}
+
+fn render_cal_poly_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    degree: usize,
+    coeffs: &mut Vec<f64>,
+    out: &mut SettingRowOutcome,
+) {
+    let needed = degree.saturating_add(1);
+    if coeffs.len() < needed {
+        coeffs.resize(needed, 0.0_f64);
+    }
+    ui.label(format!("{}:", desc.label));
+    ui.vertical(|ui| {
+        let em_scale = ui_em_scale(ui);
+        // NOTE: `SettingValue::CalibrationPoly` stores coefficients in canonical
+        // descending degree order `[a_degree, ..., a_1, a_0]`, while the UI displays
+        // `a0:` .. `a{degree}:` in ascending power order.
+        for power in 0..needed {
+            let coeff_idx = degree.saturating_sub(power);
+            if let Some(coeff) = coeffs.get_mut(coeff_idx) {
+                ui.horizontal(|ui| {
+                    ui.label(format!("a{power}:"));
+                    luracs_egui_kit::widgets::NumberField::new(coeff)
+                        .id_salt(("det_setting_cal_poly", device_name, desc.id, power))
+                        .speed(0.01_f64)
+                        .decimals(6)
+                        .width(120.0_f32 * em_scale)
+                        .show(ui);
+                });
+            }
+        }
+    });
+    if Button::new("Write")
+        .id_salt(("det_setting_write", device_name, desc.id))
+        .variant(Variant::PRIMARY)
+        .show(ui)
+        .clicked()
+    {
+        let vec: Vec<f64> = coeffs.iter().take(needed).copied().collect();
+        out.pending_write = Some(SettingValue::CalibrationPoly(vec));
+        out.note = Some("Sent energy calibration coefficients.".to_owned());
+    }
+    ui.end_row();
+}
+
+fn render_choice_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    options: &[String],
+    selected: &mut String,
+    out: &mut SettingRowOutcome,
+) {
+    ui.label(format!("{}:", desc.label));
+    let select_resp = luracs_egui_kit::widgets::CraftSelect::pairs(
+        ("det_setting_choice", device_name, desc.id),
+        selected,
+        options.iter().map(|opt| (opt.clone(), opt.as_str())),
+    )
+    .a11y_label(desc.label)
+    .show(ui);
+    let should_send = if desc.live_apply {
+        ui.label("");
+        select_resp.changed()
+    } else {
+        Button::new("Set")
+            .id_salt(("det_setting_set", device_name, desc.id))
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+    };
+    if should_send {
+        let chosen = selected.clone();
+        out.pending_write = Some(SettingValue::Choice(chosen.clone()));
+        out.note = Some(format!("Sent {} = {chosen}.", desc.label));
+    }
+    ui.end_row();
+}
+
+fn render_destructive_action_controls(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    let is_confirming = draft.pending_confirm_action.as_deref() == Some(desc.id);
+    let confirm_label = if desc.id == "power_off" {
+        "Confirm Power Off"
+    } else {
+        "Confirm Factory Reset"
+    };
+    let arm_label = if desc.id == "power_off" {
+        "Power Off"
+    } else {
+        "Factory Reset"
+    };
+    if is_confirming {
+        if Button::new(confirm_label)
+            .id_salt(("det_setting_action_confirm", device_name, desc.id))
+            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .show(ui)
+            .clicked()
+        {
+            draft.pending_confirm_action = None;
+            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                name: device_name.to_owned(),
+                command: DeviceCommand::SetSetting {
+                    id: desc.id.to_owned(),
+                    value: SettingValue::Action,
+                },
+            });
+            draft.local_note = Some(format!("Sent {}.", desc.label));
+        }
+        if Button::new("Cancel")
+            .id_salt(("det_setting_action_cancel", device_name, desc.id))
+            .variant(Variant::SECONDARY)
+            .show(ui)
+            .clicked()
+        {
+            draft.pending_confirm_action = None;
+            draft.local_note = None;
+        }
+    } else {
+        if Button::new(arm_label)
+            .id_salt(("det_setting_action", device_name, desc.id))
+            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .show(ui)
+            .clicked()
+        {
+            draft.pending_confirm_action = Some(desc.id.to_owned());
+            draft.local_note = Some(format!(
+                "Click '{confirm_label}' to confirm {}.",
+                desc.label
+            ));
+        }
+        ui.label("");
     }
 }
 
@@ -83,14 +475,318 @@ pub fn render_detector_settings_pane(
     let status = run_manager.device_status(&dev.name);
     let state = run_manager
         .device_state(&dev.name)
-        .or_else(|| status.as_ref().and_then(|s| s.device_state))
+        .or_else(|| status.as_ref().and_then(|st| st.device_state))
         .unwrap_or(DeviceState::Connected);
-    let live_voltage = status.as_ref().and_then(|s| {
-        s.desired_voltage
+    let hw_feedback = sync_hardware_state(dev, draft, run_manager, gui_actions, status.as_ref());
+
+    render_device_header(ui, dev, draft, gui_actions);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(format!(
+            "{}  |  Model: {}  |  {} ch  |  {:?}",
+            device_kind_label(&dev.kind),
+            dev.model,
+            dev.channels,
+            dev.connection_type
+        ));
+    });
+
+    ui.add_space(4.0_f32);
+    render_device_status_row(ui, state, status.as_ref());
+
+    ui.add_space(6.0_f32);
+    render_acquisition_buttons(ui, &dev.name, draft, gui_actions);
+
+    ui.add_space(4.0_f32);
+    craft_ui_widgets::display::Divider::horizontal().show(ui);
+    ui.add_space(4.0_f32);
+
+    render_settings_schema_groups(ui, dev, draft, gui_actions);
+    render_feedback_footer(ui, hw_feedback.as_ref(), draft.local_note.as_deref());
+}
+
+fn render_device_header(
+    ui: &mut egui::Ui,
+    dev: &DeviceInfo,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    ui.horizontal(|ui| {
+        ui.heading(&dev.name);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !dev.settings_schema.is_empty()
+                && Button::new("Refresh")
+                    .variant(Variant::SECONDARY)
+                    .show(ui)
+                    .clicked()
+            {
+                draft.clear_all_pending_writes();
+                draft.note_refresh_dispatched();
+                draft.local_note = Some("Requested hardware settings refresh.".to_owned());
+                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
+                    name: dev.name.clone(),
+                    command: DeviceCommand::RefreshSettings,
+                });
+            }
+        });
+    });
+}
+
+fn render_device_status_row(
+    ui: &mut egui::Ui,
+    state: DeviceState,
+    status: Option<&luracs_clients::WrappedStatusPackage>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("State: {state:?}"));
+        if let Some(dev_status) = status {
+            if dev_status.voltage.is_finite() {
+                craft_ui_widgets::display::Divider::vertical().show(ui);
+                ui.label(format!("HV: {:.1} V", dev_status.voltage));
+            }
+            if dev_status.temperature.is_finite() {
+                craft_ui_widgets::display::Divider::vertical().show(ui);
+                ui.label(format!("Temp: {:.1} °C", dev_status.temperature));
+            }
+            if let Some(battery) = dev_status.battery {
+                craft_ui_widgets::display::Divider::vertical().show(ui);
+                ui.label(format!("Battery: {battery}%"));
+            }
+        }
+    });
+}
+
+fn render_feedback_footer(
+    ui: &mut egui::Ui,
+    hw_feedback: Option<&(String, Result<(), String>)>,
+    local_note: Option<&str>,
+) {
+    if let Some((id, res)) = hw_feedback {
+        ui.add_space(6.0_f32);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
+        match res {
+            Ok(()) => {
+                let msg = format!("Applied '{id}' successfully.");
+                luracs_egui_kit::chrome::render_status_strip(
+                    ui,
+                    luracs_egui_kit::chrome::StatusMessage::info(&msg),
+                );
+            }
+            Err(err) => {
+                let msg = format!("Setting '{id}' failed: {err}");
+                luracs_egui_kit::chrome::render_status_strip(
+                    ui,
+                    luracs_egui_kit::chrome::StatusMessage::error(&msg),
+                );
+            }
+        }
+    } else if let Some(note) = local_note {
+        ui.add_space(6.0_f32);
+        craft_ui_widgets::display::Divider::horizontal().show(ui);
+        ui.weak(note);
+    }
+}
+
+fn render_float_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    num: &mut f64,
+    out: &mut SettingRowOutcome,
+) {
+    let SettingKind::Float {
+        min,
+        max,
+        step,
+        unit,
+    } = &desc.kind
+    else {
+        return;
+    };
+    ui.label(format!("{}:", desc.label));
+    let em_scale = ui_em_scale(ui);
+    let mut field = luracs_egui_kit::widgets::NumberField::new(num)
+        .id_salt(("det_setting_float", device_name, desc.id))
+        .speed(*step)
+        .range(*min..=*max)
+        .width(120.0_f32 * em_scale);
+    if !unit.is_empty() {
+        field = field.suffix(format!(" {unit}"));
+    }
+    let (_nf_resp, submitted) = field.show_with_submit(ui);
+    let clicked = Button::new("Set")
+        .id_salt(("det_setting_set", device_name, desc.id))
+        .variant(Variant::SECONDARY)
+        .show(ui)
+        .clicked();
+    if submitted || clicked {
+        let val = *num;
+        out.pending_write = Some(SettingValue::Float(val));
+        out.note = Some(if unit.is_empty() {
+            format!("Sent {} = {val:.3}.", desc.label)
+        } else {
+            format!("Sent {} = {val:.3} {unit}.", desc.label)
+        });
+    }
+    ui.end_row();
+}
+
+fn render_int_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    num: &mut i64,
+    out: &mut SettingRowOutcome,
+) {
+    let SettingKind::Int { min, max, unit } = &desc.kind else {
+        return;
+    };
+    ui.label(format!("{}:", desc.label));
+    let em_scale = ui_em_scale(ui);
+    let mut field = luracs_egui_kit::widgets::NumberField::new(num)
+        .id_salt(("det_setting_int", device_name, desc.id))
+        .speed(1.0_f64)
+        .range(*min..=*max)
+        .width(120.0_f32 * em_scale);
+    if !unit.is_empty() {
+        field = field.suffix(format!(" {unit}"));
+    }
+    let (_nf_resp, submitted) = field.show_with_submit(ui);
+    let clicked = Button::new("Set")
+        .id_salt(("det_setting_set", device_name, desc.id))
+        .variant(Variant::SECONDARY)
+        .show(ui)
+        .clicked();
+    if submitted || clicked {
+        let val = *num;
+        out.pending_write = Some(SettingValue::Int(val));
+        out.note = Some(if unit.is_empty() {
+            format!("Sent {} = {val}.", desc.label)
+        } else {
+            format!("Sent {} = {val} {unit}.", desc.label)
+        });
+    }
+    ui.end_row();
+}
+
+fn render_setting_row(
+    ui: &mut egui::Ui,
+    device_name: &str,
+    desc: &SettingDescriptor,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    if matches!(desc.kind, SettingKind::Action) {
+        render_action_setting_row(ui, device_name, desc, draft, gui_actions);
+        return;
+    }
+
+    let mut out = SettingRowOutcome::default();
+
+    {
+        let val = draft
+            .values
+            .entry(desc.id.to_owned())
+            .or_insert_with(|| desc.default_value.clone());
+
+        match (&desc.kind, val) {
+            (SettingKind::Bool, SettingValue::Bool(flag)) => {
+                render_bool_setting_row(ui, device_name, desc, flag, &mut out);
+            }
+            (SettingKind::Float { .. }, SettingValue::Float(num)) => {
+                render_float_setting_row(ui, device_name, desc, num, &mut out);
+            }
+            (SettingKind::Int { .. }, SettingValue::Int(num)) => {
+                render_int_setting_row(ui, device_name, desc, num, &mut out);
+            }
+            (SettingKind::Choice { options }, SettingValue::Choice(selected)) => {
+                render_choice_setting_row(ui, device_name, desc, options, selected, &mut out);
+            }
+            (SettingKind::CalibrationPoly { degree }, SettingValue::CalibrationPoly(coeffs)) => {
+                render_cal_poly_setting_row(ui, device_name, desc, *degree, coeffs, &mut out);
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(sent_val) = out.pending_write {
+        push_set_setting(device_name, desc, sent_val, draft, gui_actions);
+    }
+    if let Some(note) = out.note {
+        draft.local_note = Some(note);
+    }
+}
+
+fn render_settings_schema_groups(
+    ui: &mut egui::Ui,
+    dev: &DeviceInfo,
+    draft: &mut DeviceSettingsDraft,
+    gui_actions: &mut GuiActionQueue,
+) {
+    if dev.settings_schema.is_empty() {
+        ui.weak(
+            "This detector type exposes no writable hardware settings. \
+             Use the acquisition controls above.",
+        );
+        return;
+    }
+
+    let mut group_order: Vec<&'static str> = Vec::new();
+    for desc in &dev.settings_schema {
+        if !group_order.contains(&desc.group) {
+            group_order.push(desc.group);
+        }
+    }
+
+    for group in group_order {
+        let group_descs: Vec<&SettingDescriptor> = dev
+            .settings_schema
+            .iter()
+            .filter(|desc| desc.group == group)
+            .collect();
+
+        craft_ui_panels::sections::Section::new(group).show(ui, |ui, _| {
+            egui::Grid::new(("det_settings_group", &dev.name, group))
+                .num_columns(3)
+                .spacing([10.0_f32, 6.0_f32])
+                .show(ui, |ui| {
+                    for &desc in &group_descs {
+                        render_setting_row(ui, &dev.name, desc, draft, gui_actions);
+                    }
+                });
+        });
+    }
+}
+
+fn setting_values_approx_eq(lhs: &SettingValue, rhs: &SettingValue) -> bool {
+    match (lhs, rhs) {
+        (SettingValue::Float(val_a), SettingValue::Float(val_b)) => {
+            (val_a - val_b).abs() <= 1e-3_f64
+        }
+        (SettingValue::CalibrationPoly(xs), SettingValue::CalibrationPoly(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys)
+                    .all(|(val_a, val_b)| (val_a - val_b).abs() <= 1e-6_f64)
+        }
+        _ => lhs == rhs,
+    }
+}
+
+fn sync_hardware_state(
+    dev: &DeviceInfo,
+    draft: &mut DeviceSettingsDraft,
+    run_manager: &RunManager,
+    gui_actions: &mut GuiActionQueue,
+    status: Option<&luracs_clients::WrappedStatusPackage>,
+) -> Option<(String, Result<(), String>)> {
+    let live_voltage = status.and_then(|st| {
+        st.desired_voltage
             .is_finite()
-            .then_some(s.desired_voltage)
-            .filter(|&v| v > 0.0)
-            .or_else(|| s.voltage.is_finite().then_some(s.voltage))
+            .then_some(st.desired_voltage)
+            .filter(|&volts| volts > 0.0_f64)
+            .or_else(|| st.voltage.is_finite().then_some(st.voltage))
     });
 
     if !draft.requested_initial_refresh && !dev.settings_schema.is_empty() {
@@ -119,588 +815,76 @@ pub fn render_detector_settings_pane(
         hw_snapshot.as_ref().map(|(ver, map)| (*ver, map)),
         live_voltage,
     );
-
-    ui.horizontal(|ui| {
-        ui.heading(&dev.name);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !dev.settings_schema.is_empty()
-                && Button::new("Refresh")
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-            {
-                draft.clear_all_pending_writes();
-                draft.note_refresh_dispatched();
-                draft.local_note = Some("Requested hardware settings refresh.".to_string());
-                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                    name: dev.name.clone(),
-                    command: DeviceCommand::RefreshSettings,
-                });
-            }
-        });
-    });
-
-    ui.horizontal_wrapped(|ui| {
-        ui.weak(format!(
-            "{}  |  Model: {}  |  {} ch  |  {:?}",
-            device_kind_label(&dev.kind),
-            dev.model,
-            dev.channels,
-            dev.connection_type
-        ));
-    });
-
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(format!("State: {state:?}"));
-        if let Some(s) = &status {
-            if s.voltage.is_finite() {
-                craft_ui_widgets::display::Divider::vertical().show(ui);
-                ui.label(format!("HV: {:.1} V", s.voltage));
-            }
-            if s.temperature.is_finite() {
-                craft_ui_widgets::display::Divider::vertical().show(ui);
-                ui.label(format!("Temp: {:.1} °C", s.temperature));
-            }
-            if let Some(b) = s.battery {
-                craft_ui_widgets::display::Divider::vertical().show(ui);
-                ui.label(format!("Battery: {b}%"));
-            }
-        }
-    });
-
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if Button::new("Start Acquisition")
-            .variant(Variant::PRIMARY)
-            .show(ui)
-            .clicked()
-        {
-            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                name: dev.name.clone(),
-                command: DeviceCommand::StartAcquisition,
-            });
-            draft.local_note = Some("Sent Start Acquisition.".to_string());
-        }
-        if Button::new("Stop Acquisition")
-            .variant(Variant::SECONDARY)
-            .show(ui)
-            .clicked()
-        {
-            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                name: dev.name.clone(),
-                command: DeviceCommand::StopAcquisition,
-            });
-            draft.local_note = Some("Sent Stop Acquisition.".to_string());
-        }
-        if Button::new("Reset Spectrum")
-            .variant(Variant::SECONDARY)
-            .show(ui)
-            .clicked()
-        {
-            gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                name: dev.name.clone(),
-                command: DeviceCommand::ResetSpectrum,
-            });
-            draft.local_note = Some("Sent Reset Spectrum.".to_string());
-        }
-    });
-
-    ui.add_space(4.0);
-    craft_ui_widgets::display::Divider::horizontal().show(ui);
-    ui.add_space(4.0);
-
-    if dev.settings_schema.is_empty() {
-        ui.weak(
-            "This detector type exposes no writable hardware settings. \
-             Use the acquisition controls above.",
-        );
-    } else {
-        let mut group_order: Vec<&'static str> = Vec::new();
-        for desc in &dev.settings_schema {
-            if !group_order.contains(&desc.group) {
-                group_order.push(desc.group);
-            }
-        }
-
-        for group in group_order {
-            let group_descs: Vec<&SettingDescriptor> = dev
-                .settings_schema
-                .iter()
-                .filter(|d| d.group == group)
-                .collect();
-
-            craft_ui_panels::sections::Section::new(group).show(ui, |ui, _| {
-                egui::Grid::new(("det_settings_group", &dev.name, group))
-                    .num_columns(3)
-                    .spacing([10.0, 6.0])
-                    .show(ui, |ui| {
-                        for &desc in &group_descs {
-                            render_setting_row(ui, &dev.name, desc, draft, gui_actions);
-                        }
-                    });
-            });
-        }
-    }
-
-    if let Some((id, res)) = hw_feedback {
-        ui.add_space(6.0);
-        craft_ui_widgets::display::Divider::horizontal().show(ui);
-        match res {
-            Ok(()) => {
-                let msg = format!("Applied '{id}' successfully.");
-                luracs_egui_kit::chrome::render_status_strip(
-                    ui,
-                    luracs_egui_kit::chrome::StatusMessage::info(&msg),
-                );
-            }
-            Err(err) => {
-                let msg = format!("Setting '{id}' failed: {err}");
-                luracs_egui_kit::chrome::render_status_strip(
-                    ui,
-                    luracs_egui_kit::chrome::StatusMessage::error(&msg),
-                );
-            }
-        }
-    } else if let Some(note) = &draft.local_note {
-        ui.add_space(6.0);
-        craft_ui_widgets::display::Divider::horizontal().show(ui);
-        ui.weak(note);
-    }
+    hw_feedback
 }
 
-fn render_setting_row(
-    ui: &mut egui::Ui,
-    device_name: &str,
-    desc: &SettingDescriptor,
-    draft: &mut DeviceSettingsDraft,
-    gui_actions: &mut GuiActionQueue,
-) {
-    let val = draft
-        .values
-        .entry(desc.id.to_string())
-        .or_insert_with(|| desc.default_value.clone());
-
-    match (&desc.kind, val) {
-        (SettingKind::Bool, SettingValue::Bool(flag)) => {
-            ui.label(format!("{}:", desc.label));
-            let text = if *flag { "Enabled" } else { "Disabled" };
-            let toggled = Checkbox::new(Bind::bound(flag))
-                .id_salt(("det_setting_bool", device_name, desc.id))
-                .label(text)
-                .show(ui)
-                .value()
-                .is_some();
-            let should_send = if desc.live_apply {
-                ui.label("");
-                toggled
-            } else {
-                Button::new("Set")
-                    .id_salt(("det_setting_set", device_name, desc.id))
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-            };
-            if should_send {
-                let next = *flag;
-                let sent_val = SettingValue::Bool(next);
-                draft.record_pending_write(desc.id, sent_val.clone());
-                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                    name: device_name.to_string(),
-                    command: DeviceCommand::SetSetting {
-                        id: desc.id.to_string(),
-                        value: sent_val,
-                    },
-                });
-                draft.local_note = Some(format!(
-                    "Sent {} = {}.",
-                    desc.label,
-                    if next { "On" } else { "Off" }
-                ));
-            }
-            ui.end_row();
-        }
-        (
-            SettingKind::Float {
-                min,
-                max,
-                step,
-                unit,
-            },
-            SettingValue::Float(num),
-        ) => {
-            ui.label(format!("{}:", desc.label));
-            let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
-                .typography
-                .body
-                / 13.5)
-                .max(1.0);
-            let mut nf = luracs_egui_kit::widgets::NumberField::new(num)
-                .id_salt(("det_setting_float", device_name, desc.id))
-                .speed(*step)
-                .range(*min..=*max)
-                .width(120.0 * em);
-            if !unit.is_empty() {
-                nf = nf.suffix(format!(" {unit}"));
-            }
-            let (_nf_resp, submitted) = nf.show_with_submit(ui);
-            let clicked = Button::new("Set")
-                .id_salt(("det_setting_set", device_name, desc.id))
-                .variant(Variant::SECONDARY)
-                .show(ui)
-                .clicked();
-            if submitted || clicked {
-                let v = *num;
-                let sent_val = SettingValue::Float(v);
-                draft.record_pending_write(desc.id, sent_val.clone());
-                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                    name: device_name.to_string(),
-                    command: DeviceCommand::SetSetting {
-                        id: desc.id.to_string(),
-                        value: sent_val,
-                    },
-                });
-                draft.local_note = Some(if unit.is_empty() {
-                    format!("Sent {} = {v:.3}.", desc.label)
-                } else {
-                    format!("Sent {} = {v:.3} {unit}.", desc.label)
-                });
-            }
-            ui.end_row();
-        }
-        (SettingKind::Int { min, max, unit }, SettingValue::Int(num)) => {
-            ui.label(format!("{}:", desc.label));
-            let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
-                .typography
-                .body
-                / 13.5)
-                .max(1.0);
-            let mut nf = luracs_egui_kit::widgets::NumberField::new(num)
-                .id_salt(("det_setting_int", device_name, desc.id))
-                .speed(1.0)
-                .range(*min..=*max)
-                .width(120.0 * em);
-            if !unit.is_empty() {
-                nf = nf.suffix(format!(" {unit}"));
-            }
-            let (_nf_resp, submitted) = nf.show_with_submit(ui);
-            let clicked = Button::new("Set")
-                .id_salt(("det_setting_set", device_name, desc.id))
-                .variant(Variant::SECONDARY)
-                .show(ui)
-                .clicked();
-            if submitted || clicked {
-                let v = *num;
-                let sent_val = SettingValue::Int(v);
-                draft.record_pending_write(desc.id, sent_val.clone());
-                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                    name: device_name.to_string(),
-                    command: DeviceCommand::SetSetting {
-                        id: desc.id.to_string(),
-                        value: sent_val,
-                    },
-                });
-                draft.local_note = Some(if unit.is_empty() {
-                    format!("Sent {} = {v}.", desc.label)
-                } else {
-                    format!("Sent {} = {v} {unit}.", desc.label)
-                });
-            }
-            ui.end_row();
-        }
-        (SettingKind::Choice { options }, SettingValue::Choice(selected)) => {
-            ui.label(format!("{}:", desc.label));
-            let select_resp = luracs_egui_kit::widgets::CraftSelect::pairs(
-                ("det_setting_choice", device_name, desc.id),
-                selected,
-                options.iter().map(|opt| (opt.clone(), opt.as_str())),
-            )
-            .a11y_label(desc.label)
-            .show(ui);
-            let should_send = if desc.live_apply {
-                ui.label("");
-                select_resp.changed()
-            } else {
-                Button::new("Set")
-                    .id_salt(("det_setting_set", device_name, desc.id))
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-            };
-            if should_send {
-                let chosen = selected.clone();
-                let sent_val = SettingValue::Choice(chosen.clone());
-                draft.record_pending_write(desc.id, sent_val.clone());
-                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                    name: device_name.to_string(),
-                    command: DeviceCommand::SetSetting {
-                        id: desc.id.to_string(),
-                        value: sent_val,
-                    },
-                });
-                draft.local_note = Some(format!("Sent {} = {chosen}.", desc.label));
-            }
-            ui.end_row();
-        }
-        (SettingKind::CalibrationPoly { degree }, SettingValue::CalibrationPoly(coeffs)) => {
-            let needed = degree + 1;
-            if coeffs.len() < needed {
-                coeffs.resize(needed, 0.0);
-            }
-            ui.label(format!("{}:", desc.label));
-            ui.vertical(|ui| {
-                let em = (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
-                    .typography
-                    .body
-                    / 13.5)
-                    .max(1.0);
-                // NOTE: `SettingValue::CalibrationPoly` stores coefficients in canonical
-                // descending degree order `[a_degree, ..., a_1, a_0]`, while the UI displays
-                // `a0:` .. `a{degree}:` in ascending power order.
-                for power in 0..needed {
-                    let coeff_idx = degree - power;
-                    ui.horizontal(|ui| {
-                        ui.label(format!("a{power}:"));
-                        luracs_egui_kit::widgets::NumberField::new(&mut coeffs[coeff_idx])
-                            .id_salt(("det_setting_cal_poly", device_name, desc.id, power))
-                            .speed(0.01)
-                            .decimals(6)
-                            .width(120.0 * em)
-                            .show(ui);
-                    });
-                }
-            });
-            if Button::new("Write")
-                .id_salt(("det_setting_write", device_name, desc.id))
-                .variant(Variant::PRIMARY)
-                .show(ui)
-                .clicked()
-            {
-                let vec = coeffs[..needed].to_vec();
-                let sent_val = SettingValue::CalibrationPoly(vec);
-                draft.record_pending_write(desc.id, sent_val.clone());
-                gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                    name: device_name.to_string(),
-                    command: DeviceCommand::SetSetting {
-                        id: desc.id.to_string(),
-                        value: sent_val,
-                    },
-                });
-                draft.local_note = Some("Sent energy calibration coefficients.".to_string());
-            }
-            ui.end_row();
-        }
-        (SettingKind::Action, _) => {
-            ui.label(format!("{}:", desc.label));
-            let is_destructive = matches!(desc.id, "power_off" | "factory_reset_settings");
-            if is_destructive {
-                let is_confirming = draft.pending_confirm_action.as_deref() == Some(desc.id);
-                let confirm_label = if desc.id == "power_off" {
-                    "Confirm Power Off"
-                } else {
-                    "Confirm Factory Reset"
-                };
-                let arm_label = if desc.id == "power_off" {
-                    "Power Off"
-                } else {
-                    "Factory Reset"
-                };
-                if is_confirming {
-                    if Button::new(confirm_label)
-                        .id_salt(("det_setting_action_confirm", device_name, desc.id))
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                        .show(ui)
-                        .clicked()
-                    {
-                        draft.pending_confirm_action = None;
-                        gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                            name: device_name.to_string(),
-                            command: DeviceCommand::SetSetting {
-                                id: desc.id.to_string(),
-                                value: SettingValue::Action,
-                            },
-                        });
-                        draft.local_note = Some(format!("Sent {}.", desc.label));
-                    }
-                    if Button::new("Cancel")
-                        .id_salt(("det_setting_action_cancel", device_name, desc.id))
-                        .variant(Variant::SECONDARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        draft.pending_confirm_action = None;
-                        draft.local_note = None;
-                    }
-                } else {
-                    if Button::new(arm_label)
-                        .id_salt(("det_setting_action", device_name, desc.id))
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
-                        .show(ui)
-                        .clicked()
-                    {
-                        draft.pending_confirm_action = Some(desc.id.to_string());
-                        draft.local_note = Some(format!(
-                            "Click '{confirm_label}' to confirm {}.",
-                            desc.label
-                        ));
-                    }
-                    ui.label("");
-                }
-            } else {
-                if Button::new("Trigger")
-                    .id_salt(("det_setting_action", device_name, desc.id))
-                    .variant(Variant::SECONDARY)
-                    .show(ui)
-                    .clicked()
-                {
-                    draft.pending_confirm_action = None;
-                    gui_actions.push_cmd(AppCommand::SendDeviceCommand {
-                        name: device_name.to_string(),
-                        command: DeviceCommand::SetSetting {
-                            id: desc.id.to_string(),
-                            value: SettingValue::Action,
-                        },
-                    });
-                    draft.local_note = Some(format!("Triggered {}.", desc.label));
-                }
-                ui.label("");
-            }
-            ui.end_row();
-        }
-        _ => {}
-    }
-}
-
-fn setting_values_approx_eq(a: &SettingValue, b: &SettingValue) -> bool {
-    match (a, b) {
-        (SettingValue::Float(x), SettingValue::Float(y)) => (x - y).abs() <= 1e-3,
-        (SettingValue::CalibrationPoly(xs), SettingValue::CalibrationPoly(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| (x - y).abs() <= 1e-6)
-        }
-        _ => a == b,
-    }
-}
-
-impl DeviceSettingsDraft {
-    /// Clears all in-flight optimistic write shields (for example, on explicit `"Refresh"`).
-    pub fn clear_all_pending_writes(&mut self) {
-        self.pending_writes.clear();
-    }
-
-    /// Releases the optimistic write shield for a single setting and rolls `self.values`
-    /// back to the last confirmed hardware/default value (for example, on `Err` feedback).
-    pub fn clear_pending_write(&mut self, id: &str) {
-        if self.pending_writes.remove(id).is_some() {
-            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(1);
-        }
-        if let Some(confirmed) = self.confirmed_values.get(id) {
-            self.values.insert(id.to_string(), confirmed.clone());
-        }
-    }
-
-    /// Records that a `RefreshSettings` snapshot has been requested ahead of `last_synced_version`.
-    pub const fn note_refresh_dispatched(&mut self) {
-        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
-    }
-
-    /// Records an optimistic in-flight [`SettingValue`] write so older queued hardware snapshots
-    /// do not momentarily revert the UI control before the write completes.
-    pub fn record_pending_write(&mut self, id: &str, value: SettingValue) {
-        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
-        let target_version = self
-            .last_synced_version
-            .saturating_add(self.in_flight_snapshots);
-        self.pending_writes.insert(
-            id.to_string(),
-            PendingWrite {
-                sent_at: Instant::now(),
-                expected: value,
-                target_version,
-            },
-        );
-    }
-
-    /// Ensures every descriptor in `dev.settings_schema` has an entry in
-    /// `self.values`, merging hardware readback only when a newer snapshot arrives.
-    pub fn sync_with(
-        &mut self,
-        dev: &DeviceInfo,
-        hw_snapshot: Option<(u64, &HashMap<String, SettingValue>)>,
-        live_voltage: Option<f64>,
-    ) {
-        for desc in &dev.settings_schema {
-            self.values
-                .entry(desc.id.to_string())
-                .or_insert_with(|| desc.default_value.clone());
-            self.confirmed_values
-                .entry(desc.id.to_string())
-                .or_insert_with(|| desc.default_value.clone());
-        }
-        let mut expired_keys = Vec::new();
-        self.pending_writes.retain(|k, pw| {
-            let alive = pw.sent_at.elapsed() < PENDING_WRITE_TTL;
-            if !alive {
-                expired_keys.push(k.clone());
-            }
-            alive
-        });
-        for expired in expired_keys {
-            if let Some(confirmed) = self.confirmed_values.get(&expired) {
-                self.values.insert(expired, confirmed.clone());
-            }
-        }
-        // INVARIANT: `last_synced_version` increases monotonically so only fresh
-        // hardware readback snapshots overwrite `values`, preserving in-progress
-        // user edits across frames between refreshes.
-        if let Some((version, hw)) = hw_snapshot
-            && version > self.last_synced_version
-            && !hw.is_empty()
-        {
-            let delta = version - self.last_synced_version;
-            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(delta);
-            for (k, v) in hw {
-                self.confirmed_values.insert(k.clone(), v.clone());
-                if let Some(pw) = self.pending_writes.get(k) {
-                    if setting_values_approx_eq(v, &pw.expected) || version >= pw.target_version {
-                        self.pending_writes.remove(k);
-                        self.values.insert(k.clone(), v.clone());
-                    }
-                } else {
-                    self.values.insert(k.clone(), v.clone());
-                }
-            }
-            self.last_synced_version = version;
-        } else if self.last_synced_version == 0
-            && let Some(v) = live_voltage.filter(|v| v.is_finite() && *v >= 0.0)
-        {
-            if let Some(SettingValue::Float(cur)) = self.values.get_mut("hv_volts")
-                && *cur == 0.0
-                && v > 0.0
-            {
-                *cur = v;
-            }
-            if let Some(SettingValue::Bool(enabled)) = self.values.get_mut("hv_enabled")
-                && !*enabled
-                && v > 1.0
-            {
-                *enabled = true;
-            }
-        }
-    }
+fn ui_em_scale(ui: &egui::Ui) -> f32 {
+    (luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+        .typography
+        .body
+        / 13.5_f32)
+        .max(1.0_f32)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    fn make_raysid_clicks_test_device() -> DeviceInfo {
+        use luracs_clients::ConnectionType;
+
+        DeviceInfo {
+            name: "Raysid_09CF".to_owned(),
+            model: "RaySID".to_owned(),
+            kind: DeviceKind::Raysid,
+            channels: 1800,
+            connection_type: ConnectionType::Ble,
+            supported_settings: Vec::new(),
+            settings_schema: vec![
+                SettingDescriptor {
+                    id: "ticks_enabled",
+                    group: "Count Clicks",
+                    label: "Clicks Enabled",
+                    kind: SettingKind::Bool,
+                    default_value: SettingValue::Bool(true),
+                    live_apply: true,
+                },
+                SettingDescriptor {
+                    id: "ticks_led",
+                    group: "Count Clicks",
+                    label: "Tick LED Flash",
+                    kind: SettingKind::Bool,
+                    default_value: SettingValue::Bool(true),
+                    live_apply: true,
+                },
+            ],
+        }
+    }
+
+    fn sync_ticks_snapshot(
+        draft: &mut DeviceSettingsDraft,
+        dev: &DeviceInfo,
+        version: u64,
+        ticks_enabled: bool,
+        ticks_led: bool,
+    ) {
+        let mut map = HashMap::new();
+        map.insert(
+            "ticks_enabled".to_owned(),
+            SettingValue::Bool(ticks_enabled),
+        );
+        map.insert("ticks_led".to_owned(), SettingValue::Bool(ticks_led));
+        draft.sync_with(dev, Some((version, &map)), None);
+    }
 
     #[test]
     fn calibration_poly_maps_a0_to_constant_offset_and_a2_to_quadratic_term() {
         struct State {
+            actions: GuiActionQueue,
             desc: SettingDescriptor,
             draft: DeviceSettingsDraft,
-            actions: GuiActionQueue,
         }
 
         let desc = SettingDescriptor {
@@ -709,18 +893,18 @@ mod tests {
             label: "Energy Calibration",
             kind: SettingKind::CalibrationPoly { degree: 2 },
             // Canonical descending order: [a2, a1, a0] = [0.002, 3.1, -5.5]
-            default_value: SettingValue::CalibrationPoly(vec![0.002, 3.1, -5.5]),
+            default_value: SettingValue::CalibrationPoly(vec![0.002_f64, 3.1_f64, -5.5_f64]),
             live_apply: false,
         };
         let mut draft = DeviceSettingsDraft::default();
         draft.values.insert(
             "calibration_poly".into(),
-            SettingValue::CalibrationPoly(vec![0.002, 3.1, -5.5]),
+            SettingValue::CalibrationPoly(vec![0.002_f64, 3.1_f64, -5.5_f64]),
         );
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(500.0, 300.0))
+            .with_size(egui::vec2(500.0_f32, 300.0_f32))
             .build_ui_state(
                 |ui, st: &mut State| {
                     egui::Grid::new("cal_test_grid")
@@ -736,9 +920,9 @@ mod tests {
                         });
                 },
                 State {
+                    actions: GuiActionQueue::default(),
                     desc,
                     draft,
-                    actions: GuiActionQueue::default(),
                 },
             );
 
@@ -757,21 +941,21 @@ mod tests {
         assert_eq!(inputs.len(), 3, "expected 3 coefficient fields");
         let top_input = inputs
             .iter()
-            .min_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+            .min_by(|lhs, rhs| lhs.rect().center().y.total_cmp(&rhs.rect().center().y))
             .unwrap();
         let bottom_input = inputs
             .iter()
-            .max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+            .max_by(|lhs, rhs| lhs.rect().center().y.total_cmp(&rhs.rect().center().y))
             .unwrap();
 
         let top_num = top_input.accesskit_node().numeric_value().unwrap();
         let bottom_num = bottom_input.accesskit_node().numeric_value().unwrap();
         assert!(
-            (top_num - (-5.5)).abs() < 1e-6,
+            (top_num - (-5.5_f64)).abs() < 1e-6_f64,
             "a0 (top input) must edit constant offset -5.5 (coeffs[2]), got {top_num}"
         );
         assert!(
-            (bottom_num - 0.002).abs() < 1e-6,
+            (bottom_num - 0.002_f64).abs() < 1e-6_f64,
             "a2 (bottom input) must edit quadratic term 0.002 (coeffs[0]), got {bottom_num}"
         );
     }
@@ -779,10 +963,10 @@ mod tests {
     #[test]
     fn action_setting_triggers_immediately_while_power_off_requires_two_step_confirmation() {
         struct State {
-            beep_desc: SettingDescriptor,
-            power_desc: SettingDescriptor,
-            draft: DeviceSettingsDraft,
             actions: GuiActionQueue,
+            beep_desc: SettingDescriptor,
+            draft: DeviceSettingsDraft,
+            power_desc: SettingDescriptor,
         }
 
         let beep_desc = SettingDescriptor {
@@ -804,7 +988,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(520.0, 240.0))
+            .with_size(egui::vec2(520.0_f32, 240.0_f32))
             .build_ui_state(
                 |ui, st: &mut State| {
                     egui::Grid::new("action_test_grid")
@@ -827,10 +1011,10 @@ mod tests {
                         });
                 },
                 State {
-                    beep_desc,
-                    power_desc,
-                    draft: DeviceSettingsDraft::default(),
                     actions: GuiActionQueue::default(),
+                    beep_desc,
+                    draft: DeviceSettingsDraft::default(),
+                    power_desc,
                 },
             );
 
@@ -839,11 +1023,11 @@ mod tests {
         // 1. Clicking non-destructive action ("Trigger") sends SetSetting(locate_beep, Action) immediately
         harness.get_by_label("Trigger").click();
         harness.run_steps(2);
-        let cmds = harness.state_mut().actions.drain();
-        assert_eq!(cmds.len(), 1);
+        let trigger_cmds = harness.state_mut().actions.drain();
+        assert_eq!(trigger_cmds.len(), 1);
         assert!(matches!(
-            &cmds[0],
-            luracs_egui_kit::GuiAction::Command(cmd)
+            trigger_cmds.first(),
+            Some(luracs_egui_kit::GuiAction::Command(cmd))
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::SendDeviceCommand {
@@ -864,11 +1048,11 @@ mod tests {
         // 3. Clicking "Confirm Power Off" dispatches SetSetting(power_off, Action)
         harness.get_by_label("Confirm Power Off").click();
         harness.run_steps(2);
-        let cmds = harness.state_mut().actions.drain();
-        assert_eq!(cmds.len(), 1);
+        let confirm_cmds = harness.state_mut().actions.drain();
+        assert_eq!(confirm_cmds.len(), 1);
         assert!(matches!(
-            &cmds[0],
-            luracs_egui_kit::GuiAction::Command(cmd)
+            confirm_cmds.first(),
+            Some(luracs_egui_kit::GuiAction::Command(cmd))
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::SendDeviceCommand {
@@ -882,9 +1066,9 @@ mod tests {
     #[test]
     fn out_of_range_hardware_snapshot_clamps_on_first_frame_without_flicker() {
         struct State {
+            actions: GuiActionQueue,
             desc: SettingDescriptor,
             draft: DeviceSettingsDraft,
-            actions: GuiActionQueue,
         }
 
         let desc = SettingDescriptor {
@@ -903,7 +1087,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(480.0, 160.0))
+            .with_size(egui::vec2(480.0_f32, 160.0_f32))
             .build_ui_state(
                 |ui, st: &mut State| {
                     egui::Grid::new("clamp_test_grid")
@@ -919,9 +1103,9 @@ mod tests {
                         });
                 },
                 State {
+                    actions: GuiActionQueue::default(),
                     desc,
                     draft,
-                    actions: GuiActionQueue::default(),
                 },
             );
 
@@ -947,50 +1131,19 @@ mod tests {
 
     #[test]
     fn rapid_checkbox_toggles_do_not_flicker_back_on_when_intermediate_snapshot_arrives() {
-        use luracs_clients::ConnectionType;
-
         struct State {
+            actions: GuiActionQueue,
             dev: DeviceInfo,
             draft: DeviceSettingsDraft,
-            actions: GuiActionQueue,
         }
 
-        let dev = DeviceInfo {
-            name: "Raysid_09CF".to_string(),
-            model: "RaySID".to_string(),
-            kind: DeviceKind::Raysid,
-            channels: 1800,
-            connection_type: ConnectionType::Ble,
-            supported_settings: Vec::new(),
-            settings_schema: vec![
-                SettingDescriptor {
-                    id: "ticks_enabled",
-                    group: "Count Clicks",
-                    label: "Clicks Enabled",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-                SettingDescriptor {
-                    id: "ticks_led",
-                    group: "Count Clicks",
-                    label: "Tick LED Flash",
-                    kind: SettingKind::Bool,
-                    default_value: SettingValue::Bool(true),
-                    live_apply: true,
-                },
-            ],
-        };
-
+        let dev = make_raysid_clicks_test_device();
         let mut draft = DeviceSettingsDraft::default();
-        let mut init_hw = HashMap::new();
-        init_hw.insert("ticks_enabled".to_string(), SettingValue::Bool(true));
-        init_hw.insert("ticks_led".to_string(), SettingValue::Bool(true));
-        draft.sync_with(&dev, Some((1, &init_hw)), None);
+        sync_ticks_snapshot(&mut draft, &dev, 1, true, true);
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(520.0, 220.0))
+            .with_size(egui::vec2(520.0_f32, 220.0_f32))
             .build_ui_state(
                 |ui, st: &mut State| {
                     egui::Grid::new("rapid_bool_grid")
@@ -1008,9 +1161,9 @@ mod tests {
                         });
                 },
                 State {
+                    actions: GuiActionQueue::default(),
                     dev,
                     draft,
-                    actions: GuiActionQueue::default(),
                 },
             );
 
@@ -1041,16 +1194,10 @@ mod tests {
 
         // Intermediate snapshot (version 2) arrives from SetSetting("ticks_enabled") BEFORE
         // SetSetting("ticks_led") executes, so snapshot still carries stale `ticks_led = true`.
-        let mut stale_mid_snapshot = HashMap::new();
-        stale_mid_snapshot.insert("ticks_enabled".to_string(), SettingValue::Bool(false));
-        stale_mid_snapshot.insert("ticks_led".to_string(), SettingValue::Bool(true));
         {
             let st = harness.state_mut();
-            st.draft
-                .sync_with(&st.dev, Some((2, &stale_mid_snapshot)), None);
+            sync_ticks_snapshot(&mut st.draft, &st.dev, 2, false, true);
         }
-
-        // `ticks_led` MUST stay `false` rather than flickering back on!
         assert_eq!(
             harness.state().draft.values.get("ticks_led"),
             Some(&SettingValue::Bool(false)),
@@ -1059,22 +1206,10 @@ mod tests {
 
         // Once snapshot version 3 confirms `ticks_led = false`, pending guard clears so later
         // external hardware changes (`version 4`, `ticks_led = true`) update normally.
-        let mut caught_up_snapshot = HashMap::new();
-        caught_up_snapshot.insert("ticks_enabled".to_string(), SettingValue::Bool(false));
-        caught_up_snapshot.insert("ticks_led".to_string(), SettingValue::Bool(false));
         {
             let st = harness.state_mut();
-            st.draft
-                .sync_with(&st.dev, Some((3, &caught_up_snapshot)), None);
-        }
-
-        let mut external_snapshot = HashMap::new();
-        external_snapshot.insert("ticks_enabled".to_string(), SettingValue::Bool(false));
-        external_snapshot.insert("ticks_led".to_string(), SettingValue::Bool(true));
-        {
-            let st = harness.state_mut();
-            st.draft
-                .sync_with(&st.dev, Some((4, &external_snapshot)), None);
+            sync_ticks_snapshot(&mut st.draft, &st.dev, 3, false, false);
+            sync_ticks_snapshot(&mut st.draft, &st.dev, 4, false, true);
         }
         assert_eq!(
             harness.state().draft.values.get("ticks_led"),
@@ -1087,12 +1222,11 @@ mod tests {
             let st = harness.state_mut();
             st.draft
                 .values
-                .insert("ticks_led".to_string(), SettingValue::Bool(false));
+                .insert("ticks_led".to_owned(), SettingValue::Bool(false));
             st.draft
                 .record_pending_write("ticks_led", SettingValue::Bool(false));
             st.draft.clear_pending_write("ticks_led");
-            st.draft
-                .sync_with(&st.dev, Some((5, &external_snapshot)), None);
+            sync_ticks_snapshot(&mut st.draft, &st.dev, 5, false, true);
         }
         assert_eq!(
             harness.state().draft.values.get("ticks_led"),
@@ -1106,8 +1240,8 @@ mod tests {
         use luracs_clients::ConnectionType;
 
         let dev = DeviceInfo {
-            name: "digiBASE-1".to_string(),
-            model: "digiBASE".to_string(),
+            name: "digiBASE-1".to_owned(),
+            model: "digiBASE".to_owned(),
             kind: DeviceKind::DigiBase,
             channels: 1024,
             connection_type: ConnectionType::Usb,
@@ -1118,12 +1252,12 @@ mod tests {
                     group: "Shaping",
                     label: "Pulse Width",
                     kind: SettingKind::Float {
-                        min: 0.42,
-                        max: 2.58,
-                        step: 0.08,
+                        min: 0.42_f64,
+                        max: 2.58_f64,
+                        step: 0.08_f64,
                         unit: "us",
                     },
-                    default_value: SettingValue::Float(0.98),
+                    default_value: SettingValue::Float(0.98_f64),
                     live_apply: false,
                 },
                 SettingDescriptor {
@@ -1139,23 +1273,23 @@ mod tests {
 
         let mut draft = DeviceSettingsDraft::default();
         let mut init_hw = HashMap::new();
-        init_hw.insert("pulse_width_us".to_string(), SettingValue::Float(0.98));
+        init_hw.insert("pulse_width_us".to_owned(), SettingValue::Float(0.98_f64));
         draft.sync_with(&dev, Some((1, &init_hw)), None);
 
         // 1. User writes `1.00 us`; MCB hardware quantizes to nearest 0.08 us step (`0.98 us`)
         //    and emits post-write SettingsSnapshot version 2.
         draft
             .values
-            .insert("pulse_width_us".to_string(), SettingValue::Float(1.00));
-        draft.record_pending_write("pulse_width_us", SettingValue::Float(1.00));
+            .insert("pulse_width_us".to_owned(), SettingValue::Float(1.00_f64));
+        draft.record_pending_write("pulse_width_us", SettingValue::Float(1.00_f64));
 
         let mut post_write_hw = HashMap::new();
-        post_write_hw.insert("pulse_width_us".to_string(), SettingValue::Float(0.98));
+        post_write_hw.insert("pulse_width_us".to_owned(), SettingValue::Float(0.98_f64));
         draft.sync_with(&dev, Some((2, &post_write_hw)), None);
 
         assert_eq!(
             draft.values.get("pulse_width_us"),
-            Some(&SettingValue::Float(0.98)),
+            Some(&SettingValue::Float(0.98_f64)),
             "post-write snapshot for quantized setting must adopt hardware value immediately instead of sticking and jumping later"
         );
 
@@ -1164,7 +1298,7 @@ mod tests {
         //    `clear_pending_write` must immediately roll `values["zdt_enabled"]` back to `false`!
         draft
             .values
-            .insert("zdt_enabled".to_string(), SettingValue::Bool(true));
+            .insert("zdt_enabled".to_owned(), SettingValue::Bool(true));
         draft.record_pending_write("zdt_enabled", SettingValue::Bool(true));
         draft.clear_pending_write("zdt_enabled");
 
@@ -1178,10 +1312,10 @@ mod tests {
     #[test]
     fn live_apply_choice_hides_set_button_while_non_live_choice_keeps_set_button() {
         struct State {
-            live_desc: SettingDescriptor,
-            guarded_desc: SettingDescriptor,
-            draft: DeviceSettingsDraft,
             actions: GuiActionQueue,
+            draft: DeviceSettingsDraft,
+            guarded_desc: SettingDescriptor,
+            live_desc: SettingDescriptor,
         }
 
         let live_desc = SettingDescriptor {
@@ -1207,7 +1341,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(520.0, 220.0))
+            .with_size(egui::vec2(520.0_f32, 220.0_f32))
             .build_ui_state(
                 |ui, st: &mut State| {
                     egui::Grid::new("choice_live_grid")
@@ -1230,18 +1364,17 @@ mod tests {
                         });
                 },
                 State {
-                    live_desc,
-                    guarded_desc,
-                    draft: DeviceSettingsDraft::default(),
                     actions: GuiActionQueue::default(),
+                    draft: DeviceSettingsDraft::default(),
+                    guarded_desc,
+                    live_desc,
                 },
             );
 
         harness.run();
 
-        let set_buttons: Vec<_> = harness.query_all_by_label("Set").collect();
         assert_eq!(
-            set_buttons.len(),
+            harness.query_all_by_label("Set").count(),
             1,
             "only the non-live_apply choice (energy_range) should render a Set button"
         );
@@ -1250,9 +1383,9 @@ mod tests {
     #[test]
     fn numeric_setting_submits_on_enter_key() {
         struct State {
+            actions: GuiActionQueue,
             desc: SettingDescriptor,
             draft: DeviceSettingsDraft,
-            actions: GuiActionQueue,
         }
 
         let desc = SettingDescriptor {
@@ -1270,7 +1403,7 @@ mod tests {
 
         let mut harness = Harness::builder()
             .with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(520.0, 160.0))
+            .with_size(egui::vec2(520.0_f32, 160.0_f32))
             .build_ui_state(
                 |ui, st: &mut State| {
                     egui::Grid::new("num_enter_grid")
@@ -1286,9 +1419,9 @@ mod tests {
                         });
                 },
                 State {
+                    actions: GuiActionQueue::default(),
                     desc,
                     draft: DeviceSettingsDraft::default(),
-                    actions: GuiActionQueue::default(),
                 },
             );
 
@@ -1309,8 +1442,8 @@ mod tests {
             "pressing Enter inside a numeric setting field should dispatch SetSetting"
         );
         assert!(matches!(
-            &cmds[0],
-            luracs_egui_kit::GuiAction::Command(cmd)
+            cmds.first(),
+            Some(luracs_egui_kit::GuiAction::Command(cmd))
                 if matches!(
                     cmd.as_ref(),
                     AppCommand::SendDeviceCommand {

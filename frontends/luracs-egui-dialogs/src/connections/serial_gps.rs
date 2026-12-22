@@ -18,49 +18,54 @@ use luracs_egui_kit::widgets::form_grid::form_grid;
 const BAUD_RATES: [u32; 9] = [0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115_200];
 
 /// Dialog state for connecting to a serial NMEA GPS receiver.
+#[derive(Debug)]
 pub struct SerialGpsWindow {
-    /// Selected or manually entered serial device path (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
-    pub port: String,
     /// Serial baud rate in bits/s (`0` = Auto-detect across standard GNSS baud rates).
     pub baud_rate: u32,
-    pub(super) ports: Vec<SerialPortEntry>,
     error_message: Option<String>,
+    /// Selected or manually entered serial device path (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
+    pub port: String,
+    pub(super) ports: Vec<SerialPortEntry>,
 }
 
 /// Enumerated operating-system serial port entry.
 #[derive(Debug, Clone)]
 pub struct SerialPortEntry {
-    /// OS device path or port identifier (e.g., `"/dev/ttyUSB0"`).
-    pub port_name: String,
     /// Human-readable transport or USB product description.
     pub description: String,
+    /// OS device path or port identifier (e.g., `"/dev/ttyUSB0"`).
+    pub port_name: String,
 }
 
 impl SerialGpsWindow {
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn build_command(&self) -> Option<ConnectionCommand> {
         let trimmed = self.port.trim();
         if trimmed.is_empty() {
             None
         } else {
             Some(ConnectionCommand::SerialGps {
-                port: trimmed.to_string(),
+                port: trimmed.to_owned(),
                 baud_rate: self.baud_rate,
             })
         }
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub const fn is_ports_empty(&self) -> bool {
         self.ports.is_empty()
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn is_valid(&self) -> bool {
         !self.port.trim().is_empty()
     }
@@ -83,15 +88,15 @@ impl SerialGpsWindow {
             Ok(list) => {
                 self.ports = list
                     .into_iter()
-                    .map(|p| SerialPortEntry {
-                        port_name: p.port_name,
-                        description: p.description,
+                    .map(|port| SerialPortEntry {
+                        port_name: port.port_name,
+                        description: port.description,
                     })
                     .collect();
             }
-            Err(e) => {
+            Err(err) => {
                 self.ports.clear();
-                self.error_message = Some(format!("Failed to list serial ports: {e}"));
+                self.error_message = Some(format!("Failed to list serial ports: {err}"));
             }
         }
     }
@@ -103,7 +108,7 @@ impl SerialGpsWindow {
         let metrics = UiMetrics::from_ui(ui);
         form_grid(ui, "serial_gps_grid", 2, |ui| {
             ui.label("Port:");
-            ui.allocate_ui(egui::vec2(260.0, ui.spacing().interact_size.y), |ui| {
+            ui.allocate_ui(egui::vec2(260.0_f32, ui.spacing().interact_size.y), |ui| {
                 TextField::new("Port", Bind::bound(&mut self.port))
                     .placeholder("/dev/ttyUSB0 or COM3")
                     .sizing(Sizing::FillWidth)
@@ -115,13 +120,13 @@ impl SerialGpsWindow {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "serial_gps_baud",
                 &mut self.baud_rate,
-                BAUD_RATES.iter().map(|&b| {
-                    let label = if b == 0 {
+                BAUD_RATES.iter().map(|&baud| {
+                    let label = if baud == 0 {
                         "Auto".to_owned()
                     } else {
-                        b.to_string()
+                        baud.to_string()
                     };
-                    (b, label)
+                    (baud, label)
                 }),
             )
             .a11y_label("Baud Rate")
@@ -161,11 +166,7 @@ impl SerialGpsWindow {
     }
 
     /// Internal workbench helper exposed across frontend crates.
-    pub fn render_footer_left(
-        &self,
-        ui: &mut egui::Ui,
-        gps_connected: bool,
-    ) -> (bool, bool, bool) {
+    pub fn render_footer_left(&self, ui: &mut egui::Ui, gps_connected: bool) -> (bool, bool, bool) {
         let rescan = Button::new("Rescan")
             .variant(Variant::SECONDARY)
             .show(ui)

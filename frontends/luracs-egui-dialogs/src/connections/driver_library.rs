@@ -14,14 +14,15 @@ use luracs_egui_kit::chrome::{ModalOutcome, ModalShell};
 #[derive(Debug, Default)]
 pub struct DriverLibraryDialog {
     pub(super) drivers: Vec<std::path::PathBuf>,
-    pub(super) selected: Option<usize>,
+    error_message: Option<String>,
     pub(super) last_dir: Option<std::path::PathBuf>,
     pending_delete: Option<std::path::PathBuf>,
-    error_message: Option<String>,
+    pub(super) selected: Option<usize>,
 }
 
 impl DriverLibraryDialog {
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub const fn can_delete(&self) -> bool {
         self.selected.is_some() && !self.has_open_modal()
     }
@@ -39,6 +40,7 @@ impl DriverLibraryDialog {
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
@@ -78,9 +80,9 @@ impl DriverLibraryDialog {
         self.drivers.clear();
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    self.drivers.push(p);
+                let path = entry.path();
+                if path.is_file() {
+                    self.drivers.push(path);
                 }
             }
         }
@@ -98,7 +100,7 @@ impl DriverLibraryDialog {
                 for (idx, path) in self.drivers.iter().enumerate() {
                     let name = path
                         .file_name()
-                        .and_then(|s| s.to_str())
+                        .and_then(|os_str| os_str.to_str())
                         .unwrap_or("<unknown>");
                     if Button::new(name.to_owned())
                         .variant(if self.selected == Some(idx) {
@@ -123,7 +125,7 @@ impl DriverLibraryDialog {
         };
         let name = path
             .file_name()
-            .and_then(|s| s.to_str())
+            .and_then(|os_str| os_str.to_str())
             .unwrap_or("<unknown>");
         let modal_outcome = ModalShell::new("driver_library_confirm_delete", "Delete Driver")
             .destructive(true)
@@ -154,7 +156,7 @@ impl DriverLibraryDialog {
 
     /// Internal workbench helper exposed across frontend crates.
     pub fn request_delete_selected(&mut self) {
-        if let Some(path) = self.selected.and_then(|i| self.drivers.get(i)).cloned() {
+        if let Some(path) = self.selected.and_then(|idx| self.drivers.get(idx)).cloned() {
             self.pending_delete = Some(path);
         }
     }

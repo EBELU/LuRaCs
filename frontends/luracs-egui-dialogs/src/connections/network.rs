@@ -28,62 +28,38 @@ const LAN_SCAN_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct DiscoveredNetworkDevice {
     /// Formatted `ip:port` (or `[ipv6]:port`) target address.
     pub address: String,
-    /// Advertised device name from the discovery packet (e.g. `"DIGIBASEE"`).
-    pub name: String,
     /// Colon-separated lowercase IEEE MAC address.
     pub mac: String,
+    /// Advertised device name from the discovery packet (e.g. `"DIGIBASEE"`).
+    pub name: String,
 }
 
 /// Dialog state for connecting to a network-attached radiation detector.
+#[derive(Debug)]
 pub struct NetworkWindow {
     /// Target host name or IP address (e.g., `"192.168.1.100"`).
     pub address: String,
+    pub(super) discovered: Vec<DiscoveredNetworkDevice>,
+    pub(super) error_message: Option<String>,
     /// Network detector protocol/model variant.
     pub kind: NetworkDeviceKind,
+    pub(super) rx: Option<mpsc::Receiver<Result<Vec<DiscoveredNetworkDevice>, String>>>,
+    pub(super) scanning: bool,
+    selected_discovered_idx: Option<usize>,
     /// Whether to use the detector's embedded GPS stream as the application GPS source.
     pub use_gps: bool,
-    pub(super) scanning: bool,
-    pub(super) rx: Option<mpsc::Receiver<Result<Vec<DiscoveredNetworkDevice>, String>>>,
-    pub(super) discovered: Vec<DiscoveredNetworkDevice>,
-    selected_discovered_idx: Option<usize>,
-    pub(super) error_message: Option<String>,
-}
-
-async fn scan_digibase_e_lan() -> Result<Vec<DiscoveredNetworkDevice>, String> {
-    let found = luracs_clients::devices::digibase::discover_ethernet(LAN_SCAN_TIMEOUT)
-        .await
-        .map_err(|e| format!("LAN discovery failed: {e}"))?;
-
-    let mut out: Vec<DiscoveredNetworkDevice> = found
-        .into_iter()
-        .map(|dev| {
-            let ip = dev.addr.to_string();
-            let address = if dev.addr.is_ipv6() {
-                format!("[{ip}]:{}", dev.tcp_port)
-            } else {
-                format!("{ip}:{}", dev.tcp_port)
-            };
-            let mac = dev.mac_string();
-            DiscoveredNetworkDevice {
-                address,
-                name: dev.name,
-                mac,
-            }
-        })
-        .collect();
-    out.sort_by(|a, b| a.address.cmp(&b.address).then_with(|| a.mac.cmp(&b.mac)));
-    Ok(out)
 }
 
 impl NetworkWindow {
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn build_command(&self) -> Option<ConnectionCommand> {
         let trimmed = self.address.trim();
         if trimmed.is_empty() {
             None
         } else {
             Some(ConnectionCommand::Network {
-                address: trimmed.to_string(),
+                address: trimmed.to_owned(),
                 kind: self.kind,
                 use_gps: self.use_gps && self.kind.supports_gps(),
             })
@@ -91,6 +67,7 @@ impl NetworkWindow {
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
@@ -98,16 +75,18 @@ impl NetworkWindow {
     /// Internal workbench helper exposed across frontend crates.
     pub fn init_last_ip(&mut self, last_ip: &str) {
         if self.address.is_empty() && !last_ip.is_empty() {
-            self.address = last_ip.to_string();
+            last_ip.clone_into(&mut self.address);
         }
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub const fn is_scanning(&self) -> bool {
         self.scanning
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn is_valid(&self) -> bool {
         !self.address.trim().is_empty()
     }
@@ -158,7 +137,7 @@ impl NetworkWindow {
 
         form_grid(ui, "network_connect_grid", 2, |ui| {
             ui.label("Device IP:");
-            ui.allocate_ui(egui::vec2(240.0, ui.spacing().interact_size.y), |ui| {
+            ui.allocate_ui(egui::vec2(240.0_f32, ui.spacing().interact_size.y), |ui| {
                 TextField::new("Device IP", Bind::bound(&mut self.address))
                     .placeholder(placeholder)
                     .sizing(Sizing::FillWidth)
@@ -170,7 +149,9 @@ impl NetworkWindow {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "network_device_kind",
                 &mut self.kind,
-                NetworkDeviceKind::ALL.iter().map(|&k| (k, k.label())),
+                NetworkDeviceKind::ALL
+                    .iter()
+                    .map(|&kind| (kind, kind.label())),
             )
             .a11y_label("Device Type")
             .show(ui);
@@ -213,11 +194,11 @@ impl NetworkWindow {
                         .show(ui);
                     if resp.clicked() {
                         self.selected_discovered_idx = Some(idx);
-                        self.address = dev.address.clone();
+                        dev.address.clone_into(&mut self.address);
                     }
                     if resp.double_clicked() {
                         self.selected_discovered_idx = Some(idx);
-                        self.address = dev.address.clone();
+                        dev.address.clone_into(&mut self.address);
                         body_request = self.build_command();
                         body_close = body_request.is_some();
                     }
@@ -277,4 +258,34 @@ impl Default for NetworkWindow {
     fn default() -> Self {
         Self::new()
     }
+}
+
+async fn scan_digibase_e_lan() -> Result<Vec<DiscoveredNetworkDevice>, String> {
+    let found = luracs_clients::devices::digibase::discover_ethernet(LAN_SCAN_TIMEOUT)
+        .await
+        .map_err(|err| format!("LAN discovery failed: {err}"))?;
+
+    let mut out: Vec<DiscoveredNetworkDevice> = found
+        .into_iter()
+        .map(|dev| {
+            let ip = dev.addr.to_string();
+            let address = if dev.addr.is_ipv6() {
+                format!("[{ip}]:{}", dev.tcp_port)
+            } else {
+                format!("{ip}:{}", dev.tcp_port)
+            };
+            let mac = dev.mac_string();
+            DiscoveredNetworkDevice {
+                address,
+                name: dev.name,
+                mac,
+            }
+        })
+        .collect();
+    out.sort_by(|lhs, rhs| {
+        lhs.address
+            .cmp(&rhs.address)
+            .then_with(|| lhs.mac.cmp(&rhs.mac))
+    });
+    Ok(out)
 }

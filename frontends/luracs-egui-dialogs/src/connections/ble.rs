@@ -22,97 +22,48 @@ pub(super) enum BleScanMessage {
 /// BLE peripheral discovered during an asynchronous adapter scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BleScannedDevice {
-    /// Advertised device name (falls back to `address` when unnamed).
-    pub name: String,
     /// Platform-specific BLE peripheral address or identifier.
     pub address: String,
-    /// Received signal strength indicator in dBm, if reported by the adapter.
-    pub rssi: Option<i16>,
     /// `true` for recognized radiation detectors (e.g., `RadiaCode`, `RaySID`) sorted to the top.
     pub is_priority: bool,
+    /// Advertised device name (falls back to `address` when unnamed).
+    pub name: String,
+    /// Received signal strength indicator in dBm, if reported by the adapter.
+    pub rssi: Option<i16>,
 }
 
 /// Dialog state for scanning and connecting to BLE radiation detectors.
+#[derive(Debug)]
 pub struct BluetoothWindow {
-    scan_duration: Duration,
-    pub(super) scanning: bool,
-    pub(super) scan_started_at: Option<Instant>,
     cancel_tx: Option<watch::Sender<bool>>,
-    pub(super) rx: Option<mpsc::Receiver<BleScanMessage>>,
     pub(super) devices: Vec<BleScannedDevice>,
+    pub(super) error_message: Option<String>,
+    pub(super) rx: Option<mpsc::Receiver<BleScanMessage>>,
+    scan_duration: Duration,
+    pub(super) scan_started_at: Option<Instant>,
+    pub(super) scanning: bool,
     selected_idx: Option<usize>,
     selected_kind: BleDeviceKind,
-    pub(super) error_message: Option<String>,
-}
-
-async fn scan_ble_devices(
-    duration: Duration,
-    cancel: watch::Receiver<bool>,
-) -> Result<Vec<BleScannedDevice>, String> {
-    let peripherals = luracs_core::scan_ble_peripherals(duration, cancel).await?;
-    Ok(peripherals
-        .into_iter()
-        .map(|dev| {
-            let name = dev.name.unwrap_or_else(|| dev.address.clone());
-            let lower = name.to_ascii_lowercase();
-            let is_priority = lower.contains("radiacode") || lower.contains("raysid");
-            BleScannedDevice {
-                name,
-                address: dev.address,
-                rssi: dev.rssi,
-                is_priority,
-            }
-        })
-        .collect())
-}
-
-/// Returns `true` if `dev` matches any currently connected detector address.
-#[must_use]
-pub fn is_ble_device_connected(
-    dev: &BleScannedDevice,
-    connected: &[(String, luracs_clients::DeviceAddress)],
-) -> bool {
-    connected.iter().any(|(dev_name, addr)| {
-        let addr_match = match addr {
-            luracs_clients::DeviceAddress::Ble { name, address } => {
-                address
-                    .as_deref()
-                    .is_some_and(|a| !a.is_empty() && a.eq_ignore_ascii_case(&dev.address))
-                    || (!name.is_empty() && name.eq_ignore_ascii_case(&dev.name))
-            }
-            _ => false,
-        };
-        addr_match || (!dev_name.is_empty() && dev_name.eq_ignore_ascii_case(&dev.name))
-    })
-}
-
-/// Sorts scanned BLE devices with priority detectors first, then by name
-/// case-insensitively.
-pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
-    devices.sort_by(|a, b| {
-        b.is_priority.cmp(&a.is_priority).then_with(|| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-        })
-    });
-    devices
 }
 
 impl BluetoothWindow {
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn can_connect(&self) -> bool {
         self.selected_idx
-            .and_then(|i| self.devices.get(i))
+            .and_then(|idx| self.devices.get(idx))
             .is_some()
     }
+
     /// Cancels any active BLE scan and discards its result channel.
     pub fn cancel_scan(&mut self) {
         // INVARIANT: signaling `cancel_tx` and dropping `self.rx` prevents a
         // late result from an earlier scan from racing with and overwriting a
         // newly started scan's device list.
-        if let Some(tx) = self.cancel_tx.take() {
-            let _ = tx.send(true);
+        if let Some(tx) = self.cancel_tx.take()
+            && let Err(err) = tx.send(true)
+        {
+            tracing::debug!(error = %err, "BLE scan already finished before cancel");
         }
         self.scanning = false;
         self.scan_started_at = None;
@@ -120,16 +71,19 @@ impl BluetoothWindow {
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.devices.is_empty()
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub const fn is_scanning(&self) -> bool {
         self.scanning
     }
@@ -138,15 +92,15 @@ impl BluetoothWindow {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            scan_duration: Duration::from_secs(5),
-            scanning: false,
-            scan_started_at: None,
             cancel_tx: None,
-            rx: None,
             devices: Vec::new(),
+            error_message: None,
+            rx: None,
+            scan_duration: Duration::from_secs(5),
+            scan_started_at: None,
+            scanning: false,
             selected_idx: None,
             selected_kind: BleDeviceKind::Auto,
-            error_message: None,
         }
     }
 
@@ -178,10 +132,13 @@ impl BluetoothWindow {
         if connected.is_empty() || self.devices.is_empty() {
             return;
         }
-        let selected = self.selected_idx.and_then(|i| self.devices.get(i).cloned());
+        let selected = self
+            .selected_idx
+            .and_then(|idx| self.devices.get(idx).cloned());
         self.devices
             .retain(|dev| !is_ble_device_connected(dev, connected));
-        self.selected_idx = selected.and_then(|sel| self.devices.iter().position(|d| d == &sel));
+        self.selected_idx =
+            selected.and_then(|sel| self.devices.iter().position(|dev| dev == &sel));
     }
 
     /// Internal workbench helper exposed across frontend crates.
@@ -194,7 +151,7 @@ impl BluetoothWindow {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "ble_device_kind",
                 &mut self.selected_kind,
-                BleDeviceKind::ALL.iter().map(|&k| (k, k.label())),
+                BleDeviceKind::ALL.iter().map(|&kind| (kind, kind.label())),
             )
             .a11y_label("Device Type")
             .show(ui);
@@ -203,11 +160,10 @@ impl BluetoothWindow {
         craft_ui_widgets::display::Divider::horizontal().show(ui);
 
         if self.scanning {
-            let remaining = self.scan_started_at.map_or(0, |t| {
-                self.scan_duration
-                    .saturating_sub(t.elapsed())
-                    .as_secs_f64()
-                    .ceil() as u64
+            let remaining = self.scan_started_at.map_or(0, |started| {
+                let rem = self.scan_duration.saturating_sub(started.elapsed());
+                rem.as_secs()
+                    .saturating_add(u64::from(rem.subsec_nanos() > 0))
             });
             if remaining > 0 {
                 ui.label(format!("Scanning... {remaining}s"));
@@ -219,7 +175,9 @@ impl BluetoothWindow {
         } else {
             for (idx, dev) in self.devices.iter().enumerate() {
                 let prefix = if dev.is_priority { "☢ " } else { "" };
-                let rssi_str = dev.rssi.map_or_else(String::new, |r| format!(" ({r} dBm)"));
+                let rssi_str = dev
+                    .rssi
+                    .map_or_else(String::new, |rssi| format!(" ({rssi} dBm)"));
                 let label = format!("{prefix}{} [{}]{rssi_str}", dev.name, dev.address);
                 let resp = Button::new(label)
                     .variant(if self.selected_idx == Some(idx) {
@@ -270,15 +228,17 @@ impl BluetoothWindow {
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn selected_command(&self) -> Option<ConnectionCommand> {
         self.selected_idx
-            .and_then(|i| self.devices.get(i))
+            .and_then(|idx| self.devices.get(idx))
             .map(|dev| ConnectionCommand::Ble {
                 name: dev.name.clone(),
                 address: dev.address.clone(),
                 kind: self.selected_kind,
             })
     }
+
     /// Cancels any in-flight scan and spawns a new asynchronous BLE discovery task.
     pub fn start_scan(&mut self, handle: &Handle, ctx: &egui::Context) {
         self.cancel_scan();
@@ -309,4 +269,60 @@ impl Default for BluetoothWindow {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Returns `true` if `dev` matches any currently connected detector address.
+fn is_ble_device_connected(
+    dev: &BleScannedDevice,
+    connected: &[(String, luracs_clients::DeviceAddress)],
+) -> bool {
+    connected.iter().any(|(dev_name, addr)| {
+        let addr_match = match addr {
+            luracs_clients::DeviceAddress::Ble { name, address } => {
+                address.as_deref().is_some_and(|addr_str| {
+                    !addr_str.is_empty() && addr_str.eq_ignore_ascii_case(&dev.address)
+                }) || (!name.is_empty() && name.eq_ignore_ascii_case(&dev.name))
+            }
+            luracs_clients::DeviceAddress::Usb { .. }
+            | luracs_clients::DeviceAddress::Network { .. }
+            | luracs_clients::DeviceAddress::Serial { .. }
+            | luracs_clients::DeviceAddress::Other(_) => false,
+        };
+        addr_match || (!dev_name.is_empty() && dev_name.eq_ignore_ascii_case(&dev.name))
+    })
+}
+
+async fn scan_ble_devices(
+    duration: Duration,
+    cancel: watch::Receiver<bool>,
+) -> Result<Vec<BleScannedDevice>, String> {
+    let peripherals = luracs_core::scan_ble_peripherals(duration, cancel).await?;
+    Ok(peripherals
+        .into_iter()
+        .map(|dev| {
+            let name = dev.name.unwrap_or_else(|| dev.address.clone());
+            let lower = name.to_ascii_lowercase();
+            let is_priority = lower.contains("radiacode") || lower.contains("raysid");
+            BleScannedDevice {
+                name,
+                address: dev.address,
+                rssi: dev.rssi,
+                is_priority,
+            }
+        })
+        .collect())
+}
+
+/// Sorts scanned BLE devices with priority detectors first, then by name
+/// case-insensitively.
+#[must_use]
+pub fn sort_ble_devices(mut devices: Vec<BleScannedDevice>) -> Vec<BleScannedDevice> {
+    devices.sort_by(|lhs, rhs| {
+        rhs.is_priority.cmp(&lhs.is_priority).then_with(|| {
+            lhs.name
+                .to_ascii_lowercase()
+                .cmp(&rhs.name.to_ascii_lowercase())
+        })
+    });
+    devices
 }

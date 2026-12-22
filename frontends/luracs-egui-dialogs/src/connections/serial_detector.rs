@@ -20,26 +20,28 @@ use super::serial_gps::SerialPortEntry;
 const BAUD_RATES: [u32; 6] = [9600, 19_200, 38_400, 57_600, 115_200, 230_400];
 
 /// Dialog state for connecting to an RS-232 serial radiation detector.
+#[derive(Debug)]
 pub struct SerialDetectorWindow {
-    /// Selected or manually entered serial device path (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
-    pub port: String,
     /// Serial baud rate in bits/s (defaults to `38400` for ORTEC `digiDART`).
     pub baud_rate: u32,
+    error_message: Option<String>,
     /// Selected serial detector protocol/model family.
     pub kind: SerialDeviceKind,
+    /// Selected or manually entered serial device path (e.g., `"/dev/ttyUSB0"` or `"COM3"`).
+    pub port: String,
     pub(super) ports: Vec<SerialPortEntry>,
-    error_message: Option<String>,
 }
 
 impl SerialDetectorWindow {
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn build_command(&self) -> Option<ConnectionCommand> {
         let trimmed = self.port.trim();
         if trimmed.is_empty() {
             None
         } else {
             Some(ConnectionCommand::Serial {
-                port: trimmed.to_string(),
+                port: trimmed.to_owned(),
                 baud_rate: self.baud_rate,
                 kind: self.kind,
             })
@@ -47,16 +49,19 @@ impl SerialDetectorWindow {
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn error_message(&self) -> Option<&str> {
         self.error_message.as_deref()
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub const fn is_ports_empty(&self) -> bool {
         self.ports.is_empty()
     }
 
     /// Internal workbench helper exposed across frontend crates.
+    #[must_use]
     pub fn is_valid(&self) -> bool {
         !self.port.trim().is_empty()
     }
@@ -80,15 +85,15 @@ impl SerialDetectorWindow {
             Ok(list) => {
                 self.ports = list
                     .into_iter()
-                    .map(|p| SerialPortEntry {
-                        port_name: p.port_name,
-                        description: p.description,
+                    .map(|port| SerialPortEntry {
+                        port_name: port.port_name,
+                        description: port.description,
                     })
                     .collect();
             }
-            Err(e) => {
+            Err(err) => {
                 self.ports.clear();
-                self.error_message = Some(format!("Failed to list serial ports: {e}"));
+                self.error_message = Some(format!("Failed to list serial ports: {err}"));
             }
         }
     }
@@ -105,14 +110,16 @@ impl SerialDetectorWindow {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "serial_detector_kind",
                 &mut self.kind,
-                SerialDeviceKind::ALL.iter().map(|&k| (k, k.label())),
+                SerialDeviceKind::ALL
+                    .iter()
+                    .map(|&kind| (kind, kind.label())),
             )
             .a11y_label("Device Type")
             .show(ui);
             ui.end_row();
 
             ui.label("Port:");
-            ui.allocate_ui(egui::vec2(260.0, ui.spacing().interact_size.y), |ui| {
+            ui.allocate_ui(egui::vec2(260.0_f32, ui.spacing().interact_size.y), |ui| {
                 TextField::new("Port", Bind::bound(&mut self.port))
                     .placeholder("/dev/ttyUSB0 or COM3")
                     .sizing(Sizing::FillWidth)
@@ -124,7 +131,7 @@ impl SerialDetectorWindow {
             luracs_egui_kit::widgets::CraftSelect::pairs(
                 "serial_detector_baud",
                 &mut self.baud_rate,
-                BAUD_RATES.iter().map(|&b| (b, b.to_string())),
+                BAUD_RATES.iter().map(|&baud| (baud, baud.to_string())),
             )
             .a11y_label("Baud Rate")
             .show(ui);

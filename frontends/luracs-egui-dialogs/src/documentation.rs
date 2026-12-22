@@ -18,11 +18,11 @@ use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split, UiMetrics};
 
 /// Resizable Markdown viewer window displaying the nuclear data bibliography.
 pub struct BibliographyWindow {
-    /// Whether the bibliography window is currently open.
-    pub open: bool,
     cached_content: String,
     loaded_path: Option<PathBuf>,
     md_cache: CommonMarkCache,
+    /// Whether the bibliography window is currently open.
+    pub open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -33,37 +33,13 @@ struct DocEntry {
 
 /// Resizable Markdown browser window listing documentation pages in a sidebar.
 pub struct DocumentationWindow {
-    /// Whether the documentation window is currently open.
-    pub open: bool,
-    entries: Vec<DocEntry>,
-    selected_idx: usize,
     cached_content: String,
+    entries: Vec<DocEntry>,
     loaded_dir: Option<PathBuf>,
     md_cache: CommonMarkCache,
-}
-
-fn collect_doc_entries(doc_dir: &Path) -> Vec<DocEntry> {
-    let mut entries = Vec::new();
-    for entry in WalkDir::new(doc_dir).into_iter().flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if !ext.eq_ignore_ascii_case("md") {
-            continue;
-        }
-        let rel = path.strip_prefix(doc_dir).unwrap_or(path);
-        let label = rel.with_extension("").to_string_lossy().replace('\\', "/");
-        entries.push(DocEntry {
-            label,
-            path: path.to_path_buf(),
-        });
-    }
-    entries.sort_by(|a, b| a.label.cmp(&b.label));
-    entries
+    /// Whether the documentation window is currently open.
+    pub open: bool,
+    selected_idx: usize,
 }
 
 impl BibliographyWindow {
@@ -73,16 +49,17 @@ impl BibliographyWindow {
         }
         self.loaded_path = Some(md_path.to_path_buf());
         self.cached_content = std::fs::read_to_string(md_path)
-            .unwrap_or_else(|e| format!("Could not load {}: {e}", md_path.display()));
+            .unwrap_or_else(|err| format!("Could not load {}: {err}", md_path.display()));
     }
 
     /// Creates a closed bibliography viewer window.
+    #[must_use]
     pub fn new() -> Self {
         Self {
-            open: false,
             cached_content: String::new(),
             loaded_path: None,
             md_cache: CommonMarkCache::default(),
+            open: false,
         }
     }
 
@@ -103,8 +80,8 @@ impl BibliographyWindow {
             "bibliography_window",
             "Bibliography",
             WindowPolicy::Resizable {
-                default: [860.0, 620.0],
-                min: [640.0, 460.0],
+                default: [860.0_f32, 620.0_f32],
+                min: [640.0_f32, 460.0_f32],
             },
         )
         .show(
@@ -135,6 +112,15 @@ impl BibliographyWindow {
     }
 }
 
+impl std::fmt::Debug for BibliographyWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BibliographyWindow")
+            .field("open", &self.open)
+            .field("loaded_path", &self.loaded_path)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for BibliographyWindow {
     fn default() -> Self {
         Self::new()
@@ -151,27 +137,29 @@ impl DocumentationWindow {
         self.selected_idx = self
             .entries
             .iter()
-            .position(|e| e.label == "Welcome")
+            .position(|entry| entry.label == "Welcome")
             .unwrap_or(0);
         self.load_selected();
     }
+
     fn load_selected(&mut self) {
         self.cached_content = self
             .entries
             .get(self.selected_idx)
-            .and_then(|e| std::fs::read_to_string(&e.path).ok())
-            .unwrap_or_else(|| "Documentation file not found.".to_string());
+            .and_then(|entry| std::fs::read_to_string(&entry.path).ok())
+            .unwrap_or_else(|| "Documentation file not found.".to_owned());
     }
 
     /// Creates a closed documentation browser window.
+    #[must_use]
     pub fn new() -> Self {
         Self {
-            open: false,
-            entries: Vec::new(),
-            selected_idx: 0,
             cached_content: String::new(),
+            entries: Vec::new(),
             loaded_dir: None,
             md_cache: CommonMarkCache::default(),
+            open: false,
+            selected_idx: 0,
         }
     }
 
@@ -192,15 +180,15 @@ impl DocumentationWindow {
             "documentation_window",
             "Documentation",
             WindowPolicy::Resizable {
-                default: [860.0, 620.0],
-                min: [640.0, 460.0],
+                default: [860.0_f32, 620.0_f32],
+                min: [640.0_f32, 460.0_f32],
             },
         )
         .show(
             ui,
-            |ui| {
-                let metrics = UiMetrics::from_ui(ui);
-                let sidebar_w = metrics.clamp_em(15.0, 160.0, 260.0);
+            |body_ui| {
+                let metrics = UiMetrics::from_ui(body_ui);
+                let sidebar_w = metrics.clamp_em(15.0_f32, 160.0_f32, 260.0_f32);
                 let mut clicked_idx = None;
                 let entries = &self.entries;
                 let selected_idx = self.selected_idx;
@@ -209,25 +197,33 @@ impl DocumentationWindow {
 
                 Split::horizontal("doc_win_split")
                     .resizable(true)
-                    .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                        for (idx, entry) in entries.iter().enumerate() {
-                            if Button::new(entry.label.clone())
-                                .variant(if idx == selected_idx {
-                                    Variant::look(Emphasis::Soft, Tone::Accent)
-                                } else {
-                                    Variant::GHOST
-                                })
-                                .show(ui)
-                                .clicked()
-                            {
-                                clicked_idx = Some(idx);
+                    .pane(
+                        SizeSpec::Fixed(sidebar_w),
+                        ScrollMode::Vertical,
+                        |pane_ui| {
+                            for (idx, entry) in entries.iter().enumerate() {
+                                if Button::new(entry.label.clone())
+                                    .variant(if idx == selected_idx {
+                                        Variant::look(Emphasis::Soft, Tone::Accent)
+                                    } else {
+                                        Variant::GHOST
+                                    })
+                                    .show(pane_ui)
+                                    .clicked()
+                                {
+                                    clicked_idx = Some(idx);
+                                }
                             }
-                        }
-                    })
-                    .pane(SizeSpec::Fill { min: 200.0 }, ScrollMode::Vertical, |ui| {
-                        CommonMarkViewer::new().show(ui, md_cache, cached_content);
-                    })
-                    .show(ui);
+                        },
+                    )
+                    .pane(
+                        SizeSpec::Fill { min: 200.0_f32 },
+                        ScrollMode::Vertical,
+                        |pane_ui| {
+                            CommonMarkViewer::new().show(pane_ui, md_cache, cached_content);
+                        },
+                    )
+                    .show(body_ui);
 
                 if let Some(idx) = clicked_idx {
                     self.selected_idx = idx;
@@ -252,10 +248,44 @@ impl DocumentationWindow {
     }
 }
 
+impl std::fmt::Debug for DocumentationWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DocumentationWindow")
+            .field("open", &self.open)
+            .field("selected_idx", &self.selected_idx)
+            .field("loaded_dir", &self.loaded_dir)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for DocumentationWindow {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn collect_doc_entries(doc_dir: &Path) -> Vec<DocEntry> {
+    let mut entries = Vec::new();
+    for entry in WalkDir::new(doc_dir).into_iter().flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|ext_os| ext_os.to_str()) else {
+            continue;
+        };
+        if !ext.eq_ignore_ascii_case("md") {
+            continue;
+        }
+        let rel = path.strip_prefix(doc_dir).unwrap_or(path);
+        let label = rel.with_extension("").to_string_lossy().replace('\\', "/");
+        entries.push(DocEntry {
+            label,
+            path: path.to_path_buf(),
+        });
+    }
+    entries.sort_by(|lhs, rhs| lhs.label.cmp(&rhs.label));
+    entries
 }
 
 #[cfg(test)]
@@ -265,7 +295,7 @@ mod tests {
     #[test]
     fn documentation_and_bibliography_use_resizable_viewport_shell() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::Queryable as _;
 
         let dir = std::env::temp_dir().join("luracs_test_doc_t9");
         drop(std::fs::remove_dir_all(&dir));
@@ -277,8 +307,9 @@ mod tests {
 
         // 1. DocumentationWindow: ViewportShell::Resizable (Escape closes) + Split::horizontal sidebar
         let doc_dir = dir.clone();
-        let mut doc_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(860.0, 620.0))
+        let mut doc_harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(860.0_f32, 620.0_f32))
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, win: &mut DocumentationWindow| {
@@ -293,7 +324,7 @@ mod tests {
         // Sidebar and content render side by side inside [860, 620]
         let manual_rect = doc_harness.get_by_label("Manual").rect();
         assert!(
-            manual_rect.max.x <= 280.0,
+            manual_rect.max.x <= 280.0_f32,
             "Sidebar item should stay within left Split pane, got {manual_rect:?}"
         );
         doc_harness.get_by_label("Manual").click();
@@ -309,8 +340,9 @@ mod tests {
         );
 
         // 2. BibliographyWindow: ViewportShell::Resizable (Escape closes)
-        let mut bib_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
-            .with_size(egui::vec2(860.0, 620.0))
+        let mut bib_harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
+            .with_size(egui::vec2(860.0_f32, 620.0_f32))
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, win: &mut BibliographyWindow| {
@@ -332,12 +364,12 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_doc_entries_and_bibliography() {
+    fn collect_doc_entries_and_bibliography() {
         let docs = collect_doc_entries(Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../resources/docs/documentation"
         )));
-        assert!(docs.iter().any(|e| e.label == "Welcome"));
+        assert!(docs.iter().any(|entry| entry.label == "Welcome"));
         assert!(
             Path::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -348,9 +380,9 @@ mod tests {
     }
 
     #[test]
-    fn test_documentation_and_bibliography_windows_kittest() {
+    fn documentation_and_bibliography_windows_kittest() {
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::Queryable as _;
 
         let dir = std::env::temp_dir().join("luracs_test_doc_windows");
         drop(std::fs::remove_dir_all(&dir));
@@ -362,7 +394,8 @@ mod tests {
 
         // 1. DocumentationWindow
         let doc_dir = dir.clone();
-        let mut harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
+        let mut harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, win: &mut DocumentationWindow| {
@@ -395,7 +428,8 @@ mod tests {
         assert!(bib.cached_content.contains("Could not load"));
         bib.loaded_path = None;
 
-        let mut bib_harness = Harness::builder().with_context_setup(luracs_egui_kit::install_craft_runtime)
+        let mut bib_harness = Harness::builder()
+            .with_context_setup(luracs_egui_kit::install_craft_runtime)
             .with_accessibility_check(false)
             .build_ui_state(
                 move |ui, win: &mut BibliographyWindow| {

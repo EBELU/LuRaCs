@@ -1,13 +1,14 @@
-//! Two-pane Craft Settings dialog with a left navigation sidebar (Application
-//! categories — Theme, Shortcuts, Plotting, Importing, Scanning, GPS & map,
-//! Optimizer, Real-time values, Spectrogram, Logging, Layouts — plus connected
-//! Detectors).
+//! Two-pane Craft Settings dialog with navigation sidebar and staged draft state.
+//!
+//! Covers application categories (Theme, Shortcuts, Plotting, Importing,
+//! Scanning, GPS & map, Optimizer, Real-time values, Spectrogram, Logging,
+//! Layouts) plus per-detector live hardware settings.
 //!
 //! Changes are staged in a `SettingsDraft` and committed on Apply via
 //! [`Settings::update`](luracs_core::settings::Settings::update), which emits
 //! `SettingChanged` events, and [`AppCommand::SetTheme`](luracs_core::AppCommand::SetTheme)
-//! when the active theme name changes. All 6 appearance controls (Theme,
-//! Craft Tone, UI Density, UI Font, and Font Size) live-preview through
+//! when the active theme name changes. All appearance controls (Theme, Craft
+//! Tone, UI Density, UI Font, and Font Size) live-preview through
 //! [`luracs_egui_kit::theme_egui::apply_appearance`] and revert cleanly on Cancel/Discard.
 //!
 //! Fields whose new value only takes effect on next launch
@@ -28,7 +29,7 @@ use craft_ui_widgets::buttons::Button;
 use eframe::egui;
 
 use luracs_core::RunManager;
-use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt};
+use luracs_core::settings::{Category, Settings, SharedSettings, SharedSettingsExt as _};
 use luracs_core::theme::ThemeManager;
 use luracs_egui_kit::LayoutStore;
 use luracs_egui_kit::chrome::{ViewportShell, WindowPolicy};
@@ -51,28 +52,28 @@ pub const VIEWPORT_ID: &str = luracs_egui_kit::chrome::SETTINGS_VIEWPORT_ID;
 /// Application-level settings categories in the left navigation sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSettingsSection {
-    /// Theme palette, Craft surface style/tone/density, plot colors, and font size.
-    Theme,
-    /// Global keyboard shortcut overrides and conflict inspection.
-    Shortcuts,
-    /// Spectrum draw mode, maximum energy axis (`keV`), and tabbed/combined layout.
-    Plotting,
-    /// Default import behavior for ROIs, instruments, and calibrations.
-    Importing,
-    /// Acquisition polling intervals and USB/BLE scan durations (`s`).
-    Scanning,
     /// GPS sampling frequency (`Hz`), track marker alpha, and extra metadata flags.
     Gps,
-    /// Peak-fitting optimizer iteration limit, tolerance, and chi-squared weighting.
-    Optimizer,
-    /// Real-time count-rate and dose-rate ring-buffer length.
-    RealTime,
-    /// Spectrogram history length and ROI display window (`s`).
-    Spectrogram,
-    /// Log verbosity, ring-buffer size (restart required), and file/console sinks.
-    Logging,
+    /// Default import behavior for ROIs, instruments, and calibrations.
+    Importing,
     /// Workbench layout preset reset and JSON import/export controls.
     Layouts,
+    /// Log verbosity, ring-buffer size (restart required), and file/console sinks.
+    Logging,
+    /// Peak-fitting optimizer iteration limit, tolerance, and chi-squared weighting.
+    Optimizer,
+    /// Spectrum draw mode, maximum energy axis (`keV`), and tabbed/combined layout.
+    Plotting,
+    /// Real-time count-rate and dose-rate ring-buffer length.
+    RealTime,
+    /// Acquisition polling intervals and USB/BLE scan durations (`s`).
+    Scanning,
+    /// Global keyboard shortcut overrides and conflict inspection.
+    Shortcuts,
+    /// Spectrogram history length and ROI display window (`s`).
+    Spectrogram,
+    /// Theme palette, Craft surface style/tone/density, plot colors, and font size.
+    Theme,
 }
 
 pub(super) enum LayoutFileResult {
@@ -84,34 +85,34 @@ pub(super) enum LayoutFileResult {
 /// Active sub-view inside the collapsible Craft Theme Inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum ThemeInspectorTab {
+    Problems,
     #[default]
     Tokens,
-    Problems,
 }
 
 /// Floating two-pane Settings window with staged draft state and live theme preview.
 pub struct SettingsDialog {
-    /// Whether the window is currently open (`open_with` refreshes the draft and sets this to `true`).
-    pub open: bool,
-    draft: SettingsDraft,
-    committed_theme_name: String,
+    capturing_command: Option<&'static str>,
     committed_appearance: luracs_egui_kit::theme_egui::CraftAppearance,
     committed_font_size: u32,
-    live_preview_dirty: bool,
-    show_theme_inspector: bool,
-    theme_inspector_tab: ThemeInspectorTab,
-    selected_theme_token: Option<craft_theme::ColorToken>,
-    shortcut_filter: String,
-    capturing_command: Option<&'static str>,
-    selected_nav: SettingsNavSelection,
+    committed_theme_name: String,
     device_drafts: HashMap<String, DeviceSettingsDraft>,
-    layout_file_slot: PendingFileSlot<LayoutFileResult>,
+    draft: SettingsDraft,
     /// Outbox for `GuiAction`s (theme commands, layout import/export/reset, settings side effects).
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
     #[cfg(test)]
-    last_sidebar_rect: egui::Rect,
-    #[cfg(test)]
     last_content_rect: egui::Rect,
+    #[cfg(test)]
+    last_sidebar_rect: egui::Rect,
+    layout_file_slot: PendingFileSlot<LayoutFileResult>,
+    live_preview_dirty: bool,
+    /// Whether the window is currently open (`open_with` refreshes the draft and sets this to `true`).
+    pub open: bool,
+    selected_nav: SettingsNavSelection,
+    selected_theme_token: Option<craft_theme::ColorToken>,
+    shortcut_filter: String,
+    show_theme_inspector: bool,
+    theme_inspector_tab: ThemeInspectorTab,
 }
 
 /// Active item in the two-pane Settings window sidebar.
@@ -123,83 +124,11 @@ pub enum SettingsNavSelection {
     Detector(String),
 }
 
-/// Renders a full-width Craft sidebar navigation row with rounded hover/selection highlight,
-/// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
-/// truncation with hover tooltip.
-fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
-    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-    let enabled = ui.is_enabled();
-    let height = ui
-        .spacing()
-        .interact_size
-        .y
-        .max(tokens.typography.body + 10.0);
-    let width = ui.available_width().max(1.0);
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
-
-    let mut elided = false;
-    if ui.is_rect_visible(rect) {
-        let cr =
-            egui::CornerRadius::same(tokens.shape.control_radius.round().clamp(0.0, 255.0) as u8);
-        let bg = if selected {
-            tokens.colors.accent.selected
-        } else if enabled && response.is_pointer_button_down_on() {
-            tokens.colors.state.pressed
-        } else if enabled && response.hovered() {
-            tokens.colors.state.hover
-        } else {
-            egui::Color32::TRANSPARENT
-        };
-        if bg != egui::Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, cr, bg);
-        }
-        if selected {
-            let accent_bar = egui::Rect::from_min_max(
-                egui::pos2(rect.left(), rect.top() + 3.0),
-                egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0),
-            );
-            ui.painter().rect_filled(
-                accent_bar,
-                egui::CornerRadius::ZERO,
-                tokens.colors.accent.accent,
-            );
-        }
-        if enabled && response.has_focus() {
-            ui.painter().rect_stroke(
-                rect,
-                cr,
-                egui::Stroke::new(1.5, tokens.colors.accent.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let fg = if !enabled {
-            tokens.colors.text.disabled
-        } else if selected || response.hovered() {
-            tokens.colors.text.primary
-        } else {
-            tokens.colors.text.muted
-        };
-        let text_left = rect.left() + 10.0;
-        let avail_w = (rect.right() - 6.0 - text_left).max(1.0);
-        let mut job = egui::text::LayoutJob::single_section(
-            label.to_owned(),
-            egui::TextFormat::simple(egui::FontId::proportional(tokens.typography.body), fg),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(avail_w);
-        let galley = ui.painter().layout_job(job);
-        elided = galley.elided;
-        let text_pos = egui::pos2(text_left, galley.size().y.mul_add(-0.5, rect.center().y));
-        ui.painter().galley(text_pos, galley, fg);
-    }
-
-    if elided {
-        response = response.on_hover_text(label);
-    }
-
-    response
+#[derive(Default)]
+struct LoggingSideEffects {
+    catch_exceptions: Option<bool>,
+    write_to_console: Option<bool>,
+    write_to_file: Option<bool>,
 }
 
 impl AppSettingsSection {
@@ -250,364 +179,165 @@ impl SettingsDialog {
         self.capturing_command = None;
         let mut effects = SettingsSideEffects::default();
         let current_theme_name = settings.read_settings().theme.name.clone();
-        let theme_name_changed = current_theme_name != self.draft.theme_name;
+        let theme_name_changed = current_theme_name != self.draft.theme.name;
+        let appearance_changed = self.draft.theme.appearance != self.committed_appearance;
+        self.apply_theme_preview(ui, registry, theme_name_changed, appearance_changed);
 
-        let appearance_changed = self.draft.appearance != self.committed_appearance;
-        let font_size_changed = self.draft.font_size != self.committed_font_size;
+        // INVARIANT: Persist all changed fields under a single `SharedSettings`
+        // write lock and explicitly drop the guard before running logging or
+        // modal side effects so nothing can deadlock on re-entrant reads.
+        let mut restart_fields: Vec<&'static str> = Vec::new();
+        let (color_scheme_changed, spectrogram_history_changed, logging_changes) = {
+            let mut settings_guard = settings.write_settings();
+            let color_scheme_changed = self.apply_theme_fields(
+                &mut settings_guard,
+                theme_name_changed,
+                appearance_changed,
+            );
+            apply_plotting_and_importing(&mut settings_guard, &self.draft);
+            apply_scanning_and_gps(&mut settings_guard, &mut self.draft);
+            let spectrogram_history_changed =
+                apply_optimizer_realtime_and_spectrogram(&mut settings_guard, &self.draft);
+            let logging_changes = apply_logging_and_keybindings(
+                &mut settings_guard,
+                &self.draft,
+                &mut effects,
+                &mut restart_fields,
+            );
+
+            if let Err(err) = settings_guard.save() {
+                tracing::warn!(error = %err, "failed to persist settings after Apply");
+            }
+            drop(settings_guard);
+            (
+                color_scheme_changed,
+                spectrogram_history_changed,
+                logging_changes,
+            )
+        };
+
+        self.emit_apply_side_effects(
+            color_scheme_changed,
+            spectrogram_history_changed,
+            &logging_changes,
+            &restart_fields,
+            &mut effects,
+            modal_stack,
+        );
+        effects
+    }
+
+    fn apply_theme_fields(
+        &self,
+        settings_guard: &mut Settings,
+        theme_name_changed: bool,
+        appearance_changed: bool,
+    ) -> bool {
+        if theme_name_changed {
+            put_setting(
+                settings_guard,
+                Category::Theme,
+                "name",
+                serde_json::json!(self.draft.theme.name),
+            );
+        }
+        if appearance_changed {
+            let brightness_val = luracs_egui_kit::theme_egui::format_craft_brightness(
+                self.draft.theme.appearance.brightness,
+            )
+            .map(str::to_owned);
+            if settings_guard.theme.craft_brightness != brightness_val {
+                put_setting(
+                    settings_guard,
+                    Category::Theme,
+                    "craft_brightness",
+                    serde_json::json!(brightness_val),
+                );
+            }
+            let density_val = Some(
+                luracs_egui_kit::theme_egui::format_craft_density(
+                    self.draft.theme.appearance.density,
+                )
+                .to_owned(),
+            );
+            if settings_guard.theme.craft_density != density_val {
+                put_setting(
+                    settings_guard,
+                    Category::Theme,
+                    "craft_density",
+                    serde_json::json!(density_val),
+                );
+            }
+            let ui_font_val = Some(
+                luracs_egui_kit::theme_egui::format_craft_ui_font(
+                    self.draft.theme.appearance.ui_font,
+                )
+                .to_owned(),
+            );
+            if settings_guard.theme.craft_ui_font != ui_font_val {
+                put_setting(
+                    settings_guard,
+                    Category::Theme,
+                    "craft_ui_font",
+                    serde_json::json!(ui_font_val),
+                );
+            }
+        }
+        let color_scheme_changed =
+            if settings_guard.theme.color_rotator_scheme == self.draft.theme.color_rotator_scheme {
+                false
+            } else {
+                put_setting(
+                    settings_guard,
+                    Category::Theme,
+                    "color_rotator_scheme",
+                    serde_json::json!(self.draft.theme.color_rotator_scheme),
+                );
+                true
+            };
+        if settings_guard.theme.font_size != self.draft.theme.font_size {
+            put_setting(
+                settings_guard,
+                Category::Theme,
+                "font_size",
+                serde_json::json!(self.draft.theme.font_size),
+            );
+        }
+        color_scheme_changed
+    }
+
+    fn apply_theme_preview(
+        &mut self,
+        ui: &egui::Ui,
+        registry: &luracs_core::theme::ThemeRegistry,
+        theme_name_changed: bool,
+        appearance_changed: bool,
+    ) {
+        let font_size_changed = self.draft.theme.font_size != self.committed_font_size;
         if theme_name_changed || appearance_changed || font_size_changed || self.live_preview_dirty
         {
             if let Some(theme_def) = registry
-                .get(&self.draft.theme_name)
+                .get(&self.draft.theme.name)
                 .or_else(|| registry.iter().next())
             {
                 luracs_egui_kit::theme_egui::apply_appearance(
                     ui.ctx(),
                     theme_def,
-                    self.draft.appearance,
-                    self.draft.font_size as f32,
+                    self.draft.theme.appearance,
+                    font_size_f32(self.draft.theme.font_size),
                 );
             }
-            self.committed_theme_name = self.draft.theme_name.clone();
-            self.committed_appearance = self.draft.appearance;
-            self.committed_font_size = self.draft.font_size;
+            self.committed_theme_name = self.draft.theme.name.clone();
+            self.committed_appearance = self.draft.theme.appearance;
+            self.committed_font_size = self.draft.theme.font_size;
             self.live_preview_dirty = false;
         }
         if theme_name_changed {
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::SetTheme {
-                    name: self.draft.theme_name.clone(),
+                    name: self.draft.theme.name.clone(),
                 });
         }
-
-        // INVARIANT: Persist all changed fields under a single `SharedSettings`
-        // write lock and explicitly drop the guard before running logging or
-        // modal side effects so nothing can deadlock on re-entrant reads.
-        let mut color_scheme_changed = false;
-        let mut spectrogram_history_changed: Option<usize> = None;
-        let mut logging_catch_changed: Option<bool> = None;
-        let mut logging_file_changed: Option<bool> = None;
-        let mut logging_console_changed: Option<bool> = None;
-        let mut restart_fields: Vec<&'static str> = Vec::new();
-
-        {
-            let mut s = settings.write_settings();
-
-            macro_rules! put {
-                ($cat:expr, $field:literal, $val:expr) => {
-                    drop(s.update($cat, $field, serde_json::to_value($val).unwrap()));
-                };
-            }
-
-            // Theme
-            if theme_name_changed {
-                put!(Category::Theme, "name", self.draft.theme_name.clone());
-            }
-            if appearance_changed {
-                let brightness_val = luracs_egui_kit::theme_egui::format_craft_brightness(
-                    self.draft.appearance.brightness,
-                )
-                .map(str::to_owned);
-                if s.theme.craft_brightness != brightness_val {
-                    put!(Category::Theme, "craft_brightness", brightness_val);
-                }
-                let density_val = Some(
-                    luracs_egui_kit::theme_egui::format_craft_density(
-                        self.draft.appearance.density,
-                    )
-                    .to_owned(),
-                );
-                if s.theme.craft_density != density_val {
-                    put!(Category::Theme, "craft_density", density_val);
-                }
-                let ui_font_val = Some(
-                    luracs_egui_kit::theme_egui::format_craft_ui_font(
-                        self.draft.appearance.ui_font,
-                    )
-                    .to_owned(),
-                );
-                if s.theme.craft_ui_font != ui_font_val {
-                    put!(Category::Theme, "craft_ui_font", ui_font_val);
-                }
-            }
-            if s.theme.color_rotator_scheme != self.draft.color_rotator_scheme {
-                put!(
-                    Category::Theme,
-                    "color_rotator_scheme",
-                    self.draft.color_rotator_scheme
-                );
-                color_scheme_changed = true;
-            }
-            if s.theme.font_size != self.draft.font_size {
-                put!(Category::Theme, "font_size", self.draft.font_size);
-            }
-
-            // Plotting
-            let (pen, brush) = self.draft.draw_mode.to_flags();
-            if s.plotting.pen != pen {
-                put!(Category::Plotting, "pen", pen);
-            }
-            if s.plotting.brush != brush {
-                put!(Category::Plotting, "brush", brush);
-            }
-            if (s.plotting.energy_max - self.draft.energy_max).abs() > f64::EPSILON {
-                put!(Category::Plotting, "energy_max", self.draft.energy_max);
-            }
-            if s.plotting.tabbed_spectrum_view != self.draft.tabbed_spectrum_view {
-                put!(
-                    Category::Plotting,
-                    "tabbed_spectrum_view",
-                    self.draft.tabbed_spectrum_view
-                );
-            }
-
-            // Importing
-            if s.importing.load_rois != self.draft.load_rois {
-                put!(Category::Importing, "load_rois", self.draft.load_rois);
-            }
-            if s.importing.load_instrument != self.draft.load_instrument {
-                put!(
-                    Category::Importing,
-                    "load_instrument",
-                    self.draft.load_instrument
-                );
-            }
-            if s.importing.load_calibration != self.draft.load_calibration {
-                put!(
-                    Category::Importing,
-                    "load_calibration",
-                    self.draft.load_calibration
-                );
-            }
-
-            // Scanning
-            if s.scanning.update_loop_delay_s != self.draft.update_loop_delay_s {
-                put!(
-                    Category::Scanning,
-                    "update_loop_delay_s",
-                    self.draft.update_loop_delay_s
-                );
-            }
-            if s.scanning.spectrum_update_delay_s != self.draft.spectrum_update_delay_s {
-                put!(
-                    Category::Scanning,
-                    "spectrum_update_delay_s",
-                    self.draft.spectrum_update_delay_s
-                );
-            }
-            if s.scanning.ui_scan_length != self.draft.ui_scan_length {
-                put!(
-                    Category::Scanning,
-                    "ui_scan_length",
-                    self.draft.ui_scan_length
-                );
-            }
-            if s.scanning.headless_scan_length != self.draft.headless_scan_length {
-                put!(
-                    Category::Scanning,
-                    "headless_scan_length",
-                    self.draft.headless_scan_length
-                );
-            }
-            let next_ortec_rbf_dir = {
-                let trimmed = self.draft.ortec_rbf_dir.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            };
-            if s.scanning.ortec_rbf_dir != next_ortec_rbf_dir {
-                put!(Category::Scanning, "ortec_rbf_dir", next_ortec_rbf_dir);
-            }
-            self.draft.ortec_rbf_dir = s.scanning.ortec_rbf_dir.clone().unwrap_or_default();
-
-            // GPS
-            if s.gps.sample_frequency != self.draft.gps_sample_frequency {
-                put!(
-                    Category::Gps,
-                    "sample_frequency",
-                    self.draft.gps_sample_frequency
-                );
-            }
-            if s.gps.point_alpha != self.draft.gps_point_alpha {
-                put!(Category::Gps, "point_alpha", self.draft.gps_point_alpha);
-            }
-            if s.gps.move_to_current_max_rate_s != self.draft.gps_move_to_current_max_rate_s {
-                put!(
-                    Category::Gps,
-                    "move_to_current_max_rate_s",
-                    self.draft.gps_move_to_current_max_rate_s
-                );
-            }
-            if s.gps.save_extra_gps_data != self.draft.gps_save_extra_gps_data {
-                put!(
-                    Category::Gps,
-                    "save_extra_gps_data",
-                    self.draft.gps_save_extra_gps_data
-                );
-            }
-            if s.gps.save_extra_measurement_time_data
-                != self.draft.gps_save_extra_measurement_time_data
-            {
-                put!(
-                    Category::Gps,
-                    "save_extra_measurement_time_data",
-                    self.draft.gps_save_extra_measurement_time_data
-                );
-            }
-
-            // Optimizer
-            if s.optimizer.max_iter != self.draft.optimizer_max_iter {
-                put!(
-                    Category::Optimizer,
-                    "max_iter",
-                    self.draft.optimizer_max_iter
-                );
-            }
-            if s.optimizer.tolerance != self.draft.optimizer_tolerance {
-                put!(
-                    Category::Optimizer,
-                    "tolerance",
-                    self.draft.optimizer_tolerance
-                );
-            }
-            if s.optimizer.use_chi2_weight != self.draft.optimizer_use_chi2_weight {
-                put!(
-                    Category::Optimizer,
-                    "use_chi2_weight",
-                    self.draft.optimizer_use_chi2_weight
-                );
-            }
-            if s.optimizer.integrate_bins != self.draft.optimizer_integrate_bins {
-                put!(
-                    Category::Optimizer,
-                    "integrate_bins",
-                    self.draft.optimizer_integrate_bins
-                );
-            }
-
-            // Real-time
-            if s.real_time.values_buffer_length != self.draft.real_time_values_buffer_length {
-                put!(
-                    Category::RealTime,
-                    "values_buffer_length",
-                    self.draft.real_time_values_buffer_length
-                );
-            }
-
-            // Spectrogram
-            if s.spectrogram.history_length != self.draft.spectrogram_history_length {
-                put!(
-                    Category::Spectrogram,
-                    "history_length",
-                    self.draft.spectrogram_history_length
-                );
-                spectrogram_history_changed = Some(self.draft.spectrogram_history_length);
-            }
-            if s.spectrogram.roi_display_duration_s != self.draft.spectrogram_roi_display_duration_s
-            {
-                put!(
-                    Category::Spectrogram,
-                    "roi_display_duration_s",
-                    self.draft.spectrogram_roi_display_duration_s
-                );
-            }
-
-            // Logging
-            if s.logging.verbose_calculations != self.draft.logging_verbose_calculations {
-                put!(
-                    Category::Logging,
-                    "verbose_calculations",
-                    self.draft.logging_verbose_calculations
-                );
-            }
-            if s.logging.buffer_length != self.draft.logging_buffer_length {
-                put!(
-                    Category::Logging,
-                    "buffer_length",
-                    self.draft.logging_buffer_length
-                );
-                restart_fields.push("logging.buffer_length");
-            }
-            if s.logging.catch_exceptions != self.draft.logging_catch_exceptions {
-                put!(
-                    Category::Logging,
-                    "catch_exceptions",
-                    self.draft.logging_catch_exceptions
-                );
-                logging_catch_changed = Some(self.draft.logging_catch_exceptions);
-            }
-            if s.logging.write_to_file != self.draft.logging_write_to_file {
-                put!(
-                    Category::Logging,
-                    "write_to_file",
-                    self.draft.logging_write_to_file
-                );
-                logging_file_changed = Some(self.draft.logging_write_to_file);
-            }
-            if s.logging.write_to_console != self.draft.logging_write_to_console {
-                put!(
-                    Category::Logging,
-                    "write_to_console",
-                    self.draft.logging_write_to_console
-                );
-                logging_console_changed = Some(self.draft.logging_write_to_console);
-            }
-
-            // Keybindings
-            let normalized_kb = luracs_core::Keymap::from_overrides(&self.draft.keybindings)
-                .overrides()
-                .clone();
-            if s.keybindings != normalized_kb {
-                match s.set_keybindings(normalized_kb) {
-                    Ok(()) => {
-                        effects.keybindings = Some(s.keybindings.clone());
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "failed to update keybindings");
-                    }
-                }
-            }
-
-            if let Err(e) = s.save() {
-                tracing::warn!(error = %e, "failed to persist settings after Apply");
-            }
-            drop(s);
-        } // write lock released
-
-        if color_scheme_changed {
-            effects.color_scheme = Some(self.draft.color_rotator_scheme);
-            tracing::info!(
-                scheme = ?self.draft.color_rotator_scheme,
-                "colour scheme changed",
-            );
-        }
-        if let Some(len) = spectrogram_history_changed {
-            effects.spectrogram_history_len = Some(len);
-            tracing::info!(length = len, "spectrogram history length changed");
-        }
-        if let Some(on) = logging_catch_changed {
-            luracs_core::logging::set_catch_exceptions(on);
-            tracing::info!(enabled = on, "catch_exceptions changed");
-        }
-        if let Some(on) = logging_file_changed {
-            luracs_core::logging::set_write_to_file(on);
-            tracing::info!(enabled = on, "write_to_file changed");
-        }
-        if let Some(on) = logging_console_changed {
-            luracs_core::logging::set_write_to_console(on);
-            tracing::info!(enabled = on, "write_to_console changed");
-        }
-
-        if !restart_fields.is_empty() {
-            let message = format!(
-                "The following settings require a restart of the program to \
-                 take effect:\n{}",
-                restart_fields.join("\n")
-            );
-            let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
-            modal_stack.push(Modal::new(
-                viewport_id,
-                ModalKind::Info(InfoModal::new("Restart required", message)),
-            ));
-        }
-        effects
     }
 
     /// Revert any active live preview, clear shortcut capture, and close the dialog.
@@ -619,6 +349,30 @@ impl SettingsDialog {
         self.revert_live_preview(ctx, registry);
         self.capturing_command = None;
         self.open = false;
+    }
+
+    fn emit_apply_side_effects(
+        &self,
+        color_scheme_changed: bool,
+        spectrogram_history_changed: Option<usize>,
+        logging_changes: &LoggingSideEffects,
+        restart_fields: &[&'static str],
+        effects: &mut SettingsSideEffects,
+        modal_stack: &mut Vec<Modal>,
+    ) {
+        if color_scheme_changed {
+            effects.color_scheme = Some(self.draft.theme.color_rotator_scheme);
+            tracing::info!(
+                scheme = ?self.draft.theme.color_rotator_scheme,
+                "colour scheme changed",
+            );
+        }
+        if let Some(len) = spectrogram_history_changed {
+            effects.spectrogram_history_len = Some(len);
+            tracing::info!(length = len, "spectrogram history length changed");
+        }
+        emit_logging_side_effects(logging_changes);
+        push_restart_modal(restart_fields, modal_stack);
     }
 
     /// Returns `true` when the Settings dialog is open and has an active
@@ -634,62 +388,59 @@ impl SettingsDialog {
         self.open && self.capturing_command.is_some()
     }
 
-    fn is_dirty(&self, s: &Settings) -> bool {
-        self.draft != SettingsDraft::from_settings(s)
+    fn is_dirty(&self, settings: &Settings) -> bool {
+        self.draft != SettingsDraft::from_settings(settings)
     }
 
     /// Creates a closed [`SettingsDialog`] initialized with default draft values.
+    #[must_use]
     pub fn new() -> Self {
         // Populate with defaults so `render` is well-defined before the
         // first `open_with` call. The draft is re-synced on every open.
         Self {
-            open: false,
-            draft: SettingsDraft::default(),
-            committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
+            capturing_command: None,
             committed_appearance: luracs_egui_kit::theme_egui::CraftAppearance::default(),
             committed_font_size: luracs_core::settings::Theme::default().font_size,
-            live_preview_dirty: false,
-            show_theme_inspector: false,
-            theme_inspector_tab: ThemeInspectorTab::Tokens,
-            selected_theme_token: None,
-            shortcut_filter: String::new(),
-            capturing_command: None,
-            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
             device_drafts: HashMap::new(),
-            layout_file_slot: PendingFileSlot::new(),
+            draft: SettingsDraft::default(),
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
             #[cfg(test)]
-            last_sidebar_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
             last_content_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            last_sidebar_rect: egui::Rect::NOTHING,
+            layout_file_slot: PendingFileSlot::new(),
+            live_preview_dirty: false,
+            open: false,
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
+            selected_theme_token: None,
+            shortcut_filter: String::new(),
+            show_theme_inspector: false,
+            theme_inspector_tab: ThemeInspectorTab::Tokens,
         }
     }
 
     #[cfg(test)]
-    #[allow(dead_code)]
-    /// Internal workbench helper exposed across frontend crates.
-    pub fn new_with(settings: &Settings) -> Self {
+    fn new_with(settings: &Settings) -> Self {
         let draft = SettingsDraft::from_settings(settings);
         Self {
-            open: false,
-            committed_theme_name: draft.theme_name.clone(),
-            committed_appearance: draft.appearance,
-            committed_font_size: draft.font_size,
+            capturing_command: None,
+            committed_appearance: draft.theme.appearance,
+            committed_font_size: draft.theme.font_size,
+            committed_theme_name: draft.theme.name.clone(),
+            device_drafts: HashMap::new(),
             draft,
+            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
+            last_content_rect: egui::Rect::NOTHING,
+            last_sidebar_rect: egui::Rect::NOTHING,
+            layout_file_slot: PendingFileSlot::new(),
             live_preview_dirty: false,
-            show_theme_inspector: false,
-            theme_inspector_tab: ThemeInspectorTab::Tokens,
+            open: false,
+            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
             selected_theme_token: None,
             shortcut_filter: String::new(),
-            capturing_command: None,
-            selected_nav: SettingsNavSelection::App(AppSettingsSection::Theme),
-            device_drafts: HashMap::new(),
-            layout_file_slot: PendingFileSlot::new(),
-            gui_actions: luracs_egui_kit::GuiActionQueue::new(),
-            #[cfg(test)]
-            last_sidebar_rect: egui::Rect::NOTHING,
-            #[cfg(test)]
-            last_content_rect: egui::Rect::NOTHING,
+            show_theme_inspector: false,
+            theme_inspector_tab: ThemeInspectorTab::Tokens,
         }
     }
 
@@ -697,9 +448,9 @@ impl SettingsDialog {
     pub fn open_for_device(&mut self, settings: &Settings, device_name: String) {
         if !self.open {
             self.draft = SettingsDraft::from_settings(settings);
-            self.committed_theme_name = self.draft.theme_name.clone();
-            self.committed_appearance = self.draft.appearance;
-            self.committed_font_size = self.draft.font_size;
+            self.committed_theme_name = self.draft.theme.name.clone();
+            self.committed_appearance = self.draft.theme.appearance;
+            self.committed_font_size = self.draft.theme.font_size;
             self.live_preview_dirty = false;
             self.capturing_command = None;
         }
@@ -710,9 +461,9 @@ impl SettingsDialog {
     /// Opens the dialog after refreshing the staged draft from `settings`.
     pub fn open_with(&mut self, settings: &Settings) {
         self.draft = SettingsDraft::from_settings(settings);
-        self.committed_theme_name = self.draft.theme_name.clone();
-        self.committed_appearance = self.draft.appearance;
-        self.committed_font_size = self.draft.font_size;
+        self.committed_theme_name = self.draft.theme.name.clone();
+        self.committed_appearance = self.draft.theme.appearance;
+        self.committed_font_size = self.draft.theme.font_size;
         self.live_preview_dirty = false;
         self.capturing_command = None;
         self.open = true;
@@ -733,7 +484,7 @@ impl SettingsDialog {
                     .push(luracs_egui_kit::GuiAction::ImportLayouts(path));
             }
             LayoutFileResult::OrtecRbfDir(Some(path)) => {
-                self.draft.ortec_rbf_dir = path.display().to_string();
+                self.draft.scanning.ortec_rbf_dir = path.display().to_string();
             }
             LayoutFileResult::Export(None)
             | LayoutFileResult::Import(None)
@@ -757,8 +508,8 @@ impl SettingsDialog {
         }
 
         let layouts_path = {
-            let s = settings.read_settings();
-            LayoutStore::layouts_path_from_persistence(&s.paths.persistence_file)
+            let settings_guard = settings.read_settings();
+            LayoutStore::layouts_path_from_persistence(&settings_guard.paths.persistence_file)
         };
 
         let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
@@ -775,21 +526,22 @@ impl SettingsDialog {
             VIEWPORT_ID,
             "Settings",
             WindowPolicy::Fixed {
-                base_size: [720.0, 560.0],
+                base_size: [720.0_f32, 560.0_f32],
             },
         )
         .dirty(dirty)
         .modal_open(modal_open)
         .show(
             ui,
-            |ui| {
-                if dirty && ui.input(|i| i.viewport().close_requested()) {
-                    ui.ctx()
+            |body_ui| {
+                if dirty && body_ui.input(|input| input.viewport().close_requested()) {
+                    body_ui
+                        .ctx()
                         .send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
 
                 self.render_two_pane_content(
-                    ui,
+                    body_ui,
                     theme_manager.registry(),
                     run_manager,
                     &layouts_path,
@@ -797,18 +549,22 @@ impl SettingsDialog {
                 );
 
                 if matches!(
-                    luracs_egui_kit::modals::render_modals_in_stack(ui, modal_stack, viewport_id),
+                    luracs_egui_kit::modals::render_modals_in_stack(
+                        body_ui,
+                        modal_stack,
+                        viewport_id,
+                    ),
                     Some(ConfirmAction::DiscardSettingsChanges)
                 ) {
                     close_from_modal = true;
                 }
             },
             |_| {},
-            |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| {
+            |footer_ui| {
+                footer_ui.add_enabled_ui(!modal_open, |btns_ui| {
                     if Button::new(cancel_label)
                         .variant(Variant::SECONDARY)
-                        .show(ui)
+                        .show(btns_ui)
                         .clicked()
                     {
                         cancel_clicked = true;
@@ -816,7 +572,7 @@ impl SettingsDialog {
                     if Button::new("Apply")
                         .variant(Variant::PRIMARY)
                         .enabled(dirty)
-                        .show(ui)
+                        .show(btns_ui)
                         .clicked()
                     {
                         apply_clicked = true;
@@ -846,7 +602,47 @@ impl SettingsDialog {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    fn render_content_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        active_nav: &SettingsNavSelection,
+        registry: &luracs_core::theme::ThemeRegistry,
+        run_manager: &RunManager,
+        layouts_path: &Path,
+    ) {
+        let metrics = UiMetrics::from_ui(ui);
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        match active_nav {
+            SettingsNavSelection::App(sec) => {
+                self.render_single_app_section(*sec, registry, layouts_path, ui);
+            }
+            SettingsNavSelection::Detector(name) => {
+                if let Some(dev) = run_manager.get_device(name) {
+                    ui.label(
+                        egui::RichText::new("Detector settings commit live to the device.")
+                            .small()
+                            .color(tokens.colors.text.muted),
+                    );
+                    ui.add_space(metrics.gap.y);
+                    let draft = self.device_drafts.entry(name.clone()).or_default();
+                    render_detector_settings_pane(
+                        ui,
+                        &dev,
+                        draft,
+                        run_manager,
+                        &mut self.gui_actions,
+                    );
+                } else {
+                    ui.label(
+                        egui::RichText::new("Detector disconnected.")
+                            .color(tokens.colors.text.muted),
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn render_sections_with_registry(
         &mut self,
         registry: &luracs_core::theme::ThemeRegistry,
@@ -917,16 +713,16 @@ impl SettingsDialog {
         // Prune drafts for disconnected devices and fall back cleanly if the selected
         // detector disconnected while the dialog was open.
         self.device_drafts
-            .retain(|name, _| connected.iter().any(|c| c == name));
-        if let SettingsNavSelection::Detector(ref active_dev) = self.selected_nav
-            && !connected.iter().any(|c| c == active_dev)
+            .retain(|name, _| connected.iter().any(|dev_name| dev_name == name));
+        if let SettingsNavSelection::Detector(active_dev) = &self.selected_nav
+            && !connected.iter().any(|dev_name| dev_name == active_dev)
         {
             self.selected_nav = SettingsNavSelection::App(AppSettingsSection::Theme);
         }
 
         let metrics = UiMetrics::from_ui(ui);
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-        let sidebar_w = metrics.clamp_em(13.0, 150.0, 220.0);
+        let sidebar_w = metrics.clamp_em(13.0_f32, 150.0_f32, 220.0_f32);
         let active_nav = self.selected_nav.clone();
         let mut next_nav: Option<SettingsNavSelection> = None;
         #[cfg(test)]
@@ -934,114 +730,47 @@ impl SettingsDialog {
         #[cfg(test)]
         let mut content_rect = egui::Rect::NOTHING;
 
-        ui.add_enabled_ui(!modal_open, |ui| {
+        ui.add_enabled_ui(!modal_open, |enabled_ui| {
             Split::horizontal("settings_two_pane")
                 .resizable(true)
-                .pane(SizeSpec::Fixed(sidebar_w), ScrollMode::Vertical, |ui| {
-                    let pane_rect = ui.max_rect();
-                    #[cfg(test)]
-                    {
-                        sidebar_rect = pane_rect;
-                    }
-                    ui.painter().rect_filled(
-                        pane_rect,
-                        egui::CornerRadius::ZERO,
-                        tokens.colors.surface.chrome,
-                    );
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(pane_rect.right(), pane_rect.top()),
-                            egui::pos2(pane_rect.right(), pane_rect.bottom()),
-                        ],
-                        egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider),
-                    );
-                    egui::Frame::NONE
-                        .inner_margin(egui::Margin::same(tokens.size.pad_sm as i8))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("APPLICATION")
-                                    .size(tokens.typography.small.max(10.5))
-                                    .strong()
-                                    .color(tokens.colors.text.muted),
-                            );
-                            ui.add_space(4.0);
-                            for sec in AppSettingsSection::ALL {
-                                let is_sel = active_nav == SettingsNavSelection::App(sec);
-                                if settings_nav_item(ui, is_sel, sec.label()).clicked() {
-                                    next_nav = Some(SettingsNavSelection::App(sec));
-                                }
-                            }
-
-                            ui.add_space(8.0);
-                            craft_ui_widgets::display::Divider::horizontal().show(ui);
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new("CONNECTED DETECTORS")
-                                    .size(tokens.typography.small.max(10.5))
-                                    .strong()
-                                    .color(tokens.colors.text.muted),
-                            );
-                            ui.add_space(4.0);
-                            if connected.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("None connected")
-                                        .color(tokens.colors.text.muted),
-                                );
-                            } else {
-                                for name in &connected {
-                                    let is_sel = matches!(
-                                        &active_nav,
-                                        SettingsNavSelection::Detector(sel) if sel == name
-                                    );
-                                    let model_suffix = run_manager
-                                        .get_device(name)
-                                        .map_or_else(String::new, |d| format!(" ({})", d.model));
-                                    let label = format!("{name}{model_suffix}");
-                                    if settings_nav_item(ui, is_sel, &label).clicked() {
-                                        next_nav =
-                                            Some(SettingsNavSelection::Detector(name.clone()));
-                                    }
-                                }
-                            }
-                        });
-                })
-                .pane(SizeSpec::Fill { min: 240.0 }, ScrollMode::Vertical, |ui| {
-                    #[cfg(test)]
-                    {
-                        content_rect = ui.max_rect();
-                    }
-                    match &active_nav {
-                        SettingsNavSelection::App(sec) => {
-                            self.render_single_app_section(*sec, registry, layouts_path, ui);
+                .pane(
+                    SizeSpec::Fixed(sidebar_w),
+                    ScrollMode::Vertical,
+                    |sidebar_ui| {
+                        let pane_rect = sidebar_ui.max_rect();
+                        #[cfg(test)]
+                        {
+                            sidebar_rect = pane_rect;
                         }
-                        SettingsNavSelection::Detector(name) => {
-                            if let Some(dev) = run_manager.get_device(name) {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Detector settings commit live to the device.",
-                                    )
-                                    .small()
-                                    .color(tokens.colors.text.muted),
-                                );
-                                ui.add_space(metrics.gap.y);
-                                let draft = self.device_drafts.entry(name.clone()).or_default();
-                                render_detector_settings_pane(
-                                    ui,
-                                    &dev,
-                                    draft,
-                                    run_manager,
-                                    &mut self.gui_actions,
-                                );
-                            } else {
-                                ui.label(
-                                    egui::RichText::new("Detector disconnected.")
-                                        .color(tokens.colors.text.muted),
-                                );
-                            }
+                        render_sidebar_pane(
+                            sidebar_ui,
+                            pane_rect,
+                            &tokens,
+                            &active_nav,
+                            &connected,
+                            run_manager,
+                            &mut next_nav,
+                        );
+                    },
+                )
+                .pane(
+                    SizeSpec::Fill { min: 240.0_f32 },
+                    ScrollMode::Vertical,
+                    |content_ui| {
+                        #[cfg(test)]
+                        {
+                            content_rect = content_ui.max_rect();
                         }
-                    }
-                })
-                .show(ui);
+                        self.render_content_pane(
+                            content_ui,
+                            &active_nav,
+                            registry,
+                            run_manager,
+                            layouts_path,
+                        );
+                    },
+                )
+                .show(enabled_ui);
         });
 
         #[cfg(test)]
@@ -1104,7 +833,7 @@ impl SettingsDialog {
                     ctx,
                     theme_def,
                     self.committed_appearance,
-                    self.committed_font_size as f32,
+                    font_size_f32(self.committed_font_size),
                 );
             }
             self.live_preview_dirty = false;
@@ -1114,7 +843,17 @@ impl SettingsDialog {
     /// Keeps `committed_theme_name` in sync when an external theme change occurs
     /// so canceling an active live preview reverts to the latest active theme.
     pub fn sync_external_theme_change(&mut self, theme_name: &str) {
-        self.committed_theme_name = theme_name.to_owned();
+        theme_name.clone_into(&mut self.committed_theme_name);
+    }
+}
+
+impl std::fmt::Debug for SettingsDialog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SettingsDialog")
+            .field("open", &self.open)
+            .field("selected_nav", &self.selected_nav)
+            .field("live_preview_dirty", &self.live_preview_dirty)
+            .finish_non_exhaustive()
     }
 }
 
@@ -1122,4 +861,538 @@ impl Default for SettingsDialog {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn apply_logging_and_keybindings(
+    settings_guard: &mut Settings,
+    draft: &SettingsDraft,
+    effects: &mut SettingsSideEffects,
+    restart_fields: &mut Vec<&'static str>,
+) -> LoggingSideEffects {
+    let mut changes = LoggingSideEffects::default();
+
+    if settings_guard.logging.verbose_calculations != draft.logging.verbose_calculations {
+        put_setting(
+            settings_guard,
+            Category::Logging,
+            "verbose_calculations",
+            serde_json::json!(draft.logging.verbose_calculations),
+        );
+    }
+    if settings_guard.logging.buffer_length != draft.logging.buffer_length {
+        put_setting(
+            settings_guard,
+            Category::Logging,
+            "buffer_length",
+            serde_json::json!(draft.logging.buffer_length),
+        );
+        restart_fields.push("logging.buffer_length");
+    }
+    if settings_guard.logging.catch_exceptions != draft.logging.catch_exceptions {
+        put_setting(
+            settings_guard,
+            Category::Logging,
+            "catch_exceptions",
+            serde_json::json!(draft.logging.catch_exceptions),
+        );
+        changes.catch_exceptions = Some(draft.logging.catch_exceptions);
+    }
+    if settings_guard.logging.write_to_file != draft.logging.sinks.write_to_file {
+        put_setting(
+            settings_guard,
+            Category::Logging,
+            "write_to_file",
+            serde_json::json!(draft.logging.sinks.write_to_file),
+        );
+        changes.write_to_file = Some(draft.logging.sinks.write_to_file);
+    }
+    if settings_guard.logging.write_to_console != draft.logging.sinks.write_to_console {
+        put_setting(
+            settings_guard,
+            Category::Logging,
+            "write_to_console",
+            serde_json::json!(draft.logging.sinks.write_to_console),
+        );
+        changes.write_to_console = Some(draft.logging.sinks.write_to_console);
+    }
+
+    let normalized_kb = luracs_core::Keymap::from_overrides(&draft.keybindings)
+        .overrides()
+        .clone();
+    if settings_guard.keybindings != normalized_kb {
+        match settings_guard.set_keybindings(normalized_kb) {
+            Ok(()) => {
+                effects.keybindings = Some(settings_guard.keybindings.clone());
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to update keybindings");
+            }
+        }
+    }
+
+    changes
+}
+
+fn apply_optimizer_realtime_and_spectrogram(
+    settings_guard: &mut Settings,
+    draft: &SettingsDraft,
+) -> Option<usize> {
+    if settings_guard.optimizer.max_iter != draft.optimizer.max_iter {
+        put_setting(
+            settings_guard,
+            Category::Optimizer,
+            "max_iter",
+            serde_json::json!(draft.optimizer.max_iter),
+        );
+    }
+    if (settings_guard.optimizer.tolerance - draft.optimizer.tolerance).abs() > f64::EPSILON {
+        put_setting(
+            settings_guard,
+            Category::Optimizer,
+            "tolerance",
+            serde_json::json!(draft.optimizer.tolerance),
+        );
+    }
+    if settings_guard.optimizer.use_chi2_weight != draft.optimizer.use_chi2_weight {
+        put_setting(
+            settings_guard,
+            Category::Optimizer,
+            "use_chi2_weight",
+            serde_json::json!(draft.optimizer.use_chi2_weight),
+        );
+    }
+    if settings_guard.optimizer.integrate_bins != draft.optimizer.integrate_bins {
+        put_setting(
+            settings_guard,
+            Category::Optimizer,
+            "integrate_bins",
+            serde_json::json!(draft.optimizer.integrate_bins),
+        );
+    }
+
+    if settings_guard.real_time.values_buffer_length != draft.real_time.values_buffer_length {
+        put_setting(
+            settings_guard,
+            Category::RealTime,
+            "values_buffer_length",
+            serde_json::json!(draft.real_time.values_buffer_length),
+        );
+    }
+
+    let spectrogram_history_changed =
+        if settings_guard.spectrogram.history_length == draft.spectrogram.history_length {
+            None
+        } else {
+            put_setting(
+                settings_guard,
+                Category::Spectrogram,
+                "history_length",
+                serde_json::json!(draft.spectrogram.history_length),
+            );
+            Some(draft.spectrogram.history_length)
+        };
+    if (settings_guard.spectrogram.roi_display_duration_s
+        - draft.spectrogram.roi_display_duration_s)
+        .abs()
+        > f64::EPSILON
+    {
+        put_setting(
+            settings_guard,
+            Category::Spectrogram,
+            "roi_display_duration_s",
+            serde_json::json!(draft.spectrogram.roi_display_duration_s),
+        );
+    }
+    spectrogram_history_changed
+}
+
+fn apply_plotting_and_importing(settings_guard: &mut Settings, draft: &SettingsDraft) {
+    let (pen, brush) = draft.plotting.draw_mode.to_flags();
+    if settings_guard.plotting.pen != pen {
+        put_setting(
+            settings_guard,
+            Category::Plotting,
+            "pen",
+            serde_json::json!(pen),
+        );
+    }
+    if settings_guard.plotting.brush != brush {
+        put_setting(
+            settings_guard,
+            Category::Plotting,
+            "brush",
+            serde_json::json!(brush),
+        );
+    }
+    if (settings_guard.plotting.energy_max - draft.plotting.energy_max).abs() > f64::EPSILON {
+        put_setting(
+            settings_guard,
+            Category::Plotting,
+            "energy_max",
+            serde_json::json!(draft.plotting.energy_max),
+        );
+    }
+    if settings_guard.plotting.tabbed_spectrum_view != draft.plotting.tabbed_spectrum_view {
+        put_setting(
+            settings_guard,
+            Category::Plotting,
+            "tabbed_spectrum_view",
+            serde_json::json!(draft.plotting.tabbed_spectrum_view),
+        );
+    }
+
+    if settings_guard.importing.load_rois != draft.importing.load_rois {
+        put_setting(
+            settings_guard,
+            Category::Importing,
+            "load_rois",
+            serde_json::json!(draft.importing.load_rois),
+        );
+    }
+    if settings_guard.importing.load_instrument != draft.importing.load_instrument {
+        put_setting(
+            settings_guard,
+            Category::Importing,
+            "load_instrument",
+            serde_json::json!(draft.importing.load_instrument),
+        );
+    }
+    if settings_guard.importing.load_calibration != draft.importing.load_calibration {
+        put_setting(
+            settings_guard,
+            Category::Importing,
+            "load_calibration",
+            serde_json::json!(draft.importing.load_calibration),
+        );
+    }
+}
+
+fn apply_scanning_and_gps(settings_guard: &mut Settings, draft: &mut SettingsDraft) {
+    if (settings_guard.scanning.update_loop_delay_s - draft.scanning.update_loop_delay_s).abs()
+        > f64::EPSILON
+    {
+        put_setting(
+            settings_guard,
+            Category::Scanning,
+            "update_loop_delay_s",
+            serde_json::json!(draft.scanning.update_loop_delay_s),
+        );
+    }
+    if (settings_guard.scanning.spectrum_update_delay_s - draft.scanning.spectrum_update_delay_s)
+        .abs()
+        > f64::EPSILON
+    {
+        put_setting(
+            settings_guard,
+            Category::Scanning,
+            "spectrum_update_delay_s",
+            serde_json::json!(draft.scanning.spectrum_update_delay_s),
+        );
+    }
+    if settings_guard.scanning.ui_scan_length != draft.scanning.ui_scan_length {
+        put_setting(
+            settings_guard,
+            Category::Scanning,
+            "ui_scan_length",
+            serde_json::json!(draft.scanning.ui_scan_length),
+        );
+    }
+    if settings_guard.scanning.headless_scan_length != draft.scanning.headless_scan_length {
+        put_setting(
+            settings_guard,
+            Category::Scanning,
+            "headless_scan_length",
+            serde_json::json!(draft.scanning.headless_scan_length),
+        );
+    }
+    let next_ortec_rbf_dir = {
+        let trimmed = draft.scanning.ortec_rbf_dir.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    };
+    if settings_guard.scanning.ortec_rbf_dir != next_ortec_rbf_dir {
+        put_setting(
+            settings_guard,
+            Category::Scanning,
+            "ortec_rbf_dir",
+            serde_json::json!(next_ortec_rbf_dir),
+        );
+    }
+    draft.scanning.ortec_rbf_dir = settings_guard
+        .scanning
+        .ortec_rbf_dir
+        .clone()
+        .unwrap_or_default();
+
+    if (settings_guard.gps.sample_frequency - draft.gps.sample_frequency).abs() > f64::EPSILON {
+        put_setting(
+            settings_guard,
+            Category::Gps,
+            "sample_frequency",
+            serde_json::json!(draft.gps.sample_frequency),
+        );
+    }
+    if settings_guard.gps.point_alpha != draft.gps.point_alpha {
+        put_setting(
+            settings_guard,
+            Category::Gps,
+            "point_alpha",
+            serde_json::json!(draft.gps.point_alpha),
+        );
+    }
+    if (settings_guard.gps.move_to_current_max_rate_s - draft.gps.move_to_current_max_rate_s).abs()
+        > f64::EPSILON
+    {
+        put_setting(
+            settings_guard,
+            Category::Gps,
+            "move_to_current_max_rate_s",
+            serde_json::json!(draft.gps.move_to_current_max_rate_s),
+        );
+    }
+    if settings_guard.gps.save_extra_gps_data != draft.gps.save_extra_gps_data {
+        put_setting(
+            settings_guard,
+            Category::Gps,
+            "save_extra_gps_data",
+            serde_json::json!(draft.gps.save_extra_gps_data),
+        );
+    }
+    if settings_guard.gps.save_extra_measurement_time_data
+        != draft.gps.save_extra_measurement_time_data
+    {
+        put_setting(
+            settings_guard,
+            Category::Gps,
+            "save_extra_measurement_time_data",
+            serde_json::json!(draft.gps.save_extra_measurement_time_data),
+        );
+    }
+}
+
+fn apply_logging_bool(setting: Option<bool>, setter: fn(bool), field_name: &'static str) {
+    if let Some(enabled) = setting {
+        setter(enabled);
+        tracing::info!(enabled, field = field_name, "logging setting changed");
+    }
+}
+
+fn emit_logging_side_effects(logging_changes: &LoggingSideEffects) {
+    apply_logging_bool(
+        logging_changes.catch_exceptions,
+        luracs_core::logging::set_catch_exceptions,
+        "catch_exceptions",
+    );
+    apply_logging_bool(
+        logging_changes.write_to_file,
+        luracs_core::logging::set_write_to_file,
+        "write_to_file",
+    );
+    apply_logging_bool(
+        logging_changes.write_to_console,
+        luracs_core::logging::set_write_to_console,
+        "write_to_console",
+    );
+}
+
+pub(super) fn f32_to_i8_clamped(val: f32) -> i8 {
+    let clamped = val.round().clamp(0.0_f32, 127.0_f32);
+    let mut out = 0_i8;
+    for bit in (0_u8..7_u8).rev() {
+        let candidate = out | (1_i8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
+
+pub(super) fn f32_to_u8_clamped(val: f32) -> u8 {
+    let clamped = val.round().clamp(0.0_f32, 255.0_f32);
+    let mut out = 0_u8;
+    for bit in (0_u8..8_u8).rev() {
+        let candidate = out | (1_u8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
+
+pub(super) fn font_size_f32(size: u32) -> f32 {
+    f32::from(u16::try_from(size).unwrap_or(u16::MAX))
+}
+
+fn push_restart_modal(restart_fields: &[&'static str], modal_stack: &mut Vec<Modal>) {
+    if restart_fields.is_empty() {
+        return;
+    }
+    let message = format!(
+        "The following settings require a restart of the program to \
+         take effect:\n{}",
+        restart_fields.join("\n")
+    );
+    let viewport_id = egui::ViewportId::from_hash_of(VIEWPORT_ID);
+    modal_stack.push(Modal::new(
+        viewport_id,
+        ModalKind::Info(InfoModal::new("Restart required", message)),
+    ));
+}
+
+fn put_setting(
+    settings_guard: &mut Settings,
+    category: Category,
+    field: &str,
+    value: serde_json::Value,
+) {
+    drop(settings_guard.update(category, field, value));
+}
+
+fn render_sidebar_pane(
+    ui: &mut egui::Ui,
+    pane_rect: egui::Rect,
+    tokens: &luracs_egui_kit::theme_egui::Tokens,
+    active_nav: &SettingsNavSelection,
+    connected: &[String],
+    run_manager: &RunManager,
+    next_nav: &mut Option<SettingsNavSelection>,
+) {
+    ui.painter().rect_filled(
+        pane_rect,
+        egui::CornerRadius::ZERO,
+        tokens.colors.surface.chrome,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(pane_rect.right(), pane_rect.top()),
+            egui::pos2(pane_rect.right(), pane_rect.bottom()),
+        ],
+        egui::Stroke::new(tokens.shape.stroke_width, tokens.colors.line.divider),
+    );
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::same(f32_to_i8_clamped(tokens.size.pad_sm)))
+        .show(ui, |frame_ui| {
+            frame_ui.label(
+                egui::RichText::new("APPLICATION")
+                    .size(tokens.typography.small.max(10.5_f32))
+                    .strong()
+                    .color(tokens.colors.text.muted),
+            );
+            frame_ui.add_space(4.0_f32);
+            for sec in AppSettingsSection::ALL {
+                let is_sel = *active_nav == SettingsNavSelection::App(sec);
+                if settings_nav_item(frame_ui, is_sel, sec.label()).clicked() {
+                    *next_nav = Some(SettingsNavSelection::App(sec));
+                }
+            }
+
+            frame_ui.add_space(8.0_f32);
+            craft_ui_widgets::display::Divider::horizontal().show(frame_ui);
+            frame_ui.add_space(6.0_f32);
+            frame_ui.label(
+                egui::RichText::new("CONNECTED DETECTORS")
+                    .size(tokens.typography.small.max(10.5_f32))
+                    .strong()
+                    .color(tokens.colors.text.muted),
+            );
+            frame_ui.add_space(4.0_f32);
+            if connected.is_empty() {
+                frame_ui
+                    .label(egui::RichText::new("None connected").color(tokens.colors.text.muted));
+            } else {
+                for name in connected {
+                    let is_sel = matches!(
+                        active_nav,
+                        SettingsNavSelection::Detector(sel) if sel == name
+                    );
+                    let model_suffix = run_manager
+                        .get_device(name)
+                        .map_or_else(String::new, |dev_info| format!(" ({})", dev_info.model));
+                    let label = format!("{name}{model_suffix}");
+                    if settings_nav_item(frame_ui, is_sel, &label).clicked() {
+                        *next_nav = Some(SettingsNavSelection::Detector(name.clone()));
+                    }
+                }
+            }
+        });
+}
+
+/// Renders a full-width Craft sidebar navigation row with rounded hover/selection highlight,
+/// a 2 px left accent indicator bar when active, focus ring, disabled visuals, and ellipsis
+/// truncation with hover tooltip.
+fn settings_nav_item(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+    let enabled = ui.is_enabled();
+    let height = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(tokens.typography.body + 10.0_f32);
+    let width = ui.available_width().max(1.0_f32);
+    let (rect, mut response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+
+    let mut elided = false;
+    if ui.is_rect_visible(rect) {
+        let cr = egui::CornerRadius::same(f32_to_u8_clamped(tokens.shape.control_radius));
+        let bg = if selected {
+            tokens.colors.accent.selected
+        } else if enabled && response.is_pointer_button_down_on() {
+            tokens.colors.state.pressed
+        } else if enabled && response.hovered() {
+            tokens.colors.state.hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, cr, bg);
+        }
+        if selected {
+            let accent_bar = egui::Rect::from_min_max(
+                egui::pos2(rect.left(), rect.top() + 3.0_f32),
+                egui::pos2(rect.left() + 2.0_f32, rect.bottom() - 3.0_f32),
+            );
+            ui.painter().rect_filled(
+                accent_bar,
+                egui::CornerRadius::ZERO,
+                tokens.colors.accent.accent,
+            );
+        }
+        if enabled && response.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                cr,
+                egui::Stroke::new(1.5_f32, tokens.colors.accent.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let fg = if !enabled {
+            tokens.colors.text.disabled
+        } else if selected || response.hovered() {
+            tokens.colors.text.primary
+        } else {
+            tokens.colors.text.muted
+        };
+        let text_left = rect.left() + 10.0_f32;
+        let avail_w = (rect.right() - 6.0_f32 - text_left).max(1.0_f32);
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(egui::FontId::proportional(tokens.typography.body), fg),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(avail_w);
+        let galley = ui.painter().layout_job(job);
+        elided = galley.elided;
+        let text_pos = egui::pos2(
+            text_left,
+            galley.size().y.mul_add(-0.5_f32, rect.center().y),
+        );
+        ui.painter().galley(text_pos, galley, fg);
+    }
+
+    if elided {
+        response = response.on_hover_text(label);
+    }
+
+    response
 }
