@@ -671,80 +671,41 @@ impl DeviceDriver for DigiDartDriver {
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        fn optional<T>(res: Result<T, DigiDartError>) -> Result<Option<T>, DeviceError> {
+            match res {
+                Ok(v) => Ok(Some(v)),
+                Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => Ok(None),
+                Err(err) => Err(map_digidart_error(err)),
+            }
+        }
+
         let dev = self.client()?;
         let hv_target = dev
             .hv()
             .target_voltage()
             .await
             .map_err(map_digidart_error)?;
-        let hv_pol = dev.hv().polarity().await.map_err(map_digidart_error)?;
-        let fine_gain = dev
-            .amplifier()
-            .fine_gain()
-            .await
-            .map_err(map_digidart_error)?;
-        let coarse_gain = dev
-            .amplifier()
-            .coarse_gain()
-            .await
-            .map_err(map_digidart_error)?;
-        let conv_gain = dev
-            .adc()
-            .conversion_gain()
-            .await
-            .map_err(map_digidart_error)?;
-        let lld = dev.adc().lld().await.map_err(map_digidart_error)?;
-        let uld = dev.adc().uld().await.map_err(map_digidart_error)?;
-        let rise = dev
-            .amplifier()
-            .shaping_risetime()
-            .await
-            .map_err(map_digidart_error)?;
-        let flat = dev
-            .amplifier()
-            .shaping_flattop()
-            .await
-            .map_err(map_digidart_error)?;
-        let gate = dev.adc().gate_mode().await.map_err(map_digidart_error)?;
-        let blr_auto = dev
-            .amplifier()
-            .blr_auto()
-            .await
-            .map_err(map_digidart_error)?;
-        let gain_stab = dev
-            .stabilizer()
-            .gain_enabled()
-            .await
-            .map_err(map_digidart_error)?;
-        let zero_stab = dev
-            .stabilizer()
-            .zero_enabled()
-            .await
-            .map_err(map_digidart_error)?;
-        let live_preset = dev
-            .presets()
-            .live_preset_duration()
-            .await
-            .map_err(map_digidart_error)?;
-        let real_preset = dev
-            .presets()
-            .true_preset_duration()
-            .await
-            .map_err(map_digidart_error)?;
+        let hv_pol = optional(dev.hv().polarity().await)?;
+        let fine_gain = optional(dev.amplifier().fine_gain().await)?;
+        let coarse_gain = optional(dev.amplifier().coarse_gain().await)?;
+        let conv_gain = optional(dev.adc().conversion_gain().await)?;
+        let lld = optional(dev.adc().lld().await)?;
+        let uld = optional(dev.adc().uld().await)?;
+        let rise = optional(dev.amplifier().shaping_risetime().await)?;
+        let flat = optional(dev.amplifier().shaping_flattop().await)?;
+        let gate = optional(dev.adc().gate_mode().await)?;
+        let blr_auto = optional(dev.amplifier().blr_auto().await)?;
+        let gain_stab = optional(dev.stabilizer().gain_enabled().await)?;
+        let zero_stab = optional(dev.stabilizer().zero_enabled().await)?;
+        let live_preset = optional(dev.presets().live_preset_duration().await)?;
+        let real_preset = optional(dev.presets().true_preset_duration().await)?;
+        let pur = optional(dev.amplifier().pur_enabled().await)?;
+        let zdt = optional(dev.adc().zdt_enabled().await)?;
 
-        let pur = match dev.amplifier().pur_enabled().await {
-            Ok(v) => Some(v),
-            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
-            Err(err) => return Err(map_digidart_error(err)),
-        };
-        let zdt = match dev.adc().zdt_enabled().await {
-            Ok(v) => Some(v),
-            Err(DigiDartError::Firmware(_) | DigiDartError::UnsupportedModel(_)) => None,
-            Err(err) => return Err(map_digidart_error(err)),
-        };
-
-        if conv_gain > 0 {
-            self.channels.store(conv_gain as usize, Ordering::Relaxed);
+        if let Some(conv) = conv_gain
+            && conv > 0
+        {
+            self.channels.store(conv as usize, Ordering::Relaxed);
         }
 
         let mut out = HashMap::new();
@@ -756,44 +717,69 @@ impl DeviceDriver for DigiDartDriver {
             "hv_volts".to_owned(),
             SettingValue::Float(f64::from(hv_target.voltage)),
         );
-        out.insert(
-            "hv_polarity".to_owned(),
-            SettingValue::Choice(Self::format_polarity(hv_pol).to_owned()),
-        );
-        out.insert("fine_gain".to_owned(), SettingValue::Float(fine_gain));
-        out.insert(
-            "coarse_gain".to_owned(),
-            SettingValue::Choice(coarse_gain.to_string()),
-        );
-        out.insert(
-            "conversion_gain".to_owned(),
-            SettingValue::Choice(conv_gain.to_string()),
-        );
-        out.insert("lld".to_owned(), SettingValue::Int(i64::from(lld)));
-        out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
-        out.insert("shaping_risetime_us".to_owned(), SettingValue::Float(rise));
-        out.insert("shaping_flattop_us".to_owned(), SettingValue::Float(flat));
-        out.insert(
-            "gate_mode".to_owned(),
-            SettingValue::Choice(Self::format_gate_mode(&gate)),
-        );
-        out.insert("blr_auto".to_owned(), SettingValue::Bool(blr_auto));
+        if let Some(pol) = hv_pol {
+            out.insert(
+                "hv_polarity".to_owned(),
+                SettingValue::Choice(Self::format_polarity(pol).to_owned()),
+            );
+        }
+        if let Some(fg) = fine_gain {
+            out.insert("fine_gain".to_owned(), SettingValue::Float(fg));
+        }
+        if let Some(cg) = coarse_gain {
+            out.insert("coarse_gain".to_owned(), SettingValue::Choice(cg.to_string()));
+        }
+        if let Some(conv) = conv_gain {
+            out.insert(
+                "conversion_gain".to_owned(),
+                SettingValue::Choice(conv.to_string()),
+            );
+        }
+        if let Some(lld_val) = lld {
+            out.insert("lld".to_owned(), SettingValue::Int(i64::from(lld_val)));
+        }
+        if let Some(uld_val) = uld {
+            out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld_val)));
+        }
+        if let Some(r) = rise {
+            out.insert("shaping_risetime_us".to_owned(), SettingValue::Float(r));
+        }
+        if let Some(f) = flat {
+            out.insert("shaping_flattop_us".to_owned(), SettingValue::Float(f));
+        }
+        if let Some(g) = gate {
+            out.insert(
+                "gate_mode".to_owned(),
+                SettingValue::Choice(Self::format_gate_mode(&g)),
+            );
+        }
+        if let Some(blr) = blr_auto {
+            out.insert("blr_auto".to_owned(), SettingValue::Bool(blr));
+        }
         if let Some(p) = pur {
             out.insert("pur_enabled".to_owned(), SettingValue::Bool(p));
         }
         if let Some(z) = zdt {
             out.insert("zdt_enabled".to_owned(), SettingValue::Bool(z));
         }
-        out.insert("gain_stabilizer".to_owned(), SettingValue::Bool(gain_stab));
-        out.insert("zero_stabilizer".to_owned(), SettingValue::Bool(zero_stab));
-        out.insert(
-            "live_preset".to_owned(),
-            SettingValue::Float(live_preset.as_secs_f64()),
-        );
-        out.insert(
-            "real_preset".to_owned(),
-            SettingValue::Float(real_preset.as_secs_f64()),
-        );
+        if let Some(gs) = gain_stab {
+            out.insert("gain_stabilizer".to_owned(), SettingValue::Bool(gs));
+        }
+        if let Some(zs) = zero_stab {
+            out.insert("zero_stabilizer".to_owned(), SettingValue::Bool(zs));
+        }
+        if let Some(lp) = live_preset {
+            out.insert(
+                "live_preset".to_owned(),
+                SettingValue::Float(lp.as_secs_f64()),
+            );
+        }
+        if let Some(rp) = real_preset {
+            out.insert(
+                "real_preset".to_owned(),
+                SettingValue::Float(rp.as_secs_f64()),
+            );
+        }
         Ok(out)
     }
 

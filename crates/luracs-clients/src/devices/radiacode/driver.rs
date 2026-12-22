@@ -218,11 +218,15 @@ impl RadiacodeDriver {
     ///
     /// Depending on firmware revision, sub-32-bit `VSFR` values are packed in either the low bits
     /// (`0x0000_00XX` / `0x0000_XXXX`) or the high bits (`0xXX00_0000` / `0xXXXX_0000`).
-    const fn extract_subword(raw: u32, bits: u32) -> u32 {
-        let mask = (1u32 << bits) - 1;
-        let low = raw & mask;
+    /// Only falls back to the high bits when all lower bits are zero AND the high value is within
+    /// `max_valid`, preventing uninitialized upper-byte firmware garbage from turning `0` (OFF)
+    /// into a non-zero (ON) value on readback.
+    const fn extract_subword(raw: u32, bits: u32, max_valid: u32) -> u32 {
+        let low_mask = (1u32 << bits) - 1;
+        let low = raw & low_mask;
+        let lower_mask = (1u32 << (32 - bits)) - 1;
         let high = raw >> (32 - bits);
-        if low == 0 && high != 0 {
+        if (raw & lower_mask) == 0 && high != 0 && high <= max_valid {
             high
         } else {
             low
@@ -233,33 +237,29 @@ impl RadiacodeDriver {
         let low16 = raw & 0xFFFF;
         if low16 != 0 {
             low16
-        } else if (raw >> 24) != 0 && (raw & 0x00FF_FFFF) == 0 {
+        } else if (raw & 0x00FF_FFFF) == 0 && (raw >> 24) != 0 {
             raw >> 24
+        } else if (raw & 0x0000_FFFF) == 0 && ((raw >> 16) & !0xFF) == 0 {
+            (raw >> 16) & 0xFF
         } else {
-            (raw >> 16) & 0xFFFF
+            0
         }
     }
 
     const fn normalize_probed_vsfr(idx: usize, raw: u32) -> u32 {
         match idx {
-            IDX_SOUND_CTRL => Self::extract_subword(raw, 16),
+            IDX_SOUND_CTRL => Self::extract_subword(raw, 16, 0xFF),
             IDX_VIBRO_CTRL => Self::extract_vibro_ctrl(raw),
             IDX_SOUND_ON
             | IDX_VIBRO_ON
             | IDX_LEDS_ON
-            | IDX_DISP_BRT
-            | IDX_DISP_DIR
             | IDX_DEVICE_LANG
             | IDX_DS_UNITS
             | IDX_CR_UNITS
-            | IDX_USE_NSV_H => Self::extract_subword(raw, 8),
-            IDX_DISP_OFF_TIME => {
-                if raw > 0xFF && (raw & 0xFF) == 0 {
-                    raw >> 24
-                } else {
-                    raw
-                }
-            }
+            | IDX_USE_NSV_H => Self::extract_subword(raw, 8, 1),
+            IDX_DISP_DIR => Self::extract_subword(raw, 8, 2),
+            IDX_DISP_OFF_TIME => Self::extract_subword(raw, 8, 3),
+            IDX_DISP_BRT => Self::extract_subword(raw, 8, 9),
             _ => raw,
         }
     }
@@ -286,7 +286,7 @@ impl RadiacodeDriver {
     }
 
     const fn decode_disp_dir(raw: u32) -> &'static str {
-        match Self::extract_subword(raw, 8) {
+        match Self::extract_subword(raw, 8, 2) {
             1 => "Right",
             2 => "Left",
             _ => "Auto",
@@ -305,7 +305,7 @@ impl RadiacodeDriver {
     }
 
     const fn decode_device_lang(raw: u32) -> &'static str {
-        if Self::extract_subword(raw, 8) == 0 {
+        if Self::extract_subword(raw, 8, 1) == 0 {
             "Russian"
         } else {
             "English"
@@ -341,12 +341,14 @@ impl RadiacodeDriver {
                 continue;
             }
             let normalized = opt.map(|raw| Self::normalize_probed_vsfr(idx, raw));
-            cache[idx] = normalized;
             if let Some(norm) = normalized {
+                cache[idx] = Some(norm);
                 mask |= 1u32 << idx;
                 if idx == IDX_TEMP_DEGC {
                     temp_bits = Some(norm);
                 }
+            } else if replace_mask {
+                cache[idx] = None;
             }
         }
         drop(cache);
@@ -745,7 +747,7 @@ impl RadiacodeDriver {
             .first()
             .copied()
             .flatten()
-            .map(|raw| Self::extract_subword(raw, 8)))
+            .map(|raw| Self::extract_subword(raw, 8, 1)))
     }
 
     async fn write_device_language(&self, target: u32) -> Result<(), DeviceError> {
@@ -1605,5 +1607,31 @@ impl DeviceDriver for RadiacodeDriver {
             Some([f64::from(a2), f64::from(a1), f64::from(a0)]);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod subword_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_probed_vsfr_rejects_upper_garbage_when_zero_and_accepts_clean_high_byte() {
+        // Low-byte packed OFF (0) with uninitialized upper garbage must decode as 0 (OFF).
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_SOUND_ON, 0x4200_0000), 0);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_SOUND_ON, 0x0102_0300), 0);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_VIBRO_ON, 0x00FF_0000), 0);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_VIBRO_CTRL, 0xAB12_0000), 0);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_SOUND_CTRL, 0x0102_0000), 0);
+
+        // Clean high-byte packed firmwares (`0x0100_0000` for bool ON, `0x0200_0000` for DispDir/OffTime).
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_SOUND_ON, 0x0100_0000), 1);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_DISP_DIR, 0x0200_0000), 2);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_DISP_OFF_TIME, 0x0300_0000), 3);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_DISP_BRT, 0x0700_0000), 7);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_VIBRO_CTRL, 0x00FD_0000), 0xFD);
+
+        // Standard low-byte packed values.
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_SOUND_ON, 0x0000_0001), 1);
+        assert_eq!(RadiacodeDriver::normalize_probed_vsfr(IDX_SOUND_ON, 0x0000_0000), 0);
     }
 }

@@ -777,93 +777,104 @@ impl DeviceDriver for DigiBaseDriver {
     }
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
+        fn optional<T>(res: Result<T, digibase::Error>) -> Result<Option<T>, DeviceError> {
+            match res {
+                Ok(v) => Ok(Some(v)),
+                Err(
+                    digibase::Error::CommandRejected { .. }
+                    | digibase::Error::UnsupportedFeature { .. },
+                ) => Ok(None),
+                Err(err) => Err(map_digibase_error(err)),
+            }
+        }
+
         let dev = self.client()?;
         let hv = dev.hv_status().await.map_err(map_digibase_error)?;
-        let fine_gain = dev.fine_gain().await.map_err(map_digibase_error)?;
-        let lld = dev.lld().await.map_err(map_digibase_error)?;
-        let presets = dev.presets().await.map_err(map_digibase_error)?;
-        let stab = dev.stabilizer().await.map_err(map_digibase_error)?;
+        let fine_gain = optional(dev.fine_gain().await)?;
+        let lld = optional(dev.lld().await)?;
+        let presets = optional(dev.presets().await)?;
+        let stab = optional(dev.stabilizer().await)?;
 
         let mut out = HashMap::new();
         out.insert("hv_enabled".to_owned(), SettingValue::Bool(hv.enabled));
         out.insert("hv_volts".to_owned(), SettingValue::Float(hv.target_volts));
-        out.insert("fine_gain".to_owned(), SettingValue::Float(fine_gain));
-        out.insert("lld".to_owned(), SettingValue::Int(i64::from(lld)));
-        out.insert(
-            "gain_stabilizer".to_owned(),
-            SettingValue::Bool(stab.gain.enabled),
-        );
-        out.insert(
-            "zero_stabilizer".to_owned(),
-            SettingValue::Bool(stab.zero.enabled),
-        );
-        out.insert(
-            "live_preset".to_owned(),
-            SettingValue::Float(presets.live_time.map_or(0.0, |d| d.as_secs_f64())),
-        );
-        out.insert(
-            "real_preset".to_owned(),
-            SettingValue::Float(presets.real_time.map_or(0.0, |d| d.as_secs_f64())),
-        );
+        if let Some(fg) = fine_gain {
+            out.insert("fine_gain".to_owned(), SettingValue::Float(fg));
+        }
+        if let Some(lld_val) = lld {
+            out.insert("lld".to_owned(), SettingValue::Int(i64::from(lld_val)));
+        }
+        if let Some(st) = stab {
+            out.insert(
+                "gain_stabilizer".to_owned(),
+                SettingValue::Bool(st.gain.enabled),
+            );
+            out.insert(
+                "zero_stabilizer".to_owned(),
+                SettingValue::Bool(st.zero.enabled),
+            );
+        }
+        if let Some(pr) = presets {
+            out.insert(
+                "live_preset".to_owned(),
+                SettingValue::Float(pr.live_time.map_or(0.0, |d| d.as_secs_f64())),
+            );
+            out.insert(
+                "real_preset".to_owned(),
+                SettingValue::Float(pr.real_time.map_or(0.0, |d| d.as_secs_f64())),
+            );
+        }
 
         match dev.as_ref() {
             digibase::DigiBase::Usb(usb) => {
-                let uld = usb.amp().uld().await.map_err(map_digibase_error)?;
-                let pw = usb
-                    .amp()
-                    .pulse_width_us()
-                    .await
-                    .map_err(map_digibase_error)?;
-                let offset = usb.amp().zero_offset().await.map_err(map_digibase_error)?;
-                let pur = usb.pur().enabled().await.map_err(map_digibase_error)?;
-                let aux_ctl = usb.aux_io().aux_ctl().await.map_err(map_digibase_error)?;
-                out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
-                out.insert("pulse_width_us".to_owned(), SettingValue::Float(pw));
-                out.insert("zero_offset".to_owned(), SettingValue::Int(i64::from(offset)));
-                out.insert("pur_enabled".to_owned(), SettingValue::Bool(pur));
-                out.insert(
-                    "ext_gate_mode".to_owned(),
-                    SettingValue::Choice(Self::format_usb_gate_mode(aux_ctl).to_owned()),
-                );
+                if let Some(uld) = optional(usb.amp().uld().await)? {
+                    out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
+                }
+                if let Some(pw) = optional(usb.amp().pulse_width_us().await)? {
+                    out.insert("pulse_width_us".to_owned(), SettingValue::Float(pw));
+                }
+                if let Some(offset) = optional(usb.amp().zero_offset().await)? {
+                    out.insert("zero_offset".to_owned(), SettingValue::Int(i64::from(offset)));
+                }
+                if let Some(pur) = optional(usb.pur().enabled().await)? {
+                    out.insert("pur_enabled".to_owned(), SettingValue::Bool(pur));
+                }
+                if let Some(aux_ctl) = optional(usb.aux_io().aux_ctl().await)? {
+                    out.insert(
+                        "ext_gate_mode".to_owned(),
+                        SettingValue::Choice(Self::format_usb_gate_mode(aux_ctl).to_owned()),
+                    );
+                }
             }
             digibase::DigiBase::Ethernet(eth) => {
-                let uld = eth.amp().uld().await.map_err(map_digibase_error)?;
-                let conv = eth
-                    .amp()
-                    .conversion_gain()
-                    .await
-                    .map_err(map_digibase_error)?;
-                let offset = eth.amp().zero_offset().await.map_err(map_digibase_error)?;
-                let rise = eth
-                    .shaping()
-                    .rise_time_us()
-                    .await
-                    .map_err(map_digibase_error)?;
-                let flat = eth
-                    .shaping()
-                    .flat_top_us()
-                    .await
-                    .map_err(map_digibase_error)?;
-                let pur = eth
-                    .shaping()
-                    .pur_enabled()
-                    .await
-                    .map_err(map_digibase_error)?;
-                let gate = eth.gate().mode().await.map_err(map_digibase_error)?;
-                self.channels.store(usize::from(conv), Ordering::Relaxed);
-                out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
-                out.insert(
-                    "conversion_gain".to_owned(),
-                    SettingValue::Choice(conv.to_string()),
-                );
-                out.insert("zero_offset".to_owned(), SettingValue::Int(i64::from(offset)));
-                out.insert("shaping_risetime_us".to_owned(), SettingValue::Float(rise));
-                out.insert("shaping_flattop_us".to_owned(), SettingValue::Float(flat));
-                out.insert("pur_enabled".to_owned(), SettingValue::Bool(pur));
-                out.insert(
-                    "ext_gate_mode".to_owned(),
-                    SettingValue::Choice(Self::format_eth_gate_mode(gate).to_owned()),
-                );
+                if let Some(uld) = optional(eth.amp().uld().await)? {
+                    out.insert("uld".to_owned(), SettingValue::Int(i64::from(uld)));
+                }
+                if let Some(conv) = optional(eth.amp().conversion_gain().await)? {
+                    self.channels.store(usize::from(conv), Ordering::Relaxed);
+                    out.insert(
+                        "conversion_gain".to_owned(),
+                        SettingValue::Choice(conv.to_string()),
+                    );
+                }
+                if let Some(offset) = optional(eth.amp().zero_offset().await)? {
+                    out.insert("zero_offset".to_owned(), SettingValue::Int(i64::from(offset)));
+                }
+                if let Some(rise) = optional(eth.shaping().rise_time_us().await)? {
+                    out.insert("shaping_risetime_us".to_owned(), SettingValue::Float(rise));
+                }
+                if let Some(flat) = optional(eth.shaping().flat_top_us().await)? {
+                    out.insert("shaping_flattop_us".to_owned(), SettingValue::Float(flat));
+                }
+                if let Some(pur) = optional(eth.shaping().pur_enabled().await)? {
+                    out.insert("pur_enabled".to_owned(), SettingValue::Bool(pur));
+                }
+                if let Some(gate) = optional(eth.gate().mode().await)? {
+                    out.insert(
+                        "ext_gate_mode".to_owned(),
+                        SettingValue::Choice(Self::format_eth_gate_mode(gate).to_owned()),
+                    );
+                }
             }
         }
 

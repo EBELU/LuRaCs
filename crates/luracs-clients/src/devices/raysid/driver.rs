@@ -1463,7 +1463,7 @@ impl DeviceDriver for RaysidDriver {
 
     async fn read_settings(&self) -> Result<HashMap<String, SettingValue>, DeviceError> {
         let was_synced = self.settings_synced.load(Ordering::Acquire);
-        if was_synced && self.post_apply_skip_query.swap(false, Ordering::AcqRel) {
+        if self.post_apply_skip_query.swap(false, Ordering::AcqRel) {
             return Ok(self.snapshot_settings_map());
         }
         self.post_apply_skip_query.store(false, Ordering::Release);
