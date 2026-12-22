@@ -204,65 +204,43 @@ impl DeviceRunner {
         loop {
             match self.link.reconnect(&self.cancel).await {
                 Ok(()) => {
-                    tracing::info!(
-                        device = %name,
-                        "Link reconnected successfully, restoring driver state"
-                    );
-                    let on_reconnect_res = tokio::select! {
-                        biased;
-                        () = self.cancel.cancelled() => return ErrorOutcome::Cancelled,
-                        res = self.driver.on_reconnect() => res,
-                    };
-                    match on_reconnect_res {
-                        Ok(()) => {
-                            *unrecovered_reconnects = on_reconnect_attempts.saturating_add(1);
-                            self.send_event(DeviceEvent::DeviceInfoUpdated {
-                                name: name.to_owned(),
-                                info: self.driver.info(),
-                            });
-                            self.send_event(DeviceEvent::Reconnected {
-                                name: name.to_owned(),
-                            });
-                            self.send_event(DeviceEvent::DeviceStateUpdated {
-                                name: name.to_owned(),
-                                state: DeviceState::Connected,
-                            });
-                            return ErrorOutcome::Reconnected;
-                        }
-                        Err(reconn_err) => {
-                            if let Some(outcome) = self
-                                .handle_on_reconnect_failure(
-                                    &reconn_err,
-                                    name,
-                                    &policy,
-                                    start_time,
-                                    &mut on_reconnect_attempts,
-                                )
-                                .await
-                            {
-                                return outcome;
-                            }
-                        }
+                    if let Some(outcome) = self
+                        .complete_link_reconnect(
+                            name,
+                            &policy,
+                            start_time,
+                            unrecovered_reconnects,
+                            &mut on_reconnect_attempts,
+                        )
+                        .await
+                    {
+                        return outcome;
                     }
                 }
                 Err(reconnect_err) => {
-                    if self.cancel.is_cancelled() {
-                        return ErrorOutcome::Cancelled;
-                    }
-                    let state = if reconnect_err.is_recoverable() {
-                        DeviceState::ConnectionLost
-                    } else {
-                        DeviceState::Error
-                    };
-                    tracing::error!(
-                        device = %name,
-                        "Reconnection failed or limits exhausted: {reconnect_err}"
-                    );
-                    self.emit_poll_failed(name, state, reconnect_err.to_string());
-                    return ErrorOutcome::Fatal;
+                    return self.fail_link_reconnect(name, &reconnect_err);
                 }
             }
         }
+    }
+
+    fn classify_error(&self, err: &DeviceError) -> (bool, DeviceState) {
+        let is_recoverable_link_err = matches!(err, DeviceError::Link(le) if le.is_recoverable());
+        let is_recoverable = match err {
+            DeviceError::Link(link_err) => {
+                link_err.is_recoverable() && self.link.reconnect_policy().is_reconnectable()
+            }
+            DeviceError::Protocol(_) => self.link.reconnect_policy().is_reconnectable(),
+            DeviceError::Hardware(_)
+            | DeviceError::NotSupported(_)
+            | DeviceError::Uninitialized => false,
+        };
+        let terminal_state = if is_recoverable_link_err {
+            DeviceState::ConnectionLost
+        } else {
+            DeviceState::Error
+        };
+        (is_recoverable, terminal_state)
     }
 
     async fn cleanup(&self, name: &str) {
@@ -273,25 +251,70 @@ impl DeviceRunner {
             self.link.status(),
             crate::link::LinkStatus::Disconnected | crate::link::LinkStatus::Failed(_)
         ) {
-            match tokio::time::timeout(STOP_ACQUISITION_TIMEOUT, self.driver.stop_acquisition())
-                .await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    tracing::warn!(device = %name, "stop_acquisition failed during cleanup: {err}");
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        device = %name,
-                        timeout = ?STOP_ACQUISITION_TIMEOUT,
-                        "stop_acquisition timed out during cleanup"
-                    );
-                }
-            }
+            self.stop_acquisition_bounded(name).await;
         }
         if let Err(err) = self.link.close().await {
             tracing::warn!(device = %name, "link close failed during cleanup: {err}");
         }
+    }
+
+    async fn complete_link_reconnect(
+        &self,
+        name: &str,
+        policy: &crate::link::ReconnectPolicy,
+        start_time: Instant,
+        unrecovered_reconnects: &mut u32,
+        on_reconnect_attempts: &mut u32,
+    ) -> Option<ErrorOutcome> {
+        tracing::info!(
+            device = %name,
+            "Link reconnected successfully, restoring driver state"
+        );
+        let on_reconnect_res = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Some(ErrorOutcome::Cancelled),
+            res = self.driver.on_reconnect() => res,
+        };
+        match on_reconnect_res {
+            Ok(()) => {
+                *unrecovered_reconnects = on_reconnect_attempts.saturating_add(1);
+                self.emit_reconnected(name);
+                Some(ErrorOutcome::Reconnected)
+            }
+            Err(reconn_err) => {
+                self.handle_on_reconnect_failure(
+                    &reconn_err,
+                    name,
+                    policy,
+                    start_time,
+                    on_reconnect_attempts,
+                )
+                .await
+            }
+        }
+    }
+
+    async fn dispatch_command(
+        &self,
+        cmd: DeviceCommand,
+        name: &str,
+    ) -> Option<Result<(), DeviceError>> {
+        Some(match cmd {
+            DeviceCommand::ResetSpectrum => self.driver.reset_spectrum().await,
+            DeviceCommand::StartAcquisition => self.driver.start_acquisition().await,
+            DeviceCommand::StopAcquisition => self.driver.stop_acquisition().await,
+            DeviceCommand::SetCalibration(coeffs) => self.driver.set_calibration(&coeffs).await,
+            DeviceCommand::SetHvEnabled(_)
+            | DeviceCommand::SetHv(_)
+            | DeviceCommand::SetLld(_)
+            | DeviceCommand::SetUld(_)
+            | DeviceCommand::SetFineGain(_) => self.handle_hv_command(cmd).await,
+            DeviceCommand::SetSetting { id, value } => {
+                self.handle_set_setting(id, value, name).await
+            }
+            DeviceCommand::RefreshSettings => self.handle_refresh_settings(name).await,
+            DeviceCommand::Shutdown => return None,
+        })
     }
 
     async fn drain_pending_commands(
@@ -306,16 +329,10 @@ impl DeviceRunner {
             }
             match self.command_rx.try_recv() {
                 Ok(cmd) => {
-                    let keep_running = tokio::select! {
-                        biased;
-                        () = self.cancel.cancelled() => {
-                            loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                            return false;
-                        }
-                        cont = self.handle_command(cmd, name) => cont,
-                    };
-                    if !keep_running {
-                        loop_state.exit_disposition = ExitDisposition::EmitStopped;
+                    if !self
+                        .execute_cancellable_command(cmd, name, loop_state)
+                        .await
+                    {
                         return false;
                     }
                 }
@@ -327,6 +344,15 @@ impl DeviceRunner {
                 }
             }
         }
+    }
+
+    fn emit_command_failed(&self, name: &str, command: &str, err: &DeviceError) {
+        tracing::warn!(device = %name, command, "Device command failed: {err}");
+        self.send_event(DeviceEvent::CommandFailed {
+            name: name.to_owned(),
+            command: command.to_owned(),
+            message: err.to_string(),
+        });
     }
 
     fn emit_poll_failed(&self, name: &str, state: DeviceState, reason: String) {
@@ -341,34 +367,95 @@ impl DeviceRunner {
         });
     }
 
-    async fn handle_command(&self, cmd: DeviceCommand, name: &str) -> bool {
-        let cmd_name = cmd.label();
-        let res = match cmd {
-            DeviceCommand::ResetSpectrum => self.driver.reset_spectrum().await,
-            DeviceCommand::StartAcquisition => self.driver.start_acquisition().await,
-            DeviceCommand::StopAcquisition => self.driver.stop_acquisition().await,
-            DeviceCommand::SetCalibration(coeffs) => self.driver.set_calibration(&coeffs).await,
-            DeviceCommand::SetHvEnabled(_)
-            | DeviceCommand::SetHv(_)
-            | DeviceCommand::SetLld(_)
-            | DeviceCommand::SetUld(_)
-            | DeviceCommand::SetFineGain(_) => self.handle_hv_command(cmd).await,
-            DeviceCommand::SetSetting { id, value } => {
-                self.handle_set_setting(id, value, name).await
-            }
-            DeviceCommand::RefreshSettings => self.handle_refresh_settings(name).await,
-            DeviceCommand::Shutdown => {
-                tracing::info!(device = %name, "Detector received stop command");
+    fn emit_reconnected(&self, name: &str) {
+        self.send_event(DeviceEvent::DeviceInfoUpdated {
+            name: name.to_owned(),
+            info: self.driver.info(),
+        });
+        self.send_event(DeviceEvent::Reconnected {
+            name: name.to_owned(),
+        });
+        self.send_event(DeviceEvent::DeviceStateUpdated {
+            name: name.to_owned(),
+            state: DeviceState::Connected,
+        });
+    }
+
+    async fn execute_cancellable_command(
+        &self,
+        cmd: DeviceCommand,
+        name: &str,
+        loop_state: &mut RunnerLoopState,
+    ) -> bool {
+        let keep_running = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => {
+                loop_state.exit_disposition = ExitDisposition::EmitStopped;
                 return false;
             }
+            cont = self.handle_command(cmd, name) => cont,
+        };
+        if !keep_running {
+            loop_state.exit_disposition = ExitDisposition::EmitStopped;
+        }
+        keep_running
+    }
+
+    fn fail_link_reconnect(&self, name: &str, reconnect_err: &LinkError) -> ErrorOutcome {
+        if self.cancel.is_cancelled() {
+            return ErrorOutcome::Cancelled;
+        }
+        let state = if reconnect_err.is_recoverable() {
+            DeviceState::ConnectionLost
+        } else {
+            DeviceState::Error
+        };
+        tracing::error!(
+            device = %name,
+            "Reconnection failed or limits exhausted: {reconnect_err}"
+        );
+        self.emit_poll_failed(name, state, reconnect_err.to_string());
+        ErrorOutcome::Fatal
+    }
+
+    fn fail_persistent_protocol(&self, name: &str, err: &DeviceError) -> ErrorOutcome {
+        tracing::error!(
+            device = %name,
+            "Persistent protocol error after reconnect resync; terminating runner: {err}"
+        );
+        self.emit_poll_failed(name, DeviceState::Error, err.to_string());
+        ErrorOutcome::Fatal
+    }
+
+    async fn handle_channel_command(
+        &self,
+        maybe_cmd: Option<DeviceCommand>,
+        name: &str,
+        loop_state: &mut RunnerLoopState,
+    ) -> CycleFlow {
+        let Some(cmd) = maybe_cmd else {
+            tracing::info!(device = %name, "Command channel closed; stopping detector runner");
+            loop_state.exit_disposition = ExitDisposition::EmitStopped;
+            return CycleFlow::Exit;
+        };
+        if self
+            .execute_cancellable_command(cmd, name, loop_state)
+            .await
+        {
+            CycleFlow::ContinueLoop
+        } else {
+            CycleFlow::Exit
+        }
+    }
+
+    async fn handle_command(&self, cmd: DeviceCommand, name: &str) -> bool {
+        let cmd_name = cmd.label();
+        let Some(res) = self.dispatch_command(cmd, name).await else {
+            tracing::info!(device = %name, "Detector received stop command");
+            return false;
         };
         if let Err(err) = res {
-            tracing::warn!(device = %name, command = cmd_name, "Device command failed: {err}");
-            self.send_event(DeviceEvent::CommandFailed {
-                name: name.to_owned(),
-                command: cmd_name.to_owned(),
-                message: err.to_string(),
-            });
+            self.emit_command_failed(name, cmd_name, &err);
         }
         true
     }
@@ -390,36 +477,16 @@ impl DeviceRunner {
         // protocol error before completing a healthy cycle, resync did not cure the issue;
         // fail fast with `DeviceState::Error` instead of spinning in an infinite reconnect loop.
         if matches!(&err, DeviceError::Protocol(_)) && *unrecovered_reconnects >= 1 {
-            tracing::error!(
-                device = %name,
-                "Persistent protocol error after reconnect resync; terminating runner: {err}"
-            );
-            self.emit_poll_failed(name, DeviceState::Error, err.to_string());
-            return ErrorOutcome::Fatal;
+            return self.fail_persistent_protocol(name, &err);
         }
 
-        let is_recoverable_link_err = matches!(&err, DeviceError::Link(le) if le.is_recoverable());
-        let is_recoverable = match &err {
-            DeviceError::Link(link_err) => {
-                link_err.is_recoverable() && self.link.reconnect_policy().is_reconnectable()
-            }
-            DeviceError::Protocol(_) => self.link.reconnect_policy().is_reconnectable(),
-            DeviceError::Hardware(_)
-            | DeviceError::NotSupported(_)
-            | DeviceError::Uninitialized => false,
-        };
-
+        let (is_recoverable, terminal_state) = self.classify_error(&err);
         if is_recoverable {
             return self
                 .attempt_reconnect_loop(&err, name, unrecovered_reconnects, recovery_started_at)
                 .await;
         }
 
-        let terminal_state = if is_recoverable_link_err {
-            DeviceState::ConnectionLost
-        } else {
-            DeviceState::Error
-        };
         tracing::error!(device = %name, ?terminal_state, "Unrecoverable detector error: {err}");
         self.emit_poll_failed(name, terminal_state, err.to_string());
         ErrorOutcome::Fatal
@@ -457,13 +524,7 @@ impl DeviceRunner {
         if self.cancel.is_cancelled() {
             return Some(ErrorOutcome::Cancelled);
         }
-        let retryable = match err {
-            DeviceError::Link(link_err) => link_err.is_recoverable(),
-            DeviceError::Protocol(_) => true,
-            DeviceError::Hardware(_)
-            | DeviceError::NotSupported(_)
-            | DeviceError::Uninitialized => false,
-        };
+        let retryable = Self::is_on_reconnect_retryable(err);
         let next_attempt_num = on_reconnect_attempts.saturating_add(1);
         tracing::warn!(
             device = %name,
@@ -471,23 +532,11 @@ impl DeviceRunner {
             "Driver on_reconnect failed: {err}"
         );
         *on_reconnect_attempts = next_attempt_num;
-        let next_delay = if retryable {
-            policy.next_attempt(*on_reconnect_attempts, start_time.elapsed())
-        } else {
-            None
-        };
+        let next_delay = retryable
+            .then(|| policy.next_attempt(*on_reconnect_attempts, start_time.elapsed()))
+            .flatten();
         if let Some(delay) = next_delay {
-            // `link.reconnect()` already waits `delay_for_attempt(0)` on entry;
-            // subtract that base delay so total wait equals `delay`.
-            let extra_delay = delay.saturating_sub(policy.strategy.delay_for_attempt(0));
-            if !extra_delay.is_zero() {
-                tokio::select! {
-                    biased;
-                    () = self.cancel.cancelled() => return Some(ErrorOutcome::Cancelled),
-                    () = tokio::time::sleep(extra_delay) => {}
-                }
-            }
-            return None;
+            return self.wait_extra_reconnect_delay(delay, policy).await;
         }
         let state = if retryable {
             DeviceState::ConnectionLost
@@ -562,6 +611,35 @@ impl DeviceRunner {
             }
         }
         apply_res
+    }
+
+    const fn is_on_reconnect_retryable(err: &DeviceError) -> bool {
+        match err {
+            DeviceError::Link(link_err) => link_err.is_recoverable(),
+            DeviceError::Protocol(_) => true,
+            DeviceError::Hardware(_)
+            | DeviceError::NotSupported(_)
+            | DeviceError::Uninitialized => false,
+        }
+    }
+
+    fn log_stop_outcome(
+        name: &str,
+        res: Result<Result<(), DeviceError>, tokio::time::error::Elapsed>,
+    ) {
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                tracing::warn!(device = %name, "stop_acquisition failed during cleanup: {err}");
+            }
+            Err(_) => {
+                tracing::warn!(
+                    device = %name,
+                    timeout = ?STOP_ACQUISITION_TIMEOUT,
+                    "stop_acquisition timed out during cleanup"
+                );
+            }
+        }
     }
 
     async fn poll_gps_tick(&self, name: &str, loop_state: &mut RunnerLoopState) -> bool {
@@ -806,54 +884,10 @@ impl DeviceRunner {
         );
 
         loop {
-            if self.cancel.is_cancelled() || self.events_tx.is_closed() {
-                loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                break;
-            }
-
-            let iter_start = Instant::now();
-            if !self.drain_pending_commands(&name, &mut loop_state).await {
-                break;
-            }
-            if self.cancel.is_cancelled() || self.events_tx.is_closed() {
-                loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                break;
-            }
-
-            let loop_delay = loop_state.refresh_config(&self.config);
-            let spectrum_interval =
-                f64_ceil_to_usize(loop_state.last_cfg.spectrum_update_delay / loop_delay).max(1);
-            loop_state.had_transient_error = false;
-
-            match self
-                .run_poll_cycle(&name, &mut loop_state, spectrum_interval)
-                .await
-            {
-                CycleFlow::ContinueLoop => continue,
-                CycleFlow::Exit => break,
-                CycleFlow::Proceed => {}
-            }
-
-            if !loop_state.had_transient_error
-                && (loop_state.spectrum_mode == SpectrumMode::Unsupported
-                    || loop_state.spectrum_ok_since_reconnect)
-            {
-                loop_state.unrecovered_reconnects = 0;
-                loop_state.recovery_started_at = None;
-            }
-
-            if !self.poll_gps_tick(&name, &mut loop_state).await {
-                break;
-            }
-            if self.events_tx.is_closed() {
-                loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                break;
-            }
-
-            if !self
-                .wait_for_next_tick(&name, loop_delay, iter_start, &mut loop_state)
-                .await
-            {
+            if matches!(
+                self.run_one_iteration(&name, &mut loop_state).await,
+                CycleFlow::Exit
+            ) {
                 break;
             }
         }
@@ -866,6 +900,50 @@ impl DeviceRunner {
                 state: DeviceState::Stopped,
             });
         }
+    }
+
+    async fn run_one_iteration(
+        &mut self,
+        name: &str,
+        loop_state: &mut RunnerLoopState,
+    ) -> CycleFlow {
+        if self.should_stop_loop(loop_state) {
+            return CycleFlow::Exit;
+        }
+        let iter_start = Instant::now();
+        if !self.drain_pending_commands(name, loop_state).await || self.should_stop_loop(loop_state)
+        {
+            return CycleFlow::Exit;
+        }
+
+        let loop_delay = loop_state.refresh_config(&self.config);
+        let spectrum_interval =
+            f64_ceil_to_usize(loop_state.last_cfg.spectrum_update_delay / loop_delay).max(1);
+        loop_state.had_transient_error = false;
+
+        match self
+            .run_poll_cycle(name, loop_state, spectrum_interval)
+            .await
+        {
+            CycleFlow::Proceed => {}
+            flow @ (CycleFlow::ContinueLoop | CycleFlow::Exit) => return flow,
+        }
+
+        loop_state.clear_recovery_if_healthy();
+
+        if !self.poll_gps_tick(name, loop_state).await || self.events_tx.is_closed() {
+            if self.events_tx.is_closed() {
+                loop_state.exit_disposition = ExitDisposition::EmitStopped;
+            }
+            return CycleFlow::Exit;
+        }
+        if !self
+            .wait_for_next_tick(name, loop_delay, iter_start, loop_state)
+            .await
+        {
+            return CycleFlow::Exit;
+        }
+        CycleFlow::Proceed
     }
 
     async fn run_poll_cycle(
@@ -890,6 +968,14 @@ impl DeviceRunner {
 
     fn send_event(&self, ev: DeviceEvent) {
         drop(self.events_tx.send(ev));
+    }
+
+    fn should_stop_loop(&self, loop_state: &mut RunnerLoopState) -> bool {
+        if self.cancel.is_cancelled() || self.events_tx.is_closed() {
+            loop_state.exit_disposition = ExitDisposition::EmitStopped;
+            return true;
+        }
+        false
     }
 
     /// Spawns an isolated detector runner task with a fresh [`CancelToken`].
@@ -976,6 +1062,30 @@ impl DeviceRunner {
         }
     }
 
+    async fn stop_acquisition_bounded(&self, name: &str) {
+        let res =
+            tokio::time::timeout(STOP_ACQUISITION_TIMEOUT, self.driver.stop_acquisition()).await;
+        Self::log_stop_outcome(name, res);
+    }
+
+    async fn wait_extra_reconnect_delay(
+        &self,
+        delay: Duration,
+        policy: &crate::link::ReconnectPolicy,
+    ) -> Option<ErrorOutcome> {
+        // `link.reconnect()` already waits `delay_for_attempt(0)` on entry;
+        // subtract that base delay so total wait equals `delay`.
+        let extra_delay = delay.saturating_sub(policy.strategy.delay_for_attempt(0));
+        if !extra_delay.is_zero() {
+            tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return Some(ErrorOutcome::Cancelled),
+                () = tokio::time::sleep(extra_delay) => {}
+            }
+        }
+        None
+    }
+
     async fn wait_for_next_tick(
         &mut self,
         name: &str,
@@ -996,36 +1106,33 @@ impl DeviceRunner {
             if remaining.is_zero() {
                 break;
             }
-            tokio::select! {
-                biased;
-                () = self.cancel.cancelled() => {
-                    loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                    return false;
-                }
-                maybe_cmd = self.command_rx.recv() => {
-                    if let Some(cmd) = maybe_cmd {
-                        let keep_running = tokio::select! {
-                            biased;
-                            () = self.cancel.cancelled() => {
-                                loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                                return false;
-                            }
-                            cont = self.handle_command(cmd, name) => cont,
-                        };
-                        if !keep_running {
-                            loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                            return false;
-                        }
-                    } else {
-                        tracing::info!(device = %name, "Command channel closed; stopping detector runner");
-                        loop_state.exit_disposition = ExitDisposition::EmitStopped;
-                        return false;
-                    }
-                }
-                () = tokio::time::sleep(remaining) => break,
+            match self.wait_select_step(name, remaining, loop_state).await {
+                CycleFlow::ContinueLoop => {}
+                CycleFlow::Proceed => break,
+                CycleFlow::Exit => return false,
             }
         }
         true
+    }
+
+    async fn wait_select_step(
+        &mut self,
+        name: &str,
+        remaining: Duration,
+        loop_state: &mut RunnerLoopState,
+    ) -> CycleFlow {
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => {
+                loop_state.exit_disposition = ExitDisposition::EmitStopped;
+                CycleFlow::Exit
+            }
+            maybe_cmd = self.command_rx.recv() => {
+                self.handle_channel_command(maybe_cmd, name, loop_state)
+                    .await
+            }
+            () = tokio::time::sleep(remaining) => CycleFlow::Proceed,
+        }
     }
 }
 
@@ -1040,6 +1147,16 @@ impl std::fmt::Debug for DeviceRunner {
 }
 
 impl RunnerLoopState {
+    const fn clear_recovery_if_healthy(&mut self) {
+        if !self.had_transient_error
+            && (matches!(self.spectrum_mode, SpectrumMode::Unsupported)
+                || self.spectrum_ok_since_reconnect)
+        {
+            self.unrecovered_reconnects = 0;
+            self.recovery_started_at = None;
+        }
+    }
+
     const fn new(spectrum_mode: SpectrumMode, last_cfg: PollConfig) -> Self {
         // Runner is always spawned on an already-connected driver; only emit
         // `DeviceState::Connecting` if a subsequent poll error triggers reconnect recovery.

@@ -166,6 +166,35 @@ impl Gps {
             .map_or(&self.state.data, super::mock_gps::MockGps::data)
     }
 
+    #[cfg(not(target_os = "android"))]
+    fn drain_serial_chunks(&mut self) -> std::result::Result<bool, String> {
+        let mut buf = [0_u8; 512];
+        let mut any_updated = false;
+        // Drain up to 16 chunks (8 KiB) per poll so multi-constellation 5–10 Hz GNSS bursts
+        // do not fall behind at 1 Hz UI poll rates while still bounding work on noisy lines.
+        for _ in 0..16_u8 {
+            let bytes_read = self
+                .port
+                .read_available(&mut buf)
+                .map_err(|err| format!("GPS serial I/O error: {err}"))?;
+            if bytes_read == 0 {
+                break;
+            }
+            if let Some(ab) = self.auto_baud.as_mut() {
+                ab.bytes_seen = ab.bytes_seen.saturating_add(bytes_read);
+            }
+            let chunk = buf.get(..bytes_read).unwrap_or(&buf);
+            if self.feed_nmea_bytes(chunk) {
+                any_updated = true;
+                self.lock_auto_baud_rate();
+            }
+            if bytes_read < buf.len() {
+                break;
+            }
+        }
+        Ok(any_updated)
+    }
+
     pub(crate) fn feed_nmea_bytes(&mut self, bytes: &[u8]) -> bool {
         self.buffer.extend_from_slice(bytes);
         // INVARIANT: Cap the incomplete-line buffer at 4 KiB by dropping the oldest bytes
@@ -238,6 +267,50 @@ impl Gps {
                 .mock
                 .as_ref()
                 .is_some_and(super::mock_gps::MockGps::is_open)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn lock_auto_baud_rate(&mut self) {
+        if self.auto_baud.take().is_some() {
+            tracing::info!(
+                baud_rate = self.active_baud_rate.unwrap_or(0),
+                "Auto-detected serial GPS baud rate"
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn maybe_advance_auto_baud(&mut self) -> std::result::Result<(), String> {
+        let Some(ab) = self.auto_baud.as_mut() else {
+            return Ok(());
+        };
+        let elapsed = ab.switched_at.elapsed();
+        let should_advance = elapsed >= AUTO_BAUD_DWELL
+            || (ab.bytes_seen >= AUTO_BAUD_GARBAGE_THRESHOLD && elapsed >= AUTO_BAUD_FAST_ADVANCE);
+        if !should_advance {
+            return Ok(());
+        }
+        ab.candidate_idx = ab
+            .candidate_idx
+            .saturating_add(1)
+            .checked_rem(AUTO_BAUD_CANDIDATES.len())
+            .unwrap_or(0);
+        let next_baud = AUTO_BAUD_CANDIDATES
+            .get(ab.candidate_idx)
+            .copied()
+            .unwrap_or(9600);
+        ab.switched_at = Instant::now();
+        ab.bytes_seen = 0;
+        self.buffer.clear();
+        self.port
+            .set_baud_rate(next_baud)
+            .map_err(|err| format!("GPS auto-baud switch error: {err}"))?;
+        self.active_baud_rate = Some(next_baud);
+        tracing::debug!(
+            baud_rate = next_baud,
+            "Auto-baud probing next GPS baud rate"
+        );
+        Ok(())
     }
 
     /// Creates a closed [`Gps`] handle with default empty fix state.
@@ -408,67 +481,10 @@ impl Gps {
 
         #[cfg(not(target_os = "android"))]
         {
-            let mut buf = [0_u8; 512];
-            let mut any_updated = false;
-            // Drain up to 16 chunks (8 KiB) per poll so multi-constellation 5–10 Hz GNSS bursts
-            // do not fall behind at 1 Hz UI poll rates while still bounding work on noisy lines.
-            for _ in 0..16_u8 {
-                let bytes_read = self
-                    .port
-                    .read_available(&mut buf)
-                    .map_err(|err| format!("GPS serial I/O error: {err}"))?;
-                if bytes_read == 0 {
-                    break;
-                }
-                if let Some(ab) = self.auto_baud.as_mut() {
-                    ab.bytes_seen = ab.bytes_seen.saturating_add(bytes_read);
-                }
-                let chunk = buf.get(..bytes_read).unwrap_or(&buf);
-                if self.feed_nmea_bytes(chunk) {
-                    any_updated = true;
-                    if self.auto_baud.take().is_some() {
-                        tracing::info!(
-                            baud_rate = self.active_baud_rate.unwrap_or(0),
-                            "Auto-detected serial GPS baud rate"
-                        );
-                    }
-                }
-                if bytes_read < buf.len() {
-                    break;
-                }
-            }
-            if any_updated {
+            if self.drain_serial_chunks()? {
                 return Ok(Some(self.state.data.clone()));
             }
-
-            if let Some(ab) = self.auto_baud.as_mut() {
-                let elapsed = ab.switched_at.elapsed();
-                let should_advance = elapsed >= AUTO_BAUD_DWELL
-                    || (ab.bytes_seen >= AUTO_BAUD_GARBAGE_THRESHOLD
-                        && elapsed >= AUTO_BAUD_FAST_ADVANCE);
-                if should_advance {
-                    ab.candidate_idx = ab
-                        .candidate_idx
-                        .saturating_add(1)
-                        .checked_rem(AUTO_BAUD_CANDIDATES.len())
-                        .unwrap_or(0);
-                    let next_baud = AUTO_BAUD_CANDIDATES
-                        .get(ab.candidate_idx)
-                        .copied()
-                        .unwrap_or(9600);
-                    ab.switched_at = Instant::now();
-                    ab.bytes_seen = 0;
-                    self.buffer.clear();
-                    self.port
-                        .set_baud_rate(next_baud)
-                        .map_err(|err| format!("GPS auto-baud switch error: {err}"))?;
-                    self.active_baud_rate = Some(next_baud);
-                    tracing::debug!(
-                        baud_rate = next_baud,
-                        "Auto-baud probing next GPS baud rate"
-                    );
-                }
-            }
+            self.maybe_advance_auto_baud()?;
             Ok(None)
         }
     }

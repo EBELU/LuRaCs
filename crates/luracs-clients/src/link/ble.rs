@@ -655,6 +655,22 @@ impl BtleplugBackend {
             .ok_or_else(|| LinkError::Fatal("no Bluetooth adapters found on system".into()))
     }
 
+    async fn connect_and_discover_gatt(
+        adapter: Adapter,
+        peripheral: &Peripheral,
+        target_name: &str,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+    ) -> Result<BleConnected, LinkError> {
+        tracing::debug!(target = %target_name, "BLE peripheral discovered; connecting GATT");
+        peripheral
+            .connect()
+            .await
+            .map_err(|err| LinkError::Disconnected(format!("BLE connect failed: {err}")))?;
+        tracing::debug!(target = %target_name, "BLE GATT connected; discovering services");
+        Self::setup_characteristics(adapter, peripheral, write_uuid, notify_uuid).await
+    }
+
     async fn connect_discovered_peripheral(
         adapter: Adapter,
         peripheral: &Peripheral,
@@ -853,39 +869,11 @@ impl BtleplugBackend {
         )))
     }
 
-    async fn run_gatt_setup(
-        adapter: Adapter,
+    async fn finalize_gatt_setup(
         peripheral: &Peripheral,
         target_name: &str,
-        write_uuid: Uuid,
-        notify_uuid: Uuid,
-        cancel: Option<&CancelToken>,
+        setup_res: Result<Result<BleConnected, LinkError>, tokio::time::error::Elapsed>,
     ) -> Result<BleConnected, LinkError> {
-        let cancel_wait = async {
-            match cancel {
-                Some(tok) => tok.cancelled().await,
-                None => std::future::pending::<()>().await,
-            }
-        };
-        let connect_and_setup = async {
-            tracing::debug!(target = %target_name, "BLE peripheral discovered; connecting GATT");
-            peripheral
-                .connect()
-                .await
-                .map_err(|err| LinkError::Disconnected(format!("BLE connect failed: {err}")))?;
-            tracing::debug!(target = %target_name, "BLE GATT connected; discovering services");
-            Self::setup_characteristics(adapter, peripheral, write_uuid, notify_uuid).await
-        };
-
-        let setup_res = tokio::select! {
-            biased;
-            () = cancel_wait => {
-                drop(peripheral.disconnect().await);
-                return Err(LinkError::Disconnected("BLE connect cancelled".into()));
-            }
-            res = tokio::time::timeout(BLE_CONNECT_TIMEOUT, connect_and_setup) => res,
-        };
-
         match setup_res {
             Ok(Ok(connected)) => Ok(connected),
             Ok(Err(err)) => {
@@ -907,6 +895,40 @@ impl BtleplugBackend {
                 Err(LinkError::Timeout(BLE_CONNECT_TIMEOUT))
             }
         }
+    }
+
+    async fn run_gatt_setup(
+        adapter: Adapter,
+        peripheral: &Peripheral,
+        target_name: &str,
+        write_uuid: Uuid,
+        notify_uuid: Uuid,
+        cancel: Option<&CancelToken>,
+    ) -> Result<BleConnected, LinkError> {
+        let cancel_wait = async {
+            match cancel {
+                Some(tok) => tok.cancelled().await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        let connect_and_setup = Self::connect_and_discover_gatt(
+            adapter,
+            peripheral,
+            target_name,
+            write_uuid,
+            notify_uuid,
+        );
+
+        let setup_res = tokio::select! {
+            biased;
+            () = cancel_wait => {
+                drop(peripheral.disconnect().await);
+                return Err(LinkError::Disconnected("BLE connect cancelled".into()));
+            }
+            res = tokio::time::timeout(BLE_CONNECT_TIMEOUT, connect_and_setup) => res,
+        };
+
+        Self::finalize_gatt_setup(peripheral, target_name, setup_res).await
     }
 
     async fn setup_characteristics(
@@ -1253,6 +1275,13 @@ fn default_ble_backend() -> Arc<dyn BleBackend> {
     }
 }
 
+fn log_scan_outcome(res: &Result<Vec<BleDeviceInfo>, String>) {
+    match res {
+        Ok(devs) => tracing::debug!(count = devs.len(), "BLE peripheral scan completed"),
+        Err(err) => tracing::warn!(error = %err, "BLE peripheral scan failed"),
+    }
+}
+
 /// Maps a missing GATT characteristic to a recoverable [`LinkError::Disconnected`] when
 /// discovery returned zero characteristics (e.g. a mid-connect ATT channel reset in `BlueZ`),
 /// or [`LinkError::Fatal`] when services were discovered but the expected UUID is absent.
@@ -1304,10 +1333,7 @@ pub async fn scan_ble_peripherals(
         "Starting BLE peripheral scan"
     );
     let res = default_ble_backend().scan(duration, cancel).await;
-    match &res {
-        Ok(devs) => tracing::debug!(count = devs.len(), "BLE peripheral scan completed"),
-        Err(err) => tracing::warn!(error = %err, "BLE peripheral scan failed"),
-    }
+    log_scan_outcome(&res);
     res
 }
 
