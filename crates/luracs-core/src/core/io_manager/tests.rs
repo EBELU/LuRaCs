@@ -1,39 +1,16 @@
 use super::*;
 use luracs_domain::SpectrumData;
-use luracs_domain::{GenericInstrument, UniqueInstrument};
 use ndarray::Array1;
 use serde_json::Value;
 
-#[test]
-fn test_indexer_file_index_and_importer_exporter() {
-    let dir = std::env::temp_dir().join("luracs_test_io_mgr");
-    drop(std::fs::remove_dir_all(&dir));
-    let spec_dir = dir.join("spectrum_library");
-    std::fs::create_dir_all(&spec_dir).unwrap();
-
-    let save_spec: SaveFn = Box::new(move |input| match input {
-        SaveInput::Spectrum(s) => save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string()),
-        _ => Err("unsupported".into()),
-    });
-    let noop_save = || -> SaveFn { Box::new(|_| Err("noop".into())) };
-
-    let mut io = IoManager::new(
-        &dir,
-        dir.clone(),
-        false,
-        save_spec,
-        noop_save(),
-        noop_save(),
-        noop_save(),
-    );
-
-    let mut s = Spectrum::new(4, "TestSpec".to_string());
-    s.set_foreground(
+fn make_test_spectrum(name: &str) -> Spectrum {
+    let mut spec = Spectrum::new(4, name.to_owned());
+    spec.set_foreground(
         SpectrumData {
-            y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
+            y_axis: Array1::from_vec(vec![1.0_f64, 2.0_f64, 3.0_f64, 4.0_f64]),
             channels: 4,
             total_counts: 10,
-            live_time: 5.0,
+            live_time: 5.0_f64,
             real_time: None,
             avg_dose_rate: None,
             avg_cps: None,
@@ -44,67 +21,87 @@ fn test_indexer_file_index_and_importer_exporter() {
         },
         None,
     );
+    spec
+}
 
-    let saved = io
-        .file_index
-        .indexer_mut(IndexKind::Spectrum)
-        .save_file(SaveInput::Spectrum(&s))
+fn noop_save_fn() -> SaveFn {
+    Box::new(|_| Err("noop".into()))
+}
+
+#[test]
+fn export_format_and_outcome_variants_construct_cleanly() {
+    let formats = [ExportFormat::Csv, ExportFormat::Xlsx, ExportFormat::Xml];
+    assert_eq!(formats.len(), 3);
+
+    let outcomes = [
+        ExportOutcome::Library(PathBuf::from("lib.zip")),
+        ExportOutcome::Rois {
+            path: PathBuf::from("rois.xml"),
+            rois: Vec::new(),
+        },
+        ExportOutcome::SpectrogramToSpectrum {
+            db_path: PathBuf::from("sg.db"),
+            remark: "sum".to_owned(),
+            spectrum_name: "SumSpec".to_owned(),
+            start_time: None,
+            stop_time: None,
+        },
+        ExportOutcome::Spectrum {
+            format: ExportFormat::Xml,
+            path: PathBuf::from("spec.xml"),
+            spectrum_name: "Spec".to_owned(),
+        },
+    ];
+    assert_eq!(outcomes.len(), 4);
+}
+
+#[test]
+fn exporter_and_importer_library_zip_roundtrip() {
+    let dir = std::env::temp_dir().join("luracs_test_io_mgr_zip");
+    drop(std::fs::remove_dir_all(&dir));
+    let spec_dir = dir.join("spectrum_library");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+
+    let io = IoManager::new(
+        &dir,
+        dir.clone(),
+        false,
+        noop_save_fn(),
+        noop_save_fn(),
+        noop_save_fn(),
+        noop_save_fn(),
+    );
+    let spec = make_test_spectrum("ZipSpec");
+    save_spectrum_to_library(&spec, &spec_dir).unwrap();
+
+    let zip_path = dir.join("lib.zip");
+    io.exporter.do_export_library(&dir, &zip_path).unwrap();
+    assert!(zip_path.exists());
+    let restore_dir = dir.join("restored");
+    io.importer
+        .do_import_library(&zip_path, &restore_dir)
         .unwrap();
-    assert!(saved.exists());
-    assert_eq!(io.file_index.indexer(IndexKind::Spectrum).len(), 1);
-    assert!(
-        io.file_index
-            .indexer(IndexKind::Spectrum)
-            .get(&saved)
-            .is_some()
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn importer_real_fixtures_and_db_indexer() {
+    let dir = std::env::temp_dir().join("luracs_test_io_mgr_fixtures");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut io = IoManager::new(
+        &dir,
+        dir.clone(),
+        false,
+        noop_save_fn(),
+        noop_save_fn(),
+        noop_save_fn(),
+        noop_save_fn(),
     );
-    assert_eq!(
-        io.file_index.indexer(IndexKind::Spectrum).paths().count(),
-        1
-    );
+    let spec = make_test_spectrum("TestSpec");
 
-    let renamed = saved.with_file_name("RenamedSpec.xml");
-    io.file_index
-        .indexer_mut(IndexKind::Spectrum)
-        .rename_file(&saved, &renamed)
-        .unwrap();
-    assert!(renamed.exists());
-
-    let updated = io
-        .file_index
-        .indexer_mut(IndexKind::Spectrum)
-        .update_file(&renamed, SaveInput::Spectrum(&s))
-        .unwrap();
-    assert!(updated.exists());
-
-    assert!(
-        io.file_index
-            .indexer(IndexKind::Spectrum)
-            .get_key_from_attr("name", &Value::String("TestSpec".into()))
-            .is_some()
-    );
-    assert!(
-        io.file_index
-            .indexer(IndexKind::Spectrum)
-            .get_item_from_attr("name", &Value::String("TestSpec".into()))
-            .is_some()
-    );
-
-    io.file_index
-        .indexer_mut(IndexKind::Spectrum)
-        .delete_file(&updated)
-        .unwrap();
-    assert!(
-        io.file_index
-            .indexer(IndexKind::Spectrum)
-            .get(&updated)
-            .is_none()
-    );
-
-    io.file_index.run_index_all();
-    assert!(!io.file_index.drain_events().is_empty());
-
-    // Importer on real test fixtures across filters
     let outcomes = io.importer.import_paths(
         &[
             PathBuf::from(concat!(
@@ -165,7 +162,6 @@ fn test_indexer_file_index_and_importer_exporter() {
     );
     assert_eq!(sg_outcomes.len(), 1);
 
-    // Exercise Db indexer & IndexedFile accessors
     let sg_dir = dir.join("spectrogram_library");
     std::fs::create_dir_all(&sg_dir).unwrap();
     std::fs::copy(
@@ -182,13 +178,12 @@ fn test_indexer_file_index_and_importer_exporter() {
     assert!(sg_idx.get_mut(&sg_key).unwrap().as_xml_mut().is_none());
     assert!(sg_idx.get(&sg_key).unwrap().metadata().is_none());
     assert!(matches!(
-        sg_idx.save_file(SaveInput::Spectrum(&s)),
+        sg_idx.save_file(SaveInput::Spectrum(&spec)),
         Err(IoManagerError::NoSaveFn)
     ));
     sg_idx.delete_file(&sg_key).unwrap();
 
-    let bad_idx = Indexer::new(IndexKind::Spectrogram, ParserKind::Db, "[invalid-glob");
-    let mut bad_idx = bad_idx;
+    let mut bad_idx = Indexer::new(IndexKind::Spectrogram, ParserKind::Db, "[invalid-glob");
     bad_idx.run_index();
     assert!(
         io.importer
@@ -196,39 +191,390 @@ fn test_indexer_file_index_and_importer_exporter() {
             .is_none()
     );
 
-    // Zip & unzip library
-    let zip_path = dir.join("lib.zip");
-    io.exporter.do_export_library(&dir, &zip_path).unwrap();
-    assert!(zip_path.exists());
-    let restore_dir = dir.join("restored");
-    io.importer
-        .do_import_library(&zip_path, &restore_dir)
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn indexer_spectrum_crud_and_attr_lookup() {
+    let dir = std::env::temp_dir().join("luracs_test_io_mgr");
+    drop(std::fs::remove_dir_all(&dir));
+    let spec_dir = dir.join("spectrum_library");
+    std::fs::create_dir_all(&spec_dir).unwrap();
+
+    let save_spec: SaveFn = Box::new(move |input| match input {
+        SaveInput::Spectrum(spec) => {
+            save_spectrum_to_library(spec, &spec_dir).map_err(|err| err.to_string())
+        }
+        SaveInput::Rois(_) | SaveInput::UniqueInstrument(_) | SaveInput::GenericInstrument(_) => {
+            Err("unsupported".into())
+        }
+    });
+
+    let mut io = IoManager::new(
+        &dir,
+        dir.clone(),
+        false,
+        save_spec,
+        noop_save_fn(),
+        noop_save_fn(),
+        noop_save_fn(),
+    );
+    let spec = make_test_spectrum("TestSpec");
+
+    let saved = io
+        .file_index
+        .indexer_mut(IndexKind::Spectrum)
+        .save_file(SaveInput::Spectrum(&spec))
         .unwrap();
+    assert!(saved.exists());
+    assert_eq!(io.file_index.indexer(IndexKind::Spectrum).len(), 1);
+    assert!(!io.file_index.indexer(IndexKind::Spectrum).is_empty());
+    assert!(
+        io.file_index
+            .indexer(IndexKind::Spectrum)
+            .get(&saved)
+            .is_some()
+    );
+    assert_eq!(
+        io.file_index.indexer(IndexKind::Spectrum).paths().count(),
+        1
+    );
+
+    let renamed = saved.with_file_name("RenamedSpec.xml");
+    io.file_index
+        .indexer_mut(IndexKind::Spectrum)
+        .rename_file(&saved, &renamed)
+        .unwrap();
+    assert!(renamed.exists());
+
+    let updated = io
+        .file_index
+        .indexer_mut(IndexKind::Spectrum)
+        .update_file(&renamed, SaveInput::Spectrum(&spec))
+        .unwrap();
+    assert!(updated.exists());
+
+    assert!(
+        io.file_index
+            .indexer(IndexKind::Spectrum)
+            .get_key_from_attr("name", &Value::String("TestSpec".into()))
+            .is_some()
+    );
+    assert!(
+        io.file_index
+            .indexer(IndexKind::Spectrum)
+            .get_item_from_attr("name", &Value::String("TestSpec".into()))
+            .is_some()
+    );
+
+    io.file_index
+        .indexer_mut(IndexKind::Spectrum)
+        .delete_file(&updated)
+        .unwrap();
+    assert!(
+        io.file_index
+            .indexer(IndexKind::Spectrum)
+            .get(&updated)
+            .is_none()
+    );
+
+    io.file_index.run_index_all();
+    assert!(!io.file_index.drain_events().is_empty());
 
     drop(std::fs::remove_dir_all(&dir));
 }
 
 #[test]
-fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
-    for f in [
+fn io_manager_filters_and_dialog_dir() {
+    let empty_exts: &[&str] = &[];
+    for filter in [
         ImportFilter::All,
         ImportFilter::Spectrum,
         ImportFilter::Spectrogram,
         ImportFilter::Rois,
         ImportFilter::Instrument,
     ] {
-        assert!(!f.label().is_empty());
-        assert!(!f.extensions().is_empty());
+        assert_ne!(filter.label(), "");
+        assert_ne!(filter.extensions(), empty_exts);
     }
-    for f in [
+    for filter in [
         ExportFilter::Spectrum,
         ExportFilter::Spectrogram,
         ExportFilter::Rois,
         ExportFilter::Instrument,
     ] {
-        assert!(!f.extensions().is_empty());
+        assert_ne!(filter.label(), "");
+        assert_ne!(filter.extensions(), empty_exts);
     }
 
+    let dir = std::env::temp_dir().join("luracs_test_io_mgr_filters");
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let expected_fallback = if Path::new("tests/data").is_dir() {
+        Path::new("tests/data")
+    } else {
+        Path::new("/")
+    };
+    assert_eq!(initial_dialog_dir(Path::new("")), expected_fallback);
+    assert_eq!(initial_dialog_dir(&dir), dir.as_path());
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn io_manager_discovery_and_index_events() {
+    use crate::core::events::{AppEvent, FileIndexEvent, SpectrumManagerEvent};
+    use crate::core::instrument_library::Instrument;
+    use crate::settings::{PathOverrides, Paths, Settings};
+
+    let dir = std::env::temp_dir().join(format!("luracs_io_mgr_disc_{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let paths = Paths::with_overrides(
+        PathOverrides::new()
+            .base(dir.clone())
+            .config(dir.join("cfg"))
+            .appdata(dir.clone())
+            .last_opened_dir(dir.clone()),
+    )
+    .unwrap();
+    let settings = Settings::with_paths(paths);
+    let mut io = IoManager::from_settings(&settings);
+
+    let generic = GenericInstrument {
+        model: "HPGe-M".into(),
+        ..Default::default()
+    };
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Generic(generic.clone())),
+    });
+
+    let u_new = UniqueInstrument::from_template("Det-Discovered", &generic);
+    io.handle_event(&AppEvent::Spectrum(
+        SpectrumManagerEvent::InstrumentDiscovered(Box::new(u_new.clone())),
+    ));
+    io.handle_event(&AppEvent::Spectrum(
+        SpectrumManagerEvent::InstrumentDiscovered(Box::new(u_new)),
+    ));
+
+    io.handle_command(&AppCommand::RunFileIndex);
+    io.load_indexed_instruments();
+    let u_paths: Vec<PathBuf> = io.file_index.unique_instrument.paths().cloned().collect();
+    for path in &u_paths {
+        io.handle_event(&AppEvent::FileIndex(FileIndexEvent::ItemAdded {
+            which: IndexKind::UniqueInstrument,
+            path: path.clone(),
+        }));
+    }
+    let g_paths: Vec<PathBuf> = io.file_index.generic_instrument.paths().cloned().collect();
+    for path in &g_paths {
+        io.handle_event(&AppEvent::FileIndex(FileIndexEvent::ItemAdded {
+            which: IndexKind::GenericInstrument,
+            path: path.clone(),
+        }));
+    }
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn io_manager_instrument_commands() {
+    use crate::core::instrument_library::Instrument;
+    use crate::settings::{PathOverrides, Paths, Settings};
+
+    let dir = std::env::temp_dir().join(format!("luracs_io_mgr_instr_{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let paths = Paths::with_overrides(
+        PathOverrides::new()
+            .base(dir.clone())
+            .config(dir.join("cfg"))
+            .appdata(dir.clone())
+            .last_opened_dir(dir.clone()),
+    )
+    .unwrap();
+    let settings = Settings::with_paths(paths);
+    let mut io = IoManager::from_settings(&settings);
+
+    io.handle_command(&AppCommand::SetTabbedSpectrumView(true));
+    assert!(io.importer.tabbed_spectrum_view);
+    io.handle_command(&AppCommand::RunFileIndex);
+    io.load_indexed_instruments();
+
+    let mut generic = GenericInstrument {
+        model: "HPGe-M".into(),
+        ..Default::default()
+    };
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Generic(generic.clone())),
+    });
+    io.load_indexed_instruments();
+    let g_key = io
+        .generic_instrument_library
+        .get_instrument_names()
+        .first()
+        .cloned()
+        .unwrap();
+    generic.remark = "updated".into();
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: Some(g_key),
+        instrument: Box::new(Instrument::Generic(generic.clone())),
+    });
+    io.load_indexed_instruments();
+
+    let unique = UniqueInstrument::from_template("Det-A", &generic);
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Unique(unique)),
+    });
+    io.load_indexed_instruments();
+    let u_key = io
+        .unique_instrument_library
+        .get_instrument_names()
+        .first()
+        .cloned()
+        .unwrap();
+
+    io.handle_command(&AppCommand::SetInstrumentCalibration {
+        instrument_name: u_key.clone(),
+        degree: 1,
+        coefficients: vec![1.5_f64, 0.0_f64],
+        ref_channels: vec![10.0_f64, 20.0_f64],
+        ref_energies: vec![15.0_f64, 30.0_f64],
+    });
+    io.handle_command(&AppCommand::SetInstrumentResolution {
+        instrument_name: u_key.clone(),
+        include_all_of_model: true,
+        params: vec![0.1_f64, 0.01_f64],
+        energies: vec![661.7_f64],
+        fwhms: vec![(2.0_f64, 0.1_f64)],
+    });
+    io.handle_command(&AppCommand::SetInstrumentEfficiency {
+        instrument_name: u_key,
+        include_all_of_model: true,
+        params: vec![(0.5_f64, 0.05_f64)],
+        energies: vec![661.7_f64],
+        efficiencies: vec![(0.02_f64, 0.001_f64)],
+    });
+    let g_key2 = io
+        .generic_instrument_library
+        .get_instrument_names()
+        .first()
+        .cloned()
+        .unwrap();
+    io.handle_command(&AppCommand::SetInstrumentResolution {
+        instrument_name: g_key2,
+        include_all_of_model: false,
+        params: vec![0.1_f64, 0.01_f64],
+        energies: vec![661.7_f64],
+        fwhms: vec![(2.0_f64, 0.1_f64)],
+    });
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn io_manager_library_zip_drivers_and_error_paths() {
+    use crate::core::instrument_library::Instrument;
+    use crate::settings::{PathOverrides, Paths, Settings};
+
+    let dir = std::env::temp_dir().join(format!("luracs_io_mgr_ops_{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let paths = Paths::with_overrides(
+        PathOverrides::new()
+            .base(dir.clone())
+            .config(dir.join("cfg"))
+            .appdata(dir.clone())
+            .last_opened_dir(dir.clone()),
+    )
+    .unwrap();
+    let settings = Settings::with_paths(paths);
+    let mut io = IoManager::from_settings(&settings);
+
+    let generic = GenericInstrument {
+        model: "HPGe-M".into(),
+        ..Default::default()
+    };
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Generic(generic.clone())),
+    });
+    let unique = UniqueInstrument::from_template("Det-A", &generic);
+    io.handle_command(&AppCommand::SaveLibraryInstrument {
+        old_key: None,
+        instrument: Box::new(Instrument::Unique(unique)),
+    });
+    io.load_indexed_instruments();
+    let g_key = io
+        .generic_instrument_library
+        .get_instrument_names()
+        .first()
+        .cloned()
+        .unwrap();
+    let u_key = io
+        .unique_instrument_library
+        .get_instrument_names()
+        .first()
+        .cloned()
+        .unwrap();
+
+    let zip_path = dir.join("backup.zip");
+    io.export_data_library(&dir, &zip_path);
+    assert!(zip_path.exists());
+    let restore_dir = dir.join("restored");
+    io.import_data_library(&zip_path, &restore_dir);
+    io.import_data_library(&dir.join("nonexistent.zip"), &restore_dir);
+    assert!(!io.drain_events().is_empty());
+
+    let drv_src = dir.join("driver.dll");
+    std::fs::write(&drv_src, b"bin").unwrap();
+    let drv_lib = dir.join("drivers");
+    io.import_driver_files(&[drv_src, dir.join("missing.dll")], &drv_lib);
+    assert!(drv_lib.join("driver.dll").exists());
+
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::Spectrum,
+        path: dir.join("no_such_spec.xml"),
+        instrument_key: None,
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::Spectrogram,
+        path: dir.join("no_such_sg.db"),
+        instrument_key: None,
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::Roi,
+        path: dir.join("no_such_roi.xml"),
+        instrument_key: None,
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::UniqueInstrument,
+        path: dir.join("no_such_u.xml"),
+        instrument_key: Some(u_key),
+    });
+    io.handle_command(&AppCommand::DeleteLibraryFile {
+        kind: IndexKind::GenericInstrument,
+        path: dir.join("no_such_g.xml"),
+        instrument_key: Some(g_key),
+    });
+    io.handle_command(&AppCommand::RenameLibrarySpectrogram {
+        old_path: dir.join("missing.db"),
+        new_path: dir.join("renamed.db"),
+    });
+    assert!(!io.drain_events().is_empty());
+
+    drop(std::fs::remove_dir_all(&dir));
+}
+
+#[test]
+fn io_manager_rename_overwrite_and_tabbed_rois() {
     let dir = std::env::temp_dir().join("luracs_test_io_mgr_extra");
     drop(std::fs::remove_dir_all(&dir));
     let spec_dir = dir.join("spectrum_library");
@@ -237,20 +583,23 @@ fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
     std::fs::create_dir_all(&ui_dir).unwrap();
 
     let save_spec: SaveFn = Box::new(move |input| match input {
-        SaveInput::Spectrum(s) => save_spectrum_to_library(s, &spec_dir).map_err(|e| e.to_string()),
-        _ => Err("unsupported".into()),
+        SaveInput::Spectrum(spec) => {
+            save_spectrum_to_library(spec, &spec_dir).map_err(|err| err.to_string())
+        }
+        SaveInput::Rois(_) | SaveInput::UniqueInstrument(_) | SaveInput::GenericInstrument(_) => {
+            Err("unsupported".into())
+        }
     });
-    let noop = || -> SaveFn { Box::new(|_| Err("noop".into())) };
 
-    // tabbed_spectrum_view = true
-    let expected_fallback = if Path::new("tests/data").is_dir() {
-        Path::new("tests/data")
-    } else {
-        Path::new("/")
-    };
-    assert_eq!(initial_dialog_dir(Path::new("")), expected_fallback);
-    assert_eq!(initial_dialog_dir(&dir), dir.as_path());
-    let mut io = IoManager::new(&dir, dir.clone(), true, save_spec, noop(), noop(), noop());
+    let mut io = IoManager::new(
+        &dir,
+        dir.clone(),
+        true,
+        save_spec,
+        noop_save_fn(),
+        noop_save_fn(),
+        noop_save_fn(),
+    );
     io.importer.set_last_opened_dir(dir.clone());
     io.exporter.set_last_opened_dir(dir.clone());
 
@@ -258,45 +607,26 @@ fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
     assert_eq!(io.file_index.indexer(IndexKind::UniqueInstrument).len(), 0);
     assert_eq!(io.file_index.indexer(IndexKind::GenericInstrument).len(), 0);
 
-    // Save two spectra and rename one over the other to exercise overwrite branch
-    let mut s1 = Spectrum::new(4, "S1".to_string());
-    s1.set_foreground(
-        SpectrumData {
-            y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
-            channels: 4,
-            total_counts: 10,
-            live_time: 1.0,
-            real_time: None,
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: None,
-            instrument: None,
-        },
-        None,
-    );
-    let mut s2 = Spectrum::new(4, "S2".to_string());
-    s2.set_foreground(s1.foreground.clone().unwrap(), None);
+    let spec1 = make_test_spectrum("S1");
+    let spec2 = make_test_spectrum("S2");
 
-    let p1 = io
+    let path1 = io
         .file_index
         .indexer_mut(IndexKind::Spectrum)
-        .save_file(SaveInput::Spectrum(&s1))
+        .save_file(SaveInput::Spectrum(&spec1))
         .unwrap();
-    let p2 = io
+    let path2 = io
         .file_index
         .indexer_mut(IndexKind::Spectrum)
-        .save_file(SaveInput::Spectrum(&s2))
+        .save_file(SaveInput::Spectrum(&spec2))
         .unwrap();
     io.file_index
         .indexer_mut(IndexKind::Spectrum)
-        .rename_file(&p1, &p2)
+        .rename_file(&path1, &path2)
         .unwrap();
-    assert!(!p1.exists());
-    assert!(p2.exists());
+    assert!(!path1.exists());
+    assert!(path2.exists());
 
-    // Import XML with ROIs while tabbed_spectrum_view = true -> owner_spectrum populated
     let roi_outcomes = io.importer.import_paths(
         &[PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -307,18 +637,14 @@ fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
     );
     assert!(matches!(
         roi_outcomes.first(),
-        Some(ImportOutcome::Rois(rois)) if rois.iter().all(|r| r.owner_spectrum.is_some())
+        Some(ImportOutcome::Rois(rois)) if rois.iter().all(|roi| roi.owner_spectrum.is_some())
     ));
 
-    // Instrument XML import
     let mut inst_spec = Spectrum::new(4, "InstSpec");
-    inst_spec.set_foreground(s1.foreground.clone().unwrap(), None);
-    let mut u = luracs_domain::UniqueInstrument::from_template(
-        "IoDet",
-        &luracs_domain::GenericInstrument::default(),
-    );
-    u.name = "IoDet".to_string();
-    inst_spec.set_instrument(u);
+    inst_spec.set_foreground(spec1.foreground.unwrap(), None);
+    let mut unique = UniqueInstrument::from_template("IoDet", &GenericInstrument::default());
+    unique.name = "IoDet".to_owned();
+    inst_spec.set_instrument(unique);
     let inst_base = ui_dir.join("IoDet");
     luracs_io::N42Writer::new(
         &inst_spec,
@@ -346,7 +672,7 @@ fn test_io_manager_filters_builders_rename_overwrite_and_tabbed_rois() {
 }
 
 #[test]
-fn test_library_save_fns_and_load_indexed_instruments() {
+fn library_save_fns_and_load_indexed_instruments() {
     use crate::settings::{PathOverrides, Paths, Settings};
 
     let dir = std::env::temp_dir().join("luracs_test_io_save_fns");
@@ -370,10 +696,11 @@ fn test_library_save_fns_and_load_indexed_instruments() {
 
     let generic = GenericInstrument::default();
     let mut unique = UniqueInstrument::from_template("MainDet", &generic);
-    unique.name = "MainDet".to_string();
+    unique.name = "MainDet".to_owned();
     let spectrum = Spectrum::new(4, "MainSpec");
 
-    let is_wrong_input = |r: &std::result::Result<PathBuf, String>| matches!(r, Err(e) if e.starts_with("wrong input"));
+    let is_wrong_input =
+        |res: &Result<PathBuf, String>| matches!(res, Err(err) if err.starts_with("wrong input"));
     assert!(is_wrong_input(&spectrum_save(
         SaveInput::GenericInstrument(&generic)
     )));
@@ -386,11 +713,17 @@ fn test_library_save_fns_and_load_indexed_instruments() {
     assert!(!is_wrong_input(&spectrum_save(SaveInput::Spectrum(
         &spectrum
     ))));
-    assert!(!is_wrong_input(&roi_save(SaveInput::Rois {
-        rois: &[],
-        name: "MainRois",
-    })));
-    assert!(unique_save(SaveInput::UniqueInstrument(&unique)).is_ok());
+    assert!(!is_wrong_input(&roi_save(SaveInput::Rois(Box::new(
+        RoisSaveInput {
+            name: "MainRois",
+            rois: &[],
+        }
+    )))));
+    assert!(
+        unique_save(SaveInput::UniqueInstrument(&unique))
+            .unwrap()
+            .exists()
+    );
     assert!(!is_wrong_input(&generic_save(
         SaveInput::GenericInstrument(&generic)
     )));
@@ -413,46 +746,28 @@ fn update_library_commands_preserve_old_file_and_emit_error_when_save_fails() {
     std::fs::create_dir_all(&spec_dir).unwrap();
     std::fs::create_dir_all(&roi_dir).unwrap();
 
-    let mut s1 = Spectrum::new(4, "OriginalSpec");
-    s1.set_foreground(
-        SpectrumData {
-            y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
-            channels: 4,
-            total_counts: 10,
-            live_time: 1.0,
-            real_time: None,
-            avg_dose_rate: None,
-            avg_cps: None,
-            start_date: None,
-            end_date: None,
-            spectrum_name: None,
-            instrument: None,
-        },
-        None,
-    );
-    let old_spec_path = luracs_io::save_spectrum_to_library(&s1, &spec_dir).unwrap();
-    let old_roi_path = luracs_io::save_rois_to_library(&s1, &roi_dir).unwrap();
+    let spec1 = make_test_spectrum("OriginalSpec");
+    let old_spec_path = save_spectrum_to_library(&spec1, &spec_dir).unwrap();
+    let old_roi_path = save_rois_to_library(&spec1, &roi_dir).unwrap();
 
     let fail_spec: SaveFn = Box::new(|_| Err("simulated spectrum save failure".into()));
     let fail_roi: SaveFn = Box::new(|_| Err("simulated roi save failure".into()));
-    let noop = || -> SaveFn { Box::new(|_| Err("unused".into())) };
     let mut io = IoManager::new(
         &dir,
         dir.clone(),
         false,
         fail_spec,
         fail_roi,
-        noop(),
-        noop(),
+        noop_save_fn(),
+        noop_save_fn(),
     );
     io.file_index.run_index_all();
     assert!(io.file_index.spectrum.get(&old_spec_path).is_some());
     assert!(io.file_index.roi.get(&old_roi_path).is_some());
 
-    // UpdateLibrarySpectrum fails -> old file and index entry must remain intact, and Error emitted
     io.handle_command(&AppCommand::UpdateLibrarySpectrum {
         old_path: old_spec_path.clone(),
-        spectrum: Box::new(s1),
+        spectrum: Box::new(spec1),
     });
     assert!(
         old_spec_path.exists(),
@@ -462,15 +777,14 @@ fn update_library_commands_preserve_old_file_and_emit_error_when_save_fails() {
         io.file_index.spectrum.get(&old_spec_path).is_some(),
         "old spectrum index entry was removed despite save failure"
     );
-    let events = io.drain_events();
+    let spec_events = io.drain_events();
     assert!(
-        events
+        spec_events
             .iter()
-            .any(|e| matches!(e, IoManagerEvent::Error { .. })),
-        "expected IoManagerEvent::Error when UpdateLibrarySpectrum fails, got: {events:?}"
+            .any(|ev| matches!(ev, IoManagerEvent::Error { .. })),
+        "expected IoManagerEvent::Error when UpdateLibrarySpectrum fails, got: {spec_events:?}"
     );
 
-    // UpdateLibraryRois fails -> old file and index entry must remain intact, and Error emitted
     io.handle_command(&AppCommand::UpdateLibraryRois {
         old_path: old_roi_path.clone(),
         name: "UpdatedRois".into(),
@@ -484,178 +798,13 @@ fn update_library_commands_preserve_old_file_and_emit_error_when_save_fails() {
         io.file_index.roi.get(&old_roi_path).is_some(),
         "old ROI index entry was removed despite save failure"
     );
-    let events = io.drain_events();
+    let roi_events = io.drain_events();
     assert!(
-        events
+        roi_events
             .iter()
-            .any(|e| matches!(e, IoManagerEvent::Error { .. })),
-        "expected IoManagerEvent::Error when UpdateLibraryRois fails, got: {events:?}"
+            .any(|ev| matches!(ev, IoManagerEvent::Error { .. })),
+        "expected IoManagerEvent::Error when UpdateLibraryRois fails, got: {roi_events:?}"
     );
-
-    drop(std::fs::remove_dir_all(&dir));
-}
-
-#[test]
-fn test_io_manager_commands_events_and_library_ops() {
-    use crate::core::events::{AppEvent, FileIndexEvent, SpectrumManagerEvent};
-    use crate::core::instrument_library::Instrument;
-    use crate::settings::{PathOverrides, Paths, Settings};
-    use luracs_domain::{GenericInstrument, UniqueInstrument};
-
-    let dir = std::env::temp_dir().join(format!("luracs_io_mgr_full_{}", std::process::id()));
-    drop(std::fs::remove_dir_all(&dir));
-    std::fs::create_dir_all(&dir).unwrap();
-
-    let paths = Paths::with_overrides(
-        PathOverrides::new()
-            .base(dir.clone())
-            .config(dir.join("cfg"))
-            .appdata(dir.clone())
-            .last_opened_dir(dir.clone()),
-    )
-    .unwrap();
-    let settings = Settings::with_paths(paths);
-
-    let mut io = IoManager::from_settings(&settings);
-
-    // SetTabbedSpectrumView & RunFileIndex
-    io.handle_command(&AppCommand::SetTabbedSpectrumView(true));
-    assert!(io.importer.tabbed_spectrum_view);
-    io.handle_command(&AppCommand::RunFileIndex);
-    io.load_indexed_instruments();
-
-    // SaveLibraryInstrument (Generic & Unique, create + rename)
-    let mut g = GenericInstrument {
-        model: "HPGe-M".into(),
-        ..Default::default()
-    };
-    io.handle_command(&AppCommand::SaveLibraryInstrument {
-        old_key: None,
-        instrument: Box::new(Instrument::Generic(g.clone())),
-    });
-    io.load_indexed_instruments();
-    let g_key = io.generic_instrument_library.get_instrument_names()[0].clone();
-    g.remark = "updated".into();
-    io.handle_command(&AppCommand::SaveLibraryInstrument {
-        old_key: Some(g_key),
-        instrument: Box::new(Instrument::Generic(g.clone())),
-    });
-    io.load_indexed_instruments();
-
-    let u = UniqueInstrument::from_template("Det-A", &g);
-    io.handle_command(&AppCommand::SaveLibraryInstrument {
-        old_key: None,
-        instrument: Box::new(Instrument::Unique(u)),
-    });
-    io.load_indexed_instruments();
-    let u_key = io.unique_instrument_library.get_instrument_names()[0].clone();
-
-    // SetInstrumentCalibration / Resolution / Efficiency (single + include_all_of_model)
-    io.handle_command(&AppCommand::SetInstrumentCalibration {
-        instrument_name: u_key.clone(),
-        degree: 1,
-        coefficients: vec![1.5, 0.0],
-        ref_channels: vec![10.0, 20.0],
-        ref_energies: vec![15.0, 30.0],
-    });
-    io.handle_command(&AppCommand::SetInstrumentResolution {
-        instrument_name: u_key.clone(),
-        include_all_of_model: true,
-        params: vec![0.1, 0.01],
-        energies: vec![661.7],
-        fwhms: vec![(2.0, 0.1)],
-    });
-    io.handle_command(&AppCommand::SetInstrumentEfficiency {
-        instrument_name: u_key.clone(),
-        include_all_of_model: true,
-        params: vec![(0.5, 0.05)],
-        energies: vec![661.7],
-        efficiencies: vec![(0.02, 0.001)],
-    });
-    // Also apply directly to generic instrument key
-    let g_key2 = io.generic_instrument_library.get_instrument_names()[0].clone();
-    io.handle_command(&AppCommand::SetInstrumentResolution {
-        instrument_name: g_key2.clone(),
-        include_all_of_model: false,
-        params: vec![0.1, 0.01],
-        energies: vec![661.7],
-        fwhms: vec![(2.0, 0.1)],
-    });
-
-    // handle_event: InstrumentDiscovered (new + already-existing early return)
-    let u_new = UniqueInstrument::from_template("Det-Discovered", &g);
-    io.handle_event(&AppEvent::Spectrum(
-        SpectrumManagerEvent::InstrumentDiscovered(Box::new(u_new.clone())),
-    ));
-    io.handle_event(&AppEvent::Spectrum(
-        SpectrumManagerEvent::InstrumentDiscovered(Box::new(u_new)),
-    ));
-
-    // Re-index and exercise FileIndex ItemAdded handling + load_indexed_instruments
-    io.handle_command(&AppCommand::RunFileIndex);
-    io.load_indexed_instruments();
-    let u_paths: Vec<PathBuf> = io.file_index.unique_instrument.paths().cloned().collect();
-    for p in &u_paths {
-        io.handle_event(&AppEvent::FileIndex(FileIndexEvent::ItemAdded {
-            which: IndexKind::UniqueInstrument,
-            path: p.clone(),
-        }));
-    }
-    let g_paths: Vec<PathBuf> = io.file_index.generic_instrument.paths().cloned().collect();
-    for p in &g_paths {
-        io.handle_event(&AppEvent::FileIndex(FileIndexEvent::ItemAdded {
-            which: IndexKind::GenericInstrument,
-            path: p.clone(),
-        }));
-    }
-
-    // Export & import data library (success + failure)
-    let zip_path = dir.join("backup.zip");
-    io.export_data_library(&dir, &zip_path);
-    assert!(zip_path.exists());
-    let restore_dir = dir.join("restored");
-    io.import_data_library(&zip_path, &restore_dir);
-    io.import_data_library(&dir.join("nonexistent.zip"), &restore_dir);
-    assert!(!io.drain_events().is_empty());
-
-    // import_driver_files (real file + non-existent path)
-    let drv_src = dir.join("driver.dll");
-    std::fs::write(&drv_src, b"bin").unwrap();
-    let drv_lib = dir.join("drivers");
-    io.import_driver_files(&[drv_src, dir.join("missing.dll")], &drv_lib);
-    assert!(drv_lib.join("driver.dll").exists());
-
-    // DeleteLibraryFile + RenameLibrarySpectrogram error paths
-    io.handle_command(&AppCommand::DeleteLibraryFile {
-        kind: IndexKind::Spectrum,
-        path: dir.join("no_such_spec.xml"),
-        instrument_key: None,
-    });
-    io.handle_command(&AppCommand::DeleteLibraryFile {
-        kind: IndexKind::Spectrogram,
-        path: dir.join("no_such_sg.db"),
-        instrument_key: None,
-    });
-    io.handle_command(&AppCommand::DeleteLibraryFile {
-        kind: IndexKind::Roi,
-        path: dir.join("no_such_roi.xml"),
-        instrument_key: None,
-    });
-    io.handle_command(&AppCommand::DeleteLibraryFile {
-        kind: IndexKind::UniqueInstrument,
-        path: dir.join("no_such_u.xml"),
-        instrument_key: Some(u_key),
-    });
-    io.handle_command(&AppCommand::DeleteLibraryFile {
-        kind: IndexKind::GenericInstrument,
-        path: dir.join("no_such_g.xml"),
-        instrument_key: Some(g_key2),
-    });
-    io.handle_command(&AppCommand::RenameLibrarySpectrogram {
-        old_path: dir.join("missing.db"),
-        new_path: dir.join("renamed.db"),
-    });
-    assert!(!io.drain_events().is_empty());
 
     drop(std::fs::remove_dir_all(&dir));
 }

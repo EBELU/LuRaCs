@@ -5,39 +5,40 @@ use std::path::{Path, PathBuf};
 use luracs_domain::Roi;
 use luracs_io::{InstrumentData, ParsedData, SpeParser, TkaParser, XmlParser, unzip_library};
 
-use super::Result;
+use super::IoManagerResult;
 
 /// File-dialog filter category for import operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportFilter {
     /// Accepts all supported spectrum and spectrogram formats.
     All,
-    /// Spectrum files (`.xml`, `.n42`, `.TKA`, `.Spe`, `.spe`).
-    Spectrum,
-    /// SQLite spectrogram databases (`.db`).
-    Spectrogram,
-    /// ROI XML files (`.xml`).
-    Rois,
     /// Instrument XML files (`.xml`).
     Instrument,
+    /// ROI XML files (`.xml`).
+    Rois,
+    /// SQLite spectrogram databases (`.db`).
+    Spectrogram,
+    /// Spectrum files (`.xml`, `.n42`, `.TKA`, `.Spe`, `.spe`).
+    Spectrum,
 }
 
 /// Parsed import artifact returned by [`Importer::import_paths`].
 #[derive(Debug)]
 pub enum ImportOutcome {
+    /// Unique or generic instrument parsed from an XML file.
+    Instrument(InstrumentData),
+    /// ROI definitions parsed from an XML file.
+    Rois(Vec<Roi>),
+    /// Logical stem name of a spectrogram `.db` copied into the library directory.
+    Spectrogram(String),
     /// Parsed spectrum bundle ready for [`crate::SpectrumManager::import_spectrum`].
     Spectrum(ParsedData),
     /// Parsed spectrum bundle to attach as background to an existing spectrum.
     SpectrumAsBackground(ParsedData),
-    /// Logical stem name of a spectrogram `.db` copied into the library directory.
-    Spectrogram(String),
-    /// ROI definitions parsed from an XML file.
-    Rois(Vec<Roi>),
-    /// Unique or generic instrument parsed from an XML file.
-    Instrument(InstrumentData),
 }
 
 /// Dispatches user-selected file paths to format-specific parsers and library zip extraction.
+#[derive(Debug)]
 pub struct Importer {
     /// Most recently opened directory for seeding file dialogs.
     pub last_opened_dir: PathBuf,
@@ -45,31 +46,20 @@ pub struct Importer {
     pub tabbed_spectrum_view: bool,
 }
 
-/// Returns `last_opened_dir` when it points to an existing directory, otherwise
-/// `tests/data` (if present) and finally `/`.
-pub fn initial_dialog_dir(last_opened_dir: &Path) -> &Path {
-    if !last_opened_dir.as_os_str().is_empty() && last_opened_dir.is_dir() {
-        last_opened_dir
-    } else if Path::new("tests/data").is_dir() {
-        Path::new("tests/data")
-    } else {
-        Path::new("/")
-    }
-}
-
 impl ImportFilter {
     /// Returns the allowed file extensions (without leading dots) for this import filter.
+    #[must_use]
     pub const fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::All => &["xml", "n42", "TKA", "Spe", "spe", "db"],
             Self::Spectrum => &["xml", "n42", "TKA", "Spe", "spe"],
             Self::Spectrogram => &["db"],
-            Self::Rois => &["xml"],
-            Self::Instrument => &["xml"],
+            Self::Rois | Self::Instrument => &["xml"],
         }
     }
 
     /// Returns the human-readable file-dialog filter label.
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::All => "All supported files",
@@ -87,19 +77,21 @@ impl Importer {
     /// # Errors
     ///
     /// Returns [`super::IoManagerError::Zip`] if reading or extracting `zip_path` fails.
-    pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> Result<()> {
+    pub fn do_import_library(&self, zip_path: &Path, appdata: &Path) -> IoManagerResult<()> {
         unzip_library(zip_path, appdata)?;
         Ok(())
     }
-    fn import_instrument(&self, path: &Path) -> Option<InstrumentData> {
+
+    fn import_instrument(path: &Path) -> Option<InstrumentData> {
         match XmlParser::open(path, true) {
-            Ok(p) => p.get_instrument_owned(),
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "Failed to parse instrument XML");
+            Ok(parser) => parser.get_instrument_owned(),
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "Failed to parse instrument XML");
                 None
             }
         }
     }
+
     /// Parses `paths` according to `filter` (routing `.db` files unconditionally to spectrogram
     /// import) and returns the resulting [`ImportOutcome`]s.
     pub fn import_paths(
@@ -112,13 +104,13 @@ impl Importer {
         for path in paths {
             let ext = path
                 .extension()
-                .and_then(|s| s.to_str())
-                .map(|s| s.to_ascii_lowercase());
+                .and_then(|ext_os| ext_os.to_str())
+                .map(str::to_ascii_lowercase);
 
             // `.db` files are spectrogram databases, regardless of what filter
             // the caller passed. Route them to the spectrogram importer.
             if ext.as_deref() == Some("db") {
-                if let Some(name) = self.import_spectrogram(path, appdata_spectrogram_library) {
+                if let Some(name) = Self::import_spectrogram(path, appdata_spectrogram_library) {
                     out.push(ImportOutcome::Spectrogram(name));
                 } else {
                     tracing::warn!(path = %path.display(), "failed to import spectrogram db");
@@ -133,7 +125,8 @@ impl Importer {
                     }
                 }
                 ImportFilter::Spectrogram => {
-                    if let Some(name) = self.import_spectrogram(path, appdata_spectrogram_library) {
+                    if let Some(name) = Self::import_spectrogram(path, appdata_spectrogram_library)
+                    {
                         out.push(ImportOutcome::Spectrogram(name));
                     }
                 }
@@ -143,7 +136,7 @@ impl Importer {
                     }
                 }
                 ImportFilter::Instrument => {
-                    if let Some(inst) = self.import_instrument(path) {
+                    if let Some(inst) = Self::import_instrument(path) {
                         out.push(ImportOutcome::Instrument(inst));
                     }
                 }
@@ -151,17 +144,18 @@ impl Importer {
         }
         out
     }
+
     fn import_rois(&self, path: &Path) -> Option<Vec<Roi>> {
         let parser = match XmlParser::open(path, false) {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "Failed to parse ROIs XML");
+            Ok(parser) => parser,
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "Failed to parse ROIs XML");
                 return None;
             }
         };
         let name = parser.get_header().name;
         let mut out = Vec::new();
-        for peak in parser.get_rois().iter() {
+        for peak in parser.get_rois() {
             let mut roi = peak.clone();
             if self.tabbed_spectrum_view {
                 roi.owner_spectrum = Some(name.clone());
@@ -170,15 +164,16 @@ impl Importer {
         }
         Some(out)
     }
-    fn import_spectrogram(&self, path: &Path, library_dir: &Path) -> Option<String> {
-        if let Err(e) = std::fs::create_dir_all(library_dir) {
-            tracing::warn!(dir = %library_dir.display(), error = %e, "Failed to create spectrogram library dir");
+
+    fn import_spectrogram(path: &Path, library_dir: &Path) -> Option<String> {
+        if let Err(err) = std::fs::create_dir_all(library_dir) {
+            tracing::warn!(dir = %library_dir.display(), error = %err, "Failed to create spectrogram library dir");
             return None;
         }
         let name = path.file_name()?.to_string_lossy().into_owned();
         let dest = library_dir.join(name).with_extension("db");
-        if let Err(e) = std::fs::copy(path, &dest) {
-            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %e, "Failed to copy spectrogram db");
+        if let Err(err) = std::fs::copy(path, &dest) {
+            tracing::warn!(src = %path.display(), dst = %dest.display(), error = %err, "Failed to copy spectrogram db");
             return None;
         }
         tracing::info!(src = %path.display(), dst = %dest.display(), "Imported spectrogram db");
@@ -186,37 +181,39 @@ impl Importer {
     }
 
     /// Creates an [`Importer`] seeded with `last_opened_dir` and `tabbed_spectrum_view`.
+    #[must_use]
     pub const fn new(last_opened_dir: PathBuf, tabbed_spectrum_view: bool) -> Self {
         Self {
             last_opened_dir,
             tabbed_spectrum_view,
         }
     }
+
     /// Parses a single `.xml`, `.n42`, `.spe`, or `.tka` spectrum file, returning `None` on error.
     pub fn parse_spectrum(&self, path: &Path) -> Option<ParsedData> {
         let ext = path
             .extension()
-            .and_then(|s| s.to_str())?
+            .and_then(|ext_os| ext_os.to_str())?
             .to_ascii_lowercase();
         match ext.as_str() {
             "xml" | "n42" => match XmlParser::open(path, false) {
-                Ok(p) => Some(p.into_data()),
-                Err(e) => {
-                    tracing::warn!(path = %path.display(), error = %e, "Failed to parse XML/N42 spectrum");
+                Ok(parser) => Some(parser.into_data()),
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "Failed to parse XML/N42 spectrum");
                     None
                 }
             },
             "spe" => match SpeParser::open(path) {
-                Ok(p) => Some(p.into_data()),
-                Err(e) => {
-                    tracing::warn!(path = %path.display(), error = %e, "Failed to parse SPE spectrum");
+                Ok(parser) => Some(parser.into_data()),
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "Failed to parse SPE spectrum");
                     None
                 }
             },
             "tka" => match TkaParser::open(path) {
-                Ok(p) => Some(p.into_data()),
-                Err(e) => {
-                    tracing::warn!(path = %path.display(), error = %e, "Failed to parse TKA spectrum");
+                Ok(parser) => Some(parser.into_data()),
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "Failed to parse TKA spectrum");
                     None
                 }
             },
@@ -226,8 +223,22 @@ impl Importer {
             }
         }
     }
+
     /// Updates the cached `last_opened_dir` for subsequent import dialogs.
     pub fn set_last_opened_dir(&mut self, dir: PathBuf) {
         self.last_opened_dir = dir;
+    }
+}
+
+/// Returns `last_opened_dir` when it points to an existing directory, otherwise
+/// `tests/data` (if present) and finally `/`.
+#[must_use]
+pub fn initial_dialog_dir(last_opened_dir: &Path) -> &Path {
+    if !last_opened_dir.as_os_str().is_empty() && last_opened_dir.is_dir() {
+        last_opened_dir
+    } else if Path::new("tests/data").is_dir() {
+        Path::new("tests/data")
+    } else {
+        Path::new("/")
     }
 }

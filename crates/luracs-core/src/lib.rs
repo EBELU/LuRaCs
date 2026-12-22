@@ -53,4 +53,7 @@ pub use luracs_numerics::{
     subtract_continuum_baseline,
 };
 pub use settings::*;
-pub use spectrogram::*;
+pub use spectrogram::{
+    BoundedDeque, Buffers, SpectrogramConfig, SpectrogramError, SpectrogramEvent, SpectrogramMode,
+    SpectrogramState, WrappedSpectrogramData,
+};

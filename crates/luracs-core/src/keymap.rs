@@ -18,36 +18,6 @@ use craft_keymap::{
 
 use crate::command_registry::CommandRegistry;
 
-/// Converts a `LuRaCs` command ID into a [`craft_keymap::CommandRef`].
-#[must_use]
-pub fn command_ref(command_id: &str) -> CommandRef {
-    CommandRef::new(command_id)
-}
-
-/// Canonicalizes a single key token into a stable [`craft_keymap::Key`] name.
-///
-/// Returns `None` for empty, unrecognized, or reserved keys (such as `Escape`).
-#[must_use]
-pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let key = parse_key_token(trimmed)?;
-    Some(key.name())
-}
-
-fn parse_key_token(raw: &str) -> Option<Key> {
-    let key = match raw.to_ascii_lowercase().as_str() {
-        "leftbracket" => Key::OpenBracket,
-        "rightbracket" => Key::CloseBracket,
-        _ => Key::parse(raw)?,
-    };
-    // INVARIANT: `Escape` is intentionally omitted so modals and the command palette
-    // can always rely on it as an unbindable cancel key.
-    (key != Key::Escape).then_some(key)
-}
-
 /// Canonical keyboard shortcut chord (`Ctrl`/`Cmd`, `Alt`, `Shift` + [`Key`]) backed by
 /// [`craft_keymap::Chord`].
 ///
@@ -65,18 +35,38 @@ pub struct KeyChord {
     chord: Chord,
 }
 
+/// Active keymap combining [`CommandRegistry`] defaults with sparse user overrides, backed by
+/// [`craft_keymap::Keymap`].
+///
+/// # Examples
+///
+/// ```
+/// use luracs_core::{KeyChord, Keymap};
+///
+/// let mut km = Keymap::new();
+/// let custom = KeyChord::parse("Ctrl+Shift+O").unwrap();
+/// km.set_override("file.import", Some(custom));
+/// assert_eq!(km.effective_chord("file.import"), Some(custom));
+/// assert_eq!(km.conflicts_for("file.exit", &custom), vec!["file.import"]);
+/// ```
+#[derive(Debug, Clone)]
+pub struct Keymap {
+    inner: CraftKeymap,
+    persisted_overrides: BTreeMap<String, String>,
+}
+
 impl KeyChord {
+    /// Returns `true` if the `Alt` (`Option` on macOS) modifier is held.
+    #[must_use]
+    pub const fn alt(self) -> bool {
+        self.chord.mods.alt
+    }
+
     /// Returns the underlying [`craft_keymap::Chord`] with `mods.cmd` as the primary command
     /// modifier (`Ctrl` on Linux/Windows, `⌘` on macOS).
     #[must_use]
     pub const fn as_craft(self) -> Chord {
         self.chord
-    }
-
-    /// Returns `true` if the `Alt` (`Option` on macOS) modifier is held.
-    #[must_use]
-    pub const fn alt(self) -> bool {
-        self.chord.mods.alt
     }
 
     /// Returns `true` if the primary command modifier (`Ctrl` on Linux/Windows, `⌘` on macOS)
@@ -185,51 +175,6 @@ impl From<KeyChord> for Chord {
     }
 }
 
-/// Active keymap combining [`CommandRegistry`] defaults with sparse user overrides, backed by
-/// [`craft_keymap::Keymap`].
-///
-/// # Examples
-///
-/// ```
-/// use luracs_core::{KeyChord, Keymap};
-///
-/// let mut km = Keymap::new();
-/// let custom = KeyChord::parse("Ctrl+Shift+O").unwrap();
-/// km.set_override("file.import", Some(custom));
-/// assert_eq!(km.effective_chord("file.import"), Some(custom));
-/// assert_eq!(km.conflicts_for("file.exit", &custom), vec!["file.import"]);
-/// ```
-#[derive(Debug, Clone)]
-pub struct Keymap {
-    inner: CraftKeymap,
-    persisted_overrides: BTreeMap<String, String>,
-}
-
-impl PartialEq for Keymap {
-    fn eq(&self, other: &Self) -> bool {
-        self.inner.platform() == other.inner.platform()
-            && self.persisted_overrides == other.persisted_overrides
-    }
-}
-
-impl Eq for Keymap {}
-
-fn build_catalog() -> Vec<CommandDef> {
-    CommandRegistry::all()
-        .iter()
-        .map(|spec| {
-            let mut def = CommandDef::new(spec.id, spec.label, Scope::app())
-                .with_path(vec![spec.category.label().to_owned(), spec.label.to_owned()]);
-            if let Some(shortcut) = spec.shortcut
-                && let Some(chord) = KeyChord::parse(shortcut)
-            {
-                def = def.with_default(Binding::new(Trigger::single(chord.as_craft())));
-            }
-            def
-        })
-        .collect()
-}
-
 impl Keymap {
     /// Returns a reference to the underlying [`craft_keymap::Keymap`].
     #[must_use]
@@ -298,7 +243,7 @@ impl Keymap {
     #[must_use]
     pub fn effective_label(&self, command_id: &str, macos: bool) -> Option<String> {
         self.effective_chord(command_id)
-            .map(|c| c.format_display(macos))
+            .map(|chord| chord.format_display(macos))
     }
 
     /// Builds a keymap for the current platform from [`CommandRegistry`] defaults plus
@@ -405,8 +350,8 @@ impl Keymap {
         // removed, and `""` encodes an explicit unbind of a command that has a default.
         let cmd = command_ref(command_id);
         match chord {
-            Some(c) => {
-                let binding = Binding::new(Trigger::single(c.as_craft()));
+            Some(parsed) => {
+                let binding = Binding::new(Trigger::single(parsed.as_craft()));
                 drop(self.inner.set_bindings(&cmd, vec![binding], Policy::Keep));
             }
             None => {
@@ -439,6 +384,63 @@ impl Default for Keymap {
     }
 }
 
+impl Eq for Keymap {}
+
+impl PartialEq for Keymap {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner.platform() == other.inner.platform()
+            && self.persisted_overrides == other.persisted_overrides
+    }
+}
+
+fn build_catalog() -> Vec<CommandDef> {
+    CommandRegistry::all()
+        .iter()
+        .map(|spec| {
+            let mut def = CommandDef::new(spec.id, spec.label, Scope::app()).with_path(vec![
+                spec.category.label().to_owned(),
+                spec.label.to_owned(),
+            ]);
+            if let Some(shortcut) = spec.shortcut
+                && let Some(chord) = KeyChord::parse(shortcut)
+            {
+                def = def.with_default(Binding::new(Trigger::single(chord.as_craft())));
+            }
+            def
+        })
+        .collect()
+}
+
+/// Canonicalizes a single key token into a stable [`craft_keymap::Key`] name.
+///
+/// Returns `None` for empty, unrecognized, or reserved keys (such as `Escape`).
+#[must_use]
+pub fn canonicalize_key(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let key = parse_key_token(trimmed)?;
+    Some(key.name())
+}
+
+/// Converts a `LuRaCs` command ID into a [`craft_keymap::CommandRef`].
+#[must_use]
+pub fn command_ref(command_id: &str) -> CommandRef {
+    CommandRef::new(command_id)
+}
+
+fn parse_key_token(raw: &str) -> Option<Key> {
+    let key = match raw.to_ascii_lowercase().as_str() {
+        "leftbracket" => Key::OpenBracket,
+        "rightbracket" => Key::CloseBracket,
+        _ => Key::parse(raw)?,
+    };
+    // INVARIANT: `Escape` is intentionally omitted so modals and the command palette
+    // can always rely on it as an unbindable cancel key.
+    (key != Key::Escape).then_some(key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,8 +462,13 @@ mod tests {
             ("Ctrl+Tab", "Ctrl+Tab", "⌘⇥"),
         ];
 
+        assert_eq!(canonicalize_key("leftbracket"), Some("["));
+        assert_eq!(canonicalize_key("rightbracket"), Some("]"));
+        assert_eq!(canonicalize_key("Escape"), None);
+        assert_eq!(canonicalize_key("   "), None);
+
         for (raw, canonical, macos) in cases {
-            let chord = KeyChord::parse(raw).unwrap_or_else(|| panic!("should parse {raw:?}"));
+            let chord = KeyChord::parse(raw).unwrap();
             assert_eq!(chord.format_canonical(), canonical);
             assert_eq!(chord.format_display(false), canonical);
             assert_eq!(chord.format_display(true), macos);
@@ -495,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn keymap_defaults_overrides_unbind_conflicts_and_reset() {
+    fn keymap_defaults_overrides_and_conflicts() {
         let mut km = Keymap::new();
 
         // Defaults from CommandRegistry
@@ -509,7 +516,7 @@ mod tests {
             Some("⌘O")
         );
         assert!(!km.is_overridden("file.import"));
-        assert!(km.overrides().is_empty());
+        assert_eq!(km.overrides().len(), 0);
 
         // Remap file.import to Ctrl+Shift+I
         let new_chord = KeyChord::parse("Ctrl+Shift+I").unwrap();
@@ -526,12 +533,20 @@ mod tests {
             km.conflicts_for("panel.spectrum.focus", &new_chord),
             vec!["file.import"]
         );
-        assert!(km.conflicts_for("file.import", &new_chord).is_empty());
+        assert_eq!(
+            km.conflicts_for("file.import", &new_chord),
+            Vec::<&str>::new()
+        );
 
         // Setting back to default removes override entry
         km.set_override("file.import", KeyChord::parse("Ctrl+O"));
         assert!(!km.is_overridden("file.import"));
-        assert!(km.overrides().is_empty());
+        assert_eq!(km.overrides().len(), 0);
+    }
+
+    #[test]
+    fn keymap_unbind_roundtrip_and_reset() {
+        let mut km = Keymap::new();
 
         // Explicitly unbinding a command with a default stores ""
         km.set_override("help.documentation.open", None);
@@ -565,7 +580,7 @@ mod tests {
         assert!(km.is_overridden("panel.spectrum.focus"));
 
         km.reset_all();
-        assert!(km.overrides().is_empty());
+        assert_eq!(km.overrides().len(), 0);
         assert_eq!(km.effective_chord("panel.spectrum.focus"), None);
     }
 
@@ -580,7 +595,10 @@ mod tests {
         ));
         // set_override ignores OS-reserved chords without mutating existing binding.
         mac.set_override("file.import", Some(cmd_tab));
-        assert_eq!(mac.effective_chord("file.import"), KeyChord::parse("Ctrl+O"));
+        assert_eq!(
+            mac.effective_chord("file.import"),
+            KeyChord::parse("Ctrl+O")
+        );
 
         let mut linux = Keymap::new_for_platform(Platform::Linux);
         let alt_f4 = KeyChord::parse("Alt+F4").unwrap();
@@ -600,7 +618,10 @@ mod tests {
             .assign_with_policy("panel.console.focus", ctrl_o, Policy::Steal)
             .unwrap();
         assert_eq!(assigned.taken_from.len(), 1);
-        assert_eq!(assigned.taken_from[0].command, command_ref("file.import"));
+        assert_eq!(
+            assigned.taken_from.first().map(|binding| &binding.command),
+            Some(&command_ref("file.import"))
+        );
         assert_eq!(linux.effective_chord("file.import"), None);
         assert_eq!(linux.effective_chord("panel.console.focus"), Some(ctrl_o));
     }

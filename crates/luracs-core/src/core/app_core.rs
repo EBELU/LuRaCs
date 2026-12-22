@@ -3,6 +3,7 @@
 //! [`AppCore`] owns all domain managers, settings, the event/command
 //! dispatcher, and shutdown state, independent of any UI framework.
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::core::dispatcher::EventDispatcher;
@@ -20,19 +21,19 @@ use crate::theme::ThemeManager;
 /// mutate domain state through [`AppCommand`] ([`Self::send_command`],
 /// [`Self::step_with_commands`], or [`Self::tick`]).
 pub struct AppCore {
-    /// Shared thread-safe handle to application settings.
-    pub settings: SharedSettings,
-    run_manager: RunManager,
-    spectrum_manager: SpectrumManager,
-    roi_manager: RoiManager,
-    spectrogram_manager: SpectrogramManager,
-    io_manager: IoManager,
-    theme_manager: Option<ThemeManager>,
-    dispatcher: EventDispatcher,
-    /// Shared in-memory ring buffer capturing formatted `tracing` log lines.
-    pub log_buffer: Arc<LogBuffer>,
     /// Whether [`Self::shutdown`] has already been initiated.
     pub closing: bool,
+    dispatcher: EventDispatcher,
+    io_manager: IoManager,
+    /// Shared in-memory ring buffer capturing formatted `tracing` log lines.
+    pub log_buffer: Arc<LogBuffer>,
+    roi_manager: RoiManager,
+    run_manager: RunManager,
+    /// Shared thread-safe handle to application settings.
+    pub settings: SharedSettings,
+    spectrogram_manager: SpectrogramManager,
+    spectrum_manager: SpectrumManager,
+    theme_manager: Option<ThemeManager>,
 }
 
 /// Trait implemented by UI frontends (GUI, headless CLI, TUI) driven by [`AppCore`].
@@ -55,6 +56,7 @@ impl AppCore {
     pub const fn io_manager(&self) -> &IoManager {
         &self.io_manager
     }
+
     /// Constructs an [`AppCore`] from already-initialized managers.
     #[expect(
         clippy::too_many_arguments,
@@ -71,16 +73,16 @@ impl AppCore {
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
         Self {
-            settings,
-            run_manager,
-            spectrum_manager,
-            roi_manager,
-            spectrogram_manager,
-            io_manager,
-            theme_manager,
-            dispatcher: EventDispatcher::new(),
-            log_buffer,
             closing: false,
+            dispatcher: EventDispatcher::new(),
+            io_manager,
+            log_buffer,
+            roi_manager,
+            run_manager,
+            settings,
+            spectrogram_manager,
+            spectrum_manager,
+            theme_manager,
         }
     }
 
@@ -165,19 +167,41 @@ impl AppCore {
     }
 }
 
+impl fmt::Debug for AppCore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppCore")
+            .field("closing", &self.closing)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::events::{NewRoi, RoiManagerEvent};
-    use crate::settings::{PathOverrides, Paths, Settings, SharedSettingsExt};
+    use crate::settings::{PathOverrides, Paths, Settings, SharedSettingsExt as _};
     use crate::theme::ColorScheme;
     use luracs_clients::PollConfig;
     use std::path::PathBuf;
     use std::sync::RwLock;
 
     struct FakeFrontend {
-        outgoing: Vec<AppCommand>,
         created_rois: Vec<String>,
+        outgoing: Vec<AppCommand>,
+    }
+
+    impl Frontend for FakeFrontend {
+        fn drain_commands(&mut self) -> Vec<AppCommand> {
+            std::mem::take(&mut self.outgoing)
+        }
+
+        fn handle_events(&mut self, _core: &AppCore, events: &[AppEvent]) {
+            for ev in events {
+                if let AppEvent::Roi(RoiManagerEvent::Created { tag }) = ev {
+                    self.created_rois.push(tag.clone());
+                }
+            }
+        }
     }
 
     #[test]
@@ -198,8 +222,10 @@ mod tests {
     fn app_core_tick_dispatches_frontend_commands_and_delivers_events() {
         let (mut core, dir) = make_core("tick");
         let mut frontend = FakeFrontend {
-            outgoing: vec![AppCommand::AddRoi(Box::new(NewRoi::new(50.0, 150.0)))],
             created_rois: Vec::new(),
+            outgoing: vec![AppCommand::AddRoi(Box::new(NewRoi::new(
+                50.0_f64, 150.0_f64,
+            )))],
         };
 
         core.tick(&mut frontend);
@@ -256,13 +282,12 @@ mod tests {
         (core, dir)
     }
 
-    #[test]
-    fn step_with_commands_export_spectrogram_to_spectrum_sums_calibrates_and_saves() {
+    fn setup_export_spectrogram_core(tag: &str) -> (AppCore, PathBuf) {
         use crate::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
         use luracs_clients::WrappedSpectrumPackage;
         use std::sync::Mutex;
 
-        let (mut core, dir) = make_core("export_sg_to_spec");
+        let (mut core, dir) = make_core(tag);
         let sg_dir = core
             .settings
             .read_settings()
@@ -277,71 +302,65 @@ mod tests {
             &sg_dir,
             SpectrogramConfig::default(),
             SpectrogramMode::New {
-                save_interval: 1.0,
+                save_interval: 1.0_f64,
                 spect_channels: 8,
                 device_id: "det0".into(),
-                calibration_coeff: vec![2.5, 10.0],
+                calibration_coeff: vec![2.5_f64, 10.0_f64],
                 concat_factor: 2,
                 header_meta: serde_json::Value::Null,
             },
         )
         .unwrap();
 
-        // Baseline at t = 100.0: zeros
-        sp.receive_spectrum(
-            "det0",
-            &WrappedSpectrumPackage {
-                y_axis: vec![0.0; 8].into(),
-                live_time: 0.0,
-                real_time: Some(0.0),
-                calib_coeff: None,
-                timestamp: 100.0,
-            },
-        )
-        .unwrap();
-        // Row 0 (dt = 2.0): diff [1,1, 2,2, 3,3, 4,4] -> concat(2) = [2, 4, 6, 8]
-        sp.receive_spectrum(
-            "det0",
-            &WrappedSpectrumPackage {
-                y_axis: vec![1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0].into(),
-                live_time: 2.0,
-                real_time: Some(2.0),
-                calib_coeff: None,
-                timestamp: 102.0,
-            },
-        )
-        .unwrap();
-        // Row 1 (dt = 3.0): diff [2,2, 3,3, 4,4, 5,5] -> concat(2) = [4, 6, 8, 10]
-        sp.receive_spectrum(
-            "det0",
-            &WrappedSpectrumPackage {
-                y_axis: vec![3.0, 3.0, 5.0, 5.0, 7.0, 7.0, 9.0, 9.0].into(),
-                live_time: 5.0,
-                real_time: Some(5.0),
-                calib_coeff: None,
-                timestamp: 105.0,
-            },
-        )
-        .unwrap();
-        // Row 2 (dt = 5.0): diff [5,5, 0,0, 1,1, 2,2] -> concat(2) = [10, 0, 2, 4]
-        sp.receive_spectrum(
-            "det0",
-            &WrappedSpectrumPackage {
-                y_axis: vec![8.0, 8.0, 5.0, 5.0, 8.0, 8.0, 11.0, 11.0].into(),
-                live_time: 10.0,
-                real_time: Some(10.0),
-                calib_coeff: None,
-                timestamp: 110.0,
-            },
-        )
-        .unwrap();
+        let packets = [
+            (vec![0.0_f64; 8], 0.0_f64, 100.0_f64),
+            (
+                vec![
+                    1.0_f64, 1.0_f64, 2.0_f64, 2.0_f64, 3.0_f64, 3.0_f64, 4.0_f64, 4.0_f64,
+                ],
+                2.0_f64,
+                102.0_f64,
+            ),
+            (
+                vec![
+                    3.0_f64, 3.0_f64, 5.0_f64, 5.0_f64, 7.0_f64, 7.0_f64, 9.0_f64, 9.0_f64,
+                ],
+                5.0_f64,
+                105.0_f64,
+            ),
+            (
+                vec![
+                    8.0_f64, 8.0_f64, 5.0_f64, 5.0_f64, 8.0_f64, 8.0_f64, 11.0_f64, 11.0_f64,
+                ],
+                10.0_f64,
+                110.0_f64,
+            ),
+        ];
+        for (counts, live_time, timestamp) in packets {
+            sp.receive_spectrum(
+                "det0",
+                &WrappedSpectrumPackage {
+                    y_axis: counts.into(),
+                    live_time,
+                    real_time: Some(live_time),
+                    calib_coeff: None,
+                    timestamp,
+                },
+            )
+            .unwrap();
+        }
 
         core.step_with_commands([AppCommand::AddSpectrogram {
             name: "sg_exp".into(),
             spectrogram: Arc::new(Mutex::new(Some(sp))),
         }]);
+        (core, dir)
+    }
 
-        // 1. Export all rows (row_range: None)
+    #[test]
+    fn step_with_commands_export_spectrogram_full_and_slice() {
+        let (mut core, dir) = setup_export_spectrogram_core("export_sg_full_slice");
+
         core.step_with_commands([AppCommand::ExportSpectrogramToSpectrum {
             db_name: "sg_exp".into(),
             spectrum_name: "SgFull".into(),
@@ -355,17 +374,19 @@ mod tests {
             .expect("SgFull must exist in SpectrumManager");
         assert_eq!(full.remark, "all rows summed");
         assert!(full.calibrated);
-        assert_eq!(full.x_axis.as_slice().unwrap(), &[10.0, 15.0, 20.0, 25.0]);
+        assert_eq!(
+            full.x_axis.as_slice().unwrap(),
+            &[10.0_f64, 15.0_f64, 20.0_f64, 25.0_f64]
+        );
         let full_fg = full.foreground.as_ref().unwrap();
         assert_eq!(
             full_fg.y_axis.as_slice().unwrap(),
-            &[16.0, 10.0, 16.0, 22.0]
+            &[16.0_f64, 10.0_f64, 16.0_f64, 22.0_f64]
         );
-        assert!((full_fg.live_time - 10.0).abs() < 1e-9);
-        assert_eq!(full_fg.real_time, Some(10.0));
+        assert!((full_fg.live_time - 10.0_f64).abs() < 1e-9_f64);
+        assert_eq!(full_fg.real_time, Some(10.0_f64));
         assert_eq!(core.io_manager().file_index.spectrum.len(), 1);
 
-        // 2. Export inclusive clamped row_range Some((1, 99)) -> rows 1..=2
         core.step_with_commands([AppCommand::ExportSpectrogramToSpectrum {
             db_name: "sg_exp".into(),
             spectrum_name: "SgSlice".into(),
@@ -378,17 +399,33 @@ mod tests {
             .get_spectrum("SgSlice")
             .expect("SgSlice must exist in SpectrumManager");
         assert_eq!(slice.remark, "rows 1 to 2");
-        assert_eq!(slice.x_axis.as_slice().unwrap(), &[10.0, 15.0, 20.0, 25.0]);
+        assert_eq!(
+            slice.x_axis.as_slice().unwrap(),
+            &[10.0_f64, 15.0_f64, 20.0_f64, 25.0_f64]
+        );
         let slice_fg = slice.foreground.as_ref().unwrap();
         assert_eq!(
             slice_fg.y_axis.as_slice().unwrap(),
-            &[14.0, 6.0, 10.0, 14.0]
+            &[14.0_f64, 6.0_f64, 10.0_f64, 14.0_f64]
         );
-        assert!((slice_fg.live_time - 8.0).abs() < 1e-9);
-        assert_eq!(slice_fg.real_time, Some(8.0));
+        assert!((slice_fg.live_time - 8.0_f64).abs() < 1e-9_f64);
+        assert_eq!(slice_fg.real_time, Some(8.0_f64));
         assert_eq!(core.io_manager().file_index.spectrum.len(), 2);
 
-        // 3. Updating an existing spectrum_name overwrites both SpectrumManager and DataLibrary.
+        core.shutdown();
+        drop(std::fs::remove_dir_all(&dir));
+    }
+
+    #[test]
+    fn step_with_commands_export_spectrogram_overwrite_and_errors() {
+        let (mut core, dir) = setup_export_spectrogram_core("export_sg_overwrite");
+
+        core.step_with_commands([AppCommand::ExportSpectrogramToSpectrum {
+            db_name: "sg_exp".into(),
+            spectrum_name: "SgSlice".into(),
+            remark: "only row 0".into(),
+            row_range: Some((0, 0)),
+        }]);
         core.step_with_commands([AppCommand::ExportSpectrogramToSpectrum {
             db_name: "sg_exp".into(),
             spectrum_name: "SgSlice".into(),
@@ -398,18 +435,20 @@ mod tests {
         let updated = core.spectrum_manager().get_spectrum("SgSlice").unwrap();
         assert_eq!(updated.remark, "only row 0");
         let updated_fg = updated.foreground.as_ref().unwrap();
-        assert_eq!(updated_fg.y_axis.as_slice().unwrap(), &[2.0, 4.0, 6.0, 8.0]);
-        assert!((updated_fg.live_time - 2.0).abs() < 1e-9);
-        assert_eq!(core.io_manager().file_index.spectrum.len(), 2);
+        assert_eq!(
+            updated_fg.y_axis.as_slice().unwrap(),
+            &[2.0_f64, 4.0_f64, 6.0_f64, 8.0_f64]
+        );
+        assert!((updated_fg.live_time - 2.0_f64).abs() < 1e-9_f64);
+        assert_eq!(core.io_manager().file_index.spectrum.len(), 1);
 
         let spec_lib_dir = core.settings.read_settings().paths.spectrum_library.clone();
         let lib_parsed = luracs_io::XmlParser::open(spec_lib_dir.join("SgSlice.xml"), false)
             .expect("SgSlice.xml must exist in spectrum_library")
             .into_data();
         assert_eq!(lib_parsed.remark.as_deref(), Some("only row 0"));
-        assert_eq!(lib_parsed.calibration, Some(vec![5.0, 10.0]));
+        assert_eq!(lib_parsed.calibration, Some(vec![5.0_f64, 10.0_f64]));
 
-        // 4. Inverted row_range Some((2, 0)) normalises cleanly; missing db / blank name emit errors.
         core.step_with_commands([AppCommand::ExportSpectrogramToSpectrum {
             db_name: "sg_exp".into(),
             spectrum_name: "SgInverted".into(),
@@ -426,7 +465,7 @@ mod tests {
                 .y_axis
                 .as_slice()
                 .unwrap(),
-            &[16.0, 10.0, 16.0, 22.0]
+            &[16.0_f64, 10.0_f64, 16.0_f64, 22.0_f64]
         );
 
         let err_evs = core.step_with_commands([
@@ -472,13 +511,13 @@ mod tests {
             SpectrumImportBundle {
                 name: "LibSpec".into(),
                 foreground: Some(SpectrumData {
-                    y_axis: Array1::from_vec(vec![10.0, 20.0, 30.0, 40.0]),
+                    y_axis: Array1::from_vec(vec![10.0_f64, 20.0_f64, 30.0_f64, 40.0_f64]),
                     channels: 4,
                     total_counts: 100,
-                    live_time: 5.0,
-                    real_time: Some(5.0),
+                    live_time: 5.0_f64,
+                    real_time: Some(5.0_f64),
                     avg_dose_rate: None,
-                    avg_cps: Some(20.0),
+                    avg_cps: Some(20.0_f64),
                     start_date: None,
                     end_date: None,
                     spectrum_name: Some("LibSpec".into()),
@@ -508,7 +547,6 @@ mod tests {
             })
         )));
 
-        // Missing spectrum reports IoManagerEvent::Error instead of panicking.
         let missing_events = core.step_with_commands([AppCommand::SaveSpectrumToLibrary {
             name: "DoesNotExist".into(),
         }]);
@@ -518,16 +556,15 @@ mod tests {
                 .any(|ev| matches!(ev, AppEvent::Io(IoManagerEvent::Error { .. })))
         );
 
-        // SaveRoisToLibrary: filtered by owner_spectrum vs None (all ROIs).
-        let mut roi_a = NewRoi::new(1.0, 2.0);
+        let mut roi_a = NewRoi::new(1.0_f64, 2.0_f64);
         roi_a.alias = Some("PeakA".into());
         roi_a.owner_spectrum = Some("SpecA".into());
 
-        let mut roi_b = NewRoi::new(2.0, 3.0);
+        let mut roi_b = NewRoi::new(2.0_f64, 3.0_f64);
         roi_b.alias = Some("PeakB".into());
         roi_b.owner_spectrum = Some("SpecB".into());
 
-        let mut roi_unowned = NewRoi::new(0.5, 1.5);
+        let mut roi_unowned = NewRoi::new(0.5_f64, 1.5_f64);
         roi_unowned.alias = Some("PeakGlobal".into());
         roi_unowned.owner_spectrum = None;
 
@@ -548,8 +585,9 @@ mod tests {
         let roi_lib_dir = core.settings.read_settings().paths.roi_library.clone();
         let parsed_a = luracs_io::XmlParser::open(roi_lib_dir.join("SpecAOnly.xml"), false)
             .expect("saved SpecAOnly.xml should parse");
-        assert_eq!(parsed_a.get_rois().len(), 1);
-        assert_eq!(parsed_a.get_rois()[0].alias, "PeakA");
+        let rois_a = parsed_a.get_rois();
+        assert_eq!(rois_a.len(), 1);
+        assert_eq!(rois_a.first().expect("one ROI present").alias, "PeakA");
 
         core.step_with_commands([AppCommand::SaveRoisToLibrary {
             name: "AllThreeRois".into(),
@@ -589,15 +627,15 @@ mod tests {
             async fn read_realtime(&self) -> Result<WrappedRealTimePackage, DeviceError> {
                 Ok(WrappedRealTimePackage::default())
             }
-            async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
-                Ok(WrappedStatusPackage::default())
-            }
             async fn read_spectrum(&self) -> Result<WrappedSpectrumPackage, DeviceError> {
                 Ok(WrappedSpectrumPackage {
                     y_axis: ndarray::Array1::zeros(self.info.channels),
-                    live_time: 1.0,
+                    live_time: 1.0_f64,
                     ..Default::default()
                 })
+            }
+            async fn read_status(&self) -> Result<WrappedStatusPackage, DeviceError> {
+                Ok(WrappedStatusPackage::default())
             }
             async fn set_calibration(&self, coeffs: &[f64]) -> Result<(), DeviceError> {
                 drop(self.tx.send(coeffs.to_vec()));
@@ -612,7 +650,7 @@ mod tests {
                     info: DeviceInfo {
                         name: "cmd_dev_0".into(),
                         model: "AppCoreCmdDev".into(),
-                        kind: luracs_clients::DeviceKind::Mock,
+                        kind: DeviceKind::Mock,
                         channels: 8,
                         connection_type: conn,
                         supported_settings: Vec::new(),
@@ -636,15 +674,14 @@ mod tests {
 
         core.step_with_commands([AppCommand::SendDeviceCommand {
             name: "cmd_dev_0".into(),
-            command: DeviceCommand::SetCalibration(vec![2.25, 0.5]),
+            command: DeviceCommand::SetCalibration(vec![2.25_f64, 0.5_f64]),
         }]);
 
         let received = rx
             .recv_timeout(Duration::from_secs(2))
             .expect("driver should receive SetCalibration command");
-        assert_eq!(received, vec![2.25, 0.5]);
+        assert_eq!(received, vec![2.25_f64, 0.5_f64]);
 
-        // Sending a command to an unknown device reports a DeviceError cleanly.
         let err_events = core.step_with_commands([AppCommand::SendDeviceCommand {
             name: "no_such_device".into(),
             command: DeviceCommand::ResetSpectrum,
@@ -671,11 +708,13 @@ mod tests {
             SpectrumImportBundle {
                 name: "FgSpec".into(),
                 foreground: Some(SpectrumData {
-                    y_axis: Array1::from_vec(vec![20.0, 40.0, 60.0, 40.0, 20.0]),
+                    y_axis: Array1::from_vec(vec![
+                        20.0_f64, 40.0_f64, 60.0_f64, 40.0_f64, 20.0_f64,
+                    ]),
                     channels: 5,
                     total_counts: 180,
-                    live_time: 2.0,
-                    real_time: Some(2.0),
+                    live_time: 2.0_f64,
+                    real_time: Some(2.0_f64),
                     avg_dose_rate: None,
                     avg_cps: None,
                     start_date: None,
@@ -687,7 +726,7 @@ mod tests {
             },
         ))]);
 
-        let mut nr = NewRoi::new(1.0, 3.0);
+        let mut nr = NewRoi::new(1.0_f64, 3.0_f64);
         nr.fit_type = FitType::None;
         nr.bkg_type = BkgType::None;
         core.step_with_commands([
@@ -695,23 +734,22 @@ mod tests {
             AppCommand::SetRoiBkgSub(true),
         ]);
 
-        // Without background attached while bkg_sub is enabled, roi_counts is 0.0.
         let pre_counts = core
             .spectrum_manager()
             .get_spectrum("FgSpec")
             .unwrap()
             .rois
             .get("ROI_0")
-            .unwrap()
+            .expect("ROI_0 present")
             .roi_counts;
-        assert!((pre_counts - 0.0).abs() < 1e-9);
+        assert!((pre_counts - 0.0_f64).abs() < 1e-9_f64);
 
         let bkg = SpectrumData {
-            y_axis: Array1::from_vec(vec![10.0, 10.0, 10.0, 10.0, 10.0]),
+            y_axis: Array1::from_vec(vec![10.0_f64, 10.0_f64, 10.0_f64, 10.0_f64, 10.0_f64]),
             channels: 5,
             total_counts: 50,
-            live_time: 2.0,
-            real_time: Some(2.0),
+            live_time: 2.0_f64,
+            real_time: Some(2.0_f64),
             avg_dose_rate: None,
             avg_cps: None,
             start_date: None,
@@ -729,23 +767,22 @@ mod tests {
         assert!(spec.background.is_some());
         assert!(events.iter().any(|ev| matches!(
             ev,
-            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumUpdated(n)) if n == "FgSpec"
+            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumUpdated(name)) if name == "FgSpec"
         )));
         assert!(events.iter().any(|ev| matches!(
             ev,
             AppEvent::Roi(RoiManagerEvent::Updated { tag, spectrum, .. })
                 if tag == "ROI_0" && spectrum == "FgSpec"
         )));
-        assert!(spec.rois.get("ROI_0").unwrap().roi_counts > 0.0);
+        assert!(spec.rois.get("ROI_0").expect("ROI_0 present").roi_counts > 0.0_f64);
 
-        // Channel mismatch does not panic and emits IoManagerEvent::Error.
         let mismatch_events = core.step_with_commands([AppCommand::SetSpectrumBackground {
             target_spectrum: "FgSpec".into(),
             background: SpectrumData {
                 y_axis: Array1::zeros(3),
                 channels: 3,
                 total_counts: 0,
-                live_time: 1.0,
+                live_time: 1.0_f64,
                 real_time: None,
                 avg_dose_rate: None,
                 avg_cps: None,
@@ -775,7 +812,6 @@ mod tests {
 
         let (mut core, dir) = make_core("update_roi_settings");
 
-        // Verify RoiSettingsPatch is re-exported at crate root and implements Debug + Clone.
         let base_patch = RoiSettingsPatch {
             alias: Some("Cs-137".into()),
             fit_type: Some(FitType::Gaussian),
@@ -788,24 +824,17 @@ mod tests {
         let cloned_patch = base_patch.clone();
         assert_eq!(format!("{base_patch:?}"), format!("{cloned_patch:?}"));
 
-        let y: Vec<f64> = (0..100)
-            .map(|i| {
-                let x = f64::from(i);
-                let p1 = 500.0 * (-0.5 * ((x - 45.0) / 2.5).powi(2)).exp();
-                let p2 = 300.0 * (-0.5 * ((x - 53.0) / 2.5).powi(2)).exp();
-                10.0 + p1 + p2
-            })
-            .collect();
+        let y_vals = synthetic_double_peak_counts();
 
         core.step_with_commands([AppCommand::ImportSpectrumBundle(Box::new(
             SpectrumImportBundle {
                 name: "s1".into(),
                 foreground: Some(SpectrumData {
-                    y_axis: Array1::from_vec(y),
+                    y_axis: Array1::from_vec(y_vals),
                     channels: 100,
                     total_counts: 5000,
-                    live_time: 10.0,
-                    real_time: Some(10.0),
+                    live_time: 10.0_f64,
+                    real_time: Some(10.0_f64),
                     avg_dose_rate: None,
                     avg_cps: None,
                     start_date: None,
@@ -818,8 +847,8 @@ mod tests {
         ))]);
 
         core.step_with_commands([AppCommand::AddAndFitRois(vec![
-            NewRoi::new(38.0, 50.0),
-            NewRoi::new(48.0, 60.0),
+            NewRoi::new(38.0_f64, 50.0_f64),
+            NewRoi::new(48.0_f64, 60.0_f64),
         ])]);
         assert_eq!(core.roi_manager().groupings().len(), 1);
 
@@ -832,7 +861,7 @@ mod tests {
         let r0 = core.roi_manager().get_roi("ROI_0").unwrap();
         assert_eq!(r0.alias, "Cs-137");
         assert_eq!(r0.bkg_type, BkgType::Quadratic);
-        assert_eq!(r0.bkg_est_channels, 4);
+        assert_eq!(r0.bkg_est_channels, 4_i32);
         assert!(!r0.movable);
         assert_eq!(r0.weighting, luracs_numerics::RoiWeighting::PoissonSigma);
         assert_eq!(
@@ -841,16 +870,15 @@ mod tests {
                 .unwrap()
                 .rois
                 .get("ROI_0")
-                .unwrap()
+                .expect("ROI_0 present")
                 .meta
                 .get("chi2_weighted_err"),
             Some(&serde_json::Value::Bool(false))
         );
 
-        // Shared group settings propagate to overlapping sibling ROI_1.
         let r1 = core.roi_manager().get_roi("ROI_1").unwrap();
         assert_eq!(r1.bkg_type, BkgType::Quadratic);
-        assert_eq!(r1.bkg_est_channels, 4);
+        assert_eq!(r1.bkg_est_channels, 4_i32);
         assert_eq!(r1.weighting, luracs_numerics::RoiWeighting::PoissonSigma);
 
         assert!(events.iter().any(|ev| matches!(
@@ -859,7 +887,6 @@ mod tests {
                 if tag == "ROI_0" && spectrum == "s1"
         )));
 
-        // Disabling merge splits the overlapping group immediately and propagates use_chi2=true.
         core.settings.write_settings().optimizer.use_chi2_weight = true;
         core.step_with_commands([AppCommand::UpdateRoiSettings {
             tag: "ROI_0".into(),
@@ -875,7 +902,7 @@ mod tests {
                 .unwrap()
                 .rois
                 .get("ROI_0")
-                .unwrap()
+                .expect("ROI_0 present")
                 .meta
                 .get("chi2_weighted_err"),
             Some(&serde_json::Value::Bool(true))
@@ -885,17 +912,14 @@ mod tests {
         drop(std::fs::remove_dir_all(&dir));
     }
 
-    impl Frontend for FakeFrontend {
-        fn drain_commands(&mut self) -> Vec<AppCommand> {
-            std::mem::take(&mut self.outgoing)
-        }
-
-        fn handle_events(&mut self, _core: &AppCore, events: &[AppEvent]) {
-            for ev in events {
-                if let AppEvent::Roi(RoiManagerEvent::Created { tag }) = ev {
-                    self.created_rois.push(tag.clone());
-                }
-            }
-        }
+    fn synthetic_double_peak_counts() -> Vec<f64> {
+        (0_i32..100_i32)
+            .map(|idx| {
+                let x_pos = f64::from(idx);
+                let p1 = 500.0_f64 * (-0.5_f64 * ((x_pos - 45.0_f64) / 2.5_f64).powi(2)).exp();
+                let p2 = 300.0_f64 * (-0.5_f64 * ((x_pos - 53.0_f64) / 2.5_f64).powi(2)).exp();
+                10.0_f64 + p1 + p2
+            })
+            .collect()
     }
 }

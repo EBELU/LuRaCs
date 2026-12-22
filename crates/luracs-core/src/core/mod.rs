@@ -23,13 +23,12 @@ pub use events::*;
 pub use instrument_library::*;
 pub use io_manager::*;
 pub use nuclide_library::*;
-pub use roi_manager::RoiSettingsPatch;
 pub use roi_manager::*;
 pub use run_manager::*;
 pub use spectrogram_manager::*;
 pub use spectrum_manager::*;
 
-use crate::settings::{SharedSettings, SharedSettingsExt};
+use crate::settings::{SharedSettings, SharedSettingsExt as _};
 
 /// Persists settings, closes every loaded spectrogram, and stops the run manager.
 pub fn shutdown_all(
@@ -38,8 +37,8 @@ pub fn shutdown_all(
     shared_settings: &SharedSettings,
 ) {
     let value = shared_settings.read_settings().save();
-    if let Err(e) = value {
-        tracing::error!("Save settings failed: {e}");
+    if let Err(err) = value {
+        tracing::error!("Save settings failed: {err}");
     }
 
     // INVARIANT: Close all spectrograms before `run_manager.shutdown()` so SQLite handles

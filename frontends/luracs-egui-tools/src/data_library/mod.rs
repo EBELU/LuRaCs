@@ -27,8 +27,8 @@ use eframe::egui;
 use luracs_core::settings::{SharedSettings, SharedSettingsExt as _};
 use luracs_core::spectrogram::{Spectrogram, SpectrogramConfig, SpectrogramMode};
 use luracs_core::{
-    AppCommand, ImportOptions, IndexKind, IoManager, SpectrogramManager, SpectrumImportBundle,
-    SpectrumManager,
+    AppCommand, ImportOptions, ImportSource, IndexKind, IoManager, SpectrogramManager,
+    SpectrumImportBundle, SpectrumManager, SpectrumViewMode,
 };
 use luracs_egui_kit::chrome::{StatusMessage, render_footer_bar, render_status_strip};
 use luracs_egui_kit::events::DataLibraryTab;
@@ -462,11 +462,15 @@ impl DataLibraryWindow {
                     bundle.instrument = None;
                 }
                 let opts = ImportOptions {
-                    external_import: true,
-                    load_rois_on_import: self.options.load_rois,
-                    load_instrument_on_import: self.options.load_instrument,
-                    tabbed_spectrum_view: io_manager.importer.tabbed_spectrum_view,
                     load_calibration_from_instrument: true,
+                    load_instrument_on_import: self.options.load_instrument,
+                    load_rois_on_import: self.options.load_rois,
+                    source: ImportSource::External,
+                    view_mode: if io_manager.importer.tabbed_spectrum_view {
+                        SpectrumViewMode::Tabbed
+                    } else {
+                        SpectrumViewMode::Combined
+                    },
                 };
                 self.gui_actions.push_cmd(AppCommand::LoadLibrarySpectrum {
                     bundle: Box::new(bundle.clone()),

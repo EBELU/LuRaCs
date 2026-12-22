@@ -4,7 +4,7 @@
 //! overrides the default `INFO`/`DEBUG` level configured by [`init_logging`].
 
 use std::collections::VecDeque;
-use std::io::Write;
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -39,14 +39,187 @@ struct FileLayer(Mutex<Option<std::fs::File>>);
 /// buf.clear();
 /// assert_eq!(buf.len(), 0);
 /// ```
+#[derive(Debug)]
 pub struct LogBuffer {
     capacity: usize,
     messages: Mutex<VecDeque<String>>,
 }
 
 struct MsgVisitor {
-    text: String,
     fields: Vec<(String, String)>,
+    text: String,
+}
+
+impl<S: Subscriber> Layer<S> for BufferLayer {
+    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        let mut visitor = MsgVisitor::new();
+        event.record(&mut visitor);
+
+        let meta = event.metadata();
+
+        let level_str = match *meta.level() {
+            Level::ERROR => "ERROR",
+            Level::WARN => "WARN ",
+            Level::INFO => "INFO ",
+            Level::DEBUG => "DEBUG",
+            Level::TRACE => "TRACE",
+        };
+
+        let mut line = format!("[{}] {}: {}", level_str, meta.target(), visitor.text);
+
+        if !visitor.fields.is_empty() {
+            let kv = visitor
+                .fields
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            line.push_str(" | ");
+            line.push_str(&kv);
+        }
+
+        self.0.push(line);
+    }
+}
+
+impl<S: Subscriber> Layer<S> for FileLayer {
+    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        if !LOG_TO_FILE.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut visitor = MsgVisitor::new();
+        event.record(&mut visitor);
+        let meta = event.metadata();
+        let mut line = format!("[{}] {}: {}", meta.level(), meta.target(), visitor.text);
+        if !visitor.fields.is_empty() {
+            let kv = visitor
+                .fields
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            line.push_str(" | ");
+            line.push_str(&kv);
+        }
+        line.push('\n');
+        if let Ok(mut guard) = self.0.lock() {
+            if guard.is_none() {
+                *guard = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(std::env::temp_dir().join("luracs.log"))
+                    .ok();
+            }
+            if let Some(file) = guard.as_mut() {
+                drop(file.write_all(line.as_bytes()));
+            }
+        }
+    }
+}
+
+impl LogBuffer {
+    /// Returns the maximum number of log lines retained in the ring buffer.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Removes all buffered log lines.
+    pub fn clear(&self) {
+        // NOTE: Recover from mutex poison so a panicking thread never silences subsequent logs.
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Returns `true` if no log lines are currently stored in the buffer.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Returns the number of log lines currently stored in the buffer.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// Creates an empty [`LogBuffer`] retaining at most `capacity` lines.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            messages: Mutex::new(VecDeque::with_capacity(capacity)),
+        }
+    }
+
+    /// Appends a formatted log line, evicting the oldest entry when at capacity.
+    pub fn push(&self, line: String) {
+        let mut buf = self
+            .messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while buf.len() >= self.capacity {
+            buf.pop_front();
+        }
+        buf.push_back(line);
+    }
+
+    /// Returns a cloned snapshot of all buffered lines ordered oldest to newest.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<String> {
+        self.messages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
+    }
+}
+
+impl MsgVisitor {
+    const fn new() -> Self {
+        Self {
+            text: String::new(),
+            fields: Vec::new(),
+        }
+    }
+}
+
+impl Visit for MsgVisitor {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        let rendered = format!("{value:?}");
+        if field.name() == "message" {
+            // Debug-format of the message is normally the string without
+            // quotes, but wrap safely regardless.
+            if self.text.is_empty() {
+                self.text = rendered;
+            } else {
+                self.text.push(' ');
+                self.text.push_str(&rendered);
+            }
+        } else {
+            self.fields.push((field.name().to_owned(), rendered));
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            if self.text.is_empty() {
+                value.clone_into(&mut self.text);
+            } else {
+                self.text.push(' ');
+                self.text.push_str(value);
+            }
+        } else {
+            self.fields
+                .push((field.name().to_owned(), value.to_owned()));
+        }
+    }
 }
 
 /// Installs the global `tracing` subscriber and panic hook, returning the shared [`LogBuffer`].
@@ -112,171 +285,15 @@ pub fn set_write_to_file(enabled: bool) {
     LOG_TO_FILE.store(enabled, Ordering::Relaxed);
 }
 
-impl<S: Subscriber> Layer<S> for BufferLayer {
-    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        let mut visitor = MsgVisitor::new();
-        event.record(&mut visitor);
-
-        let meta = event.metadata();
-
-        let level_str = match *meta.level() {
-            Level::ERROR => "ERROR",
-            Level::WARN => "WARN ",
-            Level::INFO => "INFO ",
-            Level::DEBUG => "DEBUG",
-            Level::TRACE => "TRACE",
-        };
-
-        let mut line = format!("[{}] {}: {}", level_str, meta.target(), visitor.text);
-
-        if !visitor.fields.is_empty() {
-            let kv = visitor
-                .fields
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            line.push_str(" | ");
-            line.push_str(&kv);
-        }
-
-        self.0.push(line);
-    }
-}
-
-impl<S: Subscriber> Layer<S> for FileLayer {
-    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        if !LOG_TO_FILE.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut visitor = MsgVisitor::new();
-        event.record(&mut visitor);
-        let meta = event.metadata();
-        let mut line = format!("[{}] {}: {}", meta.level(), meta.target(), visitor.text);
-        if !visitor.fields.is_empty() {
-            let kv = visitor
-                .fields
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            line.push_str(" | ");
-            line.push_str(&kv);
-        }
-        line.push('\n');
-        if let Ok(mut guard) = self.0.lock() {
-            if guard.is_none() {
-                *guard = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(std::env::temp_dir().join("luracs.log"))
-                    .ok();
-            }
-            if let Some(f) = guard.as_mut() {
-                drop(f.write_all(line.as_bytes()));
-            }
-        }
-    }
-}
-
-impl LogBuffer {
-    /// Returns the maximum number of log lines retained in the ring buffer.
-    pub const fn capacity(&self) -> usize {
-        self.capacity
-    }
-
-    /// Removes all buffered log lines.
-    pub fn clear(&self) {
-        // NOTE: Recover from mutex poison so a panicking thread never silences subsequent logs.
-        self.messages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
-
-    /// Returns the number of log lines currently stored in the buffer.
-    pub fn len(&self) -> usize {
-        self.messages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
-    }
-
-    /// Creates an empty [`LogBuffer`] retaining at most `capacity` lines.
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            capacity,
-            messages: Mutex::new(VecDeque::with_capacity(capacity)),
-        }
-    }
-
-    /// Appends a formatted log line, evicting the oldest entry when at capacity.
-    pub fn push(&self, line: String) {
-        let mut buf = self
-            .messages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while buf.len() >= self.capacity {
-            buf.pop_front();
-        }
-        buf.push_back(line);
-    }
-
-    /// Returns a cloned snapshot of all buffered lines ordered oldest to newest.
-    pub fn snapshot(&self) -> Vec<String> {
-        self.messages
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .cloned()
-            .collect()
-    }
-}
-
-impl MsgVisitor {
-    const fn new() -> Self {
-        Self {
-            text: String::new(),
-            fields: Vec::new(),
-        }
-    }
-}
-
-impl Visit for MsgVisitor {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        let rendered = format!("{value:?}");
-        if field.name() == "message" {
-            // Debug-format of the message is normally the string without
-            // quotes, but wrap safely regardless.
-            if self.text.is_empty() {
-                self.text = rendered;
-            } else {
-                self.text.push(' ');
-                self.text.push_str(&rendered);
-            }
-        } else {
-            self.fields.push((field.name().to_string(), rendered));
-        }
-    }
-
-    fn record_str(&mut self, field: &Field, value: &str) {
-        if field.name() == "message" {
-            if self.text.is_empty() {
-                self.text = value.to_string();
-            } else {
-                self.text.push(' ');
-                self.text.push_str(value);
-            }
-        } else {
-            self.fields
-                .push((field.name().to_string(), value.to_string()));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn init_logging_returns_shared_buffer() {
+        let buf = init_logging(false).unwrap();
+        assert_eq!(buf.capacity(), 4096);
+    }
 
     #[test]
     fn log_buffer_recovers_after_mutex_poison() {
@@ -285,7 +302,7 @@ mod tests {
         drop(
             std::thread::spawn(move || {
                 let _guard = poisoned.messages.lock().unwrap();
-                panic!("simulate panic while holding log buffer lock");
+                std::panic::resume_unwind(Box::new("simulate panic while holding log buffer lock"));
             })
             .join(),
         );
@@ -293,13 +310,13 @@ mod tests {
         assert!(buf.messages.is_poisoned());
         buf.push("after-panic".into());
         assert_eq!(buf.len(), 1);
-        assert_eq!(buf.snapshot(), vec!["after-panic".to_string()]);
+        assert_eq!(buf.snapshot(), vec!["after-panic".to_owned()]);
         buf.clear();
-        assert_eq!(buf.len(), 0);
+        assert!(buf.is_empty());
     }
 
     #[test]
-    fn test_buffer_and_file_layers_with_scoped_subscriber() {
+    fn buffer_and_file_layers_with_scoped_subscriber() {
         let buf = Arc::new(LogBuffer::new(16));
         assert_eq!(buf.capacity(), 16);
 
@@ -318,7 +335,7 @@ mod tests {
 
         set_write_to_file(false);
         tracing::subscriber::with_default(subscriber, || {
-            tracing::error!(code = 42, "err msg");
+            tracing::error!(code = 42_i32, "err msg");
             tracing::warn!("warn msg");
             tracing::info!(extra = "str_val", "info msg");
             tracing::debug!("debug msg");
@@ -332,15 +349,19 @@ mod tests {
 
         let snap = buf.snapshot();
         assert_eq!(snap.len(), 6);
+        let mut lines = snap.iter();
+        let line0 = lines.next().unwrap();
+        let line1 = lines.next().unwrap();
+        let line2 = lines.next().unwrap();
+        let line3 = lines.next().unwrap();
+        let line4 = lines.next().unwrap();
         assert!(
-            snap[0].contains("[ERROR]")
-                && snap[0].contains("err msg")
-                && snap[0].contains("code=42")
+            line0.contains("[ERROR]") && line0.contains("err msg") && line0.contains("code=42")
         );
-        assert!(snap[1].contains("[WARN ]"));
-        assert!(snap[2].contains("[INFO ]") && snap[2].contains("extra=str_val"));
-        assert!(snap[3].contains("[DEBUG]"));
-        assert!(snap[4].contains("[TRACE]"));
+        assert!(line1.contains("[WARN ]"));
+        assert!(line2.contains("[INFO ]") && line2.contains("extra=str_val"));
+        assert!(line3.contains("[DEBUG]"));
+        assert!(line4.contains("[TRACE]"));
 
         let file_contents = std::fs::read_to_string(&log_path).unwrap();
         assert!(file_contents.contains("file line"));
@@ -350,16 +371,16 @@ mod tests {
     }
 
     #[test]
-    fn test_log_buffer_and_runtime_toggles() {
+    fn log_buffer_and_runtime_toggles() {
         let buf = LogBuffer::new(2);
-        assert_eq!(buf.len(), 0);
+        assert!(buf.is_empty());
         buf.push("one".into());
         buf.push("two".into());
         buf.push("three".into());
         assert_eq!(buf.len(), 2);
-        assert_eq!(buf.snapshot(), vec!["two".to_string(), "three".to_string()]);
+        assert_eq!(buf.snapshot(), vec!["two".to_owned(), "three".to_owned()]);
         buf.clear();
-        assert_eq!(buf.len(), 0);
+        assert!(buf.is_empty());
 
         set_write_to_console(false);
         assert!(!LOG_TO_CONSOLE.load(Ordering::Relaxed));

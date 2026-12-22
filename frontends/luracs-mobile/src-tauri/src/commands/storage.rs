@@ -7,7 +7,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use luracs_core::settings::SharedSettingsExt;
 use luracs_core::spectrogram::SpectrogramConfig;
-use luracs_core::{AppCommand, ImportOptions, IndexKind, Instrument, SpectrumImportBundle};
+use luracs_core::{
+    AppCommand, ImportOptions, ImportSource, IndexKind, Instrument, SpectrumImportBundle,
+    SpectrumViewMode,
+};
 use luracs_domain::{GenericInstrument, UniqueInstrument};
 use luracs_io::{DbParser, DbWriter, XmlParser, csv_export, write_n42_file, xlsx_export};
 use serde::Serialize;
@@ -474,11 +477,15 @@ pub async fn load_library_item(
             let options = state.with_core(|core| {
                 let s = core.settings.read_settings();
                 ImportOptions {
-                    external_import: false,
-                    load_rois_on_import: s.importing.load_rois,
-                    load_instrument_on_import: s.importing.load_instrument,
-                    tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,
                     load_calibration_from_instrument: s.importing.load_calibration,
+                    load_instrument_on_import: s.importing.load_instrument,
+                    load_rois_on_import: s.importing.load_rois,
+                    source: ImportSource::Library,
+                    view_mode: if s.plotting.tabbed_spectrum_view {
+                        SpectrumViewMode::Tabbed
+                    } else {
+                        SpectrumViewMode::Combined
+                    },
                 }
             })?;
 

@@ -16,8 +16,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: Some("Ctrl+O"),
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -26,8 +25,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -36,8 +34,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -46,8 +43,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -56,8 +52,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -66,8 +61,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -76,8 +70,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -86,8 +79,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: None,
         destructive: true,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -96,8 +88,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::File,
         shortcut: Some("Ctrl+Q"),
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     // View
@@ -107,8 +98,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -117,8 +107,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -127,8 +116,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -137,8 +125,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -147,8 +134,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -157,8 +143,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -167,8 +152,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -177,8 +161,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -187,8 +170,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -197,8 +179,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -207,8 +188,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -217,8 +197,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::View,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     // Detector
@@ -228,8 +207,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Detector,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: true,
+        requirement: CommandRequirement::Detector,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -238,8 +216,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Detector,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: true,
+        requirement: CommandRequirement::Detector,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -248,8 +225,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Detector,
         shortcut: None,
         destructive: true,
-        needs_spectrum: false,
-        needs_detector: true,
+        requirement: CommandRequirement::Detector,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -258,8 +234,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Detector,
         shortcut: None,
         destructive: true,
-        needs_spectrum: false,
-        needs_detector: true,
+        requirement: CommandRequirement::Detector,
         available_in_si_mode: true,
     },
     // Devices
@@ -269,8 +244,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Devices,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -279,8 +253,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Devices,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -289,8 +262,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Devices,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -299,8 +271,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Devices,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -309,8 +280,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Devices,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     // Gamma Tools
@@ -320,8 +290,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -330,8 +299,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -340,8 +308,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -350,8 +317,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Tools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -360,8 +326,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -370,8 +335,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -380,8 +344,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::GammaTools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     // Tools
@@ -391,8 +354,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Tools,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     // Panels (20 dockable panels; only Measure is available in locked SI Mode)
@@ -402,8 +364,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -412,8 +373,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -422,8 +382,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -432,8 +391,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -442,8 +400,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -452,8 +409,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -462,8 +418,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -472,8 +427,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -482,8 +436,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -492,8 +445,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -502,8 +454,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -512,8 +463,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -522,8 +472,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -532,8 +481,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -542,8 +490,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -552,8 +499,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -562,8 +508,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -572,8 +517,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -582,8 +526,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -592,8 +535,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -602,8 +544,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -612,8 +553,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Panel,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     // Workspace presets
@@ -623,8 +563,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -633,8 +572,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -643,8 +581,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -653,8 +590,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -663,8 +599,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     CommandSpec {
@@ -673,8 +608,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Workspace,
         shortcut: None,
         destructive: true,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: false,
     },
     // Options
@@ -684,8 +618,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Options,
         shortcut: Some("Ctrl+,"),
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -694,8 +627,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Options,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -704,8 +636,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Options,
         shortcut: Some("Ctrl+K"),
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     // Help
@@ -715,8 +646,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Help,
         shortcut: Some("F1"),
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -725,8 +655,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Help,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
     CommandSpec {
@@ -735,8 +664,7 @@ const COMMANDS: &[CommandSpec] = &[
         category: CommandCategory::Help,
         shortcut: None,
         destructive: false,
-        needs_spectrum: false,
-        needs_detector: false,
+        requirement: CommandRequirement::None,
         available_in_si_mode: true,
     },
 ];
@@ -744,10 +672,10 @@ const COMMANDS: &[CommandSpec] = &[
 /// Runtime application state used to evaluate whether a command is enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AvailabilityContext {
-    /// Whether at least one spectrum is currently loaded.
-    pub has_spectrum: bool,
     /// Whether at least one live detector is currently connected.
     pub has_detector: bool,
+    /// Whether at least one spectrum is currently loaded.
+    pub has_spectrum: bool,
     /// Whether locked SI Mode is active, restricting the UI to the Measure workflow.
     pub si_mode: bool,
 }
@@ -755,26 +683,26 @@ pub struct AvailabilityContext {
 /// Top-level functional grouping for a [`CommandSpec`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandCategory {
-    /// File import, data library, driver, and application exit actions.
-    File,
-    /// Plot, map, and spectrum display toggles.
-    View,
     /// Live detector acquisition, reset, and disconnect actions.
     Detector,
     /// Hardware connection dialogs (USB, Bluetooth, network, serial GPS).
     Devices,
+    /// File import, data library, driver, and application exit actions.
+    File,
     /// Gamma spectroscopy calibration, resolution, efficiency, and peak tools.
     GammaTools,
-    /// Auxiliary analysis tools such as calculated ROIs.
-    Tools,
-    /// Focus commands for dockable workspace panels.
-    Panel,
-    /// Named workspace layout presets and layout reset.
-    Workspace,
-    /// Application settings, SI Mode toggle, and command palette.
-    Options,
     /// Documentation, bibliography, and about dialogs.
     Help,
+    /// Application settings, SI Mode toggle, and command palette.
+    Options,
+    /// Focus commands for dockable workspace panels.
+    Panel,
+    /// Auxiliary analysis tools such as calculated ROIs.
+    Tools,
+    /// Plot, map, and spectrum display toggles.
+    View,
+    /// Named workspace layout presets and layout reset.
+    Workspace,
 }
 
 /// Canonical static catalog of all `LuRaCs` commands.
@@ -797,25 +725,34 @@ pub enum CommandCategory {
 #[derive(Debug, Clone, Copy)]
 pub struct CommandRegistry;
 
+/// Hardware or spectrum prerequisite required for a command to be enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandRequirement {
+    /// Requires at least one connected detector.
+    Detector,
+    /// Available regardless of detector or spectrum state.
+    None,
+    /// Requires at least one loaded spectrum.
+    Spectrum,
+}
+
 /// Static specification of a single `LuRaCs` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSpec {
+    /// Whether the command remains accessible while locked SI Mode is active.
+    pub available_in_si_mode: bool,
+    /// Top-level functional category.
+    pub category: CommandCategory,
+    /// Whether executing the command discards state or disconnects hardware.
+    pub destructive: bool,
     /// Unique dot-separated lowercase ASCII `snake_case` identifier (e.g. `"file.import"`).
     pub id: &'static str,
     /// Human-readable display label for menus and the command palette.
     pub label: &'static str,
-    /// Top-level functional category.
-    pub category: CommandCategory,
+    /// Hardware or spectrum prerequisite required to execute the command.
+    pub requirement: CommandRequirement,
     /// Optional default keyboard shortcut string parseable by [`crate::KeyChord::parse`].
     pub shortcut: Option<&'static str>,
-    /// Whether executing the command discards state or disconnects hardware.
-    pub destructive: bool,
-    /// Whether the command requires at least one loaded spectrum.
-    pub needs_spectrum: bool,
-    /// Whether the command requires at least one connected detector.
-    pub needs_detector: bool,
-    /// Whether the command remains accessible while locked SI Mode is active.
-    pub available_in_si_mode: bool,
 }
 
 impl CommandCategory {
@@ -911,13 +848,15 @@ impl CommandRegistry {
         if ctx.si_mode && !spec.available_in_si_mode {
             return Some("Not available in SI Mode");
         }
-        if spec.needs_detector && !ctx.has_detector {
-            return Some("Requires a connected detector");
+        match spec.requirement {
+            CommandRequirement::Detector if !ctx.has_detector => {
+                Some("Requires a connected detector")
+            }
+            CommandRequirement::Spectrum if !ctx.has_spectrum => Some("Requires a loaded spectrum"),
+            CommandRequirement::None
+            | CommandRequirement::Detector
+            | CommandRequirement::Spectrum => None,
         }
-        if spec.needs_spectrum && !ctx.has_spectrum {
-            return Some("Requires a loaded spectrum");
-        }
-        None
     }
 
     /// Looks up a command specification by its exact dot-separated identifier.
@@ -961,9 +900,9 @@ mod tests {
             );
             assert!(
                 spec.id.split('.').all(|seg| !seg.is_empty()
-                    && seg
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')),
+                    && seg.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                    })),
                 "command ID '{}' must use lowercase ASCII snake_case dot segments",
                 spec.id
             );
@@ -1025,13 +964,12 @@ mod tests {
         assert_eq!(CommandRegistry::all().len(), 72);
 
         for cat in CommandCategory::ALL {
-            assert!(!cat.label().is_empty());
+            assert_ne!(cat.label(), "");
             assert_eq!(CommandCategory::parse(cat.slug()), Some(cat));
             assert_eq!(CommandCategory::parse(cat.label()), Some(cat));
             assert!(
                 CommandRegistry::by_category(cat).next().is_some(),
-                "category {:?} must have at least one command",
-                cat
+                "category {cat:?} must have at least one command"
             );
         }
     }
@@ -1066,14 +1004,13 @@ mod tests {
         assert!(CommandRegistry::is_enabled(calc_roi, &empty));
 
         let spectrum_only = CommandSpec {
+            available_in_si_mode: false,
+            category: CommandCategory::Tools,
+            destructive: false,
             id: "test.spectrum_only",
             label: "Spectrum Only",
-            category: CommandCategory::Tools,
+            requirement: CommandRequirement::Spectrum,
             shortcut: None,
-            destructive: false,
-            needs_spectrum: true,
-            needs_detector: false,
-            available_in_si_mode: false,
         };
         assert!(!CommandRegistry::is_enabled(&spectrum_only, &empty));
         assert_eq!(
@@ -1107,13 +1044,13 @@ mod tests {
         let start = CommandRegistry::find("detector.acquisition.start")
             .expect("detector.acquisition.start must exist");
         assert_eq!(start.category, CommandCategory::Detector);
-        assert!(start.needs_detector);
+        assert_eq!(start.requirement, CommandRequirement::Detector);
         assert!(!start.destructive);
 
         let reset =
             CommandRegistry::find("detector.reset_all").expect("detector.reset_all must exist");
         assert!(reset.destructive);
-        assert!(reset.needs_detector);
+        assert_eq!(reset.requirement, CommandRequirement::Detector);
 
         let palette = CommandRegistry::find("options.command_palette.open")
             .expect("options.command_palette.open must exist");
@@ -1169,8 +1106,7 @@ mod tests {
             "view.spectrum.roi_labels",
             "view.spectrum.uncertainty_band",
         ] {
-            let spec = CommandRegistry::find(view_toggle)
-                .unwrap_or_else(|| panic!("missing view toggle command {view_toggle}"));
+            let spec = CommandRegistry::find(view_toggle).expect("missing view toggle command");
             assert_eq!(spec.category, CommandCategory::View);
             assert!(
                 !CommandRegistry::is_enabled(spec, &si_ctx),

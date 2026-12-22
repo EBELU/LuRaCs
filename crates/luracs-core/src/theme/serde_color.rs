@@ -4,9 +4,10 @@
 //! and deserializes hex strings or `[r, g, b]` / `[r, g, b, a]` byte arrays.
 
 /// `serde` adapter for a required [`luracs_domain::Color`] field.
-pub mod c {
+pub mod color {
     use luracs_domain::Color;
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::Deserialize as _;
+    use serde::{Deserializer, Serializer};
 
     use crate::theme::serde_color::helper;
 
@@ -15,15 +16,8 @@ pub mod c {
     /// # Errors
     ///
     /// Returns a deserializer error if the input is not a valid hex color or byte array.
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Color, D::Error> {
-        match helper::Raw::deserialize(deserializer)? {
-            helper::Raw::Hex(s) => helper::parse_hex(&s)
-                .ok_or_else(|| serde::de::Error::custom(format!("invalid hex colour: {s:?}"))),
-            helper::Raw::Rgb([r, g, b]) => Ok(Color::from_rgb(r, g, b)),
-            helper::Raw::Rgba([r, g, b, a]) => Ok(Color::from_rgba_unmultiplied(r, g, b, a)),
-        }
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+        helper::decode_raw(helper::Raw::deserialize(deserializer)?)
     }
 
     /// Serializes a [`Color`] as `#rrggbb` when opaque or `#rrggbbaa` when translucent.
@@ -31,15 +25,12 @@ pub mod c {
     /// # Errors
     ///
     /// Propagates any error returned by the underlying `serde::Serializer`.
-    pub fn serialize<S: Serializer>(
-        color: &Color,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        let [r, g, b, a] = color.to_array();
-        if a == 255 {
-            serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}"))
+    pub fn serialize<S: Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {
+        let [red, green, blue, alpha] = color.to_array();
+        if alpha == 255 {
+            serializer.serialize_str(&format!("#{red:02x}{green:02x}{blue:02x}"))
         } else {
-            serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}{a:02x}"))
+            serializer.serialize_str(&format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}"))
         }
     }
 }
@@ -50,28 +41,43 @@ mod helper {
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(untagged)]
-    pub enum Raw {
+    pub(super) enum Raw {
         Hex(String),
         Rgb([u8; 3]),
         Rgba([u8; 4]),
     }
 
-    pub fn parse_hex(s: &str) -> Option<Color> {
-        let hex = s.strip_prefix('#').unwrap_or(s);
-        match hex.len() {
-            6 => {
-                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-                Some(Color::from_rgb(r, g, b))
+    pub(super) fn decode_raw<E: serde::de::Error>(raw: Raw) -> Result<Color, E> {
+        match raw {
+            Raw::Hex(hex_str) => parse_hex(&hex_str).ok_or_else(|| {
+                serde::de::Error::custom(format!("invalid hex colour: {hex_str:?}"))
+            }),
+            Raw::Rgb([red, green, blue]) => Ok(Color::from_rgb(red, green, blue)),
+            Raw::Rgba([red, green, blue, alpha]) => {
+                Ok(Color::from_rgba_unmultiplied(red, green, blue, alpha))
             }
-            8 => {
-                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-                let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-                Some(Color::from_rgba_unmultiplied(r, g, b, a))
-            }
+        }
+    }
+
+    fn parse_hex_pair(pair: [u8; 2]) -> Option<u8> {
+        let text = std::str::from_utf8(&pair).ok()?;
+        u8::from_str_radix(text, 16).ok()
+    }
+
+    pub(super) fn parse_hex(input: &str) -> Option<Color> {
+        let hex = input.strip_prefix('#').unwrap_or(input);
+        match hex.as_bytes() {
+            [r0, r1, g0, g1, b0, b1] => Some(Color::from_rgb(
+                parse_hex_pair([*r0, *r1])?,
+                parse_hex_pair([*g0, *g1])?,
+                parse_hex_pair([*b0, *b1])?,
+            )),
+            [r0, r1, g0, g1, b0, b1, a0, a1] => Some(Color::from_rgba_unmultiplied(
+                parse_hex_pair([*r0, *r1])?,
+                parse_hex_pair([*g0, *g1])?,
+                parse_hex_pair([*b0, *b1])?,
+                parse_hex_pair([*a0, *a1])?,
+            )),
             _ => None,
         }
     }
@@ -79,11 +85,13 @@ mod helper {
 
 /// `serde` adapter for an optional `Option<Color>` field.
 pub mod opt {
+    use luracs_domain::Color;
+    use serde::Deserialize as _;
+    use serde::{Deserializer, Serializer};
+
     use crate::theme::serde_color::helper;
 
-    use super::c;
-    use luracs_domain::Color;
-    use serde::{Deserialize, Deserializer, Serializer};
+    use super::color;
 
     /// Deserializes an optional [`Color`] from `null`, a hex string, or an RGB/RGBA array.
     ///
@@ -92,16 +100,10 @@ pub mod opt {
     /// Returns a deserializer error if a present value is not a valid hex color or byte array.
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> std::result::Result<Option<Color>, D::Error> {
+    ) -> Result<Option<Color>, D::Error> {
         let opt = Option::<helper::Raw>::deserialize(deserializer)?;
         match opt {
-            Some(helper::Raw::Hex(s)) => helper::parse_hex(&s)
-                .ok_or_else(|| serde::de::Error::custom(format!("invalid hex colour: {s:?}")))
-                .map(Some),
-            Some(helper::Raw::Rgb([r, g, b])) => Ok(Some(Color::from_rgb(r, g, b))),
-            Some(helper::Raw::Rgba([r, g, b, a])) => {
-                Ok(Some(Color::from_rgba_unmultiplied(r, g, b, a)))
-            }
+            Some(raw) => helper::decode_raw(raw).map(Some),
             None => Ok(None),
         }
     }
@@ -112,13 +114,54 @@ pub mod opt {
     ///
     /// Propagates any error returned by the underlying `serde::Serializer`.
     pub fn serialize<S: Serializer>(
-        color: &Option<Color>,
+        value: &Option<Color>,
         serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        match color {
-            Some(c) => c::serialize(c, serializer),
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(inner) => color::serialize(inner, serializer),
             None => serializer.serialize_none(),
         }
+    }
+}
+
+/// `serde` adapter for a `Vec<Color>` sequence.
+pub mod vec {
+    use luracs_domain::Color;
+    use serde::Deserialize as _;
+    use serde::ser::SerializeSeq as _;
+    use serde::{Deserializer, Serializer};
+
+    use crate::theme::serde_color::helper;
+
+    /// Deserializes a sequence of [`Color`] values from hex strings or RGB/RGBA byte arrays.
+    ///
+    /// # Errors
+    ///
+    /// Returns a deserializer error if any element is not a valid hex color or byte array.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Color>, D::Error> {
+        Vec::<helper::Raw>::deserialize(deserializer)?
+            .into_iter()
+            .map(helper::decode_raw)
+            .collect()
+    }
+
+    /// Serializes a slice of [`Color`] values as `#rrggbb` or `#rrggbbaa` hex strings.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any error returned by the underlying `serde::Serializer`.
+    pub fn serialize<S: Serializer>(colors: &[Color], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(colors.len()))?;
+        for item in colors {
+            let [red, green, blue, alpha] = item.to_array();
+            let encoded = if alpha == 255 {
+                format!("#{red:02x}{green:02x}{blue:02x}")
+            } else {
+                format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}")
+            };
+            seq.serialize_element(&encoded)?;
+        }
+        seq.end()
     }
 }
 
@@ -130,25 +173,25 @@ mod tests {
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Palette {
-        #[serde(with = "c")]
-        primary: Color,
-        #[serde(with = "vec")]
-        list: Vec<Color>,
         #[serde(with = "opt")]
         accent: Option<Color>,
+        #[serde(with = "vec")]
+        list: Vec<Color>,
+        #[serde(with = "color")]
+        primary: Color,
     }
 
     #[test]
-    fn test_serde_color_roundtrip_and_formats() {
-        let p = Palette {
-            primary: Color::from_rgb(0x12, 0x34, 0x56),
+    fn serde_color_roundtrip_and_formats() {
+        let palette = Palette {
+            accent: Some(Color::from_rgba_unmultiplied(0xff, 0x00, 0x00, 0x40)),
             list: vec![
                 Color::from_rgb(0xaa, 0xbb, 0xcc),
                 Color::from_rgba_unmultiplied(0x10, 0x20, 0x30, 0x80),
             ],
-            accent: Some(Color::from_rgba_unmultiplied(0xff, 0x00, 0x00, 0x40)),
+            primary: Color::from_rgb(0x12, 0x34, 0x56),
         };
-        let json = serde_json::to_string(&p).unwrap();
+        let json = serde_json::to_string(&palette).unwrap();
         assert!(json.contains("#123456"));
         assert!(json.contains("#aabbcc"));
         assert!(json.contains("#ff000040"));
@@ -156,19 +199,19 @@ mod tests {
         // `vec::deserialize` uses `Color`'s `[u8; 4]` deserializer.
         let vec_json = r##"{"primary":"#123456","list":[[10,20,30,255]],"accent":null}"##;
         let decoded: Palette = serde_json::from_str(vec_json).unwrap();
-        assert_eq!(decoded.primary, p.primary);
+        assert_eq!(decoded.primary, palette.primary);
         assert_eq!(
             decoded.list,
             vec![Color::from_rgba_unmultiplied(10, 20, 30, 255)]
         );
 
         // RGB / RGBA array forms & None
-        let raw_json = r##"{"primary":[10,20,30],"list":[],"accent":[1,2,3,4]}"##;
+        let raw_json = r#"{"primary":[10,20,30],"list":[],"accent":[1,2,3,4]}"#;
         let p2: Palette = serde_json::from_str(raw_json).unwrap();
         assert_eq!(p2.primary, Color::from_rgb(10, 20, 30));
         assert_eq!(p2.accent, Some(Color::from_rgba_unmultiplied(1, 2, 3, 4)));
 
-        let raw_swap = r##"{"primary":[1,2,3,4],"list":[],"accent":[10,20,30]}"##;
+        let raw_swap = r#"{"primary":[1,2,3,4],"list":[],"accent":[10,20,30]}"#;
         let p2b: Palette = serde_json::from_str(raw_swap).unwrap();
         assert_eq!(p2b.primary, Color::from_rgba_unmultiplied(1, 2, 3, 4));
         assert_eq!(p2b.accent, Some(Color::from_rgb(10, 20, 30)));
@@ -179,48 +222,9 @@ mod tests {
         assert!(serde_json::to_string(&p3).unwrap().contains("null"));
 
         // Invalid hex
-        let bad = r##"{"primary":"zzzzzz","list":[],"accent":null}"##;
-        assert!(serde_json::from_str::<Palette>(bad).is_err());
+        let bad = r#"{"primary":"zzzzzz","list":[],"accent":null}"#;
+        let _err = serde_json::from_str::<Palette>(bad).unwrap_err();
         let bad_opt = r##"{"primary":"#112233","list":[],"accent":"bad"}"##;
-        assert!(serde_json::from_str::<Palette>(bad_opt).is_err());
-    }
-}
-
-/// `serde` adapter for a `Vec<Color>` sequence.
-pub mod vec {
-    use luracs_domain::Color;
-    use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
-
-    /// Deserializes a sequence of [`Color`] values using [`Color`]'s native deserializer.
-    ///
-    /// # Errors
-    ///
-    /// Propagates any error returned by the underlying `serde::Deserializer`.
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Vec<Color>, D::Error> {
-        Vec::<Color>::deserialize(deserializer)
-    }
-
-    /// Serializes a slice of [`Color`] values as `#rrggbb` or `#rrggbbaa` hex strings.
-    ///
-    /// # Errors
-    ///
-    /// Propagates any error returned by the underlying `serde::Serializer`.
-    pub fn serialize<S: Serializer>(
-        colors: &Vec<Color>,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(colors.len()))?;
-        for color in colors {
-            let [r, g, b, a] = color.to_array();
-            let value = if a == 255 {
-                format!("#{r:02x}{g:02x}{b:02x}")
-            } else {
-                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-            };
-            seq.serialize_element(&value)?;
-        }
-        seq.end()
+        let _err_opt = serde_json::from_str::<Palette>(bad_opt).unwrap_err();
     }
 }

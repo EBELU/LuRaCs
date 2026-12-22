@@ -52,73 +52,32 @@ const MPL: [Color; 6] = [
 /// rot.reset();
 /// assert_eq!(rot.next_color(), first);
 /// ```
+#[derive(Debug, Clone, Copy)]
 pub struct ColorRotator {
+    index: usize,
     palette: &'static [Color],
     width: f32,
-    index: usize,
 }
 
 /// Built-in categorical color palettes for [`ColorRotator`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorScheme {
-    /// First six accents from Matplotlib's `tab10` palette (`"mpl"`).
-    Mpl,
-    /// Six-color `LibreOffice` chart palette (`"lo"`).
-    LibreOffice,
     /// Seven-color Catppuccin Latte accent palette (`"catppuccin"`).
     Catppuccin,
-}
-
-/// Shifts the HSV hue of `color` by `degrees`, preserving saturation, value, and alpha.
-///
-/// Achromatic colors (zero saturation) are returned unchanged.
-pub fn shift_hue(color: Color, degrees: f32) -> Color {
-    let r = f32::from(color.r) / 255.0;
-    let g = f32::from(color.g) / 255.0;
-    let b = f32::from(color.b) / 255.0;
-
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let delta = max - min;
-    if delta <= f32::EPSILON {
-        return color;
-    }
-
-    let hue = if (max - r).abs() <= f32::EPSILON {
-        ((g - b) / delta).rem_euclid(6.0)
-    } else if (max - g).abs() <= f32::EPSILON {
-        (b - r) / delta + 2.0
-    } else {
-        (r - g) / delta + 4.0
-    } / 6.0;
-    let sat = delta / max;
-    let val = max;
-
-    let h = (hue + degrees / 360.0).rem_euclid(1.0) * 6.0;
-    let i = h.floor();
-    let f = h - i;
-    let p = val * (1.0 - sat);
-    let q = val * sat.mul_add(-f, 1.0);
-    let t = val * sat.mul_add(-(1.0 - f), 1.0);
-    let (nr, ng, nb) = match (i as i32) % 6 {
-        0 => (val, t, p),
-        1 => (q, val, p),
-        2 => (p, val, t),
-        3 => (p, q, val),
-        4 => (t, p, val),
-        _ => (val, p, q),
-    };
-    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color::from_rgba_unmultiplied(to_u8(nr), to_u8(ng), to_u8(nb), color.a)
+    /// Six-color `LibreOffice` chart palette (`"lo"`).
+    LibreOffice,
+    /// First six accents from Matplotlib's `tab10` palette (`"mpl"`).
+    Mpl,
 }
 
 impl ColorRotator {
     /// Constructs a rotator from a custom static `palette` and default stroke `width`.
+    #[must_use]
     pub const fn from_palette(palette: &'static [Color], width: f32) -> Self {
         Self {
+            index: 0,
             palette,
             width,
-            index: 0,
         }
     }
 
@@ -135,40 +94,42 @@ impl ColorRotator {
     }
 
     /// Returns the number of colors dispensed since construction or the last [`Self::reset`].
+    #[must_use]
     pub const fn index(&self) -> usize {
         self.index
     }
 
     /// Constructs a rotator from a built-in [`ColorScheme`] with a default stroke width of `2.0`.
+    #[must_use]
     pub const fn new(scheme: ColorScheme) -> Self {
         Self {
+            index: 0,
             palette: scheme.palette(),
             width: 2.0,
-            index: 0,
         }
     }
 
     /// Advances the rotator and returns the next [`Color`] in round-robin order.
     ///
-    /// # Panics
-    ///
-    /// Panics if the rotator was constructed via [`Self::from_palette`] with an empty slice.
-    pub const fn next_color(&mut self) -> Color {
-        let c = self.palette[self.index % self.palette.len()];
-        self.index += 1;
-        c
+    /// Returns [`Color::TRANSPARENT`] if constructed via [`Self::from_palette`] with an empty slice.
+    pub fn next_color(&mut self) -> Color {
+        let Some(idx) = self.index.checked_rem(self.palette.len()) else {
+            return Color::TRANSPARENT;
+        };
+        let Some(&color) = self.palette.get(idx) else {
+            return Color::TRANSPARENT;
+        };
+        self.index = self.index.wrapping_add(1);
+        color
     }
 
     /// Advances the rotator and returns a [`Stroke`] using `width` or the configured default width.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the rotator was constructed via [`Self::from_palette`] with an empty slice.
     pub fn next_stroke(&mut self, width: Option<f32>) -> Stroke {
         Stroke::new(width.unwrap_or(self.width), self.next_color())
     }
 
     /// Returns the number of distinct colors in the underlying palette.
+    #[must_use]
     pub const fn palette_len(&self) -> usize {
         self.palette.len()
     }
@@ -179,6 +140,7 @@ impl ColorRotator {
     }
 
     /// Returns a copy of this rotator configured with a new default stroke `width`.
+    #[must_use]
     pub const fn with_width(mut self, width: f32) -> Self {
         self.width = width;
         self
@@ -190,6 +152,7 @@ impl ColorScheme {
     pub const ALL: &'static [Self] = &[Self::Mpl, Self::LibreOffice, Self::Catppuccin];
 
     /// Returns the short canonical identifier (`"mpl"`, `"lo"`, or `"catppuccin"`).
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Mpl => "mpl",
@@ -199,6 +162,7 @@ impl ColorScheme {
     }
 
     /// Returns the static color slice for this scheme.
+    #[must_use]
     pub const fn palette(self) -> &'static [Color] {
         match self {
             Self::Mpl => &MPL,
@@ -234,17 +198,107 @@ impl std::str::FromStr for ColorScheme {
     }
 }
 
+fn f32_to_u8_clamped(val: f32) -> u8 {
+    let clamped = val.round().clamp(0.0, 255.0);
+    let mut out = 0_u8;
+    for bit in (0_u8..8_u8).rev() {
+        let candidate = out | (1_u8 << bit);
+        if f32::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
+}
+
+/// Shifts the HSV hue of `color` by `degrees`, preserving saturation, value, and alpha.
+///
+/// Achromatic colors (zero saturation) are returned unchanged.
+#[must_use]
+#[expect(
+    clippy::min_ident_chars,
+    reason = "HSV color math uses standard single-letter channel and sector variables (r, g, b, h, i, f, p, q, t)"
+)]
+pub fn shift_hue(color: Color, degrees: f32) -> Color {
+    let r = f32::from(color.r) / 255.0;
+    let g = f32::from(color.g) / 255.0;
+    let b = f32::from(color.b) / 255.0;
+
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return color;
+    }
+
+    let hue = if (max - r).abs() <= f32::EPSILON {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if (max - g).abs() <= f32::EPSILON {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    } / 6.0;
+    let sat = delta / max;
+    let val = max;
+
+    let h = (hue + degrees / 360.0).rem_euclid(1.0) * 6.0;
+    let i = h.floor();
+    let f = h - i;
+    let p = val * (1.0 - sat);
+    let q = val * sat.mul_add(-f, 1.0);
+    let t = val * sat.mul_add(-(1.0 - f), 1.0);
+    let (nr, ng, nb) = if i < 1.0 {
+        (val, t, p)
+    } else if i < 2.0 {
+        (q, val, p)
+    } else if i < 3.0 {
+        (p, val, t)
+    } else if i < 4.0 {
+        (p, q, val)
+    } else if i < 5.0 {
+        (t, p, val)
+    } else {
+        (val, p, q)
+    };
+    Color::from_rgba_unmultiplied(
+        f32_to_u8_clamped(nr * 255.0),
+        f32_to_u8_clamped(ng * 255.0),
+        f32_to_u8_clamped(nb * 255.0),
+        color.a,
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    mod prop_tests {
+        use super::super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_color_rotator_cycles_deterministically(steps in 1_usize..64_usize) {
+                let mut r1 = ColorRotator::new(ColorScheme::Catppuccin);
+                let mut r2 = ColorRotator::new(ColorScheme::Catppuccin);
+                for idx in 0..steps {
+                    prop_assert_eq!(r1.next_color(), r2.next_color());
+                    prop_assert_eq!(r1.index(), idx.saturating_add(1));
+                }
+                r1.reset();
+                prop_assert_eq!(r1.index(), 0);
+            }
+        }
+    }
+
     use super::*;
 
+    const CUSTOM_PALETTE: [Color; 2] = [Color::RED, Color::BLUE];
+
     #[test]
-    fn test_color_scheme_and_rotator() {
+    fn color_scheme_parsing_and_hue_shift() {
         assert_eq!(ColorScheme::default(), ColorScheme::Mpl);
         for scheme in ColorScheme::ALL {
             assert_eq!(scheme.to_string(), scheme.as_str());
             assert_eq!(scheme.as_str().parse::<ColorScheme>().unwrap(), *scheme);
-            assert!(!scheme.palette().is_empty());
+            assert_ne!(scheme.palette(), &[]);
         }
         assert_eq!(
             "matplotlib".parse::<ColorScheme>().unwrap(),
@@ -258,7 +312,7 @@ mod tests {
             "catppuccin-latte".parse::<ColorScheme>().unwrap(),
             ColorScheme::Catppuccin
         );
-        assert!("unknown".parse::<ColorScheme>().is_err());
+        let _err = "unknown".parse::<ColorScheme>().unwrap_err();
 
         // Hue shift (positive, negative, achromatic)
         let red = Color::from_rgb(255, 0, 0);
@@ -266,10 +320,11 @@ mod tests {
         assert_ne!(shift_hue(red, -60.0), red);
         let gray = Color::from_rgb(128, 128, 128);
         assert_eq!(shift_hue(gray, 90.0), gray);
+    }
 
-        // ColorRotator lifecycle
-        static CUSTOM: [Color; 2] = [Color::RED, Color::BLUE];
-        let mut custom = ColorRotator::from_palette(&CUSTOM, 1.5);
+    #[test]
+    fn color_rotator_lifecycle() {
+        let mut custom = ColorRotator::from_palette(&CUSTOM_PALETTE, 1.5);
         assert_eq!(custom.palette_len(), 2);
         assert_eq!(custom.index(), 0);
         assert_eq!(custom.next_color(), Color::RED);
@@ -287,24 +342,5 @@ mod tests {
 
         let (c1, c2) = rot.get_color_pair();
         assert_ne!(c1, c2);
-    }
-
-    mod prop_tests {
-        use super::*;
-        use proptest::prelude::*;
-
-        proptest! {
-            #[test]
-            fn prop_color_rotator_cycles_deterministically(steps in 1_usize..64_usize) {
-                let mut r1 = ColorRotator::new(ColorScheme::Catppuccin);
-                let mut r2 = ColorRotator::new(ColorScheme::Catppuccin);
-                for i in 0..steps {
-                    prop_assert_eq!(r1.next_color(), r2.next_color());
-                    prop_assert_eq!(r1.index(), i + 1);
-                }
-                r1.reset();
-                prop_assert_eq!(r1.index(), 0);
-            }
-        }
     }
 }

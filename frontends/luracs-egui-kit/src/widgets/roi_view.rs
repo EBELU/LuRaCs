@@ -2121,7 +2121,7 @@ mod tests {
         spec2.owner_spectrum = Some("s2".to_owned());
         let _tag2 = mgr.add_roi(spec2);
 
-        mgr.calculate_roi_groups();
+        drop(mgr.calculate_roi_groups());
         let group_color = mgr.get_roi_color(&tag1).to_egui();
         assert_ne!(group_color, Color32::TRANSPARENT);
 
