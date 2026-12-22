@@ -20,7 +20,7 @@ mod shortcuts;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use craft_theme::Variant;
@@ -96,7 +96,7 @@ pub struct SettingsDialog {
     committed_appearance: luracs_egui_kit::theme_egui::CraftAppearance,
     committed_font_size: u32,
     committed_theme_name: String,
-    device_drafts: HashMap<String, DeviceSettingsDraft>,
+    device_drafts: BTreeMap<String, DeviceSettingsDraft>,
     draft: SettingsDraft,
     /// Outbox for `GuiAction`s (theme commands, layout import/export/reset, settings side effects).
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
@@ -402,7 +402,7 @@ impl SettingsDialog {
             committed_appearance: luracs_egui_kit::theme_egui::CraftAppearance::default(),
             committed_font_size: luracs_core::settings::Theme::default().font_size,
             committed_theme_name: luracs_core::theme::names::DEFAULT.to_owned(),
-            device_drafts: HashMap::new(),
+            device_drafts: BTreeMap::new(),
             draft: SettingsDraft::default(),
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
             #[cfg(test)]
@@ -428,7 +428,7 @@ impl SettingsDialog {
             committed_appearance: draft.theme.appearance,
             committed_font_size: draft.theme.font_size,
             committed_theme_name: draft.theme.name.clone(),
-            device_drafts: HashMap::new(),
+            device_drafts: BTreeMap::new(),
             draft,
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
             last_content_rect: egui::Rect::NOTHING,
@@ -453,6 +453,11 @@ impl SettingsDialog {
             self.committed_font_size = self.draft.theme.font_size;
             self.live_preview_dirty = false;
             self.capturing_command = None;
+            for dev_draft in self.device_drafts.values_mut() {
+                dev_draft.request_refresh();
+            }
+        } else if let Some(dev_draft) = self.device_drafts.get_mut(&device_name) {
+            dev_draft.request_refresh();
         }
         self.selected_nav = SettingsNavSelection::Detector(device_name);
         self.open = true;
@@ -466,6 +471,9 @@ impl SettingsDialog {
         self.committed_font_size = self.draft.theme.font_size;
         self.live_preview_dirty = false;
         self.capturing_command = None;
+        for dev_draft in self.device_drafts.values_mut() {
+            dev_draft.request_refresh();
+        }
         self.open = true;
     }
 

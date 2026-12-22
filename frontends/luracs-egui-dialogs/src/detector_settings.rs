@@ -5,7 +5,7 @@
 //! while the rendered controls and physical limits are driven by the detector's
 //! [`DeviceInfo::kind`] and driver-declared [`DeviceInfo::settings_schema`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use craft_theme::{
@@ -25,7 +25,9 @@ use luracs_egui_kit::GuiActionQueue;
 
 /// Maximum duration an optimistic setting write shields `DeviceSettingsDraft::values`
 /// against older in-flight `SettingsSnapshot` updates before deferring to hardware readback.
-const PENDING_WRITE_TTL: Duration = Duration::from_millis(2000);
+///
+/// Sized for slow BLE and RS-232 serial round-trips (including multi-register ORTEC readbacks).
+const PENDING_WRITE_TTL: Duration = Duration::from_millis(10_000_u64);
 
 /// Per-connected-device draft state for hardware settings.
 #[derive(Debug, Clone, Default)]
@@ -33,6 +35,9 @@ pub struct DeviceSettingsDraft {
     /// Last authoritative hardware/schema values keyed by [`SettingDescriptor::id`],
     /// used to roll back rejected writes even when omitted from partial snapshots.
     confirmed_values: HashMap<String, SettingValue>,
+    /// Setting IDs with unsubmitted user edits (non-`live_apply` controls), shielded from
+    /// being overwritten by background hardware snapshots until submitted or refreshed.
+    dirty_keys: HashSet<String>,
     /// Number of `RefreshSettings` / `SetSetting` snapshots currently queued ahead of `last_synced_version`.
     in_flight_snapshots: u64,
     /// Monotonic `setting_feedback_version` last processed by [`render_detector_settings_pane`].
@@ -61,36 +66,99 @@ struct PendingWrite {
 
 #[derive(Default)]
 struct SettingRowOutcome {
+    edited: bool,
     note: Option<String>,
     pending_write: Option<SettingValue>,
 }
 
 impl DeviceSettingsDraft {
-    /// Clears all in-flight optimistic write shields (for example, on explicit `"Refresh"`).
+    /// Clears all in-flight optimistic write shields and unsubmitted local edits
+    /// (for example, on explicit `"Refresh"`).
     pub fn clear_all_pending_writes(&mut self) {
+        self.dirty_keys.clear();
         self.pending_writes.clear();
+        self.in_flight_snapshots = 0_u64;
     }
 
     /// Releases the optimistic write shield for a single setting and rolls `self.values`
     /// back to the last confirmed hardware/default value (for example, on `Err` feedback).
     pub fn clear_pending_write(&mut self, id: &str) {
+        self.dirty_keys.remove(id);
         if self.pending_writes.remove(id).is_some() {
-            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(1);
+            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(1_u64);
         }
         if let Some(confirmed) = self.confirmed_values.get(id) {
             self.values.insert(id.to_owned(), confirmed.clone());
         }
     }
 
+    /// Promotes an in-flight write's expected value into `confirmed_values` once the hardware
+    /// acknowledges `SettingApplyResult::Ok(())`, preventing slow post-write `read_settings()`
+    /// round-trips or TTL expiration from graphically reverting an accepted write.
+    pub fn confirm_pending_write(&mut self, id: &str) {
+        if let Some(pending) = self.pending_writes.get_mut(id) {
+            self.confirmed_values
+                .insert(id.to_owned(), pending.expected.clone());
+            pending.sent_at = Instant::now();
+        }
+    }
+
+    fn expire_stale_pending_writes(&mut self) {
+        let mut expired_keys = Vec::new();
+        self.pending_writes.retain(|key, pending| {
+            let alive = pending.sent_at.elapsed() < PENDING_WRITE_TTL;
+            if !alive {
+                expired_keys.push(key.clone());
+            }
+            alive
+        });
+        for expired in expired_keys {
+            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(1_u64);
+            if let Some(confirmed) = self.confirmed_values.get(&expired) {
+                self.values.insert(expired, confirmed.clone());
+            }
+        }
+    }
+
+    /// Marks `id` as having an unsubmitted local edit so background snapshots do not clobber it.
+    pub fn mark_dirty(&mut self, id: &str) {
+        self.dirty_keys.insert(id.to_owned());
+    }
+
+    fn merge_hw_snapshot(&mut self, version: u64, hw: &HashMap<String, SettingValue>) {
+        let delta = version.saturating_sub(self.last_synced_version);
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(delta);
+        let mut hw_keys: Vec<&String> = hw.keys().collect();
+        hw_keys.sort();
+        for key in hw_keys {
+            let Some(val) = hw.get(key) else {
+                continue;
+            };
+            self.confirmed_values.insert(key.clone(), val.clone());
+            if let Some(pending) = self.pending_writes.get(key) {
+                if setting_values_approx_eq(val, &pending.expected)
+                    || version >= pending.target_version
+                {
+                    self.pending_writes.remove(key);
+                    self.values.insert(key.clone(), val.clone());
+                }
+            } else if !self.dirty_keys.contains(key) {
+                self.values.insert(key.clone(), val.clone());
+            }
+        }
+        self.last_synced_version = version;
+    }
+
     /// Records that a `RefreshSettings` snapshot has been requested ahead of `last_synced_version`.
     pub const fn note_refresh_dispatched(&mut self) {
-        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1_u64);
     }
 
     /// Records an optimistic in-flight [`SettingValue`] write so older queued hardware snapshots
     /// do not momentarily revert the UI control before the write completes.
     pub fn record_pending_write(&mut self, id: &str, value: SettingValue) {
-        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1);
+        self.dirty_keys.remove(id);
+        self.in_flight_snapshots = self.in_flight_snapshots.saturating_add(1_u64);
         let target_version = self
             .last_synced_version
             .saturating_add(self.in_flight_snapshots);
@@ -102,6 +170,32 @@ impl DeviceSettingsDraft {
                 target_version,
             },
         );
+    }
+
+    /// Marks this draft to fetch a fresh hardware snapshot the next time the pane renders
+    /// (for example, when reopening the Settings dialog).
+    pub fn request_refresh(&mut self) {
+        self.requested_initial_refresh = false;
+        self.dirty_keys.clear();
+        self.pending_writes.clear();
+        self.in_flight_snapshots = 0_u64;
+    }
+
+    fn seed_initial_hv(&mut self, volts: f64) {
+        if !self.dirty_keys.contains("hv_volts")
+            && let Some(SettingValue::Float(cur)) = self.values.get_mut("hv_volts")
+            && *cur == 0.0_f64
+            && volts > 0.0_f64
+        {
+            *cur = volts;
+        }
+        if !self.dirty_keys.contains("hv_enabled")
+            && let Some(SettingValue::Bool(enabled)) = self.values.get_mut("hv_enabled")
+            && !*enabled
+            && volts > 1.0_f64
+        {
+            *enabled = true;
+        }
     }
 
     /// Ensures every descriptor in `dev.settings_schema` has an entry in
@@ -120,19 +214,20 @@ impl DeviceSettingsDraft {
                 .entry(desc.id.to_owned())
                 .or_insert_with(|| desc.default_value.clone());
         }
-        let mut expired_keys = Vec::new();
-        self.pending_writes.retain(|key, pending| {
-            let alive = pending.sent_at.elapsed() < PENDING_WRITE_TTL;
-            if !alive {
-                expired_keys.push(key.clone());
-            }
-            alive
-        });
-        for expired in expired_keys {
-            if let Some(confirmed) = self.confirmed_values.get(&expired) {
-                self.values.insert(expired, confirmed.clone());
-            }
+        self.expire_stale_pending_writes();
+
+        // If the device disconnected and reconnected while the dialog was closed,
+        // `RunManager`'s snapshot version resets to `0`/`1`, which is `< last_synced_version`.
+        // Reset local version tracking so the reconnected device's snapshots are never dropped.
+        if let Some((version, _)) = hw_snapshot
+            && version < self.last_synced_version
+        {
+            self.last_synced_version = 0_u64;
+            self.in_flight_snapshots = 0_u64;
+            self.pending_writes.clear();
+            self.dirty_keys.clear();
         }
+
         // INVARIANT: `last_synced_version` increases monotonically so only fresh
         // hardware readback snapshots overwrite `values`, preserving in-progress
         // user edits across frames between refreshes.
@@ -140,42 +235,11 @@ impl DeviceSettingsDraft {
             && version > self.last_synced_version
             && !hw.is_empty()
         {
-            let delta = version.saturating_sub(self.last_synced_version);
-            self.in_flight_snapshots = self.in_flight_snapshots.saturating_sub(delta);
-            let mut hw_keys: Vec<&String> = hw.keys().collect();
-            hw_keys.sort();
-            for key in hw_keys {
-                let Some(val) = hw.get(key) else {
-                    continue;
-                };
-                self.confirmed_values.insert(key.clone(), val.clone());
-                if let Some(pending) = self.pending_writes.get(key) {
-                    if setting_values_approx_eq(val, &pending.expected)
-                        || version >= pending.target_version
-                    {
-                        self.pending_writes.remove(key);
-                        self.values.insert(key.clone(), val.clone());
-                    }
-                } else {
-                    self.values.insert(key.clone(), val.clone());
-                }
-            }
-            self.last_synced_version = version;
-        } else if self.last_synced_version == 0
+            self.merge_hw_snapshot(version, hw);
+        } else if self.last_synced_version == 0_u64
             && let Some(volts) = live_voltage.filter(|val| val.is_finite() && *val >= 0.0_f64)
         {
-            if let Some(SettingValue::Float(cur)) = self.values.get_mut("hv_volts")
-                && *cur == 0.0_f64
-                && volts > 0.0_f64
-            {
-                *cur = volts;
-            }
-            if let Some(SettingValue::Bool(enabled)) = self.values.get_mut("hv_enabled")
-                && !*enabled
-                && volts > 1.0_f64
-            {
-                *enabled = true;
-            }
+            self.seed_initial_hv(volts);
         }
     }
 }
@@ -305,6 +369,9 @@ fn render_bool_setting_row(
         ui.label("");
         toggled
     } else {
+        if toggled {
+            out.edited = true;
+        }
         Button::new("Set")
             .id_salt(("det_setting_set", device_name, desc.id))
             .variant(Variant::SECONDARY)
@@ -346,12 +413,16 @@ fn render_cal_poly_setting_row(
             if let Some(coeff) = coeffs.get_mut(coeff_idx) {
                 ui.horizontal(|ui| {
                     ui.label(format!("a{power}:"));
-                    luracs_egui_kit::widgets::NumberField::new(coeff)
+                    if luracs_egui_kit::widgets::NumberField::new(coeff)
                         .id_salt(("det_setting_cal_poly", device_name, desc.id, power))
                         .speed(0.01_f64)
                         .decimals(6)
                         .width(120.0_f32 * em_scale)
-                        .show(ui);
+                        .show(ui)
+                        .changed()
+                    {
+                        out.edited = true;
+                    }
                 });
             }
         }
@@ -389,6 +460,9 @@ fn render_choice_setting_row(
         ui.label("");
         select_resp.changed()
     } else {
+        if select_resp.changed() {
+            out.edited = true;
+        }
         Button::new("Set")
             .id_salt(("det_setting_set", device_name, desc.id))
             .variant(Variant::SECONDARY)
@@ -613,7 +687,10 @@ fn render_float_setting_row(
     if !unit.is_empty() {
         field = field.suffix(format!(" {unit}"));
     }
-    let (_nf_resp, submitted) = field.show_with_submit(ui);
+    let (nf_resp, submitted) = field.show_with_submit(ui);
+    if nf_resp.changed() {
+        out.edited = true;
+    }
     let clicked = Button::new("Set")
         .id_salt(("det_setting_set", device_name, desc.id))
         .variant(Variant::SECONDARY)
@@ -651,7 +728,10 @@ fn render_int_setting_row(
     if !unit.is_empty() {
         field = field.suffix(format!(" {unit}"));
     }
-    let (_nf_resp, submitted) = field.show_with_submit(ui);
+    let (nf_resp, submitted) = field.show_with_submit(ui);
+    if nf_resp.changed() {
+        out.edited = true;
+    }
     let clicked = Button::new("Set")
         .id_salt(("det_setting_set", device_name, desc.id))
         .variant(Variant::SECONDARY)
@@ -711,6 +791,8 @@ fn render_setting_row(
 
     if let Some(sent_val) = out.pending_write {
         push_set_setting(device_name, desc, sent_val, draft, gui_actions);
+    } else if out.edited {
+        draft.mark_dirty(desc.id);
     }
     if let Some(note) = out.note {
         draft.local_note = Some(note);
@@ -799,12 +881,14 @@ fn sync_hardware_state(
     }
 
     let hw_feedback_versioned = run_manager.device_setting_feedback_versioned(&dev.name);
-    if let Some((fb_ver, failed_id, res)) = &hw_feedback_versioned
+    if let Some((fb_ver, setting_id, res)) = &hw_feedback_versioned
         && *fb_ver > draft.last_handled_feedback_version
     {
         draft.last_handled_feedback_version = *fb_ver;
         if res.is_err() {
-            draft.clear_pending_write(failed_id);
+            draft.clear_pending_write(setting_id);
+        } else {
+            draft.confirm_pending_write(setting_id);
         }
     }
     let hw_feedback = hw_feedback_versioned.map(|(_, id, res)| (id, res));
@@ -1452,5 +1536,88 @@ mod tests {
                     } if name == "Raysid_09CF" && id == "ticks_scale"
                 )
         ));
+    }
+
+    #[test]
+    fn confirm_pending_write_prevents_ttl_revert_after_ok_feedback() {
+        let dev = make_raysid_clicks_test_device();
+        let mut draft = DeviceSettingsDraft::default();
+        let mut init_hw = HashMap::new();
+        init_hw.insert("ticks_enabled".to_owned(), SettingValue::Bool(true));
+        draft.sync_with(&dev, Some((1_u64, &init_hw)), None);
+
+        // User unchecks `ticks_enabled` and hardware acknowledges `Ok(())`.
+        draft
+            .values
+            .insert("ticks_enabled".to_owned(), SettingValue::Bool(false));
+        draft.record_pending_write("ticks_enabled", SettingValue::Bool(false));
+        draft.confirm_pending_write("ticks_enabled");
+
+        // Even if the post-write snapshot never arrives and TTL expires, value stays `false`.
+        if let Some(pending) = draft.pending_writes.get_mut("ticks_enabled") {
+            pending.sent_at = Instant::now()
+                .checked_sub(PENDING_WRITE_TTL.saturating_add(Duration::from_secs(1_u64)))
+                .unwrap_or_else(Instant::now);
+        }
+        draft.sync_with(&dev, Some((1_u64, &init_hw)), None);
+        assert_eq!(
+            draft.values.get("ticks_enabled"),
+            Some(&SettingValue::Bool(false)),
+            "hardware-confirmed write must not revert graphically when TTL expires"
+        );
+    }
+
+    #[test]
+    fn reconnect_version_reset_resyncs_from_hardware_instead_of_dropping_snapshots() {
+        let dev = make_raysid_clicks_test_device();
+        let mut draft = DeviceSettingsDraft::default();
+        let mut first_hw = HashMap::new();
+        first_hw.insert("ticks_enabled".to_owned(), SettingValue::Bool(true));
+        draft.sync_with(&dev, Some((5_u64, &first_hw)), None);
+        assert_eq!(draft.last_synced_version, 5_u64);
+
+        // Device disconnected and reconnected while dialog was closed; new session starts at v1.
+        let mut reconnected_hw = HashMap::new();
+        reconnected_hw.insert("ticks_enabled".to_owned(), SettingValue::Bool(false));
+        draft.sync_with(&dev, Some((1_u64, &reconnected_hw)), None);
+
+        assert_eq!(draft.last_synced_version, 1_u64);
+        assert_eq!(
+            draft.values.get("ticks_enabled"),
+            Some(&SettingValue::Bool(false)),
+            "reconnected device snapshot with lower version must not be dropped"
+        );
+    }
+
+    #[test]
+    fn dirty_non_live_edit_is_preserved_across_background_snapshots_until_refreshed() {
+        let dev = make_raysid_clicks_test_device();
+        let mut draft = DeviceSettingsDraft::default();
+        let mut init_hw = HashMap::new();
+        init_hw.insert("ticks_enabled".to_owned(), SettingValue::Bool(true));
+        draft.sync_with(&dev, Some((1_u64, &init_hw)), None);
+
+        // User edits a field without clicking Set yet.
+        draft
+            .values
+            .insert("ticks_enabled".to_owned(), SettingValue::Bool(false));
+        draft.mark_dirty("ticks_enabled");
+
+        // A background hardware snapshot arrives (v2) with old `true` — must not clobber edit.
+        draft.sync_with(&dev, Some((2_u64, &init_hw)), None);
+        assert_eq!(
+            draft.values.get("ticks_enabled"),
+            Some(&SettingValue::Bool(false)),
+            "unsubmitted user edit must survive background hardware snapshots"
+        );
+
+        // Reopening dialog / clicking Refresh clears dirty flag and adopts hardware value.
+        draft.request_refresh();
+        draft.sync_with(&dev, Some((3_u64, &init_hw)), None);
+        assert_eq!(
+            draft.values.get("ticks_enabled"),
+            Some(&SettingValue::Bool(true)),
+            "explicit refresh must reload authoritative hardware value"
+        );
     }
 }
