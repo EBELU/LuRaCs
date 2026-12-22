@@ -43,8 +43,6 @@ pub enum RibbonAction {
     DeleteUserPreset(String),
     /// Opens or closes the Connections Hub overlay.
     ToggleConnectionsHub,
-    /// Starts or stops acquisition across all connected detectors.
-    ToggleAcquisition,
     /// Focuses the Map panel when GPS is connected, or opens the Serial GPS connection tab.
     GpsStatusClicked,
 }
@@ -655,9 +653,8 @@ pub fn render_menu_bar(ui: &mut egui::Ui, menu_state: &MenuBarViewState) -> Vec<
 }
 
 /// Renders Row 2: the slim Craft Options & Instrument Telemetry Bar:
-/// - Left: live instrument telemetry & acquisition cluster (clickable connected detector
-///   status pill, live `CPS` / `μSv/h` readout, `GPS` status pill, and `Start`/`Stop`
-///   acquisition `IconButton`).
+/// - Left: live instrument telemetry cluster (clickable connected detector status pill,
+///   live `CPS` / `μSv/h` readout, and `GPS` status pill).
 /// - Right: trailing `Search` `IconButton` + `Workspace Switcher` dropdown
 ///   (or `SI Mode` warning badge + `Exit SI Mode…` button when locked).
 pub fn render_options_bar(
@@ -722,37 +719,6 @@ pub fn render_options_bar(
             .clicked()
         {
             actions.push(RibbonAction::GpsStatusClicked);
-        }
-
-        // Start / Stop acquisition toggle (disabled when no detector is actively Connected)
-        vertical_divider(ui, ctrl_h - 6.0);
-        let can_toggle_acq = has_active_device || telemetry.acquiring;
-        let acq_label = if telemetry.acquiring { "Stop" } else { "Start" };
-        let acq_icon = if telemetry.acquiring {
-            IconId::Stop
-        } else {
-            IconId::Play
-        };
-        let acq_tooltip = if telemetry.acquiring {
-            "Stop acquisition on all connected detectors"
-        } else if has_active_device {
-            "Start acquisition on all connected detectors"
-        } else if badge_tone == Some(Tone::Bad) {
-            "Detector connection lost — reconnect to start acquisition"
-        } else {
-            "Connect a detector to start acquisition"
-        };
-        if IconButton::new(acq_icon)
-            .label(acq_label)
-            .accent(has_active_device && !telemetry.acquiring)
-            .danger(telemetry.acquiring)
-            .enabled(can_toggle_acq)
-            .size(ctrl_h)
-            .tooltip(acq_tooltip)
-            .show(ui)
-            .clicked()
-        {
-            actions.push(RibbonAction::ToggleAcquisition);
         }
 
         // --- Right cluster (PhotoCraft right_end): Search + Workspace Switcher ---
@@ -1165,7 +1131,6 @@ mod tests {
             "Options",
             "Help",
             "0 dev",
-            "Start",
             "Search commands & panels (Ctrl+K)",
             "Choose a Workspace",
         ] {
@@ -1175,14 +1140,14 @@ mod tests {
                 "800x600@24pt control '{label}' ({rect:?}) must remain inside viewport"
             );
         }
-        let start_rect = harness.get_by_label("Start").rect();
+        let gps_rect = harness.get_by_label("GPS").rect();
         let search_rect = harness
             .get_by_label("Search commands & panels (Ctrl+K)")
             .rect();
         let ws_rect = harness.get_by_label("Choose a Workspace").rect();
         assert!(
-            start_rect.max.x <= search_rect.min.x + 1.0,
-            "Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+            gps_rect.max.x <= search_rect.min.x + 1.0,
+            "GPS ({gps_rect:?}) must not overlap Search ({search_rect:?})"
         );
         assert!(
             search_rect.max.x <= ws_rect.min.x + 1.0,
@@ -1290,7 +1255,6 @@ mod tests {
         for label in [
             "1 dev",
             "GPS",
-            "Start",
             "Search commands & panels (Ctrl+K)",
             "Choose a Workspace",
         ] {
@@ -1300,14 +1264,14 @@ mod tests {
                 "800x600@24pt live telemetry control '{label}' ({rect:?}) must remain inside viewport"
             );
         }
-        let start_rect = harness.get_by_label("Start").rect();
+        let gps_rect = harness.get_by_label("GPS").rect();
         let search_rect = harness
             .get_by_label("Search commands & panels (Ctrl+K)")
             .rect();
         let ws_rect = harness.get_by_label("Choose a Workspace").rect();
         assert!(
-            start_rect.max.x <= search_rect.min.x + 1.0,
-            "Start ({start_rect:?}) must not overlap Search ({search_rect:?}) with live telemetry"
+            gps_rect.max.x <= search_rect.min.x + 1.0,
+            "GPS ({gps_rect:?}) must not overlap Search ({search_rect:?}) with live telemetry"
         );
         assert!(
             search_rect.max.x <= ws_rect.min.x + 1.0,
@@ -1383,12 +1347,6 @@ mod tests {
         assert!(harness.query_by_label("Analysis").is_none());
         assert!(harness.query_by_label("Survey").is_none());
         assert!(harness.query_by_label("SI Mode").is_some());
-
-        // Start button must be disabled when no detectors are connected.
-        assert!(
-            harness.get_by_label("Start").accesskit_node().is_disabled(),
-            "Start must be disabled when connected_devices is empty"
-        );
 
         harness.get_by_label("Exit SI Mode…").click();
         harness.run();
@@ -1504,16 +1462,6 @@ mod tests {
                     .actions
                     .contains(&RibbonAction::ToggleConnectionsHub),
                 "clicking device StatusPill must emit ToggleConnectionsHub"
-            );
-
-            harness.get_by_label("Start").click();
-            harness.run();
-            assert!(
-                harness
-                    .state()
-                    .actions
-                    .contains(&RibbonAction::ToggleAcquisition),
-                "clicking Start must emit ToggleAcquisition"
             );
 
             // All 8 top-level menus are directly visible in Row 1 (no "LuRaCs" hamburger).
@@ -1888,8 +1836,8 @@ mod tests {
 
         harness.run();
         assert!(
-            harness.get_by_label("Start").accesskit_node().is_disabled(),
-            "Start button must be disabled when the only detector is ConnectionLost"
+            harness.query_by_label("Start").is_none(),
+            "Start/Stop acquisition button must not be shown in the top ribbon"
         );
         assert!(
             harness.query_by_label("1.0 CPS · 0.00 μSv/h").is_none(),

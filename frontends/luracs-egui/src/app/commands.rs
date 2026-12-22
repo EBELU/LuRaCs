@@ -890,25 +890,6 @@ impl Gui {
                     self.open_connections_hub(ctx, core, tab);
                 }
             }
-            RibbonAction::ToggleAcquisition => {
-                let active: Vec<String> = core
-                    .run_manager()
-                    .list_devices()
-                    .into_iter()
-                    .filter(|name| {
-                        core.run_manager().device_state(name) == Some(DeviceState::Connected)
-                    })
-                    .collect();
-                if !self.acquiring_devices.is_empty() {
-                    self.acquiring_devices.clear();
-                    self.pending_commands.push(AppCommand::StopAcquisitionAll);
-                } else if !active.is_empty() {
-                    self.acquiring_devices.extend(active);
-                    self.pending_commands.push(AppCommand::StartAcquisitionAll);
-                } else {
-                    self.acquiring_devices.clear();
-                }
-            }
             RibbonAction::GpsStatusClicked => {
                 if core.run_manager().has_gps() || self.map_screen.gps_connected() {
                     self.focus_or_open_panel(PanelId::Map);
