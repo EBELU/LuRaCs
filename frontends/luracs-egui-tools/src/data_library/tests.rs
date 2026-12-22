@@ -1,9 +1,10 @@
 use super::*;
 use luracs_core::logging::LogBuffer;
-use luracs_core::settings::{PathOverrides, Paths, Settings};
+use luracs_core::settings::{PathOverrides, Paths, Settings, SharedSettingsExt as _};
 use luracs_core::theme::{ColorScheme, ThemeManager};
 use luracs_core::{AppCore, FileIndex, Instrument, RoiManager, RunManager};
 use luracs_domain::{GenericInstrument, Spectrum, SpectrumData, UniqueInstrument};
+use luracs_egui_kit::GuiAction;
 use luracs_io::{N42Writer, WriteOptions};
 use std::path::Path;
 use std::sync::Arc;
