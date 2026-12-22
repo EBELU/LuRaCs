@@ -1,12 +1,13 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use luracs_clients::{DeviceCommand, PollConfig};
+use luracs_clients::{DeviceCommand, DeviceState, PollConfig};
 use luracs_core::settings::{PathOverrides, Paths, Settings};
-use luracs_core::{BleDeviceKind, NetworkDeviceKind, UsbDeviceKind};
+use luracs_core::{BleDeviceKind, NetworkDeviceKind, RunManagerEvent, UsbDeviceKind};
 
+use super::shortcuts::poll_global_shortcut_command_id;
 use super::*;
-use crate::gui::workbench::RibbonAction;
-use crate::gui::{ConfirmAction, ConfirmModal};
+use crate::gui::workbench::{ConnectionTab, RibbonAction};
+use crate::gui::{ConfirmAction, ConfirmModal, GuiAction};
 
 struct ShortcutTestState {
     app: EguiApp,
