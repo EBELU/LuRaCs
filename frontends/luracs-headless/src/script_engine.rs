@@ -763,43 +763,19 @@ impl ScriptEngine {
             return;
         }
 
-        let candidate = Path::new(raw_path);
-        let resolved = if candidate.is_file() {
-            candidate.to_path_buf()
-        } else {
-            let appdata_path = core.settings.read_settings().paths.appdata.join(candidate);
-            if appdata_path.is_file() {
-                appdata_path
-            } else {
-                tracing::warn!(path = %raw_path, "Script file not found");
-                out.line(format!("exec: file not found: {raw_path}"));
-                return;
-            }
-        };
-
-        let content = match std::fs::read_to_string(&resolved) {
-            Ok(content) => content,
-            Err(err) => {
-                tracing::warn!(path = %resolved.display(), error = %err, "Failed to read script file");
-                out.line(format!(
-                    "exec: failed to read {}: {err}",
-                    resolved.display()
-                ));
-                return;
-            }
+        let Some((resolved, content)) = Self::load_exec_script(raw_path, core, out) else {
+            return;
         };
 
         tracing::info!(path = %resolved.display(), depth, "Executing script file");
 
         out.line(format!("Executing {}…", resolved.display()));
+        let next_depth = depth.saturating_add(1);
         for (idx, line) in content.lines().enumerate() {
-            let step = self.eval_with_depth(line, core, depth.saturating_add(1));
+            let step = self.eval_with_depth(line, core, next_depth);
+            let line_no = idx.saturating_add(1);
             for step_line in step.lines {
-                out.line(format!(
-                    "  [{}:{}] {step_line}",
-                    resolved.display(),
-                    idx.saturating_add(1)
-                ));
+                out.line(format!("  [{}:{line_no}] {step_line}", resolved.display()));
             }
             out.commands.extend(step.commands);
             out.clear_requested |= step.clear_requested;
@@ -814,6 +790,38 @@ impl ScriptEngine {
     #[must_use]
     pub const fn headless() -> Self {
         Self::with_context(ScriptContext::Headless)
+    }
+
+    fn load_exec_script(
+        raw_path: &str,
+        core: &AppCore,
+        out: &mut ScriptOutput,
+    ) -> Option<(std::path::PathBuf, String)> {
+        let candidate = Path::new(raw_path);
+        let resolved = if candidate.is_file() {
+            candidate.to_path_buf()
+        } else {
+            let appdata_path = core.settings.read_settings().paths.appdata.join(candidate);
+            if appdata_path.is_file() {
+                appdata_path
+            } else {
+                tracing::warn!(path = %raw_path, "Script file not found");
+                out.line(format!("exec: file not found: {raw_path}"));
+                return None;
+            }
+        };
+
+        match std::fs::read_to_string(&resolved) {
+            Ok(content) => Some((resolved, content)),
+            Err(err) => {
+                tracing::warn!(path = %resolved.display(), error = %err, "Failed to read script file");
+                out.line(format!(
+                    "exec: failed to read {}: {err}",
+                    resolved.display()
+                ));
+                None
+            }
+        }
     }
 
     /// Creates a [`ScriptEngine`] defaulting to [`ScriptContext::Headless`].
