@@ -87,8 +87,8 @@ fn build_roundtrip_instrument() -> UniqueInstrument {
 
 fn build_roundtrip_fit() -> Fit {
     Fit {
-        b: 4.0_f64,
         b_err: 2.0_f64,
+        bkg_counts: 4.0_f64,
         bkg_est_channels: 2,
         continuum: luracs_numerics::ContinuumShape::Stepped {
             center: 13.0_f64,
@@ -96,8 +96,8 @@ fn build_roundtrip_fit() -> Fit {
             sigma: 1.0_f64,
             step: 5.0_f64,
         },
-        g: 30.0_f64,
         g_err: 5.0_f64,
+        gross_counts: 30.0_f64,
         lower: 11.0_f64,
         n: 26.0_f64,
         n_err: 5.4_f64,

@@ -895,7 +895,7 @@ fn build_plot_series(
 
         if !points.is_empty() {
             let fg = spectrum.color_foreground;
-            let color = RGB8::new(fg.r, fg.g, fg.b);
+            let color = RGB8::new(fg.red, fg.green, fg.blue);
             series.push((spec_name, points, data.total_counts, color));
         }
     }

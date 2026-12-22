@@ -11,20 +11,16 @@ const COLOR_FIELDS: &[&str] = &["r", "g", "b", "a"];
 /// Plain RGBA8 color independent of any UI toolkit.
 ///
 /// Channels are stored as unmultiplied 8-bit sRGB components (`0..=255`).
-#[expect(
-    clippy::min_ident_chars,
-    reason = "Standard RGBA channel names (a, b, g, r) are part of the public Color API"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Color {
     /// Alpha (opacity) channel (`0` = transparent, `255` = opaque).
-    pub a: u8,
+    pub alpha: u8,
     /// Blue channel (`0..=255`).
-    pub b: u8,
+    pub blue: u8,
     /// Green channel (`0..=255`).
-    pub g: u8,
+    pub green: u8,
     /// Red channel (`0..=255`).
-    pub r: u8,
+    pub red: u8,
 }
 
 /// Stroke specification (width and color) independent of any UI toolkit.
@@ -65,32 +61,24 @@ impl Color {
 
     /// Returns the alpha channel (`0..=255`).
     #[must_use]
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "Standard RGBA channel accessor name in public Color API"
-    )]
-    pub const fn a(self) -> u8 {
-        self.a
+    pub const fn alpha(self) -> u8 {
+        self.alpha
     }
 
     /// Returns the blue channel (`0..=255`).
     #[must_use]
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "Standard RGBA channel accessor name in public Color API"
-    )]
-    pub const fn b(self) -> u8 {
-        self.b
+    pub const fn blue(self) -> u8 {
+        self.blue
     }
 
-    /// Constructs an opaque color (`a = 255`) from RGB channels.
+    /// Constructs an opaque color (`alpha = 255`) from RGB channels.
     #[must_use]
     pub const fn from_rgb(red: u8, green: u8, blue: u8) -> Self {
         Self {
-            a: 255,
-            b: blue,
-            g: green,
-            r: red,
+            alpha: 255,
+            blue,
+            green,
+            red,
         }
     }
 
@@ -98,37 +86,29 @@ impl Color {
     #[must_use]
     pub const fn from_rgba_unmultiplied(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
         Self {
-            a: alpha,
-            b: blue,
-            g: green,
-            r: red,
+            alpha,
+            blue,
+            green,
+            red,
         }
     }
 
     /// Returns the green channel (`0..=255`).
     #[must_use]
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "Standard RGBA channel accessor name in public Color API"
-    )]
-    pub const fn g(self) -> u8 {
-        self.g
+    pub const fn green(self) -> u8 {
+        self.green
     }
 
     /// Returns the red channel (`0..=255`).
     #[must_use]
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "Standard RGBA channel accessor name in public Color API"
-    )]
-    pub const fn r(self) -> u8 {
-        self.r
+    pub const fn red(self) -> u8 {
+        self.red
     }
 
     /// Returns the channels as `[r, g, b, a]`.
     #[must_use]
     pub const fn to_array(self) -> [u8; 4] {
-        [self.r, self.g, self.b, self.a]
+        [self.red, self.green, self.blue, self.alpha]
     }
 }
 
@@ -156,10 +136,10 @@ impl Serialize for Color {
         Ser: Serializer,
     {
         let mut state = serializer.serialize_struct("Color", 4)?;
-        state.serialize_field("r", &self.r)?;
-        state.serialize_field("g", &self.g)?;
-        state.serialize_field("b", &self.b)?;
-        state.serialize_field("a", &self.a)?;
+        state.serialize_field("r", &self.red)?;
+        state.serialize_field("g", &self.green)?;
+        state.serialize_field("b", &self.blue)?;
+        state.serialize_field("a", &self.alpha)?;
         state.end()
     }
 }
@@ -296,7 +276,10 @@ mod tests {
     #[test]
     fn color_constructors_and_accessors_preserve_channels() {
         let rgb = Color::from_rgb(10, 20, 30);
-        assert_eq!((rgb.r(), rgb.g(), rgb.b(), rgb.a()), (10, 20, 30, 255));
+        assert_eq!(
+            (rgb.red(), rgb.green(), rgb.blue(), rgb.alpha()),
+            (10, 20, 30, 255)
+        );
         assert_eq!(rgb.to_array(), [10, 20, 30, 255]);
 
         let rgba = Color::from_rgba_unmultiplied(1, 2, 3, 128);

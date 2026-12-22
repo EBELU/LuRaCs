@@ -1678,7 +1678,7 @@ mod tests {
             assert!((r_bat.roi_counts - r_seq.roi_counts).abs() < 1e-12_f64);
             let f_seq = r_seq.fit.as_ref().expect("sequential ROI should be fitted");
             let f_bat = r_bat.fit.as_ref().expect("batch ROI should be fitted");
-            assert!((f_bat.a() - f_seq.a()).abs() < 1e-10_f64);
+            assert!((f_bat.amplitude() - f_seq.amplitude()).abs() < 1e-10_f64);
             assert!((f_bat.mu() - f_seq.mu()).abs() < 1e-10_f64);
             assert!((f_bat.sigma() - f_seq.sigma()).abs() < 1e-10_f64);
             assert!((f_bat.peak_area - f_seq.peak_area).abs() < 1e-10_f64);

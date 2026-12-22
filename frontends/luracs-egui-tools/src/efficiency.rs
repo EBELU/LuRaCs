@@ -944,7 +944,7 @@ impl EfficiencyWindow {
                 );
             });
 
-        let pad_sm = f32_to_i8_clamped(
+        let pad_sm = crate::f32_to_i8_clamped(
             luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
                 .size
                 .pad_sm,
@@ -1842,7 +1842,7 @@ impl SourceUiDraft {
 /// Computes intrinsic peak efficiency and its 1-sigma uncertainty.
 ///
 /// Uses `int_eff = (cps * measurement_duration_s) / (solid_angle * yield_frac * decays_during_measurement)`,
-/// where `cps` is net peak counts per live second (`CountField::N` with `cps = true`),
+/// where `cps` is net peak counts per live second (`CountField::Net` with `cps = true`),
 /// so `cps * measurement_duration_s` accounts for dead time when `real_time != live_time`.
 fn compute_point_efficiency(
     source: &EfficiencySource,
@@ -1961,18 +1961,6 @@ fn compute_solid_angle(
     (omega, omega * rel_unc)
 }
 
-fn f32_to_i8_clamped(val: f32) -> i8 {
-    let clamped = val.round().clamp(0.0_f32, 127.0_f32);
-    let mut out = 0_i8;
-    for bit in (0_u8..7_u8).rev() {
-        let candidate = out | (1_i8 << bit);
-        if f32::from(candidate) <= clamped {
-            out = candidate;
-        }
-    }
-    out
-}
-
 fn f64_to_i64_saturating(val: f64) -> i64 {
     if val.is_nan() {
         return 0_i64;
@@ -2076,7 +2064,7 @@ fn peak_row_from_roi(spec_name: &str, roi: &Roi) -> PeakRow {
         .filter(|val| val.is_finite());
 
     let net_cps = roi
-        .get_count_data(CountField::N, true)
+        .get_count_data(CountField::Net, true)
         .filter(|val| val.is_finite() && *val > 0.0_f64)
         .or_else(|| {
             roi.get_count_data(CountField::PeakArea, true)
@@ -2172,8 +2160,8 @@ mod tests {
             continuum: luracs_core::ContinuumShape::None,
             quality: luracs_core::FitQuality::default(),
             bkg_est_channels: 3,
-            g: counts,
-            b: 0.0,
+            gross_counts: counts,
+            bkg_counts: 0.0,
             n: counts,
             peak_area: counts,
             g_err: counts.sqrt(),

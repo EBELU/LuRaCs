@@ -509,12 +509,12 @@ fn build_roi_list_row<'row>(
             cps,
         );
         let n_str = format_val_err(
-            roi.get_count_data(CountField::N, cps),
+            roi.get_count_data(CountField::Net, cps),
             roi.get_count_data(CountField::NErr, cps),
             cps,
         );
         let b_str = format_val_err(
-            roi.get_count_data(CountField::B, cps),
+            roi.get_count_data(CountField::Background, cps),
             roi.get_count_data(CountField::BErr, cps),
             cps,
         );
@@ -669,12 +669,12 @@ fn format_roi_info_text(tag: &str, spectrum_manager: &SpectrumManager) -> String
                         .map_or_else(|| MISSING_VALUE.into(), |val| format!("{val:.5}")),
                 ),
                 format!("Bounds: [{:.5}, {:.5}]", fit.lower, fit.upper),
-                format!("A = {:.5} ± {:.5}", fit.a(), fit.a_err()),
+                format!("A = {:.5} ± {:.5}", fit.amplitude(), fit.a_err()),
                 format!("mu = {:.5} ± {:.5}", fit.mu(), fit.mu_err()),
                 format!("sigma = {:.5} ± {:.5}", fit.sigma(), fit.sigma_err()),
                 format!("FWHM = {:.5} ± {:.5}", fit.fwhm(), fit.fwhm_err()),
-                format!("G = {:.5}", fit.g),
-                format!("B = {:.5}", fit.b),
+                format!("G = {:.5}", fit.gross_counts),
+                format!("B = {:.5}", fit.bkg_counts),
                 format!("N = {:.5}", fit.n),
                 format!("Peak Counts = {:.5}", fit.peak_area),
             ]);
@@ -709,7 +709,7 @@ fn photofraction_pct(roi: &luracs_domain::Roi, total_counts: f64) -> Option<f64>
         return None;
     }
     let roi_counts = roi
-        .get_count_data(CountField::N, false)
+        .get_count_data(CountField::Net, false)
         .filter(|val| val.is_finite() && *val > 0.0_f64)
         .unwrap_or(roi.roi_counts);
     (roi_counts.is_finite() && roi_counts > 0.0_f64)
@@ -897,13 +897,13 @@ fn sort_roi_rows(rows: &mut [RoiRowEntry<'_>], sort: &ColumnSort, cps: bool) {
                     SortDir::Asc,
                 ),
                 key if *key == COL_N_COUNTS => cmp_opt_f64(
-                    scale(ra, ra.get_count_data(CountField::N, false)),
-                    scale(rb, rb.get_count_data(CountField::N, false)),
+                    scale(ra, ra.get_count_data(CountField::Net, false)),
+                    scale(rb, rb.get_count_data(CountField::Net, false)),
                     SortDir::Asc,
                 ),
                 key if *key == COL_B_COUNTS => cmp_opt_f64(
-                    scale(ra, ra.get_count_data(CountField::B, false)),
-                    scale(rb, rb.get_count_data(CountField::B, false)),
+                    scale(ra, ra.get_count_data(CountField::Background, false)),
+                    scale(rb, rb.get_count_data(CountField::Background, false)),
                     SortDir::Asc,
                 ),
                 key if *key == COL_PHOTOFRACTION => cmp_opt_f64(

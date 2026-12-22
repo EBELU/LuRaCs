@@ -722,7 +722,7 @@ fn write_roi_fit_section(peak: &mut El, roi: &Roi) {
     append_text(
         &mut fit_el,
         "Amplitude",
-        XmlValue::floats([fit.a(), fit.a_err()]),
+        XmlValue::floats([fit.amplitude(), fit.a_err()]),
     );
     append_text(
         &mut fit_el,
@@ -737,14 +737,14 @@ fn write_roi_fit_section(peak: &mut El, roi: &Roi) {
     append_text(
         &mut fit_el,
         "BkgCounts",
-        XmlValue::floats([fit.b, fit.b_err]),
+        XmlValue::floats([fit.bkg_counts, fit.b_err]),
     );
     // NOTE: Preserves legacy LuRaCs schema quirk where `GrossCounts`
     // records `b_err` instead of `g_err`.
     append_text(
         &mut fit_el,
         "GrossCounts",
-        XmlValue::floats([fit.g, fit.b_err]),
+        XmlValue::floats([fit.gross_counts, fit.b_err]),
     );
 
     peak.push(fit_el);

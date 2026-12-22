@@ -627,7 +627,7 @@ pub fn classic_light() -> ThemeDef {
 /// Converts a [`Color`] into a [`craft_theme::Rgba`].
 #[must_use]
 pub const fn color_to_rgba(color: Color) -> Rgba {
-    Rgba([color.r, color.g, color.b, color.a])
+    Rgba([color.red, color.green, color.blue, color.alpha])
 }
 
 /// Returns the default [`craft_theme::Appearance`] for a [`craft_theme::ThemeDef`].

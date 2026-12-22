@@ -516,7 +516,7 @@ impl Default for SizeTokens {
 
 impl ToEguiColor for Color {
     fn to_egui(self) -> Color32 {
-        Color32::from_rgba_unmultiplied(self.r, self.g, self.b, self.a)
+        Color32::from_rgba_unmultiplied(self.red, self.green, self.blue, self.alpha)
     }
 }
 
@@ -708,8 +708,8 @@ pub fn apply_appearance(
 pub fn apply_plot_colors(colors: &ResolvedPlotColors, plot: &mut rsplot::Plot1D) {
     // NOTE: Opaque theme grid colors are softened to ~11% alpha of the axis color
     // so grid lines remain visually subordinate to spectrum traces.
-    let grid = if colors.grid.a == 255 {
-        Color32::from_rgba_unmultiplied(colors.axis.r, colors.axis.g, colors.axis.b, 28)
+    let grid = if colors.grid.alpha == 255 {
+        Color32::from_rgba_unmultiplied(colors.axis.red, colors.axis.green, colors.axis.blue, 28)
     } else {
         colors.grid.to_egui()
     };
@@ -1555,10 +1555,10 @@ mod tests {
 
         let translucent = Color::from_rgba_unmultiplied(120, 180, 240, 128);
         let rt = translucent.to_egui().to_domain();
-        assert_eq!(rt.a, 128);
-        assert!(rt.r.abs_diff(translucent.r) <= 1);
-        assert!(rt.g.abs_diff(translucent.g) <= 1);
-        assert!(rt.b.abs_diff(translucent.b) <= 1);
+        assert_eq!(rt.alpha, 128);
+        assert!(rt.red.abs_diff(translucent.red) <= 1);
+        assert!(rt.green.abs_diff(translucent.green) <= 1);
+        assert!(rt.blue.abs_diff(translucent.blue) <= 1);
 
         let stroke = Stroke::new(1.5, Color::RED).to_egui();
         assert_eq!(stroke.width, 1.5);

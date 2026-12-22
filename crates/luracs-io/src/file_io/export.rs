@@ -397,7 +397,7 @@ fn roi_fit_cells(fit: Option<&luracs_numerics::Fit>) -> [Cell; 12] {
                 decimals: 4,
             },
             Cell::Rounded {
-                value: fit_res.a(),
+                value: fit_res.amplitude(),
                 decimals: 0,
             },
             Cell::Rounded {
@@ -409,7 +409,7 @@ fn roi_fit_cells(fit: Option<&luracs_numerics::Fit>) -> [Cell; 12] {
                 decimals: 0,
             },
             Cell::Rounded {
-                value: fit_res.g,
+                value: fit_res.gross_counts,
                 decimals: 0,
             },
             Cell::Rounded {
@@ -417,7 +417,7 @@ fn roi_fit_cells(fit: Option<&luracs_numerics::Fit>) -> [Cell; 12] {
                 decimals: 0,
             },
             Cell::Rounded {
-                value: fit_res.b,
+                value: fit_res.bkg_counts,
                 decimals: 0,
             },
             Cell::Rounded {
@@ -620,8 +620,8 @@ mod tests {
             continuum: luracs_numerics::ContinuumShape::None,
             quality: luracs_numerics::FitQuality::default(),
             bkg_est_channels: 1,
-            g: 6.0_f64,
-            b: 1.0_f64,
+            gross_counts: 6.0_f64,
+            bkg_counts: 1.0_f64,
             n: 5.0_f64,
             peak_area: 5.0_f64,
             g_err: 2.4_f64,

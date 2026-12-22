@@ -745,7 +745,7 @@ impl DataLibraryWindow {
                 });
             });
 
-        let pad_sm = f32_to_i8_clamped(
+        let pad_sm = crate::f32_to_i8_clamped(
             luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
                 .size
                 .pad_sm,
@@ -839,18 +839,6 @@ impl Default for DataLibraryWindow {
     fn default() -> Self {
         Self::new()
     }
-}
-
-fn f32_to_i8_clamped(val: f32) -> i8 {
-    let clamped = val.round().clamp(0.0_f32, 127.0_f32);
-    let mut out = 0_i8;
-    for bit in (0_u8..7_u8).rev() {
-        let candidate = out | (1_i8 << bit);
-        if f32::from(candidate) <= clamped {
-            out = candidate;
-        }
-    }
-    out
 }
 
 pub(super) fn f64_to_f32(val: f64) -> f32 {

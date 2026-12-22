@@ -185,14 +185,14 @@ fn build_roi_fit_rows(
         roi_rows.push((
             "Net Counts",
             format_opt_val_err(
-                roi.get_count_data(CountField::N, false),
+                roi.get_count_data(CountField::Net, false),
                 roi.get_count_data(CountField::NErr, false),
             ),
         ));
         roi_rows.push((
             "Background Counts",
             format_opt_val_err(
-                roi.get_count_data(CountField::B, false),
+                roi.get_count_data(CountField::Background, false),
                 roi.get_count_data(CountField::BErr, false),
             ),
         ));
@@ -281,14 +281,14 @@ fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
         lines.push(format!(
             "Net Counts: {}",
             format_opt_val_err(
-                roi.get_count_data(CountField::N, false),
+                roi.get_count_data(CountField::Net, false),
                 roi.get_count_data(CountField::NErr, false),
             )
         ));
         lines.push(format!(
             "Background Counts: {}",
             format_opt_val_err(
-                roi.get_count_data(CountField::B, false),
+                roi.get_count_data(CountField::Background, false),
                 roi.get_count_data(CountField::BErr, false),
             )
         ));
@@ -1064,7 +1064,7 @@ fn roi_photofraction_pct(roi: &Roi, spec: Option<&luracs_domain::Spectrum>) -> O
         return None;
     }
     let roi_counts = roi
-        .get_count_data(CountField::N, false)
+        .get_count_data(CountField::Net, false)
         .filter(|val| val.is_finite() && *val > 0.0_f64)
         .unwrap_or(roi.roi_counts);
     (roi_counts.is_finite() && roi_counts > 0.0_f64)

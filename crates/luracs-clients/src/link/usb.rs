@@ -65,12 +65,16 @@ trait UsbBackend: Send + Sync {
 
 /// Owned USB file descriptor + optional drop guard returned by a platform USB FD opener.
 #[cfg(unix)]
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "fd must drop before close_guard releases the underlying platform handle"
+)]
 pub struct UsbFdHandle {
-    /// Dropped *after* `nusb::Device` and `nusb::Interface` are released, so
-    /// the platform host can safely close its underlying connection handle.
-    pub close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
     /// Duplicated `OwnedFd` passed into `nusb::Device::from_fd`.
     pub fd: OwnedFd,
+    /// Dropped *after* `fd`, `nusb::Device`, and `nusb::Interface` are released, so
+    /// the platform host can safely close its underlying connection handle.
+    pub close_guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 /// Callback invoked on platforms that supply USB devices via an externally opened file descriptor.

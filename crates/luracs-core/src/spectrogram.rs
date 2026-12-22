@@ -1007,7 +1007,7 @@ impl Default for SpectrogramConfig {
 }
 
 fn f64_to_i64_clamped(val: f64) -> i64 {
-    if !val.is_finite() {
+    if val.is_nan() {
         return 0;
     }
     let rounded = val.round();

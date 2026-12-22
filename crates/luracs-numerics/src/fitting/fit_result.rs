@@ -63,29 +63,23 @@ pub enum ContinuumShape {
 /// Fitted peak parameters, continuum model, fit quality, and net-count accounting for an ROI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fit {
-    /// Continuum background counts summed over `[lower, upper]`.
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "standard gamma-spectroscopy background count symbol (B)"
-    )]
-    pub b: f64,
-    /// 1σ propagated uncertainty on [`Self::b`].
+    /// 1σ propagated uncertainty on [`Self::bkg_counts`].
     pub b_err: f64,
+    /// Continuum background counts summed over `[lower, upper]`.
+    #[serde(rename = "b")]
+    pub bkg_counts: f64,
     /// Number of flank channels per side used to seed or lock the continuum.
     pub bkg_est_channels: i32,
     /// Fitted continuum background model for the enclosing ROI.
     pub continuum: ContinuumShape,
-    /// Gross raw counts summed over `[lower, upper]`.
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "standard gamma-spectroscopy gross count symbol (G)"
-    )]
-    pub g: f64,
-    /// 1σ statistical uncertainty on [`Self::g`].
+    /// 1σ statistical uncertainty on [`Self::gross_counts`].
     pub g_err: f64,
+    /// Gross raw counts summed over `[lower, upper]`.
+    #[serde(rename = "g")]
+    pub gross_counts: f64,
     /// Lower bound of this individual peak's integration window.
     pub lower: f64,
-    /// Net peak counts (`g - b`) summed over `[lower, upper]`.
+    /// Net peak counts (`gross_counts - bkg_counts`) summed over `[lower, upper]`.
     pub n: f64,
     /// 1σ combined statistical and background uncertainty on [`Self::n`].
     pub n_err: f64,
@@ -410,22 +404,7 @@ impl ContinuumShape {
 }
 
 impl Fit {
-    /// Returns the peak amplitude (`Gaussian`/`Voigt`/`CrystalBall`) or net area (`SkewedGaussian`/`Hypermet`).
-    #[must_use]
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "public gamma-spectroscopy peak amplitude/area accessor"
-    )]
-    pub const fn a(&self) -> f64 {
-        match self.peak {
-            PeakShape::Gaussian { amplitude, .. }
-            | PeakShape::Voigt { amplitude, .. }
-            | PeakShape::CrystalBall { amplitude, .. } => amplitude,
-            PeakShape::SkewedGaussian { area, .. } | PeakShape::Hypermet { area, .. } => area,
-        }
-    }
-
-    /// Returns the 1σ uncertainty on [`Self::a`].
+    /// Returns the 1σ uncertainty on [`Self::amplitude`].
     #[must_use]
     pub const fn a_err(&self) -> f64 {
         match self.peak {
@@ -435,6 +414,17 @@ impl Fit {
             PeakShape::SkewedGaussian { area_err, .. } | PeakShape::Hypermet { area_err, .. } => {
                 area_err
             }
+        }
+    }
+
+    /// Returns the peak amplitude (`Gaussian`/`Voigt`/`CrystalBall`) or net area (`SkewedGaussian`/`Hypermet`).
+    #[must_use]
+    pub const fn amplitude(&self) -> f64 {
+        match self.peak {
+            PeakShape::Gaussian { amplitude, .. }
+            | PeakShape::Voigt { amplitude, .. }
+            | PeakShape::CrystalBall { amplitude, .. } => amplitude,
+            PeakShape::SkewedGaussian { area, .. } | PeakShape::Hypermet { area, .. } => area,
         }
     }
 
@@ -1172,8 +1162,8 @@ mod tests {
                 ..FitQuality::default()
             },
             bkg_est_channels: 3,
-            g: 500.0_f64,
-            b: 100.0_f64,
+            gross_counts: 500.0_f64,
+            bkg_counts: 100.0_f64,
             n: 400.0_f64,
             peak_area: 400.0_f64,
             g_err: 22.0_f64,
@@ -1230,7 +1220,7 @@ mod tests {
     fn fit_accessors_raw_roundtrip_and_serde() {
         let fit = sample_gaussian_fit();
 
-        assert!((fit.a() - 100.0_f64).abs() < 1e-12_f64);
+        assert!((fit.amplitude() - 100.0_f64).abs() < 1e-12_f64);
         assert!((fit.mu() - 661.7_f64).abs() < 1e-12_f64);
         assert!((fit.sigma() - 2.0_f64).abs() < 1e-12_f64);
         assert!(2.0_f64.mul_add(-FWHM_PER_SIGMA, fit.fwhm()).abs() < 1e-12_f64);
@@ -1361,7 +1351,7 @@ mod tests {
 
         let mut skewed_fit = fit;
         skewed_fit.peak = skewed;
-        assert!((skewed_fit.a() - 500.0_f64).abs() < 1e-12_f64);
+        assert!((skewed_fit.amplitude() - 500.0_f64).abs() < 1e-12_f64);
         assert!((skewed_fit.a_err() - 20.0_f64).abs() < 1e-12_f64);
         assert!((skewed_fit.mu_err() - 0.15_f64).abs() < 1e-12_f64);
         assert!((skewed_fit.sigma_err() - 0.05_f64).abs() < 1e-12_f64);

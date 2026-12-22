@@ -865,7 +865,7 @@ pub async fn export_rois_csv(
                 let area_err = fit.map(|f| f.peak_area_err);
                 let net = fit.map(|f| f.n);
                 let net_err = fit.map(|f| f.n_err);
-                let bkg = fit.map(|f| f.b);
+                let bkg = fit.map(|f| f.bkg_counts);
                 let bkg_err = fit.map(|f| f.b_err);
                 let nuclide = roi
                     .emission

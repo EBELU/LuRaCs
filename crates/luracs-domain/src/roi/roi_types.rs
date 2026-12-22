@@ -11,38 +11,34 @@ use serde::{Deserialize, Serialize};
 /// Count-like variants ([`CountField::is_count`]) are divided by `live_time`
 /// when `cps == true`; axis-coordinate and goodness-of-fit variants are returned
 /// unscaled.
-#[expect(
-    clippy::min_ident_chars,
-    reason = "Standard gamma-spectroscopy domain symbols (A, G, B, N) in public CountField enum"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CountField {
-    /// Fitted peak amplitude (`A`).
-    A,
     /// One-sigma uncertainty on the fitted peak amplitude (`A_err`).
     AErr,
-    /// Estimated continuum background counts under the peak (`B`).
-    B,
+    /// Fitted peak amplitude (`A`).
+    Amplitude,
     /// One-sigma uncertainty on background counts (`B_err`).
     BErr,
+    /// Estimated continuum background counts under the peak (`B`).
+    Background,
     /// Fitted full width at half maximum (`fwhm`) in `x_axis` units.
     Fwhm,
     /// One-sigma uncertainty on `fwhm` (`fwhm_err`).
     FwhmErr,
-    /// Gross counts in the fitted peak region (`G`).
-    G,
     /// One-sigma uncertainty on gross counts (`G_err`).
     GErr,
+    /// Gross counts in the fitted peak region (`G`).
+    Gross,
     /// Lower bound of the fitted ROI window in `x_axis` units.
     Lower,
     /// Fitted peak centroid (`mu`) in the spectrum's `x_axis` units (channels or `keV`).
     Mu,
     /// One-sigma uncertainty on the fitted peak centroid (`mu_err`).
     MuErr,
-    /// Net counts above background (`N = G - B`).
-    N,
     /// One-sigma uncertainty on net counts (`N_err`).
     NErr,
+    /// Net counts above background (`N = G - B`).
+    Net,
     /// Goodness-of-fit p-value derived from chi-squared and degrees of freedom.
     PValue,
     /// Fitted analytical peak area.
@@ -150,13 +146,13 @@ impl CountField {
         matches!(
             self,
             Self::RoiCounts
-                | Self::A
+                | Self::Amplitude
                 | Self::AErr
-                | Self::G
+                | Self::Gross
                 | Self::GErr
-                | Self::B
+                | Self::Background
                 | Self::BErr
-                | Self::N
+                | Self::Net
                 | Self::NErr
                 | Self::PeakArea
                 | Self::PeakAreaErr
@@ -170,13 +166,13 @@ impl FromStr for CountField {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Ok(match text {
             "roi_counts" => Self::RoiCounts,
-            "A" => Self::A,
+            "A" => Self::Amplitude,
             "A_err" => Self::AErr,
-            "G" => Self::G,
+            "G" => Self::Gross,
             "G_err" => Self::GErr,
-            "B" => Self::B,
+            "B" => Self::Background,
             "B_err" => Self::BErr,
-            "N" => Self::N,
+            "N" => Self::Net,
             "N_err" => Self::NErr,
             "peak_area" => Self::PeakArea,
             "peak_area_err" => Self::PeakAreaErr,
@@ -213,13 +209,13 @@ impl Roi {
         let raw = match field {
             CountField::RoiCounts => self.roi_counts,
 
-            CountField::A => fit?.a(),
+            CountField::Amplitude => fit?.amplitude(),
             CountField::AErr => fit?.a_err(),
-            CountField::G => fit?.g,
+            CountField::Gross => fit?.gross_counts,
             CountField::GErr => fit?.g_err,
-            CountField::B => fit?.b,
+            CountField::Background => fit?.bkg_counts,
             CountField::BErr => fit?.b_err,
-            CountField::N => fit?.n,
+            CountField::Net => fit?.n,
             CountField::NErr => fit?.n_err,
             CountField::PeakArea => fit?.peak_area,
             CountField::PeakAreaErr => fit?.peak_area_err,
@@ -256,13 +252,13 @@ mod tests {
     fn count_field_from_str_and_get_count_data() {
         let all_fields = [
             ("roi_counts", CountField::RoiCounts, true),
-            ("A", CountField::A, true),
+            ("A", CountField::Amplitude, true),
             ("A_err", CountField::AErr, true),
-            ("G", CountField::G, true),
+            ("G", CountField::Gross, true),
             ("G_err", CountField::GErr, true),
-            ("B", CountField::B, true),
+            ("B", CountField::Background, true),
             ("B_err", CountField::BErr, true),
-            ("N", CountField::N, true),
+            ("N", CountField::Net, true),
             ("N_err", CountField::NErr, true),
             ("peak_area", CountField::PeakArea, true),
             ("peak_area_err", CountField::PeakAreaErr, true),
@@ -308,8 +304,8 @@ mod tests {
                 ..FitQuality::default()
             },
             bkg_est_channels: 3,
-            g: 200.0_f64,
-            b: 40.0_f64,
+            gross_counts: 200.0_f64,
+            bkg_counts: 40.0_f64,
             n: 160.0_f64,
             peak_area: 160.0_f64,
             g_err: 14.0_f64,
@@ -354,7 +350,7 @@ mod tests {
 
         // No fit -> fit fields return None
         roi.fit = None;
-        assert!(roi.get_count_data(CountField::A, false).is_none());
+        assert!(roi.get_count_data(CountField::Amplitude, false).is_none());
         assert_eq!(
             roi.get_count_data(CountField::RoiCounts, false),
             Some(200.0_f64)

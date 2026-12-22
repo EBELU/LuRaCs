@@ -219,9 +219,9 @@ fn f32_to_u8_clamped(val: f32) -> u8 {
     reason = "HSV color math uses standard single-letter channel and sector variables (r, g, b, h, i, f, p, q, t)"
 )]
 pub fn shift_hue(color: Color, degrees: f32) -> Color {
-    let r = f32::from(color.r) / 255.0;
-    let g = f32::from(color.g) / 255.0;
-    let b = f32::from(color.b) / 255.0;
+    let r = f32::from(color.red) / 255.0;
+    let g = f32::from(color.green) / 255.0;
+    let b = f32::from(color.blue) / 255.0;
 
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
@@ -263,7 +263,7 @@ pub fn shift_hue(color: Color, degrees: f32) -> Color {
         f32_to_u8_clamped(nr * 255.0),
         f32_to_u8_clamped(ng * 255.0),
         f32_to_u8_clamped(nb * 255.0),
-        color.a,
+        color.alpha,
     )
 }
 

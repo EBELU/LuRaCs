@@ -219,8 +219,11 @@ fn count_to_f64(count: usize) -> f64 {
 }
 
 fn round_non_neg_usize(val: f64) -> usize {
-    if !val.is_finite() || val < 0.5_f64 {
+    if val.is_nan() || val < 0.5_f64 {
         return 0_usize;
+    }
+    if val.is_infinite() {
+        return usize::MAX;
     }
     let rounded = val.round();
     let bits = rounded.to_bits();

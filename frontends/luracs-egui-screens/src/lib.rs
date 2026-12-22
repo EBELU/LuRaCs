@@ -10,17 +10,25 @@ pub use measure::MeasureScreen;
 pub use plot::*;
 pub use spectrogram::*;
 
-/// Converts a non-negative `f32` pixel spacing to a clamped `i8` for [`eframe::egui::Margin`].
+/// Converts an `f32` pixel spacing to a clamped `i8` (`-128..=127`) for [`eframe::egui::Margin`].
 pub(crate) fn f32_to_i8_clamped(val: f32) -> i8 {
-    let clamped = val.round().clamp(0.0_f32, 127.0_f32);
+    if val.is_nan() {
+        return 0_i8;
+    }
+    let clamped = val.round().clamp(-128.0_f32, 127.0_f32);
+    if clamped <= -128.0_f32 {
+        return i8::MIN;
+    }
+    let negative = clamped < 0.0_f32;
+    let mag = clamped.abs();
     let mut out = 0_i8;
     for bit in (0_u8..7_u8).rev() {
         let candidate = out | (1_i8 << bit);
-        if f32::from(candidate) <= clamped {
+        if f32::from(candidate) <= mag {
             out = candidate;
         }
     }
-    out
+    if negative { out.saturating_neg() } else { out }
 }
 
 /// Converts a non-negative `f32` radius or byte value to a clamped `u8`.

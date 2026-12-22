@@ -1445,12 +1445,12 @@ fn evaluate_fitted_peaks(input: &EvaluateFittedPeaksInput<'_>) -> Vec<Fit> {
         quality.derived_mode_err = derived_mode_err;
 
         results.push(Fit {
-            b: b_total,
             b_err: b_var.max(0.0_f64).sqrt(),
+            bkg_counts: b_total,
             bkg_est_channels: i32::try_from(input.bkg_est_channels).unwrap_or(i32::MAX),
             continuum: continuum.clone(),
-            g: g_total,
             g_err,
+            gross_counts: g_total,
             lower,
             n: n_net,
             n_err: n_uncert,
@@ -2519,7 +2519,7 @@ fn sum_jacobian_columns(jac_buf: &[f64], n_rows: usize, n_cols: usize, grad: &mu
 }
 
 fn usize_to_f64(val: usize) -> f64 {
-    u32::try_from(val).map_or(f64::MAX, f64::from)
+    f64::from(u32::try_from(val).unwrap_or(u32::MAX))
 }
 
 fn validate_report(
@@ -2641,7 +2641,9 @@ mod tests {
                 ))
                 .unwrap();
                 let fit = out.fits.first().unwrap();
-                prop_assert!(fit.mu().is_finite() && fit.sigma().is_finite() && fit.a().is_finite());
+                prop_assert!(
+                    fit.mu().is_finite() && fit.sigma().is_finite() && fit.amplitude().is_finite()
+                );
                 prop_assert!((fit.mu() - mu).abs() < 0.25_f64, "mu={}, got {}", mu, fit.mu());
                 prop_assert!(
                     (fit.sigma() - sigma).abs() < 0.25_f64,
@@ -2864,7 +2866,11 @@ mod tests {
 
         let fit = out.fits.first().unwrap();
         assert!((fit.mu() - 30.0_f64).abs() < 0.6_f64, "mu={}", fit.mu());
-        assert!((fit.a() - 300.0_f64).abs() < 45.0_f64, "a={}", fit.a());
+        assert!(
+            (fit.amplitude() - 300.0_f64).abs() < 45.0_f64,
+            "a={}",
+            fit.amplitude()
+        );
         assert!(
             (fit.sigma() - 3.0_f64).abs() < 0.6_f64,
             "sigma={}",
@@ -3000,7 +3006,7 @@ mod tests {
         assert!((fit.mu() - 661.7_f64).abs() < 0.05_f64);
         assert!((fit.sigma() - 1.8_f64).abs() < 0.05_f64);
         assert!(
-            (fit.a() - true_area).abs() < 0.03_f64 * true_area,
+            (fit.amplitude() - true_area).abs() < 0.03_f64 * true_area,
             "got peak={:?}, continuum={:?}",
             fit.peak,
             fit.continuum
@@ -3141,7 +3147,7 @@ mod tests {
         .expect("CPS-scaled Poisson-weighted fit should succeed");
         let fit_cps = out_cps.fits.first().unwrap();
         assert!((fit_cps.mu() - 25.0_f64).abs() < 0.1_f64);
-        assert!((fit_cps.a() - 0.50_f64).abs() < 0.02_f64);
+        assert!((fit_cps.amplitude() - 0.50_f64).abs() < 0.02_f64);
         assert!((fit_cps.sigma() - 2.5_f64).abs() < 0.1_f64);
     }
 
@@ -3613,7 +3619,7 @@ mod tests {
         assert!((mu0_fit - mu1).abs() < 6.0_f64, "mu0={mu0_fit}");
         assert!((mu1_fit - mu2).abs() < 6.0_f64, "mu1={mu1_fit}");
         for fit in &out.fits {
-            assert!(fit.a() > 20.0_f64 && fit.a().is_finite());
+            assert!(fit.amplitude() > 20.0_f64 && fit.amplitude().is_finite());
             assert!(
                 (fit.sigma() - sigma).abs() < 8.0_f64,
                 "sigma={}",
@@ -3642,7 +3648,7 @@ mod tests {
         let x_lo_bound = x_vals.get(lo_idx).copied().unwrap();
         let x_hi_bound = x_vals.get(hi_idx).copied().unwrap();
         for fit in &out_noisy.fits {
-            assert!(fit.a() > 10.0_f64 && fit.a().is_finite());
+            assert!(fit.amplitude() > 10.0_f64 && fit.amplitude().is_finite());
             assert!(fit.mu() >= x_lo_bound && fit.mu() <= x_hi_bound);
             assert!(fit.sigma() > 12.0_f64 && fit.sigma() < 45.0_f64);
             assert!(fit.peak_area_err.is_finite() && fit.peak_area_err > 0.0_f64);

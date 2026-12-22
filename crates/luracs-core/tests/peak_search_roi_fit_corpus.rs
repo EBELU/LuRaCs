@@ -132,9 +132,9 @@ mod tests {
             );
             let fit = roi.fit.as_ref().expect("checked above");
             assert!(
-                fit.a().is_finite() && fit.a() > 0.0_f64,
+                fit.amplitude().is_finite() && fit.amplitude() > 0.0_f64,
                 "{file} ({mode_label}): non-positive amplitude {} on {tag}",
-                fit.a()
+                fit.amplitude()
             );
             assert!(
                 fit.mu().is_finite() && fit.sigma().is_finite() && fit.sigma() > 0.0_f64,
