@@ -56,8 +56,11 @@ const GATT_CHAR_PROP_NOTIFY: u8 = 0x10;
 const GATT_PRIMARY_SVC_UUID16: u16 = 0x2800;
 const GATT_SECONDARY_SVC_UUID16: u16 = 0x2801;
 
-const L2CAP_RETRY_ATTEMPTS: usize = 4;
-const L2CAP_RETRY_DELAY: Duration = Duration::from_millis(150);
+const L2CAP_RETRY_ATTEMPTS: usize = 6;
+const L2CAP_RETRY_DELAY: Duration = Duration::from_millis(200);
+
+const MICROCHIP_UART_RX_UUID: u128 = 0x4953_5343_1e4d_4bd9_ba61_23c6_4724_9616;
+const MICROCHIP_UART_TX_UUID: u128 = 0x4953_5343_8841_43f4_a8d4_ecbe_3472_9bb3;
 
 static DIRECT_ATT_ADDRESSES: OnceLock<StdMutex<HashSet<[u8; 6]>>> = OnceLock::new();
 
@@ -111,7 +114,15 @@ const fn is_incoming_att_request(opcode: u8) -> bool {
 const fn is_transient_connect_errno(raw_os_error: Option<i32>) -> bool {
     matches!(
         raw_os_error,
-        Some(libc::EBUSY | libc::EALREADY | libc::ECONNABORTED | libc::EAGAIN)
+        Some(
+            libc::EBUSY
+                | libc::EALREADY
+                | libc::ECONNABORTED
+                | libc::EAGAIN
+                | libc::ETIMEDOUT
+                | libc::ECONNRESET
+                | libc::EHOSTDOWN
+        )
     )
 }
 
@@ -127,6 +138,15 @@ fn parse_att_uuid(raw: &[u8]) -> Option<Uuid> {
         }
         _ => None,
     }
+}
+
+/// Returns `true` if the target GATT UUID pair belongs to a peripheral family (such as
+/// `Microchip` `RN487x`/`BM7x` Transparent `UART`) known to trigger `BlueZ` `bluetoothd`
+/// `ATT` channel teardowns on connect.
+#[must_use]
+pub(super) const fn requires_direct_att_for_uuids(write_uuid: Uuid, notify_uuid: Uuid) -> bool {
+    write_uuid.as_u128() == MICROCHIP_UART_TX_UUID
+        && notify_uuid.as_u128() == MICROCHIP_UART_RX_UUID
 }
 
 /// Returns `true` if `address` previously required the direct Linux `L2CAP` `ATT` fallback.
@@ -979,6 +999,29 @@ mod tests {
         assert!(!prefers_direct_att(addr));
         mark_prefers_direct_att(addr);
         assert!(prefers_direct_att("40:84:32:aa:bb:EF"));
+    }
+
+    #[test]
+    fn transient_errno_includes_kernel_le_conn_timeout_and_rn487x_uuids_bypass_bluetoothd() {
+        // Linux kernel `HCI_LE_CONN_TIMEOUT` is 2s (`ETIMEDOUT`), which must be retried.
+        assert!(is_transient_connect_errno(Some(libc::ETIMEDOUT)));
+        assert!(is_transient_connect_errno(Some(libc::ECONNRESET)));
+        assert!(is_transient_connect_errno(Some(libc::EHOSTDOWN)));
+        assert!(is_transient_connect_errno(Some(libc::EBUSY)));
+        assert!(!is_transient_connect_errno(Some(libc::EACCES)));
+        assert!(!is_transient_connect_errno(Some(libc::EINVAL)));
+
+        // Microchip ISSC / RN487x Transparent UART characteristics bypass bluetoothd immediately.
+        assert!(requires_direct_att_for_uuids(
+            RAYSID_TX_UUID,
+            RAYSID_RX_UUID
+        ));
+        let radiacode_write = uuid!("e63215e5-7003-49d8-96b0-b024798fb901");
+        let radiacode_notify = uuid!("e63215e6-7003-49d8-96b0-b024798fb901");
+        assert!(!requires_direct_att_for_uuids(
+            radiacode_write,
+            radiacode_notify
+        ));
     }
 
     #[tokio::test]

@@ -767,15 +767,20 @@ impl BtleplugBackend {
             tracing::debug!(target = %target_name, error = %e, "BLE stop_scan returned error");
         }
         #[cfg(target_os = "linux")]
+        let direct_for_uuids =
+            super::ble_linux_att::requires_direct_att_for_uuids(write_uuid, notify_uuid);
+
+        #[cfg(target_os = "linux")]
         if matches!(scan_result, Err(LinkError::NotFound(_)))
             && !cancel.is_some_and(CancelToken::is_cancelled)
-            && let Some(addr) =
-                target_address.filter(|a| super::ble_linux_att::prefers_direct_att(a))
+            && let Some(addr) = target_address.filter(|a| {
+                !a.is_empty() && (direct_for_uuids || super::ble_linux_att::prefers_direct_att(a))
+            })
         {
             tracing::debug!(
                 target = %target_name,
                 address = %addr,
-                "Connecting directly via Linux L2CAP ATT channel after scan miss (cached preference)"
+                "Connecting directly via Linux L2CAP ATT channel after scan miss"
             );
             return super::ble_linux_att::connect_l2cap_att(
                 addr,
@@ -797,11 +802,13 @@ impl BtleplugBackend {
             );
 
         #[cfg(target_os = "linux")]
-        if !resolved_addr.is_empty() && super::ble_linux_att::prefers_direct_att(&resolved_addr) {
-            tracing::debug!(
+        if !resolved_addr.is_empty()
+            && (direct_for_uuids || super::ble_linux_att::prefers_direct_att(&resolved_addr))
+        {
+            tracing::info!(
                 target = %target_name,
                 address = %resolved_addr,
-                "Connecting directly via Linux L2CAP ATT channel (cached preference)"
+                "Connecting directly via Linux L2CAP ATT channel"
             );
             return super::ble_linux_att::connect_l2cap_att(
                 &resolved_addr,
