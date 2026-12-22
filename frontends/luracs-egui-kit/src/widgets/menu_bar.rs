@@ -54,6 +54,8 @@ pub struct MenuBarViewState {
     pub show_roi_labels: bool,
     /// Whether spectrum plots draw a shaded per-channel Poisson uncertainty band.
     pub show_uncertainty_band: bool,
+    /// Whether the Inspector dock panel is currently open.
+    pub show_inspector: bool,
     /// Recently connected Bluetooth detector names for `Retry Last Connection`.
     pub recent_connections: Vec<String>,
     /// Whether locked SI Mode is active.
@@ -261,6 +263,10 @@ fn build_view_menu(state: &MenuBarViewState) -> Menu {
                         .collect()
                 },
             ),
+            Node::Separator,
+            command_item("view.inspector.toggle", Some("Show Inspector"), state)
+                .check(state.show_inspector)
+                .into(),
         ],
     )
     .role(MenuRole::View)
@@ -410,6 +416,7 @@ fn build_tracked_menu_bar(state: &MenuBarViewState) -> Tracked<MenuBar> {
             "view.spectrum.cursor_emissions" => Some(state.show_cursor_emissions),
             "view.spectrum.roi_labels" => Some(state.show_roi_labels),
             "view.spectrum.uncertainty_band" => Some(state.show_uncertainty_band),
+            "view.inspector.toggle" => Some(state.show_inspector),
             "options.si_mode.toggle" => Some(state.si_mode),
             "view.spectrum.combined" => Some(!state.tabbed_spectrum_view),
             "view.spectrum.tabbed" => Some(state.tabbed_spectrum_view),

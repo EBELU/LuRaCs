@@ -147,6 +147,18 @@ fn dispatch_command_id(
                 gui.set_spectrum_tabbed(core, false);
             }
         }
+        "view.inspector.toggle" => {
+            if let Some((gui, _, _)) = target {
+                if gui.workbench.is_panel_open(PanelId::Inspector) {
+                    if !gui.workbench.is_locked() {
+                        gui.workbench.remove_tab(PanelId::Inspector);
+                        gui.workbench.save_if_dirty();
+                    }
+                } else {
+                    gui.focus_or_open_panel(PanelId::Inspector);
+                }
+            }
+        }
         // Detector
         "detector.acquisition.start" => {
             if let Some((gui, _, core)) = target {

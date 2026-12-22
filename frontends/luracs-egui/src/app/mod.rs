@@ -1459,6 +1459,7 @@ impl Gui {
                 show_cursor_emissions: s.temp.spectrum_view_emission_lines_to_cursor,
                 show_roi_labels: s.temp.spectrum_view_show_roi_labels,
                 show_uncertainty_band: s.temp.spectrum_view_show_uncertainty_band,
+                show_inspector: self.workbench.is_panel_open(PanelId::Inspector),
                 recent_connections: s.connections.recent.iter().cloned().collect(),
                 si_mode: self.si_mode,
                 tabbed_spectrum_view: s.plotting.tabbed_spectrum_view,

@@ -211,6 +211,16 @@ const COMMANDS: &[CommandSpec] = &[
         needs_detector: false,
         available_in_si_mode: false,
     },
+    CommandSpec {
+        id: "view.inspector.toggle",
+        label: "Show Inspector",
+        category: CommandCategory::View,
+        shortcut: None,
+        destructive: false,
+        needs_spectrum: false,
+        needs_detector: false,
+        available_in_si_mode: false,
+    },
     // Detector
     CommandSpec {
         id: "detector.acquisition.start",
@@ -978,7 +988,7 @@ mod tests {
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::View).count(),
-            11
+            12
         );
         assert_eq!(
             CommandRegistry::by_category(CommandCategory::Detector).count(),
@@ -1012,7 +1022,7 @@ mod tests {
             CommandRegistry::by_category(CommandCategory::Help).count(),
             3
         );
-        assert_eq!(CommandRegistry::all().len(), 71);
+        assert_eq!(CommandRegistry::all().len(), 72);
 
         for cat in CommandCategory::ALL {
             assert!(!cat.label().is_empty());
