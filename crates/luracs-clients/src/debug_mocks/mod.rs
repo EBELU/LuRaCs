@@ -207,10 +207,14 @@ pub fn connect_debug_mock(kind: DebugMockKind) -> ConnectedDriver {
 
 fn connect_detective_x_mock(use_http: bool) -> ConnectedDriver {
     let (client, name, link_name) = if use_http {
+        let transport = MockHttpTransport::new("127.0.0.1");
+        let mut spectrum = vec![1.0_f64; 0x4000];
+        if let Some(slot) = spectrum.get_mut(3_308) {
+            *slot = 500.0_f64;
+        }
+        transport.set_spectrum(spectrum, "PT10S", "PT10.2S");
         (
-            DetectiveX::Http(DetectiveXHttp::from_transport(Box::new(
-                MockHttpTransport::new("127.0.0.1"),
-            ))),
+            DetectiveX::Http(DetectiveXHttp::from_transport(Box::new(transport))),
             "Detective-X HTTP (Debug)",
             "DEBUG:Detective-X-HTTP",
         )

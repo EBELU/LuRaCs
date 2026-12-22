@@ -68,4 +68,9 @@ async fn every_debug_mock_connects_reads_and_applies_settings() {
         .unwrap();
     let dd_vals = dd.driver.read_settings().await.unwrap();
     assert_eq!(dd_vals.get("lld"), Some(&SettingValue::Int(55)));
+
+    let dx_http = connect_debug_mock(DebugMockKind::DetectiveXHttp);
+    dx_http.driver.on_reconnect().await.unwrap();
+    let dx_spec = dx_http.driver.read_spectrum().await.unwrap();
+    assert_eq!(dx_spec.y_axis.len(), dx_http.driver.info().channels);
 }
