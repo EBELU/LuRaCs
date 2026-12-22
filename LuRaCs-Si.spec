@@ -19,7 +19,7 @@ else:
     
 
 ROOT = Path(os.getcwd()).resolve()
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # Cross-platform path
 main_script = os.path.join('luracs', 'main.py')
