@@ -141,7 +141,7 @@ async fn open_usb_pid(
     Ok(driver)
 }
 
-pub(crate) fn map_detective_x_error_to_link(err: detective_x::Error) -> LinkError {
+pub(crate) fn map_detective_x_error_to_link(err: detective_x::DetectiveXError) -> LinkError {
     match map_detective_x_error(err) {
         DeviceError::Link(link_err) => link_err,
         other => LinkError::Disconnected(other.to_string()),

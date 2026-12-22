@@ -350,8 +350,8 @@ impl DetectiveXDriver {
         match res {
             Ok(v) => Ok(Some(v)),
             Err(
-                detective_x::Error::CommandRejected { .. }
-                | detective_x::Error::UnsupportedFeature { .. },
+                detective_x::DetectiveXError::CommandRejected { .. }
+                | detective_x::DetectiveXError::UnsupportedFeature { .. },
             ) => Ok(None),
             Err(err) => Err(map_detective_x_error(err)),
         }
@@ -814,10 +814,10 @@ impl DeviceDriver for DetectiveXDriver {
                 }
                 match http.fetch_calibration().await {
                     Ok(_) => {}
-                    Err(detective_x::Error::Http {
+                    Err(detective_x::DetectiveXError::Http {
                         status: Some(404), ..
                     })
-                    | Err(detective_x::Error::Protocol(_)) => {
+                    | Err(detective_x::DetectiveXError::Protocol(_)) => {
                         tracing::warn!(
                             device = %self.device_name,
                             "Detective-X calibration unavailable; continuing without cached calibration"
@@ -941,8 +941,8 @@ impl DeviceDriver for DetectiveXDriver {
                     (f64::from(hprds.crm), dr, dt)
                 }
                 Err(
-                    detective_x::Error::CommandRejected { .. }
-                    | detective_x::Error::UnsupportedFeature { .. },
+                    detective_x::DetectiveXError::CommandRejected { .. }
+                    | detective_x::DetectiveXError::UnsupportedFeature { .. },
                 ) => {
                     let spec = usb
                         .acquisition()

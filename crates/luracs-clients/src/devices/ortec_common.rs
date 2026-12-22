@@ -476,39 +476,41 @@ pub fn map_digidart_error(err: digidart::DigiDartError) -> DeviceError {
     }
 }
 
-/// Maps a [`detective_x::Error`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
+/// Maps a [`detective_x::DetectiveXError`] into a [`DeviceError`] preserving [`DeviceRunner`](crate::runner::DeviceRunner)
 /// retry, disconnect, protocol, and hardware semantics.
 #[must_use]
-pub fn map_detective_x_error(err: detective_x::Error) -> DeviceError {
+pub fn map_detective_x_error(err: detective_x::DetectiveXError) -> DeviceError {
     match err {
-        detective_x::Error::Timeout(d) => DeviceError::Link(LinkError::Timeout(d)),
-        detective_x::Error::Io(io_err) => map_io_error(&io_err),
-        detective_x::Error::Usb(msg) => map_transport_message(msg),
-        detective_x::Error::Http {
+        detective_x::DetectiveXError::Timeout(d) => DeviceError::Link(LinkError::Timeout(d)),
+        detective_x::DetectiveXError::Io(io_err) => map_io_error(&io_err),
+        detective_x::DetectiveXError::Usb(msg) => map_transport_message(msg),
+        detective_x::DetectiveXError::Http {
             status,
             message,
             retryable: true,
         } => DeviceError::Link(LinkError::Transient(format_http_error(status, &message))),
-        detective_x::Error::Http {
+        detective_x::DetectiveXError::Http {
             status,
             message,
             retryable: false,
         } => DeviceError::Hardware(format_http_error(status, &message)),
-        detective_x::Error::DeviceNotFound(msg) => DeviceError::Link(LinkError::NotFound(msg)),
-        detective_x::Error::Protocol(msg) => DeviceError::Protocol(msg),
-        detective_x::Error::InvalidParameter { name, reason } => {
+        detective_x::DetectiveXError::DeviceNotFound(msg) => {
+            DeviceError::Link(LinkError::NotFound(msg))
+        }
+        detective_x::DetectiveXError::Protocol(msg) => DeviceError::Protocol(msg),
+        detective_x::DetectiveXError::InvalidParameter { name, reason } => {
             DeviceError::Protocol(format!("invalid parameter `{name}`: {reason}"))
         }
-        detective_x::Error::DeviceBusy => {
+        detective_x::DetectiveXError::DeviceBusy => {
             DeviceError::Hardware("Detective-X is busy acquiring".to_owned())
         }
-        detective_x::Error::AlreadyAcquiring => {
+        detective_x::DetectiveXError::AlreadyAcquiring => {
             DeviceError::Hardware("Detective-X acquisition is already running".to_owned())
         }
-        detective_x::Error::UnsupportedFeature { feature, .. } => {
+        detective_x::DetectiveXError::UnsupportedFeature { feature, .. } => {
             DeviceError::NotSupported(feature)
         }
-        detective_x::Error::CommandRejected {
+        detective_x::DetectiveXError::CommandRejected {
             macro_code,
             micro_code,
         } => DeviceError::Hardware(format!(
@@ -874,22 +876,24 @@ mod tests {
     #[test]
     fn map_detective_x_error_preserves_runner_classifications() {
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Timeout(Duration::from_secs(5))),
+            map_detective_x_error(detective_x::DetectiveXError::Timeout(Duration::from_secs(5))),
             DeviceError::Link(LinkError::Timeout(d)) if d == Duration::from_secs(5)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Io(io::Error::new(
+            map_detective_x_error(detective_x::DetectiveXError::Io(io::Error::new(
                 io::ErrorKind::ConnectionReset,
                 "reset"
             ))),
             DeviceError::Link(LinkError::Disconnected(_))
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Usb("USB device disconnected".into())),
+            map_detective_x_error(detective_x::DetectiveXError::Usb(
+                "USB device disconnected".into()
+            )),
             DeviceError::Link(LinkError::Disconnected(_))
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Http {
+            map_detective_x_error(detective_x::DetectiveXError::Http {
                 status: Some(503),
                 message: "unavailable".into(),
                 retryable: true,
@@ -897,7 +901,7 @@ mod tests {
             DeviceError::Link(LinkError::Transient(_))
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Http {
+            map_detective_x_error(detective_x::DetectiveXError::Http {
                 status: None,
                 message: "connection refused".into(),
                 retryable: true,
@@ -905,7 +909,7 @@ mod tests {
             DeviceError::Link(LinkError::Transient(_))
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Http {
+            map_detective_x_error(detective_x::DetectiveXError::Http {
                 status: Some(400),
                 message: "bad request".into(),
                 retryable: false,
@@ -913,34 +917,36 @@ mod tests {
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::DeviceNotFound("DX-1".into())),
+            map_detective_x_error(detective_x::DetectiveXError::DeviceNotFound("DX-1".into())),
             DeviceError::Link(LinkError::NotFound(_))
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::Protocol("bad json".into())),
+            map_detective_x_error(detective_x::DetectiveXError::Protocol("bad json".into())),
             DeviceError::Protocol(_)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::invalid_parameter("gain", "bad")),
+            map_detective_x_error(detective_x::DetectiveXError::invalid_parameter(
+                "gain", "bad"
+            )),
             DeviceError::Protocol(_)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::DeviceBusy),
+            map_detective_x_error(detective_x::DetectiveXError::DeviceBusy),
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::AlreadyAcquiring),
+            map_detective_x_error(detective_x::DetectiveXError::AlreadyAcquiring),
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::CommandRejected {
+            map_detective_x_error(detective_x::DetectiveXError::CommandRejected {
                 macro_code: 129,
                 micro_code: 1
             }),
             DeviceError::Hardware(_)
         ));
         assert!(matches!(
-            map_detective_x_error(detective_x::Error::UnsupportedFeature {
+            map_detective_x_error(detective_x::DetectiveXError::UnsupportedFeature {
                 model: "Detective",
                 feature: "List Mode"
             }),
