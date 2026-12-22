@@ -19,7 +19,7 @@ use craft_ui_contract::runtime::egui::style::EguiStyle;
 use craft_ui_contract::runtime::env::RootEnv;
 use craft_ui_contract::style::ScrollBarSize;
 use craft_ui_panels::docking::IconGroupSeparator;
-use craft_ui_widgets::buttons::{ActiveLook, OutlineButtonFill, TextToggleLook};
+use craft_ui_widgets::buttons::{ActiveLook, OutlineButtonFill, PrimaryButtonLook, TextToggleLook};
 use craft_ui_widgets::choice::{SegmentedLook, SwatchWidth};
 use craft_ui_widgets::tabs::{DocumentTabLook, TabTitleWidth};
 use craft_ui_widgets::text::NumberKeys;
@@ -887,7 +887,8 @@ fn build_root_env(
     root.values.set(DocumentTabLook::Semibold);
     root.values.set(TabTitleWidth::Regular);
     root.values.set(IconGroupSeparator::Rule);
-    root.values.set(TextToggleLook::new(ActiveLook::Solid));
+    root.values.set(TextToggleLook::new(ActiveLook::Accent));
+    root.values.set(PrimaryButtonLook::Soft);
     root.values.set(OutlineButtonFill::Control);
     root.values.set(SegmentedLook::Framed);
     root.values.set(SwatchWidth::Chip);
