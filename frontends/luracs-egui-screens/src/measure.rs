@@ -909,11 +909,12 @@ impl MeasureScreen {
                 .cloned()
                 .unwrap_or_default();
 
-            let state_tone = match snap.state.as_str() {
-                "Connected" => Tone::Good,
-                "Connecting" | "Stopping" => Tone::Warn,
-                "ConnectionFailed" | "ConnectionLost" | "Error" => Tone::Bad,
-                _ => Tone::Neutral,
+            let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+            let state_color = match snap.state.as_str() {
+                "Connected" => Some(tokens.colors.status.success),
+                "Connecting" | "Stopping" => Some(tokens.colors.status.warning),
+                "ConnectionFailed" | "ConnectionLost" | "Error" => Some(tokens.colors.status.error),
+                _ => None,
             };
             fn display_val(v: &str) -> String {
                 if v.is_empty() {
@@ -923,18 +924,30 @@ impl MeasureScreen {
                 }
             }
 
+            let mut battery_text = display_val(&snap.battery);
+            let mut status_text = display_val(&snap.state);
+            let mut conn_text = display_val(&snap.connection);
+
             ui.weak("Battery");
-            craft_ui_widgets::display::Badge::new(display_val(&snap.battery))
-                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
-                .show(ui);
+            ui.add(
+                egui::TextEdit::singleline(&mut battery_text)
+                    .interactive(false)
+                    .desired_width(84.0 * em),
+            );
             ui.weak("Status");
-            craft_ui_widgets::display::Badge::new(display_val(&snap.state))
-                .variant(Variant::look(Emphasis::Soft, state_tone))
-                .show(ui);
+            let mut status_edit = egui::TextEdit::singleline(&mut status_text)
+                .interactive(false)
+                .desired_width(124.0 * em);
+            if let Some(color) = state_color {
+                status_edit = status_edit.text_color(color);
+            }
+            ui.add(status_edit);
             ui.weak("Connection");
-            craft_ui_widgets::display::Badge::new(display_val(&snap.connection))
-                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
-                .show(ui);
+            ui.add(
+                egui::TextEdit::singleline(&mut conn_text)
+                    .interactive(false)
+                    .desired_width(116.0 * em),
+            );
         });
         pending_detector_change
     }
