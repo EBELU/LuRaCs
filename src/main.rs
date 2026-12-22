@@ -40,9 +40,9 @@ struct Cli {
 
     /// Connect stateful in-memory mock detector(s) to test settings and UI without hardware.
     ///
-    /// Defaults to `all` (every supported client: generic mock, RadiaCode-103G, RaySID,
-    /// digiBASE USB, digiBASE-E, digiDART, Detective-X HTTP, Detective-X USB).
-    /// Pass a comma-separated subset such as `--debug radiacode,raysid` or `--debug mock`.
+    /// Defaults to `all` (every supported client: generic mock, RadiaCode 101/102/103/103G/110/Zero,
+    /// RaySID, digiBASE USB/RH/E, digiDART USB/LF/Serial, Detective-X HTTP/USB, Micro-Detective USB,
+    /// and identiFINDER R400). Pass a comma-separated subset such as `--debug radiacode-103g,raysid`.
     #[arg(
         long,
         num_args = 0..=1,

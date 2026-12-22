@@ -1,14 +1,26 @@
-//! Stateful in-memory [`DeviceLink`] responder emulating a `RadiaCode-103G`.
+//! Stateful in-memory [`DeviceLink`] responder emulating `RadiaCode` 101/102/103/103G/110 and Zero (`RC-410`).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
+use super::synth::{NuclidePreset, NuclideSampler, SamplerConfig};
 use crate::devices::radiacode::protocol::{Command, VirtualString, Vsfr, ctrl_flags};
 use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
+
+/// Hardware model specification for [`MockRadiacodeLink`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RadiacodeMockSpec {
+    pub(super) calib: [f32; 3],
+    pub(super) dosimeter_only: bool,
+    pub(super) fwhm_at_662_kev: f64,
+    pub(super) nuclide: NuclidePreset,
+    pub(super) seed: u64,
+    pub(super) serial: &'static str,
+}
 
 /// Stateful in-memory `RadiaCode` link for `--debug` sessions.
 #[derive(Debug)]
@@ -22,30 +34,28 @@ pub(super) struct MockRadiacodeLink {
 struct RadiacodeMockState {
     closed: bool,
     rx_queue: VecDeque<Vec<u8>>,
-    started_at: Instant,
+    sampler: NuclideSampler,
+    spec: RadiacodeMockSpec,
     vsfrs: HashMap<u32, u32>,
 }
 
 impl MockRadiacodeLink {
-    pub(super) fn new(address: impl Into<String>) -> Self {
+    pub(super) fn new(address: impl Into<String>, spec: RadiacodeMockSpec) -> Self {
         Self {
             address: address.into(),
             policy: ReconnectPolicy::ble_default(),
-            state: Mutex::new(RadiacodeMockState::default()),
+            state: Mutex::new(RadiacodeMockState::from_spec(spec)),
         }
     }
 }
 
-impl Default for RadiacodeMockState {
-    fn default() -> Self {
+impl RadiacodeMockState {
+    fn from_spec(spec: RadiacodeMockSpec) -> Self {
         let mut vsfrs = HashMap::new();
-        let defaults: [(Vsfr, u32); 20] = [
+        let common: [(Vsfr, u32); 17] = [
             (Vsfr::DeviceLang, 1),
             (Vsfr::DeviceOn, 1),
             (Vsfr::DeviceTime, 0),
-            (Vsfr::DispBrt, 6),
-            (Vsfr::DispOffTime, 1),
-            (Vsfr::DispDir, 0),
             (Vsfr::SoundOn, 1),
             (
                 Vsfr::SoundCtrl,
@@ -64,14 +74,33 @@ impl Default for RadiacodeMockState {
             (Vsfr::CrLev2Cp10s, 500),
             (Vsfr::CrUnits, 0),
         ];
-        for (reg, val) in defaults {
+        for (reg, val) in common {
             vsfrs.insert(reg as u32, val);
         }
         vsfrs.insert(Vsfr::TempDegC as u32, 24.5_f32.to_bits());
+        if !spec.dosimeter_only {
+            vsfrs.insert(Vsfr::DispBrt as u32, 6);
+            vsfrs.insert(Vsfr::DispOffTime as u32, 1);
+            vsfrs.insert(Vsfr::DispDir as u32, 0);
+        }
+        let channels = if spec.dosimeter_only { 0 } else { 1024 };
+        let sampler = NuclideSampler::new(SamplerConfig {
+            calib: [
+                f64::from(spec.calib[0]),
+                f64::from(spec.calib[1]),
+                f64::from(spec.calib[2]),
+            ],
+            channels,
+            fwhm_at_662_kev: spec.fwhm_at_662_kev,
+            mean_cps: 140.0_f64,
+            nuclide: spec.nuclide,
+            seed: spec.seed,
+        });
         Self {
             closed: false,
             rx_queue: VecDeque::new(),
-            started_at: Instant::now(),
+            sampler,
+            spec,
             vsfrs,
         }
     }
@@ -159,21 +188,32 @@ fn build_ok_vs(data: &[u8]) -> Vec<u8> {
     body
 }
 
-fn build_synthetic_spectrum_v0(elapsed_secs: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + 1024 * 4);
-    out.extend_from_slice(&elapsed_secs.max(1).to_le_bytes());
-    out.extend_from_slice(&23.4_f32.to_le_bytes());
-    out.extend_from_slice(&2.45_f32.to_le_bytes());
-    out.extend_from_slice(&0.000_35_f32.to_le_bytes());
-    for ch in 0_u32..1024_u32 {
-        // Synthetic Cs-137 bump around channel 260 (~662 keV)
-        let dist = ch.abs_diff(260);
-        let counts = if dist <= 12 {
-            12_u32.saturating_sub(dist).saturating_mul(25)
-        } else {
-            2
-        };
-        out.extend_from_slice(&counts.to_le_bytes());
+fn build_spectrum_v0(sampler: &mut NuclideSampler, calib: [f32; 3]) -> Vec<u8> {
+    sampler.sample_elapsed();
+    let counts = sampler.counts();
+    let secs = f64_to_u32_secs(sampler.live_time_secs()).max(1);
+    let mut out = Vec::with_capacity(16_usize.saturating_add(counts.len().saturating_mul(4)));
+    out.extend_from_slice(&secs.to_le_bytes());
+    out.extend_from_slice(&calib[0].to_le_bytes());
+    out.extend_from_slice(&calib[1].to_le_bytes());
+    out.extend_from_slice(&calib[2].to_le_bytes());
+    for &cnt in counts {
+        out.extend_from_slice(&cnt.to_le_bytes());
+    }
+    out
+}
+
+fn f64_to_u32_secs(val: f64) -> u32 {
+    if !val.is_finite() || val <= 0.0_f64 {
+        return 0;
+    }
+    let clamped = val.floor().min(f64::from(u32::MAX));
+    let mut out = 0_u32;
+    for bit in (0_u32..32_u32).rev() {
+        let candidate = out | (1_u32 << bit);
+        if f64::from(candidate) <= clamped {
+            out = candidate;
+        }
     }
     out
 }
@@ -203,18 +243,25 @@ fn handle_rd_virt_sfr_batch(state: &RadiacodeMockState, args: &[u8]) -> Vec<u8> 
     body
 }
 
-fn handle_rd_virt_string(state: &RadiacodeMockState, args: &[u8]) -> Vec<u8> {
+fn handle_rd_virt_string(state: &mut RadiacodeMockState, args: &[u8]) -> Vec<u8> {
     let Some((id_bytes, _)) = args.split_first_chunk::<4>() else {
         return 0_u32.to_le_bytes().to_vec();
     };
     let vs_id = u32::from_le_bytes(*id_bytes);
     if vs_id == VirtualString::Configuration as u32 {
-        build_ok_vs(b"SpecFormatVersion=0\n")
+        let cfg = format!("SpecFormatVersion=0\nSerial={}\n", state.spec.serial);
+        build_ok_vs(cfg.as_bytes())
     } else if vs_id == VirtualString::SerialNumber as u32 {
-        build_ok_vs(b"RC-103G-DEBUG\0")
+        let mut bytes = state.spec.serial.as_bytes().to_vec();
+        bytes.push(0);
+        build_ok_vs(&bytes)
     } else if vs_id == VirtualString::Spectrum as u32 || vs_id == VirtualString::SpecAccum as u32 {
-        let elapsed = u32::try_from(state.started_at.elapsed().as_secs()).unwrap_or(1);
-        build_ok_vs(&build_synthetic_spectrum_v0(elapsed))
+        if state.spec.dosimeter_only {
+            // Dosimeter-only RC-410 returns retcode=0 for Spectrum.
+            return 0_u32.to_le_bytes().to_vec();
+        }
+        let spec_bytes = build_spectrum_v0(&mut state.sampler, state.spec.calib);
+        build_ok_vs(&spec_bytes)
     } else {
         build_ok_vs(&[])
     }
@@ -232,6 +279,14 @@ fn handle_request(state: &mut RadiacodeMockState, frame: &[u8]) -> Option<Vec<u8
         0_u32.to_le_bytes().to_vec()
     } else if cmd_id == Command::RdVirtString as u16 {
         handle_rd_virt_string(state, args)
+    } else if cmd_id == Command::WrVirtString as u16 {
+        if args
+            .split_first_chunk::<4>()
+            .is_some_and(|(id_b, _)| u32::from_le_bytes(*id_b) == VirtualString::SpecReset as u32)
+        {
+            state.sampler.clear();
+        }
+        1_u32.to_le_bytes().to_vec()
     } else if cmd_id == Command::RdVirtSfrBatch as u16 {
         handle_rd_virt_sfr_batch(state, args)
     } else if cmd_id == Command::WrVirtSfr as u16 {

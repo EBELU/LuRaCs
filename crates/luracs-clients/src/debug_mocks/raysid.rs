@@ -7,9 +7,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 
+use super::synth::{NuclidePreset, NuclideSampler, SamplerConfig};
 use crate::devices::raysid::protocol::{
     AlarmConfig, AlarmFlags, AveragingLevel, BleMode, ButtonFunction, DecodedSettings, EnergyRange,
-    SpectrumAutoReset, SpectrumDetail, TickConfig, TickSoundType,
+    NUM_CHANNELS, SpectrumAutoReset, SpectrumDetail, TickConfig, TickSoundType,
 };
 use crate::link::{DeviceLink, LinkError, LinkStatus, ReconnectPolicy};
 use crate::runner::CancelToken;
@@ -27,14 +28,17 @@ pub(super) struct MockRaysidLink {
 struct RaysidMockState {
     closed: bool,
     rx_queue: VecDeque<Vec<u8>>,
+    sampler: NuclideSampler,
     settings: DecodedSettings,
 }
 
 impl MockRaysidLink {
     pub(super) fn new(address: impl Into<String>) -> Self {
         let mut state = RaysidMockState::default();
-        state.rx_queue.push_back(encode_status_packet());
-        state.rx_queue.push_back(encode_settings_packet(&state.settings));
+        push_telemetry_and_spectrum(&mut state);
+        state
+            .rx_queue
+            .push_back(encode_settings_packet(&state.settings));
         Self {
             address: address.into(),
             policy: ReconnectPolicy::ble_default(),
@@ -46,9 +50,18 @@ impl MockRaysidLink {
 
 impl Default for RaysidMockState {
     fn default() -> Self {
+        let sampler = NuclideSampler::new(SamplerConfig {
+            calib: [0.0_f64, 1.11_f64, 0.0_f64],
+            channels: NUM_CHANNELS,
+            fwhm_at_662_kev: 52.0_f64,
+            mean_cps: 150.0_f64,
+            nuclide: NuclidePreset::Cs137,
+            seed: 0x0A51_D001,
+        });
         Self {
             closed: false,
             rx_queue: VecDeque::new(),
+            sampler,
             settings: default_debug_settings(),
         }
     }
@@ -73,7 +86,7 @@ impl DeviceLink for MockRaysidLink {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         guard.closed = false;
         guard.rx_queue.clear();
-        guard.rx_queue.push_back(encode_status_packet());
+        push_telemetry_and_spectrum(&mut guard);
         let pkt = encode_settings_packet(&guard.settings);
         guard.rx_queue.push_back(pkt);
         drop(guard);
@@ -164,6 +177,16 @@ const fn apply_alarm_opcode(settings: &mut DecodedSettings, op: u8, arg0: u8, ar
     }
 }
 
+const fn apply_button_mapping(settings: &mut DecodedSettings, which: u8, func_wire: u8) {
+    let func = ButtonFunction::from_wire(func_wire);
+    match which {
+        1 => settings.button_single = func,
+        2 => settings.button_double = func,
+        3 => settings.button_triple = func,
+        _ => {}
+    }
+}
+
 fn apply_general_opcode(settings: &mut DecodedSettings, op: u8, arg0: u8, arg1: u8) {
     match op {
         0x02 => settings.ticks.led = arg0 != 0,
@@ -171,7 +194,9 @@ fn apply_general_opcode(settings: &mut DecodedSettings, op: u8, arg0: u8, arg1: 
         0x0F => *settings = default_debug_settings(),
         0x15 => settings.ticks.enabled = arg0 != 0,
         0x16 => settings.ticks.scale = arg0.clamp(1, 250),
-        0x19 => settings.ticks.sound_type = TickSoundType::from_wire(u16::from_be_bytes([arg0, arg1])),
+        0x19 => {
+            settings.ticks.sound_type = TickSoundType::from_wire(u16::from_be_bytes([arg0, arg1]));
+        }
         0x1E => {
             if let Some(range) = EnergyRange::from_wire(arg0) {
                 settings.energy_range = range;
@@ -184,16 +209,6 @@ fn apply_general_opcode(settings: &mut DecodedSettings, op: u8, arg0: u8, arg1: 
         0x4B => settings.noise_filter_range = arg0.clamp(20, 100),
         0x5A => settings.spectrum_auto_reset = SpectrumAutoReset::from_wire(arg0),
         0x5C => settings.ble_mode = BleMode::from_wire(arg0),
-        _ => {}
-    }
-}
-
-const fn apply_button_mapping(settings: &mut DecodedSettings, which: u8, func_wire: u8) {
-    let func = ButtonFunction::from_wire(func_wire);
-    match which {
-        1 => settings.button_single = func,
-        2 => settings.button_double = func,
-        3 => settings.button_triple = func,
         _ => {}
     }
 }
@@ -231,6 +246,20 @@ const fn default_debug_settings() -> DecodedSettings {
     }
 }
 
+fn encode_meta_packet(total_counts: u32, live_secs: f64) -> Vec<u8> {
+    let uptime_12hz = f64_to_u32_clamped(live_secs * 12.0_f64);
+    let mut pkt = vec![0_u8; 17];
+    put_byte(&mut pkt, 1, 0x01);
+    if let Some(slot) = pkt.get_mut(2..6) {
+        slot.copy_from_slice(&total_counts.to_le_bytes());
+    }
+    if let Some(slot) = pkt.get_mut(6..10) {
+        slot.copy_from_slice(&uptime_12hz.to_le_bytes());
+    }
+    pkt.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+    pkt
+}
+
 fn encode_settings_packet(cfg: &DecodedSettings) -> Vec<u8> {
     let mut pkt = vec![0_u8; 29];
     put_byte(&mut pkt, 1, 0x0A);
@@ -265,58 +294,70 @@ fn encode_settings_packet(cfg: &DecodedSettings) -> Vec<u8> {
     pkt
 }
 
-fn pack_alarm_bits(cfg: &DecodedSettings) -> u8 {
-    let a1_bits = u8::from(cfg.alarm1.enabled)
-        | ((u8::from(cfg.alarm1.flags.led())
-            | (u8::from(cfg.alarm1.flags.sound()) << 1_u8)
-            | (u8::from(cfg.alarm1.flags.vibro()) << 2_u8))
-            << 1_u8);
-    let a2_bits = (u8::from(cfg.alarm2.enabled) << 4_u8)
-        | ((u8::from(cfg.alarm2.flags.led())
-            | (u8::from(cfg.alarm2.flags.sound()) << 1_u8)
-            | (u8::from(cfg.alarm2.flags.vibro()) << 2_u8))
-            << 5_u8);
-    a1_bits | a2_bits
-}
+fn encode_spectrum_chunk_0x30(start_ch: usize, slice: &[u32]) -> Vec<u8> {
+    let start_u16 = u16::try_from(start_ch).unwrap_or(0);
+    let first = i32::try_from(slice.first().copied().unwrap_or(0)).unwrap_or(0_i32);
+    let first_u24 = first.cast_unsigned() & 0x00FF_FFFF;
+    let mut pkt = Vec::with_capacity(14_usize.saturating_add(slice.len().saturating_mul(4)));
+    pkt.push(0x00);
+    pkt.push(0x30);
+    pkt.extend_from_slice(&start_u16.to_le_bytes());
+    pkt.push(u8::try_from(first_u24 & 0xFF).unwrap_or(0));
+    pkt.push(u8::try_from((first_u24 >> 8_u32) & 0xFF).unwrap_or(0));
+    pkt.push(u8::try_from((first_u24 >> 16_u32) & 0xFF).unwrap_or(0));
 
-fn put_byte(buf: &mut [u8], idx: usize, val: u8) {
-    if let Some(slot) = buf.get_mut(idx) {
-        *slot = val;
+    let mut prev = first;
+    for &cnt in slice.iter().skip(1) {
+        let cur = i32::try_from(cnt).unwrap_or(prev);
+        let diff = cur.saturating_sub(prev);
+        let raw = if diff < 0_i32 {
+            diff.saturating_add(0x0100_0000_i32).cast_unsigned() & 0x00FF_FFFF
+        } else {
+            diff.cast_unsigned() & 0x00FF_FFFF
+        };
+        // Header 0x00 => point_type = 4 (24-bit signed big-endian delta).
+        pkt.push(0x00);
+        pkt.push(u8::try_from((raw >> 16_u32) & 0xFF).unwrap_or(0));
+        pkt.push(u8::try_from((raw >> 8_u32) & 0xFF).unwrap_or(0));
+        pkt.push(u8::try_from(raw & 0xFF).unwrap_or(0));
+        prev = cur;
     }
-}
-
-fn put_u16_le(buf: &mut [u8], idx: usize, val: u16) {
-    if let Some(slot) = buf.get_mut(idx..idx.saturating_add(2)) {
-        slot.copy_from_slice(&val.to_le_bytes());
-    }
+    append_checksum_and_delim(&mut pkt);
+    pkt
 }
 
 fn encode_status_packet() -> Vec<u8> {
     let mut pkt = vec![0_u8; 14];
-    if let Some(slot) = pkt.get_mut(1) {
-        *slot = 0x02;
-    }
+    put_byte(&mut pkt, 1, 0x02);
     // 24.5 C -> raw = (24.5 + 100) * 10 = 1245
-    if let Some(slot) = pkt.get_mut(2..4) {
-        slot.copy_from_slice(&1_245_u16.to_le_bytes());
-    }
+    put_u16_le(&mut pkt, 2, 1_245);
     // 87.0% battery -> 870 tenths of a percent
-    if let Some(slot) = pkt.get_mut(4..6) {
-        slot.copy_from_slice(&870_u16.to_le_bytes());
-    }
-    if let Some(slot) = pkt.get_mut(11) {
-        *slot = 0x01; // temp_ok
-    }
+    put_u16_le(&mut pkt, 4, 870);
+    put_byte(&mut pkt, 11, 0x01); // temp_ok
     pkt.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
     pkt
 }
 
 fn extract_tx2_payload(frame: &[u8]) -> Option<&[u8]> {
-    // TX2 framing: [0xFF][crc2][0xEE][crc1: 4 bytes][data...][total_len: 1 byte]
     if frame.len() < 9 || frame.first() != Some(&0xFF) || frame.get(2) != Some(&0xEE) {
         return None;
     }
     frame.get(7..frame.len().saturating_sub(1))
+}
+
+fn f64_to_u32_clamped(val: f64) -> u32 {
+    if !val.is_finite() || val <= 0.0_f64 {
+        return 0;
+    }
+    let clamped = val.floor().min(f64::from(u32::MAX));
+    let mut out = 0_u32;
+    for bit in (0_u32..32_u32).rev() {
+        let candidate = out | (1_u32 << bit);
+        if f64::from(candidate) <= clamped {
+            out = candidate;
+        }
+    }
+    out
 }
 
 fn handle_tx2_command(state: &mut RaysidMockState, frame: &[u8]) -> bool {
@@ -334,11 +375,60 @@ fn handle_tx2_command(state: &mut RaysidMockState, frame: &[u8]) -> bool {
         state.rx_queue.push_back(pkt);
         return true;
     }
-    if op == 0x12 {
-        state.rx_queue.push_back(encode_status_packet());
+    if op == 0x12 || op == 0x3E {
+        push_telemetry_and_spectrum(state);
         return true;
+    }
+    if op == 0x10 || op == 0x1E {
+        state.sampler.clear();
     }
     apply_general_opcode(&mut state.settings, op, arg0, arg1);
     apply_alarm_opcode(&mut state.settings, op, arg0, arg1);
     false
+}
+
+fn pack_alarm_bits(cfg: &DecodedSettings) -> u8 {
+    let a1_bits = u8::from(cfg.alarm1.enabled)
+        | ((u8::from(cfg.alarm1.flags.led())
+            | (u8::from(cfg.alarm1.flags.sound()) << 1_u8)
+            | (u8::from(cfg.alarm1.flags.vibro()) << 2_u8))
+            << 1_u8);
+    let a2_bits = (u8::from(cfg.alarm2.enabled) << 4_u8)
+        | ((u8::from(cfg.alarm2.flags.led())
+            | (u8::from(cfg.alarm2.flags.sound()) << 1_u8)
+            | (u8::from(cfg.alarm2.flags.vibro()) << 2_u8))
+            << 5_u8);
+    a1_bits | a2_bits
+}
+
+fn push_telemetry_and_spectrum(state: &mut RaysidMockState) {
+    state.sampler.sample_elapsed();
+    let total = state.sampler.total_counts();
+    let live = state.sampler.live_time_secs();
+    state.rx_queue.push_back(encode_status_packet());
+    state.rx_queue.push_back(encode_meta_packet(total, live));
+    let counts = state.sampler.counts();
+    let chunk_size = 90_usize;
+    let mut start = 0_usize;
+    while start < counts.len() {
+        let end = start.saturating_add(chunk_size).min(counts.len());
+        if let Some(slice) = counts.get(start..end) {
+            state
+                .rx_queue
+                .push_back(encode_spectrum_chunk_0x30(start, slice));
+        }
+        start = end;
+    }
+}
+
+fn put_byte(buf: &mut [u8], idx: usize, val: u8) {
+    if let Some(slot) = buf.get_mut(idx) {
+        *slot = val;
+    }
+}
+
+fn put_u16_le(buf: &mut [u8], idx: usize, val: u16) {
+    if let Some(slot) = buf.get_mut(idx..idx.saturating_add(2)) {
+        slot.copy_from_slice(&val.to_le_bytes());
+    }
 }

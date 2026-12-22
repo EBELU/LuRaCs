@@ -39,6 +39,7 @@ flowchart TD
         DX["devices/detective_x/ (HTTP /remote/v1 + USB 0x003F & 6 legacy Detective PIDs · non-destructive attach · USB HvControl · GPS)"]
         IF["devices/identifinder/ (shared HttpLink + Latin-1/UTF-8 SSE · separate dose/count units · 15s idle / 1 MiB cap)"]
         MOCKD["mock_client.rs (MockDevice · in-memory HvControl/Calib/Settings · USB/BLE/Network/Serial)"]
+        DMOCK["debug_mocks/ (DebugMockKind · 18 stateful driver mocks · NuclideSampler statistical convergence · localhost identiFINDER SSE)"]
         GPS["gps.rs + mock_gps.rs (tokio_serial::SerialStream · open_with_handle · multi-chunk 4 KiB NMEA + XOR · pre-open close · multi-GNSS GGA)"]
     end
 
@@ -85,6 +86,7 @@ flowchart TD
     HTTP --> IF
     MOCKL --> MK_JOIN["MockDevice Binding"]
     MK_JOIN --> MOCKD
+    DMOCK --> RUN
 
     DT --- RC
     DT --- RS

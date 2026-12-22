@@ -1,4 +1,5 @@
-//! Stateful in-memory [`digidart::Transport`] responder emulating an ORTEC `digiDART`.
+//! Stateful in-memory [`digidart::Transport`] responder emulating ORTEC `digiDART`,
+//! `digiDART-LF`, and RS-232 serial `digiDART`.
 
 use std::pin::Pin;
 use std::time::Instant;
@@ -8,7 +9,9 @@ use digidart::protocol::opcodes;
 use digidart::transport::{RawResponse, RetryPolicy, Transport};
 use digidart::{DigiDartModel, TransportKind};
 
-/// Stateful in-memory `digiDART` USB transport for `--debug` sessions.
+use super::synth::{NuclidePreset, NuclideSampler, SamplerConfig};
+
+/// Stateful in-memory `digiDART` transport for `--debug` sessions.
 #[derive(Debug)]
 pub(super) struct MockDigiDartTransport {
     blr_auto: u32,
@@ -22,40 +25,17 @@ pub(super) struct MockDigiDartTransport {
     hv_shutdown: u32,
     hv_target: u32,
     lld: u32,
+    model: DigiDartModel,
     negative_polarity: u32,
     pur_enabled: u32,
     pz_value: u32,
     risetime_raw: u32,
     running: u32,
+    sampler: NuclideSampler,
     started_at: Instant,
+    transport_kind: TransportKind,
     uld: u32,
     zdt_enabled: u32,
-}
-
-impl Default for MockDigiDartTransport {
-    fn default() -> Self {
-        Self {
-            blr_auto: 1,
-            coarse_gain: 4,
-            conversion_gain: 4_096,
-            fine_gain: 150_000,
-            flattop_raw: 10,
-            gate_mode: 0,
-            hv_enabled: 1,
-            hv_polarity_positive: 1,
-            hv_shutdown: 0,
-            hv_target: 850,
-            lld: 20,
-            negative_polarity: 0,
-            pur_enabled: 1,
-            pz_value: 200,
-            risetime_raw: 16,
-            running: 1,
-            started_at: Instant::now(),
-            uld: 4_095,
-            zdt_enabled: 0,
-        }
-    }
 }
 
 impl MockDigiDartTransport {
@@ -64,6 +44,7 @@ impl MockDigiDartTransport {
         match opcode {
             opcodes::START => self.running = 1,
             opcodes::STOP => self.running = 0,
+            opcodes::CLEAR | opcodes::CLEAR_ALL => self.sampler.clear(),
             opcodes::ENABLE_HV => self.hv_enabled = 1,
             opcodes::DISABLE_HV => self.hv_enabled = 0,
             opcodes::SET_HV => self.hv_target = arg,
@@ -102,7 +83,7 @@ impl MockDigiDartTransport {
                 let ticks = u32::try_from(self.started_at.elapsed().as_millis() / 20).unwrap_or(50);
                 u32x4_be(ticks, ticks.saturating_add(2), self.running, hv_flags)
             }
-            opcodes::SHOW_CRM => 42_i32.to_be_bytes().to_vec(),
+            opcodes::SHOW_CRM => 180_i32.to_be_bytes().to_vec(),
             opcodes::SHOW_HV_ACTUAL | opcodes::SHOW_HV_TARGET => {
                 let volts = if self.hv_enabled != 0 {
                     self.hv_target
@@ -137,6 +118,52 @@ impl MockDigiDartTransport {
             _ => vec![0_u8; expected_len],
         }
     }
+
+    pub(super) fn new(
+        transport_kind: TransportKind,
+        model: DigiDartModel,
+        nuclide: NuclidePreset,
+        seed: u64,
+    ) -> Self {
+        let conversion_gain = match model {
+            DigiDartModel::DigiDart => 4_096,
+            DigiDartModel::DigiDartLf => 2_048,
+        };
+        let channels = usize::try_from(conversion_gain).unwrap_or(2_048);
+        let a1 = 2_048.0_f64 / f64::from(conversion_gain);
+        let sampler = NuclideSampler::new(SamplerConfig {
+            calib: [0.0_f64, a1, 0.0_f64],
+            channels,
+            fwhm_at_662_kev: 38.0_f64,
+            mean_cps: 180.0_f64,
+            nuclide,
+            seed,
+        });
+        Self {
+            blr_auto: 1,
+            coarse_gain: 4,
+            conversion_gain,
+            fine_gain: 150_000,
+            flattop_raw: 10,
+            gate_mode: 0,
+            hv_enabled: 1,
+            hv_polarity_positive: 1,
+            hv_shutdown: 0,
+            hv_target: 850,
+            lld: 20,
+            model,
+            negative_polarity: 0,
+            pur_enabled: 1,
+            pz_value: 200,
+            risetime_raw: 16,
+            running: 1,
+            sampler,
+            started_at: Instant::now(),
+            transport_kind,
+            uld: conversion_gain.saturating_sub(1),
+            zdt_enabled: 0,
+        }
+    }
 }
 
 impl Transport for MockDigiDartTransport {
@@ -163,11 +190,11 @@ impl Transport for MockDigiDartTransport {
     }
 
     fn kind(&self) -> TransportKind {
-        TransportKind::Usb
+        self.transport_kind
     }
 
     fn model(&self) -> DigiDartModel {
-        DigiDartModel::DigiDart
+        self.model
     }
 
     fn read_channels(
@@ -175,14 +202,19 @@ impl Transport for MockDigiDartTransport {
         start_channel: u32,
         count: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<u32>, DigiDartError>> + Send + '_>> {
+        if self.running != 0 {
+            self.sampler.sample_elapsed();
+        }
+        let start = usize::try_from(start_channel).unwrap_or(0);
         let len = usize::try_from(count).unwrap_or(0);
-        let mut out = vec![1_u32; len];
-        let peak_ch = 662_u32;
-        if let Some(rel) = peak_ch.checked_sub(start_channel)
-            && let Ok(idx) = usize::try_from(rel)
-            && let Some(slot) = out.get_mut(idx)
-        {
-            *slot = 500;
+        let counts = self.sampler.counts();
+        let mut out = vec![0_u32; len];
+        let avail = counts.len().saturating_sub(start).min(len);
+        if let (Some(dst), Some(src)) = (
+            out.get_mut(..avail),
+            counts.get(start..start.saturating_add(avail)),
+        ) {
+            dst.copy_from_slice(src);
         }
         Box::pin(async move { Ok(out) })
     }
