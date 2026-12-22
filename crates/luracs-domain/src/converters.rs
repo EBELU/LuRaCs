@@ -40,10 +40,12 @@ use super::spectrum::Spectrum;
 /// assert!(promoted.background.is_none());
 /// assert_eq!(promoted.foreground.unwrap().total_counts, 10);
 /// ```
+#[must_use]
 pub fn convert_background_to_spectrum(original: Spectrum) -> Spectrum {
-    if original.background.is_none() {
-        panic!("Given spectrum has no background.")
-    }
+    assert!(
+        original.background.is_some(),
+        "Given spectrum has no background."
+    );
 
     let mut new_spectrum = original.clone();
 
@@ -61,29 +63,29 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "Given spectrum has no background.")]
-    fn test_convert_background_to_spectrum_panics_without_background() {
-        let s = Spectrum::new(4, "empty");
-        drop(convert_background_to_spectrum(s));
+    fn convert_background_to_spectrum_panics_without_background() {
+        let spectrum = Spectrum::new(4, "empty");
+        drop(convert_background_to_spectrum(spectrum));
     }
 
     #[test]
-    fn test_convert_background_to_spectrum_success() {
-        let mut s = Spectrum::new(4, "fg");
+    fn convert_background_to_spectrum_success() {
+        let mut spectrum = Spectrum::new(4, "fg");
         let bg = SpectrumData {
-            y_axis: Array1::from_vec(vec![1.0, 2.0, 3.0, 4.0]),
+            y_axis: Array1::from_vec(vec![1.0_f64, 2.0_f64, 3.0_f64, 4.0_f64]),
             channels: 4,
             total_counts: 10,
-            live_time: 5.0,
+            live_time: 5.0_f64,
             real_time: None,
             avg_dose_rate: None,
             avg_cps: None,
             start_date: None,
             end_date: None,
-            spectrum_name: Some("bg".to_string()),
+            spectrum_name: Some("bg".to_owned()),
             instrument: None,
         };
-        s.set_background(bg, None);
-        let converted = convert_background_to_spectrum(s);
+        spectrum.set_background(bg, None);
+        let converted = convert_background_to_spectrum(spectrum);
         assert!(converted.background.is_none());
         assert_eq!(converted.foreground.unwrap().total_counts, 10);
     }

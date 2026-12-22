@@ -47,78 +47,71 @@ use luracs_numerics::{interp, polyval};
 /// ```
 #[derive(Debug, Clone)]
 pub struct Spectrum {
-    /// Display name and lookup key for this spectrum.
-    pub name: String,
+    /// Associated background spectrum data used for subtraction, if loaded.
+    pub background: Option<SpectrumData>,
+    /// `true` when a non-identity energy calibration has been applied to [`Self::x_axis`].
+    pub calibrated: bool,
+    /// Polynomial energy-calibration coefficients `[a_n, …, a_0]` in descending
+    /// degree order, mapping channel index to `keV`.
+    pub calibration_coefficients: Option<Vec<f64>>,
     /// Number of spectrum channels (bins); defines the expected length of
     /// [`Self::x_axis`], [`Self::foreground`], and [`Self::background`].
     pub channels: usize,
-    /// Free-text operator notes.
-    pub remark: String,
-
+    /// Plot color for the background trace.
+    pub color_background: Color,
+    /// Plot color for the foreground trace.
+    pub color_foreground: Color,
     /// Acquisition source or connection identifier (e.g. device URI or file path).
     pub connection: Option<String>,
+    /// Whether ROIs on this spectrum should be automatically fitted.
+    pub fit_rois: bool,
+    /// Primary measured spectrum data, if loaded.
+    pub foreground: Option<SpectrumData>,
+    /// Shared instrument reference; stored in an [`Arc`] so multiple spectra
+    /// can reference the same [`UniqueInstrument`] without cloning it.
+    pub instrument: Option<Arc<UniqueInstrument>>,
     /// Detector serial or unique identifier string.
     pub instrument_id: Option<String>,
     /// Detector model designation string.
     pub instrument_model: Option<String>,
-
-    /// Primary measured spectrum data, if loaded.
-    pub foreground: Option<SpectrumData>,
-    /// Associated background spectrum data used for subtraction, if loaded.
-    pub background: Option<SpectrumData>,
-    /// Channel-index or calibrated energy (`keV`) coordinates of length [`Self::channels`].
-    pub x_axis: Array1<f64>,
-
+    /// Display name and lookup key for this spectrum.
+    pub name: String,
+    /// Free-text operator notes.
+    pub remark: String,
     /// Regions of interest attached to this spectrum, keyed by [`Roi::tag`].
     pub rois: HashMap<String, Roi>,
-
-    /// Plot color for the foreground trace.
-    pub color_foreground: Color,
-    /// Plot color for the background trace.
-    pub color_background: Color,
-
-    /// Polynomial energy-calibration coefficients `[a_n, …, a_0]` in descending
-    /// degree order, mapping channel index to `keV`.
-    pub calibration_coefficients: Option<Vec<f64>>,
-    /// `true` when a non-identity energy calibration has been applied to [`Self::x_axis`].
-    pub calibrated: bool,
-
-    /// Whether ROIs on this spectrum should be automatically fitted.
-    pub fit_rois: bool,
     /// Whether this spectrum is currently visible in the plot.
     pub show_in_plot: bool,
-
-    /// Shared instrument reference; stored in an [`Arc`] so multiple spectra
-    /// can reference the same [`UniqueInstrument`] without cloning it.
-    pub instrument: Option<Arc<UniqueInstrument>>,
+    /// Channel-index or calibrated energy (`keV`) coordinates of length [`Self::channels`].
+    pub x_axis: Array1<f64>,
 }
 
 /// Raw channel-count histogram and acquisition metadata for a single
 /// foreground or background measurement.
 #[derive(Debug, Clone)]
 pub struct SpectrumData {
-    /// Per-channel raw counts; length should equal [`Self::channels`].
-    pub y_axis: Array1<f64>,
+    /// Average gross count rate in `counts/s`, if recorded.
+    pub avg_cps: Option<f64>,
+    /// Average ambient dose rate in `uSv/h`, if recorded.
+    pub avg_dose_rate: Option<f64>,
     /// Number of channels in [`Self::y_axis`].
     pub channels: usize,
-    /// Sum of counts across all channels.
-    pub total_counts: u64,
+    /// Acquisition end timestamp, if recorded.
+    pub end_date: Option<jiff::ZonedDateTime>,
+    /// Shared instrument reference associated with this measurement.
+    pub instrument: Option<Arc<UniqueInstrument>>,
     /// Detector live time in seconds (`s`).
     pub live_time: f64,
     /// Elapsed wall-clock real time in seconds (`s`), if recorded.
     pub real_time: Option<f64>,
-    /// Average ambient dose rate in `uSv/h`, if recorded.
-    pub avg_dose_rate: Option<f64>,
-    /// Average gross count rate in `counts/s`, if recorded.
-    pub avg_cps: Option<f64>,
-    /// Acquisition start timestamp, if recorded.
-    pub start_date: Option<jiff::ZonedDateTime>,
-    /// Acquisition end timestamp, if recorded.
-    pub end_date: Option<jiff::ZonedDateTime>,
     /// Optional label identifying this specific measurement.
     pub spectrum_name: Option<String>,
-    /// Shared instrument reference associated with this measurement.
-    pub instrument: Option<Arc<UniqueInstrument>>,
+    /// Acquisition start timestamp, if recorded.
+    pub start_date: Option<jiff::ZonedDateTime>,
+    /// Sum of counts across all channels.
+    pub total_counts: u64,
+    /// Per-channel raw counts; length should equal [`Self::channels`].
+    pub y_axis: Array1<f64>,
 }
 
 impl Spectrum {
@@ -129,17 +122,21 @@ impl Spectrum {
     /// Passing an identity polynomial (`E(ch) = 1.0 * ch + 0.0`, with any number
     /// of leading zeros) leaves [`Self::calibrated`] as `false`.
     pub fn apply_calibration(&mut self, coefficients: Vec<f64>) {
-        self.x_axis =
-            Array1::from_iter((0..self.channels).map(|i| polyval(&coefficients, i as f64)));
+        self.x_axis = Array1::from_iter(
+            (0..self.channels).map(|idx| polyval(&coefficients, usize_to_f64(idx))),
+        );
 
         // NOTE: Coefficients are descending-degree `[a_n, …, a_1, a_0]`, so the
         // identity map `E(ch) = ch` has `a_0 == 0.0`, `a_1 == 1.0`, and all
         // higher-order terms `a_2..=a_n == 0.0`.
-        let len = coefficients.len();
-        let is_identity = len >= 2
-            && coefficients[len - 1] == 0.0
-            && coefficients[len - 2] == 1.0
-            && coefficients[..len - 2].iter().all(|&c| c == 0.0);
+        let is_identity = match coefficients.as_slice() {
+            [leading @ .., linear, offset] => {
+                *offset == 0.0_f64
+                    && linear.to_bits() == 1.0_f64.to_bits()
+                    && leading.iter().all(|&coeff| coeff == 0.0_f64)
+            }
+            _ => false,
+        };
         self.calibrated = !is_identity;
         self.calibration_coefficients = Some(coefficients);
     }
@@ -155,12 +152,13 @@ impl Spectrum {
     /// Returns `None` if no background is loaded, or if `cps` is `true` and
     /// `background.live_time <= 0.0`. When `log` is `true`, non-positive bins
     /// map to `f64::NAN`.
+    #[must_use]
     pub fn get_background(&self, log: bool, cps: bool) -> Option<Array1<f64>> {
         let bg = self.background.as_ref()?;
 
         let bkg_y_data = if cps {
-            if bg.live_time > 0.0 {
-                bg.y_axis.mapv(|v| v / bg.live_time)
+            if bg.live_time > 0.0_f64 {
+                bg.y_axis.mapv(|val| val / bg.live_time)
             } else {
                 return None;
             }
@@ -171,7 +169,7 @@ impl Spectrum {
         if log {
             // NOTE: Map non-positive values to `NaN` rather than `-inf` so log
             // plots cleanly break across empty bins.
-            Some(bkg_y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
+            Some(bkg_y_data.mapv(|val| if val > 0.0_f64 { val.log10() } else { f64::NAN }))
         } else {
             Some(bkg_y_data)
         }
@@ -184,6 +182,7 @@ impl Spectrum {
     /// When no background is loaded, falls back to the linear foreground rate in
     /// `counts/s` (without applying `log`). When `log` is `true` and a background
     /// is present, non-positive net bins map to `f64::NAN`.
+    #[must_use]
     pub fn get_bkg_sub(&self, log: bool) -> Option<Array1<f64>> {
         self.foreground.as_ref()?;
 
@@ -195,11 +194,13 @@ impl Spectrum {
 
         let fg = self.get_foreground(false, true)?;
         let bg = self.get_background(false, true)?;
-        let data = fg - bg;
+        let data = ndarray::Zip::from(&fg)
+            .and(&bg)
+            .map_collect(|&fg_val, &bg_val| fg_val - bg_val);
 
         if log {
             // NOTE: Map non-positive net rates to `NaN` so log plots break cleanly.
-            Some(data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
+            Some(data.mapv(|val| if val > 0.0_f64 { val.log10() } else { f64::NAN }))
         } else {
             Some(data)
         }
@@ -208,19 +209,20 @@ impl Spectrum {
     /// Converts an energy `e_kev` (in `keV`) to a channel index using the active calibration.
     ///
     /// When the spectrum is uncalibrated, rounds `e_kev` directly to `usize`.
+    #[must_use]
     pub fn get_channel_from_energy(&self, e_kev: f64) -> usize {
         let Some(coeffs) = self.calibration_coefficients.as_ref() else {
-            return e_kev.round() as usize;
+            return f64_to_usize_saturating(e_kev.round());
         };
 
         if !self.calibrated {
-            return e_kev.round() as usize;
+            return f64_to_usize_saturating(e_kev.round());
         }
 
-        let channels: Vec<f64> = (0..self.channels).map(|i| i as f64).collect();
+        let channels: Vec<f64> = (0..self.channels).map(usize_to_f64).collect();
         let energies: Vec<f64> = channels.iter().map(|&ch| polyval(coeffs, ch)).collect();
 
-        interp(e_kev, &energies, &channels) as usize
+        f64_to_usize_saturating(interp(e_kev, &energies, &channels))
     }
 
     /// Returns the foreground channel values, optionally scaled to `counts/s`
@@ -230,14 +232,15 @@ impl Spectrum {
     /// is loaded. Returns `None` only when a foreground is loaded, `cps` is `true`,
     /// and `foreground.live_time <= 0.0`. When `log` is `true`, non-positive bins
     /// map to `f64::NAN`.
+    #[must_use]
     pub fn get_foreground(&self, log: bool, cps: bool) -> Option<Array1<f64>> {
         let Some(fg) = self.foreground.as_ref() else {
             return Some(Array1::zeros(self.channels));
         };
 
         let y_data = if cps {
-            if fg.live_time > 0.0 {
-                fg.y_axis.mapv(|v| v / fg.live_time)
+            if fg.live_time > 0.0_f64 {
+                fg.y_axis.mapv(|val| val / fg.live_time)
             } else {
                 return None;
             }
@@ -248,38 +251,40 @@ impl Spectrum {
         if log {
             // NOTE: Map non-positive values to `NaN` rather than `-inf` so log
             // plots cleanly break across empty bins.
-            Some(y_data.mapv(|v| if v > 0.0 { v.log10() } else { f64::NAN }))
+            Some(y_data.mapv(|val| if val > 0.0_f64 { val.log10() } else { f64::NAN }))
         } else {
             Some(y_data)
         }
     }
 
     /// Returns a shared reference to the assigned [`UniqueInstrument`], if any.
+    #[must_use]
     pub const fn get_instrument(&self) -> Option<&Arc<UniqueInstrument>> {
         self.instrument.as_ref()
     }
 
     /// Creates an empty, uncalibrated [`Spectrum`] with `channels` bins and
     /// an identity channel axis `0..channels`.
-    pub fn new(channels: usize, name: impl Into<String>) -> Self {
+    #[must_use]
+    pub fn new<Name: Into<String>>(channels: usize, name: Name) -> Self {
         Self {
-            name: name.into(),
+            background: None,
+            calibrated: false,
+            calibration_coefficients: None,
             channels,
-            remark: String::new(),
+            color_background: Color::WHITE,
+            color_foreground: Color::WHITE,
             connection: None,
+            fit_rois: true,
+            foreground: None,
+            instrument: None,
             instrument_id: None,
             instrument_model: None,
-            foreground: None,
-            background: None,
-            x_axis: Array1::from_iter((0..channels).map(|i| i as f64)),
+            name: name.into(),
+            remark: String::new(),
             rois: HashMap::new(),
-            color_foreground: Color::WHITE,
-            color_background: Color::WHITE,
-            calibration_coefficients: None,
-            calibrated: false,
-            fit_rois: true,
             show_in_plot: true,
-            instrument: None,
+            x_axis: Array1::from_iter((0..channels).map(usize_to_f64)),
         }
     }
 
@@ -304,8 +309,8 @@ impl Spectrum {
             self.channels, spectrum.channels
         );
 
-        if let Some(c) = color {
-            self.color_background = c;
+        if let Some(col) = color {
+            self.color_background = col;
         }
 
         self.background = Some(spectrum);
@@ -336,8 +341,8 @@ impl Spectrum {
             spectrum.instrument = Some(Arc::clone(inst));
         }
 
-        if let Some(c) = color {
-            self.color_foreground = c;
+        if let Some(col) = color {
+            self.color_foreground = col;
         }
 
         self.foreground = Some(spectrum);
@@ -354,17 +359,111 @@ impl Spectrum {
     }
 }
 
+fn f64_to_u64_saturating(val: f64) -> u64 {
+    if val.is_nan() || val <= 0.0_f64 {
+        return 0_u64;
+    }
+    if val.is_infinite() {
+        return u64::MAX;
+    }
+    let bits = val.to_bits();
+    let biased_exp = (bits >> 52_u32) & 0x7FF_u64;
+    if biased_exp < 1023_u64 {
+        return 0_u64;
+    }
+    let exp = biased_exp.saturating_sub(1023_u64);
+    if exp >= 64_u64 {
+        return u64::MAX;
+    }
+    let mantissa = (bits & 0x000F_FFFF_FFFF_FFFF_u64) | (1_u64 << 52_u32);
+    if exp >= 52_u64 {
+        mantissa << u32::try_from(exp.saturating_sub(52_u64)).unwrap_or(0)
+    } else {
+        mantissa >> u32::try_from(52_u64.saturating_sub(exp)).unwrap_or(0)
+    }
+}
+
+fn f64_to_usize_saturating(val: f64) -> usize {
+    usize::try_from(f64_to_u64_saturating(val)).unwrap_or(usize::MAX)
+}
+
+fn usize_to_f64(val: usize) -> f64 {
+    let val_u64 = u64::try_from(val).unwrap_or(u64::MAX);
+    let hi = u32::try_from(val_u64 >> 32_u32).unwrap_or(0);
+    let lo = u32::try_from(val_u64 & 0xFFFF_FFFF_u64).unwrap_or(0);
+    f64::from(hi).mul_add(4_294_967_296.0_f64, f64::from(lo))
+}
+
 #[cfg(test)]
 mod tests {
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_cps_and_bkg_sub_linear_invariants(
+                fg_counts in prop::collection::vec(0.0_f64..1.0e6_f64, 1..64),
+                fg_lt in 0.01_f64..1.0e4_f64,
+                bg_lt in 0.01_f64..1.0e4_f64,
+            ) {
+                let bin_count = fg_counts.len();
+                let bg_counts: Vec<f64> = fg_counts.iter().map(|val| val * 0.25_f64).collect();
+                let mut spec = Spectrum::new(bin_count, "PropSpec");
+                spec.set_foreground(make_data(fg_counts.clone(), fg_lt), None);
+                spec.set_background(make_data(bg_counts.clone(), bg_lt), None);
+
+                let fg_cps = spec.get_foreground(false, true).unwrap();
+                let bg_cps = spec.get_background(false, true).unwrap();
+                let sub = spec.get_bkg_sub(false).unwrap();
+                let fg_log = spec.get_foreground(true, false).unwrap();
+
+                for idx in 0..bin_count {
+                    let fg_val = fg_counts.get(idx).copied().unwrap();
+                    let bg_val = bg_counts.get(idx).copied().unwrap();
+                    let fg_cps_val = fg_cps.get(idx).copied().unwrap();
+                    let bg_cps_val = bg_cps.get(idx).copied().unwrap();
+                    let sub_val = sub.get(idx).copied().unwrap();
+                    let fg_log_val = fg_log.get(idx).copied().unwrap();
+
+                    prop_assert!((fg_cps_val - fg_val / fg_lt).abs() <= 1.0e-9_f64 * fg_cps_val.abs().max(1.0_f64));
+                    prop_assert!((bg_cps_val - bg_val / bg_lt).abs() <= 1.0e-9_f64 * bg_cps_val.abs().max(1.0_f64));
+                    prop_assert!((sub_val - (fg_cps_val - bg_cps_val)).abs() <= 1.0e-9_f64 * sub_val.abs().max(1.0_f64));
+                    if fg_val > 0.0_f64 {
+                        prop_assert!((fg_log_val - fg_val.log10()).abs() < 1.0e-12_f64);
+                    } else {
+                        prop_assert!(fg_log_val.is_nan());
+                    }
+                }
+            }
+
+            #[test]
+            fn prop_linear_calibration_channel_round_trip(
+                channels in 4_usize..256_usize,
+                slope in 0.1_f64..10.0_f64,
+                offset in -50.0_f64..50.0_f64,
+            ) {
+                let mut spec = Spectrum::new(channels, "CalProp");
+                spec.apply_calibration(vec![slope, offset]);
+                for ch in 0..channels {
+                    let energy = slope.mul_add(usize_to_f64(ch), offset);
+                    let recovered = spec.get_channel_from_energy(energy);
+                    // Allow ±1 channel only if floating-point truncation lands just below ch
+                    prop_assert!(recovered.abs_diff(ch) <= 1, "ch={ch}, energy={energy}, recovered={recovered}");
+                }
+            }
+        }
+    }
+
     use super::*;
     use crate::instrument::GenericInstrument;
     use luracs_numerics::{BkgType, FitType};
 
-    fn make_data(y: Vec<f64>, live_time: f64) -> SpectrumData {
-        let channels = y.len();
-        let total_counts = y.iter().sum::<f64>() as u64;
+    fn make_data(counts: Vec<f64>, live_time: f64) -> SpectrumData {
+        let channels = counts.len();
+        let total_counts = f64_to_u64_saturating(counts.iter().sum::<f64>());
         SpectrumData {
-            y_axis: Array1::from_vec(y),
+            y_axis: Array1::from_vec(counts),
             channels,
             total_counts,
             live_time,
@@ -379,38 +478,62 @@ mod tests {
     }
 
     #[test]
+    fn apply_calibration_detects_higher_degree_non_identity() {
+        let mut spec = Spectrum::new(8, "QuadCal");
+        spec.apply_calibration(vec![0.01_f64, 1.0_f64, 0.0_f64]);
+        assert!(spec.calibrated);
+
+        spec.apply_calibration(vec![0.0_f64, 1.0_f64, 0.0_f64]);
+        assert!(!spec.calibrated);
+
+        spec.apply_calibration(vec![1.0_f64, 0.0_f64]);
+        assert!(!spec.calibrated);
+    }
+
+    #[test]
     fn spectrum_background_subtraction_computes_cps_difference_and_fallback() {
         let mut spec = Spectrum::new(4, "BkgSubSpec");
-        spec.set_foreground(make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0), None);
+        spec.set_foreground(
+            make_data(vec![10.0_f64, 20.0_f64, 0.0_f64, 40.0_f64], 2.0_f64),
+            None,
+        );
 
         // Without background, falls back to foreground CPS.
         assert_eq!(
             spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
-            &[5.0, 10.0, 0.0, 20.0]
+            &[5.0_f64, 10.0_f64, 0.0_f64, 20.0_f64]
         );
 
-        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), None);
+        spec.set_background(
+            make_data(vec![2.0_f64, 4.0_f64, 0.0_f64, 10.0_f64], 2.0_f64),
+            None,
+        );
         assert_eq!(
             spec.get_bkg_sub(false).unwrap().as_slice().unwrap(),
-            &[4.0, 8.0, 0.0, 15.0]
+            &[4.0_f64, 8.0_f64, 0.0_f64, 15.0_f64]
         );
         let sub_log = spec.get_bkg_sub(true).unwrap();
-        assert!(sub_log[2].is_nan());
-        assert!((sub_log[0] - 4.0_f64.log10()).abs() < 1e-12);
+        let sub_slice = sub_log.as_slice().unwrap();
+        assert!(sub_slice.get(2).is_some_and(|val| val.is_nan()));
+        assert!(
+            sub_slice
+                .first()
+                .is_some_and(|val| (val - 4.0_f64.log10()).abs() < 1.0e-12_f64)
+        );
     }
 
     #[test]
     fn spectrum_calibration_updates_axis_and_channel_lookup() {
         let mut spec = Spectrum::new(4, "CalSpec");
 
-        assert_eq!(spec.get_channel_from_energy(2.4), 2);
-        spec.apply_calibration(vec![1.0, 0.0]); // identity -> calibrated stays false
+        assert_eq!(spec.get_channel_from_energy(2.4_f64), 2);
+        spec.apply_calibration(vec![1.0_f64, 0.0_f64]); // identity -> calibrated stays false
         assert!(!spec.calibrated);
-        assert_eq!(spec.get_channel_from_energy(2.4), 2);
+        assert_eq!(spec.get_channel_from_energy(2.4_f64), 2);
 
-        spec.apply_calibration(vec![10.0, 0.0]); // E = 10 * ch
+        spec.apply_calibration(vec![10.0_f64, 0.0_f64]); // E = 10 * ch
         assert!(spec.calibrated);
-        assert_eq!(spec.get_channel_from_energy(20.0), 2);
+        assert_eq!(spec.get_channel_from_energy(20.0_f64), 2);
     }
 
     #[test]
@@ -418,13 +541,16 @@ mod tests {
         let spec = Spectrum::new(4, "EmptySpec");
 
         assert_eq!(spec.channels, 4);
-        assert_eq!(spec.x_axis.as_slice().unwrap(), &[0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(
+            spec.x_axis.as_slice().unwrap(),
+            &[0.0_f64, 1.0_f64, 2.0_f64, 3.0_f64]
+        );
         assert_eq!(
             spec.get_foreground(false, false)
                 .unwrap()
                 .as_slice()
                 .unwrap(),
-            &[0.0; 4]
+            &[0.0_f64; 4]
         );
         assert!(spec.get_background(false, false).is_none());
         assert!(spec.get_bkg_sub(false).is_none());
@@ -434,10 +560,13 @@ mod tests {
     fn spectrum_foreground_and_background_counts_cps_and_log() {
         let mut spec = Spectrum::new(4, "RateSpec");
         spec.set_foreground(
-            make_data(vec![10.0, 20.0, 0.0, 40.0], 2.0),
+            make_data(vec![10.0_f64, 20.0_f64, 0.0_f64, 40.0_f64], 2.0_f64),
             Some(Color::RED),
         );
-        spec.set_background(make_data(vec![2.0, 4.0, 0.0, 10.0], 2.0), Some(Color::BLUE));
+        spec.set_background(
+            make_data(vec![2.0_f64, 4.0_f64, 0.0_f64, 10.0_f64], 2.0_f64),
+            Some(Color::BLUE),
+        );
 
         assert_eq!(spec.color_foreground, Color::RED);
         assert_eq!(spec.color_background, Color::BLUE);
@@ -446,16 +575,26 @@ mod tests {
                 .unwrap()
                 .as_slice()
                 .unwrap(),
-            &[1.0, 2.0, 0.0, 5.0]
+            &[1.0_f64, 2.0_f64, 0.0_f64, 5.0_f64]
         );
 
         let fg_log = spec.get_foreground(true, false).unwrap();
-        assert!((fg_log[0] - 1.0).abs() < 1e-12);
-        assert!(fg_log[2].is_nan());
+        let fg_slice = fg_log.as_slice().unwrap();
+        assert!(
+            fg_slice
+                .first()
+                .is_some_and(|val| (val - 1.0_f64).abs() < 1.0e-12_f64)
+        );
+        assert!(fg_slice.get(2).is_some_and(|val| val.is_nan()));
 
         let bg_log = spec.get_background(true, false).unwrap();
-        assert!(bg_log[2].is_nan());
-        assert!((bg_log[3] - 1.0).abs() < 1e-12);
+        let bg_slice = bg_log.as_slice().unwrap();
+        assert!(bg_slice.get(2).is_some_and(|val| val.is_nan()));
+        assert!(
+            bg_slice
+                .get(3)
+                .is_some_and(|val| (val - 1.0_f64).abs() < 1.0e-12_f64)
+        );
     }
 
     #[test]
@@ -463,23 +602,23 @@ mod tests {
         let mut spec = Spectrum::new(4, "MetaSpec");
         let inst = UniqueInstrument::from_template("Det-1", &GenericInstrument::default());
         spec.set_instrument(inst);
-        spec.set_foreground(make_data(vec![1.0; 4], 1.0), None);
+        spec.set_foreground(make_data(vec![1.0_f64; 4], 1.0_f64), None);
 
         assert!(spec.get_instrument().is_some());
         assert!(spec.foreground.as_ref().unwrap().instrument.is_some());
 
         let roi = Roi {
-            tag: "r1".to_string(),
-            alias: "Peak".to_string(),
-            spectrum: "MetaSpec".to_string(),
-            roi_bound: (1.0, 3.0),
-            region_bound: (0.0, 4.0),
+            tag: "r1".to_owned(),
+            alias: "Peak".to_owned(),
+            spectrum: "MetaSpec".to_owned(),
+            roi_bound: (1.0_f64, 3.0_f64),
+            region_bound: (0.0_f64, 4.0_f64),
             fit_type: FitType::None,
             bkg_type: BkgType::None,
             bkg_est_channels: 2,
             fit: None,
-            roi_counts: 0.0,
-            live_time: 1.0,
+            roi_counts: 0.0_f64,
+            live_time: 1.0_f64,
             emission: None,
             meta: serde_json::Map::new(),
             merge: false,
@@ -499,75 +638,10 @@ mod tests {
     #[test]
     fn spectrum_zero_live_time_returns_none_for_cps() {
         let mut spec = Spectrum::new(4, "ZeroLt");
-        spec.set_foreground(make_data(vec![1.0; 4], 0.0), None);
-        spec.set_background(make_data(vec![1.0; 4], 0.0), None);
+        spec.set_foreground(make_data(vec![1.0_f64; 4], 0.0_f64), None);
+        spec.set_background(make_data(vec![1.0_f64; 4], 0.0_f64), None);
 
         assert!(spec.get_foreground(false, true).is_none());
         assert!(spec.get_background(false, true).is_none());
-    }
-
-    mod prop_tests {
-        use super::*;
-        use proptest::prelude::*;
-
-        proptest! {
-            #[test]
-            fn prop_cps_and_bkg_sub_linear_invariants(
-                fg_counts in prop::collection::vec(0.0_f64..1e6_f64, 1..64),
-                fg_lt in 0.01_f64..1e4_f64,
-                bg_lt in 0.01_f64..1e4_f64,
-            ) {
-                let n = fg_counts.len();
-                let bg_counts: Vec<f64> = fg_counts.iter().map(|v| v * 0.25).collect();
-                let mut spec = Spectrum::new(n, "PropSpec");
-                spec.set_foreground(make_data(fg_counts.clone(), fg_lt), None);
-                spec.set_background(make_data(bg_counts.clone(), bg_lt), None);
-
-                let fg_cps = spec.get_foreground(false, true).unwrap();
-                let bg_cps = spec.get_background(false, true).unwrap();
-                let sub = spec.get_bkg_sub(false).unwrap();
-                let fg_log = spec.get_foreground(true, false).unwrap();
-
-                for i in 0..n {
-                    prop_assert!((fg_cps[i] - fg_counts[i] / fg_lt).abs() <= 1e-9 * fg_cps[i].abs().max(1.0));
-                    prop_assert!((bg_cps[i] - bg_counts[i] / bg_lt).abs() <= 1e-9 * bg_cps[i].abs().max(1.0));
-                    prop_assert!((sub[i] - (fg_cps[i] - bg_cps[i])).abs() <= 1e-9 * sub[i].abs().max(1.0));
-                    if fg_counts[i] > 0.0 {
-                        prop_assert!((fg_log[i] - fg_counts[i].log10()).abs() < 1e-12);
-                    } else {
-                        prop_assert!(fg_log[i].is_nan());
-                    }
-                }
-            }
-
-            #[test]
-            fn prop_linear_calibration_channel_round_trip(
-                channels in 4_usize..256_usize,
-                slope in 0.1_f64..10.0_f64,
-                offset in -50.0_f64..50.0_f64,
-            ) {
-                let mut spec = Spectrum::new(channels, "CalProp");
-                spec.apply_calibration(vec![slope, offset]);
-                for ch in 0..channels {
-                    let energy = slope.mul_add(ch as f64, offset);
-                    let recovered = spec.get_channel_from_energy(energy);
-                    // Allow ±1 channel only if floating-point truncation lands just below ch
-                    prop_assert!(recovered.abs_diff(ch) <= 1, "ch={ch}, energy={energy}, recovered={recovered}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn apply_calibration_detects_higher_degree_non_identity() {
-        let mut spec = Spectrum::new(8, "QuadCal");
-        spec.apply_calibration(vec![0.01, 1.0, 0.0]);
-        assert!(spec.calibrated);
-
-        spec.apply_calibration(vec![0.0, 1.0, 0.0]);
-        assert!(!spec.calibrated);
-
-        spec.apply_calibration(vec![1.0, 0.0]);
-        assert!(!spec.calibrated);
     }
 }

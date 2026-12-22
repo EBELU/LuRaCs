@@ -17,65 +17,57 @@ use luracs_numerics::ResolutionSignature;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GenericInstrument {
-    /// Instrument model designation (e.g. `"NaI-3x3"`).
-    pub model: String,
-    /// Detector manufacturer name.
-    pub manufacturer: String,
-    /// Detector family (e.g. `"Scintillator"`, `"HPGe"`).
-    pub detector_type: String,
-
+    /// Crystal dimensions in `cm`; each entry carries its own uncertainty.
+    #[serde(with = "opt_vec_quantity_serde::cm")]
+    pub detector_dimensions_cm: Option<Vec<Quantity>>,
     /// Active crystal or sensor material (e.g. `"NaI(Tl)"`, `"LaBr3(Ce)"`).
     pub detector_material: Option<String>,
     /// Crystal geometry label (e.g. `"Cylinder"`, `"Box"`).
     pub detector_shape: Option<String>,
-
-    /// Crystal dimensions in `cm`; each entry carries its own uncertainty.
-    #[serde(with = "opt_vec_quantity_serde::cm")]
-    pub detector_dimensions_cm: Option<Vec<Quantity>>,
-
-    /// Parametric FWHM resolution curve model.
-    pub resolution_fn: Option<ResolutionSignature>,
-    /// Fitted parameters for [`Self::resolution_fn`].
-    pub resolution_params: Option<Vec<f64>>,
-    /// Reference energies in `keV` used to fit the resolution curve.
-    pub resolution_e_points: Option<Vec<f64>>,
-
-    /// Measured FWHM values at [`Self::resolution_e_points`]; each carries its own uncertainty.
-    #[serde(with = "opt_vec_quantity_serde::dimensionless")]
-    pub resolution_fwhm_points: Option<Vec<Quantity>>,
-
-    /// Timestamp when the resolution calibration was created.
-    #[serde(default, with = "crate::datetime::serde_zoned::optional")]
-    pub resolution_created: Option<jiff::ZonedDateTime>,
-
-    /// Parametric intrinsic efficiency curve model.
-    pub int_efficiency_fn: Option<EfficiencySignature>,
-
-    /// Fitted intrinsic efficiency parameters; each carries its own uncertainty.
-    #[serde(with = "opt_vec_quantity_serde::dimensionless")]
-    pub int_efficiency_params: Option<Vec<Quantity>>,
-
-    /// Reference energies in `keV` used to fit the intrinsic efficiency curve.
-    pub int_efficiency_e_points: Option<Vec<f64>>,
-
-    /// Measured intrinsic efficiency points at [`Self::int_efficiency_e_points`];
-    /// each carries its own uncertainty.
-    #[serde(with = "opt_vec_quantity_serde::dimensionless")]
-    pub int_efficiency_eff_points: Option<Vec<Quantity>>,
+    /// Detector family (e.g. `"Scintillator"`, `"HPGe"`).
+    pub detector_type: String,
 
     /// Timestamp when the intrinsic efficiency calibration was created.
     #[serde(default, with = "crate::datetime::serde_zoned::optional")]
     pub int_efficiency_created: Option<jiff::ZonedDateTime>,
     /// Free-text description of the intrinsic efficiency measurement geometry.
     pub int_efficiency_description: Option<String>,
+    /// Reference energies in `keV` used to fit the intrinsic efficiency curve.
+    pub int_efficiency_e_points: Option<Vec<f64>>,
+    /// Measured intrinsic efficiency points at [`Self::int_efficiency_e_points`];
+    /// each carries its own uncertainty.
+    #[serde(with = "opt_vec_quantity_serde::dimensionless")]
+    pub int_efficiency_eff_points: Option<Vec<Quantity>>,
+    /// Parametric intrinsic efficiency curve model.
+    pub int_efficiency_fn: Option<EfficiencySignature>,
+    /// Fitted intrinsic efficiency parameters; each carries its own uncertainty.
+    #[serde(with = "opt_vec_quantity_serde::dimensionless")]
+    pub int_efficiency_params: Option<Vec<Quantity>>,
+
+    /// Detector manufacturer name.
+    pub manufacturer: String,
+    /// Instrument model designation (e.g. `"NaI-3x3"`).
+    pub model: String,
+    /// Free-text notes about the detector model.
+    pub remark: String,
+
+    /// Timestamp when the resolution calibration was created.
+    #[serde(default, with = "crate::datetime::serde_zoned::optional")]
+    pub resolution_created: Option<jiff::ZonedDateTime>,
+    /// Reference energies in `keV` used to fit the resolution curve.
+    pub resolution_e_points: Option<Vec<f64>>,
+    /// Parametric FWHM resolution curve model.
+    pub resolution_fn: Option<ResolutionSignature>,
+    /// Measured FWHM values at [`Self::resolution_e_points`]; each carries its own uncertainty.
+    #[serde(with = "opt_vec_quantity_serde::dimensionless")]
+    pub resolution_fwhm_points: Option<Vec<Quantity>>,
+    /// Fitted parameters for [`Self::resolution_fn`].
+    pub resolution_params: Option<Vec<f64>>,
 
     /// Detector response matrix mapping incident energy bins to measured channels.
     pub response_matrix: Option<Array2<f64>>,
     /// Expected `[rows, cols]` dimensions of [`Self::response_matrix`].
     pub response_matrix_shape: Option<[usize; 2]>,
-
-    /// Free-text notes about the detector model.
-    pub remark: String,
 }
 
 /// Specific physical detector instance with its own energy calibration.
@@ -102,31 +94,31 @@ pub struct GenericInstrument {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UniqueInstrument {
-    /// Unique name or serial identifier for this detector unit.
-    pub name: String,
-
-    /// Degree of the energy-calibration polynomial.
-    pub calibration_poly_order: Option<u32>,
+    /// Measured peak centroids in channels corresponding to [`Self::calibration_energy_points`].
+    pub calibration_channel_points: Option<Vec<f64>>,
     /// Energy-calibration polynomial coefficients in descending degree order
     /// (`[a_n, …, a_0]`, producing `keV` from channel index).
     pub calibration_coefficients: Option<Vec<f64>>,
-    /// Reference peak energies in `keV` used for energy calibration.
-    pub calibration_energy_points: Option<Vec<f64>>,
-    /// Measured peak centroids in channels corresponding to [`Self::calibration_energy_points`].
-    pub calibration_channel_points: Option<Vec<f64>>,
     /// Timestamp when the energy calibration was performed.
     #[serde(default, with = "crate::datetime::serde_zoned::optional")]
     pub calibration_date: Option<jiff::ZonedDateTime>,
+    /// Reference peak energies in `keV` used for energy calibration.
+    pub calibration_energy_points: Option<Vec<f64>>,
+    /// Degree of the energy-calibration polynomial.
+    pub calibration_poly_order: Option<u32>,
 
     /// Inherited model-level detector specification.
     // NOTE: `#[serde(flatten)]` keeps serialized JSON flat so existing instrument
     // library files deserialize without a nested `"generic"` wrapper object.
     #[serde(flatten)]
     pub generic: GenericInstrument,
+    /// Unique name or serial identifier for this detector unit.
+    pub name: String,
 }
 
 impl GenericInstrument {
     /// Returns a deep clone of this instrument template.
+    #[must_use]
     pub fn get_copy(&self) -> Self {
         self.clone()
     }
@@ -134,15 +126,16 @@ impl GenericInstrument {
 
 impl UniqueInstrument {
     /// Creates a named [`UniqueInstrument`] cloned from `template` with no energy calibration yet.
-    pub fn from_template(name: impl Into<String>, template: &GenericInstrument) -> Self {
+    #[must_use]
+    pub fn from_template<Name: Into<String>>(name: Name, template: &GenericInstrument) -> Self {
         Self {
-            name: name.into(),
-            calibration_poly_order: None,
-            calibration_coefficients: None,
-            calibration_energy_points: None,
             calibration_channel_points: None,
+            calibration_coefficients: None,
             calibration_date: None,
+            calibration_energy_points: None,
+            calibration_poly_order: None,
             generic: template.clone(),
+            name: name.into(),
         }
     }
 }
@@ -167,13 +160,13 @@ mod tests {
     use crate::quantity_helper::{cm, dimensionless};
 
     #[test]
-    fn test_generic_and_unique_instrument_lifecycle_and_serde() {
+    fn generic_and_unique_instrument_lifecycle_and_serde() {
         let generic = GenericInstrument {
-            model: "NaI-3x3".to_string(),
-            manufacturer: "Acme".to_string(),
-            detector_type: "Scintillator".to_string(),
-            detector_dimensions_cm: Some(vec![Quantity::new(7.62, 0.1, cm())]),
-            resolution_fwhm_points: Some(vec![Quantity::new(45.0, 1.0, dimensionless())]),
+            model: "NaI-3x3".to_owned(),
+            manufacturer: "Acme".to_owned(),
+            detector_type: "Scintillator".to_owned(),
+            detector_dimensions_cm: Some(vec![Quantity::new(7.62_f64, 0.1_f64, cm())]),
+            resolution_fwhm_points: Some(vec![Quantity::new(45.0_f64, 1.0_f64, dimensionless())]),
             ..Default::default()
         };
         let copy = generic.get_copy();
@@ -182,7 +175,7 @@ mod tests {
         let mut unique = UniqueInstrument::from_template("Det-1", &generic);
         assert_eq!(unique.name, "Det-1");
         assert_eq!(unique.model, "NaI-3x3");
-        unique.remark = "updated".to_string();
+        unique.remark = "updated".to_owned();
         assert_eq!(unique.generic.remark, "updated");
 
         let json = serde_json::to_string(&unique).unwrap();

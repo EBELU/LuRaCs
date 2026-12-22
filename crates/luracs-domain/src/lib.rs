@@ -56,7 +56,6 @@ mod report_template;
 mod roi;
 mod spectrum;
 
-#[allow(unused_imports)]
 pub use color::{Color, Stroke};
 pub use converters::convert_background_to_spectrum;
 pub use instrument::*;
