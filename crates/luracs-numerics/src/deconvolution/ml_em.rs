@@ -18,36 +18,54 @@ pub const FWHM_C: f64 = 2.354_820_045_030_949_3;
 pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 
 /// Configuration options for [`ml_em`] and [`super::richardson_lucy::richardson_lucy`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct MlEmOptions {
     /// Number of multiplicative ML-EM iterations to execute (default: `30`).
     pub iterations: usize,
 }
 
+impl Default for MlEmOptions {
+    fn default() -> Self {
+        Self { iterations: 30 }
+    }
+}
+
 /// Computes backward projection `out = R * ratio`, gathering measured-space ratios into source channels.
 fn backward(matrix: &CsrMatrix, ratio: &Array1<f64>, out: &mut Array1<f64>) {
-    assert_eq!(ratio.len(), matrix.ncols());
-    assert_eq!(out.len(), matrix.nrows());
+    assert_eq!(
+        ratio.len(),
+        matrix.ncols(),
+        "ratio length must match matrix columns"
+    );
+    assert_eq!(
+        out.len(),
+        matrix.nrows(),
+        "output length must match matrix rows"
+    );
 
     let row_dot = |row: usize| {
-        let mut sum = 0.0;
+        let (cols, vals) = matrix.row_entries(row);
+        let mut sum = 0.0_f64;
 
-        for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
-            sum = matrix.values[idx].mul_add(ratio[matrix.indices[idx]], sum);
+        for (&col, &val) in cols.iter().zip(vals.iter()) {
+            if let Some(&ratio_val) = ratio.get(col) {
+                sum = val.mul_add(ratio_val, sum);
+            }
         }
 
         sum
     };
 
-    if matrix.nrows() >= PARALLEL_ROW_THRESHOLD {
-        out.as_slice_mut()
-            .expect("output must be contiguous")
+    if matrix.nrows() >= PARALLEL_ROW_THRESHOLD
+        && let Some(out_slice) = out.as_slice_mut()
+    {
+        out_slice
             .par_iter_mut()
             .enumerate()
             .for_each(|(row, value)| *value = row_dot(row));
     } else {
-        for row in 0..matrix.nrows() {
-            out[row] = row_dot(row);
+        for (row, value) in out.iter_mut().enumerate() {
+            *value = row_dot(row);
         }
     }
 }
@@ -56,25 +74,36 @@ fn backward(matrix: &CsrMatrix, ratio: &Array1<f64>, out: &mut Array1<f64>) {
 ///
 /// Row `j` of `matrix` stores the normalized detector response to a mono-energetic
 /// photon at source channel `j`, so `out[col] += x[j] * R[j, col]`.
-fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
-    assert_eq!(x.len(), matrix.nrows());
-    assert_eq!(out.len(), matrix.ncols());
+fn forward(matrix: &CsrMatrix, source: &Array1<f64>, out: &mut Array1<f64>) {
+    assert_eq!(
+        source.len(),
+        matrix.nrows(),
+        "source length must match matrix rows"
+    );
+    assert_eq!(
+        out.len(),
+        matrix.ncols(),
+        "output length must match matrix columns"
+    );
 
-    if matrix.nrows() >= PARALLEL_ROW_THRESHOLD {
+    if matrix.nrows() >= PARALLEL_ROW_THRESHOLD
+        && let Some(out_slice) = out.as_slice_mut()
+    {
         let ncols = matrix.ncols();
 
         let result = (0..matrix.nrows())
             .into_par_iter()
             .fold(
-                || vec![0.0; ncols],
+                || vec![0.0_f64; ncols],
                 |mut local, row| {
-                    let value = x[row];
+                    let value = source.get(row).copied().unwrap_or(0.0_f64);
 
-                    if value != 0.0 {
-                        for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
-                            let col = matrix.indices[idx];
-
-                            local[col] = matrix.values[idx].mul_add(value, local[col]);
+                    if value != 0.0_f64 {
+                        let (cols, vals) = matrix.row_entries(row);
+                        for (&col, &entry) in cols.iter().zip(vals.iter()) {
+                            if let Some(acc) = local.get_mut(col) {
+                                *acc = entry.mul_add(value, *acc);
+                            }
                         }
                     }
 
@@ -82,32 +111,31 @@ fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
                 },
             )
             .reduce(
-                || vec![0.0; ncols],
-                |mut a, b| {
-                    for (x, y) in a.iter_mut().zip(b) {
-                        *x += y;
+                || vec![0.0_f64; ncols],
+                |mut lhs, rhs| {
+                    for (acc, val) in lhs.iter_mut().zip(rhs) {
+                        *acc += val;
                     }
-                    a
+                    lhs
                 },
             );
 
-        out.as_slice_mut()
-            .expect("output must be contiguous")
-            .copy_from_slice(&result);
+        out_slice.copy_from_slice(&result);
     } else {
-        out.fill(0.0);
+        out.fill(0.0_f64);
 
         for row in 0..matrix.nrows() {
-            let value = x[row];
+            let value = source.get(row).copied().unwrap_or(0.0_f64);
 
-            if value == 0.0 {
+            if value == 0.0_f64 {
                 continue;
             }
 
-            for idx in matrix.offsets[row]..matrix.offsets[row + 1] {
-                let col = matrix.indices[idx];
-
-                out[col] = matrix.values[idx].mul_add(value, out[col]);
+            let (cols, vals) = matrix.row_entries(row);
+            for (&col, &entry) in cols.iter().zip(vals.iter()) {
+                if let Some(acc) = out.get_mut(col) {
+                    *acc = entry.mul_add(value, *acc);
+                }
             }
         }
     }
@@ -121,6 +149,7 @@ fn forward(matrix: &CsrMatrix, x: &Array1<f64>, out: &mut Array1<f64>) {
 /// # Panics
 ///
 /// Panics if `matrix` is not `y.len() × y.len()` or if `sensitivity.len() != y.len()`.
+#[must_use]
 pub fn ml_em(
     y: &Array1<f64>,
     matrix: &CsrMatrix,
@@ -149,8 +178,8 @@ pub fn ml_em(
     for _ in 0..opts.iterations {
         forward(matrix, &x, &mut estimate);
 
-        for ((r, &yi), &est) in ratio.iter_mut().zip(y.iter()).zip(estimate.iter()) {
-            *r = yi / (est + EPSILON);
+        for ((ratio_val, &yi), &est) in ratio.iter_mut().zip(y.iter()).zip(estimate.iter()) {
+            *ratio_val = yi / (est + EPSILON);
         }
 
         backward(matrix, &ratio, &mut correction);
@@ -163,18 +192,12 @@ pub fn ml_em(
     x
 }
 
-impl Default for MlEmOptions {
-    fn default() -> Self {
-        Self { iterations: 30 }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_ml_em_asymmetric_lower_triangular_compton_response() {
+    fn ml_em_asymmetric_lower_triangular_compton_response() {
         // Row j is the normalised detector response for a photon at source channel j.
         // A high-energy photon at channel 3 deposits 50% in its photopeak (col 3)
         // and 50% into a lower-energy Compton continuum (cols 0, 1, 2).
@@ -188,40 +211,49 @@ mod tests {
             0, 1, 2, // row 2: 20% col 0, 20% col 1, 60% col 2
             0, 1, 2, 3, // row 3: 15% col 0, 15% col 1, 20% col 2, 50% col 3
         ];
-        let values = vec![1.0, 0.3, 0.7, 0.2, 0.2, 0.6, 0.15, 0.15, 0.2, 0.5];
+        let values = vec![
+            1.0_f64, 0.3_f64, 0.7_f64, 0.2_f64, 0.2_f64, 0.6_f64, 0.15_f64, 0.15_f64, 0.2_f64,
+            0.5_f64,
+        ];
         let csr = CsrMatrix::from_parts(offsets, indices, values, n);
 
         // True source: 1000 counts purely at high-energy channel 3.
-        let x_true = Array1::from_vec(vec![0.0, 0.0, 0.0, 1000.0]);
+        let x_true = Array1::from_vec(vec![0.0_f64, 0.0_f64, 0.0_f64, 1_000.0_f64]);
         let mut y_measured = Array1::zeros(n);
         forward(&csr, &x_true, &mut y_measured);
-        assert!((y_measured[0] - 150.0).abs() < 1e-9);
-        assert!((y_measured[1] - 150.0).abs() < 1e-9);
-        assert!((y_measured[2] - 200.0).abs() < 1e-9);
-        assert!((y_measured[3] - 500.0).abs() < 1e-9);
+        assert!((y_measured.get(0).copied().unwrap() - 150.0).abs() < 1e-9_f64);
+        assert!((y_measured.get(1).copied().unwrap() - 150.0).abs() < 1e-9_f64);
+        assert!((y_measured.get(2).copied().unwrap() - 200.0).abs() < 1e-9_f64);
+        assert!((y_measured.get(3).copied().unwrap() - 500.0).abs() < 1e-9_f64);
 
         let sens = Array1::ones(n);
         let x_rec = ml_em(&y_measured, &csr, &sens, &MlEmOptions { iterations: 500 });
         assert!(
-            (x_rec[3] - 1000.0).abs() < 3.0,
+            (x_rec.get(3).copied().unwrap() - 1_000.0).abs() < 3.0_f64,
             "high-energy photopeak should recover ~1000 counts, got {x_rec:?}"
         );
         assert!(
-            x_rec[0] < 1.0 && x_rec[1] < 1.0 && x_rec[2] < 2.0,
+            x_rec.get(0).copied().unwrap() < 1.0_f64
+                && x_rec.get(1).copied().unwrap() < 1.0_f64
+                && x_rec.get(2).copied().unwrap() < 2.0_f64,
             "Compton continuum should collapse back into channel 3, got {x_rec:?}"
         );
     }
 
     #[test]
-    fn test_ml_em_serial_and_parallel_identity() {
+    fn ml_em_serial_and_parallel_identity() {
         let opts = MlEmOptions::default();
         assert_eq!(opts.iterations, 30);
 
         // Small serial case (n = 4 < 512)
         let n_small = 4;
-        let csr_small =
-            CsrMatrix::from_parts(vec![0, 1, 2, 3, 4], vec![0, 1, 2, 3], vec![1.0; 4], n_small);
-        let y_small = Array1::from_vec(vec![0.0, 10.0, 20.0, 0.0]);
+        let csr_small = CsrMatrix::from_parts(
+            vec![0, 1, 2, 3, 4],
+            vec![0, 1, 2, 3],
+            vec![1.0_f64; 4],
+            n_small,
+        );
+        let y_small = Array1::from_vec(vec![0.0_f64, 10.0_f64, 20.0_f64, 0.0_f64]);
         let sens_small = Array1::ones(n_small);
         let x_small = ml_em(
             &y_small,
@@ -229,19 +261,21 @@ mod tests {
             &sens_small,
             &MlEmOptions { iterations: 5 },
         );
-        assert!((x_small[1] - 10.0).abs() < 1e-6);
-        assert!((x_small[2] - 20.0).abs() < 1e-6);
+        assert!((x_small.get(1).copied().unwrap() - 10.0).abs() < 1e-6_f64);
+        assert!((x_small.get(2).copied().unwrap() - 20.0).abs() < 1e-6_f64);
 
         // Large parallel case (n = 512 >= PARALLEL_ROW_THRESHOLD)
         let n_big = PARALLEL_ROW_THRESHOLD;
         let offsets: Vec<usize> = (0..=n_big).collect();
         let indices: Vec<usize> = (0..n_big).collect();
-        let values = vec![1.0; n_big];
+        let values = vec![1.0_f64; n_big];
         let csr_big = CsrMatrix::from_parts(offsets, indices, values, n_big);
         let mut y_big = Array1::zeros(n_big);
-        y_big[100] = 50.0;
+        if let Some(cell) = y_big.get_mut(100) {
+            *cell = 50.0_f64;
+        }
         let sens_big = Array1::ones(n_big);
         let x_big = ml_em(&y_big, &csr_big, &sens_big, &MlEmOptions { iterations: 2 });
-        assert!((x_big[100] - 50.0).abs() < 1e-6);
+        assert!((x_big.get(100).copied().unwrap() - 50.0).abs() < 1e-6_f64);
     }
 }

@@ -1,9 +1,9 @@
-//! Peak detection via multi-scale zero-area Mexican-hat matched filtering,
-//! adaptive LLS-SNIP continuum estimation, and joint Cash Poisson MLE
-//! discrimination with doublet rescue and sub-Sparrow blend splitting.
+//! Multi-scale gamma-ray peak detection and statistical validation.
 //!
-//! Also preserves the legacy Savitzky-Golay manual-window path via
-//! [`find_peaks`] and `PeakFinderConfig::manual_window_length`.
+//! Combines zero-area Mexican-hat matched filtering, adaptive LLS-SNIP continuum
+//! estimation, and joint Cash Poisson MLE discrimination with doublet rescue
+//! and sub-Sparrow blend splitting. Also preserves the legacy Savitzky-Golay
+//! manual-window path via [`find_peaks`] and `PeakFinderConfig::manual_window_length`.
 
 mod cash_solver;
 mod discriminator;

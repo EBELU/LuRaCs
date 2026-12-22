@@ -11,19 +11,8 @@ use thiserror::Error;
 pub use crate::helpers::median;
 
 /// Error returned by Savitzky–Golay coefficient computation or filtering.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Error, PartialEq, Eq)]
 pub enum SavgolError {
-    /// Window length is zero or even (must be positive and odd).
-    #[error("window_length must be odd (got {0})")]
-    EvenWindow(usize),
-    /// Polynomial order is greater than or equal to `window_length`.
-    #[error("polyorder ({polyorder}) must be < window_length ({window})")]
-    PolyorderTooLarge {
-        /// Requested polynomial order.
-        polyorder: usize,
-        /// Supplied window length.
-        window: usize,
-    },
     /// Derivative order exceeds `polyorder`.
     #[error("deriv ({deriv}) must be <= polyorder ({polyorder})")]
     DerivTooLarge {
@@ -31,6 +20,20 @@ pub enum SavgolError {
         deriv: usize,
         /// Supplied polynomial order.
         polyorder: usize,
+    },
+    /// Window length is zero or even (must be positive and odd).
+    #[error("window_length must be odd (got {0})")]
+    EvenWindow(usize),
+    /// SVD of the Vandermonde design matrix failed to produce `U` or `V^T`.
+    #[error("pseudo-inverse of Vandermonde matrix failed (SVD did not converge)")]
+    PinvFailed,
+    /// Polynomial order is greater than or equal to `window_length`.
+    #[error("polyorder ({polyorder}) must be < window_length ({window})")]
+    PolyorderTooLarge {
+        /// Requested polynomial order.
+        polyorder: usize,
+        /// Supplied window length.
+        window: usize,
     },
     /// Signal length does not exceed `window_length / 2`, making reflection padding undefined.
     #[error("signal length ({signal}) must be > half window_length ({half})")]
@@ -40,17 +43,18 @@ pub enum SavgolError {
         /// Half window length (`window_length / 2`).
         half: usize,
     },
-    /// SVD of the Vandermonde design matrix failed to produce `U` or `V^T`.
-    #[error("pseudo-inverse of Vandermonde matrix failed (SVD did not converge)")]
-    PinvFailed,
 }
 
 /// Convenience `Result` alias for [`SavgolError`].
-pub type SavgolResult<T> = std::result::Result<T, SavgolError>;
+pub type SavgolResult<T> = Result<T, SavgolError>;
 
 #[inline]
-fn factorial(n: usize) -> u64 {
-    (1..=n as u64).product()
+fn factorial_f64(n: usize) -> f64 {
+    let mut prod = 1.0_f64;
+    for step in 1..=n {
+        prod *= f64::from(u32::try_from(step).unwrap_or(u32::MAX));
+    }
+    prod
 }
 
 /// Computes Savitzky–Golay correlation coefficients for a window of length `window_length`.
@@ -82,35 +86,41 @@ pub fn savgol_coeffs(
         return Err(SavgolError::DerivTooLarge { deriv, polyorder });
     }
 
-    let half = (window_length / 2) as isize;
-    let cols = polyorder + 1;
+    let half = (window_length / 2).cast_signed();
+    let cols = polyorder.saturating_add(1);
 
     // Vandermonde matrix V[i, j] = x[i]^j, j in 0..=polyorder.
-    let v = DMatrix::<f64>::from_fn(window_length, cols, |i, j| {
-        let x = (i as isize - half) as f64;
-        x.powi(j as i32)
+    let vandermonde = DMatrix::<f64>::from_fn(window_length, cols, |row, col| {
+        let offset = row.cast_signed().saturating_sub(half);
+        let x_pos = f64::from(i32::try_from(offset).unwrap_or(i32::MAX));
+        let exp = i32::try_from(col).unwrap_or(i32::MAX);
+        x_pos.powi(exp)
     });
 
-    let svd = v.svd(true, true);
-    let u = svd.u.ok_or(SavgolError::PinvFailed)?;
+    let svd = vandermonde.svd(true, true);
+    let left_u = svd.u.ok_or(SavgolError::PinvFailed)?;
     let vt = svd.v_t.ok_or(SavgolError::PinvFailed)?;
-    let s = svd.singular_values;
+    let singular_vals = svd.singular_values;
 
-    let max_s = s.iter().copied().fold(0.0_f64, f64::max);
-    let tol = max_s * 1e-10;
-    let fact = factorial(deriv) as f64;
+    let max_s = singular_vals.iter().copied().fold(0.0_f64, f64::max);
+    let tol = max_s * 1e-10_f64;
+    let fact = factorial_f64(deriv);
 
     // INVARIANT: Row `deriv` of the Moore-Penrose pseudoinverse V^+ = V * S^-1 * U^T
     // scaled by `deriv!` gives the exact minimum-norm correlation weights for the
     // `deriv`-th derivative at x = 0; singular values <= 1e-10 * max_s are truncated.
-    let mut coeffs = vec![0.0; window_length];
-    for k in 0..s.len() {
-        if s[k] <= tol {
+    let mut coeffs = vec![0.0_f64; window_length];
+    for (mode_idx, &sigma) in singular_vals.iter().enumerate() {
+        if sigma <= tol {
             continue;
         }
-        let scale = (vt[(k, deriv)] / s[k]) * fact;
-        for i in 0..window_length {
-            coeffs[i] = scale.mul_add(u[(i, k)], coeffs[i]);
+        let Some(&vt_val) = vt.get((mode_idx, deriv)) else {
+            continue;
+        };
+        let scale = (vt_val / sigma) * fact;
+        let col = left_u.column(mode_idx);
+        for (coeff, &u_val) in coeffs.iter_mut().zip(col.iter()) {
+            *coeff = scale.mul_add(u_val, *coeff);
         }
     }
 
@@ -172,17 +182,19 @@ pub fn savgol_filter_with_coeffs(y: &[f64], coeffs: &[f64]) -> SavgolResult<Vec<
 
     let mut out = Vec::with_capacity(n);
     let coeffs_view = ArrayView1::from(coeffs);
+    let two_half = half.saturating_mul(2);
+    let three_half = half.saturating_mul(3);
 
     // Handle short signals where left and right reflection zones overlap
     // (half < n < window_length).
     if n < window_length {
-        let mut ypad = Vec::with_capacity(n + 2 * half);
-        for i in (1..=half).rev() {
-            ypad.push(y[i]);
-        }
+        let mut ypad = Vec::with_capacity(n.saturating_add(two_half));
+        ypad.extend(y.get(1..=half).into_iter().flatten().rev().copied());
         ypad.extend_from_slice(y);
-        for k in 0..half {
-            ypad.push(y[n - 2 - k]);
+        for offset in 0..half {
+            if let Some(&val) = y.get(n.saturating_sub(2).saturating_sub(offset)) {
+                ypad.push(val);
+            }
         }
         for window in ypad.windows(window_length).take(n) {
             out.push(ArrayView1::from(window).dot(&coeffs_view));
@@ -191,11 +203,11 @@ pub fn savgol_filter_with_coeffs(y: &[f64], coeffs: &[f64]) -> SavgolResult<Vec<
     }
 
     // 1. Left boundary (`half` output samples): requires `3 * half` samples.
-    let mut left_buf = Vec::with_capacity(3 * half);
-    for i in (1..=half).rev() {
-        left_buf.push(y[i]);
+    let mut left_buf = Vec::with_capacity(three_half);
+    left_buf.extend(y.get(1..=half).into_iter().flatten().rev().copied());
+    if let Some(head) = y.get(..two_half) {
+        left_buf.extend_from_slice(head);
     }
-    left_buf.extend_from_slice(&y[..2 * half]);
     for window in left_buf.windows(window_length).take(half) {
         out.push(ArrayView1::from(window).dot(&coeffs_view));
     }
@@ -206,10 +218,14 @@ pub fn savgol_filter_with_coeffs(y: &[f64], coeffs: &[f64]) -> SavgolResult<Vec<
     }
 
     // 3. Right boundary (`half` output samples): requires `3 * half` samples.
-    let mut right_buf = Vec::with_capacity(3 * half);
-    right_buf.extend_from_slice(&y[(n - 2 * half)..]);
-    for k in 0..half {
-        right_buf.push(y[n - 2 - k]);
+    let mut right_buf = Vec::with_capacity(three_half);
+    if let Some(tail) = y.get(n.saturating_sub(two_half)..) {
+        right_buf.extend_from_slice(tail);
+    }
+    for offset in 0..half {
+        if let Some(&val) = y.get(n.saturating_sub(2).saturating_sub(offset)) {
+            right_buf.push(val);
+        }
     }
     for window in right_buf.windows(window_length).take(half) {
         out.push(ArrayView1::from(window).dot(&coeffs_view));
@@ -223,7 +239,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_savgol_errors_and_short_signal_path() {
+    fn savgol_errors_and_short_signal_path() {
         assert!(matches!(
             savgol_coeffs(4, 2, 0),
             Err(SavgolError::EvenWindow(4))
@@ -239,19 +255,20 @@ mod tests {
 
         let coeffs = savgol_coeffs(5, 2, 0).unwrap();
         assert!(matches!(
-            savgol_filter_with_coeffs(&[1.0, 2.0], &[1.0, 2.0]),
+            savgol_filter_with_coeffs(&[1.0_f64, 2.0_f64], &[1.0_f64, 2.0_f64]),
             Err(SavgolError::EvenWindow(2))
         ));
         assert!(matches!(
-            savgol_filter_with_coeffs(&[1.0, 2.0], &coeffs),
+            savgol_filter_with_coeffs(&[1.0_f64, 2.0_f64], &coeffs),
             Err(SavgolError::SignalTooShort { .. })
         ));
 
         // Short signal where half < n < window_length (2 < 4 < 5)
-        let short_out = savgol_filter_with_coeffs(&[1.0, 1.0, 1.0, 1.0], &coeffs).unwrap();
+        let short_out =
+            savgol_filter_with_coeffs(&[1.0_f64, 1.0_f64, 1.0_f64, 1.0_f64], &coeffs).unwrap();
         assert_eq!(short_out.len(), 4);
-        for v in short_out {
-            assert!((v - 1.0).abs() < 1e-10);
+        for val in short_out {
+            assert!((val - 1.0_f64).abs() < 1e-10_f64);
         }
     }
 }

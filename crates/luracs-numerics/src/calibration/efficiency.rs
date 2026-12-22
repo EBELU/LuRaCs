@@ -1,5 +1,7 @@
 //! Analytic detector intrinsic peak-efficiency calculation with uncertainty propagation.
 
+use std::ops::{Div, Mul};
+
 use crate::quantity::{Quantity, Unit};
 
 /// Computes the intrinsic full-energy peak efficiency of a detector.
@@ -10,6 +12,7 @@ use crate::quantity::{Quantity, Unit};
 ///
 /// Expected units: `activity_bq` in `Bq`, `source_detector_distance_cm` in `cm`,
 /// `emission_yield` dimensionless, `detector_area_cm2` in `cm²`, and `cps` in `counts/s`.
+#[must_use]
 pub fn u_intrinsic_efficiency(
     activity_bq: &Quantity,
     source_detector_distance_cm: &Quantity,
@@ -19,9 +22,12 @@ pub fn u_intrinsic_efficiency(
 ) -> Quantity {
     let four_pi = Quantity::new(4.0 * std::f64::consts::PI, 0.0, Unit::ONE);
 
-    let d_squared = source_detector_distance_cm * source_detector_distance_cm;
-    let solid_angle = detector_area_cm2 / (d_squared * four_pi);
-    cps / (activity_bq * emission_yield * solid_angle)
+    let d_squared = Mul::mul(source_detector_distance_cm, source_detector_distance_cm);
+    let solid_angle = Div::div(detector_area_cm2, Mul::mul(d_squared, four_pi));
+    Div::div(
+        cps,
+        Mul::mul(Mul::mul(activity_bq, emission_yield), solid_angle),
+    )
 }
 
 #[cfg(test)]
@@ -43,10 +49,10 @@ mod tests {
 
         let eff = u_intrinsic_efficiency(&activity, &distance, &yield_val, &area, &cps);
 
-        let expected_solid_angle = 20.0 / (4.0 * std::f64::consts::PI * 100.0);
-        let expected_mean = 12.0 / (10_000.0 * 0.85 * expected_solid_angle);
-        assert!((eff.value.mean() - expected_mean).abs() < 1e-9);
-        assert!(eff.value.std_dev() > 0.0);
+        let expected_solid_angle = 20.0_f64 / (4.0_f64 * std::f64::consts::PI * 100.0_f64);
+        let expected_mean = 12.0_f64 / (10_000.0_f64 * 0.85_f64 * expected_solid_angle);
+        assert!((eff.value.mean() - expected_mean).abs() < 1e-9_f64);
+        assert!(eff.value.std_dev() > 0.0_f64);
     }
 
     #[test]
@@ -59,7 +65,7 @@ mod tests {
             &scalar(250.0, 0.0),
         );
 
-        assert!((eff.value.mean() - 0.25).abs() < 1e-12);
-        assert_eq!(eff.value.std_dev(), 0.0);
+        assert!((eff.value.mean() - 0.25).abs() < 1e-12_f64);
+        assert_eq!(eff.value.std_dev(), 0.0_f64);
     }
 }

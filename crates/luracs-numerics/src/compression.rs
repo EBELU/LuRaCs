@@ -8,10 +8,10 @@
 //! compressed blobs round-trip deterministically across architectures.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read as _, Write as _};
 use std::path::Path;
 
-use base64::Engine;
+use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -23,17 +23,9 @@ use zip::{CompressionMethod, ZipWriter};
 /// Error returned by spectrum compression, Base64 decoding, or ZIP bundling.
 #[derive(Debug, Error)]
 pub enum CompressionError {
-    /// Underlying filesystem or zlib stream I/O failure.
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-
     /// Input text is not valid RFC 4648 standard Base64.
     #[error("base64 decode error: {0}")]
     Base64(#[from] base64::DecodeError),
-
-    /// ZIP archive creation or entry-writing failure.
-    #[error("zip error: {0}")]
-    Zip(#[from] zip::result::ZipError),
 
     /// Decompressed byte buffer is shorter than the requested channel count requires.
     #[error(
@@ -43,19 +35,49 @@ pub enum CompressionError {
     DecompressedTooShort {
         /// Number of bytes produced by zlib decompression.
         actual: usize,
-        /// Minimum byte length required (`channels * 4`).
-        needed: usize,
         /// Requested number of `u32` spectrum channels.
         channels: usize,
+        /// Minimum byte length required (`channels * 4`).
+        needed: usize,
     },
+
+    /// Underlying filesystem or zlib stream I/O failure.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 
     /// Input file path has no terminal filename component (e.g., `"/"`).
     #[error("path has no filename component: {0}")]
     NoFileName(String),
+
+    /// ZIP archive creation or entry-writing failure.
+    #[error("zip error: {0}")]
+    Zip(#[from] zip::result::ZipError),
 }
 
 /// Convenience `Result` alias for [`CompressionError`].
-pub type CompressionResult<T> = std::result::Result<T, CompressionError>;
+pub type CompressionResult<T> = Result<T, CompressionError>;
+
+fn saturate_f64_to_u32(val: f64) -> u32 {
+    if !val.is_finite() {
+        return if val.is_sign_positive() && !val.is_nan() {
+            u32::MAX
+        } else {
+            0_u32
+        };
+    }
+    if val < 1.0_f64 {
+        return 0_u32;
+    }
+    if val >= f64::from(u32::MAX) {
+        return u32::MAX;
+    }
+    // 1.0 <= val < u32::MAX: extract exact integer part from IEEE 754 binary64 bits.
+    let bits = val.to_bits();
+    let exp = ((bits >> 52_u32) & 0x7ff_u64).saturating_sub(1023_u64);
+    let mantissa = (bits & 0x000f_ffff_ffff_ffff_u64) | (1_u64 << 52_u32);
+    let shift = 52_u64.saturating_sub(exp);
+    u32::try_from(mantissa >> shift).unwrap_or(u32::MAX)
+}
 
 /// Compresses a `u32` channel-count slice using RFC 1950 zlib at level 6.
 ///
@@ -67,9 +89,9 @@ pub type CompressionResult<T> = std::result::Result<T, CompressionError>;
 pub fn compress_spectrum(counts: &[u32]) -> CompressionResult<Vec<u8>> {
     // INVARIANT: Wire format is packed little-endian u32 (4 bytes/channel) for
     // cross-architecture round-tripping and compatibility with little-endian hosts.
-    let mut raw = Vec::with_capacity(counts.len() * 4);
-    for c in counts {
-        raw.extend_from_slice(&c.to_le_bytes());
+    let mut raw = Vec::with_capacity(counts.len().saturating_mul(4));
+    for count in counts {
+        raw.extend_from_slice(&count.to_le_bytes());
     }
 
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(6));
@@ -87,7 +109,7 @@ pub fn compress_spectrum(counts: &[u32]) -> CompressionResult<Vec<u8>> {
 ///
 /// Returns [`CompressionError::Io`] if writing to or finalizing the zlib stream fails.
 pub fn compress_spectrum_f64(counts: &[f64]) -> CompressionResult<Vec<u8>> {
-    let converted: Vec<u32> = counts.iter().map(|&v| v as u32).collect();
+    let converted: Vec<u32> = counts.iter().copied().map(saturate_f64_to_u32).collect();
     compress_spectrum(&converted)
 }
 
@@ -118,23 +140,25 @@ pub fn decompress_spectrum(blob: &[u8], channel_count: usize) -> CompressionResu
 
     // INVARIANT: Framing requires exactly 4 little-endian bytes per channel;
     // any trailing bytes beyond `channel_count * 4` are ignored.
-    let needed = channel_count * 4;
-    if raw.len() < needed {
+    let needed = channel_count.saturating_mul(4);
+    let Some(framed) = raw.get(..needed) else {
         return Err(CompressionError::DecompressedTooShort {
             actual: raw.len(),
-            needed,
             channels: channel_count,
+            needed,
         });
-    }
+    };
 
     let mut out = Vec::with_capacity(channel_count);
-    for chunk in raw[..needed].as_chunks::<4>().0 {
-        out.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    let (chunks, _) = framed.as_chunks::<4>();
+    for chunk in chunks {
+        out.push(u32::from_le_bytes(*chunk));
     }
     Ok(out)
 }
 
 /// Encodes raw bytes as an RFC 4648 standard Base64 ASCII string.
+#[must_use]
 pub fn encode_base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
 }
@@ -150,11 +174,9 @@ pub fn encode_base64(bytes: &[u8]) -> String {
 ///   terminal filename component.
 /// - Returns [`CompressionError::Io`] if creating `zip_path` or reading an input file fails.
 /// - Returns [`CompressionError::Zip`] if writing or finalizing the ZIP archive fails.
-pub fn zip_files<P, Q>(
-    file_paths: impl IntoIterator<Item = P>,
-    zip_path: Q,
-) -> CompressionResult<()>
+pub fn zip_files<I, P, Q>(file_paths: I, zip_path: Q) -> CompressionResult<()>
 where
+    I: IntoIterator<Item = P>,
     P: AsRef<Path>,
     Q: AsRef<Path>,
 {
@@ -162,16 +184,16 @@ where
     let mut zip = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    for path in file_paths {
-        let path = path.as_ref();
+    for path_item in file_paths {
+        let path = path_item.as_ref();
         let name = path
             .file_name()
-            .and_then(|n| n.to_str())
+            .and_then(|file_name| file_name.to_str())
             .ok_or_else(|| CompressionError::NoFileName(path.display().to_string()))?;
 
         zip.start_file(name, options)?;
-        let mut f = BufReader::new(File::open(path)?);
-        std::io::copy(&mut f, &mut zip)?;
+        let mut reader = BufReader::new(File::open(path)?);
+        std::io::copy(&mut reader, &mut zip)?;
     }
 
     zip.finish()?;
@@ -181,48 +203,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_spectrum_zlib_and_base64_roundtrip() {
-        let counts = vec![0u32, 42, 1000, u32::MAX];
-        let blob = compress_spectrum(&counts).unwrap();
-        let decoded = decompress_spectrum(&blob, counts.len()).unwrap();
-        assert_eq!(decoded, counts);
-
-        let f64_counts = vec![0.0, 42.9, -5.0, 1000.0];
-        let blob2 = compress_spectrum_f64(&f64_counts).unwrap();
-        let decoded2 = decompress_spectrum(&blob2, f64_counts.len()).unwrap();
-        assert_eq!(decoded2, vec![0, 42, 0, 1000]);
-
-        // Too short error
-        let err = decompress_spectrum(&blob, counts.len() + 1).unwrap_err();
-        assert!(matches!(err, CompressionError::DecompressedTooShort { .. }));
-
-        // Base64
-        let b64 = encode_base64(b"hello world");
-        assert_eq!(decode_base64(&b64).unwrap(), b"hello world");
-        assert!(decode_base64("!!!invalid!!!").is_err());
-    }
-
-    #[test]
-    fn test_zip_files_roundtrip_and_no_filename() {
-        let dir = std::env::temp_dir().join("luracs_test_zip");
-        std::fs::create_dir_all(&dir).unwrap();
-        let f1 = dir.join("a.txt");
-        let f2 = dir.join("b.txt");
-        let zip_path = dir.join("out.zip");
-        std::fs::write(&f1, b"alpha").unwrap();
-        std::fs::write(&f2, b"beta").unwrap();
-
-        zip_files([&f1, &f2], &zip_path).unwrap();
-        assert!(zip_path.exists());
-
-        // Path with no filename component ("/")
-        let err = zip_files([Path::new("/")], &zip_path).unwrap_err();
-        assert!(matches!(err, CompressionError::NoFileName(_)));
-
-        drop(std::fs::remove_dir_all(&dir));
-    }
 
     mod prop_tests {
         use super::*;
@@ -245,5 +225,56 @@ mod tests {
                 prop_assert_eq!(back, bytes);
             }
         }
+    }
+
+    #[test]
+    fn spectrum_zlib_and_base64_roundtrip() {
+        let counts = vec![0_u32, 42, 1000, u32::MAX];
+        let blob = compress_spectrum(&counts).unwrap();
+        let decoded = decompress_spectrum(&blob, counts.len()).unwrap();
+        assert_eq!(decoded, counts);
+
+        let f64_counts = vec![
+            0.0_f64,
+            42.9_f64,
+            -5.0_f64,
+            1000.0_f64,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::from(u32::MAX) + 10.0_f64,
+        ];
+        let blob2 = compress_spectrum_f64(&f64_counts).unwrap();
+        let decoded2 = decompress_spectrum(&blob2, f64_counts.len()).unwrap();
+        assert_eq!(decoded2, vec![0, 42, 0, 1000, 0, u32::MAX, 0, u32::MAX]);
+
+        // Too short error
+        let err = decompress_spectrum(&blob, counts.len() + 1).unwrap_err();
+        assert!(matches!(err, CompressionError::DecompressedTooShort { .. }));
+
+        // Base64
+        let b64 = encode_base64(b"hello world");
+        assert_eq!(decode_base64(&b64).unwrap(), b"hello world");
+        let _err = decode_base64("!!!invalid!!!").unwrap_err();
+    }
+
+    #[test]
+    fn zip_files_roundtrip_and_no_filename() {
+        let dir = std::env::temp_dir().join("luracs_test_zip");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f1 = dir.join("a.txt");
+        let f2 = dir.join("b.txt");
+        let zip_path = dir.join("out.zip");
+        std::fs::write(&f1, b"alpha").unwrap();
+        std::fs::write(&f2, b"beta").unwrap();
+
+        zip_files([&f1, &f2], &zip_path).unwrap();
+        assert!(zip_path.exists());
+
+        // Path with no filename component ("/")
+        let err = zip_files([Path::new("/")], &zip_path).unwrap_err();
+        assert!(matches!(err, CompressionError::NoFileName(_)));
+
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

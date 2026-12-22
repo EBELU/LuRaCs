@@ -8,6 +8,7 @@ const DRIFT_RESET_INTERVAL: usize = 1024;
 /// Convolves `signal` with an odd-length `kernel` using `edge_mode` boundary padding.
 ///
 /// Returns an empty `Vec` if `signal` is empty or `kernel` is empty or even-length.
+#[must_use]
 pub fn convolve1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || kernel.is_empty() || kernel.len().is_multiple_of(2) {
         return Vec::new();
@@ -20,6 +21,7 @@ pub fn convolve1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f6
 /// Cross-correlates `signal` with an odd-length `kernel` without reversing `kernel`.
 ///
 /// Returns an empty `Vec` if `signal` is empty or `kernel` is empty or even-length.
+#[must_use]
 pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || kernel.is_empty() || kernel.len().is_multiple_of(2) {
         return Vec::new();
@@ -27,7 +29,11 @@ pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f
 
     let mut out = Vec::with_capacity(signal.len());
     for_each_window(signal, kernel.len(), edge_mode, |window| {
-        let acc = window.iter().zip(kernel.iter()).map(|(&s, &w)| s * w).sum();
+        let acc = window
+            .iter()
+            .zip(kernel.iter())
+            .map(|(&sample, &weight)| sample * weight)
+            .sum();
         out.push(acc);
     });
     out
@@ -38,6 +44,7 @@ pub fn correlate1d(signal: &[f64], kernel: &[f64], edge_mode: EdgeMode) -> Vec<f
 /// Periodically re-anchors the O(1) sliding sum every 1024 samples to prevent
 /// floating-point drift. Returns an empty `Vec` if `signal` is empty or
 /// `window_size` is zero or even.
+#[must_use]
 pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || window_size == 0 || window_size.is_multiple_of(2) {
         return Vec::new();
@@ -45,27 +52,38 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
 
     let n = signal.len();
     let radius = window_size / 2;
-    let inv_w = 1.0 / window_size as f64;
+    let inv_w = 1.0_f64 / f64::from(u32::try_from(window_size).unwrap_or(u32::MAX));
     let mut out = Vec::with_capacity(n);
 
     let mut push_sliding_means = |src: &[f64], count: usize| {
         if count == 0 {
             return;
         }
-        let mut sum: f64 = src[..window_size].iter().sum();
+        let Some(first_win) = src.get(..window_size) else {
+            return;
+        };
+        let mut sum: f64 = first_win.iter().sum();
         out.push(sum * inv_w);
 
-        for i in 1..count {
-            if i % DRIFT_RESET_INTERVAL == 0 {
-                sum = src[i..i + window_size].iter().sum();
+        let mut win_iter = src.windows(window_size).skip(1);
+        let mut outgoing_iter = src.iter();
+        for idx in 1..count {
+            let Some(cur_win) = win_iter.next() else {
+                break;
+            };
+            let outgoing = outgoing_iter.next().copied().unwrap_or(0.0_f64);
+            if idx % DRIFT_RESET_INTERVAL == 0 {
+                sum = cur_win.iter().sum();
             } else {
-                sum += src[i + window_size - 1] - src[i - 1];
+                let incoming = cur_win.last().copied().unwrap_or(0.0_f64);
+                sum += incoming - outgoing;
             }
             out.push(sum * inv_w);
         }
     };
 
-    if n <= 2 * radius {
+    let two_radius = radius.saturating_mul(2);
+    if n <= two_radius {
         let buf = full_padded_buffer(signal, radius, edge_mode);
         push_sliding_means(&buf, n);
         return out;
@@ -73,7 +91,7 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
 
     let (left, right) = edge_buffers(signal, radius, edge_mode);
     push_sliding_means(&left, radius);
-    push_sliding_means(signal, n - 2 * radius);
+    push_sliding_means(signal, n.saturating_sub(two_radius));
     push_sliding_means(&right, radius);
 
     out
@@ -82,6 +100,7 @@ pub fn mean_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> V
 /// Computes a centered sliding median filter of odd width `window_size` over `signal`.
 ///
 /// Returns an empty `Vec` if `signal` is empty or `window_size` is zero or even.
+#[must_use]
 pub fn median_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) -> Vec<f64> {
     if signal.is_empty() || window_size == 0 || window_size.is_multiple_of(2) {
         return Vec::new();
@@ -89,7 +108,7 @@ pub fn median_filter(signal: &[f64], window_size: usize, edge_mode: EdgeMode) ->
 
     let radius = window_size / 2;
     let mut out = Vec::with_capacity(signal.len());
-    let mut scratch = vec![0.0; window_size];
+    let mut scratch = vec![0.0_f64; window_size];
 
     for_each_window(signal, window_size, edge_mode, |window| {
         scratch.copy_from_slice(window);
@@ -105,44 +124,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_mean_median_correlate_convolve() {
+    fn mean_median_correlate_convolve() {
         // Empty/even invalid inputs
-        assert!(mean_filter(&[], 3, EdgeMode::Zeros).is_empty());
-        assert!(mean_filter(&[1.0, 2.0], 2, EdgeMode::Zeros).is_empty());
-        assert!(median_filter(&[], 3, EdgeMode::Zeros).is_empty());
-        assert!(correlate1d(&[], &[1.0], EdgeMode::Zeros).is_empty());
-        assert!(convolve1d(&[1.0], &[1.0, 2.0], EdgeMode::Zeros).is_empty());
+        assert_eq!(mean_filter(&[], 3, EdgeMode::Zeros), Vec::<f64>::new());
+        assert_eq!(
+            mean_filter(&[1.0_f64, 2.0_f64], 2, EdgeMode::Zeros),
+            Vec::<f64>::new()
+        );
+        assert_eq!(median_filter(&[], 3, EdgeMode::Zeros), Vec::<f64>::new());
+        assert_eq!(
+            correlate1d(&[], &[1.0_f64], EdgeMode::Zeros),
+            Vec::<f64>::new()
+        );
+        assert_eq!(
+            convolve1d(&[1.0_f64], &[1.0_f64, 2.0_f64], EdgeMode::Zeros),
+            Vec::<f64>::new()
+        );
 
         // Short signal (n <= 2 * radius)
-        let short_mean = mean_filter(&[3.0, 6.0], 3, EdgeMode::Zeros);
-        assert_eq!(short_mean, vec![3.0, 3.0]);
+        let short_mean = mean_filter(&[3.0_f64, 6.0_f64], 3, EdgeMode::Zeros);
+        assert_eq!(short_mean, vec![3.0_f64, 3.0_f64]);
 
         // Window size 1 (radius == 0 -> count == 0 in edge buffers)
         assert_eq!(
-            mean_filter(&[1.0, 2.0, 3.0], 1, EdgeMode::Mirror),
-            vec![1.0, 2.0, 3.0]
+            mean_filter(&[1.0_f64, 2.0_f64, 3.0_f64], 1, EdgeMode::Mirror),
+            vec![1.0_f64, 2.0_f64, 3.0_f64]
         );
 
         // Long signal (> 1024 to hit DRIFT_RESET_INTERVAL)
-        let long_sig = vec![2.0; 1100];
+        let long_sig = vec![2.0_f64; 1100];
         let long_mean = mean_filter(&long_sig, 3, EdgeMode::Mirror);
         assert_eq!(long_mean.len(), 1100);
-        assert!((long_mean[1050] - 2.0).abs() < 1e-12);
+        assert!((long_mean.get(1050).copied().unwrap() - 2.0_f64).abs() < 1e-12_f64);
 
         // Median filter removes spike
-        let med = median_filter(&[1.0, 100.0, 1.0, 1.0, 1.0], 3, EdgeMode::Zeros);
-        assert_eq!(med, vec![1.0, 1.0, 1.0, 1.0, 1.0]);
+        let med = median_filter(
+            &[1.0_f64, 100.0_f64, 1.0_f64, 1.0_f64, 1.0_f64],
+            3,
+            EdgeMode::Zeros,
+        );
+        assert_eq!(med, vec![1.0_f64, 1.0_f64, 1.0_f64, 1.0_f64, 1.0_f64]);
 
         // Asymmetric kernel distinguishes correlate1d vs convolve1d
-        let sig = [0.0, 0.0, 10.0, 0.0, 0.0];
-        let kern = [1.0, 2.0, 3.0];
+        let sig = [0.0_f64, 0.0_f64, 10.0_f64, 0.0_f64, 0.0_f64];
+        let kern = [1.0_f64, 2.0_f64, 3.0_f64];
         assert_eq!(
             correlate1d(&sig, &kern, EdgeMode::Zeros),
-            vec![0.0, 30.0, 20.0, 10.0, 0.0]
+            vec![0.0_f64, 30.0_f64, 20.0_f64, 10.0_f64, 0.0_f64]
         );
         assert_eq!(
             convolve1d(&sig, &kern, EdgeMode::Zeros),
-            vec![0.0, 10.0, 20.0, 30.0, 0.0]
+            vec![0.0_f64, 10.0_f64, 20.0_f64, 30.0_f64, 0.0_f64]
         );
     }
 }

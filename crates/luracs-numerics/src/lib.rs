@@ -51,9 +51,7 @@ pub mod spatial_kriging;
 pub use rslmfit as fit;
 
 // Backward-compatible module aliases:
-#[allow(unused_imports)]
 pub use filters::savgol;
-#[allow(unused_imports)]
 pub use fitting::polyfit;
 pub use helpers::*;
 pub use quantity::{Quantity, Unit};
@@ -64,13 +62,9 @@ pub use bkg_compare::*;
 pub use calibration::*;
 pub use compression::*;
 pub use deconvolution::*;
-#[allow(unused_imports)]
 pub use filters::*;
 pub use fitting::*;
-pub use spatial_kriging::*;
-#[allow(unused_imports)]
 pub use peak_detection::median_filter as peak_median_filter;
-#[allow(unused_imports)]
 pub use peak_detection::{
     PeakFinderConfig, PeakFinderError, PeakFinderResult, PeakResult, PeakRoi,
     PeakSearchDiagnostics, ResolutionModelKind, SelfCalibratedResolution, anscombe_transform,
@@ -78,3 +72,4 @@ pub use peak_detection::{
     local_mad_threshold, local_maxima, local_minima, mad_threshold, peak_discriminator,
     post_process_peaks,
 };
+pub use spatial_kriging::*;

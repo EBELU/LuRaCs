@@ -11,7 +11,7 @@ use rslmfit::{Model, TrustRegionLm, Weights};
 use thiserror::Error;
 
 /// Error returned by [`polyfit_weighted`].
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Copy, Error)]
 pub enum PolyfitError {
     /// Input slices (`x`, `y`, or optional weights `w`) have unequal lengths.
     #[error("x and y length mismatch: {nx} vs {ny}")]
@@ -21,6 +21,9 @@ pub enum PolyfitError {
         /// Length of `y` or `w`.
         ny: usize,
     },
+    /// Underlying least-squares solver failed to converge or invert the system.
+    #[error("polynomial fit failed")]
+    SvdFailed,
     /// Fewer data points were supplied than required for `degree`.
     #[error("not enough points for degree {degree}: {got} < {needed}")]
     TooFewPoints {
@@ -31,9 +34,6 @@ pub enum PolyfitError {
         /// Minimum points required (`degree + 1`).
         needed: usize,
     },
-    /// Underlying least-squares solver failed to converge or invert the system.
-    #[error("polynomial fit failed")]
-    SvdFailed,
 }
 
 /// Converged polynomial coefficients and covariance matrix from [`polyfit_weighted`].
@@ -74,24 +74,27 @@ pub fn polyfit_weighted(
     degree: usize,
     cov_scaled: bool,
 ) -> Result<PolyfitResult, PolyfitError> {
-    let n = x.len();
-    let p = degree + 1;
-    if n != y.len() {
-        return Err(PolyfitError::SizeMismatch { nx: n, ny: y.len() });
-    }
-    if n < p {
-        return Err(PolyfitError::TooFewPoints {
-            degree,
-            got: n,
-            needed: p,
+    let num_points = x.len();
+    let num_coeffs = degree.checked_add(1).ok_or(PolyfitError::SvdFailed)?;
+    if num_points != y.len() {
+        return Err(PolyfitError::SizeMismatch {
+            nx: num_points,
+            ny: y.len(),
         });
     }
-    if let Some(wv) = w
-        && wv.len() != n
+    if num_points < num_coeffs {
+        return Err(PolyfitError::TooFewPoints {
+            degree,
+            got: num_points,
+            needed: num_coeffs,
+        });
+    }
+    if let Some(weights_slice) = w
+        && weights_slice.len() != num_points
     {
         return Err(PolyfitError::SizeMismatch {
-            nx: n,
-            ny: wv.len(),
+            nx: num_points,
+            ny: weights_slice.len(),
         });
     }
 
@@ -100,15 +103,22 @@ pub fn polyfit_weighted(
     // solution and covariance (`T * C * T^T`) back to unshifted descending order.
     let x_min = x.iter().copied().fold(f64::INFINITY, f64::min);
     let x_max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let x0 = 0.5 * (x_min + x_max);
+    let x0 = f64::midpoint(x_min, x_max);
 
     let poly = Polynomial::new("p_", degree).with_pivot(x0);
     let model = Model::from(poly.clone());
-    let mut params = model.make_params().map_err(|_| PolyfitError::SvdFailed)?;
+    let mut params = model
+        .make_params()
+        .map_err(|_err| PolyfitError::SvdFailed)?;
     model.guess(x, y, &mut params);
 
-    let weights = w.map_or(Weights::Unweighted, |wv| {
-        Weights::Direct(wv.iter().map(|&wi| wi * wi).collect())
+    let weights = w.map_or(Weights::Unweighted, |weights_slice| {
+        Weights::Direct(
+            weights_slice
+                .iter()
+                .map(|&weight| weight * weight)
+                .collect(),
+        )
     });
 
     let report = model
@@ -117,15 +127,19 @@ pub fn polyfit_weighted(
         .scale_covar(cov_scaled)
         .solver(TrustRegionLm::default().with_max_iter(64))
         .run()
-        .map_err(|_| PolyfitError::SvdFailed)?;
+        .map_err(|_err| PolyfitError::SvdFailed)?;
 
     let c_piv = DVector::from_iterator(
-        p,
-        (0..p).map(|k| report.value(poly.coeff(k)).unwrap_or(0.0)),
+        num_coeffs,
+        (0..num_coeffs).map(|idx| report.value(poly.coeff(idx)).unwrap_or(0.0_f64)),
     );
-    let t = unpivot_matrix(degree, x0);
-    let coeffs_desc = &t * &c_piv;
-    let cov_desc = &t * &report.covariance * t.transpose();
+    let transform = unpivot_matrix(degree, x0);
+    let mut coeffs_desc = DVector::zeros(num_coeffs);
+    transform.mul_to(&c_piv, &mut coeffs_desc);
+    let mut temp = DMatrix::zeros(num_coeffs, num_coeffs);
+    transform.mul_to(&report.covariance, &mut temp);
+    let mut cov_desc = DMatrix::zeros(num_coeffs, num_coeffs);
+    temp.mul_to(&transform.transpose(), &mut cov_desc);
 
     Ok(PolyfitResult {
         coefficients: coeffs_desc.as_slice().to_vec(),
@@ -136,88 +150,30 @@ pub fn polyfit_weighted(
 /// Exact binomial matrix mapping ascending pivoted coefficients `[c_0, …, c_d]`
 /// around `x0` to descending un-pivoted coefficients `[a_d, …, a_0]`.
 fn unpivot_matrix(degree: usize, x0: f64) -> DMatrix<f64> {
-    let p = degree + 1;
-    let mut t = DMatrix::<f64>::zeros(p, p);
-    for k in 0..p {
+    let num_coeffs = degree.saturating_add(1);
+    let mut transform = DMatrix::<f64>::zeros(num_coeffs, num_coeffs);
+    for col in 0..num_coeffs {
         let mut binom = 1.0_f64;
-        for j in 0..=k {
-            if j > 0 {
-                binom = binom * ((k - j + 1) as f64) / (j as f64);
+        for sub in 0..=col {
+            if sub > 0 {
+                let numer = u32::try_from(col.saturating_sub(sub).saturating_add(1))
+                    .map_or(f64::NAN, f64::from);
+                let denom = u32::try_from(sub).map_or(f64::NAN, f64::from);
+                binom = binom * numer / denom;
             }
-            let row = degree - j;
-            t[(row, k)] = binom * (-x0).powi((k - j) as i32);
+            let row = degree.saturating_sub(sub);
+            let exp = i32::try_from(col.saturating_sub(sub)).unwrap_or(i32::MAX);
+            if let Some(cell) = transform.get_mut((row, col)) {
+                *cell = binom * (-x0).powi(exp);
+            }
         }
     }
-    t
+    transform
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn polyfit_linear_recovers_exact_coefficients() {
-        let x = [0.0, 1.0, 2.0, 3.0];
-        let y = [1.0, 3.0, 5.0, 7.0]; // y = 2x + 1
-
-        let res = polyfit_weighted(&x, &y, None, 1, false).unwrap();
-
-        assert!((res.coefficients[0] - 2.0).abs() < 1e-9);
-        assert!((res.coefficients[1] - 1.0).abs() < 1e-9);
-        assert_eq!(res.covariance.nrows(), 2);
-        assert_eq!(res.covariance.ncols(), 2);
-    }
-
-    #[test]
-    fn polyfit_quadratic_recovers_all_three_terms() {
-        let x = [0.0, 1.0, 2.0, 3.0, 4.0];
-        let y: Vec<f64> = x
-            .iter()
-            .map(|&v| 3.0f64.mul_add(-v, (0.5 * v).mul_add(v, 4.0)))
-            .collect();
-
-        let res = polyfit_weighted(&x, &y, None, 2, false).unwrap();
-
-        assert!((res.coefficients[0] - 0.5).abs() < 1e-9);
-        assert!((res.coefficients[1] + 3.0).abs() < 1e-9);
-        assert!((res.coefficients[2] - 4.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn polyfit_rejects_mismatched_lengths_and_too_few_points() {
-        let x = [0.0, 1.0, 2.0, 3.0];
-        let y = [1.0, 3.0, 5.0, 7.0];
-
-        assert!(matches!(
-            polyfit_weighted(&[1.0], &[1.0, 2.0], None, 1, false),
-            Err(PolyfitError::SizeMismatch { nx: 1, ny: 2 })
-        ));
-        assert!(matches!(
-            polyfit_weighted(&[1.0], &[1.0], None, 1, false),
-            Err(PolyfitError::TooFewPoints {
-                degree: 1,
-                got: 1,
-                needed: 2
-            })
-        ));
-        assert!(matches!(
-            polyfit_weighted(&x, &y, Some(&[1.0]), 1, false),
-            Err(PolyfitError::SizeMismatch { nx: 4, ny: 1 })
-        ));
-    }
-
-    #[test]
-    fn polyfit_weighted_downweights_outlier_and_scales_covariance() {
-        let x = [0.0, 1.0, 2.0, 3.0];
-        let y = [1.0, 3.0, 5.0, 100.0];
-        let w = [1000.0, 1000.0, 1000.0, 0.001];
-
-        let res = polyfit_weighted(&x, &y, Some(&w), 1, true).unwrap();
-
-        assert!((res.coefficients[0] - 2.0).abs() < 1e-3);
-        assert!((res.coefficients[1] - 1.0).abs() < 1e-3);
-        assert_eq!(res.covariance.nrows(), 2);
-    }
 
     mod prop_tests {
         use super::*;
@@ -226,19 +182,99 @@ mod tests {
         proptest! {
             #[test]
             fn prop_polyfit_recovers_exact_quadratic(
-                a in -10.0_f64..10.0_f64,
-                b in -100.0_f64..100.0_f64,
-                c in -1000.0_f64..1000.0_f64,
-                n in 5_usize..40_usize,
+                coeff_a in -10.0_f64..10.0_f64,
+                coeff_b in -100.0_f64..100.0_f64,
+                coeff_c in -1000.0_f64..1000.0_f64,
+                num_pts in 5_u32..40_u32,
             ) {
-                let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
-                let ys: Vec<f64> = xs.iter().map(|&x| a.mul_add(x, b).mul_add(x, c)).collect();
+                let xs: Vec<f64> = (0_u32..num_pts).map(f64::from).collect();
+                let ys: Vec<f64> = xs
+                    .iter()
+                    .map(|&x_val| coeff_a.mul_add(x_val, coeff_b).mul_add(x_val, coeff_c))
+                    .collect();
                 let res = polyfit_weighted(&xs, &ys, None, 2, false).unwrap();
                 prop_assert_eq!(res.coefficients.len(), 3);
-                prop_assert!((res.coefficients[0] - a).abs() < 1e-6);
-                prop_assert!((res.coefficients[1] - b).abs() < 1e-5);
-                prop_assert!((res.coefficients[2] - c).abs() < 1e-4);
+                let c2 = res.coefficients.first().copied().unwrap();
+                let c1 = res.coefficients.get(1).copied().unwrap();
+                let c0 = res.coefficients.get(2).copied().unwrap();
+                prop_assert!((c2 - coeff_a).abs() < 1e-6_f64);
+                prop_assert!((c1 - coeff_b).abs() < 1e-5_f64);
+                prop_assert!((c0 - coeff_c).abs() < 1e-4_f64);
             }
         }
+    }
+
+    #[test]
+    fn polyfit_linear_recovers_exact_coefficients() {
+        let xs = [0.0_f64, 1.0_f64, 2.0_f64, 3.0_f64];
+        let ys = [1.0_f64, 3.0_f64, 5.0_f64, 7.0_f64]; // y = 2x + 1
+
+        let res = polyfit_weighted(&xs, &ys, None, 1, false).unwrap();
+        assert_eq!(res.coefficients.len(), 2);
+        let c1 = res.coefficients.first().copied().unwrap();
+        let c0 = res.coefficients.get(1).copied().unwrap();
+
+        assert!((c1 - 2.0_f64).abs() < 1e-9_f64);
+        assert!((c0 - 1.0_f64).abs() < 1e-9_f64);
+        assert_eq!(res.covariance.nrows(), 2);
+        assert_eq!(res.covariance.ncols(), 2);
+    }
+
+    #[test]
+    fn polyfit_quadratic_recovers_all_three_terms() {
+        let xs = [0.0_f64, 1.0_f64, 2.0_f64, 3.0_f64, 4.0_f64];
+        let ys: Vec<f64> = xs
+            .iter()
+            .map(|&val| 3.0_f64.mul_add(-val, (0.5_f64 * val).mul_add(val, 4.0_f64)))
+            .collect();
+
+        let res = polyfit_weighted(&xs, &ys, None, 2, false).unwrap();
+        assert_eq!(res.coefficients.len(), 3);
+        let c2 = res.coefficients.first().copied().unwrap();
+        let c1 = res.coefficients.get(1).copied().unwrap();
+        let c0 = res.coefficients.get(2).copied().unwrap();
+
+        assert!((c2 - 0.5_f64).abs() < 1e-9_f64);
+        assert!((c1 + 3.0_f64).abs() < 1e-9_f64);
+        assert!((c0 - 4.0_f64).abs() < 1e-9_f64);
+    }
+
+    #[test]
+    fn polyfit_rejects_mismatched_lengths_and_too_few_points() {
+        let xs = [0.0_f64, 1.0_f64, 2.0_f64, 3.0_f64];
+        let ys = [1.0_f64, 3.0_f64, 5.0_f64, 7.0_f64];
+
+        assert!(matches!(
+            polyfit_weighted(&[1.0_f64], &[1.0_f64, 2.0_f64], None, 1, false),
+            Err(PolyfitError::SizeMismatch { nx: 1, ny: 2 })
+        ));
+        assert!(matches!(
+            polyfit_weighted(&[1.0_f64], &[1.0_f64], None, 1, false),
+            Err(PolyfitError::TooFewPoints {
+                degree: 1,
+                got: 1,
+                needed: 2
+            })
+        ));
+        assert!(matches!(
+            polyfit_weighted(&xs, &ys, Some(&[1.0_f64]), 1, false),
+            Err(PolyfitError::SizeMismatch { nx: 4, ny: 1 })
+        ));
+    }
+
+    #[test]
+    fn polyfit_weighted_downweights_outlier_and_scales_covariance() {
+        let xs = [0.0_f64, 1.0_f64, 2.0_f64, 3.0_f64];
+        let ys = [1.0_f64, 3.0_f64, 5.0_f64, 100.0_f64];
+        let weights = [1_000.0_f64, 1_000.0_f64, 1_000.0_f64, 0.001_f64];
+
+        let res = polyfit_weighted(&xs, &ys, Some(&weights), 1, true).unwrap();
+        assert_eq!(res.coefficients.len(), 2);
+        let c1 = res.coefficients.first().copied().unwrap();
+        let c0 = res.coefficients.get(1).copied().unwrap();
+
+        assert!((c1 - 2.0_f64).abs() < 1e-3_f64);
+        assert!((c0 - 1.0_f64).abs() < 1e-3_f64);
+        assert_eq!(res.covariance.nrows(), 2);
     }
 }

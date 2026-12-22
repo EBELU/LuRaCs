@@ -1,10 +1,12 @@
 //! Energy-dependent Gaussian Richardson–Lucy deconvolution backed by [`ml_em`].
 
+use std::borrow::Cow;
+
 use ndarray::{Array1, Array2};
 use rayon::prelude::*;
 
-use super::csr::{CsrMatrix, PARALLEL_ROW_THRESHOLD};
-use super::ml_em::{FWHM_C, MlEmOptions, ml_em};
+use super::csr::CsrMatrix;
+use super::ml_em::{FWHM_C, MlEmOptions, PARALLEL_ROW_THRESHOLD, ml_em};
 
 /// Build a sparse Gaussian response matrix.
 fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatrix {
@@ -17,7 +19,7 @@ fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatri
 /// at `nsigma * sigma[i]`.
 fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Array2<f64> {
     let n = axis.len();
-    assert_eq!(sigma.len(), n);
+    assert_eq!(sigma.len(), n, "sigma length must match axis length");
 
     let mut matrix = Array2::<f64>::zeros((n, n));
 
@@ -25,51 +27,60 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
         return matrix;
     }
 
-    let fill_row = |i: usize, row: &mut [f64]| {
-        let energy = axis[i];
-        let s = sigma[i];
+    let fill_row = |row_idx: usize, row: &mut [f64]| {
+        let energy = axis.get(row_idx).copied().unwrap_or(0.0_f64);
+        let width = sigma.get(row_idx).copied().unwrap_or(0.0_f64);
 
         // NOTE: A non-positive width collapses to a discrete delta (identity row).
-        if s <= 0.0 {
-            row[i] = 1.0;
+        if width <= 0.0_f64 {
+            if let Some(diag) = row.get_mut(row_idx) {
+                *diag = 1.0_f64;
+            }
             return;
         }
 
-        let min = nsigma.mul_add(-s, energy);
-        let max = nsigma.mul_add(s, energy);
+        let min = nsigma.mul_add(-width, energy);
+        let max = nsigma.mul_add(width, energy);
 
         // INVARIANT: `axis` is sorted ascending, so `partition_point` brackets the
         // `±nsigma * sigma` Gaussian support in O(log n).
-        let low = axis.partition_point(|&v| v < min);
-        let high = axis.partition_point(|&v| v <= max);
+        let low = axis.partition_point(|&val| val < min);
+        let high = axis.partition_point(|&val| val <= max);
 
-        let mut norm = 0.0;
+        let Some(axis_win) = axis.get(low..high) else {
+            return;
+        };
 
-        for &value in &axis[low..high] {
-            let t = (value - energy) / s;
-            norm += (-0.5 * t * t).exp();
+        let mut norm = 0.0_f64;
+        for &value in axis_win {
+            let scaled = (value - energy) / width;
+            norm += (-0.5 * scaled * scaled).exp();
         }
 
-        if norm <= 0.0 {
-            row[i] = 1.0;
+        if norm <= 0.0_f64 {
+            if let Some(diag) = row.get_mut(row_idx) {
+                *diag = 1.0_f64;
+            }
             return;
         }
 
-        for j in low..high {
-            let t = (axis[j] - energy) / s;
-            row[j] = (-0.5 * t * t).exp() / norm;
+        if let Some(row_win) = row.get_mut(low..high) {
+            for (cell, &value) in row_win.iter_mut().zip(axis_win.iter()) {
+                let scaled = (value - energy) / width;
+                *cell = (-0.5 * scaled * scaled).exp() / norm;
+            }
         }
     };
 
-    let flat = matrix.as_slice_mut().expect("matrix must be contiguous");
-
-    if n >= PARALLEL_ROW_THRESHOLD {
-        flat.par_chunks_mut(n)
-            .enumerate()
-            .for_each(|(i, row)| fill_row(i, row));
-    } else {
-        for i in 0..n {
-            fill_row(i, &mut flat[i * n..(i + 1) * n]);
+    if let Some(flat) = matrix.as_slice_mut() {
+        if n >= PARALLEL_ROW_THRESHOLD {
+            flat.par_chunks_mut(n)
+                .enumerate()
+                .for_each(|(row_idx, row)| fill_row(row_idx, row));
+        } else {
+            for (row_idx, row) in flat.chunks_mut(n).enumerate() {
+                fill_row(row_idx, row);
+            }
         }
     }
 
@@ -77,24 +88,24 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
 }
 
 #[inline]
-fn get_sigma(k: f64, energy: f64) -> f64 {
-    k * energy.sqrt() / FWHM_C
+fn get_sigma(scale: f64, energy: f64) -> f64 {
+    scale * energy.sqrt() / FWHM_C
 }
 
 /// Runs Richardson–Lucy deconvolution with an energy-dependent Gaussian PSF.
 ///
 /// Builds a sparse Gaussian response matrix truncated at `±5 sigma` with
-/// `sigma(E) = k * sqrt(E) / FWHM_C` (from `FWHM(E) / E = k / sqrt(E)`),
+/// `sigma(E) = scale * sqrt(E) / FWHM_C` (from `FWHM(E) / E = scale / sqrt(E)`),
 /// then delegates to [`ml_em`].
 ///
 /// # Panics
 ///
-/// Panics if `x_axis.len() < y.len()`, `sensitivity.len() != y.len()`, or
-/// `x_axis` is not contiguous in memory.
+/// Panics if `x_axis.len() < y.len()` or `sensitivity.len() != y.len()`.
+#[must_use]
 pub fn richardson_lucy(
     x_axis: &Array1<f64>,
     y: &Array1<f64>,
-    k: f64,
+    scale: f64,
     sensitivity: &Array1<f64>,
     opts: &MlEmOptions,
 ) -> Array1<f64> {
@@ -105,22 +116,23 @@ pub fn richardson_lucy(
 
     tracing::debug!(
         channels = n,
-        k,
+        scale,
         iterations = opts.iterations,
         "Running Richardson-Lucy deconvolution"
     );
 
     let axis = x_axis.slice(ndarray::s![..n]);
-
-    let sigma = Array1::from_iter(axis.iter().map(|&energy| get_sigma(k, energy)));
+    let axis_slice: Cow<'_, [f64]> = axis
+        .as_slice()
+        .map_or_else(|| Cow::Owned(axis.to_vec()), Cow::Borrowed);
+    let sigma: Vec<f64> = axis_slice
+        .iter()
+        .map(|&energy| get_sigma(scale, energy))
+        .collect();
 
     // NOTE: Truncating the Gaussian PSF at ±5 sigma retains >99.99994% of the
     // kernel mass while keeping the response matrix banded and sparse.
-    let matrix = build_gaussian_response(
-        axis.as_slice().expect("axis must be contiguous"),
-        sigma.as_slice().expect("sigma must be contiguous"),
-        5.0,
-    );
+    let matrix = build_gaussian_response(&axis_slice, &sigma, 5.0);
 
     ml_em(y, &matrix, sensitivity, opts)
 }
@@ -130,19 +142,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_richardson_lucy_gaussian_deconvolution() {
-        let n = 32;
-        let x_axis = Array1::from_iter((0..n).map(|i| (i + 1) as f64 * 10.0));
-        let mut y = Array1::zeros(n);
-        y[15] = 100.0;
-        y[14] = 40.0;
-        y[16] = 40.0;
-        let sens = Array1::ones(n);
+    fn get_sigma_follows_sqrt_energy_resolution_model() {
+        // For R(E) = k / sqrt(E), FWHM(E) = k * sqrt(E), so sigma(E) = k * sqrt(E) / FWHM_C.
+        let sigma = get_sigma(FWHM_C, 100.0);
+        assert!(
+            (sigma - 10.0).abs() < 1e-12_f64,
+            "expected 10.0, got {sigma}"
+        );
+    }
+
+    #[test]
+    fn richardson_lucy_gaussian_deconvolution() {
+        let n = 32_u32;
+        let x_axis = Array1::from_iter((0_u32..n).map(|idx| f64::from(idx + 1) * 10.0_f64));
+        let mut y = Array1::zeros(n as usize);
+        *y.get_mut(15).unwrap() = 100.0_f64;
+        *y.get_mut(14).unwrap() = 40.0_f64;
+        *y.get_mut(16).unwrap() = 40.0_f64;
+        let sens = Array1::ones(n as usize);
         let opts = MlEmOptions { iterations: 10 };
 
         let deconv = richardson_lucy(&x_axis, &y, 0.01, &sens, &opts);
-        assert_eq!(deconv.len(), n);
-        assert!(deconv[15] > deconv[0]);
+        assert_eq!(deconv.len(), n as usize);
+        assert!(deconv.get(15).copied().unwrap() > deconv.first().copied().unwrap());
 
         // Empty (n == 0) & zero-sigma (k == 0.0)
         let empty = Array1::zeros(0);
@@ -151,14 +173,14 @@ mod tests {
             0
         );
         let zero_k = richardson_lucy(&x_axis, &y, 0.0, &sens, &MlEmOptions { iterations: 2 });
-        assert!((zero_k[15] - 100.0).abs() < 1e-6);
+        assert!((zero_k.get(15).copied().unwrap() - 100.0).abs() < 1e-6_f64);
 
         // Parallel branch (n >= PARALLEL_ROW_THRESHOLD)
-        let n_big = PARALLEL_ROW_THRESHOLD;
-        let x_big = Array1::from_iter((0..n_big).map(|i| (i + 1) as f64 * 10.0));
-        let mut y_big = Array1::zeros(n_big);
-        y_big[200] = 50.0;
-        let sens_big = Array1::ones(n_big);
+        let n_big = u32::try_from(PARALLEL_ROW_THRESHOLD).unwrap();
+        let x_big = Array1::from_iter((0_u32..n_big).map(|idx| f64::from(idx + 1) * 10.0_f64));
+        let mut y_big = Array1::zeros(PARALLEL_ROW_THRESHOLD);
+        *y_big.get_mut(200).unwrap() = 50.0_f64;
+        let sens_big = Array1::ones(PARALLEL_ROW_THRESHOLD);
         let deconv_big = richardson_lucy(
             &x_big,
             &y_big,
@@ -166,13 +188,6 @@ mod tests {
             &sens_big,
             &MlEmOptions { iterations: 2 },
         );
-        assert_eq!(deconv_big.len(), n_big);
-    }
-
-    #[test]
-    fn get_sigma_follows_sqrt_energy_resolution_model() {
-        // For R(E) = k / sqrt(E), FWHM(E) = k * sqrt(E), so sigma(E) = k * sqrt(E) / FWHM_C.
-        let s = get_sigma(FWHM_C, 100.0);
-        assert!((s - 10.0).abs() < 1e-12, "expected 10.0, got {s}");
+        assert_eq!(deconv_big.len(), PARALLEL_ROW_THRESHOLD);
     }
 }
