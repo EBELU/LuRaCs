@@ -729,7 +729,7 @@ impl MapScreen {
         let metrics = UiMetrics::from_ui(ui);
         let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
         let pad_x = crate::f32_to_i8_clamped(tokens.size.pad_sm);
-        let lut_w = metrics.clamp_em(7.0_f32, 96.0_f32, 120.0_f32);
+        let lut_w = metrics.clamp_em(9.5_f32, 132.0_f32, 192.0_f32);
         let status_h = metrics.gap.y.mul_add(2.0_f32, metrics.row_h);
         let screen_cell = std::cell::RefCell::new(&mut *self);
 

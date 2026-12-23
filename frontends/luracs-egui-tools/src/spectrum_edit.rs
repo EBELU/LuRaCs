@@ -4,11 +4,15 @@
 
 use std::path::PathBuf;
 
-use craft_theme::Variant;
-use craft_ui_contract::contract::{Props as _, Show as _};
+use craft_theme::{
+    Variant,
+    variant::{Emphasis, Tone},
+};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
+use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
 use luracs_core::{AppCommand, IoManager, SpectrumManager};
 use luracs_egui_kit::chrome::render_footer_bar;
@@ -280,7 +284,7 @@ impl SpectrumEditWindow {
 
         if names.is_empty() {
             Notice::new(
-                craft_theme::variant::Tone::Neutral,
+                Tone::Neutral,
                 "Import a spectrum or connect a detector to edit its metadata, calibration, background, or instrument.",
             )
             .layout(NoticeLayout::Centred)
@@ -400,12 +404,12 @@ impl SpectrumEditWindow {
                 ui.set_max_width(layout.field_w);
 
                 let mut bkg_display = displayed_bkg_name.to_owned();
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut bkg_display)
-                        .desired_width(layout.field_w)
-                        .hint_text("No background attached"),
-                );
+                TextField::new("Background", Bind::bound(&mut bkg_display))
+                    .id_salt("spectrum_edit_bkg_display")
+                    .placeholder("No background attached")
+                    .read_only(true)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
                 ui.add_space(4.0);
 
                 draw_background_preview(ui, preview_y, layout.field_w, 132.0);
@@ -456,7 +460,14 @@ impl SpectrumEditWindow {
 
                                 for (idx, cand) in bkg_candidates.iter().enumerate() {
                                     let selected = self.selected_bkg_row == Some(idx);
-                                    let resp = ui.selectable_label(selected, cand.display_name());
+                                    let resp = Button::new(cand.display_name().to_owned())
+                                        .id_salt(("spectrum_edit_bkg_row", idx))
+                                        .variant(if selected {
+                                            Variant::look(Emphasis::Soft, Tone::Accent)
+                                        } else {
+                                            Variant::GHOST
+                                        })
+                                        .show(ui);
                                     if resp.clicked() {
                                         self.selected_bkg_row = Some(idx);
                                     }
@@ -566,7 +577,15 @@ impl SpectrumEditWindow {
                         }
                         for (idx, instr) in instruments.iter().enumerate() {
                             let selected = self.selected_instrument_row == Some(idx);
-                            let resp = ui.selectable_label(selected, instr);
+                            let resp = Button::new(instr.clone())
+                                .id_salt(("spectrum_edit_instrument_row", idx))
+                                .variant(if selected {
+                                    Variant::look(Emphasis::Soft, Tone::Accent)
+                                } else {
+                                    Variant::GHOST
+                                })
+                                .sizing(Sizing::FillWidth)
+                                .show(ui);
                             if resp.clicked() {
                                 self.selected_instrument_row = Some(idx);
                             }
@@ -593,12 +612,12 @@ impl SpectrumEditWindow {
                 ui.set_max_width(layout.field_w);
 
                 let mut instr_display = displayed_instr_name.to_owned();
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut instr_display)
-                        .desired_width(layout.field_w)
-                        .hint_text("No instrument assigned"),
-                );
+                TextField::new("Instrument", Bind::bound(&mut instr_display))
+                    .id_salt("spectrum_edit_instr_display")
+                    .placeholder("No instrument assigned")
+                    .read_only(true)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
                 ui.add_space(4.0);
 
                 self.render_instrument_buttons(ui, displayed_instr_name, instruments);
@@ -609,39 +628,48 @@ impl SpectrumEditWindow {
     }
 
     fn render_metadata_rows(&mut self, ui: &mut egui::Ui, layout: RowLayout) {
+        let target_key = self.target_spectrum.clone().unwrap_or_default();
         ui.horizontal(|ui| {
             render_row_label(ui, layout.label_w, "Spectrum Name");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.name_draft)
+            ui.vertical(|ui| {
+                ui.set_max_width(layout.field_w);
+                TextField::new("Spectrum Name", Bind::bound(&mut self.name_draft))
                     .id_salt("spectrum_edit_name")
-                    .desired_width(layout.field_w),
-            );
+                    .edit_target(&target_key)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
         });
         ui.add_space(6.0);
 
         ui.horizontal_top(|ui| {
             render_row_label(ui, layout.label_w, "Remark");
-            ui.add(
-                egui::TextEdit::multiline(&mut self.remark_draft)
+            ui.vertical(|ui| {
+                ui.set_max_width(layout.field_w);
+                TextField::new("Remark", Bind::bound(&mut self.remark_draft))
                     .id_salt("spectrum_edit_remark")
-                    .desired_rows(4)
-                    .desired_width(layout.field_w)
-                    .hint_text("Optional measurement remark..."),
-            );
+                    .edit_target(&target_key)
+                    .lines(4)
+                    .wraps()
+                    .placeholder("Optional measurement remark...")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            });
         });
         ui.add_space(6.0);
 
         ui.horizontal_top(|ui| {
             render_row_label(ui, layout.label_w, "Calibration");
             ui.vertical(|ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.calibration_draft)
-                        .id_salt("spectrum_edit_calibration")
-                        .code_editor()
-                        .desired_rows(4)
-                        .desired_width(layout.field_w)
-                        .hint_text("a0 = 0.0\na1 = 1.0\na2 = 0.0"),
-                );
+                ui.set_max_width(layout.field_w);
+                TextField::new("Calibration", Bind::bound(&mut self.calibration_draft))
+                    .id_salt("spectrum_edit_calibration")
+                    .edit_target(&target_key)
+                    .mono()
+                    .lines(4)
+                    .placeholder("a0 = 0.0\na1 = 1.0\na2 = 0.0")
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
                 if let Some(err) = &self.calibration_error {
                     ui.label(
                         egui::RichText::new(err)

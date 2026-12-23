@@ -10,7 +10,7 @@ use craft_theme::{
 use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
-use craft_ui_widgets::display::Progress;
+use craft_ui_widgets::display::{Badge, BadgeShape, Progress};
 use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Color32};
 use eframe::egui_wgpu::RenderState;
@@ -785,38 +785,32 @@ impl MeasureScreen {
                 .cloned()
                 .unwrap_or_default();
 
-            let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(bar_ui.ctx());
-            let state_color = match snap.state.as_str() {
-                "Connected" => Some(tokens.colors.status.success),
-                "Connecting" | "Stopping" => Some(tokens.colors.status.warning),
-                "ConnectionFailed" | "ConnectionLost" | "Error" => Some(tokens.colors.status.error),
-                _ => None,
+            let status_tone = match snap.state.as_str() {
+                "Connected" => Tone::Good,
+                "Connecting" | "Stopping" => Tone::Warn,
+                "ConnectionFailed" | "ConnectionLost" | "Error" => Tone::Bad,
+                _ => Tone::Neutral,
             };
 
-            let mut battery_text = display_status_value(&snap.battery);
-            let mut status_text = display_status_value(&snap.state);
-            let mut conn_text = display_status_value(&snap.connection);
+            let battery_text = display_status_value(&snap.battery);
+            let status_text = display_status_value(&snap.state);
+            let conn_text = display_status_value(&snap.connection);
 
             bar_ui.weak("Battery");
-            bar_ui.add(
-                egui::TextEdit::singleline(&mut battery_text)
-                    .interactive(false)
-                    .desired_width(84.0_f32 * em),
-            );
+            Badge::new(battery_text)
+                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+                .shape(BadgeShape::Tag)
+                .show(bar_ui);
             bar_ui.weak("Status");
-            let mut status_edit = egui::TextEdit::singleline(&mut status_text)
-                .interactive(false)
-                .desired_width(124.0_f32 * em);
-            if let Some(color) = state_color {
-                status_edit = status_edit.text_color(color);
-            }
-            bar_ui.add(status_edit);
+            Badge::new(status_text)
+                .variant(Variant::look(Emphasis::Soft, status_tone))
+                .shape(BadgeShape::Tag)
+                .show(bar_ui);
             bar_ui.weak("Connection");
-            bar_ui.add(
-                egui::TextEdit::singleline(&mut conn_text)
-                    .interactive(false)
-                    .desired_width(116.0_f32 * em),
-            );
+            Badge::new(conn_text)
+                .variant(Variant::look(Emphasis::Soft, Tone::Neutral))
+                .shape(BadgeShape::Tag)
+                .show(bar_ui);
         });
         pending_detector_change
     }
