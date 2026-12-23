@@ -6,7 +6,7 @@ Traces how LuRaCs resolves its unified config/library directory, loads bundled `
 flowchart TD
     subgraph RES["Bundled Repository Assets (resources/ & scripts/)"]
         R_NUC["resources/nuclide_data/*.json (41 nuclide definitions)"]
-        R_THM["resources/themes/variants/ (dark-catppuccin · light-catppuccin JSON/CSS)"]
+        R_THM["resources/themes/*.json (catppuccin-mocha · catppuccin-latte · classic-dark · classic-light)"]
         R_DOC["resources/docs/ (bibliography.md · Welcome.md · Interface/Spectrum.md)"]
         SCR["scripts/download_benchmark_spectra.sh (benchmark corpus helper)"]
     end

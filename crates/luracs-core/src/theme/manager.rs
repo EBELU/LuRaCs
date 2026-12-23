@@ -24,31 +24,52 @@ pub mod names {
     pub const DEFAULT: &str = CATPPUCCIN_MOCHA;
 }
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use craft_theme::{
-    Appearance, ColorToken, Contrast, ContrastIntent, Mode, ModePins, ModeSeeds, Pins, Resolved,
-    Rgba, Seeds, Size, Status, TextSize, ThemeDef, ThemeId, Variants,
+    Appearance, Contrast, Mode, Resolved, Rgba, Size, TextSize, ThemeDef, Variants,
 };
 use craft_theme_store::{Scope, SelectionChange, Store, StoreOptions, SuiteDir};
 use luracs_domain::Color;
 use thiserror::Error;
 
-struct PresetPalette {
-    accent: Rgba,
-    accent_hover: Rgba,
-    background: Rgba,
-    border: Rgba,
-    error: Rgba,
-    success: Rgba,
-    surface: Rgba,
-    surface_raised: Rgba,
-    text: Rgba,
-    text_muted: Rgba,
-    warning: Rgba,
-}
+/// Compiled-in `LuRaCs` `craft-design-theme` v1 JSON presets, parsed once via
+/// `craft_theme::format::parse`. Add new bundled themes here and place
+/// their JSON files in `resources/themes/`.
+const LURACS_BUILTIN_SOURCES: [(&str, &str); 4] = [
+    (
+        names::CATPPUCCIN_MOCHA,
+        include_str!("../../../../resources/themes/catppuccin-mocha.json"),
+    ),
+    (
+        names::CATPPUCCIN_LATTE,
+        include_str!("../../../../resources/themes/catppuccin-latte.json"),
+    ),
+    (
+        names::CLASSIC_DARK,
+        include_str!("../../../../resources/themes/classic-dark.json"),
+    ),
+    (
+        names::CLASSIC_LIGHT,
+        include_str!("../../../../resources/themes/classic-light.json"),
+    ),
+];
+
+static LURACS_BUILTINS: LazyLock<Vec<ThemeDef>> = LazyLock::new(|| {
+    LURACS_BUILTIN_SOURCES
+        .iter()
+        .filter_map(|(id, src)| match craft_theme::format::parse(src.as_bytes()) {
+            Ok(file) => Some(file.theme),
+            Err(errors) => {
+                tracing::error!(theme = id, error = ?errors, "invalid bundled craft theme JSON");
+                None
+            }
+        })
+        .collect()
+});
 
 /// Fully resolved plot colors ready for retained plot widgets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +193,24 @@ impl ThemeManager {
 
     fn emit(&mut self, ev: ThemeManagerEvent) {
         self.events.push_back(ev);
+    }
+
+    /// Imports a `craft-design-theme` v1 JSON file from `path` into the user's
+    /// [`craft_theme_store::Store`] library, reloads the registry, and returns the
+    /// imported theme's canonical ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns a human-readable error if reading, parsing, or storing the theme fails.
+    pub fn import_theme_file(&mut self, path: &Path, replace: bool) -> Result<String, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|err| format!("failed to read theme file {}: {err}", path.display()))?;
+        let outcome = self
+            .store
+            .import(&bytes, replace)
+            .map_err(|err| format!("failed to import theme {}: {err}", path.display()))?;
+        drop(self.reload());
+        Ok(outcome.record.theme.id.as_str().to_owned())
     }
 
     /// Constructs an in-memory [`ThemeManager`] backed by [`SuiteDir::memory`],
@@ -433,195 +472,45 @@ impl fmt::Debug for ThemeManager {
     }
 }
 
-fn blend_rgba(base: Rgba, tint: Rgba, factor: f32) -> Rgba {
-    let mix = |from: u8, to: u8| -> u8 {
-        f32_to_u8_clamped(f32::mul_add(
-            f32::from(to),
-            factor,
-            f32::from(from) * (1.0 - factor),
-        ))
-    };
-    Rgba([
-        mix(base.0[0], tint.0[0]),
-        mix(base.0[1], tint.0[1]),
-        mix(base.0[2], tint.0[2]),
-        255,
-    ])
-}
-
-fn build_preset_theme(id: &str, name: &str, dark: bool, palette: &PresetPalette) -> ThemeDef {
-    let status_bg = |color: Rgba| blend_rgba(palette.surface, color, 0.16);
-    let status_border = |color: Rgba| blend_rgba(palette.border, color, 0.45);
-    let pins = Pins::from_iter([
-        (ColorToken::SurfaceBackground, palette.background),
-        (ColorToken::SurfacePanel, palette.background),
-        (ColorToken::SurfaceSunken, palette.surface),
-        (ColorToken::SurfaceRaised, palette.surface_raised),
-        (ColorToken::SurfaceControl, palette.surface),
-        (ColorToken::TextNormal, palette.text),
-        (ColorToken::TextMuted, palette.text_muted),
-        (ColorToken::AccentFill, palette.accent),
-        (ColorToken::AccentFillHover, palette.accent_hover),
-        (ColorToken::LineBorder, palette.border),
-        (ColorToken::StatusBadText, palette.error),
-        (ColorToken::StatusBadSoft, status_bg(palette.error)),
-        (ColorToken::StatusBadBorder, status_border(palette.error)),
-        (ColorToken::StatusBadSolid, palette.error),
-        (ColorToken::StatusWarnText, palette.warning),
-        (ColorToken::StatusWarnSoft, status_bg(palette.warning)),
-        (ColorToken::StatusWarnBorder, status_border(palette.warning)),
-        (ColorToken::StatusWarnSolid, palette.warning),
-        (ColorToken::StatusGoodText, palette.success),
-        (ColorToken::StatusGoodSoft, status_bg(palette.success)),
-        (ColorToken::StatusGoodBorder, status_border(palette.success)),
-        (ColorToken::StatusGoodSolid, palette.success),
-        (ColorToken::StatusInfoText, palette.accent),
-        (ColorToken::StatusInfoSoft, status_bg(palette.accent)),
-        (ColorToken::StatusInfoBorder, status_border(palette.accent)),
-        (ColorToken::StatusInfoSolid, palette.accent),
-        (ColorToken::StateHover, palette.surface_raised),
-    ]);
-    let (variants, mode_pins) = if dark {
-        (
-            Variants::DarkOnly,
-            ModePins {
-                light: Pins::default(),
-                dark: pins,
-            },
-        )
-    } else {
-        (
-            Variants::LightOnly,
-            ModePins {
-                light: pins,
-                dark: Pins::default(),
-            },
-        )
-    };
-    // INVARIANT: Compiled-in preset IDs in `names::*` are static lowercase-kebab identifiers
-    // guaranteed to satisfy `ThemeId::parse`.
-    let theme_id = ThemeId::parse(id).unwrap_or_else(|_| ThemeId::suite_default());
-    ThemeDef {
-        id: theme_id,
-        name: name.to_owned(),
-        version: 1,
-        based_on: None,
-        author: None,
-        description: None,
-        seeds: Seeds {
-            neutral: palette.background,
-            accent: palette.accent,
-            status: Status {
-                good: palette.success,
-                warn: palette.warning,
-                bad: palette.error,
-                info: palette.accent,
-            },
-        },
-        mode_seeds: ModeSeeds::default(),
-        shape: None,
-        variants,
-        pins: mode_pins,
-        high_contrast: ModePins::default(),
-        contrast_intent: ContrastIntent::Standard,
-        icon_pack: None,
-        app_icons: None,
-        apps: BTreeMap::new(),
-    }
+#[expect(
+    clippy::expect_used,
+    reason = "bundled theme registry is statically non-empty"
+)]
+fn lookup_luracs_builtin(id: &str) -> ThemeDef {
+    // INVARIANT: `LURACS_BUILTINS` and `craft_theme::builtins()` are statically embedded
+    // and validated by `every_luracs_builtin_json_passes_full_craft_validation`.
+    LURACS_BUILTINS
+        .iter()
+        .find(|def| def.id.as_str() == id)
+        .or_else(|| craft_theme::builtins().first())
+        .cloned()
+        .expect("bundled theme registry is non-empty")
 }
 
 /// Returns the built-in Catppuccin Latte light [`craft_theme::ThemeDef`].
 #[must_use]
 pub fn catppuccin_latte() -> ThemeDef {
-    build_preset_theme(
-        names::CATPPUCCIN_LATTE,
-        "Catppuccin Latte",
-        false,
-        &PresetPalette {
-            background: rgb(0xef, 0xf1, 0xf5),
-            surface: rgb(0xcc, 0xd0, 0xda),
-            surface_raised: rgb(0xbc, 0xc0, 0xcc),
-            text: rgb(0x4c, 0x4f, 0x69),
-            text_muted: rgb(0x6c, 0x6f, 0x85),
-            accent: rgb(0x88, 0x39, 0xef),
-            accent_hover: rgb(0x72, 0x87, 0xfd),
-            border: rgb(0xac, 0xb0, 0xbe),
-            error: rgb(0xd2, 0x0f, 0x39),
-            warning: rgb(0xdf, 0x8e, 0x1d),
-            success: rgb(0x40, 0xa0, 0x2b),
-        },
-    )
+    lookup_luracs_builtin(names::CATPPUCCIN_LATTE)
 }
 
 /// Returns the built-in Catppuccin Mocha dark [`craft_theme::ThemeDef`].
 #[must_use]
 pub fn catppuccin_mocha() -> ThemeDef {
-    build_preset_theme(
-        names::CATPPUCCIN_MOCHA,
-        "Catppuccin Mocha",
-        true,
-        &PresetPalette {
-            background: rgb(0x1e, 0x1e, 0x2e),
-            surface: rgb(0x31, 0x32, 0x44),
-            surface_raised: rgb(0x45, 0x47, 0x5a),
-            text: rgb(0xcd, 0xd6, 0xf4),
-            text_muted: rgb(0xa6, 0xad, 0xc8),
-            accent: rgb(0xcb, 0xa6, 0xf7),
-            accent_hover: rgb(0xb4, 0xbe, 0xfe),
-            border: rgb(0x58, 0x5b, 0x70),
-            error: rgb(0xf3, 0x8b, 0xa8),
-            warning: rgb(0xf9, 0xe2, 0xaf),
-            success: rgb(0xa6, 0xe3, 0xa1),
-        },
-    )
+    lookup_luracs_builtin(names::CATPPUCCIN_MOCHA)
 }
 
-/// Returns the built-in Classic Dark [`craft_theme::ThemeDef`] ported from the legacy
-/// Python Qt dark palette (`#28282d` charcoal surfaces with `#64a0dc` steel-blue accent).
+/// Returns the built-in Classic Dark [`craft_theme::ThemeDef`] built from the official
+/// Qt 6 Fusion Dark palette (`#323232` surfaces, `#242424` base canvas, `#308cc6` accent).
 #[must_use]
 pub fn classic_dark() -> ThemeDef {
-    build_preset_theme(
-        names::CLASSIC_DARK,
-        "Classic Dark",
-        true,
-        &PresetPalette {
-            background: rgb(40, 40, 45),
-            surface: rgb(30, 30, 35),
-            surface_raised: rgb(55, 55, 60),
-            text: rgb(220, 220, 220),
-            text_muted: rgb(150, 150, 155),
-            accent: rgb(100, 160, 220),
-            accent_hover: rgb(122, 178, 232),
-            border: rgb(70, 70, 75),
-            error: rgb(0xef, 0x53, 0x50),
-            warning: rgb(0xf5, 0x9e, 0x0b),
-            success: rgb(0x4c, 0xaf, 0x50),
-        },
-    )
+    lookup_luracs_builtin(names::CLASSIC_DARK)
 }
 
-/// Returns the built-in Classic Light [`craft_theme::ThemeDef`] ported from the legacy
-/// Python Qt light theme (`#ffffff` white background, crisp dark ink, and `#2a82da` blue accent).
+/// Returns the built-in Classic Light [`craft_theme::ThemeDef`] built from the official
+/// Qt 6 Fusion Light palette (`#efefef` window surfaces, `#ffffff` canvas, `#308cc6` accent).
 #[must_use]
 pub fn classic_light() -> ThemeDef {
-    build_preset_theme(
-        names::CLASSIC_LIGHT,
-        "Classic Light",
-        false,
-        &PresetPalette {
-            background: rgb(255, 255, 255),
-            surface: rgb(242, 242, 242),
-            surface_raised: rgb(228, 228, 228),
-            text: rgb(17, 17, 17),
-            text_muted: rgb(85, 85, 85),
-            accent: rgb(42, 130, 218),
-            accent_hover: rgb(29, 110, 194),
-            border: rgb(200, 200, 200),
-            error: rgb(0xd3, 0x2f, 0x2f),
-            warning: rgb(0xd9, 0x77, 0x06),
-            success: rgb(0x2e, 0x7d, 0x32),
-        },
-    )
+    lookup_luracs_builtin(names::CLASSIC_LIGHT)
 }
 
 /// Converts a [`Color`] into a [`craft_theme::Rgba`].
@@ -652,18 +541,6 @@ pub const fn default_mode_for(def: &ThemeDef) -> Mode {
     }
 }
 
-fn f32_to_u8_clamped(val: f32) -> u8 {
-    let clamped = val.round().clamp(0.0, 255.0);
-    let mut out = 0_u8;
-    for bit in (0_u8..8_u8).rev() {
-        let candidate = out | (1_u8 << bit);
-        if f32::from(candidate) <= clamped {
-            out = candidate;
-        }
-    }
-    out
-}
-
 fn load_store_library(registry: &mut ThemeRegistry, store: &mut Store) -> Vec<String> {
     let library = store.library();
     let mut problems = Vec::with_capacity(library.problems.len());
@@ -680,16 +557,7 @@ fn load_store_library(registry: &mut ThemeRegistry, store: &mut Store) -> Vec<St
 /// Returns `LuRaCs`'s compiled-in [`craft_theme::ThemeDef`] presets.
 #[must_use]
 pub fn luracs_builtins() -> Vec<ThemeDef> {
-    vec![
-        catppuccin_mocha(),
-        catppuccin_latte(),
-        classic_dark(),
-        classic_light(),
-    ]
-}
-
-const fn rgb(red: u8, green: u8, blue: u8) -> Rgba {
-    Rgba([red, green, blue, 255])
+    LURACS_BUILTINS.clone()
 }
 
 /// Converts a [`craft_theme::Rgba`] into a [`Color`].
@@ -701,6 +569,150 @@ pub const fn rgba_to_color(rgba: Rgba) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_theme::ThemeId;
+
+    #[test]
+    fn every_luracs_builtin_json_passes_full_craft_validation() {
+        for (id, src) in LURACS_BUILTIN_SOURCES {
+            let parsed = craft_theme::format::parse(src.as_bytes());
+            assert!(
+                parsed.is_ok(),
+                "bundled theme {id} failed craft validation: {:?}",
+                parsed.err()
+            );
+            let file = parsed.unwrap();
+            assert!(
+                file.unknown_keys.is_empty(),
+                "bundled theme {id} contains unknown keys: {:?}",
+                file.unknown_keys
+            );
+            assert_eq!(file.theme.id.as_str(), id);
+        }
+    }
+
+    #[test]
+    fn bundled_themes_preserve_canonical_status_colors() {
+        let cases: [(&str, ThemeDef, [&str; 8]); 4] = [
+            (
+                names::CATPPUCCIN_MOCHA,
+                catppuccin_mocha(),
+                [
+                    "#a6e3a1",
+                    "#a6e3a126",
+                    "#a6e3a178",
+                    "#a6e3a1",
+                    "#f38ba8",
+                    "#f38ba826",
+                    "#f38ba878",
+                    "#f38ba8",
+                ],
+            ),
+            (
+                names::CATPPUCCIN_LATTE,
+                catppuccin_latte(),
+                [
+                    "#40a02b",
+                    "#40a02b26",
+                    "#40a02b78",
+                    "#40a02b",
+                    "#d20f39",
+                    "#d20f3926",
+                    "#d20f3978",
+                    "#d20f39",
+                ],
+            ),
+            (
+                names::CLASSIC_DARK,
+                classic_dark(),
+                [
+                    "#27ae60",
+                    "#27ae6026",
+                    "#27ae6078",
+                    "#27ae60",
+                    "#da4453",
+                    "#da445326",
+                    "#da445378",
+                    "#da4453",
+                ],
+            ),
+            (
+                names::CLASSIC_LIGHT,
+                classic_light(),
+                [
+                    "#27ae60",
+                    "#27ae6026",
+                    "#27ae6078",
+                    "#27ae60",
+                    "#da4453",
+                    "#da445326",
+                    "#da445378",
+                    "#da4453",
+                ],
+            ),
+        ];
+
+        for (id, def, expected) in cases {
+            let resolved = craft_theme::resolve(&def, default_appearance_for(&def), None);
+            let status = &resolved.tokens.color.status;
+            let actual = [
+                status.good.text.to_hex(),
+                status.good.soft.to_hex(),
+                status.good.border.to_hex(),
+                status.good.solid.to_hex(),
+                status.bad.text.to_hex(),
+                status.bad.soft.to_hex(),
+                status.bad.border.to_hex(),
+                status.bad.solid.to_hex(),
+            ];
+            let expected_owned: [String; 8] = expected.map(str::to_owned);
+            assert_eq!(
+                actual, expected_owned,
+                "status good/bad tokens drifted from canonical palette in {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn import_theme_file_registers_and_activates_user_theme() {
+        let dir = std::env::temp_dir().join(format!(
+            "luracs_test_import_theme_file_{}",
+            std::process::id()
+        ));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let src_path = dir.join("my-custom.json");
+        let custom_json = r##"{
+            "schema": "craft-design-theme",
+            "schema_version": 1,
+            "id": "my-custom",
+            "name": "My Custom",
+            "version": 1,
+            "variants": "dark",
+            "contrast_intent": "standard",
+            "seeds": {
+                "accent": "#64a0dc",
+                "neutral": "#20222a",
+                "status": {
+                    "bad": "#ef5350",
+                    "good": "#4caf50",
+                    "info": "#64a0dc",
+                    "warn": "#f59e0b"
+                }
+            },
+            "shape": null
+        }"##;
+        std::fs::write(&src_path, custom_json).unwrap();
+
+        let mut mgr = ThemeManager::new(&dir, Some(names::CATPPUCCIN_MOCHA));
+        let imported_id = mgr.import_theme_file(&src_path, false).unwrap();
+        assert_eq!(imported_id, "my-custom");
+        assert!(mgr.registry().contains("my-custom"));
+        mgr.set_theme_by_name("my-custom").unwrap();
+        assert_eq!(mgr.current_name(), "my-custom");
+
+        drop(std::fs::remove_dir_all(&dir));
+    }
 
     #[test]
     fn builtins_and_registry_contain_expected_themes() {
@@ -726,7 +738,7 @@ mod tests {
         assert_eq!(reg.names().count(), expected_builtin_count);
     }
 
-    fn seed_user_custom_theme(dir: &std::path::Path) {
+    fn seed_user_custom_theme(dir: &Path) {
         let mut custom = catppuccin_mocha();
         custom.id = ThemeId::parse("user-custom").unwrap();
         custom.name = "User Custom".into();
@@ -849,7 +861,7 @@ mod tests {
         );
         assert_eq!(
             mgr.resolved_plot_colors().background,
-            Color::from_rgb(40, 40, 45)
+            Color::from_rgb(0x24, 0x24, 0x24)
         );
 
         mgr.set_theme_by_name(names::CLASSIC_LIGHT).unwrap();
