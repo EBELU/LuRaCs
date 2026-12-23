@@ -19,7 +19,7 @@ use crate::models::{
 /// # Errors
 ///
 /// Never returns an error on desktop targets.
-pub fn init<R: Runtime, C: DeserializeOwned>(
+pub(crate) fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
     _api: PluginApi<R, C>,
 ) -> crate::Result<LuracsAndroid<R>> {
@@ -30,6 +30,12 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 // exist so host builds and unit tests compile without Android JNI bindings.
 /// Desktop stub handle for the `luracs-android` native bridge APIs.
 pub struct LuracsAndroid<R: Runtime>(PhantomData<fn() -> R>);
+
+impl<R: Runtime> std::fmt::Debug for LuracsAndroid<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LuracsAndroid").finish_non_exhaustive()
+    }
+}
 
 impl<R: Runtime> LuracsAndroid<R> {
     #[cfg(test)]

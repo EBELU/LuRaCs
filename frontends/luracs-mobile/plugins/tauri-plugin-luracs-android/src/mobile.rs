@@ -32,7 +32,7 @@ const PLUGIN_IDENTIFIER: &str = "com.luracs.android.plugin";
 /// # Panics
 ///
 /// Panics if compiled for a non-Android mobile target.
-pub fn init<R: Runtime, C: DeserializeOwned>(
+pub(crate) fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
     api: PluginApi<R, C>,
 ) -> crate::Result<LuracsAndroid<R>> {
@@ -48,6 +48,12 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 
 /// Native Android handle for invoking `LuracsAndroidPlugin` commands.
 pub struct LuracsAndroid<R: Runtime>(PluginHandle<R>);
+
+impl<R: Runtime> std::fmt::Debug for LuracsAndroid<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LuracsAndroid").finish_non_exhaustive()
+    }
+}
 
 impl<R: Runtime> LuracsAndroid<R> {
     /// Sends a diagnostic ping payload to the Kotlin plugin and returns its response.

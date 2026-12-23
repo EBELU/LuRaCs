@@ -74,7 +74,7 @@ pub async fn test_usb_fd_handoff(app: AppHandle, device_name: String) -> Result<
             opened.device_name, opened.vendor_id, opened.product_id, opened.fd
         );
 
-        let _ = app.luracs_android().close_usb_device_fd(opened.fd);
+        drop(app.luracs_android().close_usb_device_fd(opened.fd));
         Ok(msg)
     })
     .await
@@ -507,15 +507,15 @@ fn read_device_settings_snapshot(
     refresh: bool,
 ) -> Result<DeviceSettingsSnapshotDto, String> {
     if refresh {
-        let _ = state.execute_commands_now([AppCommand::SendDeviceCommand {
+        drop(state.execute_commands_now([AppCommand::SendDeviceCommand {
             name: device.to_string(),
             command: DeviceCommand::RefreshSettings,
-        }]);
+        }]));
     } else {
         // NOTE: Step `AppCore` synchronously so version-polling calls harvest newly completed
         // `SettingsSnapshot` / `SettingApplyResult` events immediately without waiting for the
         // next 50 ms ticker cycle.
-        let _ = state.execute_commands_now([]);
+        drop(state.execute_commands_now([]));
     }
     state.with_core(|core| {
         let rm = core.run_manager();
@@ -689,7 +689,7 @@ mod tests {
 
         let mut dev_name: Option<String> = None;
         for _ in 0..40 {
-            let _ = state.execute_commands_now([]);
+            drop(state.execute_commands_now([]));
             if let Some(name) = state
                 .with_core(|core| core.run_manager().list_devices().into_iter().next())
                 .unwrap()

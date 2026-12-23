@@ -475,7 +475,7 @@ mod tests {
             std::process::id(),
             id
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(&dir).expect("create temp test dir");
         dir
     }
@@ -621,7 +621,7 @@ mod tests {
         let resp = handle_request(&dir, req);
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -683,6 +683,6 @@ mod tests {
         assert!(resolve_safe_filename(&dir, "../outside.pmtiles").is_err());
         assert!(resolve_safe_filename(&dir, "sub/inside.pmtiles").is_err());
 
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 }

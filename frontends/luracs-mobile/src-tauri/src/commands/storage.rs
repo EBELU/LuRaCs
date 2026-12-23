@@ -300,7 +300,7 @@ fn enrich_instrument_items(items: &mut [LibraryItemDto], lib: &luracs_core::Inst
 }
 
 fn build_resolution_curve(
-    g: &luracs_domain::GenericInstrument,
+    g: &GenericInstrument,
 ) -> Option<crate::dto::InstrumentCurveDto> {
     let sig = g.resolution_fn?;
     let params = g.resolution_params.as_deref()?;
@@ -357,7 +357,7 @@ fn build_resolution_curve(
 }
 
 fn build_efficiency_curve(
-    g: &luracs_domain::GenericInstrument,
+    g: &GenericInstrument,
 ) -> Option<crate::dto::InstrumentCurveDto> {
     let sig = g.int_efficiency_fn?;
     let param_means: Vec<f64> = g

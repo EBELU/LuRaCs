@@ -115,12 +115,28 @@ pub struct SpectrumFrameSubscriber {
     pub last_x_hashes: HashMap<String, u32>,
 }
 
+impl std::fmt::Debug for SpectrumFrameSubscriber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpectrumFrameSubscriber")
+            .field("last_x_hashes", &self.last_x_hashes)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Active Tier-1 2D spectrogram waterfall binary-frame subscriber.
 pub struct SpectrogramFrameSubscriber {
     /// Optional spectrogram database name filter (`None` receives all spectrograms).
     pub db_name: Option<String>,
     /// Tauri binary IPC channel delivering encoded waterfall frames.
     pub channel: Channel<tauri::ipc::Response>,
+}
+
+impl std::fmt::Debug for SpectrogramFrameSubscriber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpectrogramFrameSubscriber")
+            .field("db_name", &self.db_name)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default)]
@@ -179,8 +195,17 @@ pub struct MobileStateInner {
     ticker_task: Mutex<Option<JoinHandle<()>>>,
 }
 
+impl std::fmt::Debug for MobileStateInner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MobileStateInner")
+            .field("app_data_dir", &self.app_data_dir)
+            .field("pmtiles_dir", &self.pmtiles_dir)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Cloneable handle to the Tauri-managed mobile backend state wrapping `AppCore`.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct MobileState {
     inner: Arc<MobileStateInner>,
 }
@@ -266,13 +291,13 @@ impl MobileState {
         let batch: Vec<AppCommand> = cmds.into_iter().collect();
         // INVARIANT: Pass `consume_fgs = false` so synchronous command ticks never swallow
         // an FGS Start/Stop transition before the 20 Hz ticker applies it.
-        let _ = self.process_tick_inner(
+        drop(self.process_tick_inner(
             batch,
             PendingPlatformEvents::default(),
             None,
             now_unix_ms(),
             false,
-        )?;
+        )?);
         Ok(())
     }
 
@@ -2034,14 +2059,16 @@ mod tests {
         assert_eq!(snap.gps.latest_fix.unwrap().latitude, Some(55.6761));
 
         // Duplicate timestamp does not re-emit GPS fix.
-        let _ = state
-            .process_tick(
-                Vec::new(),
-                PendingPlatformEvents::default(),
-                Some(fix),
-                1050,
-            )
-            .unwrap();
+        drop(
+            state
+                .process_tick(
+                    Vec::new(),
+                    PendingPlatformEvents::default(),
+                    Some(fix),
+                    1050,
+                )
+                .unwrap(),
+        );
 
         // Simulate connected acquiring detector -> Start, 1 Hz Update, Stop.
         {

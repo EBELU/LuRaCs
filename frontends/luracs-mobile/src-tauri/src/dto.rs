@@ -93,7 +93,7 @@ pub fn parse_hex_color(raw: &str) -> Result<luracs_domain::Color, String> {
 }
 
 /// Feature flags indicating which hardware settings a connected detector supports.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectorCapabilitiesDto {
     /// Whether the detector accepts on-device energy calibration writes.
@@ -103,7 +103,7 @@ pub struct DetectorCapabilitiesDto {
 }
 
 /// Real-time count-rate and dose-rate telemetry snapshot for a detector.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectorRealTimeDto {
     /// Instantaneous count rate in counts per second (CPS).
@@ -121,7 +121,7 @@ pub struct DetectorRealTimeDto {
 }
 
 /// Hardware health and high-voltage/amplifier status snapshot for a detector.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectorStatusDto {
     /// Battery charge percentage (`0..=100`), if battery-powered.
@@ -1174,7 +1174,7 @@ pub struct DeviceSettingsSnapshotDto {
     /// Ordered setting descriptors.
     pub schema: Vec<DeviceSettingDescriptorDto>,
     /// Current setting values keyed by setting ID.
-    pub values: std::collections::HashMap<String, DeviceSettingValueDto>,
+    pub values: HashMap<String, DeviceSettingValueDto>,
     /// Outcome of the most recent setting write, if any.
     pub last_feedback: Option<DeviceSettingFeedbackDto>,
 }
@@ -1463,7 +1463,7 @@ pub struct PeakSearchRequestDto {
 }
 
 /// Single peak detected by automatic peak search.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedPeakDto {
     /// Left boundary channel index.
@@ -1860,7 +1860,7 @@ impl From<luracs_core::SpatialKrigingGrid> for SpatialKrigingGridDto {
 }
 
 /// Single measured-vs-reference calibration pair for polynomial energy calibration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalibrationPointInputDto {
     /// Measured peak position (channel index or current uncalibrated/recalibrated x-value).
@@ -1899,7 +1899,7 @@ pub struct CalcEnergyCalibrationRequestDto {
 }
 
 /// Per-point calibration residual in keV.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalibrationResidualDto {
     /// Channel index used in the fit.

@@ -19,6 +19,8 @@
 //! luracs_mobile_lib::run();
 //! ```
 
+#![cfg_attr(test, allow(dead_code_pub_in_binary))]
+
 #[cfg(target_os = "android")]
 mod android;
 pub mod commands;

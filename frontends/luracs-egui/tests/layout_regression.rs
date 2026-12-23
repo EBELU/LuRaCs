@@ -1809,7 +1809,6 @@ mod tests {
             "Options",
             "Help",
             "0 dev",
-            "Start",
             "Search commands & panels (Ctrl+K)",
             "SI Mode",
             "Exit SI Mode…",
@@ -1821,15 +1820,19 @@ mod tests {
                 &format!("font24/{vp_label}/si_mode"),
             );
         }
-        let start_rect = harness.get_by_label("Start").rect();
+        assert!(
+            harness.query_by_label("Start").is_none(),
+            "font24/{vp_label}/si_mode: Start button must not appear in the top ribbon"
+        );
+        let dev_rect = harness.get_by_label("0 dev").rect();
         let search_rect = harness
             .get_by_label("Search commands & panels (Ctrl+K)")
             .rect();
         let si_badge_rect = harness.get_by_label("SI Mode").rect();
         let exit_si_rect = harness.get_by_label("Exit SI Mode…").rect();
         assert!(
-            start_rect.max.x <= search_rect.min.x + 1.0,
-            "font24/{vp_label}/si_mode: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+            dev_rect.max.x <= search_rect.min.x + 1.0,
+            "font24/{vp_label}/si_mode: 0 dev ({dev_rect:?}) must not overlap Search ({search_rect:?})"
         );
         assert!(
             search_rect.max.x <= si_badge_rect.min.x + 1.0,
@@ -1879,20 +1882,23 @@ mod tests {
                     "Options",
                     "Help",
                     "0 dev",
-                    "Start",
                     "Search commands & panels (Ctrl+K)",
                     "Choose a Workspace",
                 ] {
                     assert_button_visible_in_viewport(&harness, label, size, &ctx_label);
                 }
-                let start_rect = harness.get_by_label("Start").rect();
+                assert!(
+                    harness.query_by_label("Start").is_none(),
+                    "{ctx_label}: Start button must not appear in the top ribbon"
+                );
+                let dev_rect = harness.get_by_label("0 dev").rect();
                 let search_rect = harness
                     .get_by_label("Search commands & panels (Ctrl+K)")
                     .rect();
                 let ws_rect = harness.get_by_label("Choose a Workspace").rect();
                 assert!(
-                    start_rect.max.x <= search_rect.min.x + 1.0,
-                    "{ctx_label}: Start ({start_rect:?}) must not overlap Search ({search_rect:?})"
+                    dev_rect.max.x <= search_rect.min.x + 1.0,
+                    "{ctx_label}: 0 dev ({dev_rect:?}) must not overlap Search ({search_rect:?})"
                 );
                 assert!(
                     search_rect.max.x <= ws_rect.min.x + 1.0,
@@ -1987,8 +1993,8 @@ mod tests {
         std::fs::write(layouts_path, "{ not valid json !!!").expect("write corrupt layouts.json");
         {
             let app = make_headless_app(dir, None);
-            assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
-            assert_eq!(app.gui.workbench.store.presets().len(), 5);
+            assert_eq!(app.gui.workbench.store.active_preset_id(), "default");
+            assert_eq!(app.gui.workbench.store.presets().len(), 6);
 
             let mut harness = Harness::builder()
                 .with_context_setup(luracs_egui::app::install_craft_runtime)
@@ -2005,7 +2011,7 @@ mod tests {
             harness.run();
             assert_all_visible_panels_positive_and_non_overlapping(
                 &harness.state().gui.last_panel_rects,
-                "corrupt-recovery/analysis",
+                "corrupt-recovery/default",
             );
         }
 
@@ -2016,8 +2022,8 @@ mod tests {
         )
         .expect("write unsupported schema layouts.json");
         let recovered = LayoutStore::load_or_default(layouts_path);
-        assert_eq!(recovered.active_preset_id(), "analysis");
-        assert_eq!(recovered.presets().len(), 5);
+        assert_eq!(recovered.active_preset_id(), "default");
+        assert_eq!(recovered.presets().len(), 6);
 
         // 6. Legacy schema_version 1 (pre-Craft egui_dock format) cleanly falls back to v2 defaults
         //    without panicking and renders all panels in a fresh EguiApp.
@@ -2043,12 +2049,12 @@ mod tests {
         std::fs::write(layouts_path, legacy_v1_json).expect("write legacy v1 layouts.json");
         {
             let recovered_v1 = LayoutStore::load_or_default(layouts_path);
-            assert_eq!(recovered_v1.active_preset_id(), "analysis");
-            assert_eq!(recovered_v1.presets().len(), 5);
+            assert_eq!(recovered_v1.active_preset_id(), "default");
+            assert_eq!(recovered_v1.presets().len(), 6);
 
             let app = make_headless_app(dir, None);
-            assert_eq!(app.gui.workbench.store.active_preset_id(), "analysis");
-            assert_eq!(app.gui.workbench.store.presets().len(), 5);
+            assert_eq!(app.gui.workbench.store.active_preset_id(), "default");
+            assert_eq!(app.gui.workbench.store.presets().len(), 6);
 
             let mut harness = Harness::builder()
                 .with_context_setup(luracs_egui::app::install_craft_runtime)
