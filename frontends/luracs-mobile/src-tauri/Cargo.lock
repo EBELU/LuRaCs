@@ -2733,6 +2733,7 @@ dependencies = [
  "digidart",
  "futures-util",
  "jiff 1.1.1",
+ "libc",
  "ndarray",
  "nusb",
  "reqwest",
