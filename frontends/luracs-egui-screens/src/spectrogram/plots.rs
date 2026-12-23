@@ -110,7 +110,10 @@ impl SpectrogramScreen {
 
             plot.set_auto_reset_zoom(false);
             if !self.last_bar_x.is_empty() {
-                let bar_color = Color32::from_rgb(0, 180, 0);
+                let bar_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+                    .colors
+                    .status
+                    .success;
                 if let Err(err) = plot.add_histogram_aligned(
                     &self.last_bar_x,
                     &self.last_bar_heights,
@@ -194,10 +197,15 @@ impl SpectrogramScreen {
             egui::pos2(area.left(), py0.min(py1)),
             egui::pos2(area.right(), py0.max(py1)),
         );
+        let [red, green, blue, _] = luracs_egui_kit::theme_egui::tokens_from_ctx(painter.ctx())
+            .colors
+            .accent
+            .accent
+            .to_srgba_unmultiplied();
         painter.with_clip_rect(area).rect_filled(
             band,
             0.0_f32,
-            Color32::from_rgba_unmultiplied(80, 200, 255, 38),
+            Color32::from_rgba_unmultiplied(red, green, blue, 38),
         );
         blocked_y_pixels
     }
@@ -236,7 +244,7 @@ impl SpectrogramScreen {
         let is_new_spec = self.last_zoom_spectrogram.as_deref() != Some(name.as_str());
 
         self.maybe_rebuild_waterfall_image(&packet, &geom, current_key, is_new_spec, ui.ctx());
-        self.sync_waterfall_markers(&packet, &geom, current_key);
+        self.sync_waterfall_markers(&packet, &geom, current_key, ui.ctx());
 
         let Some(plot) = &mut self.waterfall_plot else {
             return;
@@ -419,6 +427,7 @@ impl SpectrogramScreen {
         packet: &WrappedSpectrogramData,
         geom: &WaterfallGeometry,
         current_key: usize,
+        ctx: &egui::Context,
     ) {
         let Some(plot) = &mut self.waterfall_plot else {
             return;
@@ -441,6 +450,7 @@ impl SpectrogramScreen {
         } else {
             current_key
         };
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ctx);
         let markers_key = (
             effective_key,
             geom.padded_rows,
@@ -452,7 +462,7 @@ impl SpectrogramScreen {
             self.selector_handles = None;
 
             if self.display_options.show_break_lines && geom.n_rows > 1 {
-                add_break_line_markers(plot, packet, geom);
+                add_break_line_markers(plot, packet, geom, tokens.colors.status.error);
             }
 
             if self.time_selector_enabled {
@@ -461,7 +471,7 @@ impl SpectrogramScreen {
                         .with_line_style(LineStyle::Solid)
                         .with_line_width(2.0_f32)
                         .with_draggable(true);
-                m1.color = Color32::from_rgb(80, 200, 255);
+                m1.color = tokens.colors.accent.accent;
                 let h1 = plot.add_marker_data(&m1);
 
                 let mut m2 =
@@ -469,7 +479,7 @@ impl SpectrogramScreen {
                         .with_line_style(LineStyle::Solid)
                         .with_line_width(2.0_f32)
                         .with_draggable(true);
-                m2.color = Color32::from_rgb(80, 200, 255);
+                m2.color = tokens.colors.accent.accent;
                 let h2 = plot.add_marker_data(&m2);
                 self.selector_handles = Some((h1, h2));
             }
@@ -527,6 +537,7 @@ fn add_break_line_markers(
     plot: &mut rsplot::Plot1D,
     packet: &WrappedSpectrogramData,
     geom: &WaterfallGeometry,
+    error_color: Color32,
 ) {
     let expected_dt = packet.save_interval.max(1e-6_f64);
     let mut break_rows: Vec<f64> = Vec::new();
@@ -545,7 +556,8 @@ fn add_break_line_markers(
         prev = Some(timestamp);
         prev_idx = Some(idx);
     }
-    let break_color = Color32::from_rgba_unmultiplied(255, 0, 0, 180);
+    let [red, green, blue, _] = error_color.to_srgba_unmultiplied();
+    let break_color = Color32::from_rgba_unmultiplied(red, green, blue, 180);
     for row in break_rows {
         let mut marker = Marker::hline(geom.y_len - row)
             .with_line_style(LineStyle::Dashed)
@@ -618,8 +630,8 @@ fn draw_waterfall_y_ticks(
     let area = transform.area;
     let painter = ui.painter();
     let text_color = ui.visuals().text_color();
-    let tick_stroke = egui::Stroke::new(1.0_f32, text_color.gamma_multiply(0.5_f32));
     let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+    let tick_stroke = egui::Stroke::new(1.0_f32, tokens.colors.line.divider);
     let font = egui::FontId::proportional((tokens.typography.small - 0.5_f32).max(9.0_f32));
     let metrics = UiMetrics::from_ui(ui);
     let n_ticks = waterfall_y_tick_count(area.height(), metrics.em);

@@ -43,6 +43,7 @@ pub struct EfficiencyWindow {
     #[doc(hidden)]
     pub last_plot_rect: egui::Rect,
     needs_init: bool,
+    palette: crate::ToolPlotPalette,
     /// Per-row source assignment (`peak.tag -> index into self.sources`).
     peak_sources: BTreeMap<String, usize>,
     plot: Option<Plot1D>,
@@ -397,6 +398,7 @@ impl EfficiencyWindow {
 
     /// Applies updated plot theme colors to the efficiency curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        self.palette = crate::ToolPlotPalette::from_resolved(colors);
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
@@ -440,6 +442,7 @@ impl EfficiencyWindow {
             pspline_fit: None,
             status_level: StatusLevel::Info,
             status_msg: String::new(),
+            palette: crate::ToolPlotPalette::default(),
             plot,
             import_slot: luracs_egui_kit::PendingFileSlot::default(),
             export_slot: luracs_egui_kit::PendingFileSlot::default(),

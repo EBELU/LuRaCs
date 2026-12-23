@@ -776,7 +776,7 @@ impl EfficiencyWindow {
                     add_clicked = true;
                 }
                 if Button::new("Remove Source")
-                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                     .enabled(has_selected_source)
                     .show(ui)
                     .clicked()

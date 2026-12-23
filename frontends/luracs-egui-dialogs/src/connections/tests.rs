@@ -207,7 +207,7 @@ fn driver_library_delete_requires_destructive_confirmation() {
                     ui,
                     |left_ui| {
                         if Button::new("Delete Selected")
-                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                             .enabled(!modal_open && can_delete)
                             .show(left_ui)
                             .clicked()
@@ -440,7 +440,7 @@ fn kittest_driver_library_dialog() {
                     ui,
                     |left_ui| {
                         if Button::new("Delete Selected")
-                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                             .enabled(!modal_open && can_delete)
                             .show(left_ui)
                             .clicked()

@@ -13,7 +13,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::notices::{Notice, NoticeLayout};
 use craft_ui_widgets::text::TextField;
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, CornerRadius, Pos2, Rect, Stroke, Vec2};
 use luracs_core::{AppCommand, IoManager, SpectrumManager};
 use luracs_egui_kit::chrome::render_footer_bar;
 use luracs_egui_kit::events::GuiAction;
@@ -838,15 +838,8 @@ fn draw_background_preview(ui: &mut egui::Ui, y_data: Option<&[f64]>, width: f32
         return;
     }
 
-    let grid_stroke = Stroke::new(
-        1.0,
-        visuals
-            .widgets
-            .noninteractive
-            .bg_stroke
-            .color
-            .linear_multiply(0.45),
-    );
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+    let grid_stroke = Stroke::new(1.0, tokens.colors.line.divider);
     for row_idx in 1_u8..4_u8 {
         let y_pos = plot_rect
             .height()
@@ -895,7 +888,7 @@ fn draw_background_preview(ui: &mut egui::Ui, y_data: Option<&[f64]>, width: f32
     // Downsample to ~1 column per pixel for crisp, fast rendering.
     let cols = crate::f64_to_usize_saturating(f64::from(plot_rect.width().floor())).clamp(1, 512);
     let len = y_slice.len();
-    let fill_color = Color32::from_rgb(0x1E, 0x62, 0xE8);
+    let fill_color = tokens.colors.accent.accent;
     let cols_u16 = u16::try_from(cols).unwrap_or(512);
     let col_w = plot_rect.width() / f32::from(cols_u16);
 

@@ -19,6 +19,51 @@ pub use resolution::ResolutionWindow;
 pub use snip::SnipWindow;
 pub use spectrum_edit::SpectrumEditWindow;
 
+use eframe::egui::Color32;
+use luracs_core::theme::{ResolvedPlotColors, ThemeManager};
+use luracs_egui_kit::theme_egui::ToEguiColor;
+
+/// Categorical plot colors sourced directly from the active theme's `data.series` palette.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ToolPlotPalette {
+    pub data_point: Color32,
+    pub fit_curve: Color32,
+    pub prediction_band: Color32,
+}
+
+impl ToolPlotPalette {
+    /// Extracts plot series colors from a resolved theme palette.
+    #[must_use]
+    pub(crate) fn from_resolved(colors: &ResolvedPlotColors) -> Self {
+        let pick = |idx: usize| -> Color32 {
+            colors
+                .series
+                .get(idx)
+                .or_else(|| colors.series.first())
+                .copied()
+                .map_or_else(|| colors.axis.to_egui(), ToEguiColor::to_egui)
+        };
+        Self {
+            data_point: pick(0),
+            fit_curve: pick(1),
+            prediction_band: pick(5),
+        }
+    }
+
+    /// Returns `color` with an explicit unmultiplied alpha channel for translucent bands.
+    #[must_use]
+    pub(crate) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+        let [red, green, blue, _] = color.to_srgba_unmultiplied();
+        Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+    }
+}
+
+impl Default for ToolPlotPalette {
+    fn default() -> Self {
+        Self::from_resolved(&ThemeManager::in_memory(None).resolved_plot_colors())
+    }
+}
+
 /// Converts an `f32` pixel spacing to a clamped `i8` (`-128..=127`) for [`eframe::egui::Margin`].
 pub(crate) fn f32_to_i8_clamped(val: f32) -> i8 {
     if val.is_nan() {

@@ -589,7 +589,7 @@ fn render_calc_roi_toolbar(
     let mut remove_clicked = false;
     toolbar(ui, |bar_ui| {
         if Button::new("Remove")
-            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
             .show(bar_ui)
             .clicked()
         {

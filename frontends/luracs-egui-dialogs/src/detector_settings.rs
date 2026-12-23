@@ -498,7 +498,7 @@ fn render_destructive_action_controls(
     if is_confirming {
         if Button::new(confirm_label)
             .id_salt(("det_setting_action_confirm", device_name, desc.id))
-            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
             .show(ui)
             .clicked()
         {
@@ -524,7 +524,7 @@ fn render_destructive_action_controls(
     } else {
         if Button::new(arm_label)
             .id_salt(("det_setting_action", device_name, desc.id))
-            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
             .show(ui)
             .clicked()
         {

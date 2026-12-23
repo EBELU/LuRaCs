@@ -124,7 +124,7 @@ pub fn draw_plot_legend(ui: &egui::Ui, plot_area: Rect, entries: &[LegendEntry])
     painter.rect(
         rect,
         4.0_f32,
-        ui.visuals().window_fill.gamma_multiply(0.88_f32),
+        ui.visuals().window_fill,
         ui.visuals().window_stroke(),
         egui::StrokeKind::Inside,
     );

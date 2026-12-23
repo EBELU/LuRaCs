@@ -1,6 +1,6 @@
 //! 3-pane derivative / SNR diagnostic view for automated peak search.
 
-use eframe::egui::{self, Color32};
+use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split};
 use luracs_egui_kit::theme_egui::ResolvedPlotColorsExt as _;
@@ -149,15 +149,11 @@ fn render_one_plot(
         plot.add_curve(&x_vals, y_vals, tokens.colors.text.primary);
     }
     if let Some(peak_list) = peaks {
-        let (left_col, center_col, right_col) = if tokens.dark_mode {
-            (Color32::RED, Color32::LIGHT_BLUE, Color32::GREEN)
-        } else {
-            (
-                tokens.colors.status.error,
-                tokens.colors.accent.accent,
-                tokens.colors.status.success,
-            )
-        };
+        let (left_col, center_col, right_col) = (
+            tokens.colors.status.error,
+            tokens.colors.accent.accent,
+            tokens.colors.status.success,
+        );
         for &(left_ch, center_ch, right_ch) in peak_list {
             for (x_pos, color) in [
                 (usize_to_f64(left_ch), left_col),

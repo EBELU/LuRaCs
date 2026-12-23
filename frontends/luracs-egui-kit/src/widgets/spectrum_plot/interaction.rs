@@ -142,11 +142,7 @@ fn draw_live_drag_readout(
     );
     let bg_rect = Rect::from_min_size(bg_min, bg_size).intersect(plot_area);
     let text_pos = egui::pos2(bg_rect.min.x + pad.x, bg_rect.min.y + pad.y);
-    painter.rect_filled(
-        bg_rect,
-        4.0_f32,
-        ui.visuals().window_fill.gamma_multiply(0.92_f32),
-    );
+    painter.rect_filled(bg_rect, 4.0_f32, ui.visuals().window_fill);
     painter.rect_stroke(
         bg_rect,
         4.0_f32,

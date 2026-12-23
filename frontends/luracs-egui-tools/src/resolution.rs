@@ -69,6 +69,7 @@ pub struct ResolutionWindow {
     fwhm_points: Vec<(f64, f64)>,
     /// Outbound UI actions and core commands queued when assigning resolution curves.
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
+    palette: crate::ToolPlotPalette,
     params: Vec<f64>,
     plot: Option<Plot1D>,
     plot_mode: ResolutionPlotMode,
@@ -303,6 +304,7 @@ impl ResolutionWindow {
             result_text: String::new(),
             status_level: StatusLevel::Info,
             status_msg: String::new(),
+            palette: crate::ToolPlotPalette::default(),
             plot,
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
@@ -316,7 +318,7 @@ impl ResolutionWindow {
         plot.set_graph_y_label("FWHM [keV]", YAxis::Left);
         for (&energy, &(fwhm, _)) in self.energy_points.iter().zip(self.fwhm_points.iter()) {
             let mut marker = Marker::point(energy, fwhm);
-            marker.color = Color32::from_rgb(43, 158, 224);
+            marker.color = self.palette.data_point;
             plot.add_marker_data(&marker);
         }
         let y_curve: Vec<f64> = r_curve
@@ -324,13 +326,13 @@ impl ResolutionWindow {
             .zip(x_curve.iter())
             .map(|(res_val, energy)| res_val * energy)
             .collect();
-        plot.add_curve(x_curve, &y_curve, Color32::from_rgb(230, 159, 0));
+        plot.add_curve(x_curve, &y_curve, self.palette.fit_curve);
         if let Some(band) = &self.fit_band {
-            let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
+            let band_color = crate::ToolPlotPalette::with_alpha(self.palette.fit_curve, 96);
             plot_band_fwhm(plot, band, band_color);
         }
         if let Some(pband) = &self.prediction_band {
-            let pband_color = Color32::from_rgba_unmultiplied(160, 210, 255, 65);
+            let pband_color = crate::ToolPlotPalette::with_alpha(self.palette.prediction_band, 65);
             plot_band_fwhm(plot, pband, pband_color);
         }
     }
@@ -343,17 +345,17 @@ impl ResolutionWindow {
         plot.set_graph_y_label("Resolution [%]", YAxis::Left);
         for (&energy, &res_val) in self.energy_points.iter().zip(self.resolution_points.iter()) {
             let mut marker = Marker::point(energy, res_val * 100.0_f64);
-            marker.color = Color32::from_rgb(43, 158, 224);
+            marker.color = self.palette.data_point;
             plot.add_marker_data(&marker);
         }
         let y_curve: Vec<f64> = r_curve.iter().map(|res_val| res_val * 100.0_f64).collect();
-        plot.add_curve(x_curve, &y_curve, Color32::from_rgb(230, 159, 0));
+        plot.add_curve(x_curve, &y_curve, self.palette.fit_curve);
         if let Some(band) = &self.fit_band {
-            let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
+            let band_color = crate::ToolPlotPalette::with_alpha(self.palette.fit_curve, 96);
             plot_band_res(plot, band, band_color);
         }
         if let Some(pband) = &self.prediction_band {
-            let pband_color = Color32::from_rgba_unmultiplied(160, 210, 255, 65);
+            let pband_color = crate::ToolPlotPalette::with_alpha(self.palette.prediction_band, 65);
             plot_band_res(plot, pband, pband_color);
         }
     }
@@ -366,7 +368,7 @@ impl ResolutionWindow {
         plot.set_graph_y_label("Resolution [%]", YAxis::Left);
         for (&energy, &res_val) in self.energy_points.iter().zip(self.resolution_points.iter()) {
             let mut marker = Marker::point(1.0_f64 / energy.sqrt(), res_val * 100.0_f64);
-            marker.color = Color32::from_rgb(43, 158, 224);
+            marker.color = self.palette.data_point;
             plot.add_marker_data(&marker);
         }
         let inv_x: Vec<f64> = x_curve
@@ -374,9 +376,9 @@ impl ResolutionWindow {
             .map(|energy| 1.0_f64 / energy.sqrt())
             .collect();
         let y_curve: Vec<f64> = r_curve.iter().map(|res_val| res_val * 100.0_f64).collect();
-        plot.add_curve(&inv_x, &y_curve, Color32::from_rgb(230, 159, 0));
+        plot.add_curve(&inv_x, &y_curve, self.palette.fit_curve);
         if let Some(band) = &self.fit_band {
-            let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
+            let band_color = crate::ToolPlotPalette::with_alpha(self.palette.fit_curve, 96);
             let bx: Vec<f64> = band
                 .x
                 .iter()
@@ -662,6 +664,7 @@ impl ResolutionWindow {
 
     /// Applies updated plot theme colors to the resolution curve plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        self.palette = crate::ToolPlotPalette::from_resolved(colors);
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }

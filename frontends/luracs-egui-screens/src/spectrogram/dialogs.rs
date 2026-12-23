@@ -166,7 +166,7 @@ impl SpectrogramScreen {
                 },
                 |footer_ui| {
                     if Button::new("Delete")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                         .show(footer_ui)
                         .clicked()
                     {

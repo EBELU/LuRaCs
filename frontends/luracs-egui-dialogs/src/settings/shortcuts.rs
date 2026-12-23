@@ -171,7 +171,7 @@ impl SettingsDialog {
             && ui
                 .push_id((spec.id, "unbind"), |ui| {
                     Button::new("×")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                         .show(ui)
                         .response
                         .on_hover_text("Unbind shortcut")

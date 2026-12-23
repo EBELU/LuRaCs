@@ -59,16 +59,17 @@ fn paint_creating_preview(
     bot: f32,
     start_x: f64,
     current_x: f64,
+    preview_color: Color32,
     x_to_px: &dyn Fn(f64) -> f32,
 ) {
     let (lo, hi) = (start_x.min(current_x), start_x.max(current_x));
     let lo_px = x_to_px(lo);
     let hi_px = x_to_px(hi);
-    let preview_color = Color32::from_rgb(100_u8, 220_u8, 255_u8);
+    let [red, green, blue, _] = preview_color.to_srgba_unmultiplied();
     painter.rect_filled(
         Rect::from_min_max(egui::pos2(lo_px, top), egui::pos2(hi_px, bot)),
         0.0_f32,
-        preview_color.gamma_multiply(0.18_f32),
+        Color32::from_rgba_unmultiplied(red, green, blue, 46_u8),
     );
     let preview_stroke = Stroke::new(1.5_f32, preview_color);
     painter.line_segment(
@@ -84,13 +85,7 @@ fn paint_creating_preview(
 fn paint_roi_band(painter: &egui::Painter, params: &RoiBandRenderParams<'_>) -> Color32 {
     let top = params.plot_area.top();
     let bot = params.plot_area.bottom();
-    let line_color = if params.tokens.dark_mode {
-        if params.is_selected {
-            Color32::YELLOW
-        } else {
-            Color32::from_rgb(255_u8, 200_u8, 0_u8)
-        }
-    } else if params.is_selected {
+    let line_color = if params.is_selected {
         params.tokens.colors.accent.strong
     } else {
         params.tokens.colors.status.warning
@@ -99,11 +94,9 @@ fn paint_roi_band(painter: &egui::Painter, params: &RoiBandRenderParams<'_>) -> 
 
     let group_fill = params.roi_manager.get_roi_color(&params.roi.tag).to_egui();
     let fill_color = if params.is_selected || group_fill == Color32::TRANSPARENT {
-        line_color.gamma_multiply(if params.is_selected {
-            0.14_f32
-        } else {
-            0.07_f32
-        })
+        let [red, green, blue, _] = line_color.to_srgba_unmultiplied();
+        let alpha = if params.is_selected { 36_u8 } else { 18_u8 };
+        Color32::from_rgba_unmultiplied(red, green, blue, alpha)
     } else {
         group_fill
     };
@@ -114,7 +107,7 @@ fn paint_roi_band(painter: &egui::Painter, params: &RoiBandRenderParams<'_>) -> 
         fill_color,
     );
 
-    let highlight_color = Color32::from_rgb(100_u8, 220_u8, 255_u8);
+    let highlight_color = params.tokens.colors.accent.accent;
     let lo_highlighted = params.roi.movable
         && (params.active_edge == Some((params.roi.tag.as_str(), Edge::Lower))
             || params
@@ -163,7 +156,7 @@ fn paint_roi_labels(
     // Paint ROI labels in a second pass on top of all bands so adjacent fills/edges never
     // obscure text, truncating with ellipsis when narrow and staggering overlapping labels.
     let label_font = egui::FontId::proportional(tokens.typography.small);
-    let badge_fill = tokens.colors.surface.panel.gamma_multiply(0.84_f32);
+    let badge_fill = tokens.colors.surface.panel;
     let h_pad = 4.0_f32;
     let v_pad = 2.0_f32;
     let band_inset = 2.0_f32;
@@ -212,7 +205,7 @@ fn paint_roi_labels(
         occupied_label_rects.push(badge_rect);
 
         let badge_stroke = if candidate.is_selected {
-            Stroke::new(1.0_f32, candidate.line_color.gamma_multiply(0.75_f32))
+            Stroke::new(1.0_f32, candidate.line_color)
         } else {
             Stroke::NONE
         };
@@ -327,6 +320,7 @@ pub(super) fn render_roi_bands<F: Fn(&Roi) -> bool>(
             plot_area.bottom(),
             *start_x,
             *current_x,
+            tokens.colors.accent.accent,
             x_to_px,
         );
     }

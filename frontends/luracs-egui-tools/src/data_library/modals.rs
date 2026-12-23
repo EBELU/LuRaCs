@@ -5,7 +5,7 @@ use std::path::Path;
 
 use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::text::TextField;
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Stroke, Vec2};
 
 use luracs_core::{AppCommand, Instrument, IoManager, SpectrogramManager};
 use luracs_domain::{GenericInstrument, UniqueInstrument};
@@ -577,7 +577,8 @@ fn paint_mini_curve_axes_and_labels(
     x_label: &str,
     bounds: &PlotBounds,
 ) {
-    let axis_color = ui.visuals().weak_text_color().gamma_multiply(0.45);
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+    let axis_color = tokens.colors.line.divider;
     painter.line_segment(
         [plot.left_bottom(), plot.right_bottom()],
         Stroke::new(1.0, axis_color),
@@ -587,7 +588,6 @@ fn paint_mini_curve_axes_and_labels(
         Stroke::new(1.0, axis_color),
     );
 
-    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
     let font = FontId::proportional((tokens.typography.small - 1.0).max(9.0));
     let label_color = ui.visuals().weak_text_color();
     painter.text(
@@ -659,17 +659,9 @@ fn paint_mini_curve_plot(
 
         paint_mini_curve_axes_and_labels(ui, &painter, outer, plot, x_label, &bounds);
 
-        let (curve_color, point_color) = if ui.visuals().dark_mode {
-            (
-                Color32::from_rgb(255, 200, 60),
-                Color32::from_rgb(80, 200, 255),
-            )
-        } else {
-            (
-                Color32::from_rgb(196, 120, 0),
-                Color32::from_rgb(0, 114, 178),
-            )
-        };
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
+        let (curve_color, point_color) =
+            (tokens.colors.status.warning, tokens.colors.accent.accent);
 
         if data.curve.len() >= 2 {
             let pts: Vec<Pos2> = data

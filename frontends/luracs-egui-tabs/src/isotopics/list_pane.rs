@@ -16,7 +16,7 @@ use luracs_egui_kit::layout::UiMetrics;
 use luracs_egui_kit::theme_egui::{FromEguiColor as _, color32_to_srgba, srgba_to_color32};
 
 use super::filter::{NuclideFilterOptions, RowItem, render_filter_selects};
-use super::{DEFAULT_ROW_COLOR, IsotopicsTab};
+use super::IsotopicsTab;
 
 const ROW_HEIGHT: f32 = 30.0;
 
@@ -41,6 +41,10 @@ impl IsotopicsTab {
             })
             .inner;
 
+        let default_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .colors
+            .accent
+            .accent;
         if changed {
             self.chain_checked.insert(name.to_owned(), checked);
             if let Some(members) = spectrum_manager.nuclide_library.decay_chain_ids(name) {
@@ -49,7 +53,7 @@ impl IsotopicsTab {
                         .nuclide_colors
                         .get(&id)
                         .copied()
-                        .unwrap_or(DEFAULT_ROW_COLOR);
+                        .unwrap_or(default_color);
                     self.gui_actions
                         .push_cmd(luracs_core::AppCommand::TrackSelectedNuclide {
                             id,
@@ -294,7 +298,11 @@ impl IsotopicsTab {
             self.filter_menu_open = !self.filter_menu_open;
         }
         if clear_selected {
-            self.clear_selected_nuclides(spectrum_manager);
+            let default_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+                .colors
+                .accent
+                .accent;
+            self.clear_selected_nuclides(spectrum_manager, default_color);
         }
 
         if self.filter_menu_open {
@@ -346,11 +354,15 @@ impl IsotopicsTab {
         ui: &mut egui::Ui,
     ) {
         let is_selected = spectrum_manager.nuclide_library.selected().contains(&id);
+        let default_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .colors
+            .accent
+            .accent;
         let mut color = self
             .nuclide_colors
             .get(&id)
             .copied()
-            .unwrap_or(DEFAULT_ROW_COLOR);
+            .unwrap_or(default_color);
         let mut checked = is_selected;
 
         let (color_changed, check_changed) = ui
@@ -413,7 +425,7 @@ impl IsotopicsTab {
                 let filter_menu_open = self.filter_menu_open;
                 if has_selected
                     && Button::new("Clear Selected")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                         .tooltip("Clear selected nuclides")
                         .show(bar_ui)
                         .clicked()

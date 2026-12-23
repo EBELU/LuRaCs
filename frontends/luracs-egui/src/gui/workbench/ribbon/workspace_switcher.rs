@@ -434,7 +434,7 @@ fn render_user_preset_row(
     popup_ui.horizontal(|row_ui| {
         row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |rtl_ui| {
             if Button::new("Delete")
-                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                 .show(rtl_ui)
                 .clicked()
             {

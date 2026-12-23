@@ -736,7 +736,7 @@ impl MeasureScreen {
             }
 
             if Button::new("Clear Measurement")
-                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .variant(Variant::look(Emphasis::Solid, Tone::Bad))
                 .show(bar_ui)
                 .clicked()
             {

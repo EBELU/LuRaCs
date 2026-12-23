@@ -8,7 +8,7 @@ use craft_theme::{
 use craft_ui_contract::contract::{Bind, Props as _, Show as _};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use eframe::egui::{self, Color32};
+use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use luracs_core::{IoManager, SpectrumManager};
 use luracs_domain::CountField;
@@ -54,6 +54,7 @@ struct CalibrationRow {
 pub struct CalibrationWindow {
     /// Outbound UI actions and core commands queued when assigning calibration.
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
+    palette: crate::ToolPlotPalette,
     plot: Option<Plot1D>,
     /// Coefficients in ascending degree order (`[a0, a1, a2, a3]`).
     poly_coeffs_asc: [f64; 4],
@@ -318,6 +319,7 @@ impl CalibrationWindow {
             ref_energies: Vec::new(),
             status_level: StatusLevel::Info,
             status_msg: String::new(),
+            palette: crate::ToolPlotPalette::default(),
             plot,
             gui_actions: luracs_egui_kit::GuiActionQueue::new(),
         }
@@ -543,7 +545,7 @@ impl CalibrationWindow {
                 ui.label(format!("{:.2}", row.reference - row.measured));
                 if row.tag.is_none() {
                     if Button::new("Delete")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                         .show(ui)
                         .response
                         .on_hover_text("Delete manual calibration point")
@@ -624,6 +626,7 @@ impl CalibrationWindow {
 
     /// Applies updated plot theme colors to the calibration curve preview plot.
     pub fn retheme(&mut self, colors: &luracs_core::theme::ResolvedPlotColors) {
+        self.palette = crate::ToolPlotPalette::from_resolved(colors);
         if let Some(plot) = &mut self.plot {
             colors.apply_to(plot);
         }
@@ -718,15 +721,15 @@ impl CalibrationWindow {
         plot.clear();
         let ch_x: Vec<f64> = (0..res.x_axis.len()).map(crate::usize_to_f64).collect();
         let y_axis: Vec<f64> = res.x_axis.iter().copied().collect();
-        plot.add_curve(&ch_x, &y_axis, Color32::from_rgb(230, 159, 0));
+        plot.add_curve(&ch_x, &y_axis, self.palette.fit_curve);
         if let Some(band) = &res.confidence_band {
-            let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
+            let band_color = crate::ToolPlotPalette::with_alpha(self.palette.fit_curve, 96);
             plot.add_curve(&band.x, &band.lower, band_color);
             plot.add_curve(&band.x, &band.upper, band_color);
         }
         for (&ch_val, &energy_val) in self.ref_channels.iter().zip(self.ref_energies.iter()) {
             let mut marker = Marker::point(ch_val, energy_val);
-            marker.color = Color32::from_rgb(43, 158, 224);
+            marker.color = self.palette.data_point;
             plot.add_marker_data(&marker);
         }
         plot.set_auto_reset_zoom(true);

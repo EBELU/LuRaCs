@@ -176,7 +176,7 @@ impl SerialGpsWindow {
             .show(ui)
             .clicked();
         let disconnect = Button::new("Disconnect")
-            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
             .enabled(gps_connected)
             .show(ui)
             .clicked();

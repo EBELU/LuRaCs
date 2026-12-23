@@ -386,21 +386,9 @@ pub(super) fn collect_markers(
     spectrum_manager: &SpectrumManager,
     tokens: &Tokens,
 ) -> Vec<MarkerData> {
-    let emission_color = if tokens.dark_mode {
-        Color32::LIGHT_BLUE
-    } else {
-        tokens.colors.accent.accent
-    };
-    let cursor_emission_color = if tokens.dark_mode {
-        Color32::from_rgb(255_u8, 200_u8, 0_u8)
-    } else {
-        tokens.colors.status.warning
-    };
-    let cursor_line_color = if tokens.dark_mode {
-        Color32::GREEN
-    } else {
-        tokens.colors.status.success
-    };
+    let emission_color = tokens.colors.accent.accent;
+    let cursor_emission_color = tokens.colors.status.warning;
+    let cursor_line_color = tokens.colors.status.success;
     let mut markers = Vec::new();
     append_selected_nuclide_markers(state, spectrum_manager, emission_color, &mut markers);
 

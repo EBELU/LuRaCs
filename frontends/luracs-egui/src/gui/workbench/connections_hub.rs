@@ -23,7 +23,6 @@ use crate::gui::{
 };
 use crate::theme_egui::tokens_from_ctx;
 
-const BACKDROP_ALPHA: u8 = 120;
 const HUB_BODY_HEIGHT: f32 = 300.0;
 const HUB_MAX_WIDTH: f32 = 620.0;
 
@@ -468,11 +467,10 @@ fn render_backdrop(
                 .allocate_exact_size(viewport_rect.size(), egui::Sense::click_and_drag());
             backdrop_interacted =
                 resp.clicked() || resp.drag_started() || resp.is_pointer_button_down_on();
-            backdrop_ui.painter().rect_filled(
-                rect,
-                egui::CornerRadius::ZERO,
-                egui::Color32::from_black_alpha(BACKDROP_ALPHA),
-            );
+            let scrim = tokens_from_ctx(ctx).colors.surface.scrim;
+            backdrop_ui
+                .painter()
+                .rect_filled(rect, egui::CornerRadius::ZERO, scrim);
             if !interaction_blocked && resp.clicked() {
                 *close_requested = true;
             }
@@ -565,7 +563,7 @@ fn render_connected_devices_section(
             ui.label(name);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if Button::new("Disconnect")
-                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                     .show(ui)
                     .clicked()
                 {
@@ -595,7 +593,7 @@ fn render_drivers_footer(
                 outcome.import_drivers = true;
             }
             if Button::new("Delete Selected")
-                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                 .enabled(can_delete)
                 .show(ui)
                 .clicked()

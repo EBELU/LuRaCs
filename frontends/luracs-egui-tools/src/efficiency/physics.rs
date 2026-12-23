@@ -3,7 +3,6 @@
 
 use std::f64::consts::PI;
 
-use eframe::egui::Color32;
 use iridium::Uncertain;
 use iridium::kinetics::{decay_activity_uncertain, integrated_decays_uncertain};
 use luracs_core::{
@@ -209,7 +208,7 @@ impl EfficiencyWindow {
 
         for (&x_val, &y_val) in self.energies.iter().zip(ys.iter()) {
             let mut marker = Marker::point(x_val, y_val);
-            marker.color = Color32::from_rgb(43, 158, 224);
+            marker.color = self.palette.data_point;
             plot.add_marker_data(&marker);
         }
 
@@ -217,10 +216,10 @@ impl EfficiencyWindow {
             plot.add_curve(
                 &ps.eval_energies,
                 &ps.eval_efficiencies,
-                Color32::from_rgb(230, 159, 0),
+                self.palette.fit_curve,
             );
             if let Some(band) = &self.fit_band {
-                let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
+                let band_color = crate::ToolPlotPalette::with_alpha(self.palette.fit_curve, 96);
                 plot.add_curve(&band.x, &band.lower, band_color);
                 plot.add_curve(&band.x, &band.upper, band_color);
             }
@@ -237,14 +236,15 @@ impl EfficiencyWindow {
                 .iter()
                 .map(|&energy| eval_fn(energy, &self.fit_params).unwrap_or(0.0_f64))
                 .collect();
-            plot.add_curve(&xs, &fy, Color32::from_rgb(230, 159, 0));
+            plot.add_curve(&xs, &fy, self.palette.fit_curve);
             if let Some(band) = &self.fit_band {
-                let band_color = Color32::from_rgba_unmultiplied(230, 159, 0, 96);
+                let band_color = crate::ToolPlotPalette::with_alpha(self.palette.fit_curve, 96);
                 plot.add_curve(&band.x, &band.lower, band_color);
                 plot.add_curve(&band.x, &band.upper, band_color);
             }
             if let Some(pband) = &self.prediction_band {
-                let pband_color = Color32::from_rgba_unmultiplied(160, 210, 255, 65);
+                let pband_color =
+                    crate::ToolPlotPalette::with_alpha(self.palette.prediction_band, 65);
                 plot.add_curve(&pband.x, &pband.lower, pband_color);
                 plot.add_curve(&pband.x, &pband.upper, pband_color);
             }

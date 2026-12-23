@@ -137,6 +137,9 @@ impl TrackOverlayPlugin<'_> {
     }
 
     fn draw_live_gps(&self, painter: &egui::Painter, rect: egui::Rect, projector: &Projector<'_>) {
+        let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(painter.ctx());
+        let accent = tokens.colors.accent.accent;
+        let [red, green, blue, _] = accent.to_srgba_unmultiplied();
         if self.live_gps_trail.len() >= 2 {
             let points: Vec<egui::Pos2> = self
                 .live_gps_trail
@@ -145,7 +148,10 @@ impl TrackOverlayPlugin<'_> {
                 .collect();
             painter.add(egui::Shape::line(
                 points,
-                egui::Stroke::new(2.5_f32, Color32::from_rgba_unmultiplied(30, 136, 229, 180)),
+                egui::Stroke::new(
+                    2.5_f32,
+                    Color32::from_rgba_unmultiplied(red, green, blue, 180),
+                ),
             ));
         }
 
@@ -155,10 +161,14 @@ impl TrackOverlayPlugin<'_> {
                 painter.circle_filled(
                     pos,
                     15.0_f32,
-                    Color32::from_rgba_unmultiplied(30, 136, 229, 48),
+                    Color32::from_rgba_unmultiplied(red, green, blue, 48),
                 );
-                painter.circle_filled(pos, 7.0_f32, Color32::from_rgb(30, 136, 229));
-                painter.circle_stroke(pos, 7.0_f32, egui::Stroke::new(2.0_f32, Color32::WHITE));
+                painter.circle_filled(pos, 7.0_f32, accent);
+                painter.circle_stroke(
+                    pos,
+                    7.0_f32,
+                    egui::Stroke::new(2.0_f32, tokens.colors.text.on_accent),
+                );
             }
         }
     }
@@ -225,11 +235,7 @@ fn draw_no_tiles_hint(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) 
     );
     if rect.contains(bg_rect.left_top()) {
         let corner_radius = tokens.shape.control_radius;
-        painter.rect_filled(
-            bg_rect,
-            corner_radius,
-            tokens.colors.surface.panel.gamma_multiply(0.92_f32),
-        );
+        painter.rect_filled(bg_rect, corner_radius, tokens.colors.surface.panel);
         painter.rect_stroke(
             bg_rect,
             corner_radius,

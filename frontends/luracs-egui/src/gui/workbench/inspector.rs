@@ -301,11 +301,7 @@ fn format_roi_summary(spectrum_name: &str, roi: &Roi) -> String {
 
 fn kv_table(ui: &mut egui::Ui, rows: &[(&str, String)]) {
     let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx());
-    let stripe_fill = if tokens.dark_mode {
-        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 11)
-    } else {
-        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 11)
-    };
+    let stripe_fill = tokens.colors.surface.darker;
     let full_w = ui.available_width().max(120.0);
     let label_w = (full_w * 0.36).clamp(76.0, 112.0);
     let value_w = (full_w - label_w - 20.0).max(60.0);

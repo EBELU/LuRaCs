@@ -697,7 +697,6 @@ fn count_line_strokes(shapes: &[egui::epaint::ClippedShape], stroke: Stroke) -> 
 
 #[test]
 fn draw_rois_active_edge_and_locked_roi() {
-    let hl_stroke = Stroke::new(2.5_f32, Color32::from_rgb(100_u8, 220_u8, 255_u8));
     let screen = Some(Rect::from_min_size(
         egui::Pos2::ZERO,
         egui::vec2(500.0_f32, 300.0_f32),
@@ -710,6 +709,13 @@ fn draw_rois_active_edge_and_locked_roi() {
     mgr_locked.add_roi(spec_locked);
     let mut view_locked = RoiViewState::default();
     let ctx_locked = egui::Context::default();
+    let hl_stroke = Stroke::new(
+        2.5_f32,
+        crate::theme_egui::tokens_from_ctx(&ctx_locked)
+            .colors
+            .accent
+            .accent,
+    );
     drop(run_draw_frame(
         &ctx_locked,
         egui::RawInput {
@@ -822,7 +828,13 @@ fn draw_rois_headless_egui() {
         true,
     ));
 
-    let hl_stroke = Stroke::new(2.5_f32, Color32::from_rgb(100_u8, 220_u8, 255_u8));
+    let hl_stroke = Stroke::new(
+        2.5_f32,
+        crate::theme_egui::tokens_from_ctx(&ctx)
+            .colors
+            .accent
+            .accent,
+    );
     assert_hover_edge_and_tooltip(&ctx, screen, &mut mgr, &mut view, group_color, hl_stroke);
     assert_selection_and_deselection(&ctx, screen, &mut mgr, &mut view, &tag1, group_color);
     assert_dragging_edge_and_locked_ro_blocking(

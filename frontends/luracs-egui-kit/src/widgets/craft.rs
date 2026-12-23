@@ -251,7 +251,7 @@ impl IconButton {
     pub fn show(self, ui: &mut Ui) -> Response {
         let mut resp = if let Some(label_text) = self.label {
             let variant = if self.flags.danger {
-                Variant::look(Emphasis::Soft, Tone::Bad)
+                Variant::look(Emphasis::Outline, Tone::Bad)
             } else if self.flags.accent {
                 Variant::PRIMARY
             } else if self.flags.active {

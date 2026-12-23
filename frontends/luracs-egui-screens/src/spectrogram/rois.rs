@@ -92,12 +92,20 @@ impl SpectrogramScreen {
         let painter = ui.painter().with_clip_rect(area);
         let px0 = transform.data_to_pixel(start_x.min(*current_x), 0.0_f64).x;
         let px1 = transform.data_to_pixel(start_x.max(*current_x), 0.0_f64).x;
-        let preview_color = Color32::from_rgb(100, 220, 255);
+        let preview_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .colors
+            .accent
+            .accent;
+        let [red, green, blue, _] = preview_color.to_srgba_unmultiplied();
         let band = egui::Rect::from_min_max(
             egui::pos2(px0.min(px1), area.top()),
             egui::pos2(px0.max(px1), area.bottom()),
         );
-        painter.rect_filled(band, 0.0_f32, preview_color.gamma_multiply(0.22_f32));
+        painter.rect_filled(
+            band,
+            0.0_f32,
+            Color32::from_rgba_unmultiplied(red, green, blue, 56_u8),
+        );
         let stroke = egui::Stroke::new(2.0_f32, preview_color);
         painter.line_segment(
             [
@@ -585,14 +593,15 @@ fn draw_roi_band(
         (SgRoiPlot::Waterfall, true) => 48,
         (SgRoiPlot::Waterfall, false) => 24,
     };
+    let tokens = luracs_egui_kit::theme_egui::tokens_from_ctx(painter.ctx());
     let base_rgb = if is_selected {
-        Color32::from_rgb(80, 170, 255)
+        tokens.colors.accent.strong
     } else {
-        Color32::from_rgb(40, 110, 255)
+        tokens.colors.accent.accent
     };
-    let fill_color =
-        Color32::from_rgba_unmultiplied(base_rgb.r(), base_rgb.g(), base_rgb.b(), fill_alpha);
-    let highlight_color = Color32::from_rgb(100, 220, 255);
+    let [red, green, blue, _] = base_rgb.to_srgba_unmultiplied();
+    let fill_color = Color32::from_rgba_unmultiplied(red, green, blue, fill_alpha);
+    let highlight_color = tokens.colors.accent.strong;
     let lo_stroke = roi_edge_stroke(edge_highlights.0, base_rgb, highlight_color);
     let hi_stroke = roi_edge_stroke(edge_highlights.1, base_rgb, highlight_color);
 

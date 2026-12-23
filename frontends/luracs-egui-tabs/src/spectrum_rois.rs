@@ -371,7 +371,7 @@ impl SpectrumRoisTab {
             .show(ui, |frame_ui| {
                 toolbar(frame_ui, |bar_ui| {
                     if Button::new("Clear ROIs")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                         .show(bar_ui)
                         .clicked()
                     {

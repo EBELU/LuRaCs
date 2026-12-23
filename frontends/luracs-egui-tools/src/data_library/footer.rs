@@ -295,7 +295,7 @@ pub(super) fn render_footer_left_ui(
     action: &mut Option<FooterEvent>,
 ) {
     if Button::new("Delete")
-        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
         .enabled(has_selection)
         .show(ui)
         .clicked()

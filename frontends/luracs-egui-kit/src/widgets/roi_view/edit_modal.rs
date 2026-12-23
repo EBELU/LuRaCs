@@ -290,7 +290,7 @@ pub(super) fn render_roi_edit_modal(
             |ui| render_roi_modal_body(ui, nuclide_library, draft, target_energy),
             |ui| {
                 if Button::new("Delete")
-                    .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                    .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                     .show(ui)
                     .clicked()
                 {

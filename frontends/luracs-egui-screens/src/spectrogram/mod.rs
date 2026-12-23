@@ -631,7 +631,7 @@ impl SpectrogramScreen {
                 self.start_dialog = Some(StartDialogState::new(devices.to_vec()));
             }
             if Button::new("Unload")
-                .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                 .show(bar_ui)
                 .clicked()
                 && let Some(name) = &self.selected_spectrogram

@@ -27,6 +27,7 @@ pub use filter::{MinHalfLifeFilter, NuclideFilterOptions, RadiationFilter, Sourc
 use filter::{RowItem, filter_and_rank_rows};
 use info::nuclide_display_name;
 
+#[cfg(test)]
 const DEFAULT_ROW_COLOR: Color32 = Color32::from_rgb(120, 180, 255);
 
 /// Nuclide browser, emission details viewer, and peak-search tab.
@@ -89,7 +90,11 @@ impl std::fmt::Debug for IsotopicsTab {
 }
 
 impl IsotopicsTab {
-    fn clear_selected_nuclides(&mut self, spectrum_manager: &SpectrumManager) {
+    fn clear_selected_nuclides(
+        &mut self,
+        spectrum_manager: &SpectrumManager,
+        default_color: Color32,
+    ) {
         let selected_ids: Vec<NuclideId> = spectrum_manager
             .nuclide_library
             .selected()
@@ -101,7 +106,7 @@ impl IsotopicsTab {
                 .nuclide_colors
                 .get(&id)
                 .copied()
-                .unwrap_or(DEFAULT_ROW_COLOR);
+                .unwrap_or(default_color);
             self.gui_actions
                 .push_cmd(luracs_core::AppCommand::TrackSelectedNuclide {
                     id,

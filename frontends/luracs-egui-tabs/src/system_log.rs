@@ -81,7 +81,7 @@ impl SystemLogTab {
                         .label("Auto-scroll")
                         .show(ui);
                     if Button::new("Clear")
-                        .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                        .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                         .show(ui)
                         .clicked()
                     {

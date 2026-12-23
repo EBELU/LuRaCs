@@ -165,6 +165,16 @@ impl PeakFeaturesWindow {
     /// Creates a new peak-features calculator initialized to Cs-137 (661.66 keV).
     #[must_use]
     pub fn new() -> Self {
+        use luracs_egui_kit::theme_egui::ToEguiColor;
+        let plot_colors = luracs_core::theme::ThemeManager::in_memory(None).resolved_plot_colors();
+        let series = |idx: usize| -> Color32 {
+            plot_colors
+                .series
+                .get(idx)
+                .or_else(|| plot_colors.series.first())
+                .copied()
+                .map_or_else(|| plot_colors.axis.to_egui(), ToEguiColor::to_egui)
+        };
         let mut win = Self {
             input_energy: 661.66,
             rows: [
@@ -172,31 +182,31 @@ impl PeakFeaturesWindow {
                     label: "Backscatter",
                     enabled: true,
                     energy_kev: None,
-                    color: Color32::from_rgb(80, 200, 255),
+                    color: series(0),
                 },
                 PeakFeatureRow {
                     label: "Compton Edge",
                     enabled: true,
                     energy_kev: None,
-                    color: Color32::from_rgb(255, 190, 60),
+                    color: series(1),
                 },
                 PeakFeatureRow {
                     label: "Photopeak",
                     enabled: true,
                     energy_kev: None,
-                    color: Color32::from_rgb(90, 230, 120),
+                    color: series(2),
                 },
                 PeakFeatureRow {
                     label: "1st Escape Peak",
                     enabled: true,
                     energy_kev: None,
-                    color: Color32::from_rgb(255, 120, 180),
+                    color: series(6),
                 },
                 PeakFeatureRow {
                     label: "2nd Escape Peak",
                     enabled: true,
                     energy_kev: None,
-                    color: Color32::from_rgb(200, 130, 255),
+                    color: series(4),
                 },
             ],
             open_color: None,
@@ -328,7 +338,7 @@ impl PeakFeaturesWindow {
                     ui,
                     |ui| {
                         if Button::new("Remove Lines")
-                            .variant(Variant::look(Emphasis::Soft, Tone::Bad))
+                            .variant(Variant::look(Emphasis::Outline, Tone::Bad))
                             .show(ui)
                             .clicked()
                         {
