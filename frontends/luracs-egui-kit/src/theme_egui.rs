@@ -252,6 +252,8 @@ pub struct SurfaceColors {
     pub field: Color32,
     /// Primary docked panel and window background fill.
     pub panel: Color32,
+    /// Translucent modal backdrop scrim covering background UI.
+    pub scrim: Color32,
     /// Deepest shade fill used for inset tracks and subtle depth separation.
     pub shade: Color32,
 }
@@ -581,6 +583,7 @@ impl Tokens {
                     darker: rgba_to_color32(colors.surface.chrome),
                     field: sunken,
                     panel,
+                    scrim: rgba_to_color32(colors.surface.scrim),
                     shade: sunken,
                 },
                 text: TextColors {

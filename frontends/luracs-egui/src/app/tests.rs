@@ -1624,3 +1624,68 @@ fn device_error_and_connection_lost_events_surface_error_toasts() {
 
     drop(std::fs::remove_dir_all(&dir));
 }
+
+#[test]
+fn top_chrome_keeps_opaque_panel_fill_when_modal_open() {
+    let dir = std::env::temp_dir().join(format!(
+        "luracs_app_modal_top_chrome_opaque_test_{}",
+        std::process::id()
+    ));
+    drop(std::fs::remove_dir_all(&dir));
+    let mut app = make_headless_app(&dir);
+    let ctx = egui::Context::default();
+    install_craft_runtime(&ctx);
+
+    let latte = luracs_core::theme::catppuccin_latte();
+    crate::theme_egui::apply_appearance(
+        &ctx,
+        &latte,
+        crate::theme_egui::CraftAppearance::default(),
+        14.0,
+    );
+    let chrome_fill = crate::theme_egui::tokens_from_ctx(&ctx).colors.surface.chrome;
+    assert_eq!(chrome_fill.a(), 255);
+
+    app.gui
+        .modal_stack
+        .push(Modal::root(ModalKind::Info(InfoModal::new(
+            "Modal",
+            "Blocking modal",
+        ))));
+
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1024.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        app.gui.render(ui, &app.core);
+    });
+    output.textures_delta.clear();
+
+    let opaque_top_chrome_rects: Vec<egui::Rect> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| {
+            if let egui::Shape::Rect(rect_shape) = &clipped.shape
+                && rect_shape.fill == chrome_fill
+                && rect_shape.rect.width() >= 900.0
+                && rect_shape.rect.height() <= 60.0
+                && rect_shape.rect.top() < 80.0
+            {
+                Some(rect_shape.rect)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    assert!(
+        opaque_top_chrome_rects.len() >= 2,
+        "menu_bar and options_bar must each paint an opaque surface.chrome backdrop when a modal disables their controls, found {opaque_top_chrome_rects:?}"
+    );
+
+    drop(std::fs::remove_dir_all(&dir));
+}

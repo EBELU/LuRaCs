@@ -509,11 +509,12 @@ impl Gui {
         self.ribbon_state.palette_shortcut_label = self
             .keymap
             .effective_label("options.command_palette.open", platform.is_mac());
+        let tokens = tokens_from_ctx(ui.ctx());
         let mut actions = Vec::new();
 
         egui::Panel::top("menu_bar")
             .resizable(false)
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::NONE.fill(tokens.colors.surface.chrome))
             .show(ui, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
                     actions.extend(render_menu_bar(ui, &menu_state));
@@ -522,7 +523,7 @@ impl Gui {
 
         egui::Panel::top("options_bar")
             .resizable(false)
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::NONE.fill(tokens.colors.surface.chrome))
             .show(ui, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
                     actions.extend(render_options_bar(
