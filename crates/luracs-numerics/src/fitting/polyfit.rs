@@ -97,6 +97,16 @@ pub fn polyfit_weighted(
             ny: weights_slice.len(),
         });
     }
+    if !x.iter().all(|val| val.is_finite())
+        || !y.iter().all(|val| val.is_finite())
+        || w.is_some_and(|weights_slice| {
+            !weights_slice
+                .iter()
+                .all(|&val| val.is_finite() && val >= 0.0_f64)
+        })
+    {
+        return Err(PolyfitError::SvdFailed);
+    }
 
     // INVARIANT: Centering `x` around its midpoint `x0` prevents Vandermonde
     // ill-conditioning on large energy/channel axes; `unpivot_matrix` maps the

@@ -181,15 +181,7 @@ pub fn fit_roi_peaks_cancellable(
     req: &RoiFitRequest<'_>,
     cancel: Option<Arc<AtomicBool>>,
 ) -> FitterResult<RoiFitOutcome> {
-    if cancel
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::Relaxed))
-    {
-        return Err(FitError::Cancelled);
-    }
-    if req.bounds.is_empty() {
-        return Err(FitError::EmptyBounds);
-    }
+    validate_fit_request(req, cancel.as_ref())?;
 
     let opts = req.options;
     let (bg_y_axis, bg_live_time) = match req.bg {
@@ -318,6 +310,12 @@ fn extract_roi_regions<'data>(
     let uncert = y_axis_uncert
         .get(i_region_lo..i_region_hi)
         .ok_or(FitError::InvalidInitialParams)?;
+    if !x_vals.iter().all(|val| val.is_finite())
+        || !y_gross.iter().all(|val| val.is_finite())
+        || !uncert.iter().all(|val| val.is_finite())
+    {
+        return Err(FitError::InvalidInitialParams);
+    }
     Ok(RoiRegions {
         uncert,
         x_vals,
@@ -406,4 +404,25 @@ fn region_uncert_floor(u_region: &[f64]) -> f64 {
 
 pub(super) fn usize_to_f64(val: usize) -> f64 {
     f64::from(u32::try_from(val).unwrap_or(u32::MAX))
+}
+
+fn validate_fit_request(
+    req: &RoiFitRequest<'_>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> FitterResult<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(FitError::Cancelled);
+    }
+    if req.bounds.is_empty() {
+        return Err(FitError::EmptyBounds);
+    }
+    if !req.fg_live_time.is_finite()
+        || !req
+            .bounds
+            .iter()
+            .all(|&(lo, hi)| lo.is_finite() && hi.is_finite())
+    {
+        return Err(FitError::InvalidInitialParams);
+    }
+    Ok(())
 }

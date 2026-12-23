@@ -582,6 +582,69 @@ fn extract_per_peak_derived(
         .collect()
 }
 
+/// Computes the column-equilibrated Moore-Penrose pseudoinverse `J^+ = (J^T J)^+ J^T`
+/// directly via bounded thin SVD of `J`, avoiding `J^T J` condition-number squaring
+/// and `f64` overflow/NaN inside `nalgebra::linalg::svd`.
+fn equilibrated_jacobian_pinv(
+    jac_flat: &[f64],
+    n_rows: usize,
+    n_params: usize,
+) -> Option<DMatrix<f64>> {
+    let mut jac_scaled = DMatrix::from_fn(n_rows, n_params, |row, col| {
+        jac_flat
+            .get(col.saturating_mul(n_rows).saturating_add(row))
+            .copied()
+            .unwrap_or(0.0_f64)
+    });
+    if !jac_scaled.iter().all(|val| val.is_finite()) {
+        return None;
+    }
+
+    let mut d_inv = vec![0.0_f64; n_params];
+    for (col_idx, inv_slot) in d_inv.iter_mut().enumerate() {
+        let mut col = jac_scaled.column_mut(col_idx);
+        let col_max = col.iter().fold(0.0_f64, |acc, &val| acc.max(val.abs()));
+        if col_max > 1e-30_f64 {
+            let sum_sq = col.iter().fold(0.0_f64, |acc, &val| {
+                let scaled = val / col_max;
+                scaled.mul_add(scaled, acc)
+            });
+            let col_norm = col_max * sum_sq.sqrt();
+            if col_norm.is_finite() && col_norm > 1e-30_f64 {
+                let inv = 1.0_f64 / col_norm;
+                *inv_slot = inv;
+                col.scale_mut(inv);
+                continue;
+            }
+        }
+        col.fill(0.0_f64);
+    }
+
+    let svd = jac_scaled.try_svd(true, true, f64::EPSILON * 5.0_f64, 256)?;
+    let (Some(u_mat), Some(vt_mat)) = (svd.u, svd.v_t) else {
+        return None;
+    };
+    let sing_vals = svd.singular_values;
+    if !sing_vals.iter().all(|val| val.is_finite()) {
+        return None;
+    }
+    let tol = sing_vals.iter().copied().fold(0.0_f64, f64::max) * 1e-10_f64;
+    let s_inv = DVector::from_iterator(
+        sing_vals.len(),
+        sing_vals
+            .iter()
+            .map(|&sv| if sv > tol { 1.0_f64 / sv } else { 0.0_f64 }),
+    );
+    let mut diag_ut = DMatrix::zeros(sing_vals.len(), n_rows);
+    DMatrix::from_diagonal(&s_inv).mul_to(&u_mat.transpose(), &mut diag_ut);
+    let mut proj = DMatrix::zeros(n_params, n_rows);
+    vt_mat.transpose().mul_to(&diag_ut, &mut proj);
+    for (row_idx, &scale) in d_inv.iter().enumerate() {
+        proj.row_mut(row_idx).scale_mut(scale);
+    }
+    Some(proj)
+}
+
 fn propagate_background_covariance(
     spec: &ComposedRoiModel,
     report: &FitReport<f64>,
@@ -621,33 +684,9 @@ fn propagate_background_covariance(
     let (_, jac_flat) = compiled
         .eval_and_jacobian(&mut scratch, x_region, compiled.initial_phi())
         .map_err(|_err| FitError::NonPhysical("jacobian evaluation failed in propagation"))?;
-    let jac = DMatrix::from_fn(n_rows, n_params, |row, col| {
-        jac_flat
-            .get(col.saturating_mul(n_rows).saturating_add(row))
-            .copied()
-            .unwrap_or(0.0_f64)
-    });
-    let jac_t = jac.transpose();
-    let mut jtj = DMatrix::zeros(n_params, n_params);
-    jac_t.mul_to(&jac, &mut jtj);
-    let svd = jtj.svd(true, true);
-    let (Some(u_mat), Some(vt_mat)) = (svd.u, svd.v_t) else {
-        return Err(FitError::NonPhysical(
-            "singular jacobian in background propagation",
-        ));
+    let Some(proj) = equilibrated_jacobian_pinv(jac_flat, n_rows, n_params) else {
+        return Ok(cov.clone());
     };
-    let sing_vals = svd.singular_values;
-    let tol = sing_vals.iter().copied().fold(0.0_f64, f64::max) * 1e-10_f64;
-    let s_inv = DVector::from_iterator(
-        sing_vals.len(),
-        sing_vals
-            .iter()
-            .map(|&sv| if sv > tol { 1.0_f64 / sv } else { 0.0_f64 }),
-    );
-    let mut diag_ut = DMatrix::zeros(n_params, n_params);
-    DMatrix::from_diagonal(&s_inv).mul_to(&u_mat.transpose(), &mut diag_ut);
-    let mut jtj_inv = DMatrix::zeros(n_params, n_params);
-    vt_mat.transpose().mul_to(&diag_ut, &mut jtj_inv);
 
     let n_terms = poly_order.saturating_add(1);
     let mut design = DMatrix::zeros(n_rows, n_terms);
@@ -665,13 +704,14 @@ fn propagate_background_covariance(
     let mut bkg_cov = DMatrix::zeros(n_rows, n_rows);
     tmp_bkg.mul_to(&design.transpose(), &mut bkg_cov);
 
-    let mut proj = DMatrix::zeros(n_params, n_rows);
-    jtj_inv.mul_to(&jac_t, &mut proj);
     let mut proj_bkg = DMatrix::zeros(n_params, n_rows);
     proj.mul_to(&bkg_cov, &mut proj_bkg);
     let mut cov_background = DMatrix::zeros(n_params, n_params);
     proj_bkg.mul_to(&proj.transpose(), &mut cov_background);
     AddAssign::add_assign(&mut cov_background, cov);
+    if !cov_background.iter().all(|val| val.is_finite()) {
+        return Ok(cov.clone());
+    }
     Ok(cov_background)
 }
 
