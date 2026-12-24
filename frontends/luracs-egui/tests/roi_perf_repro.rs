@@ -297,6 +297,7 @@ fn drag_roi_around(harness: &mut Harness<'_, EguiApp>, roi_tag: &str) {
 fn roi_perf_repro_debug_all_and_drag() {
     let dir = TempDirGuard::new("roi_perf_repro");
     let render_state = create_headless_render_state();
+    let wgpu_device = render_state.device.clone();
     let app = make_debug_all_app(dir.path(), render_state);
 
     let mut harness = Harness::builder()
@@ -304,10 +305,12 @@ fn roi_perf_repro_debug_all_and_drag() {
         .with_size(egui::vec2(1280.0, 800.0))
         .with_accessibility_check(false)
         .build_ui_state(
-            |ui, egui_app: &mut EguiApp| {
+            move |ui, egui_app: &mut EguiApp| {
                 ui.ctx()
                     .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
                 egui_app.render_ui(ui);
+                // Reclaim dropped `rsplot` GPU buffers each frame (mirrors `eframe`'s present loop).
+                drop(wgpu_device.poll(wgpu::PollType::Poll));
             },
             app,
         );
