@@ -30,6 +30,8 @@ use luracs_domain::RoiViewState;
 
 pub use math::{PoissonBandParams, compute_poisson_uncertainty_band, compute_roi_peak_height};
 
+type VisibleYCacheEntry = (u64, Option<(f64, f64)>);
+
 /// Vertical reference line marking a computed spectral feature (e.g. Compton edge, escape peak).
 #[derive(Debug, Clone, Copy)]
 pub struct FeatureLine {
@@ -47,6 +49,7 @@ pub struct SpectrumPlotState {
     /// Overlay envelopes, scaling, gain-drift alignment, and uncertainty band sigma.
     pub bkg_options: BkgOverlayOptions,
     pub(super) cached_legend_entries: Vec<LegendEntry>,
+    pub(super) cached_visible_y: RefCell<Option<VisibleYCacheEntry>>,
     /// Whether Y values are normalized to counts per second (`counts/s`).
     pub cps: bool,
     /// Matched nuclide's significant photon emissions `(energy_kev, is_xray, height_fraction)`.
@@ -339,6 +342,7 @@ impl SpectrumPlotState {
             bkg_mode: BkgDisplayMode::None,
             bkg_options: BkgOverlayOptions::default(),
             cached_legend_entries: Vec::new(),
+            cached_visible_y: RefCell::new(None),
             cps: false,
             cursor_emission_lines: Vec::new(),
             cursor_info: String::new(),

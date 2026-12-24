@@ -402,21 +402,72 @@ pub(super) fn visible_y_range(
         return None;
     }
 
+    let visible = sorted_visible_spectra(state, spectrum_manager);
+    let fingerprint = visible_y_fingerprint(state, &visible, roi_manager);
+    if let Some((cached_fp, cached_res)) = *state.cached_visible_y.borrow()
+        && cached_fp == fingerprint
+    {
+        return cached_res;
+    }
+
     let mut y_min = f64::INFINITY;
     let mut y_max = f64::NEG_INFINITY;
     let mut any = false;
 
     let eff_log = state.log && !state.bkg_mode.is_signed(&state.bkg_options);
-    for (name, spectrum) in sorted_visible_spectra(state, spectrum_manager) {
+    let transforms_primary = state.bkg_mode.transforms_primary();
+
+    for (name, spectrum) in &visible {
         let Some(x_vals) = spectrum.x_axis.as_slice() else {
             continue;
         };
+        let (lo_idx, hi_idx) = visible_x_slice_range(x_vals, xmin, xmax);
+
+        if !transforms_primary
+            && let Some(fg) = spectrum.foreground.as_ref()
+            && let Some(raw_y) = fg.y_axis.as_slice()
+        {
+            let cps_scale = if state.cps && fg.live_time > 0.0_f64 {
+                1.0_f64 / fg.live_time
+            } else {
+                1.0_f64
+            };
+            let norm_scale = state
+                .norm_roi
+                .as_deref()
+                .and_then(|tag| roi_manager.and_then(|mgr| effective_norm_bound(state, mgr, tag)))
+                .and_then(|bound| compute_roi_peak_height(x_vals, raw_y, bound))
+                .map_or(1.0_f64, |peak_h| 1.0_f64 / (peak_h * cps_scale));
+            let total_scale = cps_scale * norm_scale;
+
+            let x_slice = x_vals.get(lo_idx..hi_idx).unwrap_or_default();
+            let y_slice = raw_y.get(lo_idx..hi_idx).unwrap_or_default();
+            for (&x_val, &yi_raw) in x_slice.iter().zip(y_slice.iter()) {
+                let y_val = yi_raw * total_scale;
+                if x_val >= xmin
+                    && x_val <= xmax
+                    && y_val.is_finite()
+                    && (!eff_log || y_val > 0.0_f64)
+                {
+                    any = true;
+                    if y_val < y_min {
+                        y_min = y_val;
+                    }
+                    if y_val > y_max {
+                        y_max = y_val;
+                    }
+                }
+            }
+            continue;
+        }
+
         let Some(y_unscaled) = spectrum_primary_unscaled(state, name, spectrum) else {
             continue;
         };
         let norm_scale = spectrum_norm_scale(state, roi_manager, x_vals, &y_unscaled);
-
-        for (&x_val, &yi_raw) in x_vals.iter().zip(y_unscaled.iter()) {
+        let x_slice = x_vals.get(lo_idx..hi_idx).unwrap_or_default();
+        let y_slice = y_unscaled.get(lo_idx..hi_idx).unwrap_or_default();
+        for (&x_val, &yi_raw) in x_slice.iter().zip(y_slice.iter()) {
             let y_val = yi_raw * norm_scale;
             if x_val >= xmin && x_val <= xmax && y_val.is_finite() && (!eff_log || y_val > 0.0_f64)
             {
@@ -431,9 +482,79 @@ pub(super) fn visible_y_range(
         }
     }
 
-    if !any {
-        return None;
-    }
+    let result = if any {
+        padded_histogram_y_bounds(y_min, y_max, eff_log)
+    } else {
+        None
+    };
+    *state.cached_visible_y.borrow_mut() = Some((fingerprint, result));
+    result
+}
 
-    padded_histogram_y_bounds(y_min, y_max, eff_log)
+fn visible_x_slice_range(x_vals: &[f64], xmin: f64, xmax: f64) -> (usize, usize) {
+    let is_ascending = x_vals
+        .first()
+        .zip(x_vals.last())
+        .is_some_and(|(first, last)| first <= last);
+    if !is_ascending {
+        return (0, x_vals.len());
+    }
+    let lo = x_vals.partition_point(|&xv| xv < xmin);
+    let hi = x_vals.partition_point(|&xv| xv <= xmax);
+    (lo, hi)
+}
+
+fn visible_y_fingerprint(
+    state: &SpectrumPlotState,
+    visible: &[(&str, &Spectrum)],
+    roi_manager: Option<&RoiManager>,
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    let mut hash = FNV_OFFSET;
+    hash = mix(hash, state.x_range.0.to_bits());
+    hash = mix(hash, state.x_range.1.to_bits());
+    hash = mix(hash, u64::from(state.log));
+    hash = mix(hash, u64::from(state.cps));
+    hash = mix(hash, state.bkg_mode as u64);
+    hash = state.bkg_options.mix_fingerprint(hash);
+    if let Some(tag) = state.norm_roi.as_deref()
+        && let Some((lo, hi)) = roi_manager.and_then(|mgr| effective_norm_bound(state, mgr, tag))
+    {
+        hash = mix(hash, 1);
+        hash = mix(hash, lo.to_bits());
+        hash = mix(hash, hi.to_bits());
+    } else {
+        hash = mix(hash, 0);
+    }
+    hash = mix(hash, visible.len() as u64);
+    for (name, spec) in visible {
+        for &byte in name.as_bytes() {
+            hash = mix(hash, u64::from(byte));
+        }
+        hash = mix(hash, spec.x_axis.len() as u64);
+        hash = mix(hash, spec.x_axis.first().map_or(0, |val| val.to_bits()));
+        hash = mix(hash, spec.x_axis.last().map_or(0, |val| val.to_bits()));
+        if let Some(fg) = spec.foreground.as_ref() {
+            hash = mix(hash, fg.total_counts);
+            hash = mix(hash, fg.live_time.to_bits());
+            hash = mix(hash, fg.y_axis.len() as u64);
+            hash = mix(hash, fg.y_axis.as_ptr() as usize as u64);
+        } else {
+            hash = mix(hash, 0);
+        }
+        if let Some(bg) = spec.background.as_ref() {
+            hash = mix(hash, bg.total_counts);
+            hash = mix(hash, bg.live_time.to_bits());
+            hash = mix(hash, bg.y_axis.len() as u64);
+            hash = mix(hash, bg.y_axis.as_ptr() as usize as u64);
+        } else {
+            hash = mix(hash, 0);
+        }
+    }
+    hash
 }
