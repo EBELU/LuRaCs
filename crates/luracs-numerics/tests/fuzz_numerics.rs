@@ -277,7 +277,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "upstream rslmfit 0.4.0 Polynomial::guess SVD overflow reproducer"]
     fn upstream_rslmfit_polyfit_overflow_reproducer() {
         let y_ok = [1.0_f64, 2.0_f64, 3.0_f64, 4.0_f64];
         let x_huge = [1e155_f64, 2e155_f64, 3e155_f64, 4e155_f64];
@@ -285,7 +284,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "upstream rslmfit 0.4.0 SVD NaN reproducers (seeds 1270, 6250, 24435)"]
     fn upstream_rslmfit_svd_nan_seeds_reproducer() {
         for seed_idx in [1270_usize, 6250_usize, 24_435_usize] {
             run_fuzz_seed(seed_idx);
