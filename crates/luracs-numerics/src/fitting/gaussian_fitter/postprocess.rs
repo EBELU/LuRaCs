@@ -236,10 +236,9 @@ fn compute_bkg_variance(
     let (Some(_), Some(poly_cov)) = (bkg_coeffs, bkg_cov) else {
         return 0.0_f64;
     };
-    let n_pk = x_peak.len();
     let n_terms = poly_order.saturating_add(1);
+    let mut g_bkg = DVector::zeros(n_terms);
     if cov_is_pivoted {
-        let mut g_bkg = DVector::zeros(n_terms);
         for &xv in x_peak {
             let offset = xv - x_mid;
             let mut pow = 1.0_f64;
@@ -248,28 +247,19 @@ fn compute_bkg_variance(
                 pow *= offset;
             }
         }
-        let mut cov_g = DVector::zeros(n_terms);
-        poly_cov.mul_to(&g_bkg, &mut cov_g);
-        g_bkg.dot(&cov_g)
     } else {
-        let mut design = DMatrix::zeros(n_pk, n_terms);
-        for (row, &xv) in x_peak.iter().enumerate() {
-            for col in 0..n_terms {
+        // NOTE: `1^T (D * C * D^T) 1 == (D^T 1)^T * C * (D^T 1)`, avoiding an O(n_pk^2)
+        // dense intermediate matrix when peak spans cover hundreds or thousands of channels.
+        for &xv in x_peak {
+            for (col, coeff_slot) in g_bkg.iter_mut().enumerate() {
                 let exp = i32::try_from(poly_order.saturating_sub(col)).unwrap_or(i32::MAX);
-                if let Some(cell) = design.get_mut((row, col)) {
-                    *cell = xv.powi(exp);
-                }
+                *coeff_slot += xv.powi(exp);
             }
         }
-        let mut temp = DMatrix::zeros(n_pk, n_terms);
-        design.mul_to(poly_cov, &mut temp);
-        let mut bkg_peak_cov = DMatrix::zeros(n_pk, n_pk);
-        temp.mul_to(&design.transpose(), &mut bkg_peak_cov);
-        let ones = DVector::from_element(n_pk, 1.0_f64);
-        let mut cov_ones = DVector::zeros(n_pk);
-        bkg_peak_cov.mul_to(&ones, &mut cov_ones);
-        ones.dot(&cov_ones)
     }
+    let mut cov_g = DVector::zeros(n_terms);
+    poly_cov.mul_to(&g_bkg, &mut cov_g);
+    g_bkg.dot(&cov_g)
 }
 
 fn compute_peak_area_and_grad(
@@ -699,20 +689,32 @@ fn propagate_background_covariance(
         }
     }
 
-    let mut tmp_bkg = DMatrix::zeros(n_rows, n_terms);
-    design.mul_to(poly_cov, &mut tmp_bkg);
-    let mut bkg_cov = DMatrix::zeros(n_rows, n_rows);
-    tmp_bkg.mul_to(&design.transpose(), &mut bkg_cov);
-
-    let mut proj_bkg = DMatrix::zeros(n_params, n_rows);
-    proj.mul_to(&bkg_cov, &mut proj_bkg);
-    let mut cov_background = DMatrix::zeros(n_params, n_params);
-    proj_bkg.mul_to(&proj.transpose(), &mut cov_background);
+    let mut cov_background = propagate_poly_cov_via_projection(&proj, &design, poly_cov);
     AddAssign::add_assign(&mut cov_background, cov);
     if !cov_background.iter().all(|val| val.is_finite()) {
         return Ok(cov.clone());
     }
     Ok(cov_background)
+}
+
+/// Computes `proj * (design * poly_cov * design^T) * proj^T` associatively as
+/// `(proj * design) * poly_cov * (proj * design)^T`, reducing memory from
+/// `O(n_rows^2)` to `O(n_params * n_terms)` and time from `O(n_rows^2 * n_params)`
+/// to `O(n_rows * n_params * n_terms)`.
+fn propagate_poly_cov_via_projection(
+    proj: &DMatrix<f64>,
+    design: &DMatrix<f64>,
+    poly_cov: &DMatrix<f64>,
+) -> DMatrix<f64> {
+    let n_params = proj.nrows();
+    let n_terms = design.ncols();
+    let mut proj_design = DMatrix::zeros(n_params, n_terms);
+    proj.mul_to(design, &mut proj_design);
+    let mut tmp = DMatrix::zeros(n_params, n_terms);
+    proj_design.mul_to(poly_cov, &mut tmp);
+    let mut cov_background = DMatrix::zeros(n_params, n_params);
+    tmp.mul_to(&proj_design.transpose(), &mut cov_background);
+    cov_background
 }
 
 pub(super) fn sub_covariance(report: &FitReport<f64>, names: &[&str]) -> Option<DMatrix<f64>> {
@@ -746,5 +748,90 @@ fn sum_jacobian_columns(jac_buf: &[f64], n_rows: usize, n_cols: usize, grad: &mu
         if let Some(slot) = grad.get_mut(col_idx) {
             *slot = chunk.iter().sum();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn associative_poly_cov_projection_matches_dense_formula() {
+        let n_rows = 24_usize;
+        let n_params = 6_usize;
+        let n_terms = 3_usize;
+
+        let proj = DMatrix::from_fn(n_params, n_rows, |row, col| {
+            let rf = f64::from(u32::try_from(row).unwrap_or(0_u32));
+            let cf = f64::from(u32::try_from(col).unwrap_or(0_u32));
+            (rf + 1.0_f64)
+                .mul_add(0.13_f64, (cf + 1.0_f64) * 0.07_f64)
+                .sin()
+        });
+        let design = DMatrix::from_fn(n_rows, n_terms, |row, col| {
+            let xv = f64::from(u32::try_from(row).unwrap_or(0_u32)).mul_add(2.5_f64, 100.0_f64);
+            let exp =
+                i32::try_from(n_terms.saturating_sub(1).saturating_sub(col)).unwrap_or(0_i32);
+            xv.powi(exp)
+        });
+        let poly_cov = DMatrix::from_row_slice(
+            n_terms,
+            n_terms,
+            &[
+                1.0e-6_f64, -2.0e-5_f64, 3.0e-4_f64, -2.0e-5_f64, 5.0e-4_f64, -1.0e-3_f64,
+                3.0e-4_f64, -1.0e-3_f64, 4.0e-2_f64,
+            ],
+        );
+
+        let naive = &proj * (&design * &poly_cov * design.transpose()) * proj.transpose();
+        let fast = propagate_poly_cov_via_projection(&proj, &design, &poly_cov);
+
+        assert_eq!(fast.shape(), naive.shape());
+        for (idx, (&fast_val, &naive_val)) in fast.iter().zip(naive.iter()).enumerate() {
+            let diff = (fast_val - naive_val).abs();
+            let tol = 1.0e-9_f64 * naive_val.abs().max(1.0_f64);
+            assert!(
+                diff <= tol,
+                "mismatch at flat index {idx}: fast={fast_val}, naive={naive_val}, diff={diff}"
+            );
+        }
+    }
+
+    #[test]
+    fn unpivoted_bkg_variance_matches_dense_formula() {
+        let x_peak: Vec<f64> = (0_u32..32_u32)
+            .map(|idx| f64::from(idx).mul_add(1.5_f64, 500.0_f64))
+            .collect();
+        let poly_order = 2_usize;
+        let n_terms = poly_order + 1;
+        let poly_cov = DMatrix::from_row_slice(
+            n_terms,
+            n_terms,
+            &[
+                2.0e-7_f64, -4.0e-6_f64, 5.0e-5_f64, -4.0e-6_f64, 9.0e-5_f64, -2.0e-4_f64,
+                5.0e-5_f64, -2.0e-4_f64, 1.2e-2_f64,
+            ],
+        );
+        let coeffs = [1.0e-4_f64, -0.05_f64, 20.0_f64];
+
+        let design = DMatrix::from_fn(x_peak.len(), n_terms, |row, col| {
+            let exp = i32::try_from(poly_order.saturating_sub(col)).unwrap_or(0_i32);
+            x_peak.get(row).copied().unwrap_or(0.0_f64).powi(exp)
+        });
+        let ones = DVector::from_element(x_peak.len(), 1.0_f64);
+        let naive_mat = &ones.transpose() * (&design * &poly_cov * design.transpose()) * &ones;
+        let naive = naive_mat.iter().next().copied().unwrap_or(0.0_f64);
+        let fast = compute_bkg_variance(
+            Some(&coeffs),
+            Some(&poly_cov),
+            &x_peak,
+            poly_order,
+            false,
+            0.0_f64,
+        );
+
+        let diff = (fast - naive).abs();
+        let tol = 1.0e-9_f64 * naive.abs().max(1.0_f64);
+        assert!(diff <= tol, "fast={fast}, naive={naive}, diff={diff}");
     }
 }
