@@ -19,11 +19,11 @@ type JobKey = (String, String);
 /// Snapshot of a single `(spectrum, roi_group)` fitting request sent to the worker thread.
 pub(super) struct AsyncFitJob {
     pub(super) bg_live_time: Option<f64>,
-    pub(super) bg_y_axis: Option<Vec<f64>>,
+    pub(super) bg_y_axis: Option<Arc<[f64]>>,
     pub(super) bounds: Vec<(f64, f64)>,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) fg_live_time: f64,
-    pub(super) fg_y_axis: Vec<f64>,
+    pub(super) fg_y_axis: Arc<[f64]>,
     pub(super) generation: u64,
     pub(super) group_bounds: (f64, f64),
     pub(super) group_key: String,
@@ -32,7 +32,7 @@ pub(super) struct AsyncFitJob {
     pub(super) per_counts: Vec<f64>,
     pub(super) spectrum_name: String,
     pub(super) tags: Vec<String>,
-    pub(super) x_axis: Vec<f64>,
+    pub(super) x_axis: Arc<[f64]>,
 }
 
 /// Completed fitting result returned from the background worker thread.
@@ -344,7 +344,7 @@ mod tests {
             bounds: vec![(10.0_f64, 20.0_f64)],
             cancel: Arc::new(AtomicBool::new(false)),
             fg_live_time: 1.0_f64,
-            fg_y_axis: vec![1.0_f64; 8],
+            fg_y_axis: Arc::from([1.0_f64; 8]),
             generation,
             group_bounds: (10.0_f64, 20.0_f64),
             group_key: group.to_owned(),
@@ -364,7 +364,7 @@ mod tests {
             per_counts: vec![8.0_f64],
             spectrum_name: spec.to_owned(),
             tags: vec![group.to_owned()],
-            x_axis: vec![1.0_f64; 8],
+            x_axis: Arc::from([1.0_f64; 8]),
         }
     }
 

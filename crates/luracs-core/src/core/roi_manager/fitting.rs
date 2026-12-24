@@ -23,16 +23,26 @@ struct ResultRoiContext<'ctx> {
     spectrum_name: &'ctx str,
 }
 
+/// Spectrum axis buffers shared via `Arc<[f64]>` across all ROI groups evaluated
+/// for a single spectrum in one pass (avoiding per-group `Vec<f64>` clones).
+struct SharedSpectrumAxes {
+    bg_live_time: Option<f64>,
+    bg_y_axis: Option<Arc<[f64]>>,
+    fg_live_time: f64,
+    fg_y_axis: Arc<[f64]>,
+    x_axis: Arc<[f64]>,
+    y_eval_axis: Arc<[f64]>,
+}
+
 impl RoiManager {
     #[expect(
         clippy::too_many_arguments,
-        reason = "packages owned snapshot of spectrum and ROI group state for the background worker"
+        reason = "packages shared spectrum snapshot and ROI group state for the background worker"
     )]
     fn enqueue_async_fit(
         &mut self,
         spectrum: &mut Spectrum,
-        x_axis: Vec<f64>,
-        fg_y_axis: Option<Vec<f64>>,
+        axes: &SharedSpectrumAxes,
         first: &Roi,
         tags: Vec<String>,
         bounds: Vec<(f64, f64)>,
@@ -41,10 +51,6 @@ impl RoiManager {
         meta_data: Map<String, Value>,
         optimizer_use_chi2_weight: bool,
     ) {
-        let Some(fg) = spectrum.foreground.as_ref() else {
-            return;
-        };
-        let fg_live_time = effective_live_time(fg);
         let missing_any = tags.iter().any(|tag| !spectrum.rois.contains_key(tag));
         if missing_any {
             let roi_list: Vec<&Roi> = tags
@@ -55,26 +61,12 @@ impl RoiManager {
                 &roi_list,
                 &spectrum.name,
                 group_bounds,
-                fg_live_time,
+                axes.fg_live_time,
                 Some(&per_counts),
                 &meta_data,
             );
             self.commit_results(spectrum, unfitted);
         }
-        let fg_y_axis = fg_y_axis.unwrap_or_else(|| {
-            spectrum
-                .get_foreground(false, false)
-                .map_or_else(Vec::new, |arr| arr.to_vec())
-        });
-        let (bg_y_axis, bg_live_time) = if self.spectrum_is_bkg_sub {
-            let bg = spectrum
-                .get_background(false, false)
-                .map(|arr| arr.to_vec());
-            let bg_lt = spectrum.background.as_ref().map(effective_live_time);
-            (bg, bg_lt)
-        } else {
-            (None, None)
-        };
 
         let bkg_est_channels = usize::try_from(first.bkg_est_channels).unwrap_or(0);
         let continuum_mode = match (first.fit_type, first.bkg_type, first.weighting) {
@@ -99,12 +91,12 @@ impl RoiManager {
 
         if let Some(worker) = self.async_worker.as_mut() {
             worker.submit(AsyncFitJob {
-                bg_live_time,
-                bg_y_axis,
+                bg_live_time: axes.bg_live_time,
+                bg_y_axis: axes.bg_y_axis.as_ref().map(Arc::clone),
                 bounds,
                 cancel: Arc::new(AtomicBool::new(false)),
-                fg_live_time,
-                fg_y_axis,
+                fg_live_time: axes.fg_live_time,
+                fg_y_axis: Arc::clone(&axes.fg_y_axis),
                 generation: 0,
                 group_bounds,
                 group_key,
@@ -113,7 +105,7 @@ impl RoiManager {
                 per_counts,
                 spectrum_name: spectrum.name.clone(),
                 tags,
-                x_axis,
+                x_axis: Arc::clone(&axes.x_axis),
             });
         }
     }
@@ -136,6 +128,7 @@ impl RoiManager {
         spectrum: &mut Spectrum,
         roi_group: &HashSet<String>,
         optimizer_use_chi2_weight: bool,
+        shared_axes: &mut Option<SharedSpectrumAxes>,
     ) {
         let Some(fg_ref) = spectrum.foreground.as_ref() else {
             return;
@@ -176,18 +169,19 @@ impl RoiManager {
             return;
         }
 
-        // y_axis for counts (this is independent of fit_roi_peaks).
-        let Some((fg_y_axis, y_axis)) = self.extract_eval_axes(spectrum, fg_live_time) else {
+        if shared_axes.is_none() {
+            *shared_axes = self.extract_shared_axes(spectrum, fg_live_time);
+        }
+        let Some(axes) = shared_axes.as_ref() else {
             return;
         };
-        let x_axis: Vec<f64> = spectrum.x_axis.to_vec();
 
         // Per-ROI counts.
         let per_counts: Vec<f64> = bounds
             .iter()
-            .map(|&(lo, hi)| get_roi_counts(&y_axis, &x_axis, lo, hi))
+            .map(|&(lo, hi)| get_roi_counts(&axes.y_eval_axis, &axes.x_axis, lo, hi))
             .collect();
-        let total = get_roi_counts(&y_axis, &x_axis, group_min, group_max);
+        let total = get_roi_counts(&axes.y_eval_axis, &axes.x_axis, group_min, group_max);
 
         // Fit only if there is enough signal and the user asked for one.
         // PoissonCash handles sparse trace peaks down to 8 total counts.
@@ -203,8 +197,7 @@ impl RoiManager {
             let first_cloned = first.clone();
             self.enqueue_async_fit(
                 spectrum,
-                x_axis,
-                fg_y_axis,
+                axes,
                 &first_cloned,
                 tags,
                 bounds,
@@ -219,8 +212,7 @@ impl RoiManager {
         let fit_list: Vec<Option<Fit>> = if wants_fit {
             self.fit_roi_group(
                 spectrum,
-                &x_axis,
-                fg_y_axis,
+                axes,
                 &bounds,
                 first,
                 optimizer_use_chi2_weight,
@@ -253,23 +245,45 @@ impl RoiManager {
         self.commit_results(spectrum, results);
     }
 
-    fn extract_eval_axes(
+    fn extract_shared_axes(
         &self,
         spectrum: &Spectrum,
         fg_live_time: f64,
-    ) -> Option<(Option<Vec<f64>>, Vec<f64>)> {
+    ) -> Option<SharedSpectrumAxes> {
+        let x_axis: Arc<[f64]> = spectrum.x_axis.to_vec().into();
+        let fg_y_axis: Arc<[f64]> = spectrum
+            .get_foreground(false, false)
+            .map_or_else(Vec::new, |arr| arr.to_vec())
+            .into();
         if !self.spectrum_is_bkg_sub {
-            let fg = spectrum
-                .get_foreground(false, false)
-                .map_or_else(Vec::new, |arr| arr.to_vec());
-            return Some((Some(fg.clone()), fg));
+            let y_eval_axis = Arc::clone(&fg_y_axis);
+            return Some(SharedSpectrumAxes {
+                bg_live_time: None,
+                bg_y_axis: None,
+                fg_live_time,
+                fg_y_axis,
+                x_axis,
+                y_eval_axis,
+            });
         }
-        let bkg_sub: Vec<f64> = spectrum
+        let bkg_sub: Arc<[f64]> = spectrum
             .get_bkg_sub(false)?
             .iter()
             .map(|val| val * fg_live_time)
-            .collect();
-        Some((None, bkg_sub))
+            .collect::<Vec<f64>>()
+            .into();
+        let bg_y_axis: Option<Arc<[f64]>> = spectrum
+            .get_background(false, false)
+            .map(|arr| arr.to_vec().into());
+        let bg_live_time = spectrum.background.as_ref().map(effective_live_time);
+        Some(SharedSpectrumAxes {
+            bg_live_time,
+            bg_y_axis,
+            fg_live_time,
+            fg_y_axis,
+            x_axis,
+            y_eval_axis: bkg_sub,
+        })
     }
 
     /// Fit a merged ROI group, returning one `Option<Fit>` per bound.
@@ -280,34 +294,13 @@ impl RoiManager {
     fn fit_roi_group(
         &self,
         spectrum: &Spectrum,
-        x_axis: &[f64],
-        fg_y_axis: Option<Vec<f64>>,
+        axes: &SharedSpectrumAxes,
         bounds: &[(f64, f64)],
         first: &Roi,
         optimizer_use_chi2_weight: bool,
     ) -> Vec<Option<Fit>> {
-        let fg_y_axis = fg_y_axis.unwrap_or_else(|| {
-            spectrum
-                .get_foreground(false, false)
-                .map_or_else(Vec::new, |arr| arr.to_vec())
-        });
-        let Some(fg) = spectrum.foreground.as_ref() else {
-            return Vec::new();
-        };
-        let fg_live = effective_live_time(fg);
-
-        let (bg_y_axis, bg_live) = if self.spectrum_is_bkg_sub {
-            let bg = spectrum
-                .get_background(false, false)
-                .map(|arr| arr.to_vec());
-            let bg_lt = spectrum.background.as_ref().map(effective_live_time);
-            (bg, bg_lt)
-        } else {
-            (None, None)
-        };
-
+        let bg = axes.bg_y_axis.as_deref().zip(axes.bg_live_time);
         let bkg_est_channels = usize::try_from(first.bkg_est_channels).unwrap_or(0);
-        let bg = bg_y_axis.as_deref().zip(bg_live);
         let continuum_mode = match (first.fit_type, first.bkg_type, first.weighting) {
             (FitType::Hypermet, _, _)
             | (_, BkgType::Stepped, _)
@@ -328,9 +321,9 @@ impl RoiManager {
         };
         let run_fit = |fit_bounds: &[(f64, f64)]| -> Option<Vec<Fit>> {
             let req = RoiFitRequest {
-                x_axis,
-                fg_counts: &fg_y_axis,
-                fg_live_time: fg_live,
+                x_axis: &axes.x_axis,
+                fg_counts: &axes.fg_y_axis,
+                fg_live_time: axes.fg_live_time,
                 bg,
                 bounds: fit_bounds,
                 options,
@@ -469,6 +462,7 @@ impl RoiManager {
                 continue;
             }
             let mut updated: HashSet<String> = HashSet::new();
+            let mut shared_axes: Option<SharedSpectrumAxes> = None;
 
             for tag in &tags {
                 if updated.contains(tag) {
@@ -496,7 +490,12 @@ impl RoiManager {
                 };
                 // NOTE: Mark every member of the group evaluated so a multiplet is fitted once per spectrum.
                 updated.extend(group.iter().cloned());
-                self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
+                self.eval_roi(
+                    spectrum,
+                    &group,
+                    optimizer_use_chi2_weight,
+                    &mut shared_axes,
+                );
             }
         }
     }
@@ -563,6 +562,7 @@ impl RoiManager {
                 continue;
             }
             let mut updated: HashSet<String> = HashSet::new();
+            let mut shared_axes: Option<SharedSpectrumAxes> = None;
 
             for tag in &tags {
                 if updated.contains(tag) {
@@ -592,7 +592,12 @@ impl RoiManager {
                 };
                 // NOTE: Mark every member of the group evaluated so a multiplet is fitted once per spectrum.
                 updated.extend(group.iter().cloned());
-                self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
+                self.eval_roi(
+                    spectrum,
+                    &group,
+                    optimizer_use_chi2_weight,
+                    &mut shared_axes,
+                );
             }
         }
     }
