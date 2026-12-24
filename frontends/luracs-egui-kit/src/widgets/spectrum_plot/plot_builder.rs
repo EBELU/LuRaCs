@@ -1,10 +1,20 @@
 //! `rsplot::Plot1D` curve submission, axis configuration, and vertical marker rendering.
 
+use eframe::egui::Color32;
+use luracs_core::settings::Settings;
+use luracs_core::{RoiManager, SpectrumManager};
+use luracs_domain::{Spectrum, SpectrumData};
 use rsplot::core::items::CurveInterpolation;
 use rsplot::{CurveSpec, LineStyle, Plot1D, YAxis};
 
 use super::curves::{BandData, CurveData, MarkerData, RoiCurveGroup};
+use super::math::sorted_visible_spectra;
+use super::{BkgDisplayMode, SpectrumPlotState, UncertaintyBandMode};
+use crate::theme_egui::Tokens;
 use crate::widgets::{VLine, add_vline};
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
 pub(super) struct PlotRebuildInput<'label> {
     pub(super) allow_negative_y: bool,
@@ -191,6 +201,174 @@ pub(super) fn apply_y_axis_lock(plot_widget: &mut Plot1D, locked: bool) {
         plot.set_scroll_zoom_axes_override(None);
         plot.set_pan_axes_override(None);
     }
+}
+
+fn fnv_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    fnv_u64(hash, bytes.len() as u64)
+}
+
+fn fnv_color(hash: u64, color: Color32) -> u64 {
+    let [red, green, blue, alpha] = color.to_array();
+    let packed = u32::from_le_bytes([red, green, blue, alpha]);
+    fnv_u64(hash, u64::from(packed))
+}
+
+const fn fnv_u64(mut hash: u64, value: u64) -> u64 {
+    hash ^= value;
+    hash.wrapping_mul(FNV_PRIME)
+}
+
+fn hash_spectrum_data(mut hash: u64, data: Option<&SpectrumData>) -> u64 {
+    let Some(data) = data else {
+        return fnv_u64(hash, 0);
+    };
+    hash = fnv_u64(hash, 1);
+    hash = fnv_u64(hash, data.channels as u64);
+    hash = fnv_u64(hash, data.total_counts);
+    hash = fnv_u64(hash, data.live_time.to_bits());
+    hash = fnv_u64(hash, data.real_time.map_or(0, f64::to_bits));
+    hash = fnv_u64(hash, data.y_axis.as_ptr() as usize as u64);
+    hash = fnv_u64(hash, data.y_axis.first().map_or(0, |val| val.to_bits()));
+    fnv_u64(hash, data.y_axis.last().map_or(0, |val| val.to_bits()))
+}
+
+fn hash_spectrum_rois(mut hash: u64, spec: &Spectrum) -> u64 {
+    let mut roi_tags: Vec<&String> = spec.rois.keys().collect();
+    roi_tags.sort();
+    hash = fnv_u64(hash, roi_tags.len() as u64);
+    for tag in roi_tags {
+        let Some(roi) = spec.rois.get(tag) else {
+            continue;
+        };
+        hash = fnv_bytes(hash, roi.tag.as_bytes());
+        hash = fnv_u64(hash, roi.roi_bound.0.to_bits());
+        hash = fnv_u64(hash, roi.roi_bound.1.to_bits());
+        hash = fnv_u64(hash, roi.region_bound.0.to_bits());
+        hash = fnv_u64(hash, roi.region_bound.1.to_bits());
+        hash = fnv_u64(hash, roi.fit_type as u64);
+        hash = fnv_u64(hash, roi.bkg_type as u64);
+        if let Some(fit) = &roi.fit {
+            hash = fnv_u64(hash, 1);
+            hash = fnv_u64(hash, fit.amplitude().to_bits());
+            hash = fnv_u64(hash, fit.mu().to_bits());
+            hash = fnv_u64(hash, fit.sigma().to_bits());
+            hash = fnv_u64(hash, fit.peak_area.to_bits());
+        } else {
+            hash = fnv_u64(hash, 0);
+        }
+    }
+    hash
+}
+
+/// Computes a fast `O(S + R)` fingerprint covering every input that affects
+/// `rsplot` curves, markers, or the combined legend.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fingerprint combines plot state, managers, settings, tokens, and resolved axis flags"
+)]
+pub(super) fn compute_plot_fingerprint(
+    state: &SpectrumPlotState,
+    spectrum_manager: &SpectrumManager,
+    roi_manager: &RoiManager,
+    settings: &Settings,
+    tokens: &Tokens,
+    is_signed: bool,
+    effective_log: bool,
+    y_bottom: f64,
+    y_label: &str,
+) -> u64 {
+    let mut hash = FNV_OFFSET;
+    let bkg_mode_tag = match state.bkg_mode {
+        BkgDisplayMode::None => 0_u64,
+        BkgDisplayMode::Overlay => 1_u64,
+        BkgDisplayMode::Subtract => 2_u64,
+    };
+    let band_tag = match state.uncertainty_band {
+        UncertaintyBandMode::Hidden => 0_u64,
+        UncertaintyBandMode::Visible => 1_u64,
+    };
+    hash = fnv_u64(hash, bkg_mode_tag);
+    hash = state.bkg_options.mix_fingerprint(hash);
+    hash = fnv_u64(hash, u64::from(state.cps));
+    hash = fnv_u64(hash, u64::from(effective_log));
+    hash = fnv_u64(hash, u64::from(is_signed));
+    hash = fnv_u64(hash, band_tag);
+    hash = fnv_u64(hash, u64::from(state.is_cursor_enabled()));
+    if state.is_cursor_enabled() {
+        hash = fnv_u64(hash, state.cursor_x.to_bits());
+    }
+    hash = fnv_u64(hash, u64::from(settings.plotting.pen));
+    hash = fnv_u64(hash, u64::from(settings.plotting.brush));
+    hash = fnv_u64(hash, y_bottom.to_bits());
+    hash = fnv_bytes(hash, y_label.as_bytes());
+    hash = fnv_color(hash, tokens.colors.text.primary);
+    hash = fnv_color(hash, tokens.colors.text.muted);
+    hash = fnv_color(hash, tokens.colors.accent.accent);
+    hash = fnv_color(hash, tokens.colors.status.warning);
+    hash = fnv_color(hash, tokens.colors.status.success);
+
+    if let Some(norm) = &state.norm_roi {
+        hash = fnv_bytes(hash, norm.as_bytes());
+    }
+    if let Some((lo, hi)) = state.norm_drag_bound {
+        hash = fnv_u64(hash, lo.to_bits());
+        hash = fnv_u64(hash, hi.to_bits());
+    }
+    hash = fnv_u64(hash, roi_manager.groupings().len() as u64);
+
+    for &(energy, is_xray, line_height) in &state.cursor_emission_lines {
+        hash = fnv_u64(hash, energy.to_bits());
+        hash = fnv_u64(hash, u64::from(is_xray));
+        hash = fnv_u64(hash, u64::from(line_height.map_or(0_u32, f32::to_bits)));
+    }
+
+    let mut feature_keys: Vec<&String> = state.feature_lines.keys().collect();
+    feature_keys.sort();
+    for key in feature_keys {
+        if let Some(line) = state.feature_lines.get(key) {
+            hash = fnv_bytes(hash, key.as_bytes());
+            hash = fnv_u64(hash, line.value.to_bits());
+            hash = fnv_color(hash, line.color);
+        }
+    }
+
+    let mut selected_nuclides: Vec<_> = spectrum_manager
+        .nuclide_library
+        .selected()
+        .iter()
+        .copied()
+        .collect();
+    selected_nuclides.sort_by_key(|id| (id.a(), id.z()));
+    if !selected_nuclides.is_empty() {
+        hash = fnv_u64(hash, state.x_range.0.to_bits());
+        hash = fnv_u64(hash, state.x_range.1.to_bits());
+        for nid in selected_nuclides {
+            hash = fnv_u64(hash, u64::from(nid.a()));
+            hash = fnv_u64(hash, u64::from(nid.z()));
+        }
+    }
+
+    let visible = sorted_visible_spectra(state, spectrum_manager);
+    hash = fnv_u64(hash, visible.len() as u64);
+    for (name, spec) in visible {
+        hash = fnv_bytes(hash, name.as_bytes());
+        hash = fnv_u64(hash, u64::from(spec.fit_rois));
+        hash = fnv_u64(hash, u64::from(spec.calibrated));
+        hash = fnv_bytes(hash, &spec.color_foreground.to_array());
+        hash = fnv_bytes(hash, &spec.color_background.to_array());
+        hash = fnv_u64(hash, spec.x_axis.len() as u64);
+        hash = fnv_u64(hash, spec.x_axis.first().map_or(0, |val| val.to_bits()));
+        hash = fnv_u64(hash, spec.x_axis.last().map_or(0, |val| val.to_bits()));
+        hash = hash_spectrum_data(hash, spec.foreground.as_ref());
+        hash = hash_spectrum_data(hash, spec.background.as_ref());
+        hash = hash_spectrum_rois(hash, spec);
+    }
+
+    hash
 }
 
 pub(super) fn configure_and_rebuild_plot(plot: &mut Plot1D, input: PlotRebuildInput<'_>) {

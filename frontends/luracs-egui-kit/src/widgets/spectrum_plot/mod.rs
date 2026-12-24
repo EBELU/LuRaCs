@@ -23,6 +23,7 @@ use rsplot::Plot1D;
 use super::apply_histogram_y_margins;
 use super::spectrum_bkg_options::{BkgOverlayOptions, CachedBkgEval};
 use crate::theme_egui::ResolvedPlotColorsExt as _;
+use crate::widgets::LegendEntry;
 use luracs_core::settings::Settings;
 use luracs_core::{AppCommand, RoiManager, SpectrumManager};
 use luracs_domain::RoiViewState;
@@ -45,6 +46,7 @@ pub struct SpectrumPlotState {
     pub bkg_mode: BkgDisplayMode,
     /// Overlay envelopes, scaling, gain-drift alignment, and uncertainty band sigma.
     pub bkg_options: BkgOverlayOptions,
+    pub(super) cached_legend_entries: Vec<LegendEntry>,
     /// Whether Y values are normalized to counts per second (`counts/s`).
     pub cps: bool,
     /// Matched nuclide's significant photon emissions `(energy_kev, is_xray, height_fraction)`.
@@ -61,6 +63,7 @@ pub struct SpectrumPlotState {
     pub(super) last_live_drag_eval: Option<(String, (f64, f64))>,
     /// Last rendered `rsplot` inner plot canvas rectangle in screen coordinates.
     pub last_plot_area: Option<egui::Rect>,
+    pub(super) last_plot_fingerprint: Option<u64>,
     /// Whether the Y-axis uses a base-10 logarithmic scale.
     pub log: bool,
     /// Pre-drag bounds of `norm_roi` held steady while the user drags or resizes that ROI,
@@ -335,6 +338,7 @@ impl SpectrumPlotState {
             bkg_cache: RefCell::new(HashMap::new()),
             bkg_mode: BkgDisplayMode::None,
             bkg_options: BkgOverlayOptions::default(),
+            cached_legend_entries: Vec::new(),
             cps: false,
             cursor_emission_lines: Vec::new(),
             cursor_info: String::new(),
@@ -344,6 +348,7 @@ impl SpectrumPlotState {
             feature_lines: HashMap::new(),
             last_live_drag_eval: None,
             last_plot_area: None,
+            last_plot_fingerprint: None,
             log: false,
             norm_drag_bound: None,
             norm_roi: None,
@@ -508,25 +513,6 @@ pub fn render(
     });
 
     let tokens = crate::theme_egui::tokens_from_ctx(ui.ctx());
-    let (bg_curves, bg_dashed_curves) =
-        curves::collect_background_curves(state, spectrum_manager, roi_manager, settings, &tokens);
-    let (primary_curves, uncertainty_bands) =
-        curves::collect_primary_curves(state, spectrum_manager, roi_manager, settings);
-    let legend_entries = if state.owned_spectrum.is_none() {
-        let mut all_bg = bg_curves.clone();
-        all_bg.extend(bg_dashed_curves.iter().cloned());
-        curves::collect_combined_legend_entries(&primary_curves, &all_bg)
-    } else {
-        Vec::new()
-    };
-    let roi_curves = curves::collect_roi_curves(
-        state,
-        spectrum_manager,
-        roi_manager,
-        tokens.colors.text.primary,
-    );
-    let markers = curves::collect_markers(state, spectrum_manager, &tokens);
-
     let is_signed = state.bkg_mode.is_signed(&state.bkg_options);
     let effective_log = state.log && !is_signed;
     let y_bottom = math::resolve_y_bottom(state, spectrum_manager, roi_manager, effective_log);
@@ -534,29 +520,78 @@ pub fn render(
     let y_label = y_label_owned
         .as_deref()
         .unwrap_or_else(|| state.bkg_mode.y_axis_label(state.cps));
-    let Some(plot) = state.plot.as_mut() else {
+
+    if state.plot.is_none() {
         interaction::refresh_cursor_state(state, spectrum_manager, settings);
         return;
-    };
+    }
 
-    plot_builder::configure_and_rebuild_plot(
-        plot,
-        plot_builder::PlotRebuildInput {
-            allow_negative_y: is_signed,
-            bg_curves,
-            bg_dashed_curves,
-            log: effective_log,
-            markers,
-            primary_curves,
-            reset_pending: state.reset_pending,
-            roi_curves,
-            uncertainty_bands,
-            y_bottom,
-            y_label,
-        },
+    let fingerprint = plot_builder::compute_plot_fingerprint(
+        state,
+        spectrum_manager,
+        roi_manager,
+        settings,
+        &tokens,
+        is_signed,
+        effective_log,
+        y_bottom,
+        y_label,
     );
+    let needs_rebuild = state.reset_pending || state.last_plot_fingerprint != Some(fingerprint);
 
+    if needs_rebuild {
+        let (bg_curves, bg_dashed_curves) = curves::collect_background_curves(
+            state,
+            spectrum_manager,
+            roi_manager,
+            settings,
+            &tokens,
+        );
+        let (primary_curves, uncertainty_bands) =
+            curves::collect_primary_curves(state, spectrum_manager, roi_manager, settings);
+        state.cached_legend_entries = if state.owned_spectrum.is_none() {
+            let mut all_bg = bg_curves.clone();
+            all_bg.extend(bg_dashed_curves.iter().cloned());
+            curves::collect_combined_legend_entries(&primary_curves, &all_bg)
+        } else {
+            Vec::new()
+        };
+        let roi_curves = curves::collect_roi_curves(
+            state,
+            spectrum_manager,
+            roi_manager,
+            tokens.colors.text.primary,
+        );
+        let markers = curves::collect_markers(state, spectrum_manager, &tokens);
+
+        if let Some(plot) = state.plot.as_mut() {
+            plot_builder::configure_and_rebuild_plot(
+                plot,
+                plot_builder::PlotRebuildInput {
+                    allow_negative_y: is_signed,
+                    bg_curves,
+                    bg_dashed_curves,
+                    log: effective_log,
+                    markers,
+                    primary_curves,
+                    reset_pending: state.reset_pending,
+                    roi_curves,
+                    uncertainty_bands,
+                    y_bottom,
+                    y_label,
+                },
+            );
+        }
+        state.last_plot_fingerprint = Some(fingerprint);
+    } else if let Some(plot) = state.plot.as_mut() {
+        plot.set_auto_reset_zoom(false);
+    }
+
+    let Some(plot) = state.plot.as_mut() else {
+        return;
+    };
     let response = plot.show(ui);
+    let legend_entries = std::mem::take(&mut state.cached_legend_entries);
     interaction::render_plot_overlays(
         ui,
         &mut interaction::PlotOverlayCtx {
@@ -569,6 +604,7 @@ pub fn render(
             state,
         },
     );
+    state.cached_legend_entries = legend_entries;
 }
 
 /// Updates `state.bkg_mode`, keeping `CPS` normalization, ROI subtraction state, and Y bounds synced.
