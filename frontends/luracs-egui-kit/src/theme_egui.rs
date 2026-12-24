@@ -10,6 +10,8 @@
 
 use std::sync::Arc;
 
+use std::sync::OnceLock;
+
 use craft_theme::{
     AppSizes, Appearance, Contrast, InterfaceFont, Mode, ModeChoice, Resolved, Rgba, Size,
     SizeValue, TextSize, ThemeDef,
@@ -925,22 +927,28 @@ fn corner_radius(radius: f32) -> CornerRadius {
 /// when none has been applied yet.
 #[must_use]
 pub fn craft_root_env(ctx: &egui::Context) -> RootEnv {
+    static DEFAULT_ROOT_ENV: OnceLock<RootEnv> = OnceLock::new();
     ctx.data(|data| data.get_temp::<RootEnv>(Id::unique(ROOT_ENV_DATA_KEY)))
         .unwrap_or_else(|| {
-            let fallback;
-            let theme =
-                if let Some(builtin) = builtin_for_brightness(Scheme::Flat, Brightness::Dark) {
-                    builtin
-                } else {
-                    fallback = luracs_core::theme::catppuccin_mocha();
-                    &fallback
-                };
-            build_root_env(
-                with_rounded_rect_buttons(theme),
-                true,
-                Density::Comfortable,
-                14.0,
-            )
+            DEFAULT_ROOT_ENV
+                .get_or_init(|| {
+                    let fallback;
+                    let theme = if let Some(builtin) =
+                        builtin_for_brightness(Scheme::Flat, Brightness::Dark)
+                    {
+                        builtin
+                    } else {
+                        fallback = luracs_core::theme::catppuccin_mocha();
+                        &fallback
+                    };
+                    build_root_env(
+                        with_rounded_rect_buttons(theme),
+                        true,
+                        Density::Comfortable,
+                        14.0,
+                    )
+                })
+                .clone()
         })
 }
 
@@ -1029,7 +1037,7 @@ fn installed_ui_font_id() -> Id {
 /// font sizes.
 #[must_use]
 pub fn luracs_app_sizes() -> Arc<AppSizes> {
-    static SIZES: std::sync::OnceLock<Arc<AppSizes>> = std::sync::OnceLock::new();
+    static SIZES: OnceLock<Arc<AppSizes>> = OnceLock::new();
     Arc::clone(SIZES.get_or_init(|| {
         let mut sizes = AppSizes::default();
         let mut put_comfortable = |key: &str, val: f32| {
@@ -1294,8 +1302,11 @@ fn store_craft_root_env(
 /// `resolve_tokens(Scheme::Flat, Brightness::MediumDark)`.
 #[must_use]
 pub fn tokens_from_ctx(ctx: &egui::Context) -> Tokens {
+    static DEFAULT_TOKENS: OnceLock<Tokens> = OnceLock::new();
     ctx.data(|data| data.get_temp::<Tokens>(tokens_storage_id()))
-        .unwrap_or_else(|| resolve_tokens(Scheme::Flat, Brightness::MediumDark))
+        .unwrap_or_else(|| {
+            *DEFAULT_TOKENS.get_or_init(|| resolve_tokens(Scheme::Flat, Brightness::MediumDark))
+        })
 }
 
 fn tokens_storage_id() -> Id {
